@@ -390,7 +390,7 @@
     <string name="files_error_too_large">Ce fichier est trop volumineux pour être prévisualisé.</string>
     <string name="files_error_not_found">Ce fichier n\'existe plus.</string>
     <string name="files_error_permission">L\'ordinateur n\'autorise pas la lecture de ce fichier.</string>
-    <string name="files_error_path">Ce fichier se trouve en dehors du projet.</string>
+    <string name="files_error_path">Pour des raisons de sécurité, ce chemin sensible ne peut pas être prévisualisé.</string>
     <string name="files_error_binary">Ce fichier n\'est pas un fichier texte et ne peut pas être prévisualisé.</string>
     <string name="files_error_read">Impossible de lire ce fichier. L\'ordinateur est peut-être hors ligne.</string>
     <string name="files_preview">Aperçu</string>

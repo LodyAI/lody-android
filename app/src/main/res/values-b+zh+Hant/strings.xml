@@ -390,7 +390,7 @@
     <string name="files_error_too_large">檔案過大，無法預覽。</string>
     <string name="files_error_not_found">此檔案已不存在。</string>
     <string name="files_error_permission">電腦不允許讀取此檔案。</string>
-    <string name="files_error_path">此檔案位於專案之外。</string>
+    <string name="files_error_path">基於安全考量，無法預覽此敏感路徑檔案。</string>
     <string name="files_error_binary">此檔案非純文字格式，無法預覽。</string>
     <string name="files_error_read">無法讀取此檔案，電腦可能已離線。</string>
     <string name="files_preview">預覽</string>

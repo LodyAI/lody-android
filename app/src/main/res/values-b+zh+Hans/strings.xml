@@ -405,7 +405,7 @@
     <string name="files_error_too_large">文件太大，无法预览。</string>
     <string name="files_error_not_found">此文件已不存在。</string>
     <string name="files_error_permission">电脑不允许读取此文件。</string>
-    <string name="files_error_path">此文件不在项目内。</string>
+    <string name="files_error_path">出于安全考虑，无法预览此敏感路径文件。</string>
     <string name="files_error_binary">此文件不是文本，无法预览。</string>
     <string name="files_error_read">无法读取此文件，电脑可能已离线。</string>
     <string name="files_preview">预览</string>

@@ -418,7 +418,7 @@
     <string name="files_error_too_large">Файл слишком большой для предпросмотра.</string>
     <string name="files_error_not_found">Этот файл больше не существует.</string>
     <string name="files_error_permission">Компьютер не разрешает чтение этого файла.</string>
-    <string name="files_error_path">Этот файл находится за пределами проекта.</string>
+    <string name="files_error_path">В целях безопасности этот защищённый путь нельзя открыть в предпросмотре.</string>
     <string name="files_error_binary">Это не текстовый файл, его нельзя открыть в предпросмотре.</string>
     <string name="files_error_read">Не удалось прочитать этот файл. Возможно, компьютер не в сети.</string>
     <string name="files_preview">Предпросмотр</string>

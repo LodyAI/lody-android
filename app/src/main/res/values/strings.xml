@@ -407,7 +407,7 @@
     <string name="files_error_too_large">This file is too large to preview.</string>
     <string name="files_error_not_found">This file no longer exists.</string>
     <string name="files_error_permission">The computer does not allow reading this file.</string>
-    <string name="files_error_path">This file is outside the project.</string>
+    <string name="files_error_path">This sensitive path cannot be previewed for security.</string>
     <string name="files_error_binary">This file is not text and cannot be previewed.</string>
     <string name="files_error_read">Could not read this file. The computer may be offline.</string>
     <string name="files_preview">Preview</string>

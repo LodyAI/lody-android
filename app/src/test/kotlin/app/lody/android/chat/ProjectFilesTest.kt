@@ -32,12 +32,17 @@ class ProjectFilesTest {
         assertEquals("docs/a.md", ProjectFiles.join("docs", "a.md"))
     }
 
-    @Test fun relativeMarkdownLinksResolveInsideTheProjectOnly() {
+    @Test fun markdownLinksResolveComputerPathsAndLeaveWebAndSourceLinksAlone() {
         assertEquals("docs/setup.md", ProjectFiles.linkedMarkdown("docs/index.md", "setup.md#install"))
         assertEquals("README.md", ProjectFiles.linkedMarkdown("docs/index.md", "../README.md"))
         assertEquals("docs/guides/My Guide.md", ProjectFiles.linkedMarkdown("docs/index.md", "./guides/My%20Guide.md?plain=1"))
-        assertNull(ProjectFiles.linkedMarkdown("README.md", "../outside.md"))
-        assertNull(ProjectFiles.linkedMarkdown("README.md", "/etc/notes.md"))
+        assertEquals("../outside.md", ProjectFiles.linkedMarkdown("README.md", "../outside.md"))
+        assertEquals("/tmp/notes.md", ProjectFiles.linkedMarkdown("README.md", "/tmp/notes.md"))
+        assertEquals("/tmp/report.md", ProjectFiles.linkedMarkdown("README.md", "/tmp/report.md:12"))
+        assertEquals("docs/guide.md", ProjectFiles.linkedMarkdown("docs/index.md", "guide.md:L20C4"))
+        assertEquals("/tmp/detail.html", ProjectFiles.linkedMarkdown("/tmp/reports/summary.md", "../detail.html"))
+        assertEquals("/tmp/page.html", ProjectFiles.linkedMarkdown("README.md", "file:///tmp/page.html"))
+        assertEquals("~/notes/todo.md", ProjectFiles.linkedMarkdown("README.md", "~/notes/todo.md"))
         assertNull(ProjectFiles.linkedMarkdown("README.md", "https://example.com/a.md"))
         assertNull(ProjectFiles.linkedMarkdown("README.md", "mailto:someone@example.com"))
         assertNull(ProjectFiles.linkedMarkdown("README.md", "src/main.kt"))

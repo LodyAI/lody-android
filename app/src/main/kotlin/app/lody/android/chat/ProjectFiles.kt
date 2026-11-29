@@ -81,21 +81,35 @@ internal object ProjectFiles {
     fun join(folder: String, name: String): String = if (folder.isEmpty()) name else "$folder/$name"
 
     /**
-     * A link in [from] resolved to a project-relative Markdown or HTML path, as iOS `openLink`: relative
-     * links only (no scheme, not absolute), query and fragment dropped, `.` / `..` applied; a link
-     * leaving the project or naming a file the sheet cannot preview is null.
+     * A link in [from] resolved to a computer Markdown or HTML path, as iOS `openLink`: query,
+     * fragment and `:line` / `:Lline` anchors dropped via [ChatFileLink.parse], `file://`
+     * rewritten to its computer path, absolute and `~/` paths preserved, and relative links
+     * resolved against [from]'s folder while retaining leading `..` segments for computer-side
+     * authorization; web schemes and non-previewable files return null.
      */
     fun linkedMarkdown(from: String, href: String): String? {
-        val target = href.substringBefore('#').substringBefore('?')
-        if (target.isEmpty() || target.startsWith('/') || target.startsWith('\\') || Regex("^[A-Za-z][A-Za-z0-9+.-]*:").containsMatchIn(target)) return null
-        val decoded = try { java.net.URLDecoder.decode(target.replace("+", "%2B"), "UTF-8") } catch (_: IllegalArgumentException) { target }
-        val parts = from.split('/').dropLast(1).toMutableList()
-        for (part in decoded.split('/')) when (part) {
+        val withoutQueryOrFragment = href.trim().substringBefore('#').substringBefore('?')
+        val decoded = ChatFileLink.parse(withoutQueryOrFragment)?.path ?: return null
+        val raw = when {
+            decoded.startsWith('/') || Regex("^[A-Za-z]:/").containsMatchIn(decoded) || decoded == "~" || decoded.startsWith("~/") -> decoded
+            else -> {
+                val normalizedFrom = from.replace('\\', '/')
+                val slash = normalizedFrom.lastIndexOf('/')
+                if (slash < 0) decoded else normalizedFrom.substring(0, slash + 1) + decoded
+            }
+        }
+        val prefix = Regex("^(?:[A-Za-z]:/|~/)").find(raw)?.value ?: if (raw.startsWith('/')) "/" else ""
+        val parts = mutableListOf<String>()
+        for (part in raw.removePrefix(prefix).split('/')) when (part) {
             "", "." -> Unit
-            ".." -> if (parts.isEmpty()) return null else parts.removeAt(parts.lastIndex)
+            ".." -> when {
+                parts.isNotEmpty() && parts.last() != ".." -> parts.removeAt(parts.lastIndex)
+                prefix.isEmpty() -> parts += ".."
+            }
             else -> parts += part
         }
-        return parts.joinToString("/").takeIf { it.isNotEmpty() && isPreviewable(it) }
+        val resolved = prefix + parts.joinToString("/")
+        return resolved.takeIf { parts.isNotEmpty() && isPreviewable(it) }
     }
 }
 
