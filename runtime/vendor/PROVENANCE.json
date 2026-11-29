@@ -626,7 +626,7 @@
   },
   "agentRolesMachineCatchUp": {
     "repository": "LodyAI/lody-ios",
-    "commit": "5eb147592ffcbe4fc1d568250667fab2c6099efa",
+    "commit": "2367ff5e83c549a899115f24ca2224934ed758a7",
     "pullRequest": "https://github.com/LodyAI/lody-ios/pull/222",
     "files": [
       "src/runtime/handlers/settings.ts",
