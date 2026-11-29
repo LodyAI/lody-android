@@ -623,5 +623,15 @@
       "src/runtime/handlers/settings.ts"
     ],
     "note": "Read-only agentRoles (action === 'list') waits up to 3 s on an active error-free state.catchingUp.get('meta') slice before checking replicaScope, while failing immediately on offline/failed streams and keeping immediate scope checks for writes. Mirrored verbatim from the merged iOS runtime commit; dependencies and licenses are unchanged."
+  },
+  "agentRolesMachineCatchUp": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "5eb147592ffcbe4fc1d568250667fab2c6099efa",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/222",
+    "files": [
+      "src/runtime/handlers/settings.ts",
+      "src/runtime/index.ts"
+    ],
+    "note": "Tracks initial error-free machine stream bootstraps in state.catchingUp (without marking unhealthy) and extends read-only agentRoles (action === 'list') bounded waiting (up to 3 s) to active error-free machine bootstraps and catch-ups so Role targets are not misclassified as machineUnavailable before machine replicas finish syncing. Selectively mirrored from the reviewed iOS runtime commit while #191/#192 remain outside this snapshot; dependencies and licenses are unchanged."
   }
 }
