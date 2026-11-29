@@ -411,6 +411,23 @@ object LodyIcons {
         )
     }
 
+    val ArrowUpToLine: ImageVector by lazy {
+        lodyIcon(
+            "ArrowUpToLine",
+            "M5 3h14",
+            "m18 13-6-6-6 6",
+            "M12 7v14",
+        )
+    }
+
+    val ArrowDown: ImageVector by lazy {
+        lodyIcon(
+            "ArrowDown",
+            "M12 5v14",
+            "m19 12-7 7-7-7",
+        )
+    }
+
     val EyeOff: ImageVector by lazy {
         lodyIcon(
             "EyeOff",

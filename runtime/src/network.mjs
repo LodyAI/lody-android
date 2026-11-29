@@ -70,8 +70,26 @@ const detail={
  sessionPreview:(sessionId,action,restart,stopProcess)=>{const scope=identity;if(!scope)throw Error('not_connected');if(!['create','status','revoke'].includes(action))throw Error('invalid_action');return runtime.sessionPreview({sessionId,userId:scope.userId,action,...(restart===true?{restart:true}:{}),...(stopProcess===true?{stopProcess:true}:{})});},
  iosSimulatorControl:(sessionId,command)=>{const scope=identity;if(!scope)throw Error('not_connected');return runtime.iosSimulatorControl({workspaceId:scope.workspaceId,sessionId,userId:scope.userId,command});},
  androidEmulatorControl:(sessionId,command)=>{const scope=identity;if(!scope)throw Error('not_connected');return runtime.androidEmulatorControl({workspaceId:scope.workspaceId,sessionId,userId:scope.userId,command});},
- // Stops the watched session's running turn; a write, never retried.
- controlTurn:async(sessionId,machineId,turnId)=>{const result=await controlTurn({action:'stop',sessionId,machineId,turnId});return {state:result?.state??'unknown'};},
+ // Stops the watched session's running turn or steers a queued item; a write, never retried.
+ controlTurn:async(sessionId,machineId,turnId,action,messageId,interrupt)=>{
+  const nextAction=action==='steer'?'steer':'stop';
+  const result=await controlTurn({action:nextAction,sessionId,machineId,turnId,...(messageId?{messageId}:{}),...(interrupt===true?{interrupt:true}:{})});
+  return {state:result?.state??'unknown',...(result?.reason?{reason:result.reason}:{})};
+ },
+ // Queue mutations (remove, reorder, lock, unlock, save, send) on the watched session.
+ manageMessageQueue:async(input)=>{
+  const scope=identity;
+  if(!scope||!input||typeof input!=='object'||typeof input.action!=='string')throw Error('invalid_action');
+  const args={...input};
+  if(args.action==='save'||args.action==='send')args.userId=scope.userId;
+  if(args.action==='save'){
+   if(args.modeId==null)delete args.modeId;
+   for(const key of ['modelId','reasoningEffort','agentRoleId']){
+    if(Object.prototype.hasOwnProperty.call(args,key)&&(!args[key]||typeof args[key]!=='object'))args[key]={value:args[key]??null};
+   }
+  }
+  return runtime.manageMessageQueue(args);
+ },
  // Answers a permission request in the watched session; a write, never retried. An ask-user-question
  // also carries its answers, keyed per question (`questionAnswerKey`); native sends null otherwise.
  // `{state}` is accepted / stale / conflict; failures travel in-band as `{error: code}`.
@@ -112,4 +130,4 @@ persisted => {
  }, persisted, signal ? AbortSignal.any([signal, mcpTimeout]) : mcpTimeout, undefined, projectMcpKey);
 }, signal);
 globalThis.androidDispatch=createDispatcher(core,emit,{...cloud,...createCommands(runtime,sendWithReferences,()=>identity),...scheduleCommands(runtime,()=>identity),...proposalCommands(runtime,()=>identity),...providerCommands(runtime,()=>identity),...roleCommands(runtime,()=>identity),...shortcutCommands(runtime,()=>identity),...detail});
-emit({type:'hostReady',protocol:HOST_PROTOCOL,capabilities:[...CORE_CAPABILITIES,'connect','grant','watchSession','closeSession','loadOlderSession','forgetPendingInput','retryPendingInput','creationOptions','createAndSend','sendText','turnQuota','itemDetail','createTab','turnDiff','workspaceChanges','fileDiff','listDir','readFile','conversationShareMessages','controlTurn','respondPermission','agentRoles','mcpCatalog','mentionCatalog','localProjects','shortcutBody','projectGroups','messageAction','setTabClosed','archiveSession','statusViewCommand','snoozePresets','markSessionRead','schedules','scheduleDetail','scheduleCommand','sessionLiveStatus','decideProposal','inspectProposal','agentProviders','agentProviderDetail','agentProviderProbe','agentProviderAuth','agentProviderOperation','agentRoleSettings','shortcutSettings','sessionPreview','iosSimulatorControl','androidEmulatorControl','machineTokenReply']});
+emit({type:'hostReady',protocol:HOST_PROTOCOL,capabilities:[...CORE_CAPABILITIES,'connect','grant','watchSession','closeSession','loadOlderSession','forgetPendingInput','retryPendingInput','creationOptions','createAndSend','sendText','turnQuota','itemDetail','createTab','turnDiff','workspaceChanges','fileDiff','listDir','readFile','conversationShareMessages','controlTurn','manageMessageQueue','respondPermission','agentRoles','mcpCatalog','mentionCatalog','localProjects','shortcutBody','projectGroups','messageAction','setTabClosed','archiveSession','statusViewCommand','snoozePresets','markSessionRead','schedules','scheduleDetail','scheduleCommand','sessionLiveStatus','decideProposal','inspectProposal','agentProviders','agentProviderDetail','agentProviderProbe','agentProviderAuth','agentProviderOperation','agentRoleSettings','shortcutSettings','sessionPreview','iosSimulatorControl','androidEmulatorControl','machineTokenReply']});

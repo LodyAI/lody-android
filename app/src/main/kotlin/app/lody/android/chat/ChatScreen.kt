@@ -154,6 +154,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // User turns plus queued inputs, as the free-plan quota counts them (runtime `billableTurnCount`).
     var billableTurns by remember(id, scope) { mutableStateOf<Int?>(null) }
     var messages by remember(id, scope) { mutableStateOf(emptyList<SessionMessage>()) }
+    var queuedMessages by remember(id, scope) { mutableStateOf(emptyList<QueuedMessage>()) }
+    var queueEdit by remember(id, scope) { mutableStateOf<QueueEditState?>(null) }
+    var queueBusy by remember(id, scope) { mutableStateOf(false) }
+    var inspectingQueued by remember(id, scope) { mutableStateOf<QueuedMessage?>(null) }
     var readableSnapshot by remember(id, scope) { mutableStateOf<SessionSnapshot?>(null) }
     // The latest user turn's run config, from the session snapshot (iOS `composerJSON`).
     var usage by remember(id, scope) { mutableStateOf<app.lody.android.runtime.SessionUsage?>(null) }
@@ -169,7 +173,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val draftContext = LocalContext.current.applicationContext
     var prompt by rememberSaveable(id) { mutableStateOf(if (persistDraft) ComposerDrafts.read(draftContext, scope, ComposerDrafts.session(id)) else "") }
     // Kept on the device until sent, so leaving the page or the app dying keeps the typed text.
-    LaunchedEffect(scope, id, prompt) { if (persistDraft) ComposerDrafts.write(draftContext, scope, ComposerDrafts.session(id), prompt) }
+    LaunchedEffect(scope, id, prompt, queueEdit) { if (persistDraft && queueEdit == null) ComposerDrafts.write(draftContext, scope, ComposerDrafts.session(id), prompt) }
     // The field with its caret and IME composition; the @ panel reads the trigger at the caret.
     var field by remember(id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(prompt, androidx.compose.ui.text.TextRange(prompt.length))) }
     LaunchedEffect(prompt) {
@@ -211,7 +215,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 val snapshot = received.shown(readableSnapshot)
                 if (received.readable) readableSnapshot = received
                 entries = withContext(Dispatchers.Default) {
-                    val next = snapshot.messages.map { message ->
+                    val transcriptMessages = snapshot.messages.filterNot { it.role == "user" && it.status == "queued" }
+                    val next = transcriptMessages.map { message ->
                         rendered[message.id]?.takeIf { it.first == message }?.second ?: when (message.role) {
                             "system" -> ChatEntry.Operations(message.id, message.operations, message.proposals, message.notices)
                             "user" -> ChatEntry.User(
@@ -254,11 +259,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             }
                         }.also { rendered[message.id] = message to it }
                     }
-                    rendered.keys.retainAll(snapshot.messages.map { it.id }.toSet())
-                    proseCache.keys.retainAll { key -> snapshot.messages.any { key.startsWith(it.id + ":") } }
+                    rendered.keys.retainAll(transcriptMessages.map { it.id }.toSet())
+                    proseCache.keys.retainAll { key -> transcriptMessages.any { key.startsWith(it.id + ":") } }
                     next
                 }
                 messages = snapshot.messages
+                queuedMessages = snapshot.queuedMessages
                 snapshotChoice = snapshot.composer
                 snapshotTurnKey = snapshot.composerTurnKey
                 browserCandidate = snapshot.preview
@@ -299,16 +305,48 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val pending = remember(firstTurn, outboxTurn, outgoing, authorsByMessage) {
         (listOfNotNull(firstTurn, outboxTurn) + outgoing.filter { o -> o.turnId != outboxTurn?.turnId }).filter { it.turnId !in authorsByMessage }
     }
+    val pendingTranscript = remember(pending) { pending.filterNot { it.delivery == Delivery.Queued } }
+    val pendingQueue = remember(pending) { pending.filter { it.delivery == Delivery.Queued } }
+    val queueRows = remember(queuedMessages, pendingQueue) {
+        val queuedIds = queuedMessages.map { it.id }.toSet()
+        queuedMessages.map { item ->
+            ChatQueueRowItem(
+                cid = item.cid,
+                id = item.id,
+                text = item.task,
+                displayText = item.displayText,
+                attachments = item.attachments.map { it.displayName },
+                paused = item.paused,
+                isEditing = item.isEditing,
+                canSteer = item.canSteer,
+                isPendingLocal = false,
+                source = item,
+            )
+        } + pendingQueue.filter { it.turnId !in queuedIds }.map { draft ->
+            ChatQueueRowItem(
+                cid = "pending:${draft.turnId}",
+                id = draft.turnId,
+                text = draft.text,
+                displayText = draft.shown?.first ?: draft.text,
+                attachments = draft.attachments.map { it.name },
+                paused = false,
+                isEditing = false,
+                canSteer = false,
+                isPendingLocal = true,
+                source = null,
+            )
+        }
+    }
     // Composer focus / IME animation must not rebuild every sender row in a long chat.
     val unconfirmedOutboxId = outboxRecord?.takeIf { it.phase in setOf("unknown", "uploaded") && it.turnId !in forgotten }?.turnId
-    val all = remember(entries, authorsByMessage, members, context.me, memberLabel, pending, mentions.catalogs, forgotten, unconfirmedOutboxId) {
+    val all = remember(entries, authorsByMessage, members, context.me, memberLabel, pendingTranscript, mentions.catalogs, forgotten, unconfirmedOutboxId) {
         entries.filterNot { it is ChatEntry.User && it.delivery == Delivery.Unknown && it.id in forgotten }.map { entry ->
             if (entry is ChatEntry.User) {
                 val userId = authorsByMessage[entry.id]
                 val delivery = if (entry.id == unconfirmedOutboxId && entry.delivery == Delivery.Sent) Delivery.Unknown else entry.delivery
                 entry.copy(who = senderIdentity(userId, context.me, members[userId ?: context.me?.id], memberLabel, entry.who.time), delivery = delivery)
             } else entry
-        } + pending.map {
+        } + pendingTranscript.map {
             // The composer's own labels and chips (the new chat's first turn carries them, as this
             // conversation's catalog may not list its references yet); else this composer's.
             val (shown, references) = it.shown ?: mentions.shown(it.text)
@@ -471,8 +509,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var pickedRole by remember(id) { mutableStateOf<SessionRoles.Pick?>(null) }
     val durableMcpIds = snapshotChoice?.mcpServerIds
     var pickedMcpIds by remember(id) { mutableStateOf<List<String>?>(null) }
-    LaunchedEffect(snapshotTurnKey) {
-        if (snapshotTurnKey != latestTurnKey) {
+    LaunchedEffect(snapshotTurnKey, queueEdit) {
+        if (queueEdit == null && snapshotTurnKey != latestTurnKey) {
             if (latestTurnKey != null || (chosen && snapshotTurnKey != null)) {
                 chosen = false
                 pickedRole = null
@@ -481,7 +519,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             latestTurnKey = snapshotTurnKey
         }
     }
-    LaunchedEffect(durableRole) { if (!chosen) pickedRole = null }
+    LaunchedEffect(durableRole, queueEdit) { if (queueEdit == null && !chosen) pickedRole = null }
     LaunchedEffect(durableMcpIds) { pickedMcpIds = null }
     val roleItems = session?.let { SessionRoles.items(roles.orEmpty(), it.machineId, it.agentConfigId, options?.agents.orEmpty()) }.orEmpty()
     val runChoice = SessionRoles.Choice(modelId, effort, modeId, optionValues)
@@ -541,7 +579,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var attachments by remember(id) { mutableStateOf(emptyList<PendingAttachment>()) }
     // Quote cards wait beside them in insertion order, kept on the device with the text draft.
     var quotes by remember(id, scope) { mutableStateOf(if (persistDraft) ComposerDrafts.readQuotes(draftContext, scope, ComposerDrafts.session(id)) else emptyList()) }
-    LaunchedEffect(scope, id, quotes) { if (persistDraft) ComposerDrafts.writeQuotes(draftContext, scope, ComposerDrafts.session(id), quotes) }
+    LaunchedEffect(scope, id, quotes, queueEdit) { if (persistDraft && queueEdit == null) ComposerDrafts.writeQuotes(draftContext, scope, ComposerDrafts.session(id), quotes) }
     // The comment sheet: a new quote's snapshot, or the card being edited.
     var quoteEditor by remember(id) { mutableStateOf<QuoteEditing?>(null) }
     val attachLimit = stringResource(R.string.chat_attach_limit)
@@ -650,13 +688,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val running = session?.status in RunningStatuses || pending.any { it.delivery == Delivery.Sending || it.delivery == Delivery.Waiting }
     val hasStreamingAssistant = messages.lastOrNull { it.role != "user" }?.streaming == true
     val queuedBehavior = AppPreferences.queuedMessageBehavior(appContext)
-    LaunchedEffect(scope, id, sendReady, session?.status, hasStreamingAssistant, capability?.steer, queuedBehavior) {
+    LaunchedEffect(scope, id, sendReady, session?.status, hasStreamingAssistant, queuedMessages.isNotEmpty(), capability?.steer, queuedBehavior) {
         application.sessionOutbox.setForeground(
             scope, id,
             SessionOutbox.Foreground(
                 // Roost delivery follows send readiness, which survives a history subscription reconnect.
                 live = sendReady,
-                busy = session?.status in RunningStatuses || hasStreamingAssistant,
+                busy = session?.status in RunningStatuses || hasStreamingAssistant || queuedMessages.isNotEmpty(),
                 streaming = hasStreamingAssistant,
                 steerable = capability?.steer == true,
                 queuedBehavior = queuedBehavior,
@@ -882,6 +920,401 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
         Unit
     }
+    val composerFocusRequester = remember(id) { androidx.compose.ui.focus.FocusRequester() }
+    // Message queue management (Web `MessageQueueDisplay` + composer edit; iOS `SessionController+Queue`).
+    val canMutateQueue = canEdit && (sendReady || controlReady) && !isDraftTab && !context.readOnly
+    val queueEditEmptyText = stringResource(R.string.chat_queue_edit_empty)
+    val queueEditTargetGone = stringResource(R.string.chat_queue_edit_target_gone)
+    val queueEditTargetGoneDraft = stringResource(R.string.chat_queue_edit_target_gone_draft)
+    val queueEditFailed = stringResource(R.string.chat_queue_edit_failed)
+    val queueRemoveFailed = stringResource(R.string.chat_queue_remove_failed)
+    val queueReorderFailed = stringResource(R.string.chat_queue_reorder_failed)
+    val queueSendFailed = stringResource(R.string.chat_queue_send_failed)
+    val queueSteerFailed = stringResource(R.string.chat_queue_steer_failed)
+
+    fun restoreStashedRunConfig(stash: ComposerRunConfigStash) {
+        chosenModel = stash.modelId
+        chosenEffort = stash.effort
+        chosenMode = stash.modeId
+        chosenOptions = stash.optionValues
+        chosen = stash.chosen
+        pickedRole = when {
+            !stash.rolePicked -> null
+            stash.pickedRole != null -> SessionRoles.Pick.Role(stash.pickedRole)
+            else -> SessionRoles.Pick.None
+        }
+    }
+
+    fun restoreStashedComposer(edit: QueueEditState) {
+        prompt = edit.stashedPrompt.text
+        field = edit.stashedPrompt
+        attachments = edit.stashedAttachments
+        quotes = edit.stashedQuotes
+        restoreStashedRunConfig(edit.stashedRunConfig)
+    }
+
+    val cancelQueueEdit: () -> Unit = cancel@{
+        val edit = queueEdit ?: return@cancel
+        if (edit.saving) return@cancel
+        queueEdit = null
+        restoreStashedComposer(edit)
+        coroutines.launch {
+            try {
+                repository.manageQueue(
+                    scope,
+                    org.json.JSONObject()
+                        .put("action", "unlock")
+                        .put("sessionId", id)
+                        .put("itemId", edit.cid),
+                )
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { }
+        }
+    }
+    BackHandler(enabled = queueEdit != null) { cancelQueueEdit() }
+
+    // Visibility-bound 60s lease renewal (5-min server lease; paused while backgrounded).
+    var queueLeaseResumed by remember(scope, id) { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(scope, id) {
+        queueLeaseResumed = true
+        onPauseOrDispose { queueLeaseResumed = false }
+    }
+    LaunchedEffect(scope, id, queueEdit?.cid, queueLeaseResumed) {
+        val cid = queueEdit?.cid ?: return@LaunchedEffect
+        if (!queueLeaseResumed) return@LaunchedEffect
+        while (true) {
+            delay(60_000L)
+            try {
+                repository.manageQueue(
+                    scope,
+                    org.json.JSONObject()
+                        .put("action", "lock")
+                        .put("sessionId", id)
+                        .put("itemId", cid),
+                )
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { }
+        }
+    }
+
+    // Reconcile vanished queue row while editing: keep edited content in composer as ordinary draft.
+    LaunchedEffect(sendReady || controlReady, queuedMessages, queueEdit?.cid, queueEdit?.saving) {
+        val edit = queueEdit ?: return@LaunchedEffect
+        if (!(sendReady || controlReady) || edit.saving) return@LaunchedEffect
+        val stillPresent = queuedMessages.any { it.cid == edit.cid || it.id == edit.id }
+        if (!stillPresent) {
+            restoreStashedRunConfig(edit.stashedRunConfig)
+            queueEdit = null
+            snackbar.showSnackbar(queueEditTargetGoneDraft)
+        }
+    }
+
+    val saveQueueEdit: () -> Unit = save@{
+        val edit = queueEdit ?: return@save
+        if (edit.saving) return@save
+        val resolvedText = mentions.resolve(prompt.trim())
+        if (quotes.isNotEmpty() && !quotesSupported) {
+            coroutines.launch { snackbar.showSnackbar(quoteUpgrade) }
+            return@save
+        }
+        if (resolvedText.isEmpty() && edit.keptAttachments.isEmpty() && attachments.isEmpty() && quotes.isEmpty()) {
+            coroutines.launch { snackbar.showSnackbar(queueEditEmptyText) }
+            return@save
+        }
+        val currentRoleId = activeRole?.role?.id
+        val configChanged =
+            modelId != edit.initialModelId ||
+                effort != edit.initialEffort ||
+                modeId != edit.initialModeId ||
+                optionValues != edit.initialOptionValues ||
+                currentRoleId != edit.initialRoleId
+        val quotesChanged =
+            quotes.map { it.snapshot to it.comment } != edit.original.quotes.map { it.text to it.comment }
+        val keptUnchanged =
+            edit.keptAttachments.map { it.editId } == edit.original.attachments.map { it.editId }
+        val textUnchanged = resolvedText == edit.original.editText.trim()
+        if (textUnchanged && keptUnchanged && attachments.isEmpty() && !quotesChanged && !configChanged) {
+            cancelQueueEdit()
+            return@save
+        }
+        val newFiles = attachments
+        val currentQuotes = quotes
+        val currentKept = edit.keptAttachments
+        val currentModel = modelId
+        val currentEffort = effort
+        val currentMode = modeId
+        val currentOptions = optionValues
+        val effortConfigId = capability?.reasoningEffortConfigId
+        queueEdit = edit.copy(saving = true)
+        coroutines.launch {
+            val uploadedBlocks = if (newFiles.isEmpty()) emptyList() else try {
+                application.attachments.upload(scope, id, newFiles)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                queueEdit = queueEdit?.copy(saving = false)
+                snackbar.showSnackbar(uploadFailed)
+                return@launch
+            }
+            val payload = org.json.JSONObject().apply {
+                put("action", "save")
+                put("sessionId", id)
+                put("itemId", edit.cid)
+                if (meName.isNotBlank()) put("userName", meName)
+                put("text", resolvedText)
+                put(
+                    "quotes",
+                    org.json.JSONArray(
+                        currentQuotes.map { q ->
+                            org.json.JSONObject()
+                                .put("id", q.id)
+                                .put("text", q.snapshot)
+                                .put("comment", q.comment)
+                        },
+                    ),
+                )
+                put("retainedIds", org.json.JSONArray(currentKept.map { it.editId }))
+                put("attachmentBlocks", org.json.JSONArray(uploadedBlocks))
+                put("configChanged", configChanged)
+                if (configChanged) {
+                    put("modelId", org.json.JSONObject().put("value", currentModel ?: org.json.JSONObject.NULL))
+                    put("reasoningEffort", org.json.JSONObject().put("value", currentEffort ?: org.json.JSONObject.NULL))
+                    if (currentMode != null) put("modeId", currentMode)
+                    put("agentRoleId", org.json.JSONObject().put("value", currentRoleId ?: org.json.JSONObject.NULL))
+                    val optJson = org.json.JSONObject()
+                    for ((k, v) in currentOptions) {
+                        if (v is Boolean || v is String) optJson.put(k, v)
+                    }
+                    put("configOptionValues", optJson)
+                    if (effortConfigId != null) put("reasoningEffortConfigId", effortConfigId)
+                }
+            }
+            try {
+                val result = repository.manageQueue(scope, payload)
+                when (result.state) {
+                    "ok" -> {
+                        queueEdit = null
+                        restoreStashedComposer(edit)
+                    }
+                    "gone" -> {
+                        restoreStashedRunConfig(edit.stashedRunConfig)
+                        queueEdit = null
+                        snackbar.showSnackbar(queueEditTargetGoneDraft)
+                    }
+                    else -> {
+                        queueEdit = queueEdit?.copy(saving = false)
+                        snackbar.showSnackbar(if (result.reason == "empty") queueEditEmptyText else queueEditFailed)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                queueEdit = queueEdit?.copy(saving = false)
+                snackbar.showSnackbar(queueEditFailed)
+            }
+        }
+    }
+
+    val handleQueueAction: (QueueRowAction) -> Unit = handle@{ action ->
+        when (action) {
+            QueueRowAction.FocusEdit -> runCatching { composerFocusRequester.requestFocus() }
+            is QueueRowAction.Details -> inspectingQueued = action.item
+            is QueueRowAction.Edit -> {
+                if (!canMutateQueue || queueBusy || queueEdit != null) return@handle
+                val item = action.item
+                queueBusy = true
+                coroutines.launch {
+                    try {
+                        val result = repository.manageQueue(
+                            scope,
+                            org.json.JSONObject()
+                                .put("action", "lock")
+                                .put("sessionId", id)
+                                .put("itemId", item.cid),
+                        )
+                        when (result.state) {
+                            "ok" -> {
+                                val stashedField = field
+                                val stashedAttachments = attachments
+                                val stashedQuotes = quotes
+                                val stash = ComposerRunConfigStash(
+                                    modelId = chosenModel,
+                                    effort = chosenEffort,
+                                    modeId = chosenMode,
+                                    optionValues = chosenOptions,
+                                    pickedRole = (pickedRole as? SessionRoles.Pick.Role)?.id,
+                                    rolePicked = pickedRole != null,
+                                    chosen = chosen,
+                                )
+                                val applied = applyQueuedRunConfig(item.runConfig, modelId, effort, modeId, optionValues)
+                                val itemRoleId = item.runConfig?.agentRoleId
+                                chosenModel = applied.first
+                                chosenEffort = applied.second
+                                chosenMode = applied.third
+                                chosenOptions = applied.fourth
+                                chosen = true
+                                pickedRole = if (itemRoleId != null) SessionRoles.Pick.Role(itemRoleId) else SessionRoles.Pick.None
+                                prompt = item.editText
+                                field = androidx.compose.ui.text.input.TextFieldValue(
+                                    item.editText,
+                                    androidx.compose.ui.text.TextRange(item.editText.length),
+                                )
+                                attachments = emptyList()
+                                quotes = item.quotes.map { MessageQuoteCard(it.id, it.text, it.comment) }
+                                queueEdit = QueueEditState(
+                                    cid = item.cid,
+                                    id = item.id,
+                                    position = action.position,
+                                    keptAttachments = item.attachments,
+                                    original = item,
+                                    stashedPrompt = stashedField,
+                                    stashedAttachments = stashedAttachments,
+                                    stashedQuotes = stashedQuotes,
+                                    stashedRunConfig = stash,
+                                    initialModelId = applied.first,
+                                    initialEffort = applied.second,
+                                    initialModeId = applied.third,
+                                    initialOptionValues = applied.fourth,
+                                    initialRoleId = itemRoleId,
+                                )
+                                runCatching { composerFocusRequester.requestFocus() }
+                            }
+                            "gone" -> snackbar.showSnackbar(queueEditTargetGone)
+                            else -> snackbar.showSnackbar(queueEditFailed)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        snackbar.showSnackbar(queueEditFailed)
+                    } finally {
+                        queueBusy = false
+                    }
+                }
+            }
+            is QueueRowAction.MoveToTop, is QueueRowAction.MoveUp, is QueueRowAction.MoveDown -> {
+                if (!canMutateQueue || queueBusy || queueEdit != null) return@handle
+                val item = when (action) {
+                    is QueueRowAction.MoveToTop -> action.item
+                    is QueueRowAction.MoveUp -> action.item
+                    is QueueRowAction.MoveDown -> action.item
+                    else -> return@handle
+                }
+                val cids = queuedMessages.map { it.cid }.toMutableList()
+                val idx = cids.indexOf(item.cid)
+                if (idx < 0) return@handle
+                val targetIdx = when (action) {
+                    is QueueRowAction.MoveToTop -> 0
+                    is QueueRowAction.MoveUp -> idx - 1
+                    is QueueRowAction.MoveDown -> idx + 1
+                    else -> idx
+                }
+                if (targetIdx < 0 || targetIdx >= cids.size || targetIdx == idx) return@handle
+                cids.removeAt(idx)
+                cids.add(targetIdx, item.cid)
+                queueBusy = true
+                coroutines.launch {
+                    try {
+                        val result = repository.manageQueue(
+                            scope,
+                            org.json.JSONObject()
+                                .put("action", "reorder")
+                                .put("sessionId", id)
+                                .put("orderedIds", org.json.JSONArray(cids)),
+                        )
+                        if (result.state != "ok" && result.state != "gone") {
+                            snackbar.showSnackbar(queueReorderFailed)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        snackbar.showSnackbar(queueReorderFailed)
+                    } finally {
+                        queueBusy = false
+                    }
+                }
+            }
+            is QueueRowAction.Remove -> {
+                if (!canMutateQueue || queueBusy) return@handle
+                val item = action.item
+                queueBusy = true
+                coroutines.launch {
+                    try {
+                        val result = repository.manageQueue(
+                            scope,
+                            org.json.JSONObject()
+                                .put("action", "remove")
+                                .put("sessionId", id)
+                                .put("itemId", item.cid),
+                        )
+                        if (result.state != "ok" && result.state != "gone") {
+                            snackbar.showSnackbar(queueRemoveFailed)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        snackbar.showSnackbar(queueRemoveFailed)
+                    } finally {
+                        queueBusy = false
+                    }
+                }
+            }
+            is QueueRowAction.SendNow -> {
+                if (!canMutateQueue || queueBusy) return@handle
+                val machineId = session?.machineId ?: return@handle
+                val item = action.item
+                queueBusy = true
+                coroutines.launch {
+                    try {
+                        val payload = org.json.JSONObject()
+                            .put("action", "send")
+                            .put("sessionId", id)
+                            .put("machineId", machineId)
+                            .put("itemId", item.cid)
+                        if (meName.isNotBlank()) payload.put("userName", meName)
+                        val result = repository.manageQueue(scope, payload)
+                        if (result.state != "ok" && result.state != "gone") {
+                            snackbar.showSnackbar(queueSendFailed)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        snackbar.showSnackbar(queueSendFailed)
+                    } finally {
+                        queueBusy = false
+                    }
+                }
+            }
+            is QueueRowAction.Steer -> {
+                if (!controlReady || queueBusy) return@handle
+                val turnId = runningTurn ?: return@handle
+                val machineId = session?.machineId ?: return@handle
+                val item = action.item
+                val nativeSteer = capability?.steer == true
+                queueBusy = true
+                coroutines.launch {
+                    try {
+                        val result = repository.steer(
+                            scope = scope,
+                            sessionId = id,
+                            machineId = machineId,
+                            turnId = turnId,
+                            messageId = item.id,
+                            interrupt = !nativeSteer,
+                        )
+                        if (result.state != "applied") {
+                            snackbar.showSnackbar(queueSteerFailed)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        snackbar.showSnackbar(queueSteerFailed)
+                    } finally {
+                        queueBusy = false
+                    }
+                }
+            }
+        }
+    }
     val prUpdates = remember(scope, id) { SessionPullRequestUpdates() }
     // Bumped when a merge state read after Ready for review lands, so the bar recomposes.
     var mergeObserved by remember(scope, id) { mutableIntStateOf(0) }
@@ -1077,7 +1510,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var browserEntry by remember(scope, id) { mutableStateOf(application.previewCache.browser(scope, id)) }
     var browserBusy by remember(scope, id) { mutableStateOf(false) }
     var browserCheckJob by remember(scope, id) { mutableStateOf<Job?>(null) }
-    val composerFocusRequester = remember(id) { androidx.compose.ui.focus.FocusRequester() }
     DisposableEffect(scope, id) { onDispose { browserCheckJob?.cancel() } }
     val openDevice: (DevicePlatform) -> Unit = { platform ->
         if (platform == DevicePlatform.IOS && context.machineSimulator == "upgrade-required") { simulatorUpgrade = true }
@@ -1649,6 +2081,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                         color = LodyTheme.colors.textSecondary,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.xs).testTag("session-free-turn-notice"),
                     )
+                    if (context.session?.isTabClosed != true && queueRows.isNotEmpty()) {
+                        ChatQueueSheet(
+                            items = queueRows,
+                            canMutate = canMutateQueue && !queueBusy,
+                            running = running || runningTurn != null,
+                            canSteerNow = controlReady && runningTurn != null && !queueBusy && !context.readOnly,
+                            nativeSteerAvailable = capability?.steer == true,
+                            editingCid = queueEdit?.cid,
+                            onAction = handleQueueAction,
+                        )
+                    }
                     if (context.session?.isTabClosed != true) ChatComposer(
                         field,
                         usage = if (chosen && modelId != usage?.modelId) usage?.copy(quota = null) else usage,
@@ -1677,7 +2120,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                         },
                         onPickFiles = { filePicker.launch(arrayOf("*/*")) },
-                        mcp = composerMcpState,
+                        mcp = if (queueEdit != null) null else composerMcpState,
                         onToggleMcpServer = { serverId ->
                             pickedMcpIds = SessionMcpSelection.toggled(selectedMcpIds, serverId)
                         },
@@ -1687,6 +2130,14 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                         onRemoveQuote = { removed -> quotes = quotes.filterNot { it.id == removed } },
                         onSend = send,
                         onStop = stop,
+                        queueEdit = queueEdit,
+                        onCancelQueueEdit = cancelQueueEdit,
+                        onRemoveKeptAttachment = { editId ->
+                            queueEdit = queueEdit?.let { current ->
+                                current.copy(keptAttachments = current.keptAttachments.filterNot { it.editId == editId })
+                            }
+                        },
+                        onSaveQueueEdit = saveQueueEdit,
                     )
                 }
                 // Docked between the prompt and the keyboard; rows never take focus, so the keyboard stays.
@@ -1728,6 +2179,34 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 onRemove = { quotes = quotes.filterNot { it.id == editing.cardId }; quoteEditor = null },
             )
         }
+    }
+    inspectingQueued?.let { item ->
+        val rc = item.runConfig
+        val rcModelId = rc?.modelId
+        val rcModeId = rc?.modeId
+        val summary = DescribedQueuedRunConfig(
+            agentLabel = options?.agents?.firstOrNull { it.id == session?.agentConfigId }?.name ?: agentName.takeIf { it.isNotBlank() },
+            roleName = rc?.agentRoleId?.let { rid -> roleItems.firstOrNull { it.role.id == rid }?.role?.name ?: rid },
+            modelLabel = rcModelId?.let { mid -> capability?.models?.firstOrNull { it.id == mid }?.name ?: mid },
+            reasoningLabel = rc?.effort?.takeIf { !it.equals("default", ignoreCase = true) },
+            modeLabel = rcModeId?.let { mid -> (permission?.options ?: capability?.modes.orEmpty()).firstOrNull { it.id == mid }?.name ?: mid },
+            planOn = rc?.configOptionValues?.let { capability?.planOn(it) == true } ?: false,
+            fastOn = rc?.configOptionValues?.let { capability?.fastOn(it, rcModelId) == true } ?: false,
+        )
+        val senderName = item.userId?.let { uid -> members[uid]?.name?.takeIf { it.isNotBlank() } }
+            ?: item.userName?.takeIf { it.isNotBlank() }
+            ?: item.userId?.takeIf { it == context.me?.id }?.let { context.me?.name }
+        QueuedMessageDetailsSheet(
+            item = item,
+            senderName = senderName,
+            summary = summary,
+            editDisabled = !canMutateQueue || queueBusy || queueEdit != null || item.isEditing,
+            onDismiss = { inspectingQueued = null },
+            onEdit = {
+                val idx = queuedMessages.indexOfFirst { it.cid == item.cid }
+                if (idx >= 0) handleQueueAction(QueueRowAction.Edit(item, idx + 1))
+            },
+        )
     }
     if (runConfig && session != null) {
         ModalBottomSheet(
@@ -2159,10 +2638,15 @@ internal fun ChatComposer(
     /** The Free session reached its turn limit, so the closed composer says so instead of "connecting". */
     quotaLocked: Boolean = false,
     sending: Boolean = false,
+    queueEdit: QueueEditState? = null,
+    onCancelQueueEdit: () -> Unit = {},
+    onRemoveKeptAttachment: (String) -> Unit = {},
+    onSaveQueueEdit: () -> Unit = {},
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    val active = enabled && !sending
+    val isQueueEditing = queueEdit != null
+    val active = enabled && !sending && queueEdit?.saving != true
     // Web: "Work with <assistant>" — the Agent Role when one is, else the conversation's agent.
     val workWith = roleName ?: agentName
     val placeholder = when {
@@ -2172,7 +2656,7 @@ internal fun ChatComposer(
         else -> stringResource(R.string.create_composer_placeholder_agent, workWith)
     }
     var focused by remember { mutableStateOf(false) }
-    val expanded = focused || attachments.isNotEmpty() || quotes.isNotEmpty()
+    val expanded = focused || attachments.isNotEmpty() || quotes.isNotEmpty() || isQueueEditing
     // Dismissing the keyboard (Back, swipe) also ends editing.
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     @OptIn(ExperimentalLayoutApi::class)
@@ -2184,9 +2668,14 @@ internal fun ChatComposer(
     )
     val shape = RoundedCornerShape(radius)
     val runConfigLabel = stringResource(R.string.chat_run_config)
-    val showStop = stoppable && prompt.text.isBlank() && attachments.isEmpty() && quotes.isEmpty()
-    // A quote card alone is a message.
-    val ready = if (showStop) !stopping else active && (prompt.text.isNotBlank() || attachments.isNotEmpty() || quotes.isNotEmpty())
+    val showStop = !isQueueEditing && stoppable && prompt.text.isBlank() && attachments.isEmpty() && quotes.isEmpty()
+    val hasContent = prompt.text.isNotBlank() || attachments.isNotEmpty() || quotes.isNotEmpty() || (queueEdit?.keptAttachments?.isNotEmpty() == true)
+    // A quote card or retained attachment alone is a message.
+    val ready = when {
+        isQueueEditing -> active && hasContent
+        showStop -> !stopping
+        else -> active && hasContent
+    }
 
     @Composable
     fun Plus() {
@@ -2207,16 +2696,26 @@ internal fun ChatComposer(
         }
     }
 
-    // Stop takes Send's place while a turn runs and nothing is typed (web); the glyphs cross-fade
-    // and the fill follows, so the button never jumps.
+    // Stop takes Send's place while a turn runs and nothing is typed (web); Save takes its place while editing a queued message.
     @Composable
     fun Send() {
-        val label = stringResource(if (showStop) R.string.chat_stop else R.string.create_send)
+        val label = stringResource(
+            when {
+                isQueueEditing -> R.string.chat_queue_save_edit
+                showStop -> R.string.chat_stop
+                else -> R.string.create_send
+            },
+        )
         val fill by androidx.compose.animation.animateColorAsState(
             when { showStop -> colors.textPrimary; ready -> colors.accentSolid; else -> colors.fillSecondary }, label = "send-fill",
         )
         LodyFilledIconButton(
-            onClick = if (showStop) onStop else onSend, enabled = ready,
+            onClick = when {
+                isQueueEditing -> onSaveQueueEdit
+                showStop -> onStop
+                else -> onSend
+            },
+            enabled = ready,
             modifier = Modifier.padding(LodySpacing.xxs).size(LodySize.controlSm)
                 .semantics { contentDescription = label },
             colors = IconButtonDefaults.filledIconButtonColors(
@@ -2225,9 +2724,22 @@ internal fun ChatComposer(
                 disabledContentColor = colors.iconTertiary,
             ),
         ) {
-            androidx.compose.animation.Crossfade(showStop, label = "send-stop") { stop ->
-                if (stop) Icon(LodyIcons.Stop, contentDescription = null, tint = colors.bgBase, modifier = Modifier.size(LodyIconSize.sm))
-                else Icon(LodyIcons.Send, contentDescription = null, tint = if (ready) colors.textOnAccent else colors.iconTertiary, modifier = Modifier.size(LodyIconSize.sm))
+            when {
+                isQueueEditing && queueEdit?.saving == true -> CircularProgressIndicator(
+                    modifier = Modifier.size(LodyIconSize.xs),
+                    strokeWidth = 2.dp,
+                    color = colors.textOnAccent,
+                )
+                isQueueEditing -> Icon(
+                    LodyIcons.Check,
+                    contentDescription = null,
+                    tint = if (ready) colors.textOnAccent else colors.iconTertiary,
+                    modifier = Modifier.size(LodyIconSize.sm),
+                )
+                else -> androidx.compose.animation.Crossfade(showStop, label = "send-stop") { stop ->
+                    if (stop) Icon(LodyIcons.Stop, contentDescription = null, tint = colors.bgBase, modifier = Modifier.size(LodyIconSize.sm))
+                    else Icon(LodyIcons.Send, contentDescription = null, tint = if (ready) colors.textOnAccent else colors.iconTertiary, modifier = Modifier.size(LodyIconSize.sm))
+                }
             }
         }
     }
@@ -2243,6 +2755,13 @@ internal fun ChatComposer(
                 .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow))
                 .padding(LodySpacing.xs),
         ) {
+            if (queueEdit != null) {
+                QueueEditBanner(
+                    edit = queueEdit,
+                    onCancel = onCancelQueueEdit,
+                    onRemoveKept = onRemoveKeptAttachment,
+                )
+            }
             // Picked attachments, one removable chip each, then quote cards, above the prompt (web / iOS attachment stack).
             androidx.compose.animation.AnimatedVisibility(
                 attachments.isNotEmpty() || quotes.isNotEmpty(),

@@ -210,6 +210,23 @@ class ChatRepository(
         owner.use(scope) { it.execute(RuntimeCommand.StopTurn(sessionId, machineId, turnId)) }
     }
 
+    /** Steers the running turn with a queued item; never retried. */
+    suspend fun steer(
+        scope: RuntimeScope,
+        sessionId: String,
+        machineId: String,
+        turnId: String,
+        messageId: String,
+        interrupt: Boolean = false,
+    ): RuntimeResult.TurnControlled = owner.use(scope) {
+        it.execute(RuntimeCommand.SteerTurn(sessionId, machineId, turnId, messageId, interrupt)) as RuntimeResult.TurnControlled
+    }
+
+    /** Mutates the watched session's message queue (remove, reorder, lock, unlock, save, send). */
+    suspend fun manageQueue(scope: RuntimeScope, payload: org.json.JSONObject): RuntimeResult.QueueManaged = owner.use(scope) {
+        it.execute(RuntimeCommand.ManageMessageQueue(payload)) as RuntimeResult.QueueManaged
+    }
+
     /** Saves / creates or dismisses an Agent's proposal; a write, never retried (failures throw their code). */
     suspend fun decideProposal(scope: RuntimeScope, sessionId: String, entryId: String, itemId: String, accept: Boolean) {
         owner.use(scope) { it.execute(RuntimeCommand.DecideProposal(sessionId, entryId, itemId, accept)) }

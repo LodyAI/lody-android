@@ -269,5 +269,18 @@ test('status view commands, presets, read receipts and the read-only start satis
  await assert.rejects(bridge.mcpCatalog({workspaceId:''}),/invalid_params/);
  assert.equal(runtimeCalls.sendTurn.params.safeParse({workspaceId:'workspace',sessionId:'s',id:'t',userId:'u',machineId:'m',cliType:'builtin',agentType:'codex',text:'hi',mcpServerIds:['m1'],billingEntitlement:null}).success,true);
  assert.equal(runtimeCalls.sendTurn.params.safeParse({workspaceId:'workspace',sessionId:'s',id:'t',userId:'u',machineId:'m',cliType:'builtin',agentType:'codex',text:'hi',mcpServerIds:[],billingEntitlement:null}).success,true);
+ // Message queue management actions satisfy the shared contract and refuse invalid shapes.
+ for(const action of [
+  {action:'remove',sessionId:'s',itemId:'cid:1@p:Map'},
+  {action:'reorder',sessionId:'s',orderedIds:['cid:2@p:Map','cid:1@p:Map']},
+  {action:'lock',sessionId:'s',itemId:'cid:1@p:Map'},
+  {action:'unlock',sessionId:'s',itemId:'cid:1@p:Map'},
+  {action:'save',sessionId:'s',itemId:'cid:1@p:Map',userId:'u',text:'updated',retainedIds:['kept:0'],attachmentBlocks:[],configChanged:true,modelId:{value:'m1'},reasoningEffort:{value:'high'},modeId:'plan',agentRoleId:{value:null},configOptionValues:{plan:true}},
+  {action:'send',sessionId:'s',machineId:'m',itemId:'cid:1@p:Map',userId:'u'},
+ ]){
+  assert.deepEqual(await bridge.manageMessageQueue(action),{},action.action);
+ }
+ await assert.rejects(bridge.manageMessageQueue({action:'remove',sessionId:'s',itemId:''}),/invalid_params/);
+ assert.equal(runtimeCalls.controlTurn.params.safeParse({sessionId:'s',machineId:'m',turnId:'t1',action:'steer',messageId:'q1',interrupt:false}).success,true);
  delete globalThis.androidRuntimeMessage;
 });

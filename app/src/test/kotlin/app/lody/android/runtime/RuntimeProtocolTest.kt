@@ -398,4 +398,34 @@ class RuntimeProtocolTest {
    RuntimeProtocol.workspaceChanges(JSONObject("""{"status":"unavailable","reason":"offline"}""")),
   )
  }
+ @Test fun queuedMessagesRetainIdentityAttachmentsQuotesAndRunConfig() {
+  val body = """{"v":1,"status":"live","entries":[],"queuedMessages":[
+   {"cid":"cid:1@peer:Map","id":"t1","task":"Fix tests","displayText":"Fix tests","editText":"Fix tests","paused":true,"isEditing":true,"editingStartedAt":1700000000000,"steering":false,"canSteer":true,"userId":"u1","userName":"Ada","timestamp":"2026-11-29T08:00:00Z",
+    "quotes":[{"id":"q1","text":"Line 1","comment":"check"}],
+    "attachments":[{"editId":"kept:0","type":"file","fileName":"report.md","fileId":"f1"}],
+    "runConfig":{"modelId":"claude-sonnet","modeId":"plan","effort":"high","agentRoleId":"r1","agentRoleName":"Reviewer","configOptionValues":{"plan":true,"custom":"v"}}},
+   {"cid":"","id":"dropped","task":"ignored"}
+  ]}"""
+  val snapshot = (RuntimeProtocol.event(JSONObject().put("type", "session").put("sessionId", "s").put("session", body)) as RuntimeEvent.SessionUpdated).snapshot
+  val item = snapshot.queuedMessages.single()
+  assertEquals("cid:1@peer:Map", item.cid)
+  assertEquals("t1", item.id)
+  assertTrue(item.paused)
+  assertTrue(item.isEditing)
+  assertEquals(1700000000000L, item.editingStartedAt)
+  assertEquals(listOf(QueuedQuote("q1", "Line 1", "check")), item.quotes)
+  assertEquals("report.md", item.attachments.single().displayName)
+  assertEquals("kept:0", item.attachments.single().editId)
+  val rc = item.runConfig!!
+  assertEquals("claude-sonnet", rc.modelId)
+  assertEquals("plan", rc.modeId)
+  assertEquals("high", rc.effort)
+  assertEquals("r1", rc.agentRoleId)
+  assertEquals(true, rc.configOptionValues["plan"])
+  val applied = app.lody.android.chat.applyQueuedRunConfig(rc, "fallback-m", "low", "auto", mapOf("fast" to false))
+  assertEquals("claude-sonnet", applied.first)
+  assertEquals("high", applied.second)
+  assertEquals("plan", applied.third)
+  assertEquals(mapOf<String, Any>("fast" to false, "plan" to true, "custom" to "v"), applied.fourth)
+ }
 }

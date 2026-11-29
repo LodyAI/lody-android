@@ -134,11 +134,76 @@ internal object RuntimeProtocol {
                     mcpServerIds = mcpServerIds,
                 )
             }
+            val queuedMessages = envelope.optJSONArray("queuedMessages")?.objects()?.mapNotNull { item ->
+                val cid = (item.opt("cid") as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val itemId = (item.opt("id") as? String)?.takeIf { it.isNotBlank() } ?: cid
+                val task = item.optString("task")
+                val displayText = item.optString("displayText").ifEmpty { task }
+                val editText = item.optString("editText").ifEmpty { task }
+                val quotes = item.optJSONArray("quotes")?.objects()?.mapNotNull { q ->
+                    val qid = (q.opt("id") as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val qtext = (q.opt("text") as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    QueuedQuote(qid, qtext, q.optString("comment"))
+                }.orEmpty()
+                val attachments = item.optJSONArray("attachments")?.objects()?.mapNotNull { att ->
+                    val editId = (att.opt("editId") as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val type = (att.opt("type") as? String)?.takeIf { it.isNotBlank() } ?: "file"
+                    QueuedAttachment(
+                        editId = editId,
+                        type = type,
+                        fileName = (att.opt("fileName") as? String)?.takeIf { it.isNotBlank() },
+                        imageId = (att.opt("imageId") as? String)?.takeIf { it.isNotBlank() },
+                        fileId = (att.opt("fileId") as? String)?.takeIf { it.isNotBlank() },
+                        mimeType = (att.opt("mimeType") as? String)?.takeIf { it.isNotBlank() },
+                        sizeBytes = (att.opt("sizeBytes") as? Number)?.toLong(),
+                        storageSessionId = (att.opt("storageSessionId") as? String)?.takeIf { it.isNotBlank() },
+                        path = (att.opt("path") as? String)?.takeIf { it.isNotBlank() },
+                        lineNumber = (att.opt("lineNumber") as? Number)?.toInt(),
+                    )
+                }.orEmpty()
+                val runConfig = item.optJSONObject("runConfig")?.let { rc ->
+                    fun rcField(key: String) = (rc.opt(key) as? String)?.takeIf { it.isNotBlank() }
+                    val rcOptions = rc.optJSONObject("configOptionValues")?.let { values ->
+                        values.keys().asSequence().mapNotNull { key ->
+                            val value = values.opt(key)
+                            if (value is String || value is Boolean) key to value else null
+                        }.toMap()
+                    }.orEmpty()
+                    QueuedRunConfig(
+                        modelId = rcField("modelId"),
+                        modeId = rcField("modeId"),
+                        effort = rcField("effort"),
+                        configOptionValues = rcOptions,
+                        agentRoleId = rcField("agentRoleId"),
+                        roleKnown = rc.has("agentRoleId"),
+                        agentRoleName = rcField("agentRoleName"),
+                    )
+                }
+                QueuedMessage(
+                    cid = cid,
+                    id = itemId,
+                    task = task,
+                    displayText = displayText,
+                    editText = editText,
+                    quotes = quotes,
+                    attachments = attachments,
+                    userId = (item.opt("userId") as? String)?.takeIf { it.isNotBlank() },
+                    userName = (item.opt("userName") as? String)?.takeIf { it.isNotBlank() },
+                    timestamp = (item.opt("timestamp") as? String)?.takeIf { it.isNotBlank() },
+                    paused = item.optBoolean("paused"),
+                    isEditing = item.optBoolean("isEditing"),
+                    editingStartedAt = (item.opt("editingStartedAt") as? Number)?.toLong(),
+                    steering = item.optBoolean("steering"),
+                    canSteer = if (item.has("canSteer")) item.optBoolean("canSteer") else true,
+                    runConfig = runConfig,
+                )
+            }.orEmpty()
             val status = envelope.text("status")
             RuntimeEvent.SessionUpdated(SessionSnapshot(
                 id = message.text("sessionId"),
                 status = status,
                 messages = entries + pending,
+                queuedMessages = queuedMessages,
                 composer = composer,
                 usage = SessionUsageJson.parse(envelope.optJSONObject("usage")),
                 preview = PreviewJson.summary(envelope.optJSONObject("preview")),

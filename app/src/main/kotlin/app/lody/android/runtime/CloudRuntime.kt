@@ -102,6 +102,16 @@ sealed interface RuntimeCommand {
     data class ShortcutBody(val id: String) : RuntimeCommand
     /** Stops the watched session's running turn (upstream `controlTurn`). A write, never retried. */
     data class StopTurn(val sessionId: String, val machineId: String, val turnId: String) : RuntimeCommand
+    /** Steers the running turn with a queued item (upstream `controlTurn` action=`steer`). */
+    data class SteerTurn(
+        val sessionId: String,
+        val machineId: String,
+        val turnId: String,
+        val messageId: String,
+        val interrupt: Boolean = false,
+    ) : RuntimeCommand
+    /** Queue mutations on the watched session (remove, reorder, lock, unlock, save, send). */
+    data class ManageMessageQueue(val payload: org.json.JSONObject) : RuntimeCommand
     data class MessageAction(val kind: String, val payload: org.json.JSONObject, val billing: org.json.JSONObject? = null) : RuntimeCommand
     /** The workspace's schedules and the zones their rules are authored in. Read only. */
     data object ListSchedules : RuntimeCommand
@@ -171,6 +181,8 @@ sealed interface RuntimeResult {
     data class Plan(val tier: String?) : RuntimeResult
     /** Upstream send state (`sent` / `queued` / `not_sent` / `unknown`); a machine ACK is delivery only. */
     data class Sent(val state: String, val reason: String? = null) : RuntimeResult
+    data class TurnControlled(val state: String, val reason: String? = null) : RuntimeResult
+    data class QueueManaged(val state: String, val reason: String? = null) : RuntimeResult
     /** Authoritative pending-input reconciliation outcome (`pending` / `accepted` / `queued` / `settled` / `not_saved` / `terminal`). */
     data class PendingInputRetried(val state: String) : RuntimeResult
     data object Accepted : RuntimeResult
@@ -510,11 +522,65 @@ data class RoostHistorySync(
         get() = (phase != Phase.Idle && phase != Phase.Ready) || (source == Source.Streams && newerVersionPending)
 }
 
+data class QueuedAttachment(
+    val editId: String,
+    val type: String,
+    val fileName: String? = null,
+    val imageId: String? = null,
+    val fileId: String? = null,
+    val mimeType: String? = null,
+    val sizeBytes: Long? = null,
+    val storageSessionId: String? = null,
+    val path: String? = null,
+    val lineNumber: Int? = null,
+) {
+    val displayName: String
+        get() = fileName?.takeIf { it.isNotBlank() }
+            ?: path?.takeIf { it.isNotBlank() }?.let { if (lineNumber != null) "$it:$lineNumber" else it }
+            ?: type
+}
+
+data class QueuedQuote(
+    val id: String,
+    val text: String,
+    val comment: String = "",
+)
+
+data class QueuedRunConfig(
+    val modelId: String? = null,
+    val modeId: String? = null,
+    val effort: String? = null,
+    val configOptionValues: Map<String, Any> = emptyMap(),
+    val agentRoleId: String? = null,
+    val roleKnown: Boolean = false,
+    val agentRoleName: String? = null,
+)
+
+data class QueuedMessage(
+    val cid: String,
+    val id: String,
+    val task: String,
+    val displayText: String,
+    val editText: String,
+    val quotes: List<QueuedQuote> = emptyList(),
+    val attachments: List<QueuedAttachment> = emptyList(),
+    val userId: String? = null,
+    val userName: String? = null,
+    val timestamp: String? = null,
+    val paused: Boolean = false,
+    val isEditing: Boolean = false,
+    val editingStartedAt: Long? = null,
+    val steering: Boolean = false,
+    val canSteer: Boolean = true,
+    val runConfig: QueuedRunConfig? = null,
+)
+
 /** [preview]: the session's managed web preview candidate, null without one. */
 data class SessionSnapshot(
     val id: String,
     val status: String,
     val messages: List<SessionMessage>,
+    val queuedMessages: List<QueuedMessage> = emptyList(),
     val composer: RunChoice? = null,
     val usage: SessionUsage? = null,
     val preview: BrowserPreview? = null,

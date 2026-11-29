@@ -256,6 +256,21 @@ open class WebViewRuntime internal constructor(
             call("controlTurn", JSONArray().put(command.sessionId).put(command.machineId).put(command.turnId), CommandDeadline.WRITE)
             RuntimeResult.Accepted
         }
+        is RuntimeCommand.SteerTurn -> {
+            val args = JSONArray()
+                .put(command.sessionId)
+                .put(command.machineId)
+                .put(command.turnId)
+                .put("steer")
+                .put(command.messageId)
+                .put(command.interrupt)
+            val value = call("controlTurn", args, CommandDeadline.WRITE) as? JSONObject ?: JSONObject()
+            RuntimeResult.TurnControlled(value.optString("state", "unknown"), value.optString("reason").ifBlank { null })
+        }
+        is RuntimeCommand.ManageMessageQueue -> {
+            val value = call("manageMessageQueue", JSONArray().put(command.payload), CommandDeadline.WRITE) as? JSONObject ?: JSONObject()
+            RuntimeResult.QueueManaged(value.optString("state", "unknown"), value.optString("reason").ifBlank { null })
+        }
         // The runtime's own 330 s / 100 s budgets end first; these deadlines only fence a lost reply.
         is RuntimeCommand.SessionPreview -> {
             val args = JSONArray().put(command.sessionId).put(command.action.wire)
