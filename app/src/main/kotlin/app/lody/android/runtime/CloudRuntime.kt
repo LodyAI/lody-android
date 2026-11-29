@@ -427,6 +427,7 @@ data class SendTextRequest(
     val modelId: String? = null,
     val modeId: String? = null,
     val effort: String? = null,
+    val reasoningEffortConfigId: String? = null,
     val explicitChoice: Boolean = false,
     /** Uploaded attachment blocks (`image` / `file`, server references only), in order. */
     val attachments: List<org.json.JSONObject> = emptyList(),
@@ -525,6 +526,7 @@ data class SessionSnapshot(
     val controlReady: Boolean = status == "live",
     val historySync: RoostHistorySync? = null,
     val historyStart: Int? = null,
+    val composerTurnKey: String? = null,
 )
 sealed interface RuntimeEvent {
     data class ProvidersChanged(val machineId: String) : RuntimeEvent

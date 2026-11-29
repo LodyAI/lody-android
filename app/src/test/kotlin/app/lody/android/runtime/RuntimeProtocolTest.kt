@@ -233,10 +233,11 @@ class RuntimeProtocolTest {
   assertEquals(RuntimeEvent.McpCatalogChanged, RuntimeProtocol.event(JSONObject().put("type", "mcpCatalogChanged")))
  }
  @Test fun composerChoiceAndUserAttachmentsAreParsed() {
-  val body="""{"v":1,"status":"live","composer":{"modelId":"gpt","modeId":"plan","effort":"high","configOptionValues":{"fast":true}},"entries":[{"id":"u","role":"user","finished":true,"items":[{"type":"image_group","images":[{"id":"i1","fileName":"a.png"},{"id":"i2","fileName":"b.png"}]},{"type":"file","file":{"id":"f1","fileName":"notes.md","storageSessionId":"parent","transport":"r2","sizeBytes":12}}]}]}"""
+  val body="""{"v":1,"status":"live","composerTurnKey":"turn:u","composer":{"modelId":"gpt","modeId":"plan","effort":"high","configOptionValues":{"fast":true}},"entries":[{"id":"u","role":"user","finished":true,"items":[{"type":"image_group","images":[{"id":"i1","fileName":"a.png"},{"id":"i2","fileName":"b.png"}]},{"type":"file","file":{"id":"f1","fileName":"notes.md","storageSessionId":"parent","transport":"r2","sizeBytes":12}}]}]}"""
   val snapshot=(RuntimeProtocol.event(JSONObject().put("type","session").put("sessionId","s").put("session",body)) as RuntimeEvent.SessionUpdated).snapshot
   // Agent switches (Fast) come back so the chip and sheet reopen on them; no Role was said.
   assertEquals(RunChoice("gpt","plan","high",mapOf("fast" to true)),snapshot.composer)
+  assertEquals("turn:u",snapshot.composerTurnKey)
   // An attachment-only user turn stays in the transcript; pictures keep their image and
   // uploaded files what opening them needs: id, storing session, transport and size.
   val notes=app.lody.android.chat.SessionFileRef("f1","notes.md","parent","r2",12)

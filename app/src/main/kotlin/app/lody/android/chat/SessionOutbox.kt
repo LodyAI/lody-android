@@ -55,6 +55,7 @@ class SessionOutbox(
         val persist: Boolean,
         val phase: String = "waiting",
         val reason: String? = null,
+        val reasoningEffortConfigId: String? = null,
     ) {
         val blocksInput: Boolean
             get() = phase == "waiting" || phase == "sending" || phase == "unknown" || phase == "uploaded"
@@ -263,8 +264,9 @@ class SessionOutbox(
             resume = record.resume,
             queue = queue,
             modelId = record.modelId,
-            modeId = record.modeId,
+            modeId = if (record.explicitChoice) record.modeId else null,
             effort = record.effort,
+            reasoningEffortConfigId = record.reasoningEffortConfigId,
             explicitChoice = record.explicitChoice,
             attachments = blocks,
             role = record.role,
@@ -351,6 +353,7 @@ class SessionOutbox(
         if (record.modelId != null) put("modelId", record.modelId)
         if (record.modeId != null) put("modeId", record.modeId)
         if (record.effort != null) put("effort", record.effort)
+        if (record.reasoningEffortConfigId != null) put("reasoningEffortConfigId", record.reasoningEffortConfigId)
         put("explicitChoice", record.explicitChoice)
         when (val r = record.role) {
             RoleSend.Inherit -> put("roleKind", "inherit")
@@ -439,6 +442,7 @@ class SessionOutbox(
             persist = true,
             phase = json.optString("phase", "waiting"),
             reason = json.opt("reason") as? String,
+            reasoningEffortConfigId = (json.opt("reasoningEffortConfigId") as? String)?.takeIf { it.isNotBlank() },
         )
     }
 

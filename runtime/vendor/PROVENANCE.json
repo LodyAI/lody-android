@@ -651,5 +651,18 @@
       "src/runtime/session.ts"
     ],
     "note": "Adds workspace mcpCatalog read (servers + projectMcpDefault overrides without secrets), mcpCatalogChanged event on workspace stream updates, composer.mcpServerIds projection in session envelopes, explicit mcpServerIds on SendTurnParams/sendTurn, and projectMcpDefault fallback in sessionMcpSelection. Selectively mirrored from iOS runtime sources while keeping Streams WebSocket outside this snapshot; dependencies and licenses are unchanged."
+  },
+  "sessionComposerRunConfigSync": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "34cfc577a876d5a43386f16283876c80b5ae924d",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/224",
+    "files": [
+      "src/models/session.ts",
+      "src/protocol/capability.ts",
+      "src/protocol/session-composer.ts",
+      "src/runtime/project.ts",
+      "src/runtime/session.ts"
+    ],
+    "note": "Resolves session composer run-config projections and send-turn baselines from queued turns (mq), pending Roost inputs, landed user turns (with sticky agentRoleId and mcpServerIds) and causally-fenced SessionDoc.acpRuntimeConfig, emits composerTurnKey for turn-level local-edit fencing, and aligns permissionModeFor fallbacks with Web builtin/mode defaults. Mirrored verbatim from the merged iOS runtime commit; dependencies and licenses are unchanged."
   }
 }

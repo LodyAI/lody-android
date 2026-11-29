@@ -156,7 +156,7 @@ export function createCommands(runtime, sendTurn, identity) {
     if(!agent)throw Error('agent_unavailable');
     capability=available.capabilities.find(c=>c.machineId===agent.machineId && c.agentConfigId===agent.id) ?? available.capabilities.find(c=>c.machineId===agent.machineId && !c.agentConfigId && c.cliType===agent.cliType && c.agentType===agent.agentType);
     if(input.modelId && !capability?.models.some(m=>m.id===input.modelId))throw Error('invalid_model');
-    if(input.modeId && !capability?.modes.some(m=>m.id===input.modeId))throw Error('invalid_mode');
+    if(input.modeId && !capability?.modes.some(m=>m.id===input.modeId) && !capability?.legacyModes?.some(m=>m.id===input.modeId))throw Error('invalid_mode');
     if(input.effort && !effortsFor(capability, input.modelId).includes(input.effort))throw Error('invalid_effort');
     // A Role binds this computer's agent exactly (web): re-read it to freeze its revision as
     // provenance; the first turn's send re-reads it again and applies it or refuses.

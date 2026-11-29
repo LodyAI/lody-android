@@ -283,14 +283,21 @@ fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService,
     val agent = agents.firstOrNull { it.id == agentId } ?: agents.firstOrNull()
     val capability = options?.capability(agent)
     val roleItems = CreateSessionModel.roleItems(roles.orEmpty(), target.machineId, agents)
-    val activeRole = roleItems.firstOrNull { it.role.id == roleId }
-        ?.takeIf { CreateSessionModel.roleApplied(it, agent?.id, modelId, modeId, effort) }
-    // Web's Plan / Fast switches; null keeps the Role's pin or the agent's own value. Another agent clears them.
     var planPick by rememberSaveable(agent?.id) { mutableStateOf<Boolean?>(null) }
     var fastPick by rememberSaveable(agent?.id) { mutableStateOf<Boolean?>(null) }
+    var permissionOptionId by rememberSaveable(agent?.id) { mutableStateOf<String?>(null) }
+    var permissionOptionValue by rememberSaveable(agent?.id) { mutableStateOf<String?>(null) }
+    val permissionPick = if (permissionOptionId != null && permissionOptionValue != null) permissionOptionId!! to permissionOptionValue!! else null
+    val roleCandidate = roleItems.firstOrNull { it.role.id == roleId }
     val optionValues = CreateSessionModel.optionValues(
-        capability, activeRole?.let { CreateSessionModel.roleChoice(it.target).options }.orEmpty(), modelId, planPick, fastPick,
+        capability,
+        roleCandidate?.let { CreateSessionModel.roleChoice(it.target, capability?.reasoningEffortConfigId).options }.orEmpty(),
+        modelId, planPick, fastPick, permissionPick,
     )
+    val activeRole = roleCandidate?.takeIf {
+        CreateSessionModel.roleApplied(it, agent?.id, modelId, modeId, effort, optionValues, capability?.reasoningEffortConfigId)
+    }
+    val permission = capability?.permissionMode(modeId, optionValues)
     LaunchedEffect(runtimeScope, agent?.id, optionsFresh, capability != null) {
         val selected = agent ?: return@LaunchedEffect
         if (optionsFresh) {
@@ -304,7 +311,7 @@ fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService,
     val waitingText = stringResource(R.string.create_agent)
     LaunchedEffect(runtimeScope, target.machineId) {
         // A Role binds one machine's agent exactly, so another computer clears it (web).
-        agentId = null; modelId = null; modeId = null; effort = null; roleId = null
+        agentId = null; modelId = null; modeId = null; effort = null; roleId = null; permissionOptionId = null; permissionOptionValue = null
         // Then the computer's last selection, once its agents are listed, unless one was picked meanwhile.
         val machine = target.machineId ?: return@LaunchedEffect
         val (prefs, loaded) = snapshotFlow { runPrefs to options }
@@ -456,8 +463,11 @@ fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService,
                         onMore = { if (!branchLoading) { if (!branchFailed) branchPage = branches.page?.nextPage ?: 1; branchAttempt++ } })
                 }
             }
-            val modelName = capability?.models?.firstOrNull { it.id == modelId }?.name
-            val modeName = capability?.modes?.firstOrNull { it.id == modeId }?.name
+            val displayModelId = capability?.resolvedModelId(modelId, optionValues)
+            val modelName = capability?.models?.firstOrNull { it.id == displayModelId }?.name ?: displayModelId
+            val displayEffort = capability?.resolvedEffort(modelId, effort, optionValues) ?: effort?.takeIf { !it.equals("default", ignoreCase = true) }
+            val displayModeId = permission?.value ?: modeId
+            val modeName = permission?.options?.firstOrNull { it.id == permission.value }?.name ?: capability?.modes?.firstOrNull { it.id == modeId }?.name
             // Keep composer state mounted, but place it under the IME during picker search.
             Box(Modifier.graphicsLayer { alpha = if (coverComposer) 0f else 1f }.layout { measurable, constraints ->
                 val child = measurable.measure(constraints)
@@ -503,8 +513,8 @@ fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService,
                     roleEmoji = activeRole?.role?.emoji,
                     roleName = activeRole?.role?.name,
                     agentName = agent?.name,
-                    face = listOfNotNull(modelName ?: agent?.name, effort),
-                    mode = modeId,
+                    face = listOfNotNull(modelName ?: agent?.name, displayEffort),
+                    mode = displayModeId,
                     modeLabel = modeName,
                     waiting = waitingText,
                     // Web's landing usage: the selected agent's subscription windows for this model.
@@ -545,9 +555,10 @@ fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService,
             }
             val pickRole: (String) -> Unit = { id ->
                 roleItems.firstOrNull { it.role.id == id && it.unavailable == null }?.let { item ->
-                    val choice = CreateSessionModel.roleChoice(item.target)
+                    val roleCap = options?.capability(agents.firstOrNull { it.id == item.target.agentConfigId })
+                    val choice = CreateSessionModel.roleChoice(item.target, roleCap?.reasoningEffortConfigId)
                     agentId = item.target.agentConfigId; modelId = choice.modelId; modeId = choice.modeId; effort = choice.effort
-                    roleId = item.role.id; planPick = null; fastPick = null
+                    roleId = item.role.id; planPick = null; fastPick = null; permissionOptionId = null; permissionOptionValue = null
                 }
             }
             val currentKey = agent?.let { CreateSessionModel.recentKey(it.machineId, RunSelection(it.id, modelId, modeId, effort), activeRole?.role?.id) }
@@ -605,14 +616,16 @@ fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService,
                                 }))
                     }
                     if (agents.isNotEmpty()) add(RunConfigRow(AGENT, stringResource(R.string.create_agent), agents.map { PickerOption(it.id, it.name, it.id == agent?.id, agent = it.cliType to it.agentType) }))
+                    val selectedModelOptionId = capability?.selectedModelOptionId(modelId, optionValues) ?: modelId
                     capability?.models?.takeIf { it.isNotEmpty() }?.let { models ->
-                        add(RunConfigRow(MODEL, stringResource(R.string.create_model), models.map { PickerOption(it.id, it.name, it.id == modelId) }))
+                        add(RunConfigRow(MODEL, stringResource(R.string.create_model), models.map { PickerOption(it.id, it.name, it.id == selectedModelOptionId) }))
                     }
-                    capability?.effortsFor(modelId)?.takeIf { it.isNotEmpty() }?.let { efforts ->
+                    capability?.effortsFor(modelId, optionValues)?.takeIf { it.isNotEmpty() }?.let { efforts ->
                         add(RunConfigRow(EFFORT, stringResource(R.string.create_effort), efforts.map { PickerOption(it, it, it == effort) }))
                     }
-                    capability?.modes?.takeIf { it.isNotEmpty() }?.let { modes ->
-                        add(RunConfigRow(MODE, stringResource(R.string.create_mode), modes.map { PickerOption(it.id, it.name, it.id == modeId) }))
+                    (permission?.options ?: capability?.modes.orEmpty()).takeIf { it.isNotEmpty() }?.let { modes ->
+                        val activeMode = permission?.value ?: modeId
+                        add(RunConfigRow(MODE, stringResource(R.string.create_mode), modes.map { PickerOption(it.id, it.name, it.id == activeMode) }))
                     }
                     capability?.planOn(optionValues)?.let { on ->
                         add(RunConfigRow(PLAN, stringResource(R.string.run_config_plan), emptyList(), toggle = on))
@@ -627,10 +640,10 @@ fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService,
                     // None clears the name, not the values it seeded; picking a Role sets its
                     // agent and exactly what it pins.
                     ROLE -> if (id == ROLE_NONE) roleId = null else pickRole(id)
-                    AGENT -> { agentId = id; modelId = null; modeId = null; effort = null }
+                    AGENT -> { agentId = id; modelId = null; modeId = null; effort = null; permissionOptionId = null; permissionOptionValue = null }
                     MODEL -> { modelId = id; effort = null }
                     EFFORT -> effort = id
-                    MODE -> modeId = id
+                    MODE -> if (permission?.configId != null) { permissionOptionId = permission.configId; permissionOptionValue = id } else modeId = id
                     PLAN -> planPick = id == RUN_CONFIG_ON
                     FAST -> fastPick = id == RUN_CONFIG_ON
                 }

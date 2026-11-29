@@ -102,4 +102,37 @@ class CreationJsonTest {
         assertEquals(emptyList<String>(), catalog.projectDefaults["github:org/repo"])
         assertEquals(listOf("s1"), catalog.projectDefaults["m1:local:p1"])
     }
+
+    @Test fun permissionOptionsDefaultEffortsAndCustomIdsSurvivePersistenceAndResolveLikeWeb() {
+        val json = JSONObject("""{"capabilities":[
+          {"machineId":"m","agentConfigId":"kimi","cliType":"builtin","agentType":"kimi",
+           "modes":[{"id":"default","name":"Default"},{"id":"plan","name":"Plan"},{"id":"auto","name":"Auto"}],
+           "legacyModes":[{"id":"default","name":"Default"},{"id":"plan","name":"Plan"},{"id":"auto","name":"Auto"}],
+           "reasoningEfforts":{"k2":["low","medium","high"]},"reasoningEffortConfigId":"thinking",
+           "configOptions":[
+             {"id":"model","category":"model","currentValue":"k2"},
+             {"id":"thinking","type":"select","category":"thought_level","currentValue":"medium","options":[{"id":"low","name":"Low"},{"id":"medium","name":"Medium"},{"id":"high","name":"High"}]},
+             {"id":"permission_mode","name":"Permission","type":"select","category":"_permission","currentValue":"default","options":[{"id":"default","name":"Default"},{"id":"auto","name":"Auto"},{"id":"yolo","name":"YOLO"}]}
+           ]},
+          {"machineId":"m","agentConfigId":"dsh","cliType":"builtin","agentType":"deepseek",
+           "modes":[{"id":"read-only","name":"Read"},{"id":"workspace-write","name":"Write"}],
+           "legacyModes":[],
+           "configOptions":[
+             {"id":"mode","name":"Permission","type":"select","category":"mode","currentValue":"read-only","options":[{"id":"read-only","name":"Read"},{"id":"workspace-write","name":"Write"}]}
+           ]}
+        ]}""")
+        val restored = CreationJson.options(JSONObject(CreationJson.encodeOptions(CreationJson.options(json)).toString()))
+        val kimi = restored.capabilities[0]
+        assertEquals("thinking", kimi.reasoningEffortConfigId)
+        assertEquals("medium", kimi.resolvedEffort(null, null))
+        assertEquals("high", kimi.chosenEffort(null, mapOf("thinking" to "high")))
+        assertEquals("auto", kimi.permissionMode(null, emptyMap())?.value)
+        assertEquals("yolo", kimi.permissionMode("plan", mapOf("permission_mode" to "yolo"))?.value)
+        assertEquals("permission_mode", kimi.permissionMode(null, emptyMap())?.configId)
+
+        val dsh = restored.capabilities[1]
+        assertEquals("workspace-write", dsh.permissionMode(null, emptyMap())?.value)
+        assertEquals("read-only", dsh.permissionMode("read-only", emptyMap())?.value)
+        assertEquals("mode", dsh.permissionMode("read-only", emptyMap())?.configId)
+    }
 }

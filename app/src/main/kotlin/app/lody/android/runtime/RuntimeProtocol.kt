@@ -149,6 +149,7 @@ internal object RuntimeProtocol {
                 controlReady = (envelope.opt("controlReady") as? Boolean) ?: (status == "live"),
                 historySync = envelope.optJSONObject("historySync")?.let(::historySync),
                 historyStart = (message.opt("historyStart") as? Number)?.toInt()?.takeIf { it >= 0 },
+                composerTurnKey = (envelope.opt("composerTurnKey") as? String)?.takeIf { it.isNotBlank() },
             ))
         }
         "catalog" -> {

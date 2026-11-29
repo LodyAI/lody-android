@@ -94,5 +94,12 @@ class SessionRolesTest {
         assertEquals("default", withSwitches.switchValue(plan, false))
         assertEquals(true, withSwitches.switchValue(fast, true))
         assertNull(capability.planSwitch)
+
+        val claudeRole = role("c", "Claude Reviewer", run = RoleRunConfig("opus", null, mapOf("effort" to "high", "permission_mode" to "auto")))
+        val claudeItems = SessionRoles.items(listOf(claudeRole), "m1", "a1", online)
+        val picked = SessionRoles.apply(claudeItems.single(), SessionRoles.Choice(null, null, null, emptyMap()), capability.copy(reasoningEffortConfigId = "effort", models = listOf(CreationChoice("opus", "Opus"))))
+        assertEquals("high", picked.effort)
+        assertEquals("c", SessionRoles.active(claudeItems, null, SessionRoles.Pick.Role("c"), "a1", picked, "effort")?.role?.id)
+        assertNull(SessionRoles.active(claudeItems, null, SessionRoles.Pick.Role("c"), "a1", picked.copy(options = mapOf("permission_mode" to "ask")), "effort"))
     }
 }

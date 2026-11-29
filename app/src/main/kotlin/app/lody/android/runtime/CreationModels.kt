@@ -4,8 +4,93 @@ data class CreationChoice(val id: String, val name: String)
 data class CreationAgent(val id: String, val name: String, val machineId: String, val cliType: String, val agentType: String)
 /** An agent switch the composer may offer (ACP config option); [options] are a select's value ids. */
 data class CreationConfigOption(val id: String, val category: String?, val type: String, val currentValue: Any?, val options: List<String> = emptyList())
-data class CreationCapability(val machineId: String, val cliType: String, val agentType: String, val models: List<CreationChoice>, val modes: List<CreationChoice>, val efforts: Map<String, List<String>>, val agentConfigId: String? = null, val defaultModelId: String? = null, val defaultEfforts: List<String> = emptyList(), val switches: List<CreationConfigOption> = emptyList(), val fastModes: Map<String, Boolean> = emptyMap(), val steer: Boolean = false) {
-    fun effortsFor(modelId: String?): List<String> = efforts[modelId ?: defaultModelId] ?: defaultEfforts
+/** A select ACP config option with full display labels (e.g. `_permission` or `category = mode`). */
+data class CreationSelectOption(val id: String, val name: String, val category: String?, val currentValue: String?, val options: List<CreationChoice>)
+data class ResolvedPermissionMode(val options: List<CreationChoice>, val value: String?, val configId: String?)
+
+private val BuiltinDefaultModeIds = mapOf(
+    "antigravity" to "default",
+    "kimi" to "auto",
+    "grok" to "default",
+    "claude" to "auto",
+    "codex" to "agent-auto-review",
+    "deepseek" to "workspace-write",
+)
+
+data class CreationCapability(
+    val machineId: String,
+    val cliType: String,
+    val agentType: String,
+    val models: List<CreationChoice>,
+    val modes: List<CreationChoice>,
+    val efforts: Map<String, List<String>>,
+    val agentConfigId: String? = null,
+    val defaultModelId: String? = null,
+    val defaultEfforts: List<String> = emptyList(),
+    val switches: List<CreationConfigOption> = emptyList(),
+    val fastModes: Map<String, Boolean> = emptyMap(),
+    val steer: Boolean = false,
+    val legacyModes: List<CreationChoice>? = null,
+    val reasoningEffortConfigId: String? = null,
+    val defaultEffort: String? = null,
+    val modelOptionId: String? = null,
+    val permissionOption: CreationSelectOption? = null,
+    val modeOption: CreationSelectOption? = null,
+) {
+    val effectiveReasoningEffortConfigId: String get() = reasoningEffortConfigId ?: "reasoning_effort"
+    val effectiveModelOptionId: String get() = modelOptionId ?: "model"
+
+    fun builtinDefaultModeId(): String? = if (cliType == "builtin") BuiltinDefaultModeIds[agentType] else null
+
+    fun chosenModelId(modelId: String?, values: Map<String, Any> = emptyMap()): String? =
+        modelId?.takeIf { it.isNotBlank() }
+            ?: (values[effectiveModelOptionId] as? String)?.takeIf { id ->
+                id.isNotBlank() && (models.isEmpty() || models.any { it.id == id })
+            }
+
+    fun selectedModelOptionId(modelId: String?, values: Map<String, Any> = emptyMap()): String? =
+        chosenModelId(modelId, values) ?: defaultModelId?.takeIf { id -> models.any { it.id == id } }
+
+    fun resolvedModelId(modelId: String?, values: Map<String, Any> = emptyMap()): String? =
+        chosenModelId(modelId, values)?.takeIf { !it.equals("default", ignoreCase = true) }
+            ?: defaultModelId?.takeIf { !it.equals("default", ignoreCase = true) }
+
+    fun effortsFor(modelId: String?, values: Map<String, Any> = emptyMap()): List<String> =
+        efforts[chosenModelId(modelId, values) ?: defaultModelId] ?: defaultEfforts
+
+    fun chosenEffort(effort: String?, values: Map<String, Any> = emptyMap()): String? =
+        effort?.takeIf { it.isNotBlank() }
+            ?: (values[effectiveReasoningEffortConfigId] as? String)?.takeIf { it.isNotBlank() }
+
+    fun resolvedEffort(modelId: String?, effort: String?, values: Map<String, Any> = emptyMap()): String? =
+        chosenEffort(effort, values)?.takeIf { !it.equals("default", ignoreCase = true) }
+            ?: defaultEffort?.takeIf {
+                !it.equals("default", ignoreCase = true) && it in effortsFor(resolvedModelId(modelId, values))
+            }
+
+    /** Same precedence as Web `resolvePermissionModeFace` and iOS `CreateLogic.permissionMode`. */
+    fun permissionMode(modeId: String?, values: Map<String, Any> = emptyMap()): ResolvedPermissionMode? {
+        if (permissionOption != null && permissionOption.options.isNotEmpty()) {
+            fun valid(candidate: Any?) = (candidate as? String)?.takeIf { id -> permissionOption.options.any { it.id == id } }
+            val resolved = valid(values[permissionOption.id]) ?: valid(builtinDefaultModeId()) ?: valid(permissionOption.currentValue)
+            return ResolvedPermissionMode(permissionOption.options, resolved, permissionOption.id)
+        }
+        val legacy = legacyModes ?: modes
+        if (legacy.isNotEmpty()) {
+            fun valid(candidate: Any?) = (candidate as? String)?.takeIf { id -> legacy.any { it.id == id } }
+            val resolved = valid(modeId)
+                ?: modeOption?.let { valid(values[it.id]) }
+                ?: valid(builtinDefaultModeId())
+                ?: valid(modeOption?.currentValue)
+            return ResolvedPermissionMode(legacy, resolved, null)
+        }
+        if (modeOption != null && modeOption.options.isNotEmpty()) {
+            fun valid(candidate: Any?) = (candidate as? String)?.takeIf { id -> modeOption.options.any { it.id == id } }
+            val resolved = valid(values[modeOption.id]) ?: valid(modeId) ?: valid(builtinDefaultModeId()) ?: valid(modeOption.currentValue)
+            return ResolvedPermissionMode(modeOption.options, resolved, modeOption.id)
+        }
+        return null
+    }
 
     /** Web's Plan switch: Lody's boolean `plan_mode`, or a collaboration mode with a `plan` value. */
     val planSwitch: CreationConfigOption? get() = switches.firstOrNull {

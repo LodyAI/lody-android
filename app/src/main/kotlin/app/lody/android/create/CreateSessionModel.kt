@@ -196,7 +196,9 @@ object CreateSessionModel {
      */
     fun optionValues(
         capability: CreationCapability?, roleOptions: Map<String, Any>, modelId: String?, plan: Boolean?, fast: Boolean?,
+        permission: Pair<String, String>? = null,
     ): Map<String, Any> = roleOptions + listOfNotNull(
+        permission,
         plan?.let { capability?.planValue(it) },
         fast?.let { capability?.fastValue(it, modelId) },
     )
@@ -216,21 +218,42 @@ object CreateSessionModel {
         }.sortedWith(compareBy<RoleItem, String>(String.CASE_INSENSITIVE_ORDER) { it.role.name }.thenBy { it.role.id })
     }
 
-    fun roleChoice(target: AgentRoleTarget): RoleChoice {
+    private fun effortKeys(effortId: String?): List<String> =
+        listOfNotNull(effortId?.takeIf { it.isNotBlank() }, EFFORT_OPTION, "effort").distinct()
+
+    fun roleChoice(target: AgentRoleTarget, effortId: String? = null): RoleChoice {
         val pinned = target.runConfig
-        return RoleChoice(pinned.modelId, pinned.modeId, pinned.options[EFFORT_OPTION] as? String, pinned.options - EFFORT_OPTION)
+        val keys = effortKeys(effortId)
+        val effort = keys.firstNotNullOfOrNull { pinned.options[it] as? String }
+        return RoleChoice(pinned.modelId, pinned.modeId, effort, pinned.options - keys.toSet())
     }
 
     /**
      * Web `isComposerAgentRoleApplied`: the Role names the composer only while its agent and every
-     * value it pins are what will run. Its other pinned options are sent as-is, so they hold.
+     * non-Plan value it pins are what will run.
      */
-    fun roleApplied(item: RoleItem, agentId: String?, modelId: String?, modeId: String?, effort: String?): Boolean {
+    fun roleApplied(
+        item: RoleItem,
+        agentId: String?,
+        modelId: String?,
+        modeId: String?,
+        effort: String?,
+        options: Map<String, Any>? = null,
+        effortId: String? = null,
+    ): Boolean {
         if (item.unavailable != null || agentId != item.target.agentConfigId) return false
         val pinned = item.target.runConfig
         if (pinned.modelId != null && pinned.modelId != modelId) return false
         if (pinned.modeId != null && pinned.modeId != modeId) return false
-        val pinnedEffort = pinned.options[EFFORT_OPTION]
-        return pinnedEffort == null || pinnedEffort == effort
+        val keys = effortKeys(effortId)
+        val pinnedEffort = keys.firstNotNullOfOrNull { pinned.options[it] }
+        if (pinnedEffort != null && pinnedEffort != effort) return false
+        if (options != null) {
+            for ((key, value) in pinned.options) {
+                if (key in keys || key == "plan_mode" || key == "collaboration_mode") continue
+                if (options[key] != value) return false
+            }
+        }
+        return true
     }
 }

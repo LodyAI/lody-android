@@ -10,17 +10,58 @@ internal object CreationJson {
         value.optJSONArray("agents").objects().map { CreationAgent(it.getString("id"), it.getString("name"), it.getString("machineId"), it.getString("cliType"), it.getString("agentType")) },
         value.optJSONArray("capabilities").objects().map { c ->
             val config = c.optJSONArray("configOptions").objects()
-            val defaultModel = config.firstOrNull { it.optString("category") == "model" }?.optString("currentValue")?.takeIf { it.isNotBlank() }
-            val thought = config.firstOrNull { it.optString("type") == "select" && (it.optString("category") == "thought_level" || it.optString("id") == "reasoning_effort") }
+            val modelConfig = config.firstOrNull { it.optString("category") == "model" }
+            val defaultModel = modelConfig?.optString("currentValue")?.takeIf { it.isNotBlank() }
+            val modelOptionId = modelConfig?.optString("id")?.takeIf { it.isNotBlank() && it != "model" }
+            val isThought: (JSONObject) -> Boolean = { it.optString("type") == "select" && (it.optString("category") == "thought_level" || it.optString("id") == "reasoning_effort") }
+            val thought = config.firstOrNull(isThought)
             val defaultEfforts = choices(thought?.optJSONArray("options")).map { it.id }
+            val defaultEffort = (thought?.opt("currentValue") as? String)?.takeIf { it.isNotBlank() }
+            val effortConfigId = (c.optString("reasoningEffortConfigId").ifBlank { thought?.optString("id").orEmpty() }).takeIf { it.isNotBlank() && it != "reasoning_effort" }
             val efforts = c.optJSONObject("reasoningEfforts") ?: JSONObject()
-            CreationCapability(c.getString("machineId"), c.getString("cliType"), c.getString("agentType"), choices(c.optJSONArray("models")), choices(c.optJSONArray("modes")), efforts.keys().asSequence().associateWith { key ->
-                val a = efforts.getJSONArray(key); (0 until a.length()).map { a.getString(it) }
-            }, c.optString("agentConfigId").takeIf { it.isNotBlank() }, defaultModel, defaultEfforts, switches(config), c.optJSONObject("fastModes")?.let { modes -> modes.keys().asSequence().associateWith { modes.getBoolean(it) } }.orEmpty(), c.optBoolean("steer"))
+            val modes = choices(c.optJSONArray("modes"))
+            val legacyModes = if (c.has("legacyModes")) choices(c.optJSONArray("legacyModes")).takeIf { it != modes } else null
+            val permissionConfig = config.firstOrNull { it.optString("type") == "select" && (it.optString("id") == "permission_mode" || it.optString("category") == "_permission") }
+            val modeConfig = config.firstOrNull {
+                it.optString("type") == "select" &&
+                    it.optString("category") == "mode" &&
+                    it.optString("id") != "interaction_mode" &&
+                    it.optString("id") != "permission_mode" &&
+                    !isThought(it)
+            }
+            CreationCapability(
+                c.getString("machineId"), c.getString("cliType"), c.getString("agentType"),
+                choices(c.optJSONArray("models")), modes,
+                efforts.keys().asSequence().associateWith { key ->
+                    val a = efforts.getJSONArray(key); (0 until a.length()).map { a.getString(it) }
+                },
+                c.optString("agentConfigId").takeIf { it.isNotBlank() },
+                defaultModel, defaultEfforts, switches(config),
+                c.optJSONObject("fastModes")?.let { fast -> fast.keys().asSequence().associateWith { fast.getBoolean(it) } }.orEmpty(),
+                c.optBoolean("steer"),
+                legacyModes = legacyModes,
+                reasoningEffortConfigId = effortConfigId,
+                defaultEffort = defaultEffort,
+                modelOptionId = modelOptionId,
+                permissionOption = permissionConfig?.let(::selectOption),
+                modeOption = modeConfig?.let(::selectOption),
+            )
         },
         value.optString("availability", "unknown"),
         value.optJSONArray("onlineMachineIds")?.let { ids -> (0 until ids.length()).map { ids.getString(it) }.toSet() },
     )
+    private fun selectOption(option: JSONObject): CreationSelectOption? {
+        val opts = choices(option.optJSONArray("options"))
+        if (opts.isEmpty()) return null
+        val current = (option.opt("currentValue") as? String)?.takeIf { it.isNotBlank() }
+        return CreationSelectOption(
+            option.getString("id"),
+            option.optString("name", option.getString("id")),
+            option.optString("category").ifBlank { null },
+            current,
+            opts,
+        )
+    }
     /** Plan and Fast candidates: boolean options and collaboration-mode selects (with their value ids). */
     private fun switches(config: List<JSONObject>) = config.mapNotNull { option ->
         val type = option.optString("type")
@@ -34,11 +75,30 @@ internal object CreationJson {
     fun encodeOptions(value: CreationOptions) = JSONObject().apply {
         put("availability", value.availability)
         fun choices(values: List<CreationChoice>) = JSONArray(values.map { JSONObject().put("id", it.id).put("name", it.name) })
+        fun encodeSelect(option: CreationSelectOption) = JSONObject()
+            .put("id", option.id).put("name", option.name).put("type", "select")
+            .apply {
+                option.category?.let { put("category", it) }
+                option.currentValue?.let { put("currentValue", it) }
+            }.put("options", choices(option.options))
         put("agents", JSONArray(value.agents.map { JSONObject().put("id", it.id).put("name", it.name).put("machineId", it.machineId).put("cliType", it.cliType).put("agentType", it.agentType) }))
         put("capabilities", JSONArray(value.capabilities.map { c -> JSONObject().put("machineId", c.machineId).put("cliType", c.cliType).put("agentType", c.agentType).put("agentConfigId", c.agentConfigId)
+            .put("steer", c.steer)
+            .apply {
+                c.reasoningEffortConfigId?.let { put("reasoningEffortConfigId", it) }
+                c.legacyModes?.let { put("legacyModes", choices(it)) }
+            }
             .put("configOptions", JSONArray().apply {
-                c.defaultModelId?.let { put(JSONObject().put("id", "model").put("category", "model").put("currentValue", it)) }
-                put(JSONObject().put("id", "reasoning_effort").put("type", "select").put("category", "thought_level").put("options", choices(c.defaultEfforts.map { CreationChoice(it, it) })))
+                if (c.defaultModelId != null || c.modelOptionId != null) {
+                    put(JSONObject().put("id", c.modelOptionId ?: "model").put("category", "model").apply {
+                        c.defaultModelId?.let { put("currentValue", it) }
+                    })
+                }
+                put(JSONObject().put("id", c.reasoningEffortConfigId ?: "reasoning_effort").put("type", "select").put("category", "thought_level").apply {
+                    c.defaultEffort?.let { put("currentValue", it) }
+                }.put("options", choices(c.defaultEfforts.map { CreationChoice(it, it) })))
+                c.permissionOption?.let { put(encodeSelect(it)) }
+                c.modeOption?.let { put(encodeSelect(it)) }
                 c.switches.forEach { option ->
                     put(JSONObject().put("id", option.id).put("type", option.type).apply {
                         option.category?.let { put("category", it) }

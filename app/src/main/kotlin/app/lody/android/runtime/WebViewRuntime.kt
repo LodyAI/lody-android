@@ -185,6 +185,7 @@ open class WebViewRuntime internal constructor(
             if (request.explicitChoice) {
                 payload.put("modelId", request.modelId ?: JSONObject.NULL)
                 payload.put("effort", request.effort ?: JSONObject.NULL)
+                request.reasoningEffortConfigId?.let { payload.put("reasoningEffortConfigId", it) }
             }
             request.modeId?.let { payload.put("modeId", it) }
             when (val role = request.role) {

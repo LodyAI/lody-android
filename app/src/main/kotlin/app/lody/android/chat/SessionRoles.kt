@@ -41,22 +41,32 @@ object SessionRoles {
      * The Role the composer IS: the one picked here (an explicit None wins), else the one the
      * latest turn ran as, while it can run and every value it pins is what will run.
      */
-    fun active(items: List<CreateSessionModel.RoleItem>, picked: Pick?, durable: Pick?, agentConfigId: String?, choice: Choice): CreateSessionModel.RoleItem? {
+    fun active(
+        items: List<CreateSessionModel.RoleItem>,
+        picked: Pick?,
+        durable: Pick?,
+        agentConfigId: String?,
+        choice: Choice,
+        effortId: String? = null,
+    ): CreateSessionModel.RoleItem? {
         val id = ((picked ?: durable) as? Pick.Role)?.id ?: return null
         val item = items.firstOrNull { it.role.id == id } ?: return null
-        return item.takeIf { CreateSessionModel.roleApplied(it, agentConfigId, choice.modelId, choice.modeId, choice.effort) }
+        return item.takeIf {
+            CreateSessionModel.roleApplied(item, agentConfigId, choice.modelId, choice.modeId, choice.effort, choice.options, effortId)
+        }
     }
 
     /** Picking a Role sets the values it pins that this agent offers; everything else stays the conversation's own. */
     fun apply(item: CreateSessionModel.RoleItem, current: Choice, capability: CreationCapability?): Choice {
-        val pinned = CreateSessionModel.roleChoice(item.target)
+        val pinned = CreateSessionModel.roleChoice(item.target, capability?.reasoningEffortConfigId)
         var next = current
         val model = pinned.modelId
         if (model != null && (capability == null || capability.models.any { it.id == model })) {
             next = next.copy(modelId = model, effort = if (model != current.modelId && pinned.effort == null) null else next.effort)
         }
         val mode = pinned.modeId
-        if (mode != null && (capability == null || capability.modes.any { it.id == mode })) next = next.copy(modeId = mode)
+        val offeredModes = capability?.legacyModes ?: capability?.modes
+        if (mode != null && (offeredModes == null || offeredModes.any { it.id == mode })) next = next.copy(modeId = mode)
         pinned.effort?.let { next = next.copy(effort = it) }
         if (pinned.options.isNotEmpty()) next = next.copy(options = next.options + pinned.options)
         return next
