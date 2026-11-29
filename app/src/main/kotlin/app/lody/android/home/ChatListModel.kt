@@ -14,7 +14,8 @@ import java.time.temporal.ChronoUnit
 enum class ChatAttention { Running, Waiting, Failed, Unread }
 
 /**
- * One Home row. [place] is the project (or repo) name, empty for unassigned chats; [activityAt]
+ * One Home row. [place] is the project (or repo) name, empty for unassigned chats (which set
+ * [placeIsChat] so rows still show the Chat placeholder); [activityAt]
  * is epoch ms (last message, else creation) and drives buckets and the trailing age. [prStatus]
  * is the latest pull request's status (open / merged / closed / draft), empty when there is none.
  */
@@ -24,6 +25,7 @@ data class ChatItem(
     val attention: ChatAttention?,
     val place: String = "",
     val placeIsRepo: Boolean = false,
+    val placeIsChat: Boolean = false,
     val repository: String? = null,
     val branch: String = "",
     val prStatus: String = "",
@@ -274,8 +276,12 @@ object ChatListModel {
         val kids = row.children.flatMap { listOf(it) + flatten(it.children) }.mapNotNull { kid -> items[kid.id]?.let { kid to it } }
         listOf(laid(root, row).copy(nestedUnder = null, lastChild = false, treeParent = kids.isNotEmpty(), childCount = kids.size)) +
             kids.mapIndexed { index, (kid, item) ->
-                laid(item, kid).copy(nestedUnder = root.id, lastChild = index == kids.lastIndex, treeParent = false, childCount = 0,
-                    place = item.place.takeUnless { it == root.place }.orEmpty())
+                val samePlace = item.place == root.place && item.placeIsChat == root.placeIsChat
+                laid(item, kid).copy(
+                    nestedUnder = root.id, lastChild = index == kids.lastIndex, treeParent = false, childCount = 0,
+                    place = item.place.takeUnless { samePlace }.orEmpty(),
+                    placeIsChat = item.placeIsChat && !samePlace,
+                )
             }
     }
 
@@ -351,8 +357,9 @@ object ChatListModel {
         return snapshot.sessions
             .filter { it.archived == archived && !isTab(it) }
             .map { session ->
+                val unassigned = isChat(session.projectId)
                 val project = projects[session.projectId]?.takeUnless { isChat(it.id) }
-                item(session, project?.name.orEmpty(), project?.repoFullName != null, attention[session.id])
+                item(session, project?.name.orEmpty(), project?.repoFullName != null, attention[session.id], placeIsChat = unassigned)
                     .copy(openerId = opener(session, all), repository = project?.repoFullName, tabUnread = session.id in tabUnread)
             }
             .sortedByDescending { it.activityAt ?: Long.MIN_VALUE }
@@ -477,12 +484,14 @@ object ChatListModel {
             if (id != chat.id) children.getValue(id) += chat
         }
         return order.flatMap { id ->
+            val opener = byId.getValue(id)
             val kids = children.getValue(id)
-            listOf(byId.getValue(id).copy(treeParent = kids.isNotEmpty(), childCount = kids.size, nestedUnder = null, lastChild = false)) +
+            listOf(opener.copy(treeParent = kids.isNotEmpty(), childCount = kids.size, nestedUnder = null, lastChild = false)) +
                 kids.mapIndexed { index, kid ->
                     // A child almost always shares its opener's project: show it only when it differs.
-                    val place = kid.place.takeUnless { it == byId.getValue(id).place }.orEmpty()
-                    kid.copy(nestedUnder = id, lastChild = index == kids.lastIndex, treeParent = false, childCount = 0, place = place)
+                    val samePlace = kid.place == opener.place && kid.placeIsChat == opener.placeIsChat
+                    val place = kid.place.takeUnless { samePlace }.orEmpty()
+                    kid.copy(nestedUnder = id, lastChild = index == kids.lastIndex, treeParent = false, childCount = 0, place = place, placeIsChat = kid.placeIsChat && !samePlace)
                 }
         }
     }
@@ -604,13 +613,20 @@ object ChatListModel {
         }
     }
 
-    private fun item(session: CatalogSession, place: String = "", placeIsRepo: Boolean = false, displayAttention: ChatAttention? = attention(session)) = ChatItem(
+    private fun item(
+        session: CatalogSession,
+        place: String = "",
+        placeIsRepo: Boolean = false,
+        displayAttention: ChatAttention? = attention(session),
+        placeIsChat: Boolean = false,
+    ) = ChatItem(
         id = session.id,
         ownerId = session.userId,
         title = session.title,
         attention = displayAttention,
         place = place,
         placeIsRepo = placeIsRepo,
+        placeIsChat = placeIsChat,
         branch = session.branchName.orEmpty(),
         prStatus = session.pullRequests.lastOrNull()?.status.orEmpty(),
         activityAt = activityAt(session),

@@ -64,6 +64,7 @@
     <string name="home_grouping_project">Project</string>
     <string name="home_grouping_status">Status</string>
     <string name="home_group_chats">Chats</string>
+    <string name="home_row_chat">Chat</string>
     <string name="home_group_expand">Expand group</string>
     <string name="home_group_collapse">Collapse group</string>
     <string name="home_group_show_less">Show less</string>

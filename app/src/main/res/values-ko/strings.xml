@@ -58,6 +58,7 @@
     <string name="home_grouping_project">프로젝트</string>
     <string name="home_grouping_status">상태</string>
     <string name="home_group_chats">채팅</string>
+    <string name="home_row_chat">채팅</string>
     <string name="home_group_expand">그룹 펼치기</string>
     <string name="home_group_collapse">그룹 접기</string>
     <string name="home_group_show_less">간략히 보기</string>

@@ -58,6 +58,7 @@
     <string name="home_grouping_project">По проектам</string>
     <string name="home_grouping_status">По статусу</string>
     <string name="home_group_chats">Чаты</string>
+    <string name="home_row_chat">Чат</string>
     <string name="home_group_expand">Развернуть группу</string>
     <string name="home_group_collapse">Свернуть группу</string>
     <string name="home_group_show_less">Показать меньше</string>

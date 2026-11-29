@@ -58,6 +58,7 @@
     <string name="home_grouping_project">Proyecto</string>
     <string name="home_grouping_status">Estado</string>
     <string name="home_group_chats">Chats</string>
+    <string name="home_row_chat">Chat</string>
     <string name="home_group_expand">Expandir grupo</string>
     <string name="home_group_collapse">Contraer grupo</string>
     <string name="home_group_show_less">Mostrar menos</string>

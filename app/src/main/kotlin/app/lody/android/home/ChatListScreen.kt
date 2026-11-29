@@ -1307,7 +1307,10 @@ private fun FamilyRows(
     dragging: Boolean,
     onOpenChat: (ChatItem) -> Unit,
 ) {
-    val rowDetails = { chat: ChatItem -> if (section.header is HomeSection.Header.Project && chat.nestedUnder == null) details - ChatRowDetail.Project else details }
+    val rowDetails = { chat: ChatItem ->
+        if ((section.header is HomeSection.Header.Project || section.header is HomeSection.Header.Chats) && chat.nestedUnder == null) details - ChatRowDetail.Project
+        else details
+    }
     // An owner missing from the member cache keeps its trailing space empty instead of a "?" avatar.
     val owner = { chat: ChatItem -> owners?.get(chat.ownerId) }
     val labels = RowLabels.current()
@@ -1817,7 +1820,13 @@ private fun ChatRow(
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    val place = chat.place.takeIf { ChatRowDetail.Project in details && it.isNotEmpty() }
+    val chatPlace = stringResource(R.string.home_row_chat)
+    val place = when {
+        ChatRowDetail.Project !in details -> null
+        chat.place.isNotEmpty() -> chat.place
+        chat.placeIsChat -> chatPlace
+        else -> null
+    }
     val branch = chat.branch.takeIf { ChatRowDetail.Branch in details && it.isNotEmpty() }
     val pr = chat.prStatus.takeIf { ChatRowDetail.PullRequest in details && it in PrStatuses }
     val twoLine = place != null || branch != null
@@ -1910,8 +1919,11 @@ private fun ChatRow(
                             // Project and branch share the leading space so the PR mark stays pinned trailing.
                             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
                                 if (place != null) {
-                                    if (chat.placeIsRepo) RepositoryIcon(chat.repository)
-                                    else Glyph(LodyIcons.Folder, colors.iconSecondary, LodyIconSize.sm)
+                                    when {
+                                        chat.placeIsRepo -> RepositoryIcon(chat.repository)
+                                        chat.placeIsChat -> Glyph(LodyIcons.Session, colors.iconSecondary, LodyIconSize.sm)
+                                        else -> Glyph(LodyIcons.Folder, colors.iconSecondary, LodyIconSize.sm)
+                                    }
                                     Text(place, style = type.footnote, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                 }
                                 if (branch != null) {

@@ -64,6 +64,7 @@
     <string name="home_grouping_project">按项目</string>
     <string name="home_grouping_status">按状态</string>
     <string name="home_group_chats">对话</string>
+    <string name="home_row_chat">对话</string>
     <string name="home_group_expand">展开分组</string>
     <string name="home_group_collapse">收起分组</string>
     <string name="home_group_show_less">收起</string>
