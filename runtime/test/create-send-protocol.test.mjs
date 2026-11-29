@@ -304,3 +304,48 @@ test('Android snapshot checks the owner receipt after a lost Roost acknowledgeme
     assert.ok(queries.every((item) => item.params.query.entry.id === args.id));
   } finally { f.close(); }
 });
+
+test('Android snapshot repairs missing Roost dispatch pointer during recovery without overwriting newer turns', async () => {
+  const turns = [
+    { id: 'older-turn', role: 'user', status: 'pending', timestamp: '2026-01-01', items: [] },
+    { id: 'newer-turn', role: 'user', status: 'pending', timestamp: '2026-01-02', items: [] },
+  ];
+  const f = await fixture({
+    target: { backend: 'roost', machineId: 'm', acceptsInput: true, dispatchesInput: false },
+    async owner(request) {
+      const params = await runtime.openPayload(request.params);
+      const query = params.query;
+      const result = query?.kind === 'readTurn'
+        ? (turns.some((item) => item.id === query.turnId)
+            ? { state: 'ready', turn: turns.find((item) => item.id === query.turnId) }
+            : { state: 'missing' })
+        : { checkpoint: 'c1', startPosition: 0, totalCount: turns.length,
+            rows: turns.map((turn, position) => ({ position, state: 'ready', turnId: turn.id })),
+            hasMoreOlder: false, cursor: null };
+      return {
+        result: await runtime.sealPayload('s', {
+          type: 'session/history-read_response', sessionId: 's', success: true,
+          historyRevision: 1, historyCount: turns.length, result,
+          ...(query?.kind !== 'readTurn' ? { pageTurns: turns } : {}),
+        }),
+      };
+    },
+  });
+  try {
+    assert.deepEqual(
+      await runtime.actOnPendingInput('s', 'older-turn', 'retry', () => ({
+        userId: 'u', machineId: 'm', dispatchesInput: false, latestUserMsgId: 'newer-turn',
+      })),
+      { state: 'accepted' },
+    );
+    assert.deepEqual(f.calls.filter((c) => c === 'dispatch-pointer'), []);
+
+    assert.deepEqual(
+      await runtime.actOnPendingInput('s', 'newer-turn', 'retry', () => ({
+        userId: 'u', machineId: 'm', dispatchesInput: false, latestUserMsgId: 'older-turn',
+      })),
+      { state: 'accepted' },
+    );
+    assert.deepEqual(f.calls.filter((c) => c === 'dispatch-pointer'), ['dispatch-pointer']);
+  } finally { f.close(); }
+});

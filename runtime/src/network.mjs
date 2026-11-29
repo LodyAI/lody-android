@@ -54,7 +54,7 @@ const detail={
  },
  createTab:async(parentSessionId,sessionId,title,preferRoost,entitlement)=>{const scope=identity;if(!scope)throw Error('not_connected');const result=await runtime.createTab({workspaceId:scope.workspaceId,parentSessionId,sessionId,title,preferRoost:preferRoost===true,billingEntitlement:billingEntitlement(entitlement)});return {state:result.state,...(result.state==='rejected'&&typeof result.reason==='string'?{reason:result.reason}:{})};},
  loadOlderSession:sessionId=>runtime.loadOlderSession({sessionId}),
- retryPendingInput:(sessionId,inputId)=>runtime.retryPendingInput({sessionId,inputId}),
+ retryPendingInput:async(sessionId,inputId)=>{await runtime.ensureSession({sessionId});return runtime.retryPendingInput({sessionId,inputId});},
  forgetPendingInput:(sessionId,inputId)=>runtime.forgetPendingInput({sessionId,inputId}),
  itemDetail:(sessionId,entryId,itemId)=>itemDetail({sessionId,entryId,itemId}),turnDiff:(sessionId,entryId,path)=>runtime.turnDiff({sessionId,entryId,path}),
  // Working tree changes: every changed file, and one file's current text against its base. Reads only.

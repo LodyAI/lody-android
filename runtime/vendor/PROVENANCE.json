@@ -679,5 +679,15 @@
       "src/runtime/session.ts"
     ],
     "note": "Projects queuedMessages (cid, displayText, editText, quotes, attachments, paused, editing lock, frozen runConfig) in session envelopes and adds manageMessageQueue (remove, reorder preserving LoroMap $cid, lock/unlock lease, in-place save with attachments/quotes/runConfig, explicit idle/paused send) plus paused-row interrupt steering in controlTurn. Selectively mirrored from iOS runtime sources while keeping Streams WebSocket outside this snapshot; dependencies and licenses are unchanged."
+  },
+  "outboxAutoReconciliation": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "7604de0b83ab01b9211e4d7b057b5f2352fadeff",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/229",
+    "files": [
+      "src/runtime/index.ts",
+      "src/runtime/session.ts"
+    ],
+    "note": "Resumes pending Roost acceptedInputs when the meta Flock replica is replaced or recovers from stream failures, and repairs missing :meta.latestUserMsgId with a newer-pointer guard during recoverRoostInput on non-dispatching owners. Selectively mirrored from iOS runtime sources while keeping Streams WebSocket outside this snapshot; dependencies and licenses are unchanged."
   }
 }

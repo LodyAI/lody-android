@@ -283,11 +283,22 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // A sent turn leaves the optimistic list once the transcript carries its id; unconfirmed
     // (`unknown`/`uploaded`) records stay actionable until settled or taken over by Roost.
     val authorsByMessage = remember(messages) { messages.associate { it.id to it.userId } }
+    val nonQueuedMessageIds = remember(messages) {
+        messages.asSequence().filterNot { it.role == "user" && it.status == "queued" }.map { it.id }.toSet()
+    }
+    val queuedTurnIds = remember(messages, queuedMessages) {
+        queuedMessages.mapTo(mutableSetOf()) { it.id }.also { ids ->
+            for (message in messages) {
+                if (message.role == "user" && message.status == "queued") ids += message.id
+            }
+        }
+    }
+    val landedTurnIds = remember(nonQueuedMessageIds, queuedTurnIds) { nonQueuedMessageIds + queuedTurnIds }
     val settledMessages = remember(messages) { settledTurnIds(messages) }
     val outboxState by application.sessionOutbox.state.collectAsState()
     val outboxRecord = outboxState[application.sessionOutbox.key(scope, id)]
-    LaunchedEffect(scope, id, authorsByMessage, settledMessages) {
-        if (authorsByMessage.isNotEmpty()) application.sessionOutbox.acknowledge(scope, id, authorsByMessage.keys, settledMessages)
+    LaunchedEffect(scope, id, landedTurnIds, settledMessages) {
+        if (landedTurnIds.isNotEmpty()) application.sessionOutbox.acknowledge(scope, id, landedTurnIds, settledMessages)
     }
     val firstTurn = creation?.takeUnless { it.request.turnId in forgotten }?.let {
         Outgoing(it.request.turnId, it.request.text, it.at, when (it.state) {
@@ -302,14 +313,27 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val outboxTurn = outboxRecord?.takeUnless { it.turnId in forgotten }?.let {
         Outgoing(it.turnId, it.text, it.at, it.delivery(status == "live"), it.previews, it.shownText to it.shownReferences, it.quotes)
     }
-    val pending = remember(firstTurn, outboxTurn, outgoing, authorsByMessage) {
-        (listOfNotNull(firstTurn, outboxTurn) + outgoing.filter { o -> o.turnId != outboxTurn?.turnId }).filter { it.turnId !in authorsByMessage }
+    val pending = remember(firstTurn, outboxTurn, outgoing, nonQueuedMessageIds, queuedTurnIds) {
+        (listOfNotNull(firstTurn, outboxTurn) + outgoing.filter { o -> o.turnId != outboxTurn?.turnId }).filter { item ->
+            if (item.delivery == Delivery.Unknown || item.delivery == Delivery.Failed) {
+                item.turnId !in nonQueuedMessageIds
+            } else {
+                item.turnId !in nonQueuedMessageIds && item.turnId !in queuedTurnIds
+            }
+        }
     }
     val pendingTranscript = remember(pending) { pending.filterNot { it.delivery == Delivery.Queued } }
     val pendingQueue = remember(pending) { pending.filter { it.delivery == Delivery.Queued } }
-    val queueRows = remember(queuedMessages, pendingQueue) {
-        val queuedIds = queuedMessages.map { it.id }.toSet()
-        queuedMessages.map { item ->
+    val unconfirmedQueuedIds = remember(pending, queuedTurnIds) {
+        pending.asSequence()
+            .filter { (it.delivery == Delivery.Unknown || it.delivery == Delivery.Failed) && it.turnId in queuedTurnIds }
+            .map { it.turnId }
+            .toSet()
+    }
+    val queueRows = remember(queuedMessages, pendingQueue, unconfirmedQueuedIds) {
+        val visibleQueued = queuedMessages.filterNot { it.id in unconfirmedQueuedIds }
+        val queuedIds = visibleQueued.map { it.id }.toSet()
+        visibleQueued.map { item ->
             ChatQueueRowItem(
                 cid = item.cid,
                 id = item.id,
@@ -1246,7 +1270,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 .put("sessionId", id)
                                 .put("itemId", item.cid),
                         )
-                        if (result.state != "ok" && result.state != "gone") {
+                        if (result.state == "ok" || result.state == "gone") {
+                            application.sessionOutbox.forget(scope, id, item.id)
+                        } else {
                             snackbar.showSnackbar(queueRemoveFailed)
                         }
                     } catch (cancelled: CancellationException) {
@@ -1272,7 +1298,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             .put("itemId", item.cid)
                         if (meName.isNotBlank()) payload.put("userName", meName)
                         val result = repository.manageQueue(scope, payload)
-                        if (result.state != "ok" && result.state != "gone") {
+                        if (result.state == "ok" || result.state == "gone") {
+                            application.sessionOutbox.forget(scope, id, item.id)
+                        } else {
                             snackbar.showSnackbar(queueSendFailed)
                         }
                     } catch (cancelled: CancellationException) {

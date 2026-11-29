@@ -108,6 +108,7 @@ export type PendingInputRecoveryTarget = {
   latestUserMsgId?: string;
   missingHistory?: boolean;
   historyBackend?: 'loro' | 'roost';
+  dispatchesInput?: boolean;
 };
 type SessionState = {
   id: string;
@@ -785,6 +786,35 @@ async function recoverRoostInput(
     state.uncertainIds.delete(inputId);
     return { state: 'terminal' };
   }
+  const repairRoostDispatchPointer = async (
+    current: PendingInputRecoveryTarget,
+    dispatchHandled?: boolean,
+  ) => {
+    const targetDispatches =
+      current.dispatchesInput ??
+      (state.target?.backend === 'roost' &&
+        state.target.dispatchesInput === true);
+    if (
+      targetDispatches ||
+      dispatchHandled ||
+      current.latestUserMsgId === inputId
+    )
+      return;
+    const orderedTurns = (state.roostMetadata ??
+      state.roostWindow?.turns ??
+      []) as Record<string, any>[];
+    const userTurns = orderedTurns.filter((item) => item.role === 'user');
+    const turnIndex = userTurns.findIndex((item) => item.id === inputId);
+    const latestIndex = current.latestUserMsgId
+      ? userTurns.findIndex((item) => item.id === current.latestUserMsgId)
+      : -1;
+    const newerOwnsPointer =
+      latestIndex >= 0 && (turnIndex < 0 || latestIndex >= turnIndex);
+    if (!newerOwnsPointer) {
+      await state.markDispatch(state.id, inputId);
+      check();
+    }
+  };
   if (read.state === 'ready' && read.turn && typeof read.turn === 'object') {
     const turn = read.turn as Record<string, any>;
     const knownHistory = (state.roostWindow?.turns ??
@@ -799,6 +829,9 @@ async function recoverRoostInput(
       state.uncertainIds.delete(inputId);
       return { state: 'settled' };
     }
+    if (['pending', 'seen'].includes(turn.status)) {
+      await repairRoostDispatchPointer(currentAfterRead);
+    }
     state.uncertainIds.delete(inputId);
     return { state: 'accepted' };
   }
@@ -812,6 +845,10 @@ async function recoverRoostInput(
     return { state: 'terminal' };
   }
   if (receipt.status === 'accepted') {
+    await repairRoostDispatchPointer(
+      currentAfterLookup,
+      receipt.dispatchHandled,
+    );
     state.uncertainIds.delete(inputId);
     return { state: 'accepted' };
   }

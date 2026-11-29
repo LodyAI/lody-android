@@ -34,6 +34,11 @@ open class LodyApplication : Application() {
             send = { scope, request ->
                 runtimeOwner.use(scope) { it.execute(RuntimeCommand.SendText(request)) as RuntimeResult.Sent }
             },
+            retryPending = { scope, sessionId, inputId ->
+                runtimeOwner.use(scope) {
+                    (it.execute(RuntimeCommand.RetryPendingInput(sessionId, inputId)) as RuntimeResult.PendingInputRetried).state
+                }
+            },
         )
     }
     /** In-memory cache keeping active web and device previews alive across conversation switches; cleared on logout. */

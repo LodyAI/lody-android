@@ -1,14 +1,35 @@
 package app.lody.android.chat
 
+import app.lody.android.auth.Workspace
+import app.lody.android.catalog.CatalogState
+import app.lody.android.catalog.ConnectionPhase
 import app.lody.android.runtime.RoleSend
+import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
+import app.lody.android.runtime.SendTextRequest
 import app.lody.android.runtime.SessionMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SessionOutboxTest {
+    private val testScope = RuntimeScope("account", "workspace")
+
+    private class MemoryStorage(initial: Map<String, String> = emptyMap()) : OutboxStorage {
+        val entries = initial.toMutableMap()
+        override fun readAll(): Map<String, String> = entries.toMap()
+        override fun write(key: String, value: String) { entries[key] = value }
+        override fun remove(key: String) { entries.remove(key) }
+        override fun clear() { entries.clear() }
+    }
+
     private fun record(phase: String, turnId: String = "turn-1") = SessionOutbox.Record(
-        scope = RuntimeScope("account", "workspace"),
+        scope = testScope,
         sessionId = "s1",
         turnId = turnId,
         text = "hello",
@@ -80,9 +101,12 @@ class SessionOutboxTest {
         assertTrue(shouldAcknowledgeOutbox(record("sent"), setOf("turn-1"), settledEmpty))
         assertTrue(shouldAcknowledgeOutbox(record("queued"), setOf("turn-1"), settledEmpty))
 
-        // Unconfirmed unknown/uploaded records must NOT be silently dropped by an unsettled pending entry.
+        // Unconfirmed unknown/uploaded records must NOT be silently dropped by an unsettled pending or queued entry.
         assertFalse(shouldAcknowledgeOutbox(record("unknown"), setOf("turn-1"), settledEmpty))
         assertFalse(shouldAcknowledgeOutbox(record("uploaded"), setOf("turn-1"), settledEmpty))
+        val queuedUnconfirmed = settledTurnIds(listOf(pendingUser.copy(status = "queued")))
+        assertFalse("turn-1" in queuedUnconfirmed)
+        assertFalse(shouldAcknowledgeOutbox(record("unknown"), setOf("turn-1"), queuedUnconfirmed))
 
         // Once the computer picks up the turn or replies, unconfirmed records acknowledge cleanly.
         val seen = settledTurnIds(listOf(pendingUser.copy(status = "seen")))
@@ -96,5 +120,92 @@ class SessionOutboxTest {
         // Roost pendingRoostInputs takeover clears the outbox duplicate.
         val roostOwned = settledTurnIds(listOf(pendingUser.copy(status = "sending")))
         assertTrue(shouldAcknowledgeOutbox(record("uploaded"), setOf("turn-1"), roostOwned))
+    }
+
+    @Test fun automaticReconciliationRepairsUncertainOutboxWithinBoundedAttemptsWithoutReplayingSend() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val storage = MemoryStorage()
+        val catalog = MutableStateFlow(CatalogState(workspace = Workspace("workspace", "Workspace"), phase = ConnectionPhase.LIVE))
+        val sends = mutableListOf<SendTextRequest>()
+        val reconciles = mutableListOf<Pair<String, String>>()
+        val sleeps = mutableListOf<Long>()
+        var outcome = "pending"
+
+        // Seed a restored sending -> unknown record on startup.
+        val seeder = SessionOutbox(
+            storage = storage,
+            tasks = CoroutineScope(dispatcher),
+            catalog = MutableStateFlow(CatalogState()),
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> RuntimeResult.Sent("unknown", null) },
+        )
+        seeder.submit(record("waiting", "restored-turn"))
+        val savedKey = seeder.key(testScope, "s1")
+        storage.entries[savedKey] = storage.entries.getValue(savedKey).replace("\"phase\":\"waiting\"", "\"phase\":\"sending\"")
+
+        val outbox = SessionOutbox(
+            storage = storage,
+            tasks = CoroutineScope(dispatcher),
+            catalog = catalog,
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, req -> sends += req; RuntimeResult.Sent("accepted", null) },
+            retryPending = { _, sessionId, inputId ->
+                reconciles += sessionId to inputId
+                outcome
+            },
+            sleep = { ms -> sleeps += ms },
+        )
+
+        // Restored sending record becomes unknown and runs bounded automatic reconciliation without replaying send.
+        assertEquals(SessionOutbox.MAX_RECONCILE_ATTEMPTS, reconciles.size)
+        assertEquals(SessionOutbox.RECONCILE_BACKOFF_MS.toList(), sleeps)
+        assertTrue(sends.isEmpty())
+        assertEquals("unknown", outbox.record(testScope, "s1")?.phase)
+
+        // Reconnect resets the reconciliation budget and transitions queued outcome cleanly, then acknowledges via landed queued IDs.
+        outcome = "queued"
+        outbox.setForeground(testScope, "s1", SessionOutbox.Foreground(live = false))
+        outbox.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+        assertEquals(SessionOutbox.MAX_RECONCILE_ATTEMPTS + 1, reconciles.size)
+        assertTrue(sends.isEmpty())
+        assertEquals("queued", outbox.record(testScope, "s1")?.phase)
+        assertFalse(outbox.record(testScope, "s1")!!.blocksInput)
+
+        outbox.acknowledge(testScope, "s1", landedTurnIds = setOf("restored-turn"), settledTurnIds = emptySet())
+        assertNull(outbox.record(testScope, "s1"))
+    }
+
+    @Test fun previousInputPendingIsBoundedAndUnlocksComposerInsteadOfSpinningForever() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val storage = MemoryStorage()
+        val catalog = MutableStateFlow(CatalogState(workspace = Workspace("workspace", "Workspace"), phase = ConnectionPhase.LIVE))
+        var sendCount = 0
+        val outbox = SessionOutbox(
+            storage = storage,
+            tasks = CoroutineScope(dispatcher),
+            catalog = catalog,
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ ->
+                sendCount++
+                RuntimeResult.Sent("not_sent", "previous_input_pending")
+            },
+            sleep = { },
+        )
+        outbox.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+        outbox.submit(record("waiting", "wedged-turn"))
+
+        assertEquals(SessionOutbox.MAX_PREVIOUS_INPUT_WAITS + 1, sendCount)
+        val finalRecord = outbox.record(testScope, "s1")
+        assertNotNull(finalRecord)
+        assertEquals("failed", finalRecord!!.phase)
+        assertEquals("previous_input_pending", finalRecord.reason)
+        assertFalse(finalRecord.blocksInput)
+
+        // Deleting or forgetting removes queued/failed records cleanly.
+        outbox.forget(testScope, "s1", "wedged-turn")
+        assertNull(outbox.record(testScope, "s1"))
     }
 }

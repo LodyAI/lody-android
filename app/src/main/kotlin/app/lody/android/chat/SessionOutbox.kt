@@ -13,14 +13,69 @@ import kotlinx.coroutines.flow.*
 import org.json.JSONArray
 import org.json.JSONObject
 
-class SessionOutbox(
+internal interface OutboxStorage {
+    fun readAll(): Map<String, String>
+    fun write(key: String, value: String)
+    fun remove(key: String)
+    fun clear()
+}
+
+private class SharedPreferencesOutboxStorage(
     context: Context,
+    fileName: String,
+) : OutboxStorage {
+    private val appContext = context.applicationContext
+    private val name = fileName
+    private fun prefs() = appContext.getSharedPreferences(name, Context.MODE_PRIVATE)
+
+    override fun readAll(): Map<String, String> = buildMap {
+        for ((k, raw) in prefs().all) {
+            if (raw is String) put(k, raw)
+        }
+    }
+
+    override fun write(key: String, value: String) {
+        prefs().edit().putString(key, value).apply()
+    }
+
+    override fun remove(key: String) {
+        prefs().edit().remove(key).apply()
+    }
+
+    override fun clear() {
+        prefs().edit().clear().apply()
+    }
+}
+
+class SessionOutbox internal constructor(
+    private val storage: OutboxStorage,
     private val tasks: CoroutineScope,
     private val catalog: StateFlow<CatalogState>,
     private val turnQuota: suspend (RuntimeScope, String) -> String?,
     private val upload: suspend (RuntimeScope, String, List<PendingAttachment>) -> List<JSONObject>?,
     private val send: suspend (RuntimeScope, SendTextRequest) -> RuntimeResult.Sent,
+    private val retryPending: (suspend (RuntimeScope, String, String) -> String)? = null,
+    private val sleep: suspend (Long) -> Unit = { ms -> delay(ms) },
 ) {
+    constructor(
+        context: Context,
+        tasks: CoroutineScope,
+        catalog: StateFlow<CatalogState>,
+        turnQuota: suspend (RuntimeScope, String) -> String?,
+        upload: suspend (RuntimeScope, String, List<PendingAttachment>) -> List<JSONObject>?,
+        send: suspend (RuntimeScope, SendTextRequest) -> RuntimeResult.Sent,
+        retryPending: (suspend (RuntimeScope, String, String) -> String)? = null,
+        sleep: suspend (Long) -> Unit = { ms -> delay(ms) },
+    ) : this(
+        storage = SharedPreferencesOutboxStorage(context, FILE + BackendEnvironment.storageSuffix),
+        tasks = tasks,
+        catalog = catalog,
+        turnQuota = turnQuota,
+        upload = upload,
+        send = send,
+        retryPending = retryPending,
+        sleep = sleep,
+    )
     data class Foreground(
         val live: Boolean = false,
         val busy: Boolean = false,
@@ -79,7 +134,8 @@ class SessionOutbox(
         val record: Record,
     )
 
-    private val appContext = context.applicationContext
+    private data class ReconcileState(val turnId: String, val count: Int, val waiting: Boolean)
+
     private val mutable = MutableStateFlow(loadInitial())
     val state: StateFlow<Map<String, Record>> = mutable.asStateFlow()
     private val failureEvents = MutableSharedFlow<Failure>(extraBufferCapacity = 8)
@@ -87,18 +143,27 @@ class SessionOutbox(
 
     private val foregrounds = mutableMapOf<String, Foreground>()
     private val inflight = mutableMapOf<String, Job>()
+    private val reconcilingKeys = mutableSetOf<String>()
+    private val reconcileStates = mutableMapOf<String, ReconcileState>()
+    private val reconcileTimers = mutableMapOf<String, Job>()
+    private var lastLiveWorkspace: String? = null
     private var scheduled = false
 
     init {
         tasks.launch {
-            catalog.map { it.workspace?.id to it.phase }.distinctUntilChanged().collect { (_, phase) ->
+            catalog.map { it.workspace?.id to it.phase }.distinctUntilChanged().collect { (workspaceId, phase) ->
+                val nowLive = workspaceId?.takeIf { phase == ConnectionPhase.LIVE }
+                if (nowLive != null && nowLive != lastLiveWorkspace) {
+                    val prefix = "\u0000$nowLive\u0000"
+                    for (k in reconcileStates.keys.toList()) {
+                        if (k !in foregrounds && k.contains(prefix)) clearReconcileState(k)
+                    }
+                }
+                lastLiveWorkspace = nowLive
                 if (phase == ConnectionPhase.LIVE) schedule()
             }
         }
     }
-
-    private fun preferences() =
-        appContext.getSharedPreferences(FILE + BackendEnvironment.storageSuffix, Context.MODE_PRIVATE)
 
     fun key(scope: RuntimeScope, sessionId: String) = "${scope.accountId}\u0000${scope.workspaceId}\u0000$sessionId"
 
@@ -106,7 +171,9 @@ class SessionOutbox(
 
     fun setForeground(scope: RuntimeScope, sessionId: String, state: Foreground) {
         val k = key(scope, sessionId)
-        if (foregrounds[k] == state) return
+        val previous = foregrounds[k]
+        if (previous == state) return
+        if (state.live && previous?.live != true) clearReconcileState(k)
         foregrounds[k] = state
         schedule()
     }
@@ -120,6 +187,7 @@ class SessionOutbox(
         if (k in inflight) return
         val existing = mutable.value[k]
         if (existing != null && existing.blocksInput) return
+        clearReconcileState(k)
         put(k, record.copy(phase = "waiting", reason = null))
         schedule()
     }
@@ -128,6 +196,7 @@ class SessionOutbox(
         val k = key(scope, sessionId)
         val existing = mutable.value[k] ?: return
         if (existing.turnId != turnId || existing.phase != "failed" || k in inflight) return
+        clearReconcileState(k)
         put(k, existing.copy(phase = "waiting", reason = null))
         schedule()
     }
@@ -135,8 +204,14 @@ class SessionOutbox(
     fun forget(scope: RuntimeScope, sessionId: String, turnId: String) {
         val k = key(scope, sessionId)
         val existing = mutable.value[k] ?: return
-        if (existing.turnId != turnId || k in inflight) return
-        if (existing.phase in setOf("unknown", "uploaded", "failed", "waiting")) remove(k)
+        if (existing.turnId != turnId) return
+        if (k in inflight && k !in reconcilingKeys) return
+        if (k in reconcilingKeys) {
+            reconcilingKeys.remove(k)
+            inflight.remove(k)?.cancel()
+        }
+        clearReconcileState(k)
+        if (existing.phase in setOf("unknown", "uploaded", "failed", "waiting", "queued", "sent")) remove(k)
     }
 
     fun reconcile(
@@ -148,8 +223,13 @@ class SessionOutbox(
     ): Boolean {
         val k = key(scope, sessionId)
         val existing = mutable.value[k] ?: return false
-        if (existing.turnId != turnId || k in inflight) return false
+        if (existing.turnId != turnId || (k in inflight && k !in reconcilingKeys)) return false
         if (existing.phase !in setOf("unknown", "uploaded")) return false
+        if (k in reconcilingKeys) {
+            reconcilingKeys.remove(k)
+            inflight.remove(k)?.cancel()
+        }
+        clearReconcileState(k)
         val next = reconcileOutboxRecord(existing, state, replacementId)
         if (next == null) remove(k) else if (next != existing) put(k, next)
         return true
@@ -163,28 +243,51 @@ class SessionOutbox(
     ) {
         val k = key(scope, sessionId)
         val existing = mutable.value[k] ?: return
-        if (k !in inflight && shouldAcknowledgeOutbox(existing, landedTurnIds, settledTurnIds)) remove(k)
+        if ((k !in inflight || k in reconcilingKeys) && shouldAcknowledgeOutbox(existing, landedTurnIds, settledTurnIds)) {
+            if (k in reconcilingKeys) {
+                reconcilingKeys.remove(k)
+                inflight.remove(k)?.cancel()
+            }
+            clearReconcileState(k)
+            remove(k)
+        }
     }
 
     fun clear() {
         inflight.values.forEach { it.cancel() }
         inflight.clear()
+        reconcilingKeys.clear()
+        reconcileTimers.values.forEach { it.cancel() }
+        reconcileTimers.clear()
+        reconcileStates.clear()
         foregrounds.clear()
         mutable.value = emptyMap()
-        preferences().edit().clear().apply()
+        storage.clear()
+    }
+
+    private fun clearReconcileState(k: String) {
+        reconcileTimers.remove(k)?.cancel()
+        reconcileStates.remove(k)
+    }
+
+    private fun canReconcileNow(k: String, turnId: String): Boolean {
+        val current = reconcileStates[k] ?: return true
+        if (current.turnId != turnId) {
+            clearReconcileState(k)
+            return true
+        }
+        return !current.waiting && current.count < MAX_RECONCILE_ATTEMPTS
     }
 
     private fun put(k: String, record: Record) {
         mutable.value = mutable.value + (k to record)
-        val editor = preferences().edit()
-        if (record.persist) editor.putString(k, encode(record).toString()) else editor.remove(k)
-        editor.apply()
+        if (record.persist) storage.write(k, encode(record).toString()) else storage.remove(k)
     }
 
     private fun remove(k: String) {
         if (k !in mutable.value) return
         mutable.value = mutable.value - k
-        preferences().edit().remove(k).apply()
+        storage.remove(k)
     }
 
     private fun schedule() {
@@ -197,13 +300,29 @@ class SessionOutbox(
     }
 
     private fun runPending() {
+        val records = mutable.value
+        for (k in reconcileStates.keys.toList()) {
+            val current = records[k]
+            if (current == null || current.phase !in setOf("unknown", "uploaded")) {
+                clearReconcileState(k)
+            }
+        }
         val catalogState = catalog.value
         val activeWorkspace = catalogState.workspace?.id
         val catalogLive = catalogState.phase == ConnectionPhase.LIVE
         var backgroundActive = inflight.keys.count { it !in foregrounds }
-        for ((k, record) in mutable.value) {
-            if (record.phase != "waiting" || k in inflight) continue
+        for ((k, record) in records) {
+            if (k in inflight) continue
             val fg = foregrounds[k]
+            if (retryPending != null && record.phase in setOf("unknown", "uploaded")) {
+                val ready = if (fg != null) fg.live else (catalogLive && record.scope.workspaceId == activeWorkspace && backgroundActive < MAX_BACKGROUND_SENDS)
+                if (ready && canReconcileNow(k, record.turnId)) {
+                    if (fg == null) backgroundActive++
+                    startReconcile(k, record)
+                }
+                continue
+            }
+            if (record.phase != "waiting") continue
             if (fg != null) {
                 if (!fg.live) continue
                 start(k, record, fg)
@@ -212,6 +331,57 @@ class SessionOutbox(
                 start(k, record, null)
             }
         }
+    }
+
+    private fun startReconcile(k: String, record: Record) {
+        val reconciler = retryPending ?: return
+        val turnId = record.turnId
+        reconcileTimers.remove(k)?.cancel()
+        val attempt = (reconcileStates[k]?.takeIf { it.turnId == turnId }?.count ?: 0) + 1
+        reconcileStates[k] = ReconcileState(turnId, attempt, waiting = true)
+        reconcilingKeys += k
+        val job = tasks.launch {
+            var resolved = false
+            try {
+                val outcome = try {
+                    reconciler(record.scope, record.sessionId, turnId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    "pending"
+                }
+                val latest = mutable.value[k]
+                if (latest == null || latest.turnId != turnId || latest.phase !in setOf("unknown", "uploaded")) {
+                    resolved = true
+                } else if (outcome != "pending") {
+                    val next = reconcileOutboxRecord(latest, outcome)
+                    if (next == null) remove(k) else if (next != latest) put(k, next)
+                    resolved = true
+                }
+            } finally {
+                reconcilingKeys.remove(k)
+                inflight.remove(k)
+                if (resolved) {
+                    clearReconcileState(k)
+                } else if (reconcileStates[k]?.turnId == turnId) {
+                    if (attempt < MAX_RECONCILE_ATTEMPTS) {
+                        val backoff = RECONCILE_BACKOFF_MS[minOf(attempt - 1, RECONCILE_BACKOFF_MS.lastIndex)]
+                        reconcileTimers[k] = tasks.launch {
+                            sleep(backoff)
+                            if (reconcileStates[k]?.turnId == turnId) {
+                                reconcileTimers.remove(k)
+                                reconcileStates[k] = ReconcileState(turnId, attempt, waiting = false)
+                                schedule()
+                            }
+                        }
+                    } else {
+                        reconcileStates[k] = ReconcileState(turnId, attempt, waiting = false)
+                    }
+                }
+                schedule()
+            }
+        }
+        inflight[k] = job
     }
 
     private fun start(k: String, record: Record, fg: Foreground?) {
@@ -279,7 +449,9 @@ class SessionOutbox(
         var reason: String? = null
         val state = try {
             var sent = send(scope, request)
-            while (sent.state == "not_sent" && sent.reason == PREVIOUS_INPUT_PENDING) {
+            var waits = 0
+            while (sent.state == "not_sent" && sent.reason == PREVIOUS_INPUT_PENDING && waits < MAX_PREVIOUS_INPUT_WAITS) {
+                waits++
                 sent = send(scope, request)
             }
             reason = sent.reason
@@ -293,7 +465,7 @@ class SessionOutbox(
         if (mutable.value[k]?.turnId != record.turnId) return
         if (state == "not_sent" && (reason == "session_not_ready" || reason == "metadata_not_ready")) {
             put(k, record.copy(phase = "waiting", reason = null))
-            delay(1_000L)
+            sleep(1_000L)
             return
         }
         if (state == "not_sent") {
@@ -312,26 +484,21 @@ class SessionOutbox(
     }
 
     private fun loadInitial(): Map<String, Record> {
-        val stored = preferences().all
+        val stored = storage.readAll()
         if (stored.isEmpty()) return emptyMap()
         val result = mutableMapOf<String, Record>()
-        val editor = preferences().edit()
-        var mutated = false
-        for ((k, raw) in stored) {
-            val text = raw as? String ?: continue
+        for ((k, text) in stored) {
             val decoded = runCatching { decode(JSONObject(text)) }.getOrNull() ?: continue
             val restored = when {
-                decoded.phase == "sending" -> { mutated = true; decoded.copy(phase = "unknown") }
+                decoded.phase == "sending" -> decoded.copy(phase = "unknown")
                 decoded.phase == "waiting" && decoded.previews.isNotEmpty() -> {
-                    mutated = true
                     decoded.copy(phase = "failed", reason = "upload_failed")
                 }
                 else -> decoded
             }
-            if (restored.phase != decoded.phase) editor.putString(k, encode(restored).toString())
+            if (restored.phase != decoded.phase) storage.write(k, encode(restored).toString())
             result[k] = restored
         }
-        if (mutated) editor.apply()
         return result
     }
 
@@ -449,11 +616,14 @@ class SessionOutbox(
     companion object {
         private const val FILE = "session-outbox-v1"
         private const val MAX_BACKGROUND_SENDS = 8
+        internal const val MAX_RECONCILE_ATTEMPTS = 3
+        internal val RECONCILE_BACKOFF_MS = longArrayOf(1_000L, 2_000L)
+        internal const val MAX_PREVIOUS_INPUT_WAITS = 2
     }
 }
 
 private val SettledUserStatuses = setOf(
-    "seen", "processing", "handled", "failed", "canceled", "completed", "done", "queued",
+    "seen", "processing", "handled", "failed", "canceled", "completed", "done",
     // Roost pendingRoostInputs owns visual state & recovery for these turns once projected.
     "delivery_unknown", "sending",
 )
