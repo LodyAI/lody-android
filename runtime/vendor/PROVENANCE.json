@@ -633,5 +633,23 @@
       "src/runtime/index.ts"
     ],
     "note": "Tracks initial error-free machine stream bootstraps in state.catchingUp (without marking unhealthy) and extends read-only agentRoles (action === 'list') bounded waiting (up to 3 s) to active error-free machine bootstraps and catch-ups so Role targets are not misclassified as machineUnavailable before machine replicas finish syncing. Selectively mirrored from the reviewed iOS runtime commit while #191/#192 remain outside this snapshot; dependencies and licenses are unchanged."
+  },
+  "composerMcpSelection": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "de25ecc01d0c1cfe604a342a2a316e0028a7788d",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/223",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/methods.ts",
+      "src/contract/sessions.ts",
+      "src/contract/settings.ts",
+      "src/runtime/handlers/sessions.ts",
+      "src/runtime/handlers/settings.ts",
+      "src/runtime/index.ts",
+      "src/runtime/mcp.ts",
+      "src/runtime/project.ts",
+      "src/runtime/session.ts"
+    ],
+    "note": "Adds workspace mcpCatalog read (servers + projectMcpDefault overrides without secrets), mcpCatalogChanged event on workspace stream updates, composer.mcpServerIds projection in session envelopes, explicit mcpServerIds on SendTurnParams/sendTurn, and projectMcpDefault fallback in sessionMcpSelection. Selectively mirrored from iOS runtime sources while keeping Streams WebSocket outside this snapshot; dependencies and licenses are unchanged."
   }
 }

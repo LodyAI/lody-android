@@ -51,6 +51,7 @@ class SessionOutbox(
         val role: RoleSend,
         val agentConfigId: String?,
         val configOptionValues: Map<String, Any>,
+        val mcpServerIds: List<String>? = null,
         val persist: Boolean,
         val phase: String = "waiting",
         val reason: String? = null,
@@ -271,6 +272,7 @@ class SessionOutbox(
             configOptionValues = record.configOptionValues,
             guide = guide,
             quotes = record.quotes,
+            mcpServerIds = record.mcpServerIds,
         )
         var reason: String? = null
         val state = try {
@@ -361,6 +363,7 @@ class SessionOutbox(
             if (optValue is Boolean || optValue is String) options.put(optKey, optValue)
         }
         put("configOptionValues", options)
+        record.mcpServerIds?.let { put("mcpServerIds", JSONArray(it)) }
         put("phase", record.phase)
         if (record.reason != null) put("reason", record.reason)
     }
@@ -406,6 +409,9 @@ class SessionOutbox(
                 if (v is Boolean || v is String) options[optKey] = v
             }
         }
+        val mcpServerIds = json.optJSONArray("mcpServerIds")?.let { arr ->
+            (0 until arr.length()).mapNotNull { (arr.opt(it) as? String)?.takeIf { id -> id.isNotBlank() } }
+        }
         val text = json.optString("text")
         return Record(
             scope = RuntimeScope(accountId, workspaceId),
@@ -429,6 +435,7 @@ class SessionOutbox(
             role = role,
             agentConfigId = (json.opt("agentConfigId") as? String)?.takeIf { it.isNotBlank() },
             configOptionValues = options,
+            mcpServerIds = mcpServerIds,
             persist = true,
             phase = json.optString("phase", "waiting"),
             reason = json.opt("reason") as? String,

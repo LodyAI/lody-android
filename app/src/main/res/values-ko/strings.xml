@@ -1210,4 +1210,12 @@
     <string name="preview_browser_prompt">이 프로젝트의 웹 개발 서버를 실행하고 미리보기 주소를 보고해 주세요.</string>
     <string name="preview_ios_requires_macos">macOS가 필요합니다</string>
     <string name="preview_android_upgrade">Android 에뮬레이터를 미리 보려면 %1$s의 Lody를 업데이트하세요.</string>
+    <string name="session_mcp_title">MCP 서버</string>
+    <string name="session_mcp_load_none">로드된 MCP 서버 없음</string>
+    <string name="session_mcp_next_start_hint">선택 변경 사항은 다음에 에이전트가 시작될 때 적용됩니다.</string>
+    <plurals name="session_mcp_load_count">
+        <item quantity="other">MCP 서버 %d개 로드</item>
+    </plurals>
+    <string name="chat_error_mcp_catalog">MCP 설정을 불러오지 못했습니다. 연결을 새로고침한 후 다시 전송해 보세요.</string>
+    <string name="chat_error_mcp_connection">선택한 MCP 서버에 유효한 연결이 없습니다. 컴퓨터의 Lody에서 설정하거나 설정에서 해당 서버를 삭제하세요.</string>
 </resources>

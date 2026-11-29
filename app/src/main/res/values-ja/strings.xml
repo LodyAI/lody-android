@@ -1210,4 +1210,12 @@
     <string name="preview_browser_prompt">このプロジェクトの Web 開発サーバーを起動して、プレビュー URL を報告してください。</string>
     <string name="preview_ios_requires_macos">macOS が必要です</string>
     <string name="preview_android_upgrade">%1$s の Lody を更新してから Android エミュレーターをプレビューしてください。</string>
+    <string name="session_mcp_title">MCP サーバー</string>
+    <string name="session_mcp_load_none">読み込む MCP サーバーなし</string>
+    <string name="session_mcp_next_start_hint">選択の変更は、次回エージェントの起動時から有効になります。</string>
+    <plurals name="session_mcp_load_count">
+        <item quantity="other">%d 個の MCP サーバーを読み込む</item>
+    </plurals>
+    <string name="chat_error_mcp_catalog">MCP設定を読み込めませんでした。接続を更新してから再度送信してください。</string>
+    <string name="chat_error_mcp_connection">選択したMCPサーバーに有効な接続がありません。パソコンのLodyで設定するか、設定からそのサーバーを削除してください。</string>
 </resources>

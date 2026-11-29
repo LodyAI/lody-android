@@ -76,6 +76,7 @@ export function contractBridge(runtime, emit) {
   agentProviderAuth:args=>invoke('agentProviderAuth',args),
   agentProviderOperation:args=>invoke('agentProviderOperation',args),
   agentRoles:args=>invoke('agentRoles',args),
+  mcpCatalog:args=>invoke('mcpCatalog',args),
   // The composer's @ panel: one mention category for a session.
   mentionCatalog:args=>invoke('mentionCatalog',args),
   // Add a local folder as a project: list computers, browse a computer's folders, register one.

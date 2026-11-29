@@ -1265,4 +1265,13 @@
     <string name="preview_browser_prompt">Start the web dev server for this project and report the preview URL.</string>
     <string name="preview_ios_requires_macos">Requires macOS</string>
     <string name="preview_android_upgrade">Update Lody on %1$s to preview the Android Emulator.</string>
+    <string name="session_mcp_title">MCP servers</string>
+    <string name="session_mcp_load_none">No MCP servers loaded</string>
+    <string name="session_mcp_next_start_hint">Selection changes take effect the next time the agent starts.</string>
+    <plurals name="session_mcp_load_count">
+        <item quantity="one">Load %d MCP server</item>
+        <item quantity="other">Load %d MCP servers</item>
+    </plurals>
+    <string name="chat_error_mcp_catalog">Could not load MCP settings. Refresh the connection and try sending again.</string>
+    <string name="chat_error_mcp_connection">A selected MCP server has no valid connection. Configure it in Lody on your computer, or delete that server in Settings.</string>
 </resources>

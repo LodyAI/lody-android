@@ -453,8 +453,52 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         pickedRole = SessionRoles.Pick.Role(roleId)
     }
     var runConfig by remember(id) { mutableStateOf(false) }
+    // Workspace MCP servers & per-turn selection: existing sessions keep their persisted selection
+    // until a newer turn lands; draft Tabs inherit project or workspace defaults until overridden.
+    var mcpCatalog by remember(scope) { mutableStateOf<McpCatalog?>(null) }
+    LaunchedEffect(scope) {
+        if (mcpCatalog == null) {
+            try { mcpCatalog = repository.mcpCatalog(scope) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { }
+        }
+        try {
+            repository.observeMcpCatalog(scope).collect { loaded ->
+                if (loaded != null) mcpCatalog = loaded
+            }
+        }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { }
+    }
+    val durableMcpIds = snapshotChoice?.mcpServerIds
+    var pickedMcpIds by remember(id) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(durableMcpIds) { pickedMcpIds = null }
+    val persistedMcpIds = outboxRecord?.mcpServerIds ?: durableMcpIds
+    val selectedMcpIds = SessionMcpSelection.resolveSelected(
+        catalog = mcpCatalog,
+        override = pickedMcpIds,
+        persisted = persistedMcpIds,
+        existingSession = !isDraftTab,
+        projectId = session?.projectId,
+    )
+    val sendMcpServerIds: List<String>? = when {
+        pickedMcpIds != null -> selectedMcpIds
+        isDraftTab -> if (mcpCatalog != null) selectedMcpIds else null
+        persistedMcpIds != null -> selectedMcpIds
+        else -> null
+    }
+    val composerMcpState = mcpCatalog?.takeIf { it.servers.isNotEmpty() }?.let { catalog ->
+        ComposerMcpState(
+            servers = catalog.servers,
+            selectedIds = selectedMcpIds,
+            existingSession = !isDraftTab,
+            disabled = !canEdit || outboxSending || submittingDraft,
+        )
+    }
     val failedText = stringResource(R.string.chat_send_failed)
     val mentionsFailedText = stringResource(R.string.chat_send_mentions_failed)
+    val mcpCatalogErrorText = stringResource(R.string.chat_error_mcp_catalog)
+    val mcpConnectionErrorText = stringResource(R.string.chat_error_mcp_connection)
     // Picked attachments wait in the composer and upload when the turn is sent.
     var attachments by remember(id) { mutableStateOf(emptyList<PendingAttachment>()) }
     // Quote cards wait beside them in insertion order, kept on the device with the text draft.
@@ -608,7 +652,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             if (quota != null || failure.record.quotes.isNotEmpty()) handBack()
             // A definite reference failure keeps the turn for Retry, which resolves the original
             // tokens again with the same input id, attachments, quotes and turn configuration.
-            snackbar.showSnackbar(quota?.let { appContext.getString(it) } ?: if (failure.reason == "mention_expansion_failed") mentionsFailedText else failedText)
+            val reasonText = quota?.let { appContext.getString(it) } ?: when (failure.reason) {
+                "mention_expansion_failed" -> mentionsFailedText
+                "mcp_catalog_unavailable" -> mcpCatalogErrorText
+                "mcp_connection_missing" -> mcpConnectionErrorText
+                else -> failedText
+            }
+            snackbar.showSnackbar(reasonText)
         }
     }
     val sendText: (String, List<PendingAttachment>, List<MessageQuoteCard>) -> Unit = sendText@{ text, files, cards ->
@@ -626,6 +676,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 configOptionValues = if (chosen) chosenOptions else emptyMap(),
                 displayText = shownText, displayReferences = shownRefs,
                 parentSessionId = parentId,
+                mcpServerIds = sendMcpServerIds,
             )
             if (files.isEmpty()) {
                 onSubmitDraftTab(baseRequest)
@@ -671,6 +722,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 role = SessionRoles.send(roles != null, activeRole, pickedRole, durableRole),
                 agentConfigId = session.agentConfigId,
                 configOptionValues = if (chosen) chosenOptions else emptyMap(),
+                mcpServerIds = sendMcpServerIds,
                 persist = persistDraft,
             ),
         )
@@ -1579,6 +1631,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                         },
                         onPickFiles = { filePicker.launch(arrayOf("*/*")) },
+                        mcp = composerMcpState,
+                        onToggleMcpServer = { serverId ->
+                            pickedMcpIds = SessionMcpSelection.toggled(selectedMcpIds, serverId)
+                        },
                         onRemoveAttachment = { removed -> attachments = attachments.filterNot { it.id == removed } },
                         quotes = quotes,
                         onOpenQuote = { card -> quoteEditor = QuoteEditing(card.id, card.snapshot, card.comment) },
@@ -2042,6 +2098,8 @@ internal fun ChatComposer(
     attachments: List<PendingAttachment>,
     onPickPhotos: () -> Unit,
     onPickFiles: () -> Unit,
+    mcp: ComposerMcpState? = null,
+    onToggleMcpServer: ((String) -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -2090,18 +2148,14 @@ internal fun ChatComposer(
             IconButton(onClick = { attachMenu = true }, enabled = active, modifier = Modifier.semantics { contentDescription = attach }.widthIn(min = LodySize.controlMd)) {
                 Icon(LodyIcons.Plus, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.md))
             }
-            DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.chat_attach_photos)) },
-                    leadingIcon = { Icon(LodyIcons.Image, contentDescription = null) },
-                    onClick = { attachMenu = false; onPickPhotos() },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.chat_attach_files)) },
-                    leadingIcon = { Icon(LodyIcons.File, contentDescription = null) },
-                    onClick = { attachMenu = false; onPickFiles() },
-                )
-            }
+            ComposerAddMenu(
+                expanded = attachMenu,
+                onDismiss = { attachMenu = false },
+                onPickPhotos = onPickPhotos,
+                onPickFiles = onPickFiles,
+                mcp = mcp,
+                onToggleMcpServer = onToggleMcpServer,
+            )
         }
     }
 

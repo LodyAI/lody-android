@@ -19,11 +19,12 @@ import androidx.compose.foundation.selection.toggleable
 import app.lody.android.designsystem.LodyIconButton as IconButton
 import app.lody.android.designsystem.LodyTextButton as TextButton
 
+import app.lody.android.chat.ComposerAddMenu
+import app.lody.android.chat.ComposerMcpState
 import app.lody.android.chat.PendingAttachment
 import app.lody.android.chat.SessionAttachmentUploads
+import app.lody.android.chat.SessionMcpSelection
 import app.lody.android.chat.AttachmentChip
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import app.lody.android.designsystem.shadow
 import app.lody.android.home.AgentMark
 import app.lody.android.runtime.AgentRole
@@ -224,6 +225,28 @@ fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService,
     // composer only while it is still what will run (`CreateSessionModel.roleApplied`).
     var roles by remember(runtimeScope) { mutableStateOf<List<AgentRole>?>(null) }
     var roleId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Workspace MCP servers & per-project defaults; user edits are scoped to the selected project.
+    var mcpCatalog by remember(runtimeScope) { mutableStateOf<McpCatalog?>(null) }
+    val mcpProjectId = target.projectId.takeUnless { target.chat }
+    val mcpProjectKey = SessionMcpSelection.projectKey(mcpProjectId)
+    var mcpOverride by remember(runtimeScope, mcpProjectKey) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(runtimeScope) {
+        mcpCatalog = null
+        try {
+            repository.observeMcpCatalog(runtimeScope).collect { loaded ->
+                if (loaded != null) mcpCatalog = loaded
+            }
+        }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { }
+    }
+    val selectedMcpIds = SessionMcpSelection.resolveSelected(
+        catalog = mcpCatalog,
+        override = mcpOverride,
+        persisted = null,
+        existingSession = false,
+        projectId = mcpProjectId,
+    )
     // Device-local: the last selection per computer and recently used configurations.
     var runPrefs by remember(runtimeScope) { mutableStateOf<RunConfigPrefs?>(null) }
     LaunchedEffect(runtimeScope) {
@@ -342,6 +365,7 @@ fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService,
                 sessionId, turnId, target.projectId.takeUnless { target.chat }, chosen.machineId, chosen.id, mentions.resolve(prompt), branch.takeIf { github }, target.worktree, modelId, modeId, effort,
                 agentRoleId = activeRole?.role?.id,
                 configOptionValues = optionValues,
+                mcpServerIds = if (mcpOverride != null || mcpCatalog != null) selectedMcpIds else null,
             ).let { request ->
                 // The first bubble shows the prompt as composed, chips included, not its tokens.
                 val (shown, references) = mentions.shown(prompt)
@@ -439,14 +463,28 @@ fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService,
                 val child = measurable.measure(constraints)
                 layout(child.width, if (coverComposer) 0 else child.height) { child.placeRelative(0, 0) }
             }) {
-                DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.chat_attach_photos)) },
-                        leadingIcon = { Icon(LodyIcons.Image, null) },
-                        onClick = { attachMenu = false; photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo)) })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.chat_attach_files)) },
-                        leadingIcon = { Icon(LodyIcons.File, null) },
-                        onClick = { attachMenu = false; filePicker.launch(arrayOf("*/*")) })
+                val composerMcpState = mcpCatalog?.takeIf { it.servers.isNotEmpty() }?.let { catalog ->
+                    ComposerMcpState(
+                        servers = catalog.servers,
+                        selectedIds = selectedMcpIds,
+                        existingSession = false,
+                        disabled = attempted || busy,
+                    )
                 }
+                ComposerAddMenu(
+                    expanded = attachMenu,
+                    onDismiss = { attachMenu = false },
+                    onPickPhotos = {
+                        photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                    },
+                    onPickFiles = { filePicker.launch(arrayOf("*/*")) },
+                    mcp = composerMcpState,
+                    onToggleMcpServer = { serverId ->
+                        if (!attempted && !busy) {
+                            mcpOverride = SessionMcpSelection.toggled(selectedMcpIds, serverId)
+                        }
+                    },
+                )
                 Composer(
                     field,
                     onPromptChange = { if (!attempted && it.text.length <= 32000) { field = app.lody.android.chat.MentionPresentation.edit(field, it); prompt = field.text } },

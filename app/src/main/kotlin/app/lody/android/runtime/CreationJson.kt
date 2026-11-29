@@ -56,7 +56,41 @@ internal object CreationJson {
         put("branch", value.branch); put("worktree", value.worktree); put("modelId", value.modelId); put("modeId", value.modeId); put("effort", value.effort)
         value.agentRoleId?.let { put("agentRoleId", it) }
         value.parentSessionId?.let { put("parentSessionId", it) }
+        value.mcpServerIds?.let { put("mcpServerIds", JSONArray(it)) }
         if (value.configOptionValues.isNotEmpty()) put("configOptionValues", JSONObject(value.configOptionValues))
+    }
+
+    /** Runtime `mcpCatalog` payload: servers (secrets stripped) and normalized per-project defaults. */
+    fun mcpCatalog(value: JSONObject): McpCatalog {
+        val servers = value.optJSONArray("servers").objects().mapNotNull { item ->
+            val id = item.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val name = item.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val transport = if (item.optString("transport") == "http") "http" else "stdio"
+            McpServerItem(
+                id = id,
+                name = name,
+                transport = transport,
+                description = (item.opt("description") as? String)?.takeIf { it.isNotBlank() },
+                connectionSummary = (item.opt("connectionSummary") as? String)?.takeIf { it.isNotBlank() },
+                enabledByDefault = item.optBoolean("enabledByDefault", false),
+            )
+        }
+        val defaultsJson = value.optJSONObject("projectDefaults")
+        val projectDefaults = buildMap {
+            if (defaultsJson != null) {
+                val keys = defaultsJson.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val arr = defaultsJson.optJSONArray(key) ?: continue
+                    put(key, (0 until arr.length()).mapNotNull { (arr.opt(it) as? String)?.takeIf { id -> id.isNotBlank() } })
+                }
+            }
+        }
+        return McpCatalog(
+            servers = servers,
+            projectDefaults = projectDefaults,
+            synced = value.optBoolean("synced", false),
+        )
     }
 
     /** Runtime `agentRoles` list: only string / boolean pinned values are kept. */

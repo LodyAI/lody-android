@@ -1210,4 +1210,12 @@
     <string name="preview_browser_prompt">請啟動目前專案的 Web 開發伺服器並回報預覽位址。</string>
     <string name="preview_ios_requires_macos">需要 macOS</string>
     <string name="preview_android_upgrade">請在 %1$s 上更新 Lody 後再預覽 Android 模擬器。</string>
+    <string name="session_mcp_title">MCP 伺服器</string>
+    <string name="session_mcp_load_none">未載入 MCP 伺服器</string>
+    <string name="session_mcp_next_start_hint">選取變更將於下次啟動 Agent 時生效。</string>
+    <plurals name="session_mcp_load_count">
+        <item quantity="other">載入 %d 個 MCP 伺服器</item>
+    </plurals>
+    <string name="chat_error_mcp_catalog">無法載入 MCP 設定。請重新整理連線後再傳送一次。</string>
+    <string name="chat_error_mcp_connection">所選的 MCP 伺服器沒有有效連線。請在電腦上的 Lody 中進行設定，或在「設定」中刪除該伺服器。</string>
 </resources>

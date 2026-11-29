@@ -1210,4 +1210,14 @@
     <string name="preview_browser_prompt">Inicia el servidor de desarrollo web de este proyecto e informa la URL de vista previa.</string>
     <string name="preview_ios_requires_macos">Requiere macOS</string>
     <string name="preview_android_upgrade">Actualiza Lody en %1$s para previsualizar el emulador de Android.</string>
+    <string name="session_mcp_title">Servidores MCP</string>
+    <string name="session_mcp_load_none">No se cargaron servidores MCP</string>
+    <string name="session_mcp_next_start_hint">Los cambios de selección surten efecto la próxima vez que se inicie el agente.</string>
+    <plurals name="session_mcp_load_count">
+        <item quantity="one">Cargar %d servidor MCP</item>
+        <item quantity="many">Cargar %d servidores MCP</item>
+        <item quantity="other">Cargar %d servidores MCP</item>
+    </plurals>
+    <string name="chat_error_mcp_catalog">No se pudo cargar la configuración de MCP. Actualiza la conexión e intenta enviar de nuevo.</string>
+    <string name="chat_error_mcp_connection">Uno de los servidores MCP seleccionados no tiene una conexión válida. Configúralo en Lody en tu equipo o elimina ese servidor en Configuración.</string>
 </resources>

@@ -265,5 +265,9 @@ test('status view commands, presets, read receipts and the read-only start satis
  assert.equal((await bridge.snoozePresets({})).presets[0].until,3600001);
  assert.deepEqual(await bridge.conversationShareMessages({workspaceId:'workspace',sessionId:'s'}),{});
  await assert.rejects(bridge.conversationShareMessages({workspaceId:'workspace',sessionId:''}),/invalid_params/);
+ assert.deepEqual(await bridge.mcpCatalog({workspaceId:'workspace'}),{});
+ await assert.rejects(bridge.mcpCatalog({workspaceId:''}),/invalid_params/);
+ assert.equal(runtimeCalls.sendTurn.params.safeParse({workspaceId:'workspace',sessionId:'s',id:'t',userId:'u',machineId:'m',cliType:'builtin',agentType:'codex',text:'hi',mcpServerIds:['m1'],billingEntitlement:null}).success,true);
+ assert.equal(runtimeCalls.sendTurn.params.safeParse({workspaceId:'workspace',sessionId:'s',id:'t',userId:'u',machineId:'m',cliType:'builtin',agentType:'codex',text:'hi',mcpServerIds:[],billingEntitlement:null}).success,true);
  delete globalThis.androidRuntimeMessage;
 });

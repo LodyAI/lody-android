@@ -139,3 +139,27 @@ test('schedule targets ask for offline computers; new chats and the trailing sig
  await c.creationOptions(null,null,true,signal);await c.creationOptions(null,null,signal);await c.creationOptions(null,null,false,signal);
  assert.deepEqual(seen,[{workspaceId:'w',includeOffline:true},{workspaceId:'w'},{workspaceId:'w'}]);
 });
+test('mcpCatalog reads workspace servers and composer sends preserve explicit mcpServerIds including empty',async()=>{
+ const calls=[];
+ const runtime={
+  creationOptions:()=>({agents:[{id:'a',machineId:'m',cliType:'builtin',agentType:'codex'}],capabilities:[]}),
+  mcpCatalog:async a=>{calls.push(['mcpCatalog',a]);return {servers:[{id:'s1',name:'Docs',transport:'http',enabledByDefault:true}],projectDefaults:{'github:org/repo':[]},synced:true};},
+  createSession:async a=>{calls.push(['create',a]);return {state:'created'};},
+  ensureSession:async()=>{},
+ };
+ const c=createCommands(runtime,async a=>{calls.push(['send',a]);return {state:'accepted'};},()=>({workspaceId:'w',userId:'u'}));
+ const catalog=await c.mcpCatalog();
+ assert.deepEqual(calls[0],['mcpCatalog',{workspaceId:'w'}]);
+ assert.equal(catalog.servers.length,1);
+ assert.deepEqual(catalog.projectDefaults['github:org/repo'],[]);
+ assert.equal((await c.createAndSend({...input,mcpServerIds:[]})).state,'accepted');
+ assert.deepEqual(calls.filter(x=>x[0]==='send').at(-1)[1].mcpServerIds,[]);
+ await c.sendText({sessionId:'s1',turnId:input.turnId,text:'hi',machineId:'m',cliType:'builtin',agentType:'codex',mcpServerIds:['s1']});
+ assert.deepEqual(calls.filter(x=>x[0]==='send').at(-1)[1].mcpServerIds,['s1']);
+ await c.sendText({sessionId:'s1',turnId:input.turnId,text:'hi',machineId:'m',cliType:'builtin',agentType:'codex',mcpServerIds:[]});
+ assert.deepEqual(calls.filter(x=>x[0]==='send').at(-1)[1].mcpServerIds,[]);
+ await c.sendText({sessionId:'s1',turnId:input.turnId,text:'hi',machineId:'m',cliType:'builtin',agentType:'codex'});
+ assert.equal('mcpServerIds' in calls.filter(x=>x[0]==='send').at(-1)[1],false);
+ await assert.rejects(c.sendText({sessionId:'s1',turnId:input.turnId,text:'hi',machineId:'m',cliType:'builtin',agentType:'codex',mcpServerIds:[1]}),/invalid_send/);
+ await assert.rejects(c.createAndSend({...input,sessionId:'44444444-4444-4444-8444-444444444444',mcpServerIds:['']}),/invalid_creation/);
+});

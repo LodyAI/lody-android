@@ -84,10 +84,22 @@ class CreationJsonTest {
     }
 
     @Test fun aRoleCreationCarriesItsIdAndPinnedOptions() {
-        val request = CreateRequest("s", "t", null, "m", "a", "hi", null, false, "opus", null, "high", agentRoleId = "r", configOptionValues = mapOf("plan_mode" to true))
+        val request = CreateRequest("s", "t", null, "m", "a", "hi", null, false, "opus", null, "high", agentRoleId = "r", configOptionValues = mapOf("plan_mode" to true), mcpServerIds = listOf("m1"))
         val json = CreationJson.request(request)
         assertEquals("r", json.getString("agentRoleId"))
         assertEquals(true, json.getJSONObject("configOptionValues").getBoolean("plan_mode"))
-        assertFalse(CreationJson.request(request.copy(agentRoleId = null, configOptionValues = emptyMap())).has("agentRoleId"))
+        assertEquals("m1", json.getJSONArray("mcpServerIds").getString(0))
+        assertEquals(0, CreationJson.request(request.copy(mcpServerIds = emptyList())).getJSONArray("mcpServerIds").length())
+        assertFalse(CreationJson.request(request.copy(agentRoleId = null, configOptionValues = emptyMap(), mcpServerIds = null)).has("mcpServerIds"))
+    }
+
+    @Test fun mcpCatalogDecodesServersAndProjectDefaults() {
+        val json = JSONObject("""{"servers":[{"id":"s1","name":"Docs","transport":"http","description":"Search docs","connectionSummary":"https://mcp.example","enabledByDefault":true},{"id":"s2","name":"Local","transport":"stdio","enabledByDefault":false}],"projectDefaults":{"github:org/repo":[],"m1:local:p1":["s1"]},"synced":true}""")
+        val catalog = CreationJson.mcpCatalog(json)
+        assertTrue(catalog.synced)
+        assertEquals(2, catalog.servers.size)
+        assertEquals(McpServerItem("s1", "Docs", "http", "Search docs", "https://mcp.example", true), catalog.servers[0])
+        assertEquals(emptyList<String>(), catalog.projectDefaults["github:org/repo"])
+        assertEquals(listOf("s1"), catalog.projectDefaults["m1:local:p1"])
     }
 }

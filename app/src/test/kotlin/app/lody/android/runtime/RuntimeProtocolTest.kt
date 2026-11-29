@@ -228,6 +228,9 @@ class RuntimeProtocolTest {
   assertEquals(RunChoice(agentRoleId = "r", roleKnown = true), composer("""{"agentRoleId":"r"}"""))
   assertEquals(RunChoice(roleKnown = true), composer("""{"agentRoleId":null}"""))
   assertEquals(RunChoice(), composer("""{}"""))
+  assertEquals(RunChoice(mcpServerIds = listOf("s1", "s2")), composer("""{"mcpServerIds":["s1","s2"]}"""))
+  assertEquals(RunChoice(mcpServerIds = emptyList()), composer("""{"mcpServerIds":[]}"""))
+  assertEquals(RuntimeEvent.McpCatalogChanged, RuntimeProtocol.event(JSONObject().put("type", "mcpCatalogChanged")))
  }
  @Test fun composerChoiceAndUserAttachmentsAreParsed() {
   val body="""{"v":1,"status":"live","composer":{"modelId":"gpt","modeId":"plan","effort":"high","configOptionValues":{"fast":true}},"entries":[{"id":"u","role":"user","finished":true,"items":[{"type":"image_group","images":[{"id":"i1","fileName":"a.png"},{"id":"i2","fileName":"b.png"}]},{"type":"file","file":{"id":"f1","fileName":"notes.md","storageSessionId":"parent","transport":"r2","sizeBytes":12}}]}]}"""

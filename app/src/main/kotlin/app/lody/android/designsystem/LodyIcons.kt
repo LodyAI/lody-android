@@ -229,6 +229,17 @@ object LodyIcons {
         )
     }
 
+    /** Lucide `plug`: MCP server selection inside the composer `+` menu. */
+    val Plug: ImageVector by lazy {
+        lodyIcon(
+            "Plug",
+            "M12 22v-5",
+            "M9 8V2",
+            "M15 8V2",
+            "M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z",
+        )
+    }
+
     val Image: ImageVector by lazy {
         lodyIcon(
             "Image",
@@ -772,6 +783,7 @@ object LodyIcons {
             "send" to Send,
             "stop" to Stop,
             "attach" to Attach,
+            "plug" to Plug,
             "image" to Image,
             "mic" to Mic,
             "atSign" to AtSign,

@@ -23,6 +23,8 @@ export function createCommands(runtime, sendTurn, identity) {
   creationOptions:options,
   // The workspace's Agent Roles (emoji, per-machine targets and what each pins); a read.
   agentRoles:async()=>({roles:await roles()}),
+  // The workspace's MCP server catalog and project-level default overrides; a read.
+  mcpCatalog:async()=>{const scope=identity();if(!scope?.userId)throw Error('not_connected');return runtime.mcpCatalog({workspaceId:scope.workspaceId});},
   // One mention category for the composer's @ panel (shared runtime `mentionCatalog`); a read.
   // The Projects tab's "Add local folder" (shared runtime `localProjects`): `machines`, `browse`
   // a computer's folders (home by default; `cursor` pages), `add` registers the folder as a
@@ -109,6 +111,10 @@ export function createCommands(runtime, sendTurn, identity) {
     if(!values || typeof values!=='object' || Array.isArray(values) || Object.keys(values).length>64 || Object.entries(values).some(([id,value])=>!id || id.length>128 || /(?:api[_-]?key|auth|bearer|credential|password|passwd|secret|token)/i.test(id) || !(typeof value==='boolean' || (typeof value==='string' && value.length>0 && value.length<=512))))throw Error('invalid_send');
     choice.configOptionValues=values;
    }
+   if(input.mcpServerIds!==undefined) {
+    if(!Array.isArray(input.mcpServerIds) || input.mcpServerIds.length>256 || input.mcpServerIds.some(id=>typeof id!=='string' || !id.trim() || id.length>256))throw Error('invalid_send');
+    choice.mcpServerIds=input.mcpServerIds;
+   }
    const scope=identity();if(!scope?.userId)throw Error('not_connected');
    try {
     await runtime.ensureSession({sessionId:input.sessionId});
@@ -141,6 +147,7 @@ export function createCommands(runtime, sendTurn, identity) {
    const pinned=input.configOptionValues;
    if(pinned!==undefined && (!pinned || typeof pinned!=='object' || Array.isArray(pinned) || Object.keys(pinned).length>64 || Object.entries(pinned).some(([k,v])=>!k || k.length>128 || !['string','boolean'].includes(typeof v) || (typeof v==='string' && v.length>128))))throw Error('invalid_creation');
    if(input.agentRoleId!==undefined && (typeof input.agentRoleId!=='string' || !input.agentRoleId))throw Error('invalid_creation');
+   if(input.mcpServerIds!==undefined && (!Array.isArray(input.mcpServerIds) || input.mcpServerIds.length>256 || input.mcpServerIds.some(id=>typeof id!=='string' || !id.trim() || id.length>256)))throw Error('invalid_creation');
    let scope, agent, capability, role;
    try {
     scope=identity();
@@ -180,7 +187,11 @@ export function createCommands(runtime, sendTurn, identity) {
     signal?.throwIfAborted();
     const budget=AbortSignal.timeout(105000);
     const sendSignal=signal ? AbortSignal.any([signal, budget]) : budget;
-    const sent=await sendTurn({billingEntitlement:billing,id:input.turnId,sessionId:input.sessionId,machineId:agent.machineId,userId:scope.userId,text:input.text,...(attachments.length?{attachmentBlocks:attachments}:{}),cliType:agent.cliType,agentType:agent.agentType,modelId:input.modelId,modeId:input.modeId,reasoningEffort:input.effort,reasoningEffortConfigId:capability?.reasoningEffortConfigId,...(pinned?{configOptionValues:pinned}:{}),...(role?{agentRoleId:role.id,agentConfigId:agent.id}:{})}, sendSignal);
+    let projectMcpKey;
+    if(!parentSessionId && group===undefined && typeof input.projectId==='string' && input.projectId) {
+     projectMcpKey=input.projectId.startsWith('github:') ? `github:${input.projectId.slice(7).trim().toLowerCase()}` : input.projectId;
+    }
+    const sent=await sendTurn({billingEntitlement:billing,id:input.turnId,sessionId:input.sessionId,machineId:agent.machineId,userId:scope.userId,text:input.text,...(attachments.length?{attachmentBlocks:attachments}:{}),cliType:agent.cliType,agentType:agent.agentType,modelId:input.modelId,modeId:input.modeId,reasoningEffort:input.effort,reasoningEffortConfigId:capability?.reasoningEffortConfigId,...(pinned?{configOptionValues:pinned}:{}),...(role?{agentRoleId:role.id,agentConfigId:agent.id}:{}),...(input.mcpServerIds!==undefined?{mcpServerIds:input.mcpServerIds}:{}),...(projectMcpKey?{projectMcpKey}:{})}, sendSignal);
     return {state:sent.state,sessionId:input.sessionId,...(sent.state==='not_sent'&&sent.reason?{reason:sent.reason}:{})};
    } catch {return {state:'unknown',sessionId:input.sessionId};}
   },

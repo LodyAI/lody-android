@@ -64,6 +64,8 @@ data class CreateRequest(
     val displayReferences: List<MessageReference> = emptyList(),
     /** Root conversation of a shared-directory Tab; the runtime copies its directory context from meta. */
     val parentSessionId: String? = null,
+    /** Explicit per-turn MCP server IDs (including empty list to disable all); null lets the runtime fall back to defaults. */
+    val mcpServerIds: List<String>? = null,
 )
 
 /** What one machine target of an Agent Role pins (runtime listing; secrets never cross). */

@@ -58,6 +58,8 @@ sealed interface RuntimeCommand {
     data class GetCreationOptions(val projectId: String?, val agentConfigId: String? = null, val includeOffline: Boolean = false) : RuntimeCommand
     /** The workspace's Agent Roles readable by this user. Read only. */
     data object ListAgentRoles : RuntimeCommand
+    /** The workspace's MCP servers and per-project default selections (upstream `mcpCatalog`). Read only. */
+    data object ListMcpCatalog : RuntimeCommand
     /** [billing]: the workspace plan projection the cloud runtime reads per write (null fails open). */
     data class CreateAndSend(val request: CreateRequest, val billing: org.json.JSONObject? = null) : RuntimeCommand
     data class SendText(val request: SendTextRequest, val billing: org.json.JSONObject? = null) : RuntimeCommand
@@ -149,6 +151,7 @@ sealed interface RuntimeResult {
     data class MessageAction(val value: org.json.JSONObject) : RuntimeResult
     data class Options(val value: CreationOptions) : RuntimeResult
     data class Roles(val value: List<AgentRole>) : RuntimeResult
+    data class McpCatalog(val value: app.lody.android.runtime.McpCatalog) : RuntimeResult
     data class Mentions(val value: MentionCatalogPage) : RuntimeResult
     /** The `localProjects` outcome as the runtime sent it (`machines`, `directory`, `project`, …). */
     data class LocalProjects(val value: org.json.JSONObject) : RuntimeResult
@@ -437,6 +440,8 @@ data class SendTextRequest(
     val guide: Boolean = false,
     /** Quote cards, in order; the runtime appends them after [text] in the Web wire format. */
     val quotes: List<MessageQuoteCard> = emptyList(),
+    /** Explicit per-turn MCP server IDs (including empty list to disable all); null inherits the session's previous selection. */
+    val mcpServerIds: List<String>? = null,
 )
 /** What a turn says about its Agent Role: inherit the latest turn's, an explicit None, or a Role. */
 sealed interface RoleSend {
@@ -462,6 +467,24 @@ data class RunChoice(
     val modelId: String? = null, val modeId: String? = null, val effort: String? = null,
     val configOptionValues: Map<String, Any> = emptyMap(),
     val agentRoleId: String? = null, val roleKnown: Boolean = false,
+    val mcpServerIds: List<String>? = null,
+)
+
+/** One workspace MCP server listed for the composer's `+` picker (secrets never cross the bridge). */
+data class McpServerItem(
+    val id: String,
+    val name: String,
+    val transport: String,
+    val description: String? = null,
+    val connectionSummary: String? = null,
+    val enabledByDefault: Boolean = false,
+)
+
+/** Workspace MCP servers and normalized per-project default overrides (`projectDefaults`). */
+data class McpCatalog(
+    val servers: List<McpServerItem> = emptyList(),
+    val projectDefaults: Map<String, List<String>> = emptyMap(),
+    val synced: Boolean = false,
 )
 data class RoostHistorySync(
     val source: Source,
@@ -506,6 +529,7 @@ data class SessionSnapshot(
 sealed interface RuntimeEvent {
     data class ProvidersChanged(val machineId: String) : RuntimeEvent
     data object RolesChanged : RuntimeEvent
+    data object McpCatalogChanged : RuntimeEvent
     data class ProviderProgress(val machineId: String, val id: String, val status: String, val percent: Float?) : RuntimeEvent
     /** A refresh is reading [modelName]'s options, [index] of [total] (1-based). */
     data class ProviderRefreshProgress(val machineId: String, val id: String, val modelName: String, val index: Int, val total: Int) : RuntimeEvent

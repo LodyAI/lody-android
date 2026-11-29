@@ -77,6 +77,7 @@ open class WebViewRuntime internal constructor(
         }
         is RuntimeCommand.GetCreationOptions -> RuntimeResult.Options(CreationJson.options(call("creationOptions", JSONArray().put(command.projectId ?: JSONObject.NULL).put(command.agentConfigId ?: JSONObject.NULL).put(command.includeOffline), CommandDeadline.QUERY) as JSONObject))
         RuntimeCommand.ListAgentRoles -> RuntimeResult.Roles(CreationJson.roles(call("agentRoles", deadline = CommandDeadline.QUERY) as JSONObject))
+        RuntimeCommand.ListMcpCatalog -> RuntimeResult.McpCatalog(CreationJson.mcpCatalog(call("mcpCatalog", deadline = CommandDeadline.QUERY) as JSONObject))
         RuntimeCommand.ListProjectGroups -> {
             val rows = (call("projectGroups", deadline = CommandDeadline.QUERY) as JSONObject).optJSONArray("groups") ?: JSONArray()
             RuntimeResult.ProjectGroups((0 until rows.length()).map { rows.getJSONObject(it) }.map { group ->
@@ -194,6 +195,7 @@ open class WebViewRuntime internal constructor(
             if (request.configOptionValues.isNotEmpty()) payload.put("configOptionValues", JSONObject(request.configOptionValues))
             if (request.attachments.isNotEmpty()) payload.put("attachments", JSONArray(request.attachments))
             if (request.quotes.isNotEmpty()) payload.put("quotes", JSONArray(request.quotes.map { JSONObject().put("id", it.id).put("snapshot", it.snapshot).put("comment", it.comment) }))
+            request.mcpServerIds?.let { payload.put("mcpServerIds", JSONArray(it)) }
             command.billing?.let { payload.put("billingEntitlement", it) }
             val value = call("sendText", JSONArray().put(payload), CommandDeadline.WRITE) as JSONObject
             RuntimeResult.Sent(value.optString("state", "unknown"), value.optString("reason").ifBlank { null })

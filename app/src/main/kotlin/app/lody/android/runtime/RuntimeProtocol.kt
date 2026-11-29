@@ -15,6 +15,7 @@ internal object RuntimeProtocol {
     fun event(message: JSONObject): RuntimeEvent? = when (message.getString("type")) {
         "agentProvidersChanged" -> RuntimeEvent.ProvidersChanged(message.getString("machineId"))
         "agentRolesChanged" -> RuntimeEvent.RolesChanged
+        "mcpCatalogChanged" -> RuntimeEvent.McpCatalogChanged
         "agentProviderRefreshProgress" -> RuntimeEvent.ProviderRefreshProgress(message.getString("machineId"), message.getString("id"),
             message.optString("modelName").ifBlank { message.getString("modelId") }, message.getInt("index"), message.getInt("total"))
         "agentProviderOperationProgress" -> RuntimeEvent.ProviderProgress(message.getString("machineId"), message.getString("id"), message.getString("status"), (message.opt("percent") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 100f))
@@ -124,9 +125,13 @@ internal object RuntimeProtocol {
                 val options = value.optJSONObject("configOptionValues")?.let { values ->
                     values.keys().asSequence().mapNotNull { key -> (values.get(key) as? String ?: values.get(key) as? Boolean)?.let { key to it } }.toMap()
                 }.orEmpty()
+                val mcpServerIds = value.optJSONArray("mcpServerIds")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { (arr.opt(it) as? String)?.takeIf { id -> id.isNotBlank() } }
+                }
                 RunChoice(
                     field("modelId"), field("modeId"), field("effort"), options,
                     agentRoleId = field("agentRoleId"), roleKnown = value.has("agentRoleId"),
+                    mcpServerIds = mcpServerIds,
                 )
             }
             val status = envelope.text("status")

@@ -1270,4 +1270,15 @@
     <string name="preview_browser_prompt">Запусти веб-сервер разработки для этого проекта и передай URL предпросмотра.</string>
     <string name="preview_ios_requires_macos">Требуется macOS</string>
     <string name="preview_android_upgrade">Обновите Lody на %1$s для предпросмотра эмулятора Android.</string>
+    <string name="session_mcp_title">MCP-серверы</string>
+    <string name="session_mcp_load_none">MCP-серверы не загружены</string>
+    <string name="session_mcp_next_start_hint">Изменения выбора вступят в силу при следующем запуске агента.</string>
+    <plurals name="session_mcp_load_count">
+        <item quantity="one">Загрузить %d MCP-сервер</item>
+        <item quantity="few">Загрузить %d MCP-сервера</item>
+        <item quantity="many">Загрузить %d MCP-серверов</item>
+        <item quantity="other">Загрузить %d MCP-серверов</item>
+    </plurals>
+    <string name="chat_error_mcp_catalog">Не удалось загрузить настройки MCP. Обновите подключение и попробуйте отправить снова.</string>
+    <string name="chat_error_mcp_connection">У выбранного сервера MCP нет действующего подключения. Настройте его в Lody на компьютере или удалите этот сервер в Настройках.</string>
 </resources>

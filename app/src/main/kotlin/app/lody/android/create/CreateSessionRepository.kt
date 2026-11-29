@@ -24,6 +24,7 @@ interface CreationService {
     suspend fun refreshCapability(scope: RuntimeScope, agentConfigId: String) {}
     fun observeOptions(scope: RuntimeScope): Flow<CreationOptions?> = flow { emit(options(scope, null)) }
     fun observeRoles(scope: RuntimeScope): Flow<List<AgentRole>?> = flow { emit(roles(scope)) }
+    fun observeMcpCatalog(scope: RuntimeScope): Flow<McpCatalog?> = flow { emit(mcpCatalog(scope)) }
     suspend fun cachedBranches(scope: RuntimeScope, repo: String): BranchCache? = null
     suspend fun branches(scope: RuntimeScope, repo: String, page: Int): BranchPage = error("branches_unavailable")
     suspend fun cacheBranches(scope: RuntimeScope, repo: String, page: BranchPage) {}
@@ -36,6 +37,8 @@ interface CreationService {
     suspend fun saveRunConfigs(scope: RuntimeScope, value: RunConfigPrefs) {}
     /** The workspace's Agent Roles for the Role row; none where there is no runtime. */
     suspend fun roles(scope: RuntimeScope): List<AgentRole> = emptyList()
+    /** The workspace's MCP servers and per-project default selections; empty where there is no runtime. */
+    suspend fun mcpCatalog(scope: RuntimeScope): McpCatalog = McpCatalog()
     /** One mention category for the composer's @ panel; none where there is no runtime. */
     suspend fun mentions(scope: RuntimeScope, category: String, source: MentionSource): MentionCatalogPage = MentionCatalogPage(emptyList())
     /** The workspace's multi-repository projects for the picker; none without a runtime. */
@@ -101,6 +104,10 @@ class CreateSessionRepository(private val owner: RuntimeOwner, private val store
         catch (_: Exception) { /* Disk failure must not hide live Roles. */ }
         value
     }
+    override fun observeMcpCatalog(scope: RuntimeScope): Flow<McpCatalog?> = owner.observeMcpCatalog(scope)
+    override suspend fun mcpCatalog(scope: RuntimeScope): McpCatalog = owner.use(scope) {
+        (it.execute(RuntimeCommand.ListMcpCatalog) as RuntimeResult.McpCatalog).value
+    }
     override suspend fun projectGroups(scope: RuntimeScope): List<ProjectGroup> = owner.use(scope) {
         (it.execute(RuntimeCommand.ListProjectGroups) as RuntimeResult.ProjectGroups).value
     }
@@ -136,6 +143,23 @@ internal fun RuntimeOwner.observeAgentRoles(scope: RuntimeScope): Flow<List<Agen
         if (state.value.scope != scope || state.value.status.phase != RuntimePhase.READY) null
         else try {
             use(scope) { (it.execute(RuntimeCommand.ListAgentRoles) as RuntimeResult.Roles).value }
+        }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+    }.distinctUntilChanged()
+}
+
+@OptIn(FlowPreview::class)
+internal fun RuntimeOwner.observeMcpCatalog(scope: RuntimeScope): Flow<McpCatalog?> {
+    val changes = events.filter {
+        it.scope == scope && it.generation == state.value.status.generation &&
+            (it.event is RuntimeEvent.Synced || it.event is RuntimeEvent.McpCatalogChanged || it.event is RuntimeEvent.CreationChanged)
+    }.map { Unit }
+    val readiness = state.map { Triple(it.scope, it.status.phase, it.status.generation) }.distinctUntilChanged().map { Unit }
+    return merge(changes, readiness).debounce(150).map {
+        if (state.value.scope != scope || state.value.status.phase != RuntimePhase.READY) null
+        else try {
+            use(scope) { (it.execute(RuntimeCommand.ListMcpCatalog) as RuntimeResult.McpCatalog).value }
         }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }

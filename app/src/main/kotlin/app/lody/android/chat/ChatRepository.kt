@@ -2,6 +2,7 @@ package app.lody.android.chat
 
 import app.lody.android.BuildConfig
 import app.lody.android.create.observeAgentRoles
+import app.lody.android.create.observeMcpCatalog
 import app.lody.android.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -171,6 +172,13 @@ class ChatRepository(
 
     /** Re-reads readable Agent Roles when the runtime becomes ready or Roles/options change. */
     fun observeRoles(scope: RuntimeScope): Flow<List<AgentRole>?> = owner.observeAgentRoles(scope)
+
+    /** Workspace MCP servers and per-project defaults; a read. */
+    suspend fun mcpCatalog(scope: RuntimeScope): McpCatalog =
+        owner.use(scope) { (it.execute(RuntimeCommand.ListMcpCatalog) as RuntimeResult.McpCatalog).value }
+
+    /** Re-reads the workspace MCP catalog when the runtime becomes ready or MCP settings change. */
+    fun observeMcpCatalog(scope: RuntimeScope): Flow<McpCatalog?> = owner.observeMcpCatalog(scope)
 
     /** One mention category for the composer's @ panel; a read, safe to retry. */
     suspend fun mentions(scope: RuntimeScope, category: String, session: CatalogSession?): MentionCatalogPage =
