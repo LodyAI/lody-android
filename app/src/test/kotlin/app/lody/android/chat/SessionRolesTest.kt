@@ -102,4 +102,21 @@ class SessionRolesTest {
         assertEquals("c", SessionRoles.active(claudeItems, null, SessionRoles.Pick.Role("c"), "a1", picked, "effort")?.role?.id)
         assertNull(SessionRoles.active(claudeItems, null, SessionRoles.Pick.Role("c"), "a1", picked.copy(options = mapOf("permission_mode" to "ask")), "effort"))
     }
+
+    @Test fun hydratedSnapshotWithCustomThoughtLevelInOptionsKeepsDurableRoleActive() {
+        val leader = role("l", "Leader", run = RoleRunConfig("gemini", "auto", mapOf("thought_level" to "xhigh")))
+        val customItems = SessionRoles.items(listOf(leader), "m1", "a1", online)
+        val durable = SessionRoles.Pick.Role("l")
+        val snapshotChoice = SessionRoles.Choice("gemini", null, "auto", mapOf("thought_level" to "xhigh"))
+        val active = SessionRoles.active(customItems, null, durable, "a1", snapshotChoice, "thought_level")
+        assertEquals("l", active?.role?.id)
+        assertEquals(RoleSend.Role("l"), SessionRoles.send(true, active, null, durable))
+
+        val editedEffort = snapshotChoice.copy(effort = "high")
+        assertNull(SessionRoles.active(customItems, null, durable, "a1", editedEffort, "thought_level"))
+        assertEquals(RoleSend.None, SessionRoles.send(true, null, null, durable))
+
+        val wrongCustom = snapshotChoice.copy(options = mapOf("thought_level" to "high"))
+        assertNull(SessionRoles.active(customItems, null, durable, "a1", wrongCustom, "thought_level"))
+    }
 }
