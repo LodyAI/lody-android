@@ -712,5 +712,16 @@
       "src/runtime/handlers/sessions.ts"
     ],
     "note": "Session catalog projections hide PRs whose newest link record is a user unlink, apply the machine/webhook lifecycle registers, and carry unconfirmed links as pullRequestLinks with their reason, as Web resolveSessionPullRequestLinkList does. The unlinkPullRequest command writes the user's prLink record. Only these hunks are mirrored from the iOS runtime source in the same change; dependencies and licenses are unchanged."
+  },
+  "creationOptionsCatchUp": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "d1c9b7a9a019f09424982c23f23e99f140ec8f77",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/241",
+    "files": [
+      "src/runtime/handlers/projects.ts",
+      "src/runtime/handlers/settings.ts",
+      "src/runtime/index.ts"
+    ],
+    "note": "Tracks initial error-free meta and machine stream bootstraps in state.catchingUp without marking unhealthy, and waits up to 3 s in creationOptions (and initial meta bootstrap in agentRoles list) on active error-free meta and relevant machine catch-ups/bootstraps so entering New Chat right after Home syncs does not fail with metadata_not_ready or return empty agents. Offline and failed streams clear catchingUp immediately and never stall. Selectively mirrored from the merged iOS runtime commit while keeping Streams WebSocket outside this snapshot; dependencies and licenses are unchanged."
   }
 }

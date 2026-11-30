@@ -2,8 +2,10 @@ package app.lody.android.create
 
 import app.lody.android.runtime.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
 
 interface CreationOptionsStore {
     suspend fun readBranches(scope: RuntimeScope, repo: String): BranchCache? = null
@@ -58,21 +60,34 @@ class CreateSessionRepository(private val owner: RuntimeOwner, private val store
     override suspend fun refreshCapability(scope: RuntimeScope, agentConfigId: String) {
         owner.use(scope) { it.execute(RuntimeCommand.GetCreationOptions(null, agentConfigId)) }
     }
-    @OptIn(FlowPreview::class)
+    @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
     override fun observeOptions(scope: RuntimeScope): Flow<CreationOptions?> {
         val changes = owner.events.filter {
             it.scope == scope && it.generation == owner.state.value.status.generation &&
                 (it.event is RuntimeEvent.Synced || it.event is RuntimeEvent.CreationChanged || it.event is RuntimeEvent.SyncFailed)
         }.map { Unit }
         val readiness = owner.state.map { Triple(it.scope, it.status.phase, it.status.generation) }.distinctUntilChanged().map { Unit }
-        return merge(changes, readiness).debounce(150).map {
-            if (owner.state.value.scope != scope || owner.state.value.status.phase != RuntimePhase.READY) null
-            else try {
-                owner.use(scope) { (it.execute(RuntimeCommand.GetCreationOptions(null)) as RuntimeResult.Options).value }
-                    .takeUnless { it.availability == "unknown" }
+        return merge(changes, readiness).debounce(150).transformLatest {
+            if (owner.state.value.scope != scope || owner.state.value.status.phase != RuntimePhase.READY) {
+                emit(null)
+                return@transformLatest
             }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { null }
+            var attempt = 0
+            while (true) {
+                if (owner.state.value.scope != scope || owner.state.value.status.phase != RuntimePhase.READY) {
+                    emit(null)
+                    return@transformLatest
+                }
+                val loaded = try {
+                    owner.use(scope) { (it.execute(RuntimeCommand.GetCreationOptions(null)) as RuntimeResult.Options).value }
+                        .takeUnless { it.availability == "unknown" }
+                }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+                emit(loaded)
+                if (loaded != null || attempt >= OPTION_RETRY_DELAYS_MS.size) return@transformLatest
+                delay(OPTION_RETRY_DELAYS_MS[attempt++])
+            }
         }.distinctUntilChanged().onEach { value ->
             if (value != null) {
                 try { store.writeOptions(scope, null, value) }
@@ -131,6 +146,8 @@ class CreateSessionRepository(private val owner: RuntimeOwner, private val store
         (it.execute(RuntimeCommand.CreateAndSend(request)) as RuntimeResult.Created).value
     }
 }
+
+private val OPTION_RETRY_DELAYS_MS = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L)
 
 @OptIn(FlowPreview::class)
 internal fun RuntimeOwner.observeAgentRoles(scope: RuntimeScope): Flow<List<AgentRole>?> {

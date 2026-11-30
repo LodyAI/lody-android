@@ -113,4 +113,56 @@ class CreationRefreshTest {
         assertEquals(3, calls)
         job.cancelAndJoin(); owner.clear()
     }
+
+    @Test fun observeOptionsAutoRetriesTransientFailureAndStopsOnceLive() = runTest {
+        val scope = RuntimeScope("account", "workspace")
+        val events = MutableSharedFlow<RuntimeEmission>()
+        val ready = CreationOptions(listOf(CreationAgent("g", "Grok", "mac", "builtin", "grok")), emptyList(), "online")
+        var calls = 0
+        val runtime = object : CloudRuntime {
+            override val scope = scope
+            override val state = MutableStateFlow(RuntimeStatus(phase = RuntimePhase.READY, generation = 1))
+            override val events = events
+            override suspend fun start() {}
+            override suspend fun stop() {}
+            override suspend fun setActive(active: Boolean) {}
+            override suspend fun execute(command: RuntimeCommand): RuntimeResult {
+                calls++
+                return when (calls) {
+                    1 -> throw IllegalStateException("metadata_not_ready")
+                    2 -> RuntimeResult.Options(CreationOptions(emptyList(), emptyList(), "unknown"))
+                    else -> RuntimeResult.Options(ready)
+                }
+            }
+        }
+        var saved: CreationOptions? = null
+        val store = object : CreationOptionsStore {
+            override suspend fun readOptions(scope: RuntimeScope, projectId: String?) = saved
+            override suspend fun writeOptions(scope: RuntimeScope, projectId: String?, options: CreationOptions) { saved = options }
+        }
+        val owner = RuntimeOwner({ runtime }, StandardTestDispatcher(testScheduler))
+        owner.activate(scope); runCurrent()
+        val received = mutableListOf<CreationOptions?>()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            CreateSessionRepository(owner, store).observeOptions(scope).toList(received)
+        }
+        // First read fails transiently; emits null and schedules 1 s backoff.
+        advanceTimeBy(200); runCurrent()
+        assertEquals(1, calls)
+        assertNull(received.last())
+        assertNull(saved)
+        // Second read at +1 s returns unknown presence; schedules 2 s backoff.
+        advanceTimeBy(1_000); runCurrent()
+        assertEquals(2, calls)
+        assertNull(received.last())
+        assertNull(saved)
+        // Third read at +2 s succeeds and persists; no further retries run afterward.
+        advanceTimeBy(2_000); runCurrent()
+        assertEquals(3, calls)
+        assertEquals(ready, received.last())
+        assertEquals(ready, saved)
+        advanceTimeBy(20_000); runCurrent()
+        assertEquals(3, calls)
+        job.cancelAndJoin(); owner.clear()
+    }
 }
