@@ -258,6 +258,13 @@
     <string name="bar_error_not_open">このプルリクエストはすでに閉じられています。</string>
     <string name="bar_error_forbidden">このプルリクエストを変更する権限がありません。</string>
     <string name="bar_open_github">GitHub で開く</string>
+    <string name="bar_pr_links_title">リンクされたプルリクエスト</string>
+    <string name="bar_pr_links_primary">メイン</string>
+    <string name="bar_pr_links_unlink">リンクを解除</string>
+    <string name="bar_pr_links_checking">GitHub に確認中…</string>
+    <string name="bar_pr_links_unreadable">GitHub からこのプルリクエストを取得できませんでした。存在しないか、このマシンの GitHub アカウントに読み取り権限がない可能性があります。</string>
+    <string name="bar_pr_links_unsupported">このプロバイダーはまだサポートされていません。</string>
+    <string name="bar_pr_links_unlink_failed">プルリクエストのリンクを解除できませんでした。もう一度お試しください。</string>
     <string name="pr_loading">プルリクエストを読み込み中…</string>
     <string name="pr_load_failed">このプルリクエストを読み込めませんでした。</string>
     <string name="pr_merge">マージ</string>

@@ -276,6 +276,13 @@
     <string name="bar_error_not_open">这个 PR 已不是打开状态。</string>
     <string name="bar_error_forbidden">你没有修改这个 PR 的权限。</string>
     <string name="bar_open_github">在 GitHub 打开</string>
+    <string name="bar_pr_links_title">关联的拉取请求</string>
+    <string name="bar_pr_links_primary">主要</string>
+    <string name="bar_pr_links_unlink">取消关联</string>
+    <string name="bar_pr_links_checking">正在向 GitHub 确认…</string>
+    <string name="bar_pr_links_unreadable">GitHub 没有返回这个拉取请求。它可能不存在，或者这台机器的 GitHub 账号无权读取。</string>
+    <string name="bar_pr_links_unsupported">暂不支持这个平台。</string>
+    <string name="bar_pr_links_unlink_failed">无法取消关联这个拉取请求，请重试。</string>
     <string name="pr_loading">正在载入 PR…</string>
     <string name="pr_load_failed">无法载入这个 PR。</string>
     <string name="pr_merge">合并</string>

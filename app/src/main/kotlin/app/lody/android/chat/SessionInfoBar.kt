@@ -102,7 +102,19 @@ data class SessionInfoBar(
      */
     val group: CatalogProjectRun? = null,
     val files: Int? = null,
+    /**
+     * Every PR the conversation holds, across repositories: the primary PR first, other
+     * associations newest first, then links the computer has not confirmed, oldest first
+     * (web `resolveSessionPullRequestLinkList`).
+     */
+    val links: List<LinkItem> = emptyList(),
 ) {
+    /** One row of the linked-PR list; [pullRequest] is absent while the link is unconfirmed. */
+    data class LinkItem(
+        val url: String, val repository: String?, val number: Int?,
+        val pullRequest: CatalogPullRequest? = null, val reason: String? = null, val primary: Boolean = false,
+    )
+
     enum class Action {
         CreatePr, CreateDraftPr, CommitAndPush, ResolveConflicts, FixCi, ReadyForReview, Merge;
 
@@ -111,7 +123,7 @@ data class SessionInfoBar(
     }
 
     val hasDiff: Boolean get() = hasChanges(added, removed, files)
-    val hasContext: Boolean get() = group != null || repository.isNotEmpty() || branch.isNotEmpty() || hasDiff || pullRequest != null
+    val hasContext: Boolean get() = group != null || repository.isNotEmpty() || branch.isNotEmpty() || hasDiff || links.isNotEmpty()
 
     val pullRequestUrl: String
         get() = pullRequest?.let { it.url ?: "https://github.com/${it.repository}/pull/${it.number}" }.orEmpty()
@@ -135,8 +147,8 @@ data class SessionInfoBar(
         Action.CreatePr -> "${prompts.createPrOrigin}\n\n${scoped("${prompts.createPr}\n\n${prompts.upkeep}")}"
         Action.CreateDraftPr -> "${prompts.createDraftPrOrigin}\n\n${scoped("${prompts.createDraftPr}\n\n${prompts.upkeep}")}"
         Action.CommitAndPush -> scoped(prompts.commitAndPush)
-        Action.ResolveConflicts -> pullRequest?.let { prompts.resolveConflicts.format(repository, "#${it.number}", pullRequestUrl) }.orEmpty()
-        Action.FixCi -> pullRequest?.let { prompts.fixCi.format(repository, "#${it.number}", pullRequestUrl) }.orEmpty()
+        Action.ResolveConflicts -> pullRequest?.let { prompts.resolveConflicts.format(it.repository, "#${it.number}", pullRequestUrl) }.orEmpty()
+        Action.FixCi -> pullRequest?.let { prompts.fixCi.format(it.repository, "#${it.number}", pullRequestUrl) }.orEmpty()
         Action.ReadyForReview, Action.Merge -> ""
     }
 
@@ -162,14 +174,24 @@ data class SessionInfoBar(
                     if (busy) emptyList() else groupActions(session, run), run, files = session.diffFiles,
                 )
             }
-            // The machine appends associations; the last one for this repository is the current PR
-            // (web `selectPrimarySessionPullRequest`).
-            val pr = session.pullRequests.lastOrNull { it.repository.equals(repository, ignoreCase = true) }
-                .takeIf { repository.isNotEmpty() }
+            // The machine appends associations; the last one for this repository is the current PR, and
+            // without one there the conversation's latest PR in any repository
+            // (web `resolveSessionPrimaryPullRequest`).
+            val pr = session.pullRequests.lastOrNull { repository.isNotEmpty() && it.repository.equals(repository, ignoreCase = true) }
+                ?: session.pullRequests.lastOrNull()
             return SessionInfoBar(
                 repository, session.branchName.orEmpty(), pr, session.diffAdded, session.diffRemoved,
-                actions(session, pr, repository, busy), files = session.diffFiles,
+                actions(session, pr, repository, busy), files = session.diffFiles, links = links(session, pr),
             )
+        }
+
+        fun links(session: CatalogSession, primary: CatalogPullRequest?): List<LinkItem> {
+            fun item(pr: CatalogPullRequest) = LinkItem(
+                pr.url ?: "https://github.com/${pr.repository}/pull/${pr.number}", pr.repository, pr.number, pr, primary = pr == primary,
+            )
+            val others = session.pullRequests.filter { it != primary }.asReversed().map(::item)
+            val pending = session.pullRequestLinks.map { LinkItem(it.url, it.repository, it.number, reason = it.reason) }
+            return listOfNotNull(primary?.let(::item)) + others + pending
         }
 
         /**

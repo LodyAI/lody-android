@@ -105,6 +105,7 @@ import {
 import {
   ArchiveSessionParams,
   SetTabClosedParams,
+  UnlinkPullRequestParams,
   CheckTurnQuotaParams,
   CheckTurnQuotaResult,
   ControlTurnParams,
@@ -340,6 +341,11 @@ export const runtimeCalls = {
   },
   setTabClosed: {
     params: SetTabClosedParams,
+    result: Empty,
+    timeoutMs: 45_000,
+  },
+  unlinkPullRequest: {
+    params: UnlinkPullRequestParams,
     result: Empty,
     timeoutMs: 45_000,
   },

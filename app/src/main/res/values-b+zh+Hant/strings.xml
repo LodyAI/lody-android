@@ -258,6 +258,13 @@
     <string name="bar_error_not_open">此 Pull Request 已非開啟狀態。</string>
     <string name="bar_error_forbidden">你沒有變更此 Pull Request 的權限。</string>
     <string name="bar_open_github">在 GitHub 開啟</string>
+    <string name="bar_pr_links_title">已連結的 Pull Request</string>
+    <string name="bar_pr_links_primary">主要</string>
+    <string name="bar_pr_links_unlink">取消連結</string>
+    <string name="bar_pr_links_checking">正在向 GitHub 確認…</string>
+    <string name="bar_pr_links_unreadable">GitHub 未回傳此 Pull Request。它可能不存在，或是這台機器的 GitHub 帳號沒有讀取權限。</string>
+    <string name="bar_pr_links_unsupported">尚未支援此提供者。</string>
+    <string name="bar_pr_links_unlink_failed">無法取消關聯這個拉取請求，請重試。</string>
     <string name="pr_loading">正在載入 Pull Request…</string>
     <string name="pr_load_failed">無法載入此 Pull Request。</string>
     <string name="pr_merge">合併</string>

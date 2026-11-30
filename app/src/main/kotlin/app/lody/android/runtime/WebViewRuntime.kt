@@ -58,6 +58,10 @@ open class WebViewRuntime internal constructor(
             call("setTabClosed", JSONArray().put(command.id).put(command.closed), CommandDeadline.WRITE)
             RuntimeResult.Accepted
         }
+        is RuntimeCommand.UnlinkPullRequest -> {
+            call("unlinkPullRequest", JSONArray().put(command.id).put(command.url), CommandDeadline.WRITE)
+            RuntimeResult.Accepted
+        }
         is RuntimeCommand.ArchiveSession -> {
             call("archiveSession", JSONArray().put(command.id).put(command.archived), CommandDeadline.WRITE)
             RuntimeResult.Accepted

@@ -73,6 +73,10 @@ class ChatRepository(
         owner.use(scope) { it.execute(RuntimeCommand.MarkRead(id, lastReadAt)) }
     }
 
+    suspend fun unlinkPullRequest(scope: RuntimeScope, id: String, url: String) {
+        owner.use(scope) { it.execute(RuntimeCommand.UnlinkPullRequest(id, url)) }
+    }
+
     suspend fun setTabClosed(scope: RuntimeScope, id: String, closed: Boolean) {
         owner.use(scope) { it.execute(RuntimeCommand.SetTabClosed(id, closed)) }
     }

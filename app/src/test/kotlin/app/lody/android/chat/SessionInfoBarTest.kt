@@ -153,6 +153,37 @@ class SessionInfoBarTest {
         assertEquals("closed", PullRequestDetails.of(JSONObject(open.toString()).put("state", "closed")).status)
     }
 
+    @Test fun linkedPullRequestsListEveryRepositoryWithThePrimaryFirstAndSurviveTheCache() {
+        val older = CatalogPullRequest("lody/zed", 1, "merged", url = "https://github.com/lody/zed/pull/1")
+        val current = CatalogPullRequest("lody/zed", 4, "open", url = "https://github.com/lody/zed/pull/4")
+        val other = CatalogPullRequest("acme/api", 9, "open", url = "https://github.com/acme/api/pull/9")
+        val raw = JSONObject().put("pullRequestLinks", org.json.JSONArray()
+            .put(JSONObject().put("url", "https://github.com/acme/web/pull/2").put("repository", "acme/web").put("number", 2).put("reason", "checking"))
+            .put(JSONObject().put("url", "https://gitlab.com/a/b/-/merge_requests/3").put("reason", "unsupported"))
+            .put(JSONObject().put("url", "https://github.com/a/b/pull/5").put("reason", "invented")))
+        val parsed = CatalogJson.session(session(), raw)
+        val restored = CatalogJson.session(session(), CatalogJson.putSession(JSONObject(), parsed))
+        assertEquals(parsed.pullRequestLinks, restored.pullRequestLinks)
+        assertEquals(listOf("checking", "unsupported"), restored.pullRequestLinks.map { it.reason })
+
+        val bar = SessionInfoBar.of(restored.copy(pullRequests = listOf(older, current, other)), "lody/zed", false)
+        assertEquals(current, bar.pullRequest)
+        assertEquals(
+            listOf(current.url, other.url, older.url, "https://github.com/acme/web/pull/2", "https://gitlab.com/a/b/-/merge_requests/3"),
+            bar.links.map { it.url },
+        )
+        assertEquals(listOf(true, false, false, false, false), bar.links.map { it.primary })
+        assertEquals(listOf("#4", "acme/api#9", "#1", "acme/web#2", "https://gitlab.com/a/b/-/merge_requests/3"),
+            bar.links.map { pullRequestLinkLabel(it, "lody/zed") })
+
+        // Without a PR in the repository, the latest PR anywhere is primary (web `resolveSessionPrimaryPullRequest`).
+        assertEquals(other, SessionInfoBar.of(session().copy(pullRequests = listOf(other)), "lody/zed", false).pullRequest)
+        // A pending link alone lists without inventing a PR or PR actions.
+        val pending = SessionInfoBar.of(restored.copy(pullRequests = emptyList(), diffAdded = 0), "lody/zed", false)
+        assertNull(pending.pullRequest)
+        assertTrue(pending.hasContext && pending.links.size == 2 && pending.actions.isEmpty())
+    }
+
     private fun session(
         dirty: Boolean = false, unpushed: Boolean = false, added: Int = 0, pr: CatalogPullRequest? = null,
     ) = CatalogSession(

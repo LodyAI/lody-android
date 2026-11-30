@@ -262,6 +262,13 @@
     <string name="bar_error_not_open">Этот pull request больше не открыт.</string>
     <string name="bar_error_forbidden">У вас нет прав на изменение этого pull request.</string>
     <string name="bar_open_github">Открыть на GitHub</string>
+    <string name="bar_pr_links_title">Связанные pull-запросы</string>
+    <string name="bar_pr_links_primary">Основной</string>
+    <string name="bar_pr_links_unlink">Отвязать</string>
+    <string name="bar_pr_links_checking">Проверка в GitHub…</string>
+    <string name="bar_pr_links_unreadable">GitHub не вернул этот pull request. Возможно, он не существует, или у аккаунта GitHub на этой машине нет прав на его чтение.</string>
+    <string name="bar_pr_links_unsupported">Этот провайдер пока не поддерживается.</string>
+    <string name="bar_pr_links_unlink_failed">Не удалось отвязать pull request. Повторите попытку.</string>
     <string name="pr_loading">Загрузка pull request…</string>
     <string name="pr_load_failed">Не удалось загрузить этот pull request.</string>
     <string name="pr_merge">Слить</string>

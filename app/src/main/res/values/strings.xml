@@ -278,6 +278,13 @@
     <string name="bar_error_not_open">This pull request is no longer open.</string>
     <string name="bar_error_forbidden">You do not have permission to change this pull request.</string>
     <string name="bar_open_github">Open on GitHub</string>
+    <string name="bar_pr_links_title">Linked pull requests</string>
+    <string name="bar_pr_links_primary">Primary</string>
+    <string name="bar_pr_links_unlink">Unlink</string>
+    <string name="bar_pr_links_checking">Checking with GitHub…</string>
+    <string name="bar_pr_links_unreadable">GitHub did not return this pull request. It may not exist, or this machine\'s GitHub account cannot read it.</string>
+    <string name="bar_pr_links_unsupported">This provider is not supported yet.</string>
+    <string name="bar_pr_links_unlink_failed">Couldn\'t unlink the pull request. Try again.</string>
     <string name="pr_loading">Loading pull request…</string>
     <string name="pr_load_failed">Couldn\'t load this pull request.</string>
     <string name="pr_merge">Merge</string>

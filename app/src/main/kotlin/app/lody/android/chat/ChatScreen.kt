@@ -1454,6 +1454,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         )
     }
     val pullRequestPanel = bar?.pullRequest?.let(panelFor)
+    val unlinkFailed = stringResource(R.string.bar_pr_links_unlink_failed)
     // Transcript links to a file on the session's computer open its preview (Markdown and HTML
     // for now, iOS `openMessageLink`); any valid GitHub PR link opens the PR panel; other links go
     // to the browser. iOS `openPullRequestLink`.
@@ -2137,6 +2138,23 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                             }
                                         },
                                         onCopied = { coroutines.launch { snackbar.showSnackbar(it) } },
+                                        // Every GitHub PR opens the PR panel, as transcript links do; another provider opens in the browser.
+                                        onOpenLink = { link ->
+                                            val target = link.repository?.let { repo -> link.number?.let { PullRequestLink(repo, it) } }
+                                            if (target != null) linkedPullRequest = target else runCatching { browser.openUri(link.url) }
+                                        },
+                                        onUnlink = { url ->
+                                            coroutines.launch {
+                                                try {
+                                                    repository.unlinkPullRequest(scope, id, url)
+                                                } catch (cancelled: CancellationException) {
+                                                    throw cancelled
+                                                } catch (_: Exception) {
+                                                    snackbar.currentSnackbarData?.dismiss()
+                                                    snackbar.showSnackbar(unlinkFailed)
+                                                }
+                                            }
+                                        },
                                     )
                                 }
                                 val displayModelId = capability?.resolvedModelId(rawModelId, optionValues)
@@ -3037,8 +3055,12 @@ internal fun ChatActionBar(
     onOpenWorkspaceChanges: ((DiffScope) -> Unit)? = null,
     /** Reads the uncommitted list for the menu's row and ± counts; null or a failure hides them. */
     loadUncommittedTotals: (suspend () -> UncommittedSummary?)? = null,
+    /** Opens one linked PR's panel (another provider opens in the browser). */
+    onOpenLink: ((SessionInfoBar.LinkItem) -> Unit)? = null,
+    /** Writes the user's unlink record for one linked PR URL. */
+    onUnlink: ((String) -> Unit)? = null,
 ) {
-    val context = bar.group != null || bar.pullRequest != null || bar.branch.isNotEmpty() || bar.repository.isNotEmpty()
+    val context = bar.group != null || bar.links.isNotEmpty() || bar.branch.isNotEmpty() || bar.repository.isNotEmpty()
     val diff = bar.hasDiff
     if (!context && !diff && bar.actions.isEmpty() && relations == null && devices == null) return
     @Composable fun Leading(diffDot: Boolean, labelMax: Dp, modifier: Modifier = Modifier) {
@@ -3047,7 +3069,8 @@ internal fun ChatActionBar(
             relations?.invoke()
             if (bar.group != null) GroupContextItem(bar, bar.group, diffDot, onCopied, panelFor, labelMax)
             else if (context || diff) ContextItem(bar, diffDot, onCopied, pullRequestPanel, busy = pullRequestBusy, labelMax = labelMax,
-                onOpenWorkspaceChanges = onOpenWorkspaceChanges, loadUncommittedTotals = loadUncommittedTotals)
+                onOpenWorkspaceChanges = onOpenWorkspaceChanges, loadUncommittedTotals = loadUncommittedTotals,
+                onOpenLink = onOpenLink, onUnlink = onUnlink)
         }
     }
     @Composable fun Action() {
@@ -3199,6 +3222,8 @@ private fun ContextItem(
     labelMax: Dp = 160.dp,
     onOpenWorkspaceChanges: ((DiffScope) -> Unit)? = null,
     loadUncommittedTotals: (suspend () -> UncommittedSummary?)? = null,
+    onOpenLink: ((SessionInfoBar.LinkItem) -> Unit)? = null,
+    onUnlink: ((String) -> Unit)? = null,
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
@@ -3206,11 +3231,16 @@ private fun ContextItem(
     var open by remember { mutableStateOf(false) }
     val pr = bar.pullRequest
     val verdict = ciVerdict(pr?.ci)
-    val label = pr?.let { "#${it.number}" } ?: bar.branch.ifEmpty { bar.repository.substringAfterLast('/') }
+    // One PR keeps the View PR row; more, or links GitHub has not confirmed, list every PR (web's
+    // linked-PR list). Either way each PR can be opened, copied or unlinked.
+    val listed = bar.links.size > 1 || bar.links.any { it.pullRequest == null }
+    val lead = bar.links.firstOrNull()
+    val label = pr?.let { "#${it.number}" } ?: lead?.let { link -> link.number?.let { "#$it" } ?: "PR" }
+        ?: bar.branch.ifEmpty { bar.repository.substringAfterLast('/') }
     val copied = stringResource(R.string.bar_branch_copied)
     val diff = bar.hasDiff
     val counts = workspaceDiffLabel(bar)
-    val showsContext = pr != null || bar.branch.isNotEmpty() || bar.repository.isNotEmpty()
+    val showsContext = lead != null || bar.branch.isNotEmpty() || bar.repository.isNotEmpty()
     val description = listOfNotNull(bar.repository, bar.branch, label, verdict, counts.takeIf { diff })
         .filter { it.isNotEmpty() }.distinct().joinToString(", ")
     var sheet by remember { mutableStateOf(false) }
@@ -3248,6 +3278,7 @@ private fun ContextItem(
             if (showsContext) {
                 if (pr != null && busy) CircularProgressIndicator(Modifier.size(LodyIconSize.sm), strokeWidth = 2.dp, color = colors.iconSecondary)
                 else if (pr != null) app.lody.android.designsystem.LodyPullRequestIcon(pr.status, pr.ci)
+                else if (lead != null) Icon(LodyIcons.PullRequest, contentDescription = null, tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
                 else Icon(LodyIcons.Branch, contentDescription = null, tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
                 Text(label, style = type.subhead, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                     // Not weighted: the fitting probe measures unbounded, where a weight would read as zero.
@@ -3257,7 +3288,7 @@ private fun ContextItem(
                 val style = type.subhead.copy(fontFeatureSettings = "tnum")
                 WorkspaceDiffSummary(bar.added, bar.removed, bar.files, style)
             }
-            val optionCount = (if (pr != null) 1 else 0) + changeScopes.size + (if (bar.branch.isNotEmpty()) 1 else 0)
+            val optionCount = bar.links.size + changeScopes.size + (if (bar.branch.isNotEmpty()) 1 else 0)
             if (optionCount > 1) {
                 Icon(LodyIcons.Expand, contentDescription = null, tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
             }
@@ -3282,7 +3313,7 @@ private fun ContextItem(
                     }
                 }
             }
-            if (pr != null) {
+            if (pr != null && !listed) {
                 DropdownMenuItem(
                     text = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3291,8 +3322,13 @@ private fun ContextItem(
                         }
                     },
                     leadingIcon = { app.lody.android.designsystem.LodyPullRequestIcon(pr.status, pr.ci, size = LodyIconSize.md) },
+                    trailingIcon = lead?.let { link -> { PullRequestLinkMenu(link, "#${pr.number}", onCopied, onUnlink) { open = false } } },
                     onClick = { open = false; sheet = true },
                 )
+            }
+            if (listed) PullRequestLinkList(bar, onCopied, onUnlink) { link ->
+                open = false
+                if (link.pullRequest != null && link.pullRequest == pr) sheet = true else onOpenLink?.invoke(link)
             }
             changeScopes.forEach { diffScope ->
                 val uncommitted = diffScope == DiffScope.Uncommitted
@@ -3319,6 +3355,113 @@ private fun ContextItem(
                     enabled = onOpenWorkspaceChanges != null,
                 )
             }
+        }
+    }
+}
+
+/**
+ * Web `SessionPullRequestLinksPanel`, inside the context menu: every PR across repositories, the
+ * primary first, then other PRs and links GitHub has not confirmed with their reason. A row opens
+ * the PR panel; its trailing menu opens it on GitHub, copies its link or unlinks it.
+ */
+@Composable
+private fun PullRequestLinkList(
+    bar: SessionInfoBar,
+    onCopied: (String) -> Unit,
+    onUnlink: ((String) -> Unit)?,
+    onOpen: (SessionInfoBar.LinkItem) -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val type = LodyTheme.typography
+    Row(Modifier.padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs), horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
+        Text(stringResource(R.string.bar_pr_links_title), style = type.footnote, color = colors.textSecondary)
+        Text("${bar.links.size}", style = type.footnote, color = colors.textTertiary)
+    }
+    val states = mapOf(
+        "open" to stringResource(R.string.home_pr_open), "merged" to stringResource(R.string.home_pr_merged),
+        "closed" to stringResource(R.string.home_pr_closed), "draft" to stringResource(R.string.home_pr_draft),
+    )
+    val reasons = mapOf(
+        "checking" to stringResource(R.string.bar_pr_links_checking), "unreadable" to stringResource(R.string.bar_pr_links_unreadable),
+        "unsupported" to stringResource(R.string.bar_pr_links_unsupported),
+    )
+    bar.links.forEach { link ->
+        val label = pullRequestLinkLabel(link, bar.repository)
+        val pr = link.pullRequest
+        val subtitle = if (pr != null) listOfNotNull(states[pr.status], ciVerdict(pr.ci)).joinToString(" · ") else reasons[link.reason].orEmpty()
+        DropdownMenuItem(
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
+                        Text(label, style = type.body.copy(fontFeatureSettings = "tnum"), maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                            modifier = Modifier.weight(1f, fill = false))
+                        if (link.primary) Text(
+                            stringResource(R.string.bar_pr_links_primary), style = type.caption, color = colors.textSecondary,
+                            modifier = Modifier.background(colors.fillSecondary, RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
+                    if (subtitle.isNotEmpty()) Text(subtitle, style = type.footnote, color = colors.textSecondary, maxLines = if (pr == null) 3 else 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            },
+            leadingIcon = {
+                if (pr != null) app.lody.android.designsystem.LodyPullRequestIcon(pr.status, pr.ci, size = LodyIconSize.md)
+                else Icon(if (link.reason == "checking") LodyIcons.Clock else LodyIcons.Alert, contentDescription = null,
+                    tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.md))
+            },
+            trailingIcon = { PullRequestLinkMenu(link, label, onCopied, onUnlink.takeIf { link.reason != "unsupported" }) {} },
+            onClick = { onOpen(link) },
+        )
+    }
+}
+
+/** `#12` in the conversation's repository, `owner/repo#12` elsewhere, the URL when unreadable. */
+internal fun pullRequestLinkLabel(link: SessionInfoBar.LinkItem, repository: String): String {
+    val number = link.number ?: return link.url
+    val repo = link.repository ?: return link.url
+    return if (repo.equals(repository, ignoreCase = true)) "#$number" else "$repo#$number"
+}
+
+/** One linked PR's actions: open it on GitHub, copy its link, unlink it from the conversation. */
+@Composable
+private fun PullRequestLinkMenu(
+    link: SessionInfoBar.LinkItem,
+    label: String,
+    onCopied: (String) -> Unit,
+    onUnlink: ((String) -> Unit)?,
+    onDone: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val browser = androidx.compose.ui.platform.LocalUriHandler.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val copied = stringResource(R.string.preview_link_copied)
+    var open by remember(link.url) { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(LodyIcons.More, contentDescription = "${stringResource(R.string.chat_queue_more_actions)}: $label",
+                tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
+        }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.bar_open_github)) },
+                leadingIcon = { Icon(LodyIcons.ExternalLink, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
+                onClick = { open = false; onDone(); runCatching { browser.openUri(link.url) } },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.preview_copy_link)) },
+                leadingIcon = { Icon(LodyIcons.Link, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
+                onClick = {
+                    open = false
+                    onDone()
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(link.url))
+                    onCopied(copied)
+                },
+            )
+            if (onUnlink != null) DropdownMenuItem(
+                text = { Text(stringResource(R.string.bar_pr_links_unlink), color = colors.dangerDefault) },
+                leadingIcon = { Icon(LodyIcons.Trash, contentDescription = null, tint = colors.dangerDefault, modifier = Modifier.size(LodyIconSize.md)) },
+                onClick = { open = false; onDone(); onUnlink(link.url) },
+            )
         }
     }
 }

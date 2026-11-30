@@ -698,5 +698,19 @@
       "src/contract/sessions.ts"
     ],
     "note": "CreateSessionParams accepts the local-project useWorktree flag the runtime already writes to project.useWorktree. Without it the channel's schema stripped the field, so worktree sessions started from either native client ran in the main checkout. Selectively mirrored from the iOS runtime commit (the field and its generated contract entry); dependencies and licenses are unchanged."
+  },
+  "sessionPullRequestLinks": {
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/methods.ts",
+      "src/contract/sessions.ts",
+      "src/models/catalog.ts",
+      "src/models/pull-request.ts",
+      "src/protocol/catalog.ts",
+      "src/protocol/pull-request.ts",
+      "src/runtime/archive-session.ts",
+      "src/runtime/handlers/sessions.ts"
+    ],
+    "note": "Session catalog projections hide PRs whose newest link record is a user unlink, apply the machine/webhook lifecycle registers, and carry unconfirmed links as pullRequestLinks with their reason, as Web resolveSessionPullRequestLinkList does. The unlinkPullRequest command writes the user's prLink record. Only these hunks are mirrored from the iOS runtime source in the same change; dependencies and licenses are unchanged."
   }
 }

@@ -258,6 +258,13 @@
     <string name="bar_error_not_open">Cette pull request n’est plus ouverte.</string>
     <string name="bar_error_forbidden">Vous n’avez pas l’autorisation de modifier cette pull request.</string>
     <string name="bar_open_github">Ouvrir sur GitHub</string>
+    <string name="bar_pr_links_title">Pull requests liées</string>
+    <string name="bar_pr_links_primary">Principale</string>
+    <string name="bar_pr_links_unlink">Dissocier</string>
+    <string name="bar_pr_links_checking">Vérification auprès de GitHub…</string>
+    <string name="bar_pr_links_unreadable">GitHub n\'a pas renvoyé cette pull request. Elle n\'existe peut-être pas, ou le compte GitHub de cette machine n\'a pas l\'autorisation de la lire.</string>
+    <string name="bar_pr_links_unsupported">Ce fournisseur n\'est pas encore pris en charge.</string>
+    <string name="bar_pr_links_unlink_failed">Impossible de dissocier la pull request. Réessayez.</string>
     <string name="pr_loading">Chargement de la pull request…</string>
     <string name="pr_load_failed">Impossible de charger cette pull request.</string>
     <string name="pr_merge">Fusionner</string>

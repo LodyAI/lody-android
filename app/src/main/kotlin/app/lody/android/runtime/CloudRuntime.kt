@@ -40,6 +40,8 @@ sealed interface RuntimeCommand {
     /** Prompt shortcut settings: list, read one body, or save (never replayed). */
     data class ShortcutSettings(val action: ShortcutSettingsAction) : RuntimeCommand
     data class SetTabClosed(val id: String, val closed: Boolean) : RuntimeCommand
+    /** The user's unlink record for one linked PR URL (web `unlinkSessionPullRequestFromUi`); a write, never replayed. */
+    data class UnlinkPullRequest(val id: String, val url: String) : RuntimeCommand
     /** Archives or unarchives a conversation (upstream `archiveSession`); a write, never replayed. */
     data class ArchiveSession(val id: String, val archived: Boolean) : RuntimeCommand
     /**
@@ -211,6 +213,12 @@ data class CatalogPullRequest(
     val repository: String, val number: Int, val status: String, val ci: String? = null,
     val url: String? = null, val merge: String? = null,
 )
+/**
+ * A PR link the computer has not associated yet (web `SessionPullRequestLinkListItem` pending):
+ * [reason] `checking` until GitHub confirms it, `unreadable` when the computer's GitHub account
+ * could not read it, `unsupported` for a provider Lody does not read. iOS: `SessionPullRequestLink`.
+ */
+data class CatalogPullRequestLink(val url: String, val repository: String? = null, val number: Int? = null, val reason: String)
 /** Required identity / state fields first; the rest are optional display fields (times in epoch ms). */
 data class CatalogSession(
     val id: String, val machineId: String, val projectId: String, val title: String, val status: String, val archived: Boolean, val pinned: Boolean, val createdAt: String,
@@ -218,6 +226,8 @@ data class CatalogSession(
     /** Status view metadata (display only; the runtime's layout decides tiers and order). */
     val orderKey: String? = null, val pinSectionId: String? = null, val snoozedUntil: Long? = null, val settledAt: Long? = null, val focusRestoredAt: Long? = null,
     val pullRequests: List<CatalogPullRequest> = emptyList(),
+    /** Linked PRs not yet associated, in link order (runtime `pullRequestLinks`). */
+    val pullRequestLinks: List<CatalogPullRequestLink> = emptyList(),
     /** The owning Lody user (session meta `userId`); null from caches written before the field. */
     val userId: String? = null,
     /** Opened-by relations (Home nests a chat under the one that opened it) and Tab containment. */

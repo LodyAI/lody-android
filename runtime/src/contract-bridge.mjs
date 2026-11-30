@@ -63,6 +63,8 @@ export function contractBridge(runtime, emit) {
   // The free-plan turn quota alone (no write), asked before native uploads a turn's attachments.
   checkTurnQuota:args=>invoke('checkTurnQuota',{sessionId:args.sessionId,billingEntitlement:args.billingEntitlement??null}),
   setTabClosed:args=>invoke('setTabClosed',args),
+  // The user's unlink record for one linked PR; the catalog hides it at once.
+  unlinkPullRequest:args=>invoke('unlinkPullRequest',args),
   archiveSession:args=>invoke('archiveSession',args),
   // Status view: one planned command (Later, Settle, Move to Focus, pin, move, sections) and the Later presets.
   statusViewCommand:args=>invoke('statusViewCommand',args),
