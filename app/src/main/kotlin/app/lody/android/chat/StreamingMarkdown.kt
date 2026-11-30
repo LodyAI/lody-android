@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transform
 import org.intellij.markdown.MarkdownTokenTypes
-import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.parser.MarkdownParser
 
 /** One message's text as it arrives; `streaming` is false once the reply completes. */
@@ -30,7 +29,7 @@ data class MarkdownBlocks(
 )
 
 object MarkdownBlockSplitter {
-    private val flavour = GFMFlavourDescriptor()
+    private val flavour = TranscriptGfmFlavour
     private val separators = setOf(MarkdownTokenTypes.EOL, MarkdownTokenTypes.WHITE_SPACE)
 
     /**

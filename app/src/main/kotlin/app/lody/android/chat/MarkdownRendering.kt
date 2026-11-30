@@ -195,7 +195,10 @@ internal fun rememberLodyMarkdownAnnotator(): Pair<MarkdownAnnotator, MarkdownIn
             true
         }
     }
-    return rememberFileLinkMarkdown(onInlineCode = handler)
+    return rememberFileLinkMarkdown(
+        inlineCodeStyle = inlineCodeStyle,
+        onInlineCode = handler,
+    )
 }
 
 /**

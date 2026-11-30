@@ -683,7 +683,7 @@ fun MarkdownBlock(text: String, modifier: Modifier = Modifier, secondary: Boolea
 @Composable
 private fun MarkdownText(text: String, modifier: Modifier, secondary: Boolean) {
     val colors = LodyTheme.colors
-    val state = rememberMarkdownState(content = text, retainState = true)
+    val state = rememberMarkdownState(content = text, flavour = TranscriptGfmFlavour, retainState = true)
     val (annotator, inlineContent) = rememberLodyMarkdownAnnotator()
     val extendedSpans = rememberLodyMarkdownExtendedSpans()
     Markdown(

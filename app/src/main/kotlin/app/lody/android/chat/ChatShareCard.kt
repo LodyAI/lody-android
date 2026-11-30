@@ -644,7 +644,7 @@ private fun ShareAssistantProse(
 
 /** Synchronously backed [MarkdownState] so live previews and offscreen captures never show Loading. */
 private class ImmediateMarkdownState(content: String) : MarkdownState {
-    private val parsed: State = parseMarkdown(content)
+    private val parsed: State = parseMarkdown(content, flavour = TranscriptGfmFlavour)
     override val state: StateFlow<State> = MutableStateFlow(parsed)
     override val links: StateFlow<Map<String, String>> = MutableStateFlow(emptyMap())
     override suspend fun parse(): State = parsed
