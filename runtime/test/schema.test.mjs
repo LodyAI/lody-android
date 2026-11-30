@@ -103,3 +103,50 @@ test('Android bundled session projection carries operation progress, replies and
  assert.deepEqual(item('batch').operation.notices,[{kind:'batchUnknown',count:2},{kind:'failed',detail:'Machine offline'}]);
  assert.deepEqual(item('batch').operation.cards,[]);
 });
+
+test('Android bundled Loro projection reads windowed turns and full-history metadata without full history.toJSON()', async () => {
+ const {LoroDoc,LoroList,LoroMap,LoroText} = await import('loro-crdt/base64');
+ const doc = new LoroDoc();
+ const history = doc.getList('history');
+ for (let i = 0; i < 20; i += 1) {
+  const user = history.pushContainer(new LoroMap());
+  user.set('id', `u-${i}`);
+  user.set('role', 'user');
+  user.set('status', 'handled');
+  user.set('finished', true);
+  const input = user.setContainer('inputConfig', new LoroMap());
+  if (i === 0) input.set('agentRoleId', 'role-android');
+  input.set('modelId', i === 19 ? 'gpt-5' : 'gpt-4');
+  const assistant = history.pushContainer(new LoroMap());
+  assistant.set('id', `a-${i}`);
+  assistant.set('role', 'assistant');
+  assistant.set('userTurnId', `u-${i}`);
+  assistant.set('finished', i < 19);
+  const items = assistant.setContainer('items', new LoroList());
+  const prose = items.pushContainer(new LoroMap());
+  prose.set('type', 'text');
+  prose.setContainer('text', new LoroText()).insert(0, `reply ${i}`);
+ }
+ doc.commit();
+ const origDocToJSON = doc.toJSON;
+ const origHistoryToJSON = history.toJSON;
+ doc.toJSON = () => { throw new Error('unexpected doc.toJSON()'); };
+ history.toJSON = () => { throw new Error('unexpected history.toJSON()'); };
+ try {
+  const first = projection.projectSession(doc, 'live', undefined, undefined, undefined, undefined, undefined, 34);
+  assert.equal(first.entries.length, 6);
+  assert.equal(first.billableTurnCount, 20);
+  assert.equal(first.composer?.agentRoleId, 'role-android');
+  assert.equal(first.composer?.modelId, 'gpt-5');
+  const lastText = history.get(39).get('items').get(0).get('text');
+  lastText.insert(lastText.length, ' +delta');
+  doc.commit();
+  const second = projection.projectSession(doc, 'live', undefined, undefined, undefined, undefined, undefined, 34);
+  assert.strictEqual(second.entries[0], first.entries[0]);
+  assert.equal(second.entries[5].items[0].text, 'reply 19 +delta');
+ } finally {
+  doc.toJSON = origDocToJSON;
+  history.toJSON = origHistoryToJSON;
+  doc.free();
+ }
+});

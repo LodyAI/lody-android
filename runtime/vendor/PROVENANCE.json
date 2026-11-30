@@ -747,5 +747,18 @@
       "src/runtime/today.ts"
     ],
     "note": "Adds Today daily outline notes runtime (LoroTree + LoroText inline mentions, per-page UndoManager, meta-flock date registration/listing with exponential backoff, subtree/breadcrumb projection, Markdown/fragment extraction, appendSessionToToday, and todayPageUpdated / todayDatesChanged events) plus markSessionUnread. Selectively mirrored verbatim from the merged iOS runtime commit while keeping LODY_MOBILE_STREAMS_WS off (HTTP long-poll path); dependencies and licenses are unchanged."
+  },
+  "loroLocalSessionReads": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "953eeb47450cb10e780872f4e5b46237645780c9",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/249",
+    "files": [
+      "src/runtime/execution.ts",
+      "src/runtime/handlers/sessions.ts",
+      "src/runtime/loro-history.ts",
+      "src/runtime/project.ts",
+      "src/runtime/session.ts"
+    ],
+    "note": "Replaces hot-path full history.toJSON() and doc.toJSON() calls on Loro sessions with LoroHistoryIndex (container-level version tracking and scalar turn metadata), container-versioned EntrySummary/ItemSummary caches, 12 ms macrotask-yielding frame imports, shallow-snapshot local write staging, and ref-counted LoroDoc.free() (including holding state.doc across background steerTurn RPC) on session eviction/stop. Selectively mirrored from the merged iOS runtime commit while keeping Streams WebSocket out of session.ts; Android's runtime/src/message-quotes.mjs also reads quoted user turns directly by ID from the live LoroList. Dependencies and licenses are unchanged."
   }
 }
