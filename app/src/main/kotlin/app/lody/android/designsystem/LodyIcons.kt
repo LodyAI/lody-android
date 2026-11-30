@@ -790,6 +790,120 @@ object LodyIcons {
         )
     }
 
+    /** Lucide `calendar-days`: Today daily notes tab and calendar entry (matching iOS). */
+    val CalendarDays: ImageVector by lazy {
+        lodyIcon(
+            "CalendarDays",
+            "M8 2v4",
+            "M16 2v4",
+            "M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2Z",
+            "M3 10h18",
+            "M8 14h.01",
+            "M12 14h.01",
+            "M16 14h.01",
+            "M8 18h.01",
+            "M12 18h.01",
+            "M16 18h.01",
+        )
+    }
+
+    /** Lucide `calendar-plus`: Add conversation to Today. */
+    val CalendarPlus: ImageVector by lazy {
+        lodyIcon(
+            "CalendarPlus",
+            "M16 19h6",
+            "M16 2v4",
+            "M19 16v6",
+            "M21 12.598V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8.5",
+            "M3 10h18",
+            "M8 2v4",
+        )
+    }
+
+    val Redo: ImageVector by lazy {
+        lodyIcon(
+            "Redo",
+            "m15 14 5-5-5-5",
+            "M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13",
+        )
+    }
+
+    val IndentIncrease: ImageVector by lazy {
+        lodyIcon(
+            "IndentIncrease",
+            "M21 12H11",
+            "M21 18H11",
+            "M21 6H11",
+            "m3 8 4 4-4 4",
+        )
+    }
+
+    val IndentDecrease: ImageVector by lazy {
+        lodyIcon(
+            "IndentDecrease",
+            "M21 12H11",
+            "M21 18H11",
+            "M21 6H11",
+            "m7 8-4 4 4 4",
+        )
+    }
+
+    val ListTodo: ImageVector by lazy {
+        lodyIcon(
+            "ListTodo",
+            "M4 5h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1Z",
+            "m3 17 2 2 4-4",
+            "M13 6h8",
+            "M13 12h8",
+            "M13 18h8",
+        )
+    }
+
+    val ArrowUp: ImageVector by lazy {
+        lodyIcon(
+            "ArrowUp",
+            "m5 12 7-7 7 7",
+            "M12 19V5",
+        )
+    }
+
+    val CornerDownLeft: ImageVector by lazy {
+        lodyIcon(
+            "CornerDownLeft",
+            "M20 4v7a4 4 0 0 1-4 4H4",
+            "m9 10-5 5 5 5",
+        )
+    }
+
+    val Maximize2: ImageVector by lazy {
+        lodyIcon(
+            "Maximize2",
+            "M15 3h6v6",
+            "m21 3-7 7",
+            "m3 21 7-7",
+            "M9 21H3v-6",
+        )
+    }
+
+    val ListChecks: ImageVector by lazy {
+        lodyIcon(
+            "ListChecks",
+            "m3 17 2 2 4-4",
+            "m3 7 2 2 4-4",
+            "M13 6h8",
+            "M13 12h8",
+            "M13 18h8",
+        )
+    }
+
+    val MailOpen: ImageVector by lazy {
+        lodyIcon(
+            "MailOpen",
+            "M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z",
+            "m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10",
+        )
+    }
+
     val all: List<Pair<String, ImageVector>> by lazy {
         listOf(
             "inbox" to Inbox,
@@ -875,6 +989,17 @@ object LodyIcons {
             "permissionWarning" to PermissionWarning,
             "permissionPlan" to PermissionPlan,
             "permissionDefault" to PermissionDefault,
+            "calendarDays" to CalendarDays,
+            "calendarPlus" to CalendarPlus,
+            "redo" to Redo,
+            "indentIncrease" to IndentIncrease,
+            "indentDecrease" to IndentDecrease,
+            "listTodo" to ListTodo,
+            "arrowUp" to ArrowUp,
+            "cornerDownLeft" to CornerDownLeft,
+            "maximize2" to Maximize2,
+            "listChecks" to ListChecks,
+            "mailOpen" to MailOpen,
         )
     }
 }

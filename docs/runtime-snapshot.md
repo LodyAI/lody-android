@@ -118,6 +118,16 @@ one, and reports a listing with an unreadable or pending owner index as incomple
 than empty. The `promptShortcuts` list action (Settings and `shortcutBody`) lists what is
 readable; send-time `/shortcut:` expansion keeps the strict listing.
 
+The Today daily outline notes update (`PROVENANCE.json` `todayDailyNotes`, mirrored from
+iOS `20b304ec`) vendors `src/contract/today.ts`, `src/runtime/today.ts`,
+`src/runtime/handlers/today.ts`, `src/runtime/live-read.ts`, and
+`src/protocol/lody-shared/{ids,session-link-schemes,today-outline,today-types}.*`, plus
+`markSessionUnread`. Both network gates (`runtime/src/read-access.mjs` and
+`cloud/StreamAccess.kt`) permit workspace-scoped `{workspace}:td:{encodedUserId}:{YYYY-MM-DD}`
+streams for reads and writes (blocking `DELETE`, `/bootstrap` writes, and cross-workspace
+paths), while Android keeps its bridge adapter in `runtime/src/today-commands.mjs` and its
+plaintext-only generation-fenced offline snapshot cache in `today/TodaySnapshotCache.kt`.
+
 The snapshot at `6308c98c` adds `androidEmulatorControl`: the signed `android-emulator/control`
 lifecycle call (list/start/status/stop, with `quality` sent only to hosts advertising
 `androidEmulatorQuality`), whose viewer URL arrives encrypted to a per-request key exactly as

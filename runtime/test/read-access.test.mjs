@@ -100,6 +100,29 @@ test('schedule streams: the registry and one schedule doc are created, read and 
  for(const [stream,method] of [['workspace:sr','DELETE'],['other:sr','GET'],['other:schedule:s1','PUT'],['workspace:schedule:s1','DELETE'],['workspace:schedule:a:b','PUT'],['workspace:schedule:s1/bootstrap','POST']])await assert.rejects(access.fetch('https://streams.example.org/ds/lody/'+encodeURIComponent(stream).replace('%2F','/'),{method}),/network_denied/);
 });
 
+test('today streams: workspace-scoped daily note streams allow reads and writes including encoded local user ids',async()=>{
+ const access=createReadAccess(async()=>new Response('ok'));access.configure(config);
+ const localUser=encodeURIComponent('local:abc');
+ const urlFor=(stream,suffix='')=>'https://streams.example.org/ds/lody/'+encodeURIComponent(stream)+suffix;
+ for(const [stream,suffix,method] of [
+  [`workspace:td:${localUser}:2026-11-30`,'','GET'],
+  [`workspace:td:${localUser}:2026-11-30`,'','HEAD'],
+  [`workspace:td:${localUser}:2026-11-30`,'','PUT'],
+  [`workspace:td:${localUser}:2026-11-30`,'','POST'],
+  [`workspace:td:${localUser}:2026-11-30`,'/bootstrap','GET'],
+  ['workspace:td:user-1:2026-01-05','','POST'],
+ ]) assert.equal(await(await access.fetch(urlFor(stream,suffix),{method})).text(),'ok',`${stream}${suffix} ${method}`);
+ for(const [stream,suffix,method] of [
+  [`workspace:td:${localUser}:2026-11-30`,'','DELETE'],
+  [`workspace:td:${localUser}:2026-11-30`,'/bootstrap','POST'],
+  [`other:td:${localUser}:2026-11-30`,'','GET'],
+  [`other:td:${localUser}:2026-11-30`,'','PUT'],
+  ['workspace:td:local:abc:2026-11-30','','GET'],
+  ['workspace:td:user-1:2026-11-3','','GET'],
+  ['workspace:td::2026-11-30','','GET'],
+ ]) await assert.rejects(access.fetch(urlFor(stream,suffix),{method}),/network_denied/,`${stream}${suffix} ${method}`);
+});
+
 test('the guarded fetch forwards a caller abort by hand and unhooks it when the request ends',async()=>{
  // Without AbortSignal.any (WebView before 116) and without leaving a listener per request on the
  // caller's signal: a fallback any would keep one for that signal's whole life.

@@ -54,6 +54,24 @@ sealed interface RuntimeCommand {
     data object SnoozePresets : RuntimeCommand
     /** Records that the conversation was read up to [lastReadAt] (upstream `markSessionRead`; monotonic). */
     data class MarkRead(val id: String, val lastReadAt: Long) : RuntimeCommand
+    /** Marks a conversation unread (upstream `markSessionUnread`). */
+    data class MarkUnread(val id: String) : RuntimeCommand
+    /** Lists registered Today dates (`YYYY-MM-DD`, newest first) for [userId]. */
+    data class TodayListDates(val userId: String) : RuntimeCommand
+    /** Opens and syncs one Today page, optionally hydrated with [cachedSnapshotBase64]. */
+    data class TodayOpenPage(val userId: String, val date: String, val cachedSnapshotBase64: String? = null) : RuntimeCommand
+    /** Closes one open Today page subscription. */
+    data class TodayClosePage(val userId: String, val date: String) : RuntimeCommand
+    /** Closes all open Today pages. */
+    data object TodayCloseAll : RuntimeCommand
+    /** Reads a zoomed node's subtree and breadcrumbs. */
+    data class TodayGetSubtree(val userId: String, val date: String, val rootId: String) : RuntimeCommand
+    /** Runs one Today outline/text/undo command on an open page. */
+    data class TodayCommandCall(val userId: String, val date: String, val command: app.lody.android.today.TodayCommandInput) : RuntimeCommand
+    /** Extracts fragments and Markdown (with optional ancestor context) for [ids]. */
+    data class TodayExtract(val userId: String, val date: String, val ids: List<String>, val includeAncestors: Boolean = false) : RuntimeCommand
+    /** Appends a session mention node to [date] for [userId]. */
+    data class TodayAppendSession(val userId: String, val date: String, val sessionId: String, val cachedSnapshotBase64: String? = null) : RuntimeCommand
     /** [billing]: a Tab is a session, so the free-plan session quota applies (null fails open). */
     data class CreateTab(val parentId: String, val id: String, val title: String, val billing: org.json.JSONObject? = null) : RuntimeCommand
     /** [includeOffline]: schedule targets, every readable computer's agents; new chats keep online agents. */
@@ -197,6 +215,12 @@ sealed interface RuntimeResult {
     data class Directory(val value: DirectoryListing) : RuntimeResult
     data class File(val value: FileContent) : RuntimeResult
     data class ConversationShare(val value: ConversationShareData) : RuntimeResult
+    data class TodayDates(val dates: List<String>) : RuntimeResult
+    data class TodayPage(val value: app.lody.android.today.TodayPageModel) : RuntimeResult
+    data class TodaySubtree(val value: app.lody.android.today.TodaySubtreeModel) : RuntimeResult
+    data class TodayCommandOutcome(val value: app.lody.android.today.TodayCommandOutcome) : RuntimeResult
+    data class TodayExtracted(val value: app.lody.android.today.TodayExtractOutput) : RuntimeResult
+    data class TodayAppended(val value: app.lody.android.today.TodayAppendResult) : RuntimeResult
     data class Pong(val healthy: Boolean) : RuntimeResult
     data class Preview(val value: BrowserPreviewReply) : RuntimeResult
     data class Device(val value: DeviceControlReply) : RuntimeResult
@@ -613,6 +637,8 @@ sealed interface RuntimeEvent {
     data class ProviderRefreshProgress(val machineId: String, val id: String, val modelName: String, val index: Int, val total: Int) : RuntimeEvent
     data class CreationChanged(val key: String = "") : RuntimeEvent
     data class SessionUpdated(val snapshot: SessionSnapshot) : RuntimeEvent
+    data class TodayPageUpdated(val page: app.lody.android.today.TodayPageModel) : RuntimeEvent
+    data class TodayDatesChanged(val workspaceId: String, val userId: String, val dates: List<String>) : RuntimeEvent
     data class CatalogUpdated(val snapshot: CatalogSnapshot) : RuntimeEvent
     data class Synced(val revision: Long, val streams: Int) : RuntimeEvent
     data class SyncFailed(val reason: String) : RuntimeEvent

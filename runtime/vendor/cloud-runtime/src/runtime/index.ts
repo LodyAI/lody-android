@@ -59,6 +59,7 @@ import { registerSchedules } from './handlers/schedules.ts';
 import { registerProposals } from './handlers/proposals.ts';
 import { registerSharing } from './handlers/sharing.ts';
 import { registerStatusView } from './handlers/status-view.ts';
+import { registerToday } from './handlers/today.ts';
 const host = (globalThis as any).webkit.messageHandlers.dataRuntime;
 const send = (message: object) => host.postMessage(message);
 const channel = createChannel(
@@ -929,6 +930,8 @@ registerSchedules(ctx);
 registerProposals(ctx);
 registerSharing(ctx);
 registerStatusView(ctx);
+const today = registerToday(ctx);
+ctx.closeTodayPages = () => today.closeAll();
 registerContent(ctx);
 registerSessions(ctx, getMentions);
 registerDebug(ctx);

@@ -124,6 +124,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     isDraftTab: Boolean = false,
     onNewTab: ((CatalogSession) -> Unit)? = null,
     onSubmitDraftTab: ((CreateRequest) -> Unit)? = null,
+    /** Appends this conversation as a Today note mention; null hides the action. */
+    onAddToToday: (suspend () -> Unit)? = null,
+    /** Opens Today after the user taps "Open" on the "Added to Today" confirmation. */
+    onOpenToday: (() -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
     var retry by remember(id, scope) { mutableIntStateOf(0) }
@@ -2227,13 +2231,41 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     }
                 }
             }
+            val todayAddedText = stringResource(R.string.today_added_toast)
+            val todayOpenAction = stringResource(R.string.today_open_action)
+            val todayAddFailedText = stringResource(R.string.today_error_add_failed)
+            val todayE2eeBlockedText = stringResource(R.string.today_e2ee_blocked_toast)
+            val triggerAddToToday: (() -> Unit)? = if (onAddToToday != null && !isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace) {
+                {
+                    coroutines.launch {
+                        try {
+                            onAddToToday()
+                            val result = snackbar.showSnackbar(
+                                message = todayAddedText,
+                                actionLabel = if (onOpenToday != null) todayOpenAction else null,
+                                duration = androidx.compose.material3.SnackbarDuration.Short,
+                            )
+                            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                                onOpenToday?.invoke()
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (e: app.lody.android.auth.AuthFailure) {
+                            snackbar.showSnackbar(if (e.message == "workspace_e2ee_unsupported") todayE2eeBlockedText else todayAddFailedText)
+                        } catch (_: Exception) {
+                            snackbar.showSnackbar(todayAddFailedText)
+                        }
+                    }
+                }
+            } else null
             // Drawn after the bottom dock so `ChatHeader` stays above `pageBottomFade()` on cramped viewports.
             ChatHeader(context.title, context.tabs, context.closedTabs, id, false, changingTab, onBack, onSelectTab, createTab, changeTab, context.machineName, machineOnline, loadMachine,
                 onBrowseFiles = if (!isDraftTab && ProjectFiles.browsable(context.session, creationUnconfirmed)) ({ browsingFiles = true }) else null,
                 previews = previewMenu.takeIf { !isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace },
                 status = statusMenu.takeUnless { isDraftTab },
                 onShareImage = if (!isDraftTab && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace && !selectingForShare) startShareImage else null,
-                shareBusy = shareLoading)
+                shareBusy = shareLoading,
+                onAddToToday = triggerAddToToday)
             if (creationNotice != null) {
                 Text(creationNotice,
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = top).padding(horizontal = TranscriptMargin),
@@ -2459,7 +2491,7 @@ private val BackButtonVisualInset = (LodySize.controlLg - LodySize.controlMd) / 
 
 /** Floating header: title over the tappable machine subtitle, with conditional Tabs and More. */
 @Composable
-internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false) {
+internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null) {
     var expanded by remember(currentId) { mutableStateOf(false) }
     var history by remember(currentId) { mutableStateOf(false) }
     var restoringId by remember(currentId) { mutableStateOf<String?>(null) }
@@ -2582,6 +2614,8 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                         if (onShareImage != null) DropdownMenuItem(text = { Text(stringResource(R.string.share_image_action)) },
                             enabled = !shareBusy,
                             leadingIcon = { Icon(LodyIcons.Image, null) }, onClick = { more = false; onShareImage() })
+                        if (onAddToToday != null) DropdownMenuItem(text = { Text(stringResource(R.string.today_action_add_to_today)) },
+                            leadingIcon = { Icon(LodyIcons.CalendarPlus, null) }, onClick = { more = false; onAddToToday() })
                         DropdownMenuItem(text = { Text(stringResource(R.string.chat_new_tab)) }, enabled = !creating && busy == null,
                             leadingIcon = { Icon(LodyIcons.Plus, null) }, onClick = { more = false; onNewTab() })
                         if (closedTabs.isNotEmpty()) DropdownMenuItem(text = { Text(stringResource(R.string.chat_closed_tabs)) },

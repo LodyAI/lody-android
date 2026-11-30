@@ -70,6 +70,15 @@ export function contractBridge(runtime, emit) {
   statusViewCommand:args=>invoke('statusViewCommand',args),
   snoozePresets:args=>invoke('snoozePresets',args),
   markSessionRead:args=>invoke('markSessionRead',args),
+  markSessionUnread:args=>invoke('markSessionUnread',args),
+  todayListDates:args=>invoke('todayListDates',args),
+  todayOpenPage:args=>invoke('todayOpenPage',args),
+  todayClosePage:args=>invoke('todayClosePage',args),
+  todayCloseAll:args=>invoke('todayCloseAll',args),
+  todayGetSubtree:args=>invoke('todayGetSubtree',args),
+  todayCommand:args=>invoke('todayCommand',args),
+  todayExtract:args=>invoke('todayExtract',args),
+  todayAppendSession:args=>invoke('todayAppendSession',args),
   // A Tab is a session: the contract requires the entitlement (null fails open), as on createSession.
   createTab:args=>invoke('createTab',{...args,billingEntitlement:args.billingEntitlement??null}),
   // Agent Roles readable by this user, listed for the new-chat Role row.

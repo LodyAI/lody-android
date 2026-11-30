@@ -224,12 +224,14 @@ data class ChatListUiState(
 
 enum class HomeTab(@StringRes val label: Int) {
     Chats(R.string.home_tab_chats),
+    Today(R.string.today_title),
     Schedules(R.string.home_tab_schedules),
     Settings(R.string.home_tab_settings);
 
     val icon: ImageVector
         get() = when (this) {
             Chats -> LodyIcons.Sessions
+            Today -> LodyIcons.CalendarDays
             Schedules -> LodyIcons.Clock
             Settings -> LodyIcons.Settings
         }
@@ -265,6 +267,17 @@ fun ChatListScreen(
     scope: app.lody.android.runtime.RuntimeScope? = null,
     /** Opens a conversation by id (a schedule's last run). */
     onOpenSession: (String) -> Unit = {},
+    /** Today daily outline notes service; null disables the Today canvas. */
+    todayService: app.lody.android.today.TodayService? = null,
+    /** Marks a conversation read or unread from Today's session mention sheet. */
+    onToggleSessionRead: ((String, Boolean) -> Unit)? = null,
+    /** Submits a task created from Today's Convert to Task flow (stays on Today). */
+    onSubmitConvertedTask: ((app.lody.android.runtime.CreateRequest) -> Unit)? = null,
+    /** Appends a conversation mention to the user's local-today page. */
+    onAddToToday: (suspend (String) -> Unit)? = null,
+    /** External deep-link or toast jump targeting Today. */
+    externalTodayTarget: app.lody.android.today.TodayExternalTarget? = null,
+    onConsumedExternalTodayTarget: () -> Unit = {},
 ) {
     val colors = LodyTheme.colors
     val chatsListState = rememberLazyListState()
@@ -279,6 +292,11 @@ fun ChatListScreen(
             }
     }
     var tab by rememberSaveable { mutableStateOf(HomeTab.Chats) }
+    var hideBottomBarForToday by remember { mutableStateOf(false) }
+    var pendingTodayTarget by remember { mutableStateOf<app.lody.android.today.TodayExternalTarget?>(null) }
+    LaunchedEffect(tab) {
+        if (tab != HomeTab.Today) hideBottomBarForToday = false
+    }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
@@ -298,6 +316,15 @@ fun ChatListScreen(
     var scheduleEditor by rememberSaveable(scope) { mutableStateOf<String?>(null) }
     LaunchedEffect(tab, scheduleList, state.sync) {
         if (tab == HomeTab.Schedules) scheduleList?.refresh()
+    }
+    LaunchedEffect(externalTodayTarget) {
+        if (externalTodayTarget != null) {
+            searching = false; query = ""
+            preferencesOpen = false; shortcutsOpen = false; githubOpen = false
+            projectsOpen = false; rolesOpen = false; agentsOpen = false
+            scheduleEditor = null
+            tab = HomeTab.Today
+        }
     }
     val closeSearch = { searching = false; query = "" }
     val context = LocalContext.current
@@ -443,6 +470,41 @@ fun ChatListScreen(
     val archivedPage = archived && tab == HomeTab.Chats
     val pageColor = if (archivedPage) LodyTheme.colors.bgArchived else LodyTheme.colors.bgBase
     val backdrop = rememberLodyBackdrop(pageColor)
+    val selectedWorkspace = state.workspaces.firstOrNull { it.id == state.workspaceId }
+    val todayAddedText = stringResource(R.string.today_added_toast)
+    val todayOpenAction = stringResource(R.string.today_open_action)
+    val todayAddFailedText = stringResource(R.string.today_error_add_failed)
+    val todayE2eeBlockedText = stringResource(R.string.today_e2ee_blocked_toast)
+    val addToTodayAction: ((ChatItem) -> Unit)? = if (onAddToToday != null && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT) {
+        { chat ->
+            notices.launch {
+                try {
+                    onAddToToday(chat.id)
+                    val res = snackbar.showSnackbar(
+                        message = todayAddedText,
+                        actionLabel = todayOpenAction,
+                        duration = androidx.compose.material3.SnackbarDuration.Short,
+                    )
+                    if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                        searching = false; query = ""
+                        pendingTodayTarget = app.lody.android.today.TodayExternalTarget(
+                            ownerUserId = scope?.accountId,
+                            anchorDate = app.lody.android.today.TodayDateHelper.localToday(),
+                        )
+                        tab = HomeTab.Today
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (e: app.lody.android.auth.AuthFailure) {
+                    snackbar.showSnackbar(if (e.message == "workspace_e2ee_unsupported") todayE2eeBlockedText else todayAddFailedText)
+                } catch (_: Exception) {
+                    snackbar.showSnackbar(todayAddFailedText)
+                }
+            }
+            Unit
+        }
+    } else null
+    val todayActive = tab == HomeTab.Today && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT && todayService != null && scope != null
     CompositionLocalProvider(LocalArchivedPage provides archivedPage, LocalLodyBackdrop provides backdrop, LocalLodyGlassPage provides pageColor) {
     Box(Modifier.fillMaxSize()) {
     Scaffold(
@@ -452,26 +514,28 @@ fun ChatListScreen(
             .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            // The top bar is opaque page colour: its capsules are glass over that, not over the list.
-            CompositionLocalProvider(LocalLodyBackdrop provides null) {
-            when {
-                searching -> SearchTopBar(query, onQueryChange = { query = it }, onClose = closeSearch)
-                // Schedules keeps the Chats header (workspace, sync, search) with its own view menu.
-                tab == HomeTab.Chats || tab == HomeTab.Schedules -> HomeHeader(
-                    state, syncShown, onSearch = { searching = true }, onSelectWorkspace = onSelectWorkspace, menuKey = tab,
-                ) { expanded, onDismiss ->
-                    if (tab == HomeTab.Chats) {
-                        ViewMenu(expanded, onDismiss, homeScope, selectScope, grouping, selectGrouping, details, toggleDetail, archived) { archived = it }
-                    } else {
-                        ScheduleViewMenu(expanded, onDismiss, showFinished) { showFinished = it }
+            if (!todayActive) {
+                // The top bar is opaque page colour: its capsules are glass over that, not over the list.
+                CompositionLocalProvider(LocalLodyBackdrop provides null) {
+                when {
+                    searching -> SearchTopBar(query, onQueryChange = { query = it }, onClose = closeSearch)
+                    // Schedules keeps the Chats header (workspace, sync, search) with its own view menu.
+                    tab == HomeTab.Chats || tab == HomeTab.Schedules -> HomeHeader(
+                        state, syncShown, onSearch = { searching = true }, onSelectWorkspace = onSelectWorkspace, menuKey = tab,
+                    ) { expanded, onDismiss ->
+                        if (tab == HomeTab.Chats) {
+                            ViewMenu(expanded, onDismiss, homeScope, selectScope, grouping, selectGrouping, details, toggleDetail, archived) { archived = it }
+                        } else {
+                            ScheduleViewMenu(expanded, onDismiss, showFinished) { showFinished = it }
+                        }
                     }
+                    else -> TitleTopBar(stringResource(tab.label), onBack = null)
                 }
-                else -> TitleTopBar(stringResource(tab.label), onBack = null)
-            }
+                }
             }
         },
         bottomBar = {
-            if (!searching) {
+            if (!searching && !(tab == HomeTab.Today && hideBottomBarForToday)) {
                 val adds = tab == HomeTab.Schedules && scheduleList != null
                 HomeBottomBar(
                     selected = tab,
@@ -489,10 +553,14 @@ fun ChatListScreen(
             }
         },
     ) { padding ->
-        val selectedWorkspace = state.workspaces.firstOrNull { it.id == state.workspaceId }
         // The bars float over this content; their glass samples it.
         Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
         when {
+            tab == HomeTab.Today && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE -> {
+                Box(Modifier.fillMaxSize().padding(padding)) {
+                    app.lody.android.today.TodayE2eeLockScreen()
+                }
+            }
             tab != HomeTab.Settings && selectedWorkspace?.contentMode != app.lody.android.auth.WorkspaceContentMode.PLAINTEXT -> {
                 Column(Modifier.fillMaxSize().padding(padding), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Text(state.placeholder, style = LodyTheme.typography.body, modifier = Modifier.padding(horizontal = app.lody.android.designsystem.LodySpacing.lg))
@@ -500,6 +568,27 @@ fun ChatListScreen(
                         TextButton(onClick = { onSelectWorkspace(selectedWorkspace) }) { Text(stringResource(R.string.workspace_mode_retry)) }
                     }
                 }
+            }
+            tab == HomeTab.Today && todayService != null && scope != null -> {
+                val target = externalTodayTarget ?: pendingTodayTarget
+                app.lody.android.today.TodayTabHost(
+                    scope = scope,
+                    service = todayService,
+                    snapshot = state.snapshot,
+                    members = state.members,
+                    creation = creation,
+                    statusActions = statusActions,
+                    onToggleSessionRead = { sessionId, markAsRead -> onToggleSessionRead?.invoke(sessionId, markAsRead) },
+                    onOpenSession = onOpenSession,
+                    onSubmitConvertedTask = { req -> onSubmitConvertedTask?.invoke(req) },
+                    externalTarget = target,
+                    onConsumedExternalTarget = {
+                        if (externalTodayTarget != null) onConsumedExternalTodayTarget()
+                        else pendingTodayTarget = null
+                    },
+                    bottomBarPadding = padding,
+                    onChromeOccupancyChanged = { hideBottomBarForToday = it },
+                )
             }
             tab == HomeTab.Schedules -> app.lody.android.schedules.SchedulesList(
                 scheduleList, if (searching) query else "", showFinished, { showFinished = true }, padding,
@@ -518,6 +607,7 @@ fun ChatListScreen(
                 details, padding, empty = stringResource(R.string.home_search_empty, query.trim()).takeIf { query.isNotBlank() },
                 pinsLabels = false, onOpenChat = onOpenChat,
                 onSetArchived = setArchived,
+                onAddToToday = addToTodayAction.takeIf { !(archived && tab == HomeTab.Chats) },
                 archivedList = archived && tab == HomeTab.Chats,
                 owners = state.members.takeIf { it.isNotEmpty() },
             )
@@ -535,6 +625,7 @@ fun ChatListScreen(
                 onToggleSettled = { settledExpanded = !settledExpanded },
                 onOpenChat = onOpenChat,
                 onSetArchived = setArchived,
+                onAddToToday = addToTodayAction.takeIf { !archived },
                 archivedList = archived,
                 status = statusControls.takeIf { !archived },
             )
@@ -1113,7 +1204,7 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
                 ) {
                     Glyph(tab.icon, tint)
                     Box(Modifier.height(labelHeight * (1 - shrink)).clip(CircleShape)) {
-                        Text(label, style = LodyTheme.typography.micro, color = tint, maxLines = 1,
+                        Text(label, style = LodyTheme.typography.micro, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.graphicsLayer { alpha = 1 - shrink }.clearAndSetSemantics {})
                     }
                 }
@@ -1161,6 +1252,8 @@ internal fun HomeList(
     projectIndex: Boolean = false,
     /** A long press offers Archive, or in an [archivedList] Unarchive only (iOS row actions). */
     onSetArchived: ((ChatItem, Boolean) -> Unit)? = null,
+    /** Appends a conversation to Today from its row action menu. */
+    onAddToToday: ((ChatItem) -> Unit)? = null,
     archivedList: Boolean = false,
     status: StatusListControls? = null,
     onOpenChat: (ChatItem) -> Unit,
@@ -1310,7 +1403,7 @@ internal fun HomeList(
                         item(key = slot.key) {
                             val family = @Composable { press: (() -> Modifier)?, dragging: Boolean ->
                                 FamilyRows(
-                                    section, root, kids, details, now, owners, folded, toggleOpener, archivedList, onSetArchived,
+                                    section, root, kids, details, now, owners, folded, toggleOpener, archivedList, onSetArchived, onAddToToday,
                                     status.takeIf { pinsLabels }, shown, menuFor == root.id,
                                     { open ->
                                         if (open) openSwipeId = null
@@ -1457,6 +1550,7 @@ private fun FamilyRows(
     toggleOpener: (String) -> Unit,
     archivedList: Boolean,
     onSetArchived: ((ChatItem, Boolean) -> Unit)?,
+    onAddToToday: ((ChatItem) -> Unit)?,
     status: StatusListControls?,
     sections: List<HomeSection>,
     menuOpen: Boolean,
@@ -1475,7 +1569,7 @@ private fun FamilyRows(
     val owner = { chat: ChatItem -> owners?.get(chat.ownerId) }
     val labels = RowLabels.current()
     val move = { command: app.lody.android.runtime.StatusViewCommand? -> command?.let { status?.run?.invoke(it) {} }; Unit }
-    val rootActions = rowActions(root, section, sections, status, onSetArchived, archivedList, labels)
+    val rootActions = rowActions(root, section, sections, status, onSetArchived, onAddToToday, archivedList, labels)
     val up = status?.let { StatusMoves.by(section, root, -1) }
     val down = status?.let { StatusMoves.by(section, root, 1) }
     val expanded = root.treeParent && root.id !in folded
@@ -1512,7 +1606,7 @@ private fun FamilyRows(
             Column {
                 kids.forEach { kid ->
                     var kidMenu by remember { mutableStateOf(false) }
-                    val kidActions = rowActions(kid, section, sections, status, onSetArchived, archivedList, labels)
+                    val kidActions = rowActions(kid, section, sections, status, onSetArchived, onAddToToday, archivedList, labels)
                     val kidSemantics = buildList {
                         if (kidActions.hasMenu) add(CustomAccessibilityAction(labels.actions) { kidMenu = true; true })
                     }
@@ -1549,10 +1643,11 @@ private class RowActions(
     val focus: Boolean,
     val pin: (() -> Unit)?,
     val archive: (() -> Unit)?,
+    val addToToday: (() -> Unit)?,
     val leading: SwipeAction?,
     val trailing: List<SwipeAction>,
 ) {
-    val hasMenu get() = status || pin != null || archive != null
+    val hasMenu get() = status || pin != null || archive != null || addToToday != null
 }
 
 @Composable
@@ -1562,10 +1657,12 @@ private fun rowActions(
     sections: List<HomeSection>,
     controls: StatusListControls?,
     onSetArchived: ((ChatItem, Boolean) -> Unit)?,
+    onAddToToday: ((ChatItem) -> Unit)?,
     archivedList: Boolean,
     labels: RowLabels,
 ): RowActions {
     val archive = onSetArchived?.let { action -> { action(chat, !archivedList) } }
+    val addToToday = if (!archivedList) onAddToToday?.let { action -> { action(chat) } } else null
     val actions = controls?.actions
     val tier = chat.tier
     // A row the layout carries under a pinned opener is not pinned itself: its own snooze / settle
@@ -1595,7 +1692,7 @@ private fun rowActions(
             onClick = it,
         )
     }
-    return RowActions(target, status, settle = status && !settled, focus = status && (settled || later), pin, archive, leading, trailing)
+    return RowActions(target, status, settle = status && !settled, focus = status && (settled || later), pin, archive, addToToday, leading, trailing)
 }
 
 @Composable
@@ -1641,6 +1738,7 @@ private fun RowMenu(
         }
     }
     StatusMoves.toTop(section, chat)?.takeIf { status != null && chat.nestedUnder == null }?.let { command -> entry(stringResource(R.string.status_action_move_top), null) { status!!.run(command) {} } }
+    row.addToToday?.let { add -> entry(stringResource(R.string.today_action_add_to_today), LodyIcons.CalendarPlus, add) }
     row.archive?.let { archive -> ArchiveItem(archivedList) { close(); archive() } }
 }
 

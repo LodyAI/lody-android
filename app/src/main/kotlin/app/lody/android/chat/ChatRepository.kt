@@ -73,6 +73,11 @@ class ChatRepository(
         owner.use(scope) { it.execute(RuntimeCommand.MarkRead(id, lastReadAt)) }
     }
 
+    /** Marks a conversation unread by moving its read cursor behind the latest message. */
+    suspend fun markUnread(scope: RuntimeScope, id: String) {
+        owner.use(scope) { it.execute(RuntimeCommand.MarkUnread(id)) }
+    }
+
     suspend fun unlinkPullRequest(scope: RuntimeScope, id: String, url: String) {
         owner.use(scope) { it.execute(RuntimeCommand.UnlinkPullRequest(id, url)) }
     }

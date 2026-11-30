@@ -1,7 +1,7 @@
 # Lody Android
 
 Lody’s native Kotlin/Jetpack Compose client. It supports account authorization,
-workspace and project browsing, conversations, task creation, attachments, and
+workspace and project browsing, conversations, Today daily outline notes, task creation, attachments, and
 native permission controls. The browser protocol runtime is derived from
 [Innei/lody-ios](https://github.com/Innei/lody-ios); see the
 [mobile credits](https://github.com/LodyAI/Lody/blob/main/apps/mobile/README.md#credits-and-origins) and

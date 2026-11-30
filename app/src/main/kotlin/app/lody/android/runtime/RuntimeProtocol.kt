@@ -9,7 +9,7 @@ internal object RuntimeProtocol {
         require(message.get("protocol") == 2)
         val result = strings(message.getJSONArray("capabilities")).toSet()
         require(result.containsAll(setOf("ping", "setActive", "probeSchema")))
-        require(result.size <= 64 && result.all { it.length <= 80 })
+        require(result.size <= 128 && result.all { it.length <= 80 })
         return result
     }
     fun event(message: JSONObject): RuntimeEvent? = when (message.getString("type")) {
@@ -239,6 +239,12 @@ internal object RuntimeProtocol {
         "networkStatus" -> RuntimeEvent.SyncFailed(if (message.optString("status") == "authorization_required") "grant_expired" else "network_unavailable")
         "grant" -> RuntimeEvent.GrantRequested
         "machineToken" -> RuntimeEvent.MachineTokenRequested(message.getString("requestId"), message.getString("operation"), message.getString("intent"))
+        "todayPageUpdated" -> RuntimeEvent.TodayPageUpdated(TodayJson.page(message))
+        "todayDatesChanged" -> RuntimeEvent.TodayDatesChanged(
+            message.getString("workspaceId"),
+            message.getString("userId"),
+            TodayJson.listDates(message),
+        )
         else -> null
     }
     private fun historySync(value: JSONObject): RoostHistorySync? {
