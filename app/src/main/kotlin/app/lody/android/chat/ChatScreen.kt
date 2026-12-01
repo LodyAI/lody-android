@@ -221,7 +221,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             "system" -> ChatEntry.Operations(message.id, message.operations, message.proposals, message.notices)
                             "user" -> ChatEntry.User(
                                 message.id, message.text,
-                                TurnIdentity("", time = turnTime(message.timestamp)),
+                                TurnIdentity(message.author?.displayName.orEmpty(), time = turnTime(message.timestamp), agent = message.author),
                                 delivery(message.status),
                                 message.attachments,
                                 message.references,
@@ -366,9 +366,14 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val all = remember(entries, authorsByMessage, members, context.me, memberLabel, pendingTranscript, mentions.catalogs, forgotten, unconfirmedOutboxId) {
         entries.filterNot { it is ChatEntry.User && it.delivery == Delivery.Unknown && it.id in forgotten }.map { entry ->
             if (entry is ChatEntry.User) {
-                val userId = authorsByMessage[entry.id]
                 val delivery = if (entry.id == unconfirmedOutboxId && entry.delivery == Delivery.Sent) Delivery.Unknown else entry.delivery
-                entry.copy(who = senderIdentity(userId, context.me, members[userId ?: context.me?.id], memberLabel, entry.who.time), delivery = delivery)
+                val who = if (entry.who.agent != null) {
+                    entry.who
+                } else {
+                    val userId = authorsByMessage[entry.id]
+                    senderIdentity(userId, context.me, members[userId ?: context.me?.id], memberLabel, entry.who.time)
+                }
+                entry.copy(who = who, delivery = delivery)
             } else entry
         } + pendingTranscript.map {
             // The composer's own labels and chips (the new chat's first turn carries them, as this
@@ -2009,6 +2014,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 }
                             }),
                             actions = if (selectingForShare) MessageActionState() else messageActions,
+                            currentSessionId = id,
                             relatedSessions = context.relatedSessions,
                             navigateSession = { target -> if (!selectingForShare && SessionRelations.target(target, context.relatedSessions) != null) onSelectTab(target) },
                             loadDetail = { entryId, itemId -> repository.detail(scope, id, entryId, itemId) },

@@ -1433,4 +1433,13 @@
     <string name="workspace_members_owner_hint">The owner can\'t leave a workspace. Transfer ownership in Lody on the web first.</string>
     <string name="workspace_members_encrypted">Manage the members of an encrypted workspace in the Lody desktop app.</string>
     <string name="workspace_members_unavailable">Members unavailable</string>
+    <string name="chat_message_author_details">View sender: %1$s</string>
+    <string name="chat_message_author_model">Model: %1$s</string>
+    <string name="chat_message_author_configured_model">Configured model: %1$s</string>
+    <string name="chat_message_author_reasoning">Reasoning: %1$s</string>
+    <string name="chat_message_author_fast">Fast mode: %1$s</string>
+    <string name="chat_message_author_plan">Plan mode: %1$s</string>
+    <string name="chat_message_author_source">Open source conversation</string>
+    <string name="chat_message_author_on">On</string>
+    <string name="chat_message_author_off">Off</string>
 </resources>

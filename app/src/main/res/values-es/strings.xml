@@ -1444,4 +1444,13 @@
     <string name="workspace_members_owner_hint">El propietario no puede salir de un espacio de trabajo. Transfiere primero la propiedad en Lody web.</string>
     <string name="workspace_members_encrypted">Gestiona los miembros de un espacio de trabajo cifrado en la app de escritorio de Lody.</string>
     <string name="workspace_members_unavailable">Miembros no disponibles</string>
+    <string name="chat_message_author_details">Ver remitente: %1$s</string>
+    <string name="chat_message_author_model">Modelo: %1$s</string>
+    <string name="chat_message_author_configured_model">Modelo configurado: %1$s</string>
+    <string name="chat_message_author_reasoning">Razonamiento: %1$s</string>
+    <string name="chat_message_author_fast">Modo rápido: %1$s</string>
+    <string name="chat_message_author_plan">Modo de plan: %1$s</string>
+    <string name="chat_message_author_source">Abrir conversación de origen</string>
+    <string name="chat_message_author_on">Activado</string>
+    <string name="chat_message_author_off">Desactivado</string>
 </resources>

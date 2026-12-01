@@ -1444,4 +1444,13 @@
     <string name="workspace_members_owner_hint">Le propriétaire ne peut pas quitter un espace de travail. Transférez d\'abord la propriété sur Lody web.</string>
     <string name="workspace_members_encrypted">Gérez les membres d\'un espace de travail chiffré dans l\'application de bureau Lody.</string>
     <string name="workspace_members_unavailable">Membres indisponibles</string>
+    <string name="chat_message_author_details">Voir l’expéditeur : %1$s</string>
+    <string name="chat_message_author_model">Modèle : %1$s</string>
+    <string name="chat_message_author_configured_model">Modèle configuré : %1$s</string>
+    <string name="chat_message_author_reasoning">Raisonnement : %1$s</string>
+    <string name="chat_message_author_fast">Mode rapide : %1$s</string>
+    <string name="chat_message_author_plan">Mode plan : %1$s</string>
+    <string name="chat_message_author_source">Ouvrir la conversation source</string>
+    <string name="chat_message_author_on">Activé</string>
+    <string name="chat_message_author_off">Désactivé</string>
 </resources>

@@ -344,6 +344,42 @@ data class MessageQuoteBlock(val start: Int, val end: Int, val snapshot: String)
 /** A composer quote card: the read-only snapshot of a quoted passage and the reader's comment on it. */
 data class MessageQuoteCard(val id: String, val snapshot: String, val comment: String)
 
+data class MessageAuthorRole(
+    val id: String,
+    val revision: Int,
+    val name: String,
+    val emoji: String,
+)
+
+data class MessageAuthorModel(
+    val id: String,
+    val name: String? = null,
+    val displayName: String,
+    val source: String,
+)
+
+/** Frozen Agent / Role sender snapshot projected on delegated user turns (`specs/message-author-identity.md`). */
+data class MessageAuthor(
+    val sessionId: String,
+    val turnId: String,
+    val agentConfigId: String? = null,
+    val cliType: String? = null,
+    val agentType: String? = null,
+    val brandId: String? = null,
+    val name: String,
+    val role: MessageAuthorRole? = null,
+    val model: MessageAuthorModel? = null,
+    val reasoningEffort: String? = null,
+    val fastMode: Boolean? = null,
+    val planMode: Boolean? = null,
+) {
+    val displayName: String
+        get() = role?.name?.trim()?.takeIf { it.isNotEmpty() } ?: name
+
+    val resolvedEmoji: String?
+        get() = role?.let { it.emoji.trim().ifEmpty { "\uD83E\uDEBC" } }
+}
+
 data class SessionMessage(
     val id: String,
     val role: String,
@@ -355,6 +391,7 @@ data class SessionMessage(
     val timestamp: String? = null,
     val status: String = "",
     val userId: String? = null,
+    val author: MessageAuthor? = null,
     val startedAt: Long? = null,
     val endedAt: Long? = null,
     val permissionWaitMs: Long = 0,

@@ -760,5 +760,16 @@
       "src/runtime/session.ts"
     ],
     "note": "Replaces hot-path full history.toJSON() and doc.toJSON() calls on Loro sessions with LoroHistoryIndex (container-level version tracking and scalar turn metadata), container-versioned EntrySummary/ItemSummary caches, 12 ms macrotask-yielding frame imports, shallow-snapshot local write staging, and ref-counted LoroDoc.free() (including holding state.doc across background steerTurn RPC) on session eviction/stop. Selectively mirrored from the merged iOS runtime commit while keeping Streams WebSocket out of session.ts; Android's runtime/src/message-quotes.mjs also reads quoted user turns directly by ID from the live LoroList. Dependencies and licenses are unchanged."
+  },
+  "messageAuthorProjection": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "f35d2de143329cbd04c5ebbb0fb2155bc074383d",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/251",
+    "files": [
+      "src/models/session.ts",
+      "src/protocol/message-author.ts",
+      "src/runtime/project.ts"
+    ],
+    "note": "Projects stored AgentMessageAuthor snapshots (source session/turn, Role snapshot with default emoji fallback, Agent Config/brand/cliType/agentType, formatted model displayName and runtime/configured source, reasoningEffort, fastMode, planMode) onto EntrySummary alongside human authorization userId across Loro and Roost history. Mirrored verbatim from the merged iOS runtime commit; dependencies and licenses are unchanged."
   }
 }

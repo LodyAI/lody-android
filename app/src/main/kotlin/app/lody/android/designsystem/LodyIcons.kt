@@ -886,6 +886,14 @@ object LodyIcons {
         )
     }
 
+    val CornerLeftUp: ImageVector by lazy {
+        lodyIcon(
+            "CornerLeftUp",
+            "M14 9 9 4 4 9",
+            "M20 20h-7a4 4 0 0 1-4-4V4",
+        )
+    }
+
     val Maximize2: ImageVector by lazy {
         lodyIcon(
             "Maximize2",
@@ -1009,6 +1017,7 @@ object LodyIcons {
             "listTodo" to ListTodo,
             "arrowUp" to ArrowUp,
             "cornerDownLeft" to CornerDownLeft,
+            "cornerLeftUp" to CornerLeftUp,
             "maximize2" to Maximize2,
             "listChecks" to ListChecks,
             "mailOpen" to MailOpen,

@@ -1476,4 +1476,13 @@
     <string name="workspace_members_owner_hint">Владелец не может покинуть рабочее пространство. Сначала передайте владение в веб-версии Lody.</string>
     <string name="workspace_members_encrypted">Участниками зашифрованного рабочего пространства можно управлять в настольном приложении Lody.</string>
     <string name="workspace_members_unavailable">Участники недоступны</string>
+    <string name="chat_message_author_details">Показать отправителя: %1$s</string>
+    <string name="chat_message_author_model">Модель: %1$s</string>
+    <string name="chat_message_author_configured_model">Настроенная модель: %1$s</string>
+    <string name="chat_message_author_reasoning">Рассуждения: %1$s</string>
+    <string name="chat_message_author_fast">Быстрый режим: %1$s</string>
+    <string name="chat_message_author_plan">Режим планирования: %1$s</string>
+    <string name="chat_message_author_source">Открыть исходную переписку</string>
+    <string name="chat_message_author_on">Вкл.</string>
+    <string name="chat_message_author_off">Выкл.</string>
 </resources>
