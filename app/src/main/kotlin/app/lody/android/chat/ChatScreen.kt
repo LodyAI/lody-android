@@ -64,6 +64,7 @@ import app.lody.android.designsystem.*
 import app.lody.android.runtime.*
 import app.lody.android.home.AgentMark
 import app.lody.android.home.AppPreferences
+import app.lody.android.home.sessionTitleSharedBounds
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.time.Instant
@@ -2539,7 +2540,12 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
     ) {
         RoundButton(LodyIcons.Back, stringResource(R.string.chat_back), visualSize = LodySize.controlMd, onClick = onBack)
         Column(Modifier.weight(1f).padding(end = BackButtonVisualInset)) {
-            key(currentId) { ConversationTitle(title) }
+            key(currentId) {
+                ConversationTitle(
+                    title = title,
+                    modifier = Modifier.fillMaxWidth().sessionTitleSharedBounds(currentId),
+                )
+            }
             if (machine.isNotBlank()) MachineItem(machine, machineOnline, loadMachine)
         }
         Row(Modifier.lodyFloatingCapsule(), verticalAlignment = Alignment.CenterVertically) {

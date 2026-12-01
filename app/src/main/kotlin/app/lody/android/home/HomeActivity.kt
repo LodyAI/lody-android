@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
@@ -218,20 +219,25 @@ class HomeActivity : ComponentActivity() {
                 } else {
                     val workspace = catalog.workspace
                     val route = selectedId ?: if (creating) "create" else "home"
-                    AnimatedContent(
-                        targetState = route, modifier = Modifier.fillMaxSize(),
-                        transitionSpec = {
-                            val motion = tween<androidx.compose.ui.unit.IntOffset>(LodyMotion.slowMillis)
-                            if (targetState == "home") {
-                                (slideInHorizontally(motion) { -it / 4 } + fadeIn(tween(LodyMotion.baseMillis))) togetherWith
-                                    slideOutHorizontally(motion) { it }
-                            } else {
-                                slideInHorizontally(motion) { it } togetherWith
-                                    (slideOutHorizontally(motion) { -it / 4 } + fadeOut(tween(LodyMotion.baseMillis)))
-                            }.using(null) // Full-screen pages; IME resizing must not animate the route's size again.
-                        }, label = "session-navigation",
-                    ) { destination ->
-                        val id = destination.takeUnless { it == "create" || it == "home" }
+                    androidx.compose.animation.SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+                        val sharedTransitionScope = this
+                        AnimatedContent(
+                            targetState = route, modifier = Modifier.fillMaxSize(),
+                            transitionSpec = {
+                                val motion = tween<androidx.compose.ui.unit.IntOffset>(LodyMotion.slowMillis)
+                                if (targetState == "home") {
+                                    (slideInHorizontally(motion) { -it / 4 } + fadeIn(tween(LodyMotion.baseMillis))) togetherWith
+                                        slideOutHorizontally(motion) { it }
+                                } else {
+                                    slideInHorizontally(motion) { it } togetherWith
+                                        (slideOutHorizontally(motion) { -it / 4 } + fadeOut(tween(LodyMotion.baseMillis)))
+                                }.using(null) // Full-screen pages; IME resizing must not animate the route's size again.
+                            }, label = "session-navigation",
+                        ) { destination ->
+                            CompositionLocalProvider(
+                                LocalSessionTitleTransition provides SessionTitleTransitionScope(sharedTransitionScope, this),
+                            ) {
+                                val id = destination.takeUnless { it == "create" || it == "home" }
                         if (id != null && workspace != null) {
                             val chatScope = RuntimeScope(user.id, workspace.id)
                             // A proposal card's Open: that schedule's editor over the conversation, which stays composed underneath.
@@ -331,6 +337,8 @@ class HomeActivity : ComponentActivity() {
                                 externalTodayTarget = externalTodayTarget,
                                 onConsumedExternalTodayTarget = { externalTodayTarget = null },
                             )
+                        }
+                            }
                         }
                     }
                 }
