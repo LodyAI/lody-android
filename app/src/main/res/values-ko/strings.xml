@@ -103,6 +103,12 @@
     <string name="chat_image_close">이미지 닫기</string>
     <string name="chat_mermaid_open">전체 화면으로 보기</string>
     <string name="chat_mermaid_close">다이어그램 닫기</string>
+    <string name="chat_markdown_table">표</string>
+    <string name="chat_markdown_code">코드</string>
+    <string name="chat_table_copy">표 복사</string>
+    <string name="chat_table_open">전체 화면으로 보기</string>
+    <string name="chat_table_close">표 닫기</string>
+    <string name="chat_code_copy">코드 복사</string>
     <string name="chat_image_share">공유</string>
     <string name="chat_image_copy">복사</string>
     <string name="chat_image_save">갤러리에 저장</string>

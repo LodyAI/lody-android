@@ -346,6 +346,17 @@ object LodyIcons {
         )
     }
 
+    /** Lucide `maximize-2`: open a table or block full screen. */
+    val Maximize: ImageVector by lazy {
+        lodyIcon(
+            "Maximize",
+            "M15 3h6v6",
+            "M9 21H3v-6",
+            "M21 3l-7 7",
+            "M3 21l7-7",
+        )
+    }
+
     val Refresh: ImageVector by lazy {
         lodyIcon(
             "Refresh",
@@ -945,6 +956,7 @@ object LodyIcons {
             "share" to Share,
             "link" to Link,
             "externalLink" to ExternalLink,
+            "maximize" to Maximize,
             "refresh" to Refresh,
             "undo" to Undo,
             "star" to Star,

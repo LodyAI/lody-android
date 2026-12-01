@@ -249,11 +249,12 @@ private fun LazyListScope.step(
 private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondary: Boolean, quotable: Boolean = false) {
     val blocks = markdown?.blocks ?: return
     blocks.forEachIndexed { index, text ->
+        val spacing = markdownBlockSpacing(blocks, index, trailingBottomDp = 12)
         item(key = "$key#$index", contentType = "markdown") {
             val modifier = Modifier
                 .animateItem()
                 .padding(horizontal = TranscriptMargin)
-                .padding(bottom = LodySpacing.md)
+                .padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)
             if (quotable) QuotableSelection(modifier) { MarkdownBlock(text, secondary = secondary) }
             else MarkdownBlock(text, modifier, secondary = secondary)
         }

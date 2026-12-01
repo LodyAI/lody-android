@@ -323,9 +323,12 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
                 LazyColumn(
                     Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(start = TranscriptMargin, end = TranscriptMargin, bottom = LodySpacing.xl),
-                    verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
                 ) {
-                    itemsIndexed(current.value.blocks) { _, block -> MarkdownBlock(block) }
+                    val blocks = current.value.blocks
+                    itemsIndexed(blocks) { index, block ->
+                        val spacing = markdownBlockSpacing(blocks, index, trailingBottomDp = 8)
+                        MarkdownBlock(block, Modifier.padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp))
+                    }
                 }
             }
         }

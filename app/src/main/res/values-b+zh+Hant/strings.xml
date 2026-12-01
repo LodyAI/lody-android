@@ -103,6 +103,12 @@
     <string name="chat_image_close">關閉圖片</string>
     <string name="chat_mermaid_open">全螢幕檢視</string>
     <string name="chat_mermaid_close">關閉圖表</string>
+    <string name="chat_markdown_table">表格</string>
+    <string name="chat_markdown_code">程式碼</string>
+    <string name="chat_table_copy">複製表格</string>
+    <string name="chat_table_open">全螢幕檢視</string>
+    <string name="chat_table_close">關閉表格</string>
+    <string name="chat_code_copy">複製程式碼</string>
     <string name="chat_image_share">分享</string>
     <string name="chat_image_copy">複製</string>
     <string name="chat_image_save">儲存至相簿</string>

@@ -103,6 +103,12 @@
     <string name="chat_image_close">画像を閉じる</string>
     <string name="chat_mermaid_open">全画面で表示</string>
     <string name="chat_mermaid_close">図を閉じる</string>
+    <string name="chat_markdown_table">表</string>
+    <string name="chat_markdown_code">コード</string>
+    <string name="chat_table_copy">表をコピー</string>
+    <string name="chat_table_open">全画面で表示</string>
+    <string name="chat_table_close">表を閉じる</string>
+    <string name="chat_code_copy">コードをコピー</string>
     <string name="chat_image_share">共有</string>
     <string name="chat_image_copy">コピー</string>
     <string name="chat_image_save">ギャラリーに保存</string>

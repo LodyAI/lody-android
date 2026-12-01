@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -98,22 +99,30 @@ private fun ASTNode.insideLink(): Boolean = generateSequence(parent) { it.parent
  * one link whose URL is the authored destination, so the surrounding `UriHandler` opens it.
  */
 @Composable
-internal fun rememberFileLinkMarkdown(): Pair<MarkdownAnnotator, MarkdownInlineContent> {
+internal fun rememberFileLinkMarkdown(
+    onInlineCode: (AnnotatedString.Builder.(code: String, insideLink: Boolean) -> Boolean)? = null,
+): Pair<MarkdownAnnotator, MarkdownInlineContent> {
     val colors = LodyTheme.colors
-    val (annotator, icons) = remember(colors.textLink) {
+    val (annotator, icons) = remember(colors.textLink, onInlineCode) {
         val style = TextLinkStyles(style = SpanStyle(color = colors.textLink))
         val annotator = markdownAnnotator { content, child ->
             // Inline code that is exactly one Markdown file path reads as a file link, as on Web;
             // inside an authored link it stays that link's label.
-            if (child.type == MarkdownElementTypes.CODE_SPAN && !child.insideLink()) {
-                val code = child.getTextInNode(content).toString().trim('`')
-                val path = ChatFileLink.markdownCode(code) ?: return@markdownAnnotator false
-                withLink(LinkAnnotation.Url(path, style)) {
-                    appendInlineContent(FILE_ICON, "\uD83D\uDCC4")
-                    append(" ")
-                    append(code.trim())
+            if (child.type == MarkdownElementTypes.CODE_SPAN) {
+                val insideLink = child.insideLink()
+                val code = extractInlineCodeText(content, child)
+                if (!insideLink) {
+                    val path = ChatFileLink.markdownCode(code)
+                    if (path != null) {
+                        withLink(LinkAnnotation.Url(path, style)) {
+                            appendInlineContent(FILE_ICON, "\uD83D\uDCC4")
+                            append(" ")
+                            append(code.trim())
+                        }
+                        return@markdownAnnotator true
+                    }
                 }
-                return@markdownAnnotator true
+                return@markdownAnnotator onInlineCode?.invoke(this, code, insideLink) == true
             }
             if (child.type != MarkdownElementTypes.INLINE_LINK) return@markdownAnnotator false
             val destination = child.findChildOfType(MarkdownElementTypes.LINK_DESTINATION)?.getTextInNode(content)?.toString()

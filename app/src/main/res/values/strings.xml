@@ -120,6 +120,12 @@
     <string name="chat_image_close">Close image</string>
     <string name="chat_mermaid_open">View full screen</string>
     <string name="chat_mermaid_close">Close diagram</string>
+    <string name="chat_markdown_table">Table</string>
+    <string name="chat_markdown_code">Code</string>
+    <string name="chat_table_copy">Copy table</string>
+    <string name="chat_table_open">View full screen</string>
+    <string name="chat_table_close">Close table</string>
+    <string name="chat_code_copy">Copy code</string>
     <string name="chat_image_share">Share</string>
     <string name="chat_image_copy">Copy</string>
     <string name="chat_image_save">Save to gallery</string>

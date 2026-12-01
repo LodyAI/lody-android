@@ -55,14 +55,15 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import app.lody.android.designsystem.LodyColors
@@ -85,6 +86,7 @@ import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.MarkdownState
 import com.mikepenz.markdown.model.State
+import com.mikepenz.markdown.model.markdownAnimations
 import com.mikepenz.markdown.model.parseMarkdown
 import java.time.Instant
 import java.time.ZoneId
@@ -614,28 +616,30 @@ private fun ShareAssistantProse(
     diagramCache: Map<String, MermaidDiagram>,
 ) {
     val blocks = remember(text) { MarkdownBlockSplitter.split(text) }
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        blocks.forEach { block ->
+    Column(modifier = Modifier.fillMaxWidth()) {
+        blocks.forEachIndexed { index, block ->
+            val spacing = markdownBlockSpacing(blocks, index, trailingBottomDp = 0)
+            val blockModifier = Modifier.padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)
             val mermaid = remember(block) { mermaidSource(block) }
             when {
-                mermaid != null -> ShareMermaidBlock(mermaid, diagramCache) {
-                    ShareMarkdownBlock(block)
+                mermaid != null -> Box(blockModifier) {
+                    ShareMermaidBlock(mermaid, diagramCache) {
+                        ShareMarkdownBlock(block)
+                    }
                 }
-                looksLikeMarkdownTable(block) -> ScaleToFitWidth(maxWidthDp = innerWidthDp) {
-                    ShareMarkdownBlock(block)
+                markdownBlockKind(block) == MarkdownBlockKind.Table -> Box(blockModifier) {
+                    ScaleToFitWidth(maxWidthDp = innerWidthDp) {
+                        ShareMarkdownBlock(
+                            block,
+                            fillWidth = false,
+                            tableContainerWidth = innerWidthDp.dp,
+                        )
+                    }
                 }
-                else -> ShareMarkdownBlock(block)
+                else -> ShareMarkdownBlock(block, modifier = blockModifier)
             }
         }
     }
-}
-
-private fun looksLikeMarkdownTable(block: String): Boolean {
-    val lines = block.trim().lines()
-    return lines.size >= 2 && '|' in lines[0] && lines[1].contains(Regex("\\|?\\s*:?-{3,}:?\\s*\\|"))
 }
 
 /** Synchronously backed [MarkdownState] so live previews and offscreen captures never show Loading. */
@@ -647,14 +651,20 @@ private class ImmediateMarkdownState(content: String) : MarkdownState {
 }
 
 @Composable
-private fun ShareMarkdownBlock(text: String, modifier: Modifier = Modifier) {
+private fun ShareMarkdownBlock(
+    text: String,
+    modifier: Modifier = Modifier,
+    fillWidth: Boolean = true,
+    tableContainerWidth: Dp? = null,
+) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
     val markdownState = remember(text) { ImmediateMarkdownState(text) }
-    val (fileLinks, fileLinkIcons) = rememberFileLinkMarkdown()
+    val (annotator, inlineContent) = rememberLodyMarkdownAnnotator()
+    val extendedSpans = rememberLodyMarkdownExtendedSpans()
     Markdown(
         markdownState = markdownState,
-        modifier = modifier.fillMaxWidth(),
+        modifier = if (fillWidth) modifier.fillMaxWidth() else modifier,
         colors = markdownColor(
             text = colors.textPrimary,
             codeBackground = colors.codeBg,
@@ -663,16 +673,16 @@ private fun ShareMarkdownBlock(text: String, modifier: Modifier = Modifier) {
             tableBackground = colors.fillTertiary,
         ),
         typography = markdownTypography(
-            h1 = type.title.copy(fontSize = 20.sp, lineHeight = 26.sp),
-            h2 = type.headline.copy(fontSize = 17.sp, lineHeight = 23.sp),
-            h3 = type.bodyEmphasis.copy(fontSize = 15.sp, lineHeight = 22.sp),
-            h4 = type.bodyEmphasis.copy(fontSize = 15.sp, lineHeight = 22.sp),
+            h1 = type.title.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
+            h2 = type.headline.copy(fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
+            h3 = type.bodyEmphasis.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+            h4 = type.bodyEmphasis.copy(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
             h5 = type.subhead,
-            h6 = type.subhead,
+            h6 = type.subhead.copy(color = colors.textSecondary),
             text = ShareBodyTextStyle,
             code = ShareCodeTextStyle,
-            inlineCode = ShareBodyTextStyle.copy(fontFamily = LodyMonoFontFamily, fontSize = 13.5.sp),
-            quote = ShareBodyTextStyle.copy(color = colors.textSecondary, fontStyle = FontStyle.Italic),
+            inlineCode = TextStyle(fontFamily = LodyMonoFontFamily, fontSize = 0.88.em, letterSpacing = 0.sp),
+            quote = ShareBodyTextStyle.copy(color = colors.textSecondary),
             paragraph = ShareBodyTextStyle,
             ordered = ShareBodyTextStyle,
             bullet = ShareBodyTextStyle,
@@ -680,12 +690,27 @@ private fun ShareMarkdownBlock(text: String, modifier: Modifier = Modifier) {
             textLink = TextLinkStyles(style = SpanStyle(color = colors.textLink)),
             table = type.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
         ),
+        padding = lodyMarkdownPadding(),
+        dimens = lodyMarkdownDimens(),
+        animations = markdownAnimations { this },
         components = markdownComponents(
             codeFence = { model -> ShareSoftWrappedCodeBlock(model, fenced = true) },
             codeBlock = { model -> ShareSoftWrappedCodeBlock(model, fenced = false) },
+            table = { model ->
+                LodyMarkdownTable(
+                    content = model.content,
+                    node = model.node,
+                    style = model.typography.table,
+                    interactive = false,
+                    containerWidth = tableContainerWidth,
+                )
+            },
+            orderedList = { model -> LodyMarkdownOrderedList(model, secondary = false) },
+            unorderedList = { model -> LodyMarkdownBulletList(model, secondary = false) },
         ),
-        annotator = fileLinks,
-        inlineContent = fileLinkIcons,
+        annotator = annotator,
+        extendedSpans = extendedSpans,
+        inlineContent = inlineContent,
     )
 }
 

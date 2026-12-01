@@ -105,6 +105,12 @@
     <string name="chat_image_close">Cerrar imagen</string>
     <string name="chat_mermaid_open">Ver en pantalla completa</string>
     <string name="chat_mermaid_close">Cerrar diagrama</string>
+    <string name="chat_markdown_table">Tabla</string>
+    <string name="chat_markdown_code">Código</string>
+    <string name="chat_table_copy">Copiar tabla</string>
+    <string name="chat_table_open">Ver en pantalla completa</string>
+    <string name="chat_table_close">Cerrar tabla</string>
+    <string name="chat_code_copy">Copiar código</string>
     <string name="chat_image_share">Compartir</string>
     <string name="chat_image_copy">Copiar</string>
     <string name="chat_image_save">Guardar en la galería</string>

@@ -106,6 +106,12 @@
     <string name="chat_image_close">Закрыть изображение</string>
     <string name="chat_mermaid_open">На весь экран</string>
     <string name="chat_mermaid_close">Закрыть диаграмму</string>
+    <string name="chat_markdown_table">Таблица</string>
+    <string name="chat_markdown_code">Код</string>
+    <string name="chat_table_copy">Копировать таблицу</string>
+    <string name="chat_table_open">На весь экран</string>
+    <string name="chat_table_close">Закрыть таблицу</string>
+    <string name="chat_code_copy">Копировать код</string>
     <string name="chat_image_share">Поделиться</string>
     <string name="chat_image_copy">Копировать</string>
     <string name="chat_image_save">Сохранить в галерею</string>
