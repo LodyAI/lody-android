@@ -771,5 +771,14 @@
       "src/runtime/project.ts"
     ],
     "note": "Projects stored AgentMessageAuthor snapshots (source session/turn, Role snapshot with default emoji fallback, Agent Config/brand/cliType/agentType, formatted model displayName and runtime/configured source, reasoningEffort, fastMode, planMode) onto EntrySummary alongside human authorization userId across Loro and Roost history. Mirrored verbatim from the merged iOS runtime commit; dependencies and licenses are unchanged."
+  },
+  "wsProactiveRenewInvalidate": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "48cfd940e5567a899a81931ec7c2bca463168030",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/253",
+    "files": [
+      "src/runtime/live-read.ts"
+    ],
+    "note": "Invalidates the cached workspace Streams grant on proactive WebSocket renewal (`reason === 'renew'`) as well as `reauth`, so in-band WS renewal fetches a fresh grant instead of reusing the soon-to-expire cached token until expiry. Mirrored verbatim from the iOS runtime source in the same change while keeping LODY_MOBILE_STREAMS_WS off on Android; dependencies and licenses are unchanged."
   }
 }

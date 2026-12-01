@@ -125,7 +125,7 @@
   "src/runtime/handlers/status-view.ts": "05310d0b7a1a28493186ee5d4ceb2007f6f11e9ef708326d439b8124b6e936bd",
   "src/runtime/handlers/today.ts": "563ac210673d742b551aa05e98c00dd9f55d0c574b0ac00830ee569f24f48a9b",
   "src/runtime/index.ts": "071378da289af93a2870d1399548be34ecf22c9840f4dd86f6270dfcff60285e",
-  "src/runtime/live-read.ts": "a003ee8cd3049e6d977d87181724d1f473587cc6641ea6f61aea4de2db008c50",
+  "src/runtime/live-read.ts": "f004771c0ff2a6a090eac2f926924a74a9dadaead22286c1e212dc1a49e8b618",
   "src/runtime/local-projects.ts": "592265c4ac9b0e078c4f66530d1223be22af49e111b48384bdc15a70c8e8300a",
   "src/runtime/loro-history.ts": "8e29a1ac5634a9b361ed1f28ea7c73dd488f20718ea4f4c98311bcd40e3a5418",
   "src/runtime/machine-presence.ts": "90bb28d337d19eb6e32c79500fd264c01f047b120342825b80c49b44be0a2c10",
