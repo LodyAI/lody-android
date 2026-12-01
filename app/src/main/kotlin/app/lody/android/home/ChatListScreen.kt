@@ -2324,23 +2324,21 @@ private fun ChatRow(
                 Spacer(Modifier.width(if (nested) TreeLevel else TreeRootGutter))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs)) {
                     Row(Modifier.onSizeChanged { titleHeight = it.height.toFloat() }, verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                            Text(
-                                chat.title,
-                                style = when {
-                                    // iOS `ChatRowContent`: only unread children go semibold; unread
-                                    // roots use `bodyEmphasis`.
-                                    nested -> type.callout.copy(fontWeight = if (chat.unread) FontWeight.W600 else FontWeight.W400)
-                                    chat.unread -> type.bodyEmphasis
-                                    else -> type.body
-                                },
-                                // Archived chats read in tertiary ink on the grey page (iOS #2541).
-                                color = if (LocalArchivedPage.current) colors.textTertiary else colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth().sessionTitleSharedBounds(chat.id),
-                            )
-                        }
+                        Text(
+                            chat.title,
+                            style = when {
+                                // iOS `ChatRowContent`: only unread children go semibold; unread
+                                // roots use `bodyEmphasis`.
+                                nested -> type.callout.copy(fontWeight = if (chat.unread) FontWeight.W600 else FontWeight.W400)
+                                chat.unread -> type.bodyEmphasis
+                                else -> type.body
+                            },
+                            // Archived chats read in tertiary ink on the grey page (iOS #2541).
+                            color = if (LocalArchivedPage.current) colors.textTertiary else colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
                         // Folded, only the hidden children's most urgent status stays on the opener.
                         if (expanded == false) chat.childAttention?.let { child ->
                             Box(Modifier.padding(start = LodySpacing.sm).size(LodyIconSize.sm), contentAlignment = Alignment.Center) { AttentionGlyph(child) }
