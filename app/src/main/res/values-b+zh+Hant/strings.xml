@@ -66,7 +66,6 @@
     <string name="home_ci_fail">CI 失敗</string>
     <string name="home_ci_pending">CI 執行中</string>
     <plurals name="home_group_show_all">
-        <item quantity="one">顯示全部 %1$d 個</item>
         <item quantity="other">顯示全部 %1$d 個</item>
     </plurals>
     <string name="home_age_now">剛剛</string>
@@ -104,6 +103,12 @@
     <string name="chat_image_close">關閉圖片</string>
     <string name="chat_mermaid_open">全螢幕檢視</string>
     <string name="chat_mermaid_close">關閉圖表</string>
+    <string name="chat_markdown_table">表格</string>
+    <string name="chat_markdown_code">程式碼</string>
+    <string name="chat_table_copy">複製表格</string>
+    <string name="chat_table_open">全螢幕檢視</string>
+    <string name="chat_table_close">關閉表格</string>
+    <string name="chat_code_copy">複製程式碼</string>
     <string name="chat_image_share">分享</string>
     <string name="chat_image_copy">複製</string>
     <string name="chat_image_save">儲存至相簿</string>
@@ -193,11 +198,13 @@
     <string name="chat_attach_photos">照片與影片</string>
     <string name="chat_attach_files">檔案</string>
     <string name="chat_attach_remove">移除</string>
+    <string name="chat_attach_preview">預覽附件 %1$s</string>
+    <string name="chat_attach_remove_named">移除附件 %1$s</string>
     <string name="chat_attach_limit">每則訊息最多可附加 8 張圖片與 8 個檔案。</string>
     <string name="chat_attach_failed">附件上傳失敗，訊息未傳送。</string>
+    <string name="chat_attach_unreadable">部分附件無法讀取。</string>
     <string name="chat_attach_too_large">檔案大小不得超過 %1$d MB：%2$s</string>
     <plurals name="chat_free_turns_remaining">
-        <item quantity="one">免費對話 · 還可傳送 %d 則訊息。</item>
         <item quantity="other">免費對話 · 還可傳送 %d 則訊息。</item>
     </plurals>
     <string name="chat_free_turn_limit">免費對話 · 已達 %d 則訊息上限。</string>
@@ -258,6 +265,13 @@
     <string name="bar_error_not_open">此 Pull Request 已非開啟狀態。</string>
     <string name="bar_error_forbidden">你沒有變更此 Pull Request 的權限。</string>
     <string name="bar_open_github">在 GitHub 開啟</string>
+    <string name="bar_pr_links_title">已連結的 Pull Request</string>
+    <string name="bar_pr_links_primary">主要</string>
+    <string name="bar_pr_links_unlink">取消連結</string>
+    <string name="bar_pr_links_checking">正在向 GitHub 確認…</string>
+    <string name="bar_pr_links_unreadable">GitHub 未回傳此 Pull Request。它可能不存在，或是這台機器的 GitHub 帳號沒有讀取權限。</string>
+    <string name="bar_pr_links_unsupported">尚未支援此提供者。</string>
+    <string name="bar_pr_links_unlink_failed">無法取消關聯這個拉取請求，請重試。</string>
     <string name="pr_loading">正在載入 Pull Request…</string>
     <string name="pr_load_failed">無法載入此 Pull Request。</string>
     <string name="pr_merge">合併</string>
@@ -305,27 +319,21 @@
     <string name="chat_question_other">其他…</string>
     <string name="chat_question_submit">送出答案</string>
     <plurals name="chat_activity_commands">
-        <item quantity="one">執行了 %d 個指令</item>
         <item quantity="other">執行了 %d 個指令</item>
     </plurals>
     <plurals name="chat_activity_reads">
-        <item quantity="one">讀取了 %d 個檔案</item>
         <item quantity="other">讀取了 %d 個檔案</item>
     </plurals>
     <plurals name="chat_activity_edits">
-        <item quantity="one">編輯了 %d 個檔案</item>
         <item quantity="other">編輯了 %d 個檔案</item>
     </plurals>
     <plurals name="chat_activity_searches">
-        <item quantity="one">已執行 %d 次搜尋</item>
         <item quantity="other">已執行 %d 次搜尋</item>
     </plurals>
     <plurals name="chat_activity_fetches">
-        <item quantity="one">已擷取 %d 項資源</item>
         <item quantity="other">已擷取 %d 項資源</item>
     </plurals>
     <plurals name="chat_activity_tools">
-        <item quantity="one">已呼叫 %d 個工具</item>
         <item quantity="other">已呼叫 %d 個工具</item>
     </plurals>
     <string name="chat_step_detail_failed">無法載入此步驟。</string>
@@ -338,19 +346,15 @@
     <string name="chat_task_waiting_first">正在等待第一個步驟…</string>
     <string name="chat_task_no_steps">未收到任何步驟。</string>
     <plurals name="chat_tasks_waiting">
-        <item quantity="one">正在等待 %d 個任務</item>
         <item quantity="other">正在等待 %d 個任務</item>
     </plurals>
     <plurals name="chat_tasks_waiting_background">
-        <item quantity="one">正在等待 %d 個背景任務</item>
         <item quantity="other">正在等待 %d 個背景任務</item>
     </plurals>
     <plurals name="chat_tasks_count">
-        <item quantity="one">%d 個任務</item>
         <item quantity="other">%d 個任務</item>
     </plurals>
     <plurals name="chat_tasks_count_background">
-        <item quantity="one">%d 個背景任務</item>
         <item quantity="other">%d 個背景任務</item>
     </plurals>
     <string name="create_no_available_agents">這台電腦沒有可用的助理，請選擇其他電腦。</string>
@@ -360,14 +364,12 @@
     <string name="chat_tab_creation_failed">無法建立 Tab 對話。</string>
     <string name="chat_tab_creation_unknown">建立結果尚未確認，再次點選即可開啟該對話。</string>
     <plurals name="chat_directory_tabs">
-        <item quantity="one">此目錄中有 %d 個對話</item>
         <item quantity="other">此目錄中有 %d 個對話</item>
     </plurals>
     <string name="chat_tasks_subagents">子代理</string>
     <string name="chat_tasks_others">任務</string>
     <string name="chat_tasks_back">返回任務列表</string>
     <plurals name="chat_files_count">
-        <item quantity="one">%d 個檔案</item>
         <item quantity="other">%d 個檔案</item>
     </plurals>
     <string name="chat_file_save">儲存到檔案</string>
@@ -425,7 +427,6 @@
     <string name="chat_diff_base_turn">本輪</string>
     <string name="chat_diff_base_current">目前</string>
     <plurals name="chat_diff_unchanged">
-        <item quantity="one">⋯ %d 行未變更</item>
         <item quantity="other">⋯ %d 行未變更</item>
     </plurals>
     <string name="bar_workspace_changes">所有變更</string>
@@ -454,23 +455,18 @@
     <string name="home_projects_source_local">本機</string>
     <string name="home_projects_hide_empty">隱藏沒有對話的專案</string>
     <plurals name="home_project_attention">
-        <item quantity="one">%d 個對話需要您處理</item>
         <item quantity="other">%d 個對話需要您處理</item>
     </plurals>
     <plurals name="home_project_running">
-        <item quantity="one">%d 個執行中</item>
         <item quantity="other">%d 個執行中</item>
     </plurals>
     <plurals name="home_project_finished">
-        <item quantity="one">%d 個剛完成</item>
         <item quantity="other">%d 個剛完成</item>
     </plurals>
     <plurals name="home_project_prs">
-        <item quantity="one">%d 個進行中的 PR</item>
         <item quantity="other">%d 個進行中的 PR</item>
     </plurals>
     <plurals name="home_project_open">
-        <item quantity="one">%d 個對話</item>
         <item quantity="other">%d 個對話</item>
     </plurals>
     <string name="home_projects_search_empty">找不到符合「%1$s」的專案</string>
@@ -499,7 +495,6 @@
     <string name="projects_github_missing">找不到儲存庫？請在 GitHub 上為 Lody GitHub App 授予該儲存庫的存取權限。</string>
     <string name="projects_github_install">在 GitHub 上設定</string>
     <plurals name="create_group_members">
-        <item quantity="one">%d 個儲存庫</item>
         <item quantity="other">%d 個儲存庫</item>
     </plurals>
     <string name="message_copy">複製訊息</string>
@@ -539,6 +534,7 @@
     <string name="chat_compacted">上下文已壓縮</string>
     <string name="chat_compaction_failed">上下文壓縮失敗</string>
     <string name="usage_open">開啟用量詳情，已使用 %1$d%%</string>
+    <string name="usage_percent">%1$d%%</string>
     <string name="usage_context">上下文</string>
     <string name="usage_tokens">%1$s / %2$s tokens</string>
     <string name="usage_model">模型用量</string>
@@ -671,11 +667,9 @@
     <string name="schedules_error_workspace_changed">工作區已切換，請再試一次。</string>
     <string name="schedules_error_generic">發生錯誤，請再試一次。</string>
     <plurals name="schedules_every_hours">
-        <item quantity="one">每 %d 小時</item>
         <item quantity="other">每 %d 小時</item>
     </plurals>
     <plurals name="schedules_every_minutes">
-        <item quantity="one">每 %d 分鐘</item>
         <item quantity="other">每 %d 分鐘</item>
     </plurals>
     <string name="home_project_index">專案索引</string>
@@ -911,17 +905,14 @@
     <string name="shortcuts_save_unknown">無法確認儲存結果。已保留此筆儲存內容以便安全重試；關閉並重新整理後可再次編輯。</string>
     <string name="shortcuts_save_failed">無法儲存捷徑，請檢查指令名稱後再試一次。</string>
     <plurals name="bar_group_repositories">
-        <item quantity="one">%d 個儲存庫</item>
         <item quantity="other">%d 個儲存庫</item>
     </plurals>
     <plurals name="bar_group_pull_requests">
-        <item quantity="one">%d 個 PR</item>
         <item quantity="other">%d 個 PR</item>
     </plurals>
     <string name="bar_group_in_place">原目錄 · 未隔離</string>
     <string name="bar_group_all_changes">所有變更</string>
     <plurals name="project_group_members">
-        <item quantity="one">%d 個儲存庫或資料夾</item>
         <item quantity="other">%d 個儲存庫或資料夾</item>
     </plurals>
     <string name="project_visibility_hint">選擇此工作區中誰可以查看各個專案。</string>
@@ -1176,23 +1167,51 @@
     <string name="status_section_save">儲存</string>
     <string name="status_cancel">取消</string>
     <plurals name="status_sub_description">
-        <item quantity="one">此對話開啟了 %d 個活躍的子對話。</item>
         <item quantity="other">此對話開啟了 %d 個活躍的子對話。</item>
     </plurals>
     <plurals name="status_sub_working">
-        <item quantity="one">其中 %d 個仍在執行。</item>
         <item quantity="other">其中 %d 個仍在執行。</item>
     </plurals>
     <plurals name="status_section_hidden">
-        <item quantity="one">此檢視已隱藏 %d 個對話</item>
         <item quantity="other">此檢視已隱藏 %d 個對話</item>
     </plurals>
     <plurals name="status_tier_count">
-        <item quantity="one">%d 個對話</item>
         <item quantity="other">%d 個對話</item>
     </plurals>
     <string name="preferences_usage_sharing">分享應用程式使用資料，協助改進 Lody</string>
     <string name="preferences_sharing_retry">無法確認設定，點一下重試。</string>
+    <string name="share_image_action">分享為圖片…</string>
+    <string name="share_image_title">分享為圖片</string>
+    <string name="share_image_empty">目前對話尚無可分享為圖片的訊息。</string>
+    <string name="share_image_load_failed">無法準備分享內容，請再試一次。</string>
+    <string name="share_image_select_all">全選</string>
+    <string name="share_image_clear_selection">清除選取</string>
+    <string name="share_image_cancel">取消</string>
+    <string name="share_image_preview">預覽圖片</string>
+    <string name="share_image_destination">尺寸</string>
+    <string name="share_image_destination_chat">聊天</string>
+    <string name="share_image_destination_post">長帖</string>
+    <string name="share_image_padding">邊距</string>
+    <string name="share_image_padding_value">%1$d px</string>
+    <string name="share_image_backdrop">背景</string>
+    <string name="share_image_backdrop_none">無</string>
+    <string name="share_image_backdrop_lody">Lody</string>
+    <string name="share_image_backdrop_welcome">淺色</string>
+    <string name="share_image_backdrop_aurora">極光</string>
+    <string name="share_image_backdrop_ocean">海洋</string>
+    <string name="share_image_backdrop_sunset">落日</string>
+    <string name="share_image_theme">主題</string>
+    <string name="share_image_theme_light">淺色</string>
+    <string name="share_image_theme_dark">深色</string>
+    <string name="share_image_copy">複製圖片</string>
+    <string name="share_image_export">匯出 PNG</string>
+    <string name="share_image_copied">已複製圖片</string>
+    <string name="share_image_too_large">所選內容過長，無法匯出為單張圖片。請減少所選訊息後再試一次。</string>
+    <string name="share_image_export_failed">無法匯出圖片，請再試一次。</string>
+    <string name="share_image_tokens">~%1$s tokens</string>
+    <plurals name="share_image_selected_count">
+        <item quantity="other">已選取 %d 則</item>
+    </plurals>
     <string name="schedules_run_now_confirm">仍然執行</string>
     <string name="schedules_run_now_busy_title">對話「%1$s」正在執行中</string>
     <string name="schedules_run_now_busy_help">立即執行「%1$s」將依目前佇列或引導行為向此對話傳送新一輪工作。確定要繼續嗎？</string>
@@ -1257,4 +1276,108 @@
     <string name="chat_queue_reorder_failed">無法調整佇列順序，請重試。</string>
     <string name="chat_queue_send_failed">無法傳送排隊訊息，請重試。</string>
     <string name="chat_queue_steer_failed">無法以此排隊訊息進行引導，請重試。</string>
+    <!-- Today daily notes -->
+    <string name="today_action_add_to_today">加入今日筆記</string>
+    <string name="today_action_back_to_today">回到今天</string>
+    <string name="today_action_collapse">摺疊</string>
+    <string name="today_action_convert_to_task">轉換為任務</string>
+    <string name="today_action_copy">複製</string>
+    <string name="today_action_copy_link">複製連結</string>
+    <string name="today_action_copy_markdown">複製 Markdown</string>
+    <string name="today_action_delete">刪除</string>
+    <string name="today_action_expand">展開</string>
+    <string name="today_action_focus_node">進入節點</string>
+    <string name="today_action_multi_select">多選</string>
+    <string name="today_action_redo">重做</string>
+    <string name="today_action_undo">復原</string>
+    <string name="today_added_toast">已加入今日筆記</string>
+    <string name="today_batch_selected_count">已選擇 %1$d 項</string>
+    <string name="today_calendar_title">日曆</string>
+    <string name="today_cancel">取消</string>
+    <string name="today_convert_include_parents">包含上級節點</string>
+    <string name="today_date_today">今天</string>
+    <string name="today_date_tomorrow">明天</string>
+    <string name="today_date_yesterday">昨天</string>
+    <string name="today_done">完成</string>
+    <string name="today_drag_cross_day_denied">無法移動到其他日期</string>
+    <string name="today_e2ee_blocked_toast">加密工作區在 Android 上暫不支援每日筆記。</string>
+    <string name="today_e2ee_message">原生 Android 暫不支援端對端加密工作區，請前往 Lody 桌面端或網頁版使用每日筆記。</string>
+    <string name="today_e2ee_title">加密工作區暫不支援每日筆記</string>
+    <string name="today_error_add_failed">加入今日筆記失敗。</string>
+    <string name="today_focus_deleted">這個節點已被刪除。</string>
+    <string name="today_focus_jump_to_ancestor">跳轉到上級</string>
+    <string name="today_member_back_to_mine">回到我的</string>
+    <string name="today_member_title">成員</string>
+    <string name="today_member_viewing_banner">正在檢視 %1$s 的每日筆記</string>
+    <string name="today_member_you">我</string>
+    <string name="today_mention_open">開啟</string>
+    <string name="today_mention_open_conversation">開啟對話</string>
+    <string name="today_mention_session_missing">對話已刪除或無權存取</string>
+    <string name="today_mention_status">狀態</string>
+    <string name="today_mention_tab_all">全部</string>
+    <string name="today_mention_tab_conversations">對話</string>
+    <string name="today_mention_tab_people">人</string>
+    <string name="today_mention_unknown_member">未知成員</string>
+    <string name="today_mention_unsupported">不支援的引用</string>
+    <string name="today_menu_view_member">檢視成員的每日筆記</string>
+    <string name="today_node_untitled">無標題</string>
+    <string name="today_open_action">開啟</string>
+    <string name="today_placeholder_add_child">新增子節點</string>
+    <string name="today_placeholder_add_note">點擊記點什麼…</string>
+    <string name="today_placeholder_append_note">新增一行</string>
+    <string name="today_session_action_read">已讀</string>
+    <string name="today_session_action_unread">標為未讀</string>
+    <string name="today_title">每日筆記</string>
+    <string name="today_toast_converted_to_task">已轉為任務</string>
+    <string name="today_toast_copied">已複製</string>
+    <string name="today_toast_link_copied">已複製連結</string>
+    <string name="today_toast_open">開啟</string>
+    <string name="today_todo_done">已完成</string>
+    <string name="today_todo_open">待辦</string>
+    <string name="today_toolbar_indent">縮排</string>
+    <string name="today_toolbar_mention">引用</string>
+    <string name="today_toolbar_more">節點選單</string>
+    <string name="today_toolbar_move_down">下移</string>
+    <string name="today_toolbar_move_up">上移</string>
+    <string name="today_toolbar_newline">節內換行</string>
+    <string name="today_toolbar_outdent">減少縮排</string>
+    <string name="today_toolbar_todo">待辦</string>
+    <string name="today_toolbar_toggle_fold">摺疊或展開</string>
+    <string name="workspace_members_title">成員</string>
+    <string name="workspace_members_invite">邀請成員</string>
+    <string name="workspace_members_you">您</string>
+    <string name="workspace_members_role_owner">擁有者</string>
+    <string name="workspace_members_role_admin">管理員</string>
+    <string name="workspace_members_role_member">成員</string>
+    <string name="workspace_members_invitations">待處理邀請</string>
+    <string name="workspace_members_copy_link">複製連結</string>
+    <string name="workspace_members_link_copied">已複製連結</string>
+    <string name="workspace_members_withdraw">撤回邀請</string>
+    <string name="workspace_members_withdraw_failed">取消邀請失敗</string>
+    <string name="workspace_members_invite_title">邀請加入 %1$s</string>
+    <string name="workspace_members_email">電子郵件</string>
+    <string name="workspace_members_email_placeholder">name@company.com</string>
+    <string name="workspace_members_role_label">角色</string>
+    <string name="workspace_members_role_hint_admin">亦可管理成員、邀請與工作區設定。</string>
+    <string name="workspace_members_role_hint_member">可使用此工作區中的所有專案與工作階段。</string>
+    <string name="workspace_members_invite_failed">建立邀請失敗，請重試。</string>
+    <string name="workspace_members_invited">已建立邀請</string>
+    <string name="workspace_members_limit_title">已達成員人數上限</string>
+    <string name="workspace_members_limit_message">此工作區已達到成員人數上限。</string>
+    <string name="workspace_members_invite_action">邀請</string>
+    <string name="workspace_members_role_failed">更新成員角色失敗，請再試一次。</string>
+    <string name="workspace_members_remove">移出工作區</string>
+    <string name="workspace_members_remove_title">移除成員</string>
+    <string name="workspace_members_remove_message">確定要將此成員從工作區中移除嗎？</string>
+    <string name="workspace_members_remove_failed">移除成員失敗</string>
+    <string name="workspace_members_leave">退出工作區</string>
+    <string name="workspace_members_leave_hint">退出此工作區。您將失去所有工作區資源的存取權限。</string>
+    <string name="workspace_members_leave_title">要退出工作區嗎？</string>
+    <string name="workspace_members_leave_message">您確定要退出 %1$s 嗎？您將失去此工作區內所有資源的存取權限。</string>
+    <string name="workspace_members_leave_confirm">退出</string>
+    <string name="workspace_members_left">已退出工作區</string>
+    <string name="workspace_members_leave_failed">無法退出工作區，請重試。</string>
+    <string name="workspace_members_owner_hint">擁有者無法退出工作區。請先在 Lody 網頁版轉讓擁有權。</string>
+    <string name="workspace_members_encrypted">加密工作區的成員請在 Lody 桌面版管理。</string>
+    <string name="workspace_members_unavailable">無法載入成員</string>
 </resources>

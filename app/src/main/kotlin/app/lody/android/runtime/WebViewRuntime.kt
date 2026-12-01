@@ -58,6 +58,10 @@ open class WebViewRuntime internal constructor(
             call("setTabClosed", JSONArray().put(command.id).put(command.closed), CommandDeadline.WRITE)
             RuntimeResult.Accepted
         }
+        is RuntimeCommand.UnlinkPullRequest -> {
+            call("unlinkPullRequest", JSONArray().put(command.id).put(command.url), CommandDeadline.WRITE)
+            RuntimeResult.Accepted
+        }
         is RuntimeCommand.ArchiveSession -> {
             call("archiveSession", JSONArray().put(command.id).put(command.archived), CommandDeadline.WRITE)
             RuntimeResult.Accepted
@@ -70,6 +74,49 @@ open class WebViewRuntime internal constructor(
         is RuntimeCommand.MarkRead -> {
             call("markSessionRead", JSONArray().put(command.id).put(command.lastReadAt), CommandDeadline.WRITE)
             RuntimeResult.Accepted
+        }
+        is RuntimeCommand.MarkUnread -> {
+            call("markSessionUnread", JSONArray().put(command.id), CommandDeadline.WRITE)
+            RuntimeResult.Accepted
+        }
+        is RuntimeCommand.TodayListDates -> {
+            val value = call("todayListDates", JSONArray().put(command.userId), CommandDeadline.QUERY) as JSONObject
+            RuntimeResult.TodayDates(TodayJson.listDates(value))
+        }
+        is RuntimeCommand.TodayOpenPage -> {
+            val args = JSONArray().put(command.userId).put(command.date)
+                .put(command.cachedSnapshotBase64 ?: JSONObject.NULL)
+            val value = call("todayOpenPage", args, CommandDeadline.QUERY) as JSONObject
+            RuntimeResult.TodayPage(TodayJson.page(value))
+        }
+        is RuntimeCommand.TodayClosePage -> {
+            call("todayClosePage", JSONArray().put(command.userId).put(command.date))
+            RuntimeResult.Accepted
+        }
+        RuntimeCommand.TodayCloseAll -> {
+            call("todayCloseAll")
+            RuntimeResult.Accepted
+        }
+        is RuntimeCommand.TodayGetSubtree -> {
+            val args = JSONArray().put(command.userId).put(command.date).put(command.rootId)
+            val value = call("todayGetSubtree", args, CommandDeadline.QUERY) as JSONObject
+            RuntimeResult.TodaySubtree(TodayJson.subtree(value))
+        }
+        is RuntimeCommand.TodayCommandCall -> {
+            val args = JSONArray().put(command.userId).put(command.date).put(TodayJson.encodeCommand(command.command))
+            val value = call("todayCommand", args, CommandDeadline.WRITE) as JSONObject
+            RuntimeResult.TodayCommandOutcome(TodayJson.commandOutcome(value))
+        }
+        is RuntimeCommand.TodayExtract -> {
+            val args = JSONArray().put(command.userId).put(command.date).put(JSONArray(command.ids)).put(command.includeAncestors)
+            val value = call("todayExtract", args, CommandDeadline.QUERY) as JSONObject
+            RuntimeResult.TodayExtracted(TodayJson.extract(value))
+        }
+        is RuntimeCommand.TodayAppendSession -> {
+            val args = JSONArray().put(command.userId).put(command.date).put(command.sessionId)
+                .put(command.cachedSnapshotBase64 ?: JSONObject.NULL)
+            val value = call("todayAppendSession", args, CommandDeadline.WRITE) as JSONObject
+            RuntimeResult.TodayAppended(TodayJson.appendResult(value))
         }
         is RuntimeCommand.CreateTab -> {
             val value = call("createTab", JSONArray().put(command.parentId).put(command.id).put(command.title).put(backend.preferRoost).put(command.billing ?: JSONObject.NULL), CommandDeadline.WRITE) as JSONObject

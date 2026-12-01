@@ -2,8 +2,8 @@ package app.lody.android.chat
 
 import android.content.ContentResolver
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -67,21 +67,19 @@ internal class SessionAttachmentUploads(private val resolver: ContentResolver) {
     private suspend fun uploadImage(token: String, base: String, session: String, item: PendingAttachment): JSONObject {
         var bytes: ByteArray
         var name = item.name
-        var type = item.mime
-        if (item.mime in setOf("image/png", "image/jpeg", "image/webp", "image/gif") && item.size in 1..IMAGE_LIMIT) {
+        var type: String
+        val directMime = directImageMime(item.mime, item.name)
+        if (directMime != null && item.size in 1..IMAGE_LIMIT) {
             bytes = read(item.uri, IMAGE_LIMIT)
+            type = directMime
         } else {
-            // Decode at most ~2048 px on the longest side, then JPEG 85 (iOS thumbnail path).
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            open(item.uri).use { BitmapFactory.decodeStream(it, null, bounds) }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw AttachmentFailure("image_read")
-            var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 2048) sample *= 2
-            val decoded = open(item.uri).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
-                ?: throw AttachmentFailure("image_read")
-            val scale = minOf(1f, 2048f / maxOf(decoded.width, decoded.height))
-            val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(decoded, (decoded.width * scale).toInt().coerceAtLeast(1), (decoded.height * scale).toInt().coerceAtLeast(1), true) else decoded
-            bytes = ByteArrayOutputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out); out.toByteArray() }
+            // Decode upright at most ~2048 px on the longest side, then JPEG 85 (iOS thumbnail path).
+            val bitmap = LocalAttachmentImages.decodeBitmap(resolver, item.uri, 2048) ?: throw AttachmentFailure("image_read")
+            bytes = try {
+                ByteArrayOutputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out); out.toByteArray() }
+            } finally {
+                bitmap.recycle()
+            }
             type = "image/jpeg"
             name = name.substringBeforeLast('.', name) + ".jpg"
         }
@@ -223,6 +221,44 @@ internal class SessionAttachmentUploads(private val resolver: ContentResolver) {
             return false
         }
 
+        private val LEGACY_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
+        private val API_28_IMAGE_EXTENSIONS = setOf("heic", "heif")
+        private val API_28_IMAGE_MIMES = setOf("image/heic", "image/heif")
+        // AVIF arrived with ImageDecoder on Android 12 (API 31); BitmapFactory never decodes it.
+        private val API_31_IMAGE_EXTENSIONS = setOf("avif")
+        private val API_31_IMAGE_MIMES = setOf("image/avif")
+
+        /** Matches iOS `ChatAttachment.isImage`: detects images by MIME or extension while excluding videos, SVGs, and API-unsupported formats. */
+        internal fun isImage(mime: String, name: String, sdkInt: Int = Build.VERSION.SDK_INT): Boolean {
+            val normalized = mime.substringBefore(';').trim().lowercase()
+            if (normalized.startsWith("video/") || normalized == "image/svg+xml") return false
+            if (sdkInt < Build.VERSION_CODES.S && normalized in API_31_IMAGE_MIMES) return false
+            if (sdkInt < Build.VERSION_CODES.P && normalized in API_28_IMAGE_MIMES) return false
+            if (normalized.startsWith("image/")) return true
+            if (normalized.isNotEmpty() && normalized != "application/octet-stream") return false
+            val ext = name.substringAfterLast('.', "").lowercase()
+            return ext in LEGACY_IMAGE_EXTENSIONS ||
+                (sdkInt >= Build.VERSION_CODES.S && ext in API_31_IMAGE_EXTENSIONS) ||
+                (sdkInt >= Build.VERSION_CODES.P && ext in API_28_IMAGE_EXTENSIONS)
+        }
+
+        /** Normalized direct-upload MIME (`png`/`jpeg`/`webp`/`gif`) when no re-encode is needed, else null. */
+        internal fun directImageMime(mime: String, name: String): String? {
+            val normalized = mime.substringBefore(';').trim().lowercase()
+            when (normalized) {
+                "image/jpeg", "image/jpg" -> return "image/jpeg"
+                "image/png", "image/webp", "image/gif" -> return normalized
+            }
+            if (normalized.isNotEmpty() && normalized != "application/octet-stream") return null
+            return when (name.substringAfterLast('.', "").lowercase()) {
+                "png" -> "image/png"
+                "jpg", "jpeg" -> "image/jpeg"
+                "webp" -> "image/webp"
+                "gif" -> "image/gif"
+                else -> null
+            }
+        }
+
         /** A picked document's display name, size and type, or null when it cannot be read. */
         fun describe(resolver: ContentResolver, uri: Uri, image: Boolean): PendingAttachment? {
             var name = ""
@@ -235,8 +271,8 @@ internal class SessionAttachmentUploads(private val resolver: ContentResolver) {
             }
             val mime = resolver.getType(uri).orEmpty()
             if (name.isBlank()) name = uri.lastPathSegment?.substringAfterLast('/').orEmpty().ifBlank { if (image) "image" else "file" }
-            // A picked video uploads as a file, as on iOS.
-            val asImage = image && mime.startsWith("image/")
+            // Images picked from Photos or Files upload as images; videos upload as files (matching iOS).
+            val asImage = isImage(mime, name)
             return PendingAttachment(java.util.UUID.randomUUID().toString(), uri, name, mime, size, asImage)
         }
     }

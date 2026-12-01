@@ -66,7 +66,6 @@
     <string name="home_ci_fail">CI 실패</string>
     <string name="home_ci_pending">CI 실행 중</string>
     <plurals name="home_group_show_all">
-        <item quantity="one">%1$d개 모두 보기</item>
         <item quantity="other">%1$d개 모두 보기</item>
     </plurals>
     <string name="home_age_now">방금</string>
@@ -104,6 +103,12 @@
     <string name="chat_image_close">이미지 닫기</string>
     <string name="chat_mermaid_open">전체 화면으로 보기</string>
     <string name="chat_mermaid_close">다이어그램 닫기</string>
+    <string name="chat_markdown_table">표</string>
+    <string name="chat_markdown_code">코드</string>
+    <string name="chat_table_copy">표 복사</string>
+    <string name="chat_table_open">전체 화면으로 보기</string>
+    <string name="chat_table_close">표 닫기</string>
+    <string name="chat_code_copy">코드 복사</string>
     <string name="chat_image_share">공유</string>
     <string name="chat_image_copy">복사</string>
     <string name="chat_image_save">갤러리에 저장</string>
@@ -193,11 +198,13 @@
     <string name="chat_attach_photos">사진 및 동영상</string>
     <string name="chat_attach_files">파일</string>
     <string name="chat_attach_remove">제거</string>
+    <string name="chat_attach_preview">첨부 파일 %1$s 미리보기</string>
+    <string name="chat_attach_remove_named">첨부 파일 %1$s 삭제</string>
     <string name="chat_attach_limit">메시지당 이미지 최대 8개, 파일 최대 8개까지 첨부할 수 있습니다.</string>
     <string name="chat_attach_failed">첨부파일을 업로드하지 못했습니다. 메시지가 전송되지 않았습니다.</string>
+    <string name="chat_attach_unreadable">일부 첨부 파일을 읽을 수 없습니다.</string>
     <string name="chat_attach_too_large">파일 크기는 %1$d MB 이하여야 합니다: %2$s</string>
     <plurals name="chat_free_turns_remaining">
-        <item quantity="one">무료 세션 · 메시지 %d개 남음</item>
         <item quantity="other">무료 세션 · 메시지 %d개 남음</item>
     </plurals>
     <string name="chat_free_turn_limit">무료 세션 · 메시지 %d개 한도에 도달했습니다.</string>
@@ -258,6 +265,13 @@
     <string name="bar_error_not_open">이 풀 리퀘스트는 더 이상 열려 있지 않습니다.</string>
     <string name="bar_error_forbidden">이 풀 리퀘스트를 변경할 권한이 없습니다.</string>
     <string name="bar_open_github">GitHub에서 열기</string>
+    <string name="bar_pr_links_title">연결된 Pull Request</string>
+    <string name="bar_pr_links_primary">기본</string>
+    <string name="bar_pr_links_unlink">연결 해제</string>
+    <string name="bar_pr_links_checking">GitHub에서 확인 중…</string>
+    <string name="bar_pr_links_unreadable">GitHub에서 이 Pull Request를 반환하지 않았습니다. 존재하지 않거나 이 머신의 GitHub 계정에 읽기 권한이 없을 수 있습니다.</string>
+    <string name="bar_pr_links_unsupported">이 제공자는 아직 지원되지 않습니다.</string>
+    <string name="bar_pr_links_unlink_failed">풀 리퀘스트 연결을 해제하지 못했습니다. 다시 시도하세요.</string>
     <string name="pr_loading">풀 리퀘스트 불러오는 중…</string>
     <string name="pr_load_failed">풀 리퀘스트를 불러올 수 없습니다.</string>
     <string name="pr_merge">병합</string>
@@ -305,27 +319,21 @@
     <string name="chat_question_other">기타…</string>
     <string name="chat_question_submit">답변 제출</string>
     <plurals name="chat_activity_commands">
-        <item quantity="one">명령 %d개 실행함</item>
         <item quantity="other">명령 %d개 실행함</item>
     </plurals>
     <plurals name="chat_activity_reads">
-        <item quantity="one">파일 %d개 읽음</item>
         <item quantity="other">파일 %d개 읽음</item>
     </plurals>
     <plurals name="chat_activity_edits">
-        <item quantity="one">파일 %d개 수정함</item>
         <item quantity="other">파일 %d개 수정함</item>
     </plurals>
     <plurals name="chat_activity_searches">
-        <item quantity="one">검색 %d회 실행</item>
         <item quantity="other">검색 %d회 실행</item>
     </plurals>
     <plurals name="chat_activity_fetches">
-        <item quantity="one">리소스 %d개 가져옴</item>
         <item quantity="other">리소스 %d개 가져옴</item>
     </plurals>
     <plurals name="chat_activity_tools">
-        <item quantity="one">도구 %d회 호출</item>
         <item quantity="other">도구 %d회 호출</item>
     </plurals>
     <string name="chat_step_detail_failed">이 단계를 불러올 수 없어요.</string>
@@ -338,19 +346,15 @@
     <string name="chat_task_waiting_first">첫 번째 단계 대기 중…</string>
     <string name="chat_task_no_steps">수신된 단계가 없어요.</string>
     <plurals name="chat_tasks_waiting">
-        <item quantity="one">작업 %d개 대기 중</item>
         <item quantity="other">작업 %d개 대기 중</item>
     </plurals>
     <plurals name="chat_tasks_waiting_background">
-        <item quantity="one">백그라운드 작업 %d개 대기 중</item>
         <item quantity="other">백그라운드 작업 %d개 대기 중</item>
     </plurals>
     <plurals name="chat_tasks_count">
-        <item quantity="one">작업 %d개</item>
         <item quantity="other">작업 %d개</item>
     </plurals>
     <plurals name="chat_tasks_count_background">
-        <item quantity="one">백그라운드 작업 %d개</item>
         <item quantity="other">백그라운드 작업 %d개</item>
     </plurals>
     <string name="create_no_available_agents">이 컴퓨터에 사용 가능한 어시스턴트가 없어요. 다른 컴퓨터를 선택하세요.</string>
@@ -360,14 +364,12 @@
     <string name="chat_tab_creation_failed">탭 대화를 만들 수 없어요.</string>
     <string name="chat_tab_creation_unknown">생성 결과를 확인할 수 없어요. 다시 탭해 대화를 열어 보세요.</string>
     <plurals name="chat_directory_tabs">
-        <item quantity="one">이 디렉터리의 대화 %d개</item>
         <item quantity="other">이 디렉터리의 대화 %d개</item>
     </plurals>
     <string name="chat_tasks_subagents">서브에이전트</string>
     <string name="chat_tasks_others">작업</string>
     <string name="chat_tasks_back">작업 목록으로</string>
     <plurals name="chat_files_count">
-        <item quantity="one">파일 %d개</item>
         <item quantity="other">파일 %d개</item>
     </plurals>
     <string name="chat_file_save">파일에 저장</string>
@@ -425,7 +427,6 @@
     <string name="chat_diff_base_turn">이 턴</string>
     <string name="chat_diff_base_current">현재</string>
     <plurals name="chat_diff_unchanged">
-        <item quantity="one">⋯ 변경 없는 %d줄</item>
         <item quantity="other">⋯ 변경 없는 %d줄</item>
     </plurals>
     <string name="bar_workspace_changes">모든 변경 사항</string>
@@ -454,23 +455,18 @@
     <string name="home_projects_source_local">로컬</string>
     <string name="home_projects_hide_empty">대화가 없는 프로젝트 숨기기</string>
     <plurals name="home_project_attention">
-        <item quantity="one">확인이 필요한 대화 %d개</item>
         <item quantity="other">확인이 필요한 대화 %d개</item>
     </plurals>
     <plurals name="home_project_running">
-        <item quantity="one">%d개 실행 중</item>
         <item quantity="other">%d개 실행 중</item>
     </plurals>
     <plurals name="home_project_finished">
-        <item quantity="one">%d개 방금 완료됨</item>
         <item quantity="other">%d개 방금 완료됨</item>
     </plurals>
     <plurals name="home_project_prs">
-        <item quantity="one">열린 PR %d개</item>
         <item quantity="other">열린 PR %d개</item>
     </plurals>
     <plurals name="home_project_open">
-        <item quantity="one">대화 %d개</item>
         <item quantity="other">대화 %d개</item>
     </plurals>
     <string name="home_projects_search_empty">“%1$s”에 일치하는 프로젝트가 없어요</string>
@@ -499,7 +495,6 @@
     <string name="projects_github_missing">원하는 저장소가 보이지 않나요? GitHub에서 Lody GitHub 앱에 접근 권한을 허용하세요.</string>
     <string name="projects_github_install">GitHub에서 설정</string>
     <plurals name="create_group_members">
-        <item quantity="one">저장소 %d개</item>
         <item quantity="other">저장소 %d개</item>
     </plurals>
     <string name="message_copy">메시지 복사</string>
@@ -539,6 +534,7 @@
     <string name="chat_compacted">컨텍스트 압축 완료</string>
     <string name="chat_compaction_failed">컨텍스트 압축 실패</string>
     <string name="usage_open">사용량 상세 열기, %1$d%% 사용됨</string>
+    <string name="usage_percent">%1$d%%</string>
     <string name="usage_context">컨텍스트</string>
     <string name="usage_tokens">%1$s / %2$s 토큰</string>
     <string name="usage_model">모델 사용량</string>
@@ -671,11 +667,9 @@
     <string name="schedules_error_workspace_changed">워크스페이스가 변경되었습니다. 다시 시도하세요.</string>
     <string name="schedules_error_generic">문제가 발생했습니다. 다시 시도하세요.</string>
     <plurals name="schedules_every_hours">
-        <item quantity="one">%d시간마다</item>
         <item quantity="other">%d시간마다</item>
     </plurals>
     <plurals name="schedules_every_minutes">
-        <item quantity="one">%d분마다</item>
         <item quantity="other">%d분마다</item>
     </plurals>
     <string name="home_project_index">프로젝트 인덱스</string>
@@ -911,17 +905,14 @@
     <string name="shortcuts_save_unknown">저장을 확인할 수 없습니다. 안전하게 다시 시도할 수 있도록 동일한 저장 내용이 보류되었습니다. 다시 편집하려면 닫고 새로고침하세요.</string>
     <string name="shortcuts_save_failed">바로가기를 저장할 수 없습니다. 명령어 이름을 확인한 후 다시 시도하세요.</string>
     <plurals name="bar_group_repositories">
-        <item quantity="one">리포지토리 %d개</item>
         <item quantity="other">리포지토리 %d개</item>
     </plurals>
     <plurals name="bar_group_pull_requests">
-        <item quantity="one">PR %d개</item>
         <item quantity="other">PR %d개</item>
     </plurals>
     <string name="bar_group_in_place">원본 디렉터리 · 격리되지 않음</string>
     <string name="bar_group_all_changes">모든 변경 사항</string>
     <plurals name="project_group_members">
-        <item quantity="one">리포지토리 또는 폴더 %d개</item>
         <item quantity="other">리포지토리 또는 폴더 %d개</item>
     </plurals>
     <string name="project_visibility_hint">이 워크스페이스에서 각 프로젝트를 볼 수 있는 대상을 선택하세요.</string>
@@ -1176,23 +1167,51 @@
     <string name="status_section_save">저장</string>
     <string name="status_cancel">취소</string>
     <plurals name="status_sub_description">
-        <item quantity="one">이 대화에서 활성 하위 대화 %d개를 열었습니다.</item>
         <item quantity="other">이 대화에서 활성 하위 대화 %d개를 열었습니다.</item>
     </plurals>
     <plurals name="status_sub_working">
-        <item quantity="one">%d개가 아직 작업 중입니다.</item>
         <item quantity="other">%d개가 아직 작업 중입니다.</item>
     </plurals>
     <plurals name="status_section_hidden">
-        <item quantity="one">이 보기에서 대화 %d개 숨겨짐</item>
         <item quantity="other">이 보기에서 대화 %d개 숨겨짐</item>
     </plurals>
     <plurals name="status_tier_count">
-        <item quantity="one">대화 %d개</item>
         <item quantity="other">대화 %d개</item>
     </plurals>
     <string name="preferences_usage_sharing">Lody 개선을 위해 앱 사용 데이터 공유</string>
     <string name="preferences_sharing_retry">설정을 확인할 수 없습니다. 탭하여 다시 시도하세요.</string>
+    <string name="share_image_action">이미지로 공유…</string>
+    <string name="share_image_title">이미지로 공유</string>
+    <string name="share_image_empty">이 대화에는 아직 공유할 수 있는 메시지가 없습니다.</string>
+    <string name="share_image_load_failed">공유할 메시지를 준비하지 못했습니다. 다시 시도하세요.</string>
+    <string name="share_image_select_all">모두 선택</string>
+    <string name="share_image_clear_selection">선택 해제</string>
+    <string name="share_image_cancel">취소</string>
+    <string name="share_image_preview">이미지 미리보기</string>
+    <string name="share_image_destination">크기</string>
+    <string name="share_image_destination_chat">채팅</string>
+    <string name="share_image_destination_post">게시물</string>
+    <string name="share_image_padding">여백</string>
+    <string name="share_image_padding_value">%1$d px</string>
+    <string name="share_image_backdrop">배경</string>
+    <string name="share_image_backdrop_none">없음</string>
+    <string name="share_image_backdrop_lody">Lody</string>
+    <string name="share_image_backdrop_welcome">라이트</string>
+    <string name="share_image_backdrop_aurora">오로라</string>
+    <string name="share_image_backdrop_ocean">오션</string>
+    <string name="share_image_backdrop_sunset">선셋</string>
+    <string name="share_image_theme">테마</string>
+    <string name="share_image_theme_light">라이트</string>
+    <string name="share_image_theme_dark">다크</string>
+    <string name="share_image_copy">이미지 복사</string>
+    <string name="share_image_export">PNG 내보내기</string>
+    <string name="share_image_copied">이미지 복사됨</string>
+    <string name="share_image_too_large">선택한 내용이 너무 길어 한 장의 이미지로 만들 수 없습니다. 메시지를 줄여 다시 시도하세요.</string>
+    <string name="share_image_export_failed">이미지를 내보내지 못했습니다. 다시 시도하세요.</string>
+    <string name="share_image_tokens">~%1$s 토큰</string>
+    <plurals name="share_image_selected_count">
+        <item quantity="other">%d개 선택됨</item>
+    </plurals>
     <string name="schedules_run_now_confirm">그래도 실행</string>
     <string name="schedules_run_now_busy_title">“%1$s”이(가) 현재 실행 중입니다</string>
     <string name="schedules_run_now_busy_help">지금 “%1$s”을(를) 실행하면 현재 대기열 또는 스티어 동작에 따라 이 채팅에 새 턴이 전송됩니다. 계속 실행할까요?</string>
@@ -1257,4 +1276,108 @@
     <string name="chat_queue_reorder_failed">대기열 순서를 변경하지 못했습니다. 다시 시도해 주세요.</string>
     <string name="chat_queue_send_failed">대기 메시지를 전송하지 못했습니다. 다시 시도해 주세요.</string>
     <string name="chat_queue_steer_failed">이 대기 메시지로 스티어하지 못했습니다. 다시 시도해 주세요.</string>
+    <!-- Today daily notes -->
+    <string name="today_action_add_to_today">Today에 추가</string>
+    <string name="today_action_back_to_today">오늘로 돌아가기</string>
+    <string name="today_action_collapse">접기</string>
+    <string name="today_action_convert_to_task">작업으로 변환</string>
+    <string name="today_action_copy">복사</string>
+    <string name="today_action_copy_link">링크 복사</string>
+    <string name="today_action_copy_markdown">Markdown 복사</string>
+    <string name="today_action_delete">삭제</string>
+    <string name="today_action_expand">펼치기</string>
+    <string name="today_action_focus_node">포커스</string>
+    <string name="today_action_multi_select">선택</string>
+    <string name="today_action_redo">다시 실행</string>
+    <string name="today_action_undo">실행 취소</string>
+    <string name="today_added_toast">Today에 추가했습니다</string>
+    <string name="today_batch_selected_count">%1$d개 선택됨</string>
+    <string name="today_calendar_title">캘린더</string>
+    <string name="today_cancel">취소</string>
+    <string name="today_convert_include_parents">상위 노드 포함</string>
+    <string name="today_date_today">오늘</string>
+    <string name="today_date_tomorrow">내일</string>
+    <string name="today_date_yesterday">어제</string>
+    <string name="today_done">완료</string>
+    <string name="today_drag_cross_day_denied">다른 날짜로 이동할 수 없습니다</string>
+    <string name="today_e2ee_blocked_toast">암호화된 워크스페이스에서는 Android Today를 사용할 수 없습니다.</string>
+    <string name="today_e2ee_message">네이티브 Android에서는 아직 종단간 암호화 워크스페이스를 지원하지 않습니다. Lody 데스크톱 또는 웹에서 Today를 열어 주세요.</string>
+    <string name="today_e2ee_title">암호화된 워크스페이스에서는 Today를 사용할 수 없습니다</string>
+    <string name="today_error_add_failed">Today에 추가할 수 없습니다.</string>
+    <string name="today_focus_deleted">이 노드는 삭제되었습니다.</string>
+    <string name="today_focus_jump_to_ancestor">상위 단계로 이동</string>
+    <string name="today_member_back_to_mine">내 노트로</string>
+    <string name="today_member_title">멤버</string>
+    <string name="today_member_viewing_banner">%1$s님의 Today를 보는 중</string>
+    <string name="today_member_you">나</string>
+    <string name="today_mention_open">열기</string>
+    <string name="today_mention_open_conversation">대화 열기</string>
+    <string name="today_mention_session_missing">대화가 삭제되었거나 접근할 수 없습니다</string>
+    <string name="today_mention_status">상태</string>
+    <string name="today_mention_tab_all">전체</string>
+    <string name="today_mention_tab_conversations">대화</string>
+    <string name="today_mention_tab_people">사람</string>
+    <string name="today_mention_unknown_member">알 수 없는 멤버</string>
+    <string name="today_mention_unsupported">지원되지 않는 멘션</string>
+    <string name="today_menu_view_member">멤버의 Today 보기</string>
+    <string name="today_node_untitled">제목 없음</string>
+    <string name="today_open_action">열기</string>
+    <string name="today_placeholder_add_child">하위 항목 추가</string>
+    <string name="today_placeholder_add_note">탭하여 메모 작성…</string>
+    <string name="today_placeholder_append_note">줄 추가</string>
+    <string name="today_session_action_read">읽음 표시</string>
+    <string name="today_session_action_unread">읽지 않음으로 표시</string>
+    <string name="today_title">Today</string>
+    <string name="today_toast_converted_to_task">작업으로 변환했습니다</string>
+    <string name="today_toast_copied">복사했습니다</string>
+    <string name="today_toast_link_copied">링크를 복사했습니다</string>
+    <string name="today_toast_open">열기</string>
+    <string name="today_todo_done">완료됨</string>
+    <string name="today_todo_open">할 일</string>
+    <string name="today_toolbar_indent">들여쓰기</string>
+    <string name="today_toolbar_mention">멘션</string>
+    <string name="today_toolbar_more">노드 메뉴</string>
+    <string name="today_toolbar_move_down">아래로 이동</string>
+    <string name="today_toolbar_move_up">위로 이동</string>
+    <string name="today_toolbar_newline">줄바꿈</string>
+    <string name="today_toolbar_outdent">내어쓰기</string>
+    <string name="today_toolbar_todo">할 일</string>
+    <string name="today_toolbar_toggle_fold">접기/펼치기</string>
+    <string name="workspace_members_title">멤버</string>
+    <string name="workspace_members_invite">멤버 초대</string>
+    <string name="workspace_members_you">나</string>
+    <string name="workspace_members_role_owner">소유자</string>
+    <string name="workspace_members_role_admin">관리자</string>
+    <string name="workspace_members_role_member">멤버</string>
+    <string name="workspace_members_invitations">대기 중인 초대</string>
+    <string name="workspace_members_copy_link">링크 복사</string>
+    <string name="workspace_members_link_copied">링크 복사됨</string>
+    <string name="workspace_members_withdraw">초대 철회</string>
+    <string name="workspace_members_withdraw_failed">초대를 취소하지 못했습니다</string>
+    <string name="workspace_members_invite_title">%1$s에 초대</string>
+    <string name="workspace_members_email">이메일</string>
+    <string name="workspace_members_email_placeholder">name@company.com</string>
+    <string name="workspace_members_role_label">역할</string>
+    <string name="workspace_members_role_hint_admin">멤버, 초대 및 워크스페이스 설정도 관리할 수 있습니다.</string>
+    <string name="workspace_members_role_hint_member">이 워크스페이스의 모든 프로젝트와 세션을 사용할 수 있습니다.</string>
+    <string name="workspace_members_invite_failed">초대를 생성하지 못했습니다. 다시 시도하세요.</string>
+    <string name="workspace_members_invited">초대 생성됨</string>
+    <string name="workspace_members_limit_title">멤버 한도 도달</string>
+    <string name="workspace_members_limit_message">이 워크스페이스는 멤버 한도에 도달했습니다.</string>
+    <string name="workspace_members_invite_action">초대</string>
+    <string name="workspace_members_role_failed">멤버 역할을 업데이트하지 못했습니다. 다시 시도해 주세요.</string>
+    <string name="workspace_members_remove">워크스페이스에서 제거</string>
+    <string name="workspace_members_remove_title">멤버 제거</string>
+    <string name="workspace_members_remove_message">이 멤버를 워크스페이스에서 제거하시겠습니까?</string>
+    <string name="workspace_members_remove_failed">멤버를 제거하지 못했습니다</string>
+    <string name="workspace_members_leave">워크스페이스 나가기</string>
+    <string name="workspace_members_leave_hint">이 워크스페이스에서 나갑니다. 모든 워크스페이스 리소스에 대한 액세스 권한을 잃게 됩니다.</string>
+    <string name="workspace_members_leave_title">워크스페이스에서 나갈까요?</string>
+    <string name="workspace_members_leave_message">%1$s에서 나가시겠습니까? 이 워크스페이스의 모든 리소스에 대한 액세스 권한을 잃게 됩니다.</string>
+    <string name="workspace_members_leave_confirm">나가기</string>
+    <string name="workspace_members_left">워크스페이스에서 나감</string>
+    <string name="workspace_members_leave_failed">워크스페이스에서 나가지 못했습니다. 다시 시도해 주세요.</string>
+    <string name="workspace_members_owner_hint">소유자는 워크스페이스에서 나갈 수 없습니다. 먼저 Lody 웹에서 소유권을 이전하세요.</string>
+    <string name="workspace_members_encrypted">암호화된 워크스페이스의 멤버는 Lody 데스크톱 앱에서 관리하세요.</string>
+    <string name="workspace_members_unavailable">멤버를 불러올 수 없음</string>
 </resources>

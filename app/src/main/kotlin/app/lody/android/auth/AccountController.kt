@@ -207,6 +207,17 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
         requirePlaintext(scope)
         return result
     }
+    /**
+     * After the server confirmed leaving [scope]'s workspace: [before] moves the selection to the
+     * returned fallback first, then the account (and its cache) drops the workspace.
+     */
+    suspend fun forgetWorkspace(scope: RuntimeScope, before: (Workspace?) -> Unit) {
+        val current = state.value.account?.takeIf { it.id == scope.accountId } ?: return
+        val updated = current.copy(workspaces = current.workspaces.filter { it.id != scope.workspaceId })
+        before(updated.workspaces.firstOrNull())
+        mutable.value = mutable.value.copy(account = updated)
+        cache { context?.saveAccount(updated) }
+    }
     fun requirePlaintext(scope: RuntimeScope) {
         val workspace = state.value.account?.takeIf { it.id == scope.accountId }?.workspaces?.firstOrNull { it.id == scope.workspaceId } ?: throw AuthFailure("account_changed")
         val mode = api.workspaceMode(scope.workspaceId) ?: workspace.contentMode

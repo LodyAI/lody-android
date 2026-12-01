@@ -40,6 +40,8 @@ sealed interface RuntimeCommand {
     /** Prompt shortcut settings: list, read one body, or save (never replayed). */
     data class ShortcutSettings(val action: ShortcutSettingsAction) : RuntimeCommand
     data class SetTabClosed(val id: String, val closed: Boolean) : RuntimeCommand
+    /** The user's unlink record for one linked PR URL (web `unlinkSessionPullRequestFromUi`); a write, never replayed. */
+    data class UnlinkPullRequest(val id: String, val url: String) : RuntimeCommand
     /** Archives or unarchives a conversation (upstream `archiveSession`); a write, never replayed. */
     data class ArchiveSession(val id: String, val archived: Boolean) : RuntimeCommand
     /**
@@ -52,6 +54,24 @@ sealed interface RuntimeCommand {
     data object SnoozePresets : RuntimeCommand
     /** Records that the conversation was read up to [lastReadAt] (upstream `markSessionRead`; monotonic). */
     data class MarkRead(val id: String, val lastReadAt: Long) : RuntimeCommand
+    /** Marks a conversation unread (upstream `markSessionUnread`). */
+    data class MarkUnread(val id: String) : RuntimeCommand
+    /** Lists registered Today dates (`YYYY-MM-DD`, newest first) for [userId]. */
+    data class TodayListDates(val userId: String) : RuntimeCommand
+    /** Opens and syncs one Today page, optionally hydrated with [cachedSnapshotBase64]. */
+    data class TodayOpenPage(val userId: String, val date: String, val cachedSnapshotBase64: String? = null) : RuntimeCommand
+    /** Closes one open Today page subscription. */
+    data class TodayClosePage(val userId: String, val date: String) : RuntimeCommand
+    /** Closes all open Today pages. */
+    data object TodayCloseAll : RuntimeCommand
+    /** Reads a zoomed node's subtree and breadcrumbs. */
+    data class TodayGetSubtree(val userId: String, val date: String, val rootId: String) : RuntimeCommand
+    /** Runs one Today outline/text/undo command on an open page. */
+    data class TodayCommandCall(val userId: String, val date: String, val command: app.lody.android.today.TodayCommandInput) : RuntimeCommand
+    /** Extracts fragments and Markdown (with optional ancestor context) for [ids]. */
+    data class TodayExtract(val userId: String, val date: String, val ids: List<String>, val includeAncestors: Boolean = false) : RuntimeCommand
+    /** Appends a session mention node to [date] for [userId]. */
+    data class TodayAppendSession(val userId: String, val date: String, val sessionId: String, val cachedSnapshotBase64: String? = null) : RuntimeCommand
     /** [billing]: a Tab is a session, so the free-plan session quota applies (null fails open). */
     data class CreateTab(val parentId: String, val id: String, val title: String, val billing: org.json.JSONObject? = null) : RuntimeCommand
     /** [includeOffline]: schedule targets, every readable computer's agents; new chats keep online agents. */
@@ -195,6 +215,12 @@ sealed interface RuntimeResult {
     data class Directory(val value: DirectoryListing) : RuntimeResult
     data class File(val value: FileContent) : RuntimeResult
     data class ConversationShare(val value: ConversationShareData) : RuntimeResult
+    data class TodayDates(val dates: List<String>) : RuntimeResult
+    data class TodayPage(val value: app.lody.android.today.TodayPageModel) : RuntimeResult
+    data class TodaySubtree(val value: app.lody.android.today.TodaySubtreeModel) : RuntimeResult
+    data class TodayCommandOutcome(val value: app.lody.android.today.TodayCommandOutcome) : RuntimeResult
+    data class TodayExtracted(val value: app.lody.android.today.TodayExtractOutput) : RuntimeResult
+    data class TodayAppended(val value: app.lody.android.today.TodayAppendResult) : RuntimeResult
     data class Pong(val healthy: Boolean) : RuntimeResult
     data class Preview(val value: BrowserPreviewReply) : RuntimeResult
     data class Device(val value: DeviceControlReply) : RuntimeResult
@@ -211,6 +237,12 @@ data class CatalogPullRequest(
     val repository: String, val number: Int, val status: String, val ci: String? = null,
     val url: String? = null, val merge: String? = null,
 )
+/**
+ * A PR link the computer has not associated yet (web `SessionPullRequestLinkListItem` pending):
+ * [reason] `checking` until GitHub confirms it, `unreadable` when the computer's GitHub account
+ * could not read it, `unsupported` for a provider Lody does not read. iOS: `SessionPullRequestLink`.
+ */
+data class CatalogPullRequestLink(val url: String, val repository: String? = null, val number: Int? = null, val reason: String)
 /** Required identity / state fields first; the rest are optional display fields (times in epoch ms). */
 data class CatalogSession(
     val id: String, val machineId: String, val projectId: String, val title: String, val status: String, val archived: Boolean, val pinned: Boolean, val createdAt: String,
@@ -218,6 +250,8 @@ data class CatalogSession(
     /** Status view metadata (display only; the runtime's layout decides tiers and order). */
     val orderKey: String? = null, val pinSectionId: String? = null, val snoozedUntil: Long? = null, val settledAt: Long? = null, val focusRestoredAt: Long? = null,
     val pullRequests: List<CatalogPullRequest> = emptyList(),
+    /** Linked PRs not yet associated, in link order (runtime `pullRequestLinks`). */
+    val pullRequestLinks: List<CatalogPullRequestLink> = emptyList(),
     /** The owning Lody user (session meta `userId`); null from caches written before the field. */
     val userId: String? = null,
     /** Opened-by relations (Home nests a chat under the one that opened it) and Tab containment. */
@@ -603,6 +637,8 @@ sealed interface RuntimeEvent {
     data class ProviderRefreshProgress(val machineId: String, val id: String, val modelName: String, val index: Int, val total: Int) : RuntimeEvent
     data class CreationChanged(val key: String = "") : RuntimeEvent
     data class SessionUpdated(val snapshot: SessionSnapshot) : RuntimeEvent
+    data class TodayPageUpdated(val page: app.lody.android.today.TodayPageModel) : RuntimeEvent
+    data class TodayDatesChanged(val workspaceId: String, val userId: String, val dates: List<String>) : RuntimeEvent
     data class CatalogUpdated(val snapshot: CatalogSnapshot) : RuntimeEvent
     data class Synced(val revision: Long, val streams: Int) : RuntimeEvent
     data class SyncFailed(val reason: String) : RuntimeEvent

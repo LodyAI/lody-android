@@ -172,8 +172,9 @@ private fun PlanCard(
                 Column(Modifier.fillMaxWidth().padding(horizontal = LodySpacing.md).padding(top = LodySpacing.md)) {
                     val parts = blocks?.blocks ?: listOf(markdown)
                     parts.forEachIndexed { index, text ->
+                        val spacing = markdownBlockSpacing(parts, index, trailingBottomDp = 12)
                         key(index) {
-                            QuotableSelection(Modifier.padding(bottom = LodySpacing.md)) { MarkdownBlock(text) }
+                            QuotableSelection(Modifier.padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)) { MarkdownBlock(text) }
                         }
                     }
                 }

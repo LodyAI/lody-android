@@ -7,6 +7,7 @@
 
 package app.lody.android.chat
 
+import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
 import app.lody.android.designsystem.LodyIconButton as IconButton
 import app.lody.android.designsystem.LodyTextButton as TextButton
 import app.lody.android.designsystem.LodyButton as Button
@@ -34,13 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -129,6 +124,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     isDraftTab: Boolean = false,
     onNewTab: ((CatalogSession) -> Unit)? = null,
     onSubmitDraftTab: ((CreateRequest) -> Unit)? = null,
+    /** Appends this conversation as a Today note mention; null hides the action. */
+    onAddToToday: (suspend () -> Unit)? = null,
+    /** Opens Today after the user taps "Open" on the "Added to Today" confirmation. */
+    onOpenToday: (() -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
     var retry by remember(id, scope) { mutableIntStateOf(0) }
@@ -609,6 +608,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var quoteEditor by remember(id) { mutableStateOf<QuoteEditing?>(null) }
     val attachLimit = stringResource(R.string.chat_attach_limit)
     val uploadFailed = stringResource(R.string.chat_attach_failed)
+    val attachUnreadable = stringResource(R.string.chat_attach_unreadable)
     val snackbar = remember { SnackbarHostState() }
     // Later / Settle / Move to Focus for the conversation, with the Later sheet, the opened
     // sub-conversation question and Undo (shared with Home).
@@ -905,13 +905,14 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val currentQuotePassage by rememberUpdatedState(quotePassage)
     val quoter = remember { { passage: String -> currentQuotePassage(passage) } }
     // Web's limits: at most 8 images and 8 files per turn; extra picks are dropped with a notice.
-    val addAttachments: (List<PendingAttachment>) -> Unit = { picked ->
+    val addAttachments: (List<PendingAttachment>, Boolean) -> Unit = { picked, unreadable ->
         val oversized = picked.filter(SessionAttachmentUploads::oversized)
         val merged = attachments + (picked - oversized.toSet())
         val kept = merged.filter { it.image }.take(8) + merged.filter { !it.image }.take(8)
         attachments = merged.filter { it in kept }
         if (oversized.isNotEmpty()) coroutines.launch { snackbar.showSnackbar(appContext.getString(R.string.chat_attach_too_large, SessionAttachmentUploads.FILE_LIMIT_MB, oversized.first().name)) }
         else if (kept.size < merged.size) coroutines.launch { snackbar.showSnackbar(attachLimit) }
+        else if (unreadable) coroutines.launch { snackbar.showSnackbar(attachUnreadable) }
     }
     // @ references (iOS `ChatMentionPanel`, Notion-style): every category is read once the
     // conversation is live (or from its parent session for a local draft Tab).
@@ -921,12 +922,26 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         mentions.load(scope) { category -> repository.mentions(scope, category, mentionSession) }
     }
     val resolver = appContext.contentResolver
+    val pickAttachments: (List<android.net.Uri>, Boolean) -> Unit = { uris, image ->
+        if (uris.isNotEmpty()) {
+            coroutines.launch {
+                val picked = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri ->
+                        try { SessionAttachmentUploads.describe(resolver, uri, image = image) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { null }
+                    }
+                }
+                addAttachments(picked, picked.size < uris.size)
+            }
+        }
+    }
     val photoPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(8),
-    ) { uris -> addAttachments(uris.mapNotNull { SessionAttachmentUploads.describe(resolver, it, image = true) }) }
+    ) { uris -> pickAttachments(uris, true) }
     val filePicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris -> addAttachments(uris.mapNotNull { SessionAttachmentUploads.describe(resolver, it, image = false) }) }
+    ) { uris -> pickAttachments(uris, false) }
     // Stop the running turn (web's composer stop button); one request at a time, never retried.
     val runningTurn = messages.lastOrNull { it.role != "user" && it.streaming }?.id
     var stopping by remember(id) { mutableStateOf(false) }
@@ -1453,6 +1468,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         )
     }
     val pullRequestPanel = bar?.pullRequest?.let(panelFor)
+    val unlinkFailed = stringResource(R.string.bar_pr_links_unlink_failed)
     // Transcript links to a file on the session's computer open its preview (Markdown and HTML
     // for now, iOS `openMessageLink`); any valid GitHub PR link opens the PR panel; other links go
     // to the browser. iOS `openPullRequestLink`.
@@ -1906,6 +1922,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var columnHeightPx by remember { mutableIntStateOf(0) }
     var chromeHeightPx by remember { mutableIntStateOf(0) }
     var bottomDockHeightPx by remember { mutableIntStateOf(0) }
+    val backdrop = rememberLodyBackdrop(colors.bgBase)
+    CompositionLocalProvider(LocalLodyBackdrop provides backdrop) {
     Scaffold(
         containerColor = colors.bgBase,
         snackbarHost = { SnackbarHost(snackbar) },
@@ -1951,6 +1969,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             )
             val top = headerRoom
             ScopedBottomInset({ with(density) { bottomDockHeightPx.toDp() } + LodySpacing.md }) { bottomInset ->
+                // The header, overlays and bottom dock float over this content; their glass samples it.
+                Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
                 if (context.session?.isTabClosed == true || all.isEmpty()) {
                     Box(Modifier.fillMaxSize().padding(top = top, bottom = bottomInset), contentAlignment = Alignment.Center) {
                         Text(stringResource(if (context.session?.isTabClosed == true) R.string.chat_tabs_all_closed else if (isDraftTab || status == "live") R.string.chat_empty else if (status == "offline") R.string.chat_offline else R.string.chat_loading), style = LodyTheme.typography.body, color = colors.textSecondary)
@@ -2005,6 +2025,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             }) else null,
                             shareSelection = transcriptShareSelection,
                         ) }
+                }
                 }
             }
             val closedOrDraft = context.session?.isTabClosed == true || creationUnconfirmed || isDraftTab
@@ -2131,6 +2152,23 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                             }
                                         },
                                         onCopied = { coroutines.launch { snackbar.showSnackbar(it) } },
+                                        // Every GitHub PR opens the PR panel, as transcript links do; another provider opens in the browser.
+                                        onOpenLink = { link ->
+                                            val target = link.repository?.let { repo -> link.number?.let { PullRequestLink(repo, it) } }
+                                            if (target != null) linkedPullRequest = target else runCatching { browser.openUri(link.url) }
+                                        },
+                                        onUnlink = { url ->
+                                            coroutines.launch {
+                                                try {
+                                                    repository.unlinkPullRequest(scope, id, url)
+                                                } catch (cancelled: CancellationException) {
+                                                    throw cancelled
+                                                } catch (_: Exception) {
+                                                    snackbar.currentSnackbarData?.dismiss()
+                                                    snackbar.showSnackbar(unlinkFailed)
+                                                }
+                                            }
+                                        },
                                     )
                                 }
                                 val displayModelId = capability?.resolvedModelId(rawModelId, optionValues)
@@ -2209,19 +2247,48 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     }
                 }
             }
+            val todayAddedText = stringResource(R.string.today_added_toast)
+            val todayOpenAction = stringResource(R.string.today_open_action)
+            val todayAddFailedText = stringResource(R.string.today_error_add_failed)
+            val todayE2eeBlockedText = stringResource(R.string.today_e2ee_blocked_toast)
+            val triggerAddToToday: (() -> Unit)? = if (onAddToToday != null && !isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace) {
+                {
+                    coroutines.launch {
+                        try {
+                            onAddToToday()
+                            val result = snackbar.showSnackbar(
+                                message = todayAddedText,
+                                actionLabel = if (onOpenToday != null) todayOpenAction else null,
+                                duration = androidx.compose.material3.SnackbarDuration.Short,
+                            )
+                            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                                onOpenToday?.invoke()
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (e: app.lody.android.auth.AuthFailure) {
+                            snackbar.showSnackbar(if (e.message == "workspace_e2ee_unsupported") todayE2eeBlockedText else todayAddFailedText)
+                        } catch (_: Exception) {
+                            snackbar.showSnackbar(todayAddFailedText)
+                        }
+                    }
+                }
+            } else null
             // Drawn after the bottom dock so `ChatHeader` stays above `pageBottomFade()` on cramped viewports.
             ChatHeader(context.title, context.tabs, context.closedTabs, id, false, changingTab, onBack, onSelectTab, createTab, changeTab, context.machineName, machineOnline, loadMachine,
                 onBrowseFiles = if (!isDraftTab && ProjectFiles.browsable(context.session, creationUnconfirmed)) ({ browsingFiles = true }) else null,
                 previews = previewMenu.takeIf { !isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace },
                 status = statusMenu.takeUnless { isDraftTab },
                 onShareImage = if (!isDraftTab && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace && !selectingForShare) startShareImage else null,
-                shareBusy = shareLoading)
+                shareBusy = shareLoading,
+                onAddToToday = triggerAddToToday)
             if (creationNotice != null) {
                 Text(creationNotice,
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = top).padding(horizontal = TranscriptMargin),
                     style = LodyTheme.typography.footnote, color = colors.textSecondary)
             }
         }
+    }
     }
     if (sharePreviewOpen && shareSelectionData != null && selectedShareMessages.isNotEmpty()) {
         val currentShareData = shareSelectionData!!
@@ -2435,9 +2502,12 @@ private fun ScopedOverlayVisibility(crowded: () -> Boolean, content: @Composable
     if (!crowded()) content()
 }
 
+/** Visual inset on each side of the 40 dp back button circle inside its 48 dp touch target. */
+private val BackButtonVisualInset = (LodySize.controlLg - LodySize.controlMd) / 2
+
 /** Floating header: title over the tappable machine subtitle, with conditional Tabs and More. */
 @Composable
-internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false) {
+internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null) {
     var expanded by remember(currentId) { mutableStateOf(false) }
     var history by remember(currentId) { mutableStateOf(false) }
     var restoringId by remember(currentId) { mutableStateOf<String?>(null) }
@@ -2462,11 +2532,11 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
         horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
     ) {
         RoundButton(LodyIcons.Back, stringResource(R.string.chat_back), visualSize = LodySize.controlMd, onClick = onBack)
-        Column(Modifier.weight(1f)) {
-            ConversationTitle(title)
+        Column(Modifier.weight(1f).padding(end = BackButtonVisualInset)) {
+            key(currentId) { ConversationTitle(title) }
             if (machine.isNotBlank()) MachineItem(machine, machineOnline, loadMachine)
         }
-        Row(Modifier.clip(CircleShape).background(colors.bgOverlay).border(0.5.dp, colors.borderSubtle, CircleShape), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.lodyFloatingCapsule(), verticalAlignment = Alignment.CenterVertically) {
             Box {
                 if (tabs.any { !it.parentSessionId.isNullOrBlank() }) IconButton(onClick = { history = false; expanded = !expanded }, modifier = Modifier.size(LodySize.controlLg)
                     .semantics { contentDescription = title }) {
@@ -2560,6 +2630,8 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                         if (onShareImage != null) DropdownMenuItem(text = { Text(stringResource(R.string.share_image_action)) },
                             enabled = !shareBusy,
                             leadingIcon = { Icon(LodyIcons.Image, null) }, onClick = { more = false; onShareImage() })
+                        if (onAddToToday != null) DropdownMenuItem(text = { Text(stringResource(R.string.today_action_add_to_today)) },
+                            leadingIcon = { Icon(LodyIcons.CalendarPlus, null) }, onClick = { more = false; onAddToToday() })
                         DropdownMenuItem(text = { Text(stringResource(R.string.chat_new_tab)) }, enabled = !creating && busy == null,
                             leadingIcon = { Icon(LodyIcons.Plus, null) }, onClick = { more = false; onNewTab() })
                         if (closedTabs.isNotEmpty()) DropdownMenuItem(text = { Text(stringResource(R.string.chat_closed_tabs)) },
@@ -2581,35 +2653,14 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
     }
 }
 
-/** Mask only overflowing glyphs; Text retains the complete title in accessibility semantics. */
+/** Horizontally scrollable single-line title with edge fades; full title stays in accessibility semantics. */
 @Composable
 internal fun ConversationTitle(title: String, modifier: Modifier = Modifier) {
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    var overflowing by remember(title, rtl) { mutableStateOf(false) }
-    Text(
-        title,
+    LodyScrollingFadingText(
+        text = title,
         style = LodyTheme.typography.bodyEmphasis,
         color = LodyTheme.colors.textPrimary,
-        maxLines = 1,
-        softWrap = false,
-        overflow = TextOverflow.Clip,
-        onTextLayout = { overflowing = it.didOverflowWidth },
-        modifier = modifier.fillMaxWidth()
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                if (overflowing && size.width > 0f) {
-                    val fade = LodySpacing.xl.toPx().coerceAtMost(size.width)
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = if (rtl) listOf(Color.Transparent, Color.Black) else listOf(Color.Black, Color.Transparent),
-                            startX = if (rtl) 0f else size.width - fade,
-                            endX = if (rtl) fade else size.width,
-                        ),
-                        blendMode = BlendMode.DstIn,
-                    )
-                }
-            },
+        modifier = modifier.fillMaxWidth(),
     )
 }
 
@@ -2860,35 +2911,21 @@ internal fun ChatComposer(
                     onRemoveKept = onRemoveKeptAttachment,
                 )
             }
-            // Picked attachments, one removable chip each, then quote cards, above the prompt (web / iOS attachment stack).
+            // Picked attachments (thumbnail / file tiles) and quote cards above the prompt (web / iOS attachment stack).
             androidx.compose.animation.AnimatedVisibility(
                 attachments.isNotEmpty() || quotes.isNotEmpty(),
                 enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
                 exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
             ) {
-                val remove = stringResource(R.string.chat_attach_remove)
-                androidx.compose.foundation.lazy.LazyRow(
-                    Modifier.fillMaxWidth().padding(horizontal = LodySpacing.xs, vertical = LodySpacing.xs),
-                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
-                ) {
-                    items(attachments, key = { it.id }) { item ->
-                        AttachmentChip(item.name, item.image, Modifier.animateItem()) {
-                            Box(
-                                Modifier
-                                    .size(LodySize.controlSm)
-                                    .clip(CircleShape)
-                                    .clickable(role = Role.Button) { onRemoveAttachment(item.id) }
-                                    .semantics { contentDescription = "$remove ${item.name}" },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(LodyIcons.Close, contentDescription = null, tint = colors.iconTertiary, modifier = Modifier.size(LodyIconSize.xs))
-                            }
-                        }
-                    }
-                    items(quotes, key = { "quote:${it.id}" }) { card ->
-                        QuoteCardChip(card, onOpen = { onOpenQuote(card) }, onRemove = { onRemoveQuote(card.id) }, modifier = Modifier.animateItem())
-                    }
-                }
+                ComposerAttachmentStrip(
+                    attachments = attachments,
+                    onRemoveAttachment = onRemoveAttachment,
+                    removeEnabled = active,
+                    contentPadding = PaddingValues(horizontal = LodySpacing.sm, vertical = LodySpacing.xs),
+                    quotes = quotes,
+                    onOpenQuote = onOpenQuote,
+                    onRemoveQuote = onRemoveQuote,
+                )
             }
             // At rest the line holds +, the prompt, the agent's mark ⌄ and Send; open, only the prompt.
             Row(Modifier.fillMaxWidth().heightIn(min = LodySize.controlLg - LodySpacing.xs * 2), verticalAlignment = Alignment.CenterVertically) {
@@ -3030,8 +3067,12 @@ internal fun ChatActionBar(
     onOpenWorkspaceChanges: ((DiffScope) -> Unit)? = null,
     /** Reads the uncommitted list for the menu's row and ± counts; null or a failure hides them. */
     loadUncommittedTotals: (suspend () -> UncommittedSummary?)? = null,
+    /** Opens one linked PR's panel (another provider opens in the browser). */
+    onOpenLink: ((SessionInfoBar.LinkItem) -> Unit)? = null,
+    /** Writes the user's unlink record for one linked PR URL. */
+    onUnlink: ((String) -> Unit)? = null,
 ) {
-    val context = bar.group != null || bar.pullRequest != null || bar.branch.isNotEmpty() || bar.repository.isNotEmpty()
+    val context = bar.group != null || bar.links.isNotEmpty() || bar.branch.isNotEmpty() || bar.repository.isNotEmpty()
     val diff = bar.hasDiff
     if (!context && !diff && bar.actions.isEmpty() && relations == null && devices == null) return
     @Composable fun Leading(diffDot: Boolean, labelMax: Dp, modifier: Modifier = Modifier) {
@@ -3040,7 +3081,8 @@ internal fun ChatActionBar(
             relations?.invoke()
             if (bar.group != null) GroupContextItem(bar, bar.group, diffDot, onCopied, panelFor, labelMax)
             else if (context || diff) ContextItem(bar, diffDot, onCopied, pullRequestPanel, busy = pullRequestBusy, labelMax = labelMax,
-                onOpenWorkspaceChanges = onOpenWorkspaceChanges, loadUncommittedTotals = loadUncommittedTotals)
+                onOpenWorkspaceChanges = onOpenWorkspaceChanges, loadUncommittedTotals = loadUncommittedTotals,
+                onOpenLink = onOpenLink, onUnlink = onUnlink)
         }
     }
     @Composable fun Action() {
@@ -3192,6 +3234,8 @@ private fun ContextItem(
     labelMax: Dp = 160.dp,
     onOpenWorkspaceChanges: ((DiffScope) -> Unit)? = null,
     loadUncommittedTotals: (suspend () -> UncommittedSummary?)? = null,
+    onOpenLink: ((SessionInfoBar.LinkItem) -> Unit)? = null,
+    onUnlink: ((String) -> Unit)? = null,
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
@@ -3199,11 +3243,16 @@ private fun ContextItem(
     var open by remember { mutableStateOf(false) }
     val pr = bar.pullRequest
     val verdict = ciVerdict(pr?.ci)
-    val label = pr?.let { "#${it.number}" } ?: bar.branch.ifEmpty { bar.repository.substringAfterLast('/') }
+    // One PR keeps the View PR row; more, or links GitHub has not confirmed, list every PR (web's
+    // linked-PR list). Either way each PR can be opened, copied or unlinked.
+    val listed = bar.links.size > 1 || bar.links.any { it.pullRequest == null }
+    val lead = bar.links.firstOrNull()
+    val label = pr?.let { "#${it.number}" } ?: lead?.let { link -> link.number?.let { "#$it" } ?: "PR" }
+        ?: bar.branch.ifEmpty { bar.repository.substringAfterLast('/') }
     val copied = stringResource(R.string.bar_branch_copied)
     val diff = bar.hasDiff
     val counts = workspaceDiffLabel(bar)
-    val showsContext = pr != null || bar.branch.isNotEmpty() || bar.repository.isNotEmpty()
+    val showsContext = lead != null || bar.branch.isNotEmpty() || bar.repository.isNotEmpty()
     val description = listOfNotNull(bar.repository, bar.branch, label, verdict, counts.takeIf { diff })
         .filter { it.isNotEmpty() }.distinct().joinToString(", ")
     var sheet by remember { mutableStateOf(false) }
@@ -3241,6 +3290,7 @@ private fun ContextItem(
             if (showsContext) {
                 if (pr != null && busy) CircularProgressIndicator(Modifier.size(LodyIconSize.sm), strokeWidth = 2.dp, color = colors.iconSecondary)
                 else if (pr != null) app.lody.android.designsystem.LodyPullRequestIcon(pr.status, pr.ci)
+                else if (lead != null) Icon(LodyIcons.PullRequest, contentDescription = null, tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
                 else Icon(LodyIcons.Branch, contentDescription = null, tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
                 Text(label, style = type.subhead, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                     // Not weighted: the fitting probe measures unbounded, where a weight would read as zero.
@@ -3250,7 +3300,7 @@ private fun ContextItem(
                 val style = type.subhead.copy(fontFeatureSettings = "tnum")
                 WorkspaceDiffSummary(bar.added, bar.removed, bar.files, style)
             }
-            val optionCount = (if (pr != null) 1 else 0) + changeScopes.size + (if (bar.branch.isNotEmpty()) 1 else 0)
+            val optionCount = bar.links.size + changeScopes.size + (if (bar.branch.isNotEmpty()) 1 else 0)
             if (optionCount > 1) {
                 Icon(LodyIcons.Expand, contentDescription = null, tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
             }
@@ -3275,7 +3325,7 @@ private fun ContextItem(
                     }
                 }
             }
-            if (pr != null) {
+            if (pr != null && !listed) {
                 DropdownMenuItem(
                     text = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3284,8 +3334,13 @@ private fun ContextItem(
                         }
                     },
                     leadingIcon = { app.lody.android.designsystem.LodyPullRequestIcon(pr.status, pr.ci, size = LodyIconSize.md) },
+                    trailingIcon = lead?.let { link -> { PullRequestLinkMenu(link, "#${pr.number}", onCopied, onUnlink) { open = false } } },
                     onClick = { open = false; sheet = true },
                 )
+            }
+            if (listed) PullRequestLinkList(bar, onCopied, onUnlink) { link ->
+                open = false
+                if (link.pullRequest != null && link.pullRequest == pr) sheet = true else onOpenLink?.invoke(link)
             }
             changeScopes.forEach { diffScope ->
                 val uncommitted = diffScope == DiffScope.Uncommitted
@@ -3312,6 +3367,113 @@ private fun ContextItem(
                     enabled = onOpenWorkspaceChanges != null,
                 )
             }
+        }
+    }
+}
+
+/**
+ * Web `SessionPullRequestLinksPanel`, inside the context menu: every PR across repositories, the
+ * primary first, then other PRs and links GitHub has not confirmed with their reason. A row opens
+ * the PR panel; its trailing menu opens it on GitHub, copies its link or unlinks it.
+ */
+@Composable
+private fun PullRequestLinkList(
+    bar: SessionInfoBar,
+    onCopied: (String) -> Unit,
+    onUnlink: ((String) -> Unit)?,
+    onOpen: (SessionInfoBar.LinkItem) -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val type = LodyTheme.typography
+    Row(Modifier.padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs), horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
+        Text(stringResource(R.string.bar_pr_links_title), style = type.footnote, color = colors.textSecondary)
+        Text("${bar.links.size}", style = type.footnote, color = colors.textTertiary)
+    }
+    val states = mapOf(
+        "open" to stringResource(R.string.home_pr_open), "merged" to stringResource(R.string.home_pr_merged),
+        "closed" to stringResource(R.string.home_pr_closed), "draft" to stringResource(R.string.home_pr_draft),
+    )
+    val reasons = mapOf(
+        "checking" to stringResource(R.string.bar_pr_links_checking), "unreadable" to stringResource(R.string.bar_pr_links_unreadable),
+        "unsupported" to stringResource(R.string.bar_pr_links_unsupported),
+    )
+    bar.links.forEach { link ->
+        val label = pullRequestLinkLabel(link, bar.repository)
+        val pr = link.pullRequest
+        val subtitle = if (pr != null) listOfNotNull(states[pr.status], ciVerdict(pr.ci)).joinToString(" · ") else reasons[link.reason].orEmpty()
+        DropdownMenuItem(
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
+                        Text(label, style = type.body.copy(fontFeatureSettings = "tnum"), maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                            modifier = Modifier.weight(1f, fill = false))
+                        if (link.primary) Text(
+                            stringResource(R.string.bar_pr_links_primary), style = type.caption, color = colors.textSecondary,
+                            modifier = Modifier.background(colors.fillSecondary, RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
+                    if (subtitle.isNotEmpty()) Text(subtitle, style = type.footnote, color = colors.textSecondary, maxLines = if (pr == null) 3 else 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            },
+            leadingIcon = {
+                if (pr != null) app.lody.android.designsystem.LodyPullRequestIcon(pr.status, pr.ci, size = LodyIconSize.md)
+                else Icon(if (link.reason == "checking") LodyIcons.Clock else LodyIcons.Alert, contentDescription = null,
+                    tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.md))
+            },
+            trailingIcon = { PullRequestLinkMenu(link, label, onCopied, onUnlink.takeIf { link.reason != "unsupported" }) {} },
+            onClick = { onOpen(link) },
+        )
+    }
+}
+
+/** `#12` in the conversation's repository, `owner/repo#12` elsewhere, the URL when unreadable. */
+internal fun pullRequestLinkLabel(link: SessionInfoBar.LinkItem, repository: String): String {
+    val number = link.number ?: return link.url
+    val repo = link.repository ?: return link.url
+    return if (repo.equals(repository, ignoreCase = true)) "#$number" else "$repo#$number"
+}
+
+/** One linked PR's actions: open it on GitHub, copy its link, unlink it from the conversation. */
+@Composable
+private fun PullRequestLinkMenu(
+    link: SessionInfoBar.LinkItem,
+    label: String,
+    onCopied: (String) -> Unit,
+    onUnlink: ((String) -> Unit)?,
+    onDone: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val browser = androidx.compose.ui.platform.LocalUriHandler.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val copied = stringResource(R.string.preview_link_copied)
+    var open by remember(link.url) { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(LodyIcons.More, contentDescription = "${stringResource(R.string.chat_queue_more_actions)}: $label",
+                tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
+        }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.bar_open_github)) },
+                leadingIcon = { Icon(LodyIcons.ExternalLink, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
+                onClick = { open = false; onDone(); runCatching { browser.openUri(link.url) } },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.preview_copy_link)) },
+                leadingIcon = { Icon(LodyIcons.Link, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
+                onClick = {
+                    open = false
+                    onDone()
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(link.url))
+                    onCopied(copied)
+                },
+            )
+            if (onUnlink != null) DropdownMenuItem(
+                text = { Text(stringResource(R.string.bar_pr_links_unlink), color = colors.dangerDefault) },
+                leadingIcon = { Icon(LodyIcons.Trash, contentDescription = null, tint = colors.dangerDefault, modifier = Modifier.size(LodyIconSize.md)) },
+                onClick = { open = false; onDone(); onUnlink(link.url) },
+            )
         }
     }
 }

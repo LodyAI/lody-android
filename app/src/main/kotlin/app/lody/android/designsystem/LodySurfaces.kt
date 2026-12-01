@@ -13,8 +13,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 
 /**
- * Hairline outline for floating capsules and popovers: softened in light mode so `#D2D2D2` on
- * white matches iOS glass edges, while dark mode keeps full `borderSubtle` contrast.
+ * Hairline outline for popovers, and for floating capsules where glass is unsupported: softened in
+ * light mode so `#D2D2D2` on white matches iOS glass edges, while dark mode keeps full
+ * `borderSubtle` contrast.
  */
 @Composable
 fun lodyFloatingOutlineColor(): Color {
@@ -22,10 +23,17 @@ fun lodyFloatingOutlineColor(): Color {
     return if (colors.bgOverlay.luminance() > 0.5f) colors.borderSubtle.copy(alpha = 0.5f) else colors.borderSubtle
 }
 
+/** Whether the active palette is the dark one, which the glass tones differently. */
+@Composable
+internal fun lodyNight(): Boolean = LodyTheme.colors.bgBase.luminance() < 0.5f
+
 /**
- * Floating surface with drop shadow, overlay fill (optionally translucent via [surfaceAlpha]), and
- * optional hairline outline — the Android stand-in for iOS Liquid Glass surfaces. Apply before
- * padding so the surface wraps the content.
+ * Floating surface: the Android counterpart of iOS Liquid Glass. On API 33+ it is glass
+ * (`LodyGlass.kt`), which draws its own tone, edge and shadow, so [elevation], [outline] and
+ * [surfaceAlpha] apply only below API 33, where the surface is the overlay fill (optionally
+ * translucent) with a drop shadow and hairline outline. [press], 0 to 1, whitens the glass as a
+ * pressed iOS bar does. Apply before padding so the surface wraps the content; content is clipped
+ * to [shape].
  */
 @Composable
 fun Modifier.lodyFloatingSurface(
@@ -33,21 +41,32 @@ fun Modifier.lodyFloatingSurface(
     elevation: LodyElevation = LodyElevations.sm,
     outline: Boolean = true,
     surfaceAlpha: Float = 1f,
+    press: Float = 0f,
 ): Modifier {
     val colors = LodyTheme.colors
+    if (lodyGlassSupported) {
+        val page = LocalLodyGlassPage.current ?: colors.bgBase
+        return lodyGlass(LocalLodyBackdrop.current, shape, page, lodyNight(), press).clip(shape)
+    }
     val surface = dropShadow(shape, elevation.shadow())
         .clip(shape)
         .background(colors.bgOverlay.copy(alpha = surfaceAlpha), shape)
     return if (outline) surface.border(0.5.dp, lodyFloatingOutlineColor(), shape) else surface
 }
 
-/**
- * The floating bar-item surface: overlay fill, hairline outline and the small shadow, the Android
- * stand-in for iOS `LodyGlass` capsules. Apply before padding so the surface wraps the content.
- */
+/** A capsule [lodyFloatingSurface], for bar items and round controls. */
 @Composable
 fun Modifier.lodyFloatingCapsule(
     elevation: LodyElevation = LodyElevations.sm,
     outline: Boolean = true,
     surfaceAlpha: Float = 1f,
-): Modifier = lodyFloatingSurface(CircleShape, elevation, outline, surfaceAlpha)
+    press: Float = 0f,
+): Modifier = lodyFloatingSurface(CircleShape, elevation, outline, surfaceAlpha, press)
+
+/**
+ * The selection inside a floating surface (a selected tab): drawn from the glass around it on
+ * API 33+, otherwise a `fillSelected` fill. Apply before the selection's own clip and content.
+ */
+@Composable
+fun Modifier.lodyFloatingSelection(shape: Shape = CircleShape, alpha: () -> Float = { 1f }): Modifier =
+    lodyGlassMark(shape, LodyTheme.colors.fillSelected, lodyNight(), alpha)

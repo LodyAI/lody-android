@@ -1,5 +1,6 @@
 package app.lody.android.chat
 
+import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
@@ -45,7 +46,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -63,9 +63,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -91,12 +93,15 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import app.lody.android.R
+import app.lody.android.designsystem.LodyColors
+import app.lody.android.designsystem.LodyElevations
 import app.lody.android.designsystem.LodyIconButton
 import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.designsystem.shadow
 import app.lody.android.runtime.TurnImage
 import app.lody.android.runtime.TurnItem
 import kotlinx.coroutines.CancellationException
@@ -159,6 +164,17 @@ private val AttachmentTileHeight = 76.dp
 
 /** How many cards of a stack are drawn; the rest wait behind, loaded as they come up. */
 private const val VisibleDepth = 3
+
+/**
+ * Opaque card fill for image placeholders and stacks (matching iOS opaque `.lodyInset`).
+ * Compositing `bgSunken` onto `bgBase` preserves the single-card look while stopping stacked
+ * cards and transparent PNGs from bleeding through each other.
+ */
+internal fun imageCardSurfaceColor(colors: LodyColors): Color =
+    colors.bgSunken.compositeOver(colors.bgBase)
+
+/** Only the top card of a fanned stack renders loading/failure chrome; back cards preload silently. */
+internal fun imageStackShowsCardStatus(depth: Int): Boolean = depth == 0
 
 @Composable
 private fun ImageStack(images: List<TurnImage>, top: Int, onTop: (Int) -> Unit, onOpen: (Int) -> Unit) {
@@ -253,7 +269,9 @@ private fun ImageStack(images: List<TurnImage>, top: Int, onTop: (Int) -> Unit, 
                                     scaleX = scale
                                     scaleY = scale
                                     alpha = if (depth < VisibleDepth || offset.value != 0f) 1f else (VisibleDepth - animated).coerceIn(0f, 1f)
-                                },
+                                }
+                                .dropShadow(CardShape, LodyElevations.card.shadow()),
+                            showStatus = imageStackShowsCardStatus(depth),
                         )
                     }
                 }
@@ -273,7 +291,7 @@ private fun ImageStack(images: List<TurnImage>, top: Int, onTop: (Int) -> Unit, 
 @Composable
 private fun ImageCard(
     image: TurnImage, load: Boolean, scale: ContentScale, modifier: Modifier,
-    compact: Boolean = false, onOpen: (() -> Unit)? = null,
+    compact: Boolean = false, showStatus: Boolean = true, onOpen: (() -> Unit)? = null,
 ) {
     val source = LocalSessionImages.current
     val colors = LodyTheme.colors
@@ -294,12 +312,12 @@ private fun ImageCard(
         else -> Modifier
     }
     Box(
-        modifier.clip(CardShape).background(colors.bgSunken).border(0.5.dp, colors.borderSubtle, CardShape).then(action),
+        modifier.clip(CardShape).background(imageCardSurfaceColor(colors)).border(0.5.dp, colors.borderSubtle, CardShape).then(action),
         contentAlignment = Alignment.Center,
     ) {
         bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = scale) }
-        if (bitmap == null && !failed && load) CircularProgressIndicator(Modifier.size(LodyIconSize.md), strokeWidth = 2.dp, color = colors.iconSecondary)
-        if (failed) {
+        if (showStatus && bitmap == null && !failed && load) CircularProgressIndicator(Modifier.size(LodyIconSize.md), strokeWidth = 2.dp, color = colors.iconSecondary)
+        if (showStatus && failed) {
             // A compact tile has no room for a caption: a circled exclamation, tapped to retry.
             if (compact) {
                 Icon(LodyIcons.Alert, contentDescription = null, modifier = Modifier.size(LodyIconSize.lg), tint = colors.dangerDefault)
@@ -318,6 +336,17 @@ private fun ImageCard(
 /** App-owned media backdrop: the soft dark canvas, never pure black. */
 private val ViewerCanvas = Color(0xFF111113)
 
+private interface ViewerImage {
+    val id: String
+    val fileName: String
+    val available: Boolean
+    val allowSave: Boolean
+    val declaredMime: String?
+    fun cached(full: Boolean): ImageBitmap?
+    suspend fun bitmap(full: Boolean): ImageBitmap
+    suspend fun original(): ByteArray?
+}
+
 /**
  * Full-screen viewer (iOS `ChatImagePreview`): pages through the turn's images, pinch and
  * double-tap zoom, a tap toggles the controls, swiping down (or up) closes it, and a long press
@@ -325,105 +354,152 @@ private val ViewerCanvas = Color(0xFF111113)
  */
 @Composable
 internal fun ImageViewer(images: List<TurnImage>, start: Int, onDismiss: (Int) -> Unit) {
-    val pager = rememberPagerState(initialPage = start) { images.size }
-    Dialog(
-        onDismissRequest = { onDismiss(pager.currentPage) },
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
-        val context = LocalContext.current
-        val source = LocalSessionImages.current
-        val coroutines = rememberCoroutineScope()
-        val density = LocalDensity.current
-        var chrome by remember { mutableStateOf(true) }
-        var zoomed by remember { mutableStateOf(false) }
-        var menuAt by remember { mutableStateOf<Offset?>(null) }
-        val dragY = remember { Animatable(0f) }
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val heightPx = with(density) { maxHeight.toPx() }
-            val progress = (abs(dragY.value) / (heightPx * 0.5f)).coerceIn(0f, 1f)
-            val closeThreshold = with(density) { 100.dp.toPx() }
-            Box(
-                Modifier.fillMaxSize().background(ViewerCanvas.copy(alpha = 1f - progress))
-                    .draggable(
-                        rememberDraggableState { delta -> coroutines.launch { dragY.snapTo(dragY.value + delta) } },
-                        Orientation.Vertical,
-                        enabled = !zoomed,
-                        onDragStopped = { velocity ->
-                            coroutines.launch {
-                                if (abs(dragY.value) > closeThreshold || abs(velocity) > 1500f) {
-                                    dragY.animateTo(if (dragY.value + velocity * 0.05f >= 0) heightPx else -heightPx, tween(180))
-                                    onDismiss(pager.currentPage)
-                                } else {
-                                    dragY.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 500f))
+    val source = LocalSessionImages.current
+    val items = remember(images, source) {
+        images.map { image ->
+            object : ViewerImage {
+                override val id: String = image.id
+                override val fileName: String = image.fileName
+                override val available: Boolean get() = source != null
+                override val allowSave: Boolean = true
+                override val declaredMime: String? = null
+                override fun cached(full: Boolean) = source?.cached(image, full = full)
+                override suspend fun bitmap(full: Boolean) =
+                    source?.bitmap(image, full = full) ?: throw SessionImageFailure("unavailable")
+                override suspend fun original() = source?.original(image)
+            }
+        }
+    }
+    MediaImageViewer(items, start, onDismiss)
+}
+
+/** Full-screen viewer for picked local composer image attachments before upload. */
+@Composable
+internal fun PendingImageViewer(images: List<PendingAttachment>, start: Int, onDismiss: (Int) -> Unit) {
+    val resolver = LocalContext.current.contentResolver
+    val items = remember(images, resolver) {
+        images.map { item ->
+            object : ViewerImage {
+                override val id: String = item.id
+                override val fileName: String = item.name
+                override val available: Boolean = true
+                override val allowSave: Boolean = false
+                override val declaredMime: String? = item.mime.ifBlank { null }
+                override fun cached(full: Boolean) = LocalAttachmentImages.cached(item.uri, full = full)
+                override suspend fun bitmap(full: Boolean) = LocalAttachmentImages.bitmap(resolver, item.uri, full = full)
+                override suspend fun original() = LocalAttachmentImages.readBytes(resolver, item.uri)
+            }
+        }
+    }
+    MediaImageViewer(items, start, onDismiss)
+}
+
+@Composable
+private fun MediaImageViewer(images: List<ViewerImage>, start: Int, onDismiss: (Int) -> Unit) {
+    if (images.isNotEmpty()) {
+        val pager = rememberPagerState(initialPage = start.coerceIn(0, images.lastIndex)) { images.size }
+        Dialog(
+            onDismissRequest = { onDismiss(pager.currentPage) },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            val context = LocalContext.current
+            val coroutines = rememberCoroutineScope()
+            val density = LocalDensity.current
+            var chrome by remember { mutableStateOf(true) }
+            var zoomed by remember { mutableStateOf(false) }
+            var menuAt by remember { mutableStateOf<Offset?>(null) }
+            val dragY = remember { Animatable(0f) }
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val heightPx = with(density) { maxHeight.toPx() }
+                val progress = (abs(dragY.value) / (heightPx * 0.5f)).coerceIn(0f, 1f)
+                val closeThreshold = with(density) { 100.dp.toPx() }
+                Box(
+                    Modifier.fillMaxSize().background(ViewerCanvas.copy(alpha = 1f - progress))
+                        .draggable(
+                            rememberDraggableState { delta -> coroutines.launch { dragY.snapTo(dragY.value + delta) } },
+                            Orientation.Vertical,
+                            enabled = !zoomed,
+                            onDragStopped = { velocity ->
+                                coroutines.launch {
+                                    if (abs(dragY.value) > closeThreshold || abs(velocity) > 1500f) {
+                                        dragY.animateTo(if (dragY.value + velocity * 0.05f >= 0) heightPx else -heightPx, tween(180))
+                                        onDismiss(pager.currentPage)
+                                    } else {
+                                        dragY.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 500f))
+                                    }
+                                }
+                            },
+                        ),
+                ) {
+                    HorizontalPager(
+                        pager,
+                        Modifier.fillMaxSize().graphicsLayer {
+                            translationY = dragY.value
+                            val scale = 1f - progress * 0.3f
+                            scaleX = scale
+                            scaleY = scale
+                        },
+                        beyondViewportPageCount = 1,
+                        userScrollEnabled = !zoomed,
+                        pageSpacing = 16.dp,
+                        key = { images[it].id },
+                    ) { page ->
+                        ZoomablePage(
+                            images[page],
+                            current = page == pager.currentPage,
+                            onZoom = { if (page == pager.currentPage) zoomed = it },
+                            onTap = { chrome = !chrome },
+                            onLongPress = { menuAt = it },
+                        )
+                    }
+                    AnimatedVisibility(chrome && progress == 0f, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+                        Row(
+                            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = LodySpacing.sm, vertical = LodySpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ViewerButton(LodyIcons.Close, stringResource(R.string.chat_image_close)) { onDismiss(pager.currentPage) }
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                if (images.size > 1) {
+                                    Text(
+                                        stringResource(R.string.chat_image_page, pager.currentPage + 1, images.size),
+                                        modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
+                                            .padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs),
+                                        style = LodyTheme.typography.footnote, color = Color.White,
+                                    )
                                 }
                             }
-                        },
-                    ),
-            ) {
-                HorizontalPager(
-                    pager,
-                    Modifier.fillMaxSize().graphicsLayer {
-                        translationY = dragY.value
-                        val scale = 1f - progress * 0.3f
-                        scaleX = scale
-                        scaleY = scale
-                    },
-                    beyondViewportPageCount = 1,
-                    userScrollEnabled = !zoomed,
-                    pageSpacing = 16.dp,
-                    key = { images[it].id },
-                ) { page ->
-                    ZoomablePage(
-                        images[page],
-                        current = page == pager.currentPage,
-                        onZoom = { if (page == pager.currentPage) zoomed = it },
-                        onTap = { chrome = !chrome },
-                        onLongPress = { menuAt = it },
-                    )
-                }
-                AnimatedVisibility(chrome && progress == 0f, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
-                    Row(
-                        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = LodySpacing.sm, vertical = LodySpacing.xs),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ViewerButton(LodyIcons.Close, stringResource(R.string.chat_image_close)) { onDismiss(pager.currentPage) }
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            if (images.size > 1) {
-                                Text(
-                                    stringResource(R.string.chat_image_page, pager.currentPage + 1, images.size),
-                                    modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
-                                        .padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs),
-                                    style = LodyTheme.typography.footnote, color = Color.White,
+                            ViewerButton(LodyIcons.Share, stringResource(R.string.chat_image_share)) {
+                                images.getOrNull(pager.currentPage)?.let { image ->
+                                    ImageActions.run(context, image, ImageActions.Kind.SHARE, coroutines)
+                                }
+                            }
+                        }
+                    }
+                    // Long-press menu, anchored where the finger was.
+                    val at = menuAt
+                    Box(Modifier.offset { IntOffset(at?.x?.toInt() ?: 0, at?.y?.toInt() ?: 0) }.size(1.dp)) {
+                        DropdownMenu(expanded = at != null, onDismissRequest = { menuAt = null }, offset = DpOffset(0.dp, 0.dp)) {
+                            val image = images.getOrNull(pager.currentPage)
+                            if (image != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.chat_image_copy)) },
+                                    leadingIcon = { Icon(LodyIcons.Copy, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
+                                    onClick = { menuAt = null; ImageActions.run(context, image, ImageActions.Kind.COPY, coroutines) },
+                                )
+                                if (image.allowSave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.chat_image_save)) },
+                                        leadingIcon = { Icon(LodyIcons.Download, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
+                                        onClick = { menuAt = null; ImageActions.run(context, image, ImageActions.Kind.SAVE, coroutines) },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.chat_image_share)) },
+                                    leadingIcon = { Icon(LodyIcons.Share, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
+                                    onClick = { menuAt = null; ImageActions.run(context, image, ImageActions.Kind.SHARE, coroutines) },
                                 )
                             }
                         }
-                        ViewerButton(LodyIcons.Share, stringResource(R.string.chat_image_share)) {
-                            ImageActions.run(context, source, images[pager.currentPage], ImageActions.Kind.SHARE, coroutines)
-                        }
-                    }
-                }
-                // Long-press menu, anchored where the finger was.
-                val at = menuAt
-                Box(Modifier.offset { IntOffset(at?.x?.toInt() ?: 0, at?.y?.toInt() ?: 0) }.size(1.dp)) {
-                    DropdownMenu(expanded = at != null, onDismissRequest = { menuAt = null }, offset = DpOffset(0.dp, 0.dp)) {
-                        val image = images[pager.currentPage]
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.chat_image_copy)) },
-                            leadingIcon = { Icon(LodyIcons.Copy, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
-                            onClick = { menuAt = null; ImageActions.run(context, source, image, ImageActions.Kind.COPY, coroutines) },
-                        )
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.chat_image_save)) },
-                                leadingIcon = { Icon(LodyIcons.Download, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
-                                onClick = { menuAt = null; ImageActions.run(context, source, image, ImageActions.Kind.SAVE, coroutines) },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.chat_image_share)) },
-                            leadingIcon = { Icon(LodyIcons.Share, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
-                            onClick = { menuAt = null; ImageActions.run(context, source, image, ImageActions.Kind.SHARE, coroutines) },
-                        )
                     }
                 }
             }
@@ -442,18 +518,17 @@ private fun ViewerButton(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 
 /** One viewer page: the thumbnail at once, then the original; zoom 1–5×, panning only when zoomed. */
 @Composable
-private fun ZoomablePage(image: TurnImage, current: Boolean, onZoom: (Boolean) -> Unit, onTap: () -> Unit, onLongPress: (Offset) -> Unit) {
-    val source = LocalSessionImages.current
-    var bitmap by remember(image.id) { mutableStateOf<ImageBitmap?>(source?.cached(image, full = true) ?: source?.cached(image, full = false)) }
-    var full by remember(image.id) { mutableStateOf(source?.cached(image, full = true) != null) }
-    var failed by remember(image.id) { mutableStateOf(source == null) }
+private fun ZoomablePage(image: ViewerImage, current: Boolean, onZoom: (Boolean) -> Unit, onTap: () -> Unit, onLongPress: (Offset) -> Unit) {
+    var bitmap by remember(image.id) { mutableStateOf<ImageBitmap?>(image.cached(full = true) ?: image.cached(full = false)) }
+    var full by remember(image.id) { mutableStateOf(image.cached(full = true) != null) }
+    var failed by remember(image.id) { mutableStateOf(!image.available) }
     var attempt by remember(image.id) { mutableIntStateOf(0) }
-    LaunchedEffect(image.id, attempt, source) {
-        if (source == null || full) return@LaunchedEffect
+    LaunchedEffect(image.id, attempt, image.available) {
+        if (!image.available || full) return@LaunchedEffect
         failed = false
         try {
-            if (bitmap == null) bitmap = source.bitmap(image, full = false)
-            bitmap = source.bitmap(image, full = true)
+            if (bitmap == null) bitmap = image.bitmap(full = false)
+            bitmap = image.bitmap(full = true)
             full = true
         } catch (error: CancellationException) {
             throw error
@@ -512,30 +587,41 @@ private fun ZoomablePage(image: TurnImage, current: Boolean, onZoom: (Boolean) -
     }
 }
 
+internal fun imageExtensionForMime(mime: String): String = when (mime.substringBefore(';').trim().lowercase()) {
+    "image/jpeg", "image/jpg" -> "jpg"
+    "image/webp" -> "webp"
+    "image/gif" -> "gif"
+    "image/heic" -> "heic"
+    "image/heif" -> "heif"
+    "image/avif" -> "avif"
+    "image/bmp", "image/x-ms-bmp" -> "bmp"
+    else -> "png"
+}
+
 /** Copy, save and share always use the original bytes, shared through the app's FileProvider. */
-internal object ImageActions {
+private object ImageActions {
     enum class Kind { COPY, SAVE, SHARE }
 
-    fun run(context: Context, source: SessionImageSource?, image: TurnImage, kind: Kind, scope: kotlinx.coroutines.CoroutineScope) {
-        if (source == null) { toast(context, R.string.chat_image_unavailable); return }
+    fun run(context: Context, image: ViewerImage, kind: Kind, scope: kotlinx.coroutines.CoroutineScope) {
+        if (!image.available) { toast(context, R.string.chat_image_unavailable); return }
         scope.launch {
-            val bytes = try { source.original(image) } catch (error: CancellationException) { throw error } catch (_: Exception) { null }
+            val bytes = try { image.original() } catch (error: CancellationException) { throw error } catch (_: Exception) { null }
             if (bytes == null) { toast(context, R.string.chat_image_unavailable); return@launch }
-            val mime = mime(bytes)
+            val mime = mime(bytes, image.fileName, image.declaredMime)
             when (kind) {
                 Kind.COPY -> {
-                    val uri = withContext(Dispatchers.IO) { file(context, image, bytes, mime) }
+                    val uri = withContext(Dispatchers.IO) { file(context, image.fileName, bytes, mime) }
                     val clipboard = context.getSystemService(ClipboardManager::class.java)
                     clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, image.fileName, uri))
                     // Android 13+ confirms clipboard writes itself.
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) toast(context, R.string.chat_image_copied)
                 }
                 Kind.SAVE -> {
-                    val saved = withContext(Dispatchers.IO) { save(context, image, bytes, mime) }
+                    val saved = withContext(Dispatchers.IO) { save(context, image.fileName, bytes, mime) }
                     toast(context, if (saved) R.string.chat_image_saved else R.string.chat_image_save_failed)
                 }
                 Kind.SHARE -> {
-                    val uri = withContext(Dispatchers.IO) { file(context, image, bytes, mime) }
+                    val uri = withContext(Dispatchers.IO) { file(context, image.fileName, bytes, mime) }
                     val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     send.clipData = ClipData.newRawUri(image.fileName, uri)
@@ -547,33 +633,48 @@ internal object ImageActions {
 
     private fun toast(context: Context, text: Int) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
-    private fun mime(bytes: ByteArray): String {
+    private fun mime(bytes: ByteArray, fileName: String, declaredMime: String?): String {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        return bounds.outMimeType ?: "image/png"
+        val probed = bounds.outMimeType?.substringBefore(';')?.trim()?.lowercase()
+        if (!probed.isNullOrEmpty()) return if (probed == "image/jpg") "image/jpeg" else probed
+        val declared = declaredMime?.substringBefore(';')?.trim()?.lowercase()
+        if (!declared.isNullOrEmpty() && declared.startsWith("image/")) {
+            return if (declared == "image/jpg") "image/jpeg" else declared
+        }
+        return when (fileName.substringAfterLast('.', "").lowercase()) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "heic" -> "image/heic"
+            "heif" -> "image/heif"
+            "avif" -> "image/avif"
+            "bmp" -> "image/bmp"
+            else -> "image/png"
+        }
     }
 
-    private fun name(image: TurnImage, mime: String): String {
-        val extension = when (mime) { "image/jpeg" -> "jpg"; "image/webp" -> "webp"; "image/gif" -> "gif"; else -> "png" }
-        val base = image.fileName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]"), "_").take(64).ifBlank { "image" }
+    private fun name(fileName: String, mime: String): String {
+        val extension = imageExtensionForMime(mime)
+        val base = fileName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]"), "_").take(64).ifBlank { "image" }
         return "$base.$extension"
     }
 
     /** A private cache copy behind `res/xml/shared_images.xml`; replaced on every action. */
-    private fun file(context: Context, image: TurnImage, bytes: ByteArray, mime: String): Uri {
+    private fun file(context: Context, fileName: String, bytes: ByteArray, mime: String): Uri {
         val directory = File(context.cacheDir, "shared-images").apply { mkdirs() }
         directory.listFiles()?.forEach { it.delete() }
-        val file = File(directory, name(image, mime))
+        val file = File(directory, name(fileName, mime))
         file.writeBytes(bytes)
         return FileProvider.getUriForFile(context, "${context.packageName}.images", file)
     }
 
     /** Android 10+: MediaStore needs no storage permission for the app's own new images. */
-    private fun save(context: Context, image: TurnImage, bytes: ByteArray, mime: String): Boolean {
+    private fun save(context: Context, fileName: String, bytes: ByteArray, mime: String): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
         val resolver = context.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, name(image, mime))
+            put(MediaStore.Images.Media.DISPLAY_NAME, name(fileName, mime))
             put(MediaStore.Images.Media.MIME_TYPE, mime)
             put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Lody")
             put(MediaStore.Images.Media.IS_PENDING, 1)

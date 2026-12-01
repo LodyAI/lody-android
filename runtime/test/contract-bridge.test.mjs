@@ -214,13 +214,19 @@ test('session writes satisfy the shared runtime contract, which rejects a missin
  const compiled=await build({entryPoints:[new URL('../vendor/cloud-runtime/src/contract/methods.ts',import.meta.url).pathname],bundle:true,platform:'node',format:'esm',write:false});
  const {runtimeCalls}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
  // Answer as the shared channel does: params that fail the method's schema are `invalid_params`.
+ const creations=[];
  const runtime={receive(text){const e=JSON.parse(text);if(e.kind!=='request')return;
-  const spec=runtimeCalls[e.method], valid=!spec || spec.params.safeParse(e.payload).success;
+  const spec=runtimeCalls[e.method], parsed=spec?.params.safeParse(e.payload), valid=!spec || parsed.success;
+  if(e.method==='createSession' && parsed?.success) creations.push(parsed.data);
   globalThis.androidRuntimeMessage({type:'envelope',envelope:JSON.stringify(valid?{...e,kind:'result',payload:{state:'created'}}:{...e,kind:'error',payload:undefined,error:{code:'invalid_params',retryable:false}})});}};
  const bridge=contractBridge(runtime,()=>{});
  await bridge.start('workspace','user',true);
  // The new-chat adapter's payload for a plain chat (absent fields do not cross the JSON envelope).
  assert.equal((await bridge.createSession({workspaceId:'workspace',userId:'user',preferRoost:false,sessionId:'11111111-1111-4111-8111-111111111111',machineId:'m',agentConfigId:'a',projectId:undefined,branch:undefined,useWorktree:false,title:'hi'})).state,'created');
+ // A local project's worktree choice must survive the contract into the runtime handler, which
+ // writes `project.useWorktree`; the schema may not strip it.
+ assert.equal((await bridge.createSession({workspaceId:'workspace',userId:'user',preferRoost:false,sessionId:'11111111-1111-4111-8111-111111111112',machineId:'m',agentConfigId:'a',projectId:'m:local:p',useWorktree:true,title:'hi'})).state,'created');
+ assert.deepEqual(creations.map(c=>c.useWorktree),[false,true]);
  // The message action adapter's payloads for an edit and a fork.
  for(const action of ['read','send'])
   assert.equal((await bridge.editSession({action,sessionId:'s',expectedUserTurnId:'t',...(action==='send'?{id:'u',text:'edited',retainedIds:[]}:{}),workspaceId:'workspace',userId:'user'})).state,'created');

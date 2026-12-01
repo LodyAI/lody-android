@@ -63,6 +63,10 @@ open class LodyApplication : Application() {
     /** The Schedules tab's reads and owner writes through the shared runtime. */
     lateinit var schedules: app.lody.android.schedules.ScheduleService
         private set
+    /** Today daily outline notes service (plaintext workspaces only). */
+    lateinit var today: app.lody.android.today.TodayService
+        private set
+    private lateinit var todaySnapshots: app.lody.android.today.TodaySnapshotStore
     private var prepared: Pair<RuntimeScope, ShortLivedGrant>? = null
     private lateinit var memberCache: app.lody.android.auth.WorkspaceMemberStore
     private val machineRequestTokens by lazy { app.lody.android.cloud.MachineRequestTokens() }
@@ -134,8 +138,10 @@ open class LodyApplication : Application() {
             if (::notifications.isInitialized) notifications.clear()
             app.lody.android.chat.ComposerDrafts.clear(this)
             app.lody.android.chat.ChatShareImageExporter.clearCache(this)
+            app.lody.android.chat.LocalAttachmentImages.clear()
             sessionOutbox.clear()
             scheduleCache.invalidate()
+            if (::todaySnapshots.isInitialized) applicationScope.launch { todaySnapshots.clear() }
             previewCache.clearAll()
             prepared = null
             submissions.activate(null)
@@ -146,6 +152,10 @@ open class LodyApplication : Application() {
         members = WorkspaceMembers(cache, account::members)
         projectAdding = app.lody.android.home.LiveProjectAdding(runtimeOwner, account, app.lody.android.chat.GitHubHttpClient())
         schedules = app.lody.android.schedules.RuntimeScheduleService(runtimeOwner, scheduleCache)
+        todaySnapshots = app.lody.android.today.AtomicTodaySnapshotStore(this) { workspaceId ->
+            account.state.value.account?.workspaces?.firstOrNull { it.id == workspaceId }?.contentMode == WorkspaceContentMode.PLAINTEXT
+        }
+        today = app.lody.android.today.RuntimeTodayService(runtimeOwner, account, todaySnapshots)
         cloud = CatalogRepository(account, runtimeOwner, applicationScope, cache) { scope, grant -> prepared = scope to grant }
         notifications = app.lody.android.notifications.PushNotifications(this, account, applicationScope)
         ProcessLifecycleOwner.get().lifecycle.addObserver(notifications)

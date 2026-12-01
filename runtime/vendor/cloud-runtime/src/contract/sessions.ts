@@ -49,6 +49,8 @@ export const CreateSessionParams = z
     preferRoost: z.boolean().optional(),
     title: z.string(),
     branch: z.string().optional(),
+    /** Local projects: start in a new git worktree (web `project.useWorktree`). */
+    useWorktree: z.boolean().optional(),
     /** Provenance only (web): the Role this session starts as, frozen at its revision. */
     agentRoleId: z.string().min(1).optional(),
     agentRoleRevision: z.number().int().positive().optional(),
@@ -106,6 +108,10 @@ export const SetTabClosedParams = z
   .object({ workspaceId, sessionId, closed: z.boolean() })
   .meta({ id: 'SetTabClosedParams' });
 
+export const UnlinkPullRequestParams = z
+  .object({ workspaceId, sessionId, url: z.string() })
+  .meta({ id: 'UnlinkPullRequestParams' });
+
 export const PinSessionParams = z
   .object({ workspaceId, sessionId, pinned: z.boolean() })
   .meta({ id: 'PinSessionParams' });
@@ -113,6 +119,10 @@ export const PinSessionParams = z
 export const MarkSessionReadParams = z
   .object({ workspaceId, sessionId, lastReadAt: z.number() })
   .meta({ id: 'MarkSessionReadParams' });
+
+export const MarkSessionUnreadParams = z
+  .object({ workspaceId, sessionId })
+  .meta({ id: 'MarkSessionUnreadParams' });
 
 export const RenameSessionParams = z
   .object({ workspaceId, sessionId, title: z.string() })

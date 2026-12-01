@@ -1,7 +1,7 @@
 # Lody Android
 
 Lody’s native Kotlin/Jetpack Compose client. It supports account authorization,
-workspace and project browsing, conversations, task creation, attachments, and
+workspace and project browsing, conversations, Today daily outline notes, task creation, attachments, and
 native permission controls. The browser protocol runtime is derived from
 [Innei/lody-ios](https://github.com/Innei/lody-ios); see the
 [mobile credits](https://github.com/LodyAI/Lody/blob/main/apps/mobile/README.md#credits-and-origins) and
@@ -143,6 +143,27 @@ including the launch/window background, aligned with iOS. Light mode stays white
 raised surfaces, translucent scrims/shadows and artwork retain their own colors.
 There is no separate pure-black mode. The protocol WebView is offscreen and does
 not render app pages.
+
+Floating chrome (Home bars, the conversation header, composer and action bar,
+round buttons) uses one glass material on API 33+, drawn by an AGSL shader over
+the page recorded into Compose `GraphicsLayer`s: the page at half resolution, laid
+over a wide blur of itself, panels blurred deeper towards their middle, the
+system tone curve, a bevelled rim, an outward-looking outermost dp, lit edges,
+inner and outer lines and the drop shadow. The look moves from control to panel
+with the surface's size. A selected tab is drawn from the glass around it, and dropdown menus
+(`LodyDropdownMenu`) are glass panels whose popup samples the page they open over.
+Holding the Home tab bar lifts the selection into a clear lens (`LodyTabLens`)
+that follows the finger and selects the tab where it lifts. Below
+API 33 surfaces keep the flat overlay fill. See `designsystem/LodyGlass.kt` and
+the [general rules](docs/rules/general.md). The debug build's
+`StickyGroupsProbeActivity` with `--ez glass-review true` (and `--ez dark true`)
+shows it over a scrolling list without signing in.
+
+Credit: the material model and its measured parameters come from the Android
+liquid glass of [afk-surf/comma](https://github.com/afk-surf/comma), which fitted
+them against the iOS system glass. Lody's Compose implementation is its own code.
+comma is licensed AGPL-3.0; the licence question for these parameters is under
+review.
 
 The composer action bar includes a related-conversations capsule when the current
 conversation belongs to an opened-by tree. Its native sheet shows ancestors,

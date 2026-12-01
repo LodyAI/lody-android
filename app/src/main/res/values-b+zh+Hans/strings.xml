@@ -119,6 +119,12 @@
     <string name="chat_image_close">关闭图片</string>
     <string name="chat_mermaid_open">全屏查看</string>
     <string name="chat_mermaid_close">关闭图表</string>
+    <string name="chat_markdown_table">表格</string>
+    <string name="chat_markdown_code">代码</string>
+    <string name="chat_table_copy">复制表格</string>
+    <string name="chat_table_open">全屏查看</string>
+    <string name="chat_table_close">关闭表格</string>
+    <string name="chat_code_copy">复制代码</string>
     <string name="chat_image_share">分享</string>
     <string name="chat_image_copy">复制</string>
     <string name="chat_image_save">保存到相册</string>
@@ -212,8 +218,11 @@
     <string name="chat_attach_photos">照片和视频</string>
     <string name="chat_attach_files">文件</string>
     <string name="chat_attach_remove">移除</string>
+    <string name="chat_attach_preview">预览附件 %1$s</string>
+    <string name="chat_attach_remove_named">移除附件 %1$s</string>
     <string name="chat_attach_limit">每条消息最多 8 张图片和 8 个文件。</string>
     <string name="chat_attach_failed">附件上传失败，消息未发送。</string>
+    <string name="chat_attach_unreadable">部分附件无法读取。</string>
     <string name="chat_attach_too_large">文件不能超过 %1$d MB：%2$s</string>
     <plurals name="chat_free_turns_remaining">
         <item quantity="other">免费会话 · 还可发送 %d 条消息</item>
@@ -276,6 +285,13 @@
     <string name="bar_error_not_open">这个 PR 已不是打开状态。</string>
     <string name="bar_error_forbidden">你没有修改这个 PR 的权限。</string>
     <string name="bar_open_github">在 GitHub 打开</string>
+    <string name="bar_pr_links_title">关联的拉取请求</string>
+    <string name="bar_pr_links_primary">主要</string>
+    <string name="bar_pr_links_unlink">取消关联</string>
+    <string name="bar_pr_links_checking">正在向 GitHub 确认…</string>
+    <string name="bar_pr_links_unreadable">GitHub 没有返回这个拉取请求。它可能不存在，或者这台机器的 GitHub 账号无权读取。</string>
+    <string name="bar_pr_links_unsupported">暂不支持这个平台。</string>
+    <string name="bar_pr_links_unlink_failed">无法取消关联这个拉取请求，请重试。</string>
     <string name="pr_loading">正在载入 PR…</string>
     <string name="pr_load_failed">无法载入这个 PR。</string>
     <string name="pr_merge">合并</string>
@@ -323,27 +339,21 @@
     <string name="chat_question_other">其他…</string>
     <string name="chat_question_submit">提交答案</string>
     <plurals name="chat_activity_commands">
-        <item quantity="one">调用了 %d 个命令</item>
         <item quantity="other">调用了 %d 个命令</item>
     </plurals>
     <plurals name="chat_activity_reads">
-        <item quantity="one">阅读了 %d 个文件</item>
         <item quantity="other">阅读了 %d 个文件</item>
     </plurals>
     <plurals name="chat_activity_edits">
-        <item quantity="one">编辑了 %d 个文件</item>
         <item quantity="other">编辑了 %d 个文件</item>
     </plurals>
     <plurals name="chat_activity_searches">
-        <item quantity="one">进行了 %d 次搜索</item>
         <item quantity="other">进行了 %d 次搜索</item>
     </plurals>
     <plurals name="chat_activity_fetches">
-        <item quantity="one">获取了 %d 项内容</item>
         <item quantity="other">获取了 %d 项内容</item>
     </plurals>
     <plurals name="chat_activity_tools">
-        <item quantity="one">调用了 %d 个工具</item>
         <item quantity="other">调用了 %d 个工具</item>
     </plurals>
     <string name="chat_step_detail_failed">无法加载这一步。</string>
@@ -356,19 +366,15 @@
     <string name="chat_task_waiting_first">正在等待第一步…</string>
     <string name="chat_task_no_steps">没有收到步骤。</string>
     <plurals name="chat_tasks_waiting">
-        <item quantity="one">正在等待 %d 个任务</item>
         <item quantity="other">正在等待 %d 个任务</item>
     </plurals>
     <plurals name="chat_tasks_waiting_background">
-        <item quantity="one">正在等待 %d 个后台任务</item>
         <item quantity="other">正在等待 %d 个后台任务</item>
     </plurals>
     <plurals name="chat_tasks_count">
-        <item quantity="one">%d 个任务</item>
         <item quantity="other">%d 个任务</item>
     </plurals>
     <plurals name="chat_tasks_count_background">
-        <item quantity="one">%d 个后台任务</item>
         <item quantity="other">%d 个后台任务</item>
     </plurals>
     <string name="create_no_available_agents">这台电脑没有可用助手，请选择其他电脑。</string>
@@ -377,12 +383,11 @@
     <string name="chat_current_tab">当前对话</string>
     <string name="chat_tab_creation_failed">无法创建 Tab 对话。</string>
     <string name="chat_tab_creation_unknown">创建结果暂未确认，再次点击可打开该对话。</string>
-    <plurals name="chat_directory_tabs"><item quantity="one">%d 个当前目录对话</item><item quantity="other">%d 个当前目录对话</item></plurals>
+    <plurals name="chat_directory_tabs"><item quantity="other">%d 个当前目录对话</item></plurals>
     <string name="chat_tasks_subagents">子代理</string>
     <string name="chat_tasks_others">任务</string>
     <string name="chat_tasks_back">返回任务列表</string>
     <plurals name="chat_files_count">
-        <item quantity="one">%d 个文件</item>
         <item quantity="other">%d 个文件</item>
     </plurals>
     <string name="chat_file_save">存储到文件</string>
@@ -440,7 +445,6 @@
     <string name="chat_diff_base_turn">本轮</string>
     <string name="chat_diff_base_current">当前</string>
     <plurals name="chat_diff_unchanged">
-        <item quantity="one">⋯ %d 行未改动</item>
         <item quantity="other">⋯ %d 行未改动</item>
     </plurals>
     <string name="bar_workspace_changes">所有变更</string>
@@ -1294,4 +1298,108 @@
     <string name="chat_queue_reorder_failed">无法调整队列顺序，请重试。</string>
     <string name="chat_queue_send_failed">无法发送排队消息，请重试。</string>
     <string name="chat_queue_steer_failed">无法以此排队消息进行引导，请重试。</string>
+    <!-- Today daily notes -->
+    <string name="today_action_add_to_today">添加到今日笔记</string>
+    <string name="today_action_back_to_today">回到今天</string>
+    <string name="today_action_collapse">折叠</string>
+    <string name="today_action_convert_to_task">转换为任务</string>
+    <string name="today_action_copy">复制</string>
+    <string name="today_action_copy_link">复制链接</string>
+    <string name="today_action_copy_markdown">复制 Markdown</string>
+    <string name="today_action_delete">删除</string>
+    <string name="today_action_expand">展开</string>
+    <string name="today_action_focus_node">进入节点</string>
+    <string name="today_action_multi_select">多选</string>
+    <string name="today_action_redo">重做</string>
+    <string name="today_action_undo">撤销</string>
+    <string name="today_added_toast">已添加到今日笔记</string>
+    <string name="today_batch_selected_count">已选择 %1$d 项</string>
+    <string name="today_calendar_title">日历</string>
+    <string name="today_cancel">取消</string>
+    <string name="today_convert_include_parents">包含上级节点</string>
+    <string name="today_date_today">今天</string>
+    <string name="today_date_tomorrow">明天</string>
+    <string name="today_date_yesterday">昨天</string>
+    <string name="today_done">完成</string>
+    <string name="today_drag_cross_day_denied">不能移动到其他日期</string>
+    <string name="today_e2ee_blocked_toast">加密工作区在 Android 上暂不支持每日笔记。</string>
+    <string name="today_e2ee_message">原生 Android 暂不支持端到端加密工作区，请前往 Lody 桌面端或网页端使用每日笔记。</string>
+    <string name="today_e2ee_title">加密工作区暂不支持每日笔记</string>
+    <string name="today_error_add_failed">添加到今日笔记失败。</string>
+    <string name="today_focus_deleted">这个节点已被删除。</string>
+    <string name="today_focus_jump_to_ancestor">跳转到上级</string>
+    <string name="today_member_back_to_mine">回到我的</string>
+    <string name="today_member_title">成员</string>
+    <string name="today_member_viewing_banner">正在查看 %1$s 的每日笔记</string>
+    <string name="today_member_you">我</string>
+    <string name="today_mention_open">打开</string>
+    <string name="today_mention_open_conversation">打开对话</string>
+    <string name="today_mention_session_missing">对话已删除或无权访问</string>
+    <string name="today_mention_status">状态</string>
+    <string name="today_mention_tab_all">全部</string>
+    <string name="today_mention_tab_conversations">对话</string>
+    <string name="today_mention_tab_people">人</string>
+    <string name="today_mention_unknown_member">未知成员</string>
+    <string name="today_mention_unsupported">不支持的引用</string>
+    <string name="today_menu_view_member">查看成员的每日笔记</string>
+    <string name="today_node_untitled">无标题</string>
+    <string name="today_open_action">打开</string>
+    <string name="today_placeholder_add_child">添加子节点</string>
+    <string name="today_placeholder_add_note">点击记点什么…</string>
+    <string name="today_placeholder_append_note">新增一行</string>
+    <string name="today_session_action_read">已读</string>
+    <string name="today_session_action_unread">标为未读</string>
+    <string name="today_title">每日笔记</string>
+    <string name="today_toast_converted_to_task">已转为任务</string>
+    <string name="today_toast_copied">已复制</string>
+    <string name="today_toast_link_copied">已复制链接</string>
+    <string name="today_toast_open">打开</string>
+    <string name="today_todo_done">已完成</string>
+    <string name="today_todo_open">待办</string>
+    <string name="today_toolbar_indent">缩进</string>
+    <string name="today_toolbar_mention">引用</string>
+    <string name="today_toolbar_more">节点菜单</string>
+    <string name="today_toolbar_move_down">下移</string>
+    <string name="today_toolbar_move_up">上移</string>
+    <string name="today_toolbar_newline">节内换行</string>
+    <string name="today_toolbar_outdent">反缩进</string>
+    <string name="today_toolbar_todo">待办</string>
+    <string name="today_toolbar_toggle_fold">折叠或展开</string>
+    <string name="workspace_members_title">成员</string>
+    <string name="workspace_members_invite">邀请成员</string>
+    <string name="workspace_members_you">你</string>
+    <string name="workspace_members_role_owner">所有者</string>
+    <string name="workspace_members_role_admin">管理员</string>
+    <string name="workspace_members_role_member">成员</string>
+    <string name="workspace_members_invitations">待处理邀请</string>
+    <string name="workspace_members_copy_link">复制链接</string>
+    <string name="workspace_members_link_copied">链接已复制</string>
+    <string name="workspace_members_withdraw">撤回邀请</string>
+    <string name="workspace_members_withdraw_failed">取消邀请失败</string>
+    <string name="workspace_members_invite_title">邀请加入 %1$s</string>
+    <string name="workspace_members_email">邮箱</string>
+    <string name="workspace_members_email_placeholder">name@company.com</string>
+    <string name="workspace_members_role_label">角色</string>
+    <string name="workspace_members_role_hint_admin">还可管理成员、邀请与工作区设置。</string>
+    <string name="workspace_members_role_hint_member">可使用该工作区的全部项目与会话。</string>
+    <string name="workspace_members_invite_failed">创建邀请失败，请重试。</string>
+    <string name="workspace_members_invited">邀请已创建</string>
+    <string name="workspace_members_limit_title">已达到成员上限</string>
+    <string name="workspace_members_limit_message">该 workspace 已达到成员数量上限。</string>
+    <string name="workspace_members_invite_action">邀请</string>
+    <string name="workspace_members_role_failed">更新成员角色失败，请重试。</string>
+    <string name="workspace_members_remove">移出工作区</string>
+    <string name="workspace_members_remove_title">移除成员</string>
+    <string name="workspace_members_remove_message">您确定要从工作区中移除此成员吗？</string>
+    <string name="workspace_members_remove_failed">移除成员失败</string>
+    <string name="workspace_members_leave">退出工作区</string>
+    <string name="workspace_members_leave_hint">退出此工作区。您将失去对所有工作区资源的访问权限。</string>
+    <string name="workspace_members_leave_title">退出工作区？</string>
+    <string name="workspace_members_leave_message">您确定要退出 %1$s 吗？您将失去对此工作区中所有资源的访问权限。</string>
+    <string name="workspace_members_leave_confirm">退出</string>
+    <string name="workspace_members_left">已退出工作区</string>
+    <string name="workspace_members_leave_failed">退出工作区失败，请重试。</string>
+    <string name="workspace_members_owner_hint">所有者无法退出工作区。请先在 Lody 网页端转让所有权。</string>
+    <string name="workspace_members_encrypted">加密工作区的成员请在 Lody 桌面端管理。</string>
+    <string name="workspace_members_unavailable">无法加载成员</string>
 </resources>

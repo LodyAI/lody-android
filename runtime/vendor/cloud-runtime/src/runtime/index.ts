@@ -59,6 +59,7 @@ import { registerSchedules } from './handlers/schedules.ts';
 import { registerProposals } from './handlers/proposals.ts';
 import { registerSharing } from './handlers/sharing.ts';
 import { registerStatusView } from './handlers/status-view.ts';
+import { registerToday } from './handlers/today.ts';
 const host = (globalThis as any).webkit.messageHandlers.dataRuntime;
 const send = (message: object) => host.postMessage(message);
 const channel = createChannel(
@@ -538,9 +539,10 @@ function watch(mode: string) {
   watchers.set(mode, controller);
   const { signal } = controller;
   signal.addEventListener('abort', endCatchUp, { once: true });
-  // Track initial error-free machine bootstraps without marking unhealthy so
-  // read-only Role listings can wait briefly instead of reporting missing machines.
-  if (mode !== 'meta' && !workspaceStream) trackCatchUp();
+  // Track initial error-free meta and machine stream bootstraps without marking
+  // unhealthy so read-only creation options and Role listings can wait briefly
+  // instead of failing or reporting missing machines right after Home syncs.
+  if (!workspaceStream) trackCatchUp();
   const reportError = (
     reason:
       'catalog_limit' | 'stream_closed' | 'stalled_cursor' | 'network_or_auth',
@@ -928,6 +930,8 @@ registerSchedules(ctx);
 registerProposals(ctx);
 registerSharing(ctx);
 registerStatusView(ctx);
+const today = registerToday(ctx);
+ctx.closeTodayPages = () => today.closeAll();
 registerContent(ctx);
 registerSessions(ctx, getMentions);
 registerDebug(ctx);

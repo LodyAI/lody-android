@@ -11,17 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -91,19 +81,12 @@ internal fun ConversationBranch(depth: Int, continuing: Set<Int>, content: @Comp
 @Composable
 internal fun ConversationTabStrip(count: Int, content: @Composable (Int) -> Unit) {
     val scroll = rememberScrollState()
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val cellWidth = if (count == 1) maxWidth else maxWidth * 0.85f
-        Row(Modifier.fillMaxWidth().clipToBounds()
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                val fade = LodySpacing.md.toPx().coerceAtMost(size.width / 2)
-                val left = if (rtl) scroll.canScrollForward else scroll.canScrollBackward
-                val right = if (rtl) scroll.canScrollBackward else scroll.canScrollForward
-                if (left) drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), 0f, fade), size = Size(fade, size.height), blendMode = BlendMode.DstIn)
-                if (right) drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), size.width - fade, size.width), topLeft = Offset(size.width - fade, 0f), size = Size(fade, size.height), blendMode = BlendMode.DstIn)
-            }.horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(LodySpacing.md)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalFadingEdges(scroll, fadeWidth = LodySpacing.md).horizontalScroll(scroll),
+            horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+        ) {
             repeat(count) { index -> Box(Modifier.width(cellWidth)) { content(index) } }
         }
     }

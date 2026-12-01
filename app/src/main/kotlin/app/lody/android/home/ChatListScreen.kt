@@ -9,6 +9,7 @@
 
 package app.lody.android.home
 
+import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -95,7 +96,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -177,6 +177,22 @@ import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.designsystem.LodyWorkingGrid
 import app.lody.android.designsystem.lodyFloatingCapsule
+import app.lody.android.designsystem.LocalLodyBackdrop
+import app.lody.android.designsystem.LodyTabLensGeometry
+import app.lody.android.designsystem.LodyTabLensLayer
+import app.lody.android.designsystem.LodyTabLensMetrics
+import app.lody.android.designsystem.lodyGlassSupported
+import app.lody.android.designsystem.rememberLodyTabLens
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import app.lody.android.designsystem.LocalLodyGlassPage
+import app.lody.android.designsystem.lodyFloatingSelection
+import app.lody.android.designsystem.lodyBackdropSource
+import app.lody.android.designsystem.rememberLodyBackdrop
 import app.lody.android.designsystem.lodyFloatingOutlineColor
 import app.lody.android.designsystem.shadow
 import kotlinx.coroutines.delay
@@ -208,12 +224,14 @@ data class ChatListUiState(
 
 enum class HomeTab(@StringRes val label: Int) {
     Chats(R.string.home_tab_chats),
+    Today(R.string.today_title),
     Schedules(R.string.home_tab_schedules),
     Settings(R.string.home_tab_settings);
 
     val icon: ImageVector
         get() = when (this) {
             Chats -> LodyIcons.Sessions
+            Today -> LodyIcons.CalendarDays
             Schedules -> LodyIcons.Clock
             Settings -> LodyIcons.Settings
         }
@@ -245,10 +263,22 @@ fun ChatListScreen(
     /** Last accepted settings-page reads (display only). */
     settingsCache: SettingsSnapshotStore? = null,
     githubSettings: GitHubSettingsService? = null,
+    workspaceMembers: WorkspaceMembersService? = null,
     projectVisibility: ProjectVisibilityService? = null,
     scope: app.lody.android.runtime.RuntimeScope? = null,
     /** Opens a conversation by id (a schedule's last run). */
     onOpenSession: (String) -> Unit = {},
+    /** Today daily outline notes service; null disables the Today canvas. */
+    todayService: app.lody.android.today.TodayService? = null,
+    /** Marks a conversation read or unread from Today's session mention sheet. */
+    onToggleSessionRead: ((String, Boolean) -> Unit)? = null,
+    /** Submits a task created from Today's Convert to Task flow (stays on Today). */
+    onSubmitConvertedTask: ((app.lody.android.runtime.CreateRequest) -> Unit)? = null,
+    /** Appends a conversation mention to the user's local-today page. */
+    onAddToToday: (suspend (String) -> Unit)? = null,
+    /** External deep-link or toast jump targeting Today. */
+    externalTodayTarget: app.lody.android.today.TodayExternalTarget? = null,
+    onConsumedExternalTodayTarget: () -> Unit = {},
 ) {
     val colors = LodyTheme.colors
     val chatsListState = rememberLazyListState()
@@ -263,6 +293,11 @@ fun ChatListScreen(
             }
     }
     var tab by rememberSaveable { mutableStateOf(HomeTab.Chats) }
+    var hideBottomBarForToday by remember { mutableStateOf(false) }
+    var pendingTodayTarget by remember { mutableStateOf<app.lody.android.today.TodayExternalTarget?>(null) }
+    LaunchedEffect(tab) {
+        if (tab != HomeTab.Today) hideBottomBarForToday = false
+    }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
@@ -275,6 +310,7 @@ fun ChatListScreen(
     var rolesOpen by rememberSaveable(scope) { mutableStateOf(false) }
     var shortcutsOpen by rememberSaveable(scope) { mutableStateOf(false) }
     var githubOpen by rememberSaveable(scope) { mutableStateOf(false) }
+    var membersOpen by rememberSaveable(scope) { mutableStateOf(false) }
     var projectsOpen by rememberSaveable(scope) { mutableStateOf(false) }
     val deferredMessage = stringResource(R.string.settings_deferred)
     // The screen owns the pill's shown state so the workspace capsule can collapse with it.
@@ -282,6 +318,15 @@ fun ChatListScreen(
     var scheduleEditor by rememberSaveable(scope) { mutableStateOf<String?>(null) }
     LaunchedEffect(tab, scheduleList, state.sync) {
         if (tab == HomeTab.Schedules) scheduleList?.refresh()
+    }
+    LaunchedEffect(externalTodayTarget) {
+        if (externalTodayTarget != null) {
+            searching = false; query = ""
+            preferencesOpen = false; shortcutsOpen = false; githubOpen = false
+            projectsOpen = false; rolesOpen = false; agentsOpen = false
+            scheduleEditor = null
+            tab = HomeTab.Today
+        }
     }
     val closeSearch = { searching = false; query = "" }
     val context = LocalContext.current
@@ -400,6 +445,10 @@ fun ChatListScreen(
         GitHubSettingsScreen(githubSettings, scope, onBack = { githubOpen = false })
         return
     }
+    if (membersOpen) {
+        WorkspaceMembersScreen(workspaceMembers, scope, state.workspaces.firstOrNull { it.id == scope?.workspaceId }, onBack = { membersOpen = false })
+        return
+    }
     if (projectsOpen) {
         ProjectGroupsScreen(state, creation, scope, projectVisibility, settingsCache, onBack = { projectsOpen = false })
         return
@@ -424,7 +473,45 @@ fun ChatListScreen(
         return
     }
 
-    CompositionLocalProvider(LocalArchivedPage provides (archived && tab == HomeTab.Chats)) {
+    val archivedPage = archived && tab == HomeTab.Chats
+    val pageColor = if (archivedPage) LodyTheme.colors.bgArchived else LodyTheme.colors.bgBase
+    val backdrop = rememberLodyBackdrop(pageColor)
+    val selectedWorkspace = state.workspaces.firstOrNull { it.id == state.workspaceId }
+    val todayAddedText = stringResource(R.string.today_added_toast)
+    val todayOpenAction = stringResource(R.string.today_open_action)
+    val todayAddFailedText = stringResource(R.string.today_error_add_failed)
+    val todayE2eeBlockedText = stringResource(R.string.today_e2ee_blocked_toast)
+    val addToTodayAction: ((ChatItem) -> Unit)? = if (onAddToToday != null && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT) {
+        { chat ->
+            notices.launch {
+                try {
+                    onAddToToday(chat.id)
+                    val res = snackbar.showSnackbar(
+                        message = todayAddedText,
+                        actionLabel = todayOpenAction,
+                        duration = androidx.compose.material3.SnackbarDuration.Short,
+                    )
+                    if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                        searching = false; query = ""
+                        pendingTodayTarget = app.lody.android.today.TodayExternalTarget(
+                            ownerUserId = scope?.accountId,
+                            anchorDate = app.lody.android.today.TodayDateHelper.localToday(),
+                        )
+                        tab = HomeTab.Today
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (e: app.lody.android.auth.AuthFailure) {
+                    snackbar.showSnackbar(if (e.message == "workspace_e2ee_unsupported") todayE2eeBlockedText else todayAddFailedText)
+                } catch (_: Exception) {
+                    snackbar.showSnackbar(todayAddFailedText)
+                }
+            }
+            Unit
+        }
+    } else null
+    val todayActive = tab == HomeTab.Today && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT && todayService != null && scope != null
+    CompositionLocalProvider(LocalArchivedPage provides archivedPage, LocalLodyBackdrop provides backdrop, LocalLodyGlassPage provides pageColor) {
     Box(Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = homePageColor(),
@@ -433,23 +520,28 @@ fun ChatListScreen(
             .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            when {
-                searching -> SearchTopBar(query, onQueryChange = { query = it }, onClose = closeSearch)
-                // Schedules keeps the Chats header (workspace, sync, search) with its own view menu.
-                tab == HomeTab.Chats || tab == HomeTab.Schedules -> HomeHeader(
-                    state, syncShown, onSearch = { searching = true }, onSelectWorkspace = onSelectWorkspace, menuKey = tab,
-                ) { expanded, onDismiss ->
-                    if (tab == HomeTab.Chats) {
-                        ViewMenu(expanded, onDismiss, homeScope, selectScope, grouping, selectGrouping, details, toggleDetail, archived) { archived = it }
-                    } else {
-                        ScheduleViewMenu(expanded, onDismiss, showFinished) { showFinished = it }
+            if (!todayActive) {
+                // The top bar is opaque page colour: its capsules are glass over that, not over the list.
+                CompositionLocalProvider(LocalLodyBackdrop provides null) {
+                when {
+                    searching -> SearchTopBar(query, onQueryChange = { query = it }, onClose = closeSearch)
+                    // Schedules keeps the Chats header (workspace, sync, search) with its own view menu.
+                    tab == HomeTab.Chats || tab == HomeTab.Schedules -> HomeHeader(
+                        state, syncShown, onSearch = { searching = true }, onSelectWorkspace = onSelectWorkspace, menuKey = tab,
+                    ) { expanded, onDismiss ->
+                        if (tab == HomeTab.Chats) {
+                            ViewMenu(expanded, onDismiss, homeScope, selectScope, grouping, selectGrouping, details, toggleDetail, archived) { archived = it }
+                        } else {
+                            ScheduleViewMenu(expanded, onDismiss, showFinished) { showFinished = it }
+                        }
                     }
+                    else -> TitleTopBar(stringResource(tab.label), onBack = null)
                 }
-                else -> TitleTopBar(stringResource(tab.label), onBack = null)
+                }
             }
         },
         bottomBar = {
-            if (!searching) {
+            if (!searching && !(tab == HomeTab.Today && hideBottomBarForToday)) {
                 val adds = tab == HomeTab.Schedules && scheduleList != null
                 HomeBottomBar(
                     selected = tab,
@@ -467,8 +559,14 @@ fun ChatListScreen(
             }
         },
     ) { padding ->
-        val selectedWorkspace = state.workspaces.firstOrNull { it.id == state.workspaceId }
+        // The bars float over this content; their glass samples it.
+        Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
         when {
+            tab == HomeTab.Today && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE -> {
+                Box(Modifier.fillMaxSize().padding(padding)) {
+                    app.lody.android.today.TodayE2eeLockScreen()
+                }
+            }
             tab != HomeTab.Settings && selectedWorkspace?.contentMode != app.lody.android.auth.WorkspaceContentMode.PLAINTEXT -> {
                 Column(Modifier.fillMaxSize().padding(padding), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Text(state.placeholder, style = LodyTheme.typography.body, modifier = Modifier.padding(horizontal = app.lody.android.designsystem.LodySpacing.lg))
@@ -476,6 +574,27 @@ fun ChatListScreen(
                         TextButton(onClick = { onSelectWorkspace(selectedWorkspace) }) { Text(stringResource(R.string.workspace_mode_retry)) }
                     }
                 }
+            }
+            tab == HomeTab.Today && todayService != null && scope != null -> {
+                val target = externalTodayTarget ?: pendingTodayTarget
+                app.lody.android.today.TodayTabHost(
+                    scope = scope,
+                    service = todayService,
+                    snapshot = state.snapshot,
+                    members = state.members,
+                    creation = creation,
+                    statusActions = statusActions,
+                    onToggleSessionRead = { sessionId, markAsRead -> onToggleSessionRead?.invoke(sessionId, markAsRead) },
+                    onOpenSession = onOpenSession,
+                    onSubmitConvertedTask = { req -> onSubmitConvertedTask?.invoke(req) },
+                    externalTarget = target,
+                    onConsumedExternalTarget = {
+                        if (externalTodayTarget != null) onConsumedExternalTodayTarget()
+                        else pendingTodayTarget = null
+                    },
+                    bottomBarPadding = padding,
+                    onChromeOccupancyChanged = { hideBottomBarForToday = it },
+                )
             }
             tab == HomeTab.Schedules -> app.lody.android.schedules.SchedulesList(
                 scheduleList, if (searching) query else "", showFinished, { showFinished = true }, padding,
@@ -494,6 +613,7 @@ fun ChatListScreen(
                 details, padding, empty = stringResource(R.string.home_search_empty, query.trim()).takeIf { query.isNotBlank() },
                 pinsLabels = false, onOpenChat = onOpenChat,
                 onSetArchived = setArchived,
+                onAddToToday = addToTodayAction.takeIf { !(archived && tab == HomeTab.Chats) },
                 archivedList = archived && tab == HomeTab.Chats,
                 owners = state.members.takeIf { it.isNotEmpty() },
             )
@@ -511,10 +631,12 @@ fun ChatListScreen(
                 onToggleSettled = { settledExpanded = !settledExpanded },
                 onOpenChat = onOpenChat,
                 onSetArchived = setArchived,
+                onAddToToday = addToTodayAction.takeIf { !archived },
                 archivedList = archived,
                 status = statusControls.takeIf { !archived },
             )
-            else -> SettingsHome(state, padding, onSelectWorkspace, onSignOut, onAgents = { agentsOpen = true }, onPreferences = { preferencesOpen = true }, onRoles = { rolesOpen = true }, onShortcuts = { shortcutsOpen = true }, onGitHub = { githubOpen = true }, onProjects = { projectsOpen = true }, onDeferred = { notice(deferredMessage) })
+            else -> SettingsHome(state, padding, onSelectWorkspace, onSignOut, onAgents = { agentsOpen = true }, onPreferences = { preferencesOpen = true }, onRoles = { rolesOpen = true }, onShortcuts = { shortcutsOpen = true }, onGitHub = { githubOpen = true }, onProjects = { projectsOpen = true }, onMembers = { membersOpen = true }, onDeferred = { notice(deferredMessage) })
+        }
         }
     }
     }
@@ -985,42 +1107,124 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
         val expandedWidth = maxWidth - BarHeight - LodySpacing.md
         val compactWidth = LodySize.controlLg
         val width = expandedWidth + (compactWidth - expandedWidth) * progress
+        // Holding the bar lifts the selection into a clear lens that follows the finger (iOS tab bar);
+        // releasing selects the tab under it. The compact bar keeps plain taps.
+        val lensOn = lodyGlassSupported && progress == 0f
+        val lens = rememberLodyTabLens()
+        val barLayer = rememberGraphicsLayer()
+        val density = LocalDensity.current
+        val haptics = LocalHapticFeedback.current
+        var geometry by remember { mutableStateOf<LodyTabLensGeometry?>(null) }
+        val tabs = HomeTab.entries
+        Box(
+            Modifier.align(Alignment.CenterStart).width(width).height(height).graphicsLayer {
+                val grown = 1f + LodyTabLensMetrics.PRESS_GROWTH * lens.liftAmount.coerceIn(0f, 1f)
+                scaleX = grown
+                scaleY = grown
+            },
+        ) {
         Row(
-            modifier = Modifier.align(Alignment.CenterStart).width(width).height(height)
-                .lodyFloatingCapsule(elevation = LodyElevations.md, outline = false)
+            modifier = Modifier.matchParentSize()
+                .onSizeChanged { bar ->
+                    geometry = with(density) {
+                        val inset = LodySpacing.xs.toPx()
+                        val slot = (bar.width - inset * 2) / tabs.size
+                        LodyTabLensGeometry(tabs.indices.map { inset + slot * (it + 0.5f) }, slot, bar.height - inset * 2)
+                    }
+                }
+                .drawWithContent {
+                    barLayer.record { this@drawWithContent.drawContent() }
+                    drawLayer(barLayer)
+                }
+                .lodyFloatingCapsule(elevation = LodyElevations.md, outline = false, press = if (lens.up) lens.liftAmount else 0f)
+                .then(if (lensOn) Modifier.pointerInput(geometry, selected) {
+                    val bar = geometry ?: return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        lens.raise(bar.centers[selected.ordinal])
+                        lens.follow(bar.travel(down.position.x))
+                        var dragging = false
+                        var ticked = selected.ordinal
+                        var landed = false
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    val target = bar.nearest(change.position.x)
+                                    if (target != ticked) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    lens.drop(bar.centers[target])
+                                    landed = true
+                                    onSelect(tabs[target])
+                                    break
+                                }
+                                if (!dragging && abs(change.position.x - down.position.x) > viewConfiguration.touchSlop) dragging = true
+                                if (dragging) {
+                                    change.consume()
+                                    lens.follow(bar.travel(change.position.x))
+                                    val over = bar.nearest(change.position.x)
+                                    if (over != ticked) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                        ticked = over
+                                    }
+                                }
+                            }
+                        } finally {
+                            if (!landed) lens.drop(bar.centers[selected.ordinal])
+                        }
+                    }
+                } else Modifier)
                 .padding(LodySpacing.xs)
                 .selectableGroup(),
         ) {
-            HomeTab.entries.forEach { tab ->
+            tabs.forEachIndexed { index, tab ->
                 val isSelected = tab == selected
-                if (!isSelected && progress >= 1f) return@forEach
+                if (!isSelected && progress >= 1f) return@forEachIndexed
                 val tint = if (isSelected) colors.accentFg else colors.iconSecondary
                 val label = stringResource(tab.label)
                 Column(
                     modifier = Modifier.weight(if (isSelected) 1f else (1 - progress).coerceAtLeast(0.001f))
                         .fillMaxHeight().clip(CircleShape)
                         .graphicsLayer { alpha = if (isSelected) 1f else 1 - shrink }
-                        .background(if (isSelected) colors.fillSelected else Color.Transparent)
-                        .selectable(selected = isSelected, enabled = !collapsed || isSelected, role = Role.Tab) { onSelect(tab) }
-                        .then(if (collapsed && !isSelected) Modifier.clearAndSetSemantics {} else Modifier.semantics { contentDescription = label }),
+                        .then(if (isSelected) Modifier.lodyFloatingSelection { if (lens.up) 1f - lens.strength else 1f } else Modifier)
+                        .selectable(
+                            selected = isSelected,
+                            interactionSource = null,
+                            indication = if (lensOn) null else LocalIndication.current,
+                            enabled = !collapsed || isSelected,
+                            role = Role.Tab,
+                        ) { onSelect(tab) }
+                        .then(if (collapsed && !isSelected) Modifier.clearAndSetSemantics {} else Modifier.semantics { contentDescription = label })
+                        .graphicsLayer {
+                            val bar = geometry
+                            val zoom = if (bar == null || !lens.up) 1f else LodyTabLensMetrics.glyphZoom(
+                                bar.centers[index] - lens.centerX,
+                                LodyTabLensMetrics.lensWidth(bar.restWidth, LodyTabLensMetrics.LIFT_GROW.toPx(), lens.liftAmount, 0f),
+                                lens.liftAmount, LodyTabLensMetrics.GLYPH_HALF.toPx(),
+                            )
+                            scaleX = zoom
+                            scaleY = zoom
+                        },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Glyph(tab.icon, tint)
                     Box(Modifier.height(labelHeight * (1 - shrink)).clip(CircleShape)) {
-                        Text(label, style = LodyTheme.typography.micro, color = tint, maxLines = 1,
+                        Text(label, style = LodyTheme.typography.micro, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.graphicsLayer { alpha = 1 - shrink }.clearAndSetSemantics {})
                     }
                 }
             }
         }
+        LodyTabLensLayer(lens, barLayer, geometry.takeIf { lensOn }, Modifier.matchParentSize())
+        }
         LodyFilledIconButton(
             onClick = onCreate,
             modifier = Modifier.align(Alignment.CenterEnd).size(height)
-                .dropShadow(CircleShape, LodyElevations.md.shadow())
+                .lodyFloatingCapsule(elevation = LodyElevations.md, outline = false)
                 .semantics { contentDescription = create },
             colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
-                containerColor = colors.bgOverlay, contentColor = colors.iconPrimary,
+                containerColor = Color.Transparent, contentColor = colors.iconPrimary,
             ),
         ) {
             androidx.compose.animation.Crossfade(adds, label = "create-glyph") { plus ->
@@ -1054,6 +1258,8 @@ internal fun HomeList(
     projectIndex: Boolean = false,
     /** A long press offers Archive, or in an [archivedList] Unarchive only (iOS row actions). */
     onSetArchived: ((ChatItem, Boolean) -> Unit)? = null,
+    /** Appends a conversation to Today from its row action menu. */
+    onAddToToday: ((ChatItem) -> Unit)? = null,
     archivedList: Boolean = false,
     status: StatusListControls? = null,
     onOpenChat: (ChatItem) -> Unit,
@@ -1203,7 +1409,7 @@ internal fun HomeList(
                         item(key = slot.key) {
                             val family = @Composable { press: (() -> Modifier)?, dragging: Boolean ->
                                 FamilyRows(
-                                    section, root, kids, details, now, owners, folded, toggleOpener, archivedList, onSetArchived,
+                                    section, root, kids, details, now, owners, folded, toggleOpener, archivedList, onSetArchived, onAddToToday,
                                     status.takeIf { pinsLabels }, shown, menuFor == root.id,
                                     { open ->
                                         if (open) openSwipeId = null
@@ -1350,6 +1556,7 @@ private fun FamilyRows(
     toggleOpener: (String) -> Unit,
     archivedList: Boolean,
     onSetArchived: ((ChatItem, Boolean) -> Unit)?,
+    onAddToToday: ((ChatItem) -> Unit)?,
     status: StatusListControls?,
     sections: List<HomeSection>,
     menuOpen: Boolean,
@@ -1368,7 +1575,7 @@ private fun FamilyRows(
     val owner = { chat: ChatItem -> owners?.get(chat.ownerId) }
     val labels = RowLabels.current()
     val move = { command: app.lody.android.runtime.StatusViewCommand? -> command?.let { status?.run?.invoke(it) {} }; Unit }
-    val rootActions = rowActions(root, section, sections, status, onSetArchived, archivedList, labels)
+    val rootActions = rowActions(root, section, sections, status, onSetArchived, onAddToToday, archivedList, labels)
     val up = status?.let { StatusMoves.by(section, root, -1) }
     val down = status?.let { StatusMoves.by(section, root, 1) }
     val expanded = root.treeParent && root.id !in folded
@@ -1405,7 +1612,7 @@ private fun FamilyRows(
             Column {
                 kids.forEach { kid ->
                     var kidMenu by remember { mutableStateOf(false) }
-                    val kidActions = rowActions(kid, section, sections, status, onSetArchived, archivedList, labels)
+                    val kidActions = rowActions(kid, section, sections, status, onSetArchived, onAddToToday, archivedList, labels)
                     val kidSemantics = buildList {
                         if (kidActions.hasMenu) add(CustomAccessibilityAction(labels.actions) { kidMenu = true; true })
                     }
@@ -1442,10 +1649,11 @@ private class RowActions(
     val focus: Boolean,
     val pin: (() -> Unit)?,
     val archive: (() -> Unit)?,
+    val addToToday: (() -> Unit)?,
     val leading: SwipeAction?,
     val trailing: List<SwipeAction>,
 ) {
-    val hasMenu get() = status || pin != null || archive != null
+    val hasMenu get() = status || pin != null || archive != null || addToToday != null
 }
 
 @Composable
@@ -1455,10 +1663,12 @@ private fun rowActions(
     sections: List<HomeSection>,
     controls: StatusListControls?,
     onSetArchived: ((ChatItem, Boolean) -> Unit)?,
+    onAddToToday: ((ChatItem) -> Unit)?,
     archivedList: Boolean,
     labels: RowLabels,
 ): RowActions {
     val archive = onSetArchived?.let { action -> { action(chat, !archivedList) } }
+    val addToToday = if (!archivedList) onAddToToday?.let { action -> { action(chat) } } else null
     val actions = controls?.actions
     val tier = chat.tier
     // A row the layout carries under a pinned opener is not pinned itself: its own snooze / settle
@@ -1488,7 +1698,7 @@ private fun rowActions(
             onClick = it,
         )
     }
-    return RowActions(target, status, settle = status && !settled, focus = status && (settled || later), pin, archive, leading, trailing)
+    return RowActions(target, status, settle = status && !settled, focus = status && (settled || later), pin, archive, addToToday, leading, trailing)
 }
 
 @Composable
@@ -1534,6 +1744,7 @@ private fun RowMenu(
         }
     }
     StatusMoves.toTop(section, chat)?.takeIf { status != null && chat.nestedUnder == null }?.let { command -> entry(stringResource(R.string.status_action_move_top), null) { status!!.run(command) {} } }
+    row.addToToday?.let { add -> entry(stringResource(R.string.today_action_add_to_today), LodyIcons.CalendarPlus, add) }
     row.archive?.let { archive -> ArchiveItem(archivedList) { close(); archive() } }
 }
 
@@ -1718,27 +1929,37 @@ internal fun SwipeActions(
                 .background(homePageColor())
                 .pointerInput(startMax, endMax, rtl) {
                     var startReveal = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            startReveal = reveal
-                            drag = reveal
-                            dragging = true
-                            onOpenChange(true)
-                        },
-                        onDragEnd = {
-                            reveal = swipeSnapTarget(drag, startReveal, startMax, endMax, endSlotPx)
+                    try {
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                startReveal = reveal
+                                drag = reveal
+                                dragging = true
+                                onOpenChange(true)
+                            },
+                            onDragEnd = {
+                                reveal = swipeSnapTarget(drag, startReveal, startMax, endMax, endSlotPx)
+                                dragging = false
+                                onOpenChange(reveal != 0f)
+                            },
+                            onDragCancel = {
+                                dragging = false
+                                if (reveal == 0f) onOpenChange(false)
+                            },
+                            onHorizontalDrag = { change, amount ->
+                                change.consume()
+                                drag = (drag + if (rtl) -amount else amount).coerceIn(-endMax, startMax)
+                            },
+                        )
+                    } finally {
+                        // Restarting this handler (a key changed) cancels the gesture coroutine
+                        // without calling onDragCancel, so release the drag here as well.
+                        if (dragging) {
                             dragging = false
-                            onOpenChange(reveal != 0f)
-                        },
-                        onDragCancel = {
-                            dragging = false
-                            if (reveal == 0f) onOpenChange(false)
-                        },
-                        onHorizontalDrag = { change, amount ->
-                            change.consume()
-                            drag = (drag + if (rtl) -amount else amount).coerceIn(-endMax, startMax)
-                        },
-                    )
+                            reveal = 0f
+                            onOpenChange(false)
+                        }
+                    }
                 },
         ) {
             content(revealedWidthPx > 0)

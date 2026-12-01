@@ -103,8 +103,25 @@ import {
   StatusViewCommandResult,
 } from './status-view.ts';
 import {
+  TodayAppendSessionParams,
+  TodayAppendSessionResult,
+  TodayClosePageParams,
+  TodayCommandParams,
+  TodayCommandResult,
+  TodayDatesChangedEvent,
+  TodayExtractParams,
+  TodayExtractResult,
+  TodayGetSubtreeParams,
+  TodayListDatesParams,
+  TodayListDatesResult,
+  TodayOpenPageParams,
+  TodayPageSnapshotPayload,
+  TodaySubtreePayload,
+} from './today.ts';
+import {
   ArchiveSessionParams,
   SetTabClosedParams,
+  UnlinkPullRequestParams,
   CheckTurnQuotaParams,
   CheckTurnQuotaResult,
   ControlTurnParams,
@@ -123,6 +140,7 @@ import {
   EditSessionParams,
   EditSessionResult,
   MarkSessionReadParams,
+  MarkSessionUnreadParams,
   PinSessionParams,
   RenameSessionParams,
   SetSessionOwnerParams,
@@ -343,6 +361,11 @@ export const runtimeCalls = {
     result: Empty,
     timeoutMs: 45_000,
   },
+  unlinkPullRequest: {
+    params: UnlinkPullRequestParams,
+    result: Empty,
+    timeoutMs: 45_000,
+  },
   pinSession: { params: PinSessionParams, result: Empty, timeoutMs: 45_000 },
   statusViewCommand: {
     params: StatusViewCommandParams,
@@ -356,6 +379,11 @@ export const runtimeCalls = {
   },
   markSessionRead: {
     params: MarkSessionReadParams,
+    result: Empty,
+    timeoutMs: 45_000,
+  },
+  markSessionUnread: {
+    params: MarkSessionUnreadParams,
     result: Empty,
     timeoutMs: 45_000,
   },
@@ -444,6 +472,46 @@ export const runtimeCalls = {
     result: ProbeSchemaReport,
     timeoutMs: 45_000,
   },
+  todayListDates: {
+    params: TodayListDatesParams,
+    result: TodayListDatesResult,
+    timeoutMs: 15_000,
+  },
+  todayOpenPage: {
+    params: TodayOpenPageParams,
+    result: TodayPageSnapshotPayload,
+    timeoutMs: 30_000,
+  },
+  todayClosePage: {
+    params: TodayClosePageParams,
+    result: Empty,
+    timeoutMs: 10_000,
+  },
+  todayCloseAll: {
+    params: Empty,
+    result: Empty,
+    timeoutMs: 10_000,
+  },
+  todayGetSubtree: {
+    params: TodayGetSubtreeParams,
+    result: TodaySubtreePayload,
+    timeoutMs: 15_000,
+  },
+  todayCommand: {
+    params: TodayCommandParams,
+    result: TodayCommandResult,
+    timeoutMs: 15_000,
+  },
+  todayExtract: {
+    params: TodayExtractParams,
+    result: TodayExtractResult,
+    timeoutMs: 15_000,
+  },
+  todayAppendSession: {
+    params: TodayAppendSessionParams,
+    result: TodayAppendSessionResult,
+    timeoutMs: 30_000,
+  },
 } satisfies Record<string, CallSpec>;
 
 export const hostCalls = {
@@ -479,5 +547,7 @@ export const runtimeEvents = {
   session: SessionEvent,
   sessionCache: SessionCacheEvent,
   sessionTrace: SessionTraceEvent,
+  todayPageUpdated: TodayPageSnapshotPayload,
+  todayDatesChanged: TodayDatesChangedEvent,
   diagnostic: DiagnosticEvent,
 } satisfies Record<string, z.ZodType>;

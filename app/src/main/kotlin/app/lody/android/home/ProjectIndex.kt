@@ -180,8 +180,7 @@ internal fun ProjectIndexList(
             ) {
                 Box(
                     Modifier.size(capsuleWidth, with(density) { capsuleHeight.toDp() })
-                        .clip(CircleShape)
-                        .background(colors.bgOverlay)
+                        .lodyFloatingCapsule()
                         .semantics {
                             contentDescription = label
                             stateDescription = titles.getValue(sections[active].id)

@@ -43,6 +43,7 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl}={}) {
   if(new RegExp('^'+config.workspace+':shortcut:[^:/]{1,600}$').test(stream))return read || ['PUT','POST'].includes(request.method);
   if(stream===config.workspace+':sr')return true;
   if(new RegExp('^'+config.workspace+':schedule:[a-zA-Z0-9_-]{1,128}$').test(stream))return true;
+  if(new RegExp('^'+config.workspace+':td:[^:/]{1,512}:\\d{4}-\\d{2}-\\d{2}$').test(stream))return true;
   if(new RegExp('^'+config.workspace+':s:[a-zA-Z0-9_-]{1,128}$').test(stream))return true;
   if(new RegExp('^'+config.workspace+':rpc:req:[a-zA-Z0-9_-]{1,128}$').test(stream))return request.method==='POST';
   return new RegExp('^'+config.workspace+':rpc:res:[a-zA-Z0-9_-]{1,128}:[a-zA-Z0-9_-]{1,128}$').test(stream) && (read || request.method==='PUT');

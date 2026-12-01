@@ -42,6 +42,9 @@ object CatalogJson {
         pullRequests = json.optJSONArray("pullRequests")?.let { array ->
             (0 until array.length()).mapNotNull { index -> array.optJSONObject(index)?.let(::pullRequest) }
         }.orEmpty(),
+        pullRequestLinks = json.optJSONArray("pullRequestLinks")?.let { array ->
+            (0 until array.length()).mapNotNull { index -> array.optJSONObject(index)?.let(::pullRequestLink) }
+        }.orEmpty(),
         diffAdded = json.optJSONObject("diff")?.optCount("add") ?: 0,
         diffRemoved = json.optJSONObject("diff")?.optCount("del") ?: 0,
         diffFiles = json.optJSONObject("diff")?.optCount("files"),
@@ -157,6 +160,9 @@ object CatalogJson {
         if (session.pullRequests.isNotEmpty()) {
             put("pullRequests", JSONArray(session.pullRequests.map(::putPullRequest)))
         }
+        if (session.pullRequestLinks.isNotEmpty()) {
+            put("pullRequestLinks", JSONArray(session.pullRequestLinks.map(::putPullRequestLink)))
+        }
         session.projectRun?.let { put("projectRun", putProjectRun(it)) }
         if (session.diffFiles != null || session.diffAdded > 0 || session.diffRemoved > 0) {
             put("diff", JSONObject().put("add", session.diffAdded).put("del", session.diffRemoved).apply {
@@ -173,6 +179,18 @@ object CatalogJson {
             pr.url?.let { put("url", it) }
             pr.merge?.let { put("merge", it) }
         }
+
+    private fun putPullRequestLink(link: CatalogPullRequestLink): JSONObject =
+        JSONObject().put("url", link.url).put("reason", link.reason).apply {
+            link.repository?.let { put("repository", it) }
+            link.number?.let { put("number", it) }
+        }
+
+    private fun pullRequestLink(json: JSONObject): CatalogPullRequestLink? {
+        val url = json.optText("url") ?: return null
+        val reason = json.optText("reason")?.takeIf { it in setOf("checking", "unreadable", "unsupported") } ?: return null
+        return CatalogPullRequestLink(url, json.optText("repository"), (json.opt("number") as? Number)?.toInt(), reason)
+    }
 
     private fun pullRequest(json: JSONObject): CatalogPullRequest? {
         val repository = json.optText("repository") ?: return null

@@ -67,6 +67,7 @@
     <string name="home_ci_pending">CI en cours</string>
     <plurals name="home_group_show_all">
         <item quantity="one">Tout afficher (%1$d)</item>
+        <item quantity="many">Tout afficher (%1$d)</item>
         <item quantity="other">Tout afficher (%1$d)</item>
     </plurals>
     <string name="home_age_now">à l’instant</string>
@@ -104,6 +105,12 @@
     <string name="chat_image_close">Fermer l’image</string>
     <string name="chat_mermaid_open">Afficher en plein écran</string>
     <string name="chat_mermaid_close">Fermer le diagramme</string>
+    <string name="chat_markdown_table">Tableau</string>
+    <string name="chat_markdown_code">Code</string>
+    <string name="chat_table_copy">Copier le tableau</string>
+    <string name="chat_table_open">Afficher en plein écran</string>
+    <string name="chat_table_close">Fermer le tableau</string>
+    <string name="chat_code_copy">Copier le code</string>
     <string name="chat_image_share">Partager</string>
     <string name="chat_image_copy">Copier</string>
     <string name="chat_image_save">Enregistrer dans la galerie</string>
@@ -193,11 +200,15 @@
     <string name="chat_attach_photos">Photos et vidéos</string>
     <string name="chat_attach_files">Fichiers</string>
     <string name="chat_attach_remove">Retirer</string>
+    <string name="chat_attach_preview">Aperçu de la pièce jointe %1$s</string>
+    <string name="chat_attach_remove_named">Supprimer la pièce jointe %1$s</string>
     <string name="chat_attach_limit">Jusqu’à 8 images et 8 fichiers par message.</string>
     <string name="chat_attach_failed">Impossible d’envoyer les pièces jointes. Le message n’a pas été envoyé.</string>
+    <string name="chat_attach_unreadable">Impossible de lire certaines pièces jointes.</string>
     <string name="chat_attach_too_large">Les fichiers doivent faire %1$d Mo ou moins : %2$s</string>
     <plurals name="chat_free_turns_remaining">
         <item quantity="one">Session gratuite · %d message restant.</item>
+        <item quantity="many">Session gratuite · %d messages restants.</item>
         <item quantity="other">Session gratuite · %d messages restants.</item>
     </plurals>
     <string name="chat_free_turn_limit">Session gratuite · Limite de %d messages atteinte.</string>
@@ -258,6 +269,13 @@
     <string name="bar_error_not_open">Cette pull request n’est plus ouverte.</string>
     <string name="bar_error_forbidden">Vous n’avez pas l’autorisation de modifier cette pull request.</string>
     <string name="bar_open_github">Ouvrir sur GitHub</string>
+    <string name="bar_pr_links_title">Pull requests liées</string>
+    <string name="bar_pr_links_primary">Principale</string>
+    <string name="bar_pr_links_unlink">Dissocier</string>
+    <string name="bar_pr_links_checking">Vérification auprès de GitHub…</string>
+    <string name="bar_pr_links_unreadable">GitHub n\'a pas renvoyé cette pull request. Elle n\'existe peut-être pas, ou le compte GitHub de cette machine n\'a pas l\'autorisation de la lire.</string>
+    <string name="bar_pr_links_unsupported">Ce fournisseur n\'est pas encore pris en charge.</string>
+    <string name="bar_pr_links_unlink_failed">Impossible de dissocier la pull request. Réessayez.</string>
     <string name="pr_loading">Chargement de la pull request…</string>
     <string name="pr_load_failed">Impossible de charger cette pull request.</string>
     <string name="pr_merge">Fusionner</string>
@@ -306,26 +324,32 @@
     <string name="chat_question_submit">Envoyer les réponses</string>
     <plurals name="chat_activity_commands">
         <item quantity="one">%d commande exécutée</item>
+        <item quantity="many">%d commandes exécutées</item>
         <item quantity="other">%d commandes exécutées</item>
     </plurals>
     <plurals name="chat_activity_reads">
         <item quantity="one">%d fichier lu</item>
+        <item quantity="many">%d fichiers lus</item>
         <item quantity="other">%d fichiers lus</item>
     </plurals>
     <plurals name="chat_activity_edits">
         <item quantity="one">%d fichier modifié</item>
+        <item quantity="many">%d fichiers modifiés</item>
         <item quantity="other">%d fichiers modifiés</item>
     </plurals>
     <plurals name="chat_activity_searches">
         <item quantity="one">%d recherche effectuée</item>
+        <item quantity="many">%d recherches effectuées</item>
         <item quantity="other">%d recherches effectuées</item>
     </plurals>
     <plurals name="chat_activity_fetches">
         <item quantity="one">%d ressource récupérée</item>
+        <item quantity="many">%d ressources récupérées</item>
         <item quantity="other">%d ressources récupérées</item>
     </plurals>
     <plurals name="chat_activity_tools">
         <item quantity="one">%d outil appelé</item>
+        <item quantity="many">%d outils appelés</item>
         <item quantity="other">%d outils appelés</item>
     </plurals>
     <string name="chat_step_detail_failed">Impossible de charger cette étape.</string>
@@ -339,18 +363,22 @@
     <string name="chat_task_no_steps">Aucune étape reçue.</string>
     <plurals name="chat_tasks_waiting">
         <item quantity="one">En attente de %d tâche</item>
+        <item quantity="many">En attente de %d tâches</item>
         <item quantity="other">En attente de %d tâches</item>
     </plurals>
     <plurals name="chat_tasks_waiting_background">
         <item quantity="one">En attente de %d tâche en arrière-plan</item>
+        <item quantity="many">En attente de %d tâches en arrière-plan</item>
         <item quantity="other">En attente de %d tâches en arrière-plan</item>
     </plurals>
     <plurals name="chat_tasks_count">
         <item quantity="one">%d tâche</item>
+        <item quantity="many">%d tâches</item>
         <item quantity="other">%d tâches</item>
     </plurals>
     <plurals name="chat_tasks_count_background">
         <item quantity="one">%d tâche en arrière-plan</item>
+        <item quantity="many">%d tâches en arrière-plan</item>
         <item quantity="other">%d tâches en arrière-plan</item>
     </plurals>
     <string name="create_no_available_agents">Aucun assistant disponible sur cet ordinateur. Choisissez un autre ordinateur.</string>
@@ -361,6 +389,7 @@
     <string name="chat_tab_creation_unknown">Résultat de la création inconnu. Appuyez de nouveau pour ouvrir la conversation.</string>
     <plurals name="chat_directory_tabs">
         <item quantity="one">%d conversation dans ce répertoire</item>
+        <item quantity="many">%d conversations dans ce répertoire</item>
         <item quantity="other">%d conversations dans ce répertoire</item>
     </plurals>
     <string name="chat_tasks_subagents">Sous-agents</string>
@@ -368,6 +397,7 @@
     <string name="chat_tasks_back">Retour aux tâches</string>
     <plurals name="chat_files_count">
         <item quantity="one">%d fichier</item>
+        <item quantity="many">%d fichiers</item>
         <item quantity="other">%d fichiers</item>
     </plurals>
     <string name="chat_file_save">Enregistrer dans Fichiers</string>
@@ -426,6 +456,7 @@
     <string name="chat_diff_base_current">Actuel</string>
     <plurals name="chat_diff_unchanged">
         <item quantity="one">⋯ %d ligne inchangée</item>
+        <item quantity="many">⋯ %d lignes inchangées</item>
         <item quantity="other">⋯ %d lignes inchangées</item>
     </plurals>
     <string name="bar_workspace_changes">Toutes les modifications</string>
@@ -455,22 +486,27 @@
     <string name="home_projects_hide_empty">Masquer les projets sans discussion</string>
     <plurals name="home_project_attention">
         <item quantity="one">%d discussion vous attend</item>
+        <item quantity="many">%d discussions vous attendent</item>
         <item quantity="other">%d discussions vous attendent</item>
     </plurals>
     <plurals name="home_project_running">
         <item quantity="one">%d en cours</item>
+        <item quantity="many">%d en cours</item>
         <item quantity="other">%d en cours</item>
     </plurals>
     <plurals name="home_project_finished">
         <item quantity="one">%d vient de se terminer</item>
+        <item quantity="many">%d viennent de se terminer</item>
         <item quantity="other">%d viennent de se terminer</item>
     </plurals>
     <plurals name="home_project_prs">
         <item quantity="one">%d PR ouverte</item>
+        <item quantity="many">%d PR ouvertes</item>
         <item quantity="other">%d PR ouvertes</item>
     </plurals>
     <plurals name="home_project_open">
         <item quantity="one">%d discussion</item>
+        <item quantity="many">%d discussions</item>
         <item quantity="other">%d discussions</item>
     </plurals>
     <string name="home_projects_search_empty">Aucun projet ne correspond à « %1$s »</string>
@@ -500,6 +536,7 @@
     <string name="projects_github_install">Configurer sur GitHub</string>
     <plurals name="create_group_members">
         <item quantity="one">%d dépôt</item>
+        <item quantity="many">%d dépôts</item>
         <item quantity="other">%d dépôts</item>
     </plurals>
     <string name="message_copy">Copier le message</string>
@@ -539,6 +576,7 @@
     <string name="chat_compacted">Contexte compressé</string>
     <string name="chat_compaction_failed">Échec de la compression du contexte</string>
     <string name="usage_open">Ouvrir les détails d’utilisation, %1$d %% utilisé</string>
+    <string name="usage_percent">%1$d %%</string>
     <string name="usage_context">Contexte</string>
     <string name="usage_tokens">%1$s / %2$s tokens</string>
     <string name="usage_model">Utilisation du modèle</string>
@@ -672,10 +710,12 @@
     <string name="schedules_error_generic">Une erreur est survenue. Réessayez.</string>
     <plurals name="schedules_every_hours">
         <item quantity="one">Toutes les %d heure</item>
+        <item quantity="many">Toutes les %d heures</item>
         <item quantity="other">Toutes les %d heures</item>
     </plurals>
     <plurals name="schedules_every_minutes">
         <item quantity="one">Toutes les %d minute</item>
+        <item quantity="many">Toutes les %d minutes</item>
         <item quantity="other">Toutes les %d minutes</item>
     </plurals>
     <string name="home_project_index">Index des projets</string>
@@ -912,16 +952,19 @@
     <string name="shortcuts_save_failed">Impossible d\'enregistrer le raccourci. Vérifiez le nom de la commande, puis réessayez.</string>
     <plurals name="bar_group_repositories">
         <item quantity="one">%d dépôt</item>
+        <item quantity="many">%d dépôts</item>
         <item quantity="other">%d dépôts</item>
     </plurals>
     <plurals name="bar_group_pull_requests">
         <item quantity="one">%d PR</item>
+        <item quantity="many">%d PR</item>
         <item quantity="other">%d PR</item>
     </plurals>
     <string name="bar_group_in_place">Répertoire d\'origine · non isolé</string>
     <string name="bar_group_all_changes">Toutes les modifications</string>
     <plurals name="project_group_members">
         <item quantity="one">%d dépôt ou dossier</item>
+        <item quantity="many">%d dépôts ou dossiers</item>
         <item quantity="other">%d dépôts ou dossiers</item>
     </plurals>
     <string name="project_visibility_hint">Choisissez qui, dans cet espace de travail, peut voir chaque projet.</string>
@@ -1177,22 +1220,60 @@
     <string name="status_cancel">Annuler</string>
     <plurals name="status_sub_description">
         <item quantity="one">Cette conversation a ouvert %d sous-conversation active.</item>
+        <item quantity="many">Cette conversation a ouvert %d sous-conversations actives.</item>
         <item quantity="other">Cette conversation a ouvert %d sous-conversations actives.</item>
     </plurals>
     <plurals name="status_sub_working">
         <item quantity="one">%d travaille encore.</item>
+        <item quantity="many">%d travaillent encore.</item>
         <item quantity="other">%d travaillent encore.</item>
     </plurals>
     <plurals name="status_section_hidden">
         <item quantity="one">%d conversation masquée par cette vue</item>
+        <item quantity="many">%d conversations masquées par cette vue</item>
         <item quantity="other">%d conversations masquées par cette vue</item>
     </plurals>
     <plurals name="status_tier_count">
         <item quantity="one">%d conversation</item>
+        <item quantity="many">%d conversations</item>
         <item quantity="other">%d conversations</item>
     </plurals>
     <string name="preferences_usage_sharing">Partager les données d’utilisation pour améliorer Lody</string>
     <string name="preferences_sharing_retry">Impossible de confirmer le réglage. Appuyez pour réessayer.</string>
+    <string name="share_image_action">Partager en image…</string>
+    <string name="share_image_title">Partager en image</string>
+    <string name="share_image_empty">Aucun message partageable dans cette conversation pour l’instant.</string>
+    <string name="share_image_load_failed">Impossible de préparer les messages à partager. Réessayez.</string>
+    <string name="share_image_select_all">Tout sélectionner</string>
+    <string name="share_image_clear_selection">Effacer la sélection</string>
+    <string name="share_image_cancel">Annuler</string>
+    <string name="share_image_preview">Aperçu de l’image</string>
+    <string name="share_image_destination">Taille</string>
+    <string name="share_image_destination_chat">Conversation</string>
+    <string name="share_image_destination_post">Publication</string>
+    <string name="share_image_padding">Marge</string>
+    <string name="share_image_padding_value">%1$d px</string>
+    <string name="share_image_backdrop">Arrière-plan</string>
+    <string name="share_image_backdrop_none">Aucun</string>
+    <string name="share_image_backdrop_lody">Lody</string>
+    <string name="share_image_backdrop_welcome">Clair</string>
+    <string name="share_image_backdrop_aurora">Aurore</string>
+    <string name="share_image_backdrop_ocean">Océan</string>
+    <string name="share_image_backdrop_sunset">Coucher de soleil</string>
+    <string name="share_image_theme">Thème</string>
+    <string name="share_image_theme_light">Clair</string>
+    <string name="share_image_theme_dark">Sombre</string>
+    <string name="share_image_copy">Copier l’image</string>
+    <string name="share_image_export">Exporter en PNG</string>
+    <string name="share_image_copied">Image copiée</string>
+    <string name="share_image_too_large">La sélection est trop longue pour une seule image. Sélectionnez moins de messages et réessayez.</string>
+    <string name="share_image_export_failed">Impossible d’exporter l’image. Réessayez.</string>
+    <string name="share_image_tokens">~%1$s jetons</string>
+    <plurals name="share_image_selected_count">
+        <item quantity="one">%d sélectionné</item>
+        <item quantity="many">%d sélectionnés</item>
+        <item quantity="other">%d sélectionnés</item>
+    </plurals>
     <string name="schedules_run_now_confirm">Exécuter quand même</string>
     <string name="schedules_run_now_busy_title">« %1$s » est en cours d’exécution</string>
     <string name="schedules_run_now_busy_help">Exécuter « %1$s » maintenant enverra un nouveau tour à cette discussion selon son comportement actuel de file d’attente ou de guidage. Exécuter quand même ?</string>
@@ -1259,4 +1340,108 @@
     <string name="chat_queue_reorder_failed">Impossible de réorganiser la file. Réessayez.</string>
     <string name="chat_queue_send_failed">Impossible d’envoyer le message en file. Réessayez.</string>
     <string name="chat_queue_steer_failed">Impossible d’orienter avec ce message en file. Réessayez.</string>
+    <!-- Today daily notes -->
+    <string name="today_action_add_to_today">Ajouter à Today</string>
+    <string name="today_action_back_to_today">Retour à aujourd’hui</string>
+    <string name="today_action_collapse">Réduire</string>
+    <string name="today_action_convert_to_task">Convertir en tâche</string>
+    <string name="today_action_copy">Copier</string>
+    <string name="today_action_copy_link">Copier le lien</string>
+    <string name="today_action_copy_markdown">Copier en Markdown</string>
+    <string name="today_action_delete">Supprimer</string>
+    <string name="today_action_expand">Développer</string>
+    <string name="today_action_focus_node">Focaliser</string>
+    <string name="today_action_multi_select">Sélectionner</string>
+    <string name="today_action_redo">Rétablir</string>
+    <string name="today_action_undo">Annuler</string>
+    <string name="today_added_toast">Ajouté à Today</string>
+    <string name="today_batch_selected_count">%1$d sélectionnés</string>
+    <string name="today_calendar_title">Calendrier</string>
+    <string name="today_cancel">Annuler</string>
+    <string name="today_convert_include_parents">Inclure les nœuds parents</string>
+    <string name="today_date_today">Aujourd’hui</string>
+    <string name="today_date_tomorrow">Demain</string>
+    <string name="today_date_yesterday">Hier</string>
+    <string name="today_done">Terminé</string>
+    <string name="today_drag_cross_day_denied">Impossible de déplacer vers un autre jour</string>
+    <string name="today_e2ee_blocked_toast">Today n’est pas disponible dans les espaces chiffrés sur Android.</string>
+    <string name="today_e2ee_message">Les espaces chiffrés de bout en bout ne sont pas encore pris en charge sur Android natif. Veuillez ouvrir Today sur Lody Desktop ou Web.</string>
+    <string name="today_e2ee_title">Today n’est pas disponible dans les espaces chiffrés</string>
+    <string name="today_error_add_failed">Impossible d’ajouter à Today.</string>
+    <string name="today_focus_deleted">Ce nœud a été supprimé.</string>
+    <string name="today_focus_jump_to_ancestor">Aller au niveau</string>
+    <string name="today_member_back_to_mine">Revenir au mien</string>
+    <string name="today_member_title">Membres</string>
+    <string name="today_member_viewing_banner">Consultation du Today de %1$s</string>
+    <string name="today_member_you">Vous</string>
+    <string name="today_mention_open">Ouvrir</string>
+    <string name="today_mention_open_conversation">Ouvrir la conversation</string>
+    <string name="today_mention_session_missing">Conversation supprimée ou inaccessible</string>
+    <string name="today_mention_status">Statut</string>
+    <string name="today_mention_tab_all">Tout</string>
+    <string name="today_mention_tab_conversations">Conversations</string>
+    <string name="today_mention_tab_people">Personnes</string>
+    <string name="today_mention_unknown_member">Membre inconnu</string>
+    <string name="today_mention_unsupported">Mention non prise en charge</string>
+    <string name="today_menu_view_member">Voir le Today d’un membre</string>
+    <string name="today_node_untitled">Sans titre</string>
+    <string name="today_open_action">Ouvrir</string>
+    <string name="today_placeholder_add_child">Ajouter un sous-élément</string>
+    <string name="today_placeholder_add_note">Touchez pour écrire une note…</string>
+    <string name="today_placeholder_append_note">Ajouter une ligne</string>
+    <string name="today_session_action_read">Marquer comme lue</string>
+    <string name="today_session_action_unread">Marquer comme non lu</string>
+    <string name="today_title">Today</string>
+    <string name="today_toast_converted_to_task">Converti en tâche</string>
+    <string name="today_toast_copied">Copié</string>
+    <string name="today_toast_link_copied">Lien copié</string>
+    <string name="today_toast_open">Ouvrir</string>
+    <string name="today_todo_done">Terminé</string>
+    <string name="today_todo_open">À faire</string>
+    <string name="today_toolbar_indent">Augmenter le retrait</string>
+    <string name="today_toolbar_mention">Mentionner</string>
+    <string name="today_toolbar_more">Menu du nœud</string>
+    <string name="today_toolbar_move_down">Descendre</string>
+    <string name="today_toolbar_move_up">Monter</string>
+    <string name="today_toolbar_newline">Saut de ligne</string>
+    <string name="today_toolbar_outdent">Diminuer le retrait</string>
+    <string name="today_toolbar_todo">Tâche</string>
+    <string name="today_toolbar_toggle_fold">Réduire ou développer</string>
+    <string name="workspace_members_title">Membres</string>
+    <string name="workspace_members_invite">Inviter un membre</string>
+    <string name="workspace_members_you">vous</string>
+    <string name="workspace_members_role_owner">Propriétaire</string>
+    <string name="workspace_members_role_admin">Administrateur</string>
+    <string name="workspace_members_role_member">Membre</string>
+    <string name="workspace_members_invitations">Invitations en attente</string>
+    <string name="workspace_members_copy_link">Copier le lien</string>
+    <string name="workspace_members_link_copied">Lien copié</string>
+    <string name="workspace_members_withdraw">Retirer l\'invitation</string>
+    <string name="workspace_members_withdraw_failed">Échec de l\'annulation de l\'invitation</string>
+    <string name="workspace_members_invite_title">Inviter dans %1$s</string>
+    <string name="workspace_members_email">E-mail</string>
+    <string name="workspace_members_email_placeholder">nom@entreprise.com</string>
+    <string name="workspace_members_role_label">Rôle</string>
+    <string name="workspace_members_role_hint_admin">Peut également gérer les membres, les invitations et les paramètres de l\'espace de travail.</string>
+    <string name="workspace_members_role_hint_member">Peut utiliser tous les projets et toutes les sessions de cet espace de travail.</string>
+    <string name="workspace_members_invite_failed">Impossible de créer l\'invitation. Veuillez réessayer.</string>
+    <string name="workspace_members_invited">Invitation créée</string>
+    <string name="workspace_members_limit_title">Limite de membres atteinte</string>
+    <string name="workspace_members_limit_message">Cet espace de travail a atteint sa limite de membres.</string>
+    <string name="workspace_members_invite_action">Inviter</string>
+    <string name="workspace_members_role_failed">Impossible de mettre à jour le rôle du membre. Veuillez réessayer.</string>
+    <string name="workspace_members_remove">Retirer de l\'espace de travail</string>
+    <string name="workspace_members_remove_title">Retirer le membre</string>
+    <string name="workspace_members_remove_message">Voulez-vous vraiment retirer ce membre de l\'espace de travail ?</string>
+    <string name="workspace_members_remove_failed">Impossible de retirer le membre</string>
+    <string name="workspace_members_leave">Quitter l\'espace de travail</string>
+    <string name="workspace_members_leave_hint">Quittez cet espace de travail. Vous perdrez l\'accès à toutes ses ressources.</string>
+    <string name="workspace_members_leave_title">Quitter l\'espace de travail ?</string>
+    <string name="workspace_members_leave_message">Voulez-vous vraiment quitter %1$s ? Vous perdrez l\'accès à toutes les ressources de cet espace de travail.</string>
+    <string name="workspace_members_leave_confirm">Quitter</string>
+    <string name="workspace_members_left">Espace de travail quitté</string>
+    <string name="workspace_members_leave_failed">Impossible de quitter l\'espace de travail. Veuillez réessayer.</string>
+    <string name="workspace_members_owner_hint">Le propriétaire ne peut pas quitter un espace de travail. Transférez d\'abord la propriété sur Lody web.</string>
+    <string name="workspace_members_encrypted">Gérez les membres d\'un espace de travail chiffré dans l\'application de bureau Lody.</string>
+    <string name="workspace_members_unavailable">Membres indisponibles</string>
 </resources>

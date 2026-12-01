@@ -103,11 +103,35 @@ export function presentQuotedText(text,spans) {
  return {text:out,references,quotes:shown};
 }
 
-const rawItemsById=(sessionId,history,doc)=>{
+const readLoroEntryItems=(doc,entryId)=>{
+ const list=doc?.getList?.('history');
+ if(!list || typeof list.length!=='number')return undefined;
+ for(let i=list.length-1;i>=0;i--) {
+  const entry=list.get(i);
+  const isMap=entry && typeof entry==='object' && typeof entry.kind==='function' && entry.kind()==='Map';
+  const role=isMap ? entry.get('role') : entry?.role;
+  const id=isMap ? entry.get('id') : entry?.id;
+  if(role!=='user' || id!==entryId)continue;
+  const items=isMap ? entry.get('items') : entry?.items;
+  if(items && typeof items==='object' && typeof items.toJSON==='function')return items.toJSON();
+  return Array.isArray(items) ? items : undefined;
+ }
+ return undefined;
+};
+const rawItemsById=(sessionId,history,doc,neededIds)=>{
  const byId=new Map();
- for(const entry of history(sessionId)??[])if(entry?.role==='user' && typeof entry.id==='string' && Array.isArray(entry.items))byId.set(entry.id,entry.items);
+ const liveDoc=doc(sessionId);
+ let fallbackAll=false;
+ for(const id of neededIds) {
+  const local=readLoroEntryItems(liveDoc,id);
+  if(Array.isArray(local))byId.set(id,local);
+  else fallbackAll=true;
+ }
+ if(fallbackAll) {
+  for(const entry of history(sessionId)??[])if(entry?.role==='user' && typeof entry.id==='string' && Array.isArray(entry.items) && !byId.has(entry.id))byId.set(entry.id,entry.items);
+ }
  let queued=[];
- try{queued=doc(sessionId)?.getMovableList('mq').toJSON()??[];}catch{queued=[];}
+ try{queued=liveDoc?.getMovableList('mq').toJSON()??[];}catch{queued=[];}
  for(const item of queued)if(typeof item?.userTurnId==='string' && !byId.has(item.userTurnId))byId.set(item.userTurnId,item.acpSessionConfig?.inputBlocks??[{type:'text',text:item.task}]);
  return byId;
 };
@@ -127,14 +151,20 @@ export function quoteSessionEnvelopes(history,doc) {
   const known=cache.get(sessionId)??new Map();
   let raw,changed=false;
   const next=new Map();
-  for(const entry of Array.isArray(envelope.entries)?envelope.entries:[]) {
+  const entries=Array.isArray(envelope.entries)?envelope.entries:[];
+  const neededIds=new Set();
+  for(const entry of entries) {
+   if(entry?.role!=='user' || !Array.isArray(entry.items) || typeof entry.id!=='string')continue;
+   if(entry.items.some(item=>item?.type==='text' && typeof item.text==='string' && item.text.includes(HEADER)))neededIds.add(entry.id);
+  }
+  for(const entry of entries) {
    if(entry?.role!=='user' || !Array.isArray(entry.items))continue;
    entry.items.forEach((item,index)=>{
     if(item?.type!=='text' || typeof item.text!=='string' || !item.text.includes(HEADER))return;
     const key=`${entry.id}\u0000${index}\u0000${item.text}`;
     let presented=known.get(key);
     if(presented===undefined) {
-     raw??=rawItemsById(sessionId,history,doc);
+     raw??=rawItemsById(sessionId,history,doc,neededIds);
      const source=raw.get(entry.id)?.[index];
      // A turn the replica cannot show yet stays plain and is read again on the next envelope.
      if(source===undefined)return;

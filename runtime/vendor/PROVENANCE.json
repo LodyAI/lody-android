@@ -689,5 +689,76 @@
       "src/runtime/session.ts"
     ],
     "note": "Resumes pending Roost acceptedInputs when the meta Flock replica is replaced or recovers from stream failures, and repairs missing :meta.latestUserMsgId with a newer-pointer guard during recoverRoostInput on non-dispatching owners. Selectively mirrored from iOS runtime sources while keeping Streams WebSocket outside this snapshot; dependencies and licenses are unchanged."
+  },
+  "createSessionWorktree": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "300d8925a22001f39307e232f7c2fe7d77fce78d",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/sessions.ts"
+    ],
+    "note": "CreateSessionParams accepts the local-project useWorktree flag the runtime already writes to project.useWorktree. Without it the channel's schema stripped the field, so worktree sessions started from either native client ran in the main checkout. Selectively mirrored from the iOS runtime commit (the field and its generated contract entry); dependencies and licenses are unchanged."
+  },
+  "sessionPullRequestLinks": {
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/methods.ts",
+      "src/contract/sessions.ts",
+      "src/models/catalog.ts",
+      "src/models/pull-request.ts",
+      "src/protocol/catalog.ts",
+      "src/protocol/pull-request.ts",
+      "src/runtime/archive-session.ts",
+      "src/runtime/handlers/sessions.ts"
+    ],
+    "note": "Session catalog projections hide PRs whose newest link record is a user unlink, apply the machine/webhook lifecycle registers, and carry unconfirmed links as pullRequestLinks with their reason, as Web resolveSessionPullRequestLinkList does. The unlinkPullRequest command writes the user's prLink record. Only these hunks are mirrored from the iOS runtime source in the same change; dependencies and licenses are unchanged."
+  },
+  "creationOptionsCatchUp": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "d1c9b7a9a019f09424982c23f23e99f140ec8f77",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/241",
+    "files": [
+      "src/runtime/handlers/projects.ts",
+      "src/runtime/handlers/settings.ts",
+      "src/runtime/index.ts"
+    ],
+    "note": "Tracks initial error-free meta and machine stream bootstraps in state.catchingUp without marking unhealthy, and waits up to 3 s in creationOptions (and initial meta bootstrap in agentRoles list) on active error-free meta and relevant machine catch-ups/bootstraps so entering New Chat right after Home syncs does not fail with metadata_not_ready or return empty agents. Offline and failed streams clear catchingUp immediately and never stall. Selectively mirrored from the merged iOS runtime commit while keeping Streams WebSocket outside this snapshot; dependencies and licenses are unchanged."
+  },
+  "todayDailyNotes": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "26bb9a93f187e5427f9db10ac125f06768883d42",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/232",
+    "files": [
+      "src/contract/methods.ts",
+      "src/contract/sessions.ts",
+      "src/contract/today.ts",
+      "src/protocol/lody-shared/ids.ts",
+      "src/protocol/lody-shared/session-link-schemes.d.mts",
+      "src/protocol/lody-shared/session-link-schemes.mjs",
+      "src/protocol/lody-shared/today-outline.ts",
+      "src/protocol/lody-shared/today-types.ts",
+      "src/runtime/archive-session.ts",
+      "src/runtime/handlers/context.ts",
+      "src/runtime/handlers/lifecycle.ts",
+      "src/runtime/handlers/sessions.ts",
+      "src/runtime/handlers/today.ts",
+      "src/runtime/index.ts",
+      "src/runtime/live-read.ts",
+      "src/runtime/today.ts"
+    ],
+    "note": "Adds Today daily outline notes runtime (LoroTree + LoroText inline mentions, per-page UndoManager, meta-flock date registration/listing with exponential backoff, subtree/breadcrumb projection, Markdown/fragment extraction, appendSessionToToday, and todayPageUpdated / todayDatesChanged events) plus markSessionUnread. Selectively mirrored verbatim from the merged iOS runtime commit while keeping LODY_MOBILE_STREAMS_WS off (HTTP long-poll path); dependencies and licenses are unchanged."
+  },
+  "loroLocalSessionReads": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "953eeb47450cb10e780872f4e5b46237645780c9",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/249",
+    "files": [
+      "src/runtime/execution.ts",
+      "src/runtime/handlers/sessions.ts",
+      "src/runtime/loro-history.ts",
+      "src/runtime/project.ts",
+      "src/runtime/session.ts"
+    ],
+    "note": "Replaces hot-path full history.toJSON() and doc.toJSON() calls on Loro sessions with LoroHistoryIndex (container-level version tracking and scalar turn metadata), container-versioned EntrySummary/ItemSummary caches, 12 ms macrotask-yielding frame imports, shallow-snapshot local write staging, and ref-counted LoroDoc.free() (including holding state.doc across background steerTurn RPC) on session eviction/stop. Selectively mirrored from the merged iOS runtime commit while keeping Streams WebSocket out of session.ts; Android's runtime/src/message-quotes.mjs also reads quoted user turns directly by ID from the live LoroList. Dependencies and licenses are unchanged."
   }
 }

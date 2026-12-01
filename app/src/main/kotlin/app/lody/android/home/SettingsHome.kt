@@ -24,7 +24,7 @@ private const val TEST_NOTIFICATION_ID = 1001
 /** iOS SettingsSections ordering, with platform-native sheets for account/workspace selection. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SettingsHome(state: ChatListUiState, padding: PaddingValues, onSelectWorkspace: (Workspace) -> Unit, onSignOut: () -> Unit, onAgents: () -> Unit, onPreferences: () -> Unit, onRoles: () -> Unit, onShortcuts: () -> Unit, onGitHub: () -> Unit, onProjects: () -> Unit, onDeferred: () -> Unit) {
+internal fun SettingsHome(state: ChatListUiState, padding: PaddingValues, onSelectWorkspace: (Workspace) -> Unit, onSignOut: () -> Unit, onAgents: () -> Unit, onPreferences: () -> Unit, onRoles: () -> Unit, onShortcuts: () -> Unit, onGitHub: () -> Unit, onProjects: () -> Unit, onMembers: () -> Unit, onDeferred: () -> Unit) {
     var sheet by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val notificationTitle = stringResource(R.string.settings_test_notification_title)
@@ -47,6 +47,7 @@ internal fun SettingsHome(state: ChatListUiState, padding: PaddingValues, onSele
         item {
             SettingsGroup(stringResource(R.string.settings_workspace_named, state.workspaceName)) {
                 SettingsLine(stringResource(R.string.settings_workspace_general), LodyIcons.ProjectGroup, onClick = { sheet = "workspace" })
+                SettingsLine(stringResource(R.string.workspace_members_title), LodyIcons.Users, onClick = onMembers)
                 SettingsLine(stringResource(R.string.settings_agents), LodyIcons.Sparkles, onClick = onAgents)
                 SettingsLine(stringResource(R.string.settings_roles), LodyIcons.User, onClick = onRoles)
                 SettingsLine(stringResource(R.string.settings_shortcuts), LodyIcons.File, onClick = onShortcuts)

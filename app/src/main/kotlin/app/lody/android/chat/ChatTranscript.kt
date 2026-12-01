@@ -1,8 +1,8 @@
 package app.lody.android.chat
 
+import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -68,15 +68,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.font.FontStyle
-import com.mikepenz.markdown.compose.components.markdownComponents
-import com.mikepenz.markdown.compose.elements.highlightedCodeBlock
-import com.mikepenz.markdown.compose.elements.highlightedCodeFence
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
-import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.rememberMarkdownState
 import app.lody.android.designsystem.LodyLayout
 import app.lody.android.designsystem.LodyRadius
@@ -690,9 +683,9 @@ fun MarkdownBlock(text: String, modifier: Modifier = Modifier, secondary: Boolea
 @Composable
 private fun MarkdownText(text: String, modifier: Modifier, secondary: Boolean) {
     val colors = LodyTheme.colors
-    val type = LodyTheme.typography
-    val state = rememberMarkdownState(content = text, retainState = true)
-    val (fileLinks, fileLinkIcons) = rememberFileLinkMarkdown()
+    val state = rememberMarkdownState(content = text, flavour = TranscriptGfmFlavour, retainState = true)
+    val (annotator, inlineContent) = rememberLodyMarkdownAnnotator()
+    val extendedSpans = rememberLodyMarkdownExtendedSpans()
     Markdown(
         markdownState = state,
         modifier = modifier.fillMaxWidth(),
@@ -704,26 +697,12 @@ private fun MarkdownText(text: String, modifier: Modifier, secondary: Boolean) {
             dividerColor = colors.borderSubtle,
             tableBackground = colors.fillTertiary,
         ),
-        typography = markdownTypography(
-            h1 = type.title,
-            h2 = type.headline,
-            h3 = type.bodyEmphasis,
-            h4 = type.bodyEmphasis,
-            h5 = type.subhead,
-            h6 = type.subhead,
-            text = type.reading,
-            code = type.code,
-            inlineCode = type.reading.copy(fontFamily = type.code.fontFamily),
-            quote = type.reading.copy(color = colors.textSecondary, fontStyle = FontStyle.Italic),
-            paragraph = type.reading,
-            ordered = type.reading,
-            bullet = type.reading,
-            list = type.reading,
-            textLink = TextLinkStyles(style = SpanStyle(color = colors.textLink)),
-            table = type.bodySmall,
-        ),
-        components = markdownComponents(codeBlock = highlightedCodeBlock, codeFence = highlightedCodeFence),
-        annotator = fileLinks,
-        inlineContent = fileLinkIcons,
+        typography = lodyMarkdownTypography(secondary),
+        padding = lodyMarkdownPadding(),
+        dimens = lodyMarkdownDimens(),
+        components = remember(secondary) { lodyMarkdownComponents(secondary) },
+        annotator = annotator,
+        extendedSpans = extendedSpans,
+        inlineContent = inlineContent,
     )
 }

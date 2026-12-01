@@ -9,6 +9,13 @@ function fixture(state='created') {
 test('creation persists before first turn and supplies native identity',async()=>{const {c,calls}=fixture();assert.equal((await c.createAndSend(input)).state,'accepted');assert.deepEqual(calls.map(x=>x[0]),['create','ensure','send']);assert.equal(calls[0][1].userId,'u');assert.equal(calls[2][1].id,input.turnId);});
 test('unknown creation is never sent or replayed',async()=>{const {c,calls}=fixture('unknown');assert.equal((await c.createAndSend(input)).state,'unknown');await assert.rejects(c.createAndSend(input),/already_attempted/);assert.equal(calls.length,1);});
 test('invalid selection is rejected before any writes',async()=>{const {c,calls}=fixture();assert.equal((await c.createAndSend({...input,agentConfigId:'wrong'})).state,'rejected');assert.equal(calls.length,0);});
+test('a local project creation passes the worktree choice to the runtime contract',async()=>{
+ for(const worktree of [false,true]) {
+  const {c,calls}=fixture();
+  assert.equal((await c.createAndSend({...input,projectId:'m:local:p',worktree})).state,'accepted');
+  assert.equal(calls[0][1].useWorktree,worktree);
+ }
+});
 test('cancellation after creation never advances to sending',async()=>{const {c,calls}=fixture();const ctl=new AbortController();ctl.abort();await assert.rejects(c.createAndSend(input,ctl.signal));assert.equal(calls.length,0);});
 test('a lost send acknowledgement is reported without replay',async()=>{
  const calls=[];const runtime={creationOptions:()=>({agents:[{id:'a',machineId:'m',cliType:'builtin',agentType:'codex'}],capabilities:[]}),createSession:async()=>({state:'created'}),ensureSession:async()=>true};

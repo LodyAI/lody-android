@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import app.lody.android.R
 import app.lody.android.designsystem.LodyIconSize
@@ -356,9 +357,12 @@ fun MarkdownAttachmentSheet(file: SessionFileRef, opener: SessionFileOpener, onD
                     LazyColumn(
                         Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(start = TranscriptMargin, end = TranscriptMargin, bottom = LodySpacing.xl),
-                        verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
                     ) {
-                        itemsIndexed(current.blocks) { _, block -> MarkdownBlock(block) }
+                        val blocks = current.blocks
+                        itemsIndexed(blocks) { index, block ->
+                            val spacing = markdownBlockSpacing(blocks, index, trailingBottomDp = 8)
+                            MarkdownBlock(block, Modifier.padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp))
+                        }
                     }
                 }
             }

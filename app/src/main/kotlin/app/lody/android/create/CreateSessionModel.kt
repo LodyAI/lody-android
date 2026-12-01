@@ -247,7 +247,9 @@ object CreateSessionModel {
         if (pinned.modeId != null && pinned.modeId != modeId) return false
         val keys = effortKeys(effortId)
         val pinnedEffort = keys.firstNotNullOfOrNull { pinned.options[it] }
-        if (pinnedEffort != null && pinnedEffort != effort) return false
+        val selectedEffort = effort?.takeIf { it.isNotBlank() }
+            ?: keys.firstNotNullOfOrNull { key -> options?.get(key)?.takeUnless { it is String && it.isBlank() } }
+        if (pinnedEffort != null && pinnedEffort != selectedEffort) return false
         if (options != null) {
             for ((key, value) in pinned.options) {
                 if (key in keys || key == "plan_mode" || key == "collaboration_mode") continue

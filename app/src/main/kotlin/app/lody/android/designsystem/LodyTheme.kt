@@ -142,4 +142,4 @@ private val LodyShapes = Shapes(
 @ReadOnlyComposable
 fun LodyElevation.shadow(): Shadow =
     // Compose's radius is roughly half the Figma / CSS blur, like SwiftUI's.
-    Shadow(radius = blur / 2, color = color(LodyTheme.colors), offset = DpOffset(0.dp, y))
+    Shadow(radius = composeRadius, color = color(LodyTheme.colors), offset = DpOffset(0.dp, y))

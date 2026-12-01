@@ -120,10 +120,18 @@ internal fun ImageDebugScreen(onBack: () -> Unit) {
                 }
                 item {
                     DebugHeading(stringResource(R.string.debug_images_stack))
+                    DebugLabel(loadedName)
                     TurnImages(TurnItem.Images("debug-stack", listOf(
                         image("debug-loaded-stack-1", loadedName),
                         image("debug-loaded-stack-2", loadedName),
                         image("debug-loaded-stack-3", loadedName),
+                    )))
+                    DebugLabel(loadingName)
+                    TurnImages(TurnItem.Images("debug-stack-loading", listOf(
+                        image("debug-loading-stack-1", loadingName),
+                        image("debug-loading-stack-2", loadingName),
+                        image("debug-loading-stack-3", loadingName),
+                        image("debug-loading-stack-4", loadingName),
                     )))
                 }
                 item { Spacer(Modifier.height(LodySpacing.xxl)) }

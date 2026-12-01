@@ -13,9 +13,11 @@ import {
   setTabClosed,
   deleteSession,
   markSessionRead,
+  markSessionUnread,
   pinSession,
   renameSession,
   setSessionOwner,
+  unlinkPullRequest,
 } from '../archive-session';
 import { creationOptions, createSession, machineMeta } from '../create-session';
 import { planCommand } from '../status-view.ts';
@@ -32,7 +34,7 @@ import {
   editSession,
   sessionDoc,
   readyHistory,
-  sessionHistory,
+  sessionHistoryMetadata,
   releaseDeletedSessions,
   respondPermission,
   sendTurn,
@@ -129,7 +131,7 @@ export function registerSessions(
         .get(meta.machineId)
         ?.get(['acpCapability', meta.agentConfigId]) as
         Record<string, any> | undefined);
-    const history = sessionHistory(args.sourceSessionId) as
+    const history = sessionHistoryMetadata(args.sourceSessionId) as
       Record<string, any>[] | undefined;
     if (
       !meta ||
@@ -371,6 +373,12 @@ export function registerSessions(
     republish(replica);
     return {};
   });
+  channel.handle('unlinkPullRequest', async (args) => {
+    const replica = metaWrite(args);
+    await unlinkPullRequest(args, replica);
+    republish(replica);
+    return {};
+  });
   channel.handle('pinSession', async (args) => {
     const replica = metaWrite(args);
     await pinSession(args, replica);
@@ -380,6 +388,12 @@ export function registerSessions(
   channel.handle('markSessionRead', async (args) => {
     const replica = metaWrite(args);
     await markSessionRead(args, replica);
+    republish(replica);
+    return {};
+  });
+  channel.handle('markSessionUnread', async (args) => {
+    const replica = metaWrite(args);
+    await markSessionUnread(args, replica);
     republish(replica);
     return {};
   });

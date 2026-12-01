@@ -3,26 +3,45 @@ package app.lody.android.diagnostics
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.Modifier
-import app.lody.android.chat.ChatHeader
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import app.lody.android.chat.ChatHeader
+import app.lody.android.designsystem.LodyLoadingIndicator
+import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.designsystem.lodyBackdropSource
 import app.lody.android.home.ChatAttention
-import app.lody.android.home.ChatRowDetail
 import app.lody.android.home.ChatItem
+import app.lody.android.home.ChatRowDetail
 import app.lody.android.home.HomeList
 import app.lody.android.home.HomeSection
+import app.lody.android.home.HomeSyncPill
+import app.lody.android.home.HomeSyncShown
 
 /** Offline production-list fixture; does not touch login, workspace, or preferences. */
 class StickyGroupsProbeActivity : ComponentActivity() {
@@ -49,10 +68,99 @@ class StickyGroupsProbeActivity : ComponentActivity() {
                 ChatItem("$group-$row", "Conversation ${group + 1}.$row", null)
             })
         }
+        val dark = if (intent.hasExtra("dark")) intent.getBooleanExtra("dark", false) else null
         setContent {
-            LodyTheme {
+            LodyTheme(darkTheme = dark ?: androidx.compose.foundation.isSystemInDarkTheme()) {
                 Surface(color = LodyTheme.colors.bgBase) {
-                    if (intent.getBooleanExtra("pr-review", false)) {
+                    if (intent.getBooleanExtra("loading-review", false)) {
+                        val colors = LodyTheme.colors
+                        val type = LodyTheme.typography
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                                .verticalScroll(rememberScrollState())
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(24.dp),
+                        ) {
+                            Text("Jellyfish Loading · Size-Adaptive", style = type.headline, color = colors.textPrimary)
+
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("HomeSyncPill (14 dp · Compact Vector)", style = type.footnote, color = colors.textSecondary)
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    HomeSyncPill(HomeSyncShown.Syncing)
+                                    HomeSyncPill(HomeSyncShown.Connecting)
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Simulator Loading (48 dp · 2.5D Point Cloud)", style = type.footnote, color = colors.textSecondary)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(210.dp)
+                                        .clip(RoundedCornerShape(LodyRadius.xl))
+                                        .background(colors.bgSunken),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        LodyLoadingIndicator(Modifier.size(LodySize.controlLg))
+                                        Spacer(Modifier.height(12.dp))
+                                        Text("Starting Android Emulator…", style = type.body, color = colors.textSecondary)
+                                    }
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("Compact Inline Tier (< 32 dp)", style = type.footnote, color = colors.textSecondary)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Bottom,
+                                ) {
+                                    listOf(12, 14, 16, 20, 24).forEach { dpSize ->
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            LodyLoadingIndicator(Modifier.size(dpSize.dp), color = colors.textSecondary)
+                                            Text("${dpSize}dp", style = type.caption, color = colors.textTertiary)
+                                        }
+                                    }
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("Point-Cloud Tier (>= 32 dp)", style = type.footnote, color = colors.textSecondary)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Bottom,
+                                ) {
+                                    listOf(32, 40, 48, 64).forEach { dpSize ->
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            LodyLoadingIndicator(Modifier.size(dpSize.dp), color = MaterialTheme.colorScheme.primary)
+                                            Text("${dpSize}dp", style = type.caption, color = colors.textTertiary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (intent.getBooleanExtra("glass-review", false)) {
+                        // Floating chrome over a scrolling list, as Home and the conversation draw it.
+                        val page = LodyTheme.colors.bgBase
+                        val backdrop = app.lody.android.designsystem.rememberLodyBackdrop(page)
+                        androidx.compose.runtime.CompositionLocalProvider(app.lody.android.designsystem.LocalLodyBackdrop provides backdrop) {
+                            Box(Modifier.fillMaxSize()) {
+                                Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+                                    HomeList(sections, setOf(ChatRowDetail.Project, ChatRowDetail.PullRequest), PaddingValues(top = 96.dp, bottom = 120.dp), empty = null, onOpenChat = {})
+                                }
+                                Box(Modifier.fillMaxSize()) { ChatHeader("Glass review", emptyList(), emptyList(), "current", false, null, {}, {}, {}, { _, _ -> }) }
+                                Box(Modifier.align(Alignment.BottomCenter)) {
+                                    var tab by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(app.lody.android.home.HomeTab.Chats) }
+                                    app.lody.android.home.HomeBottomBar(tab, collapsed = false, onSelect = { tab = it }, onCreate = {})
+                                }
+                            }
+                        }
+                    } else if (intent.getBooleanExtra("pr-review", false)) {
                         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
                             Text("PR / CI · Web parity")
                             Text("None · Pass · Fail · Running · Expected")

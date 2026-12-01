@@ -20,16 +20,17 @@ import app.lody.android.designsystem.LodyIconButton as IconButton
 import app.lody.android.designsystem.LodyTextButton as TextButton
 
 import app.lody.android.chat.ComposerAddMenu
+import app.lody.android.chat.ComposerAttachmentStrip
 import app.lody.android.chat.ComposerMcpState
 import app.lody.android.chat.PendingAttachment
 import app.lody.android.chat.SessionAttachmentUploads
 import app.lody.android.chat.SessionMcpSelection
-import app.lody.android.chat.AttachmentChip
 import app.lody.android.designsystem.shadow
 import app.lody.android.home.AgentMark
 import app.lody.android.runtime.AgentRole
 
 import app.lody.android.designsystem.LodyElevations
+import app.lody.android.designsystem.lodyFloatingSurface
 
 import androidx.compose.ui.draw.dropShadow
 
@@ -141,7 +142,18 @@ import androidx.compose.runtime.snapshotFlow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService, runtimeScope: RuntimeScope, onSubmit: (CreateRequest) -> Unit, onBack: () -> Unit, persistDraft: Boolean = false) {
+fun CreateSessionScreen(
+    snapshot: CatalogSnapshot?,
+    repository: CreationService,
+    runtimeScope: RuntimeScope,
+    onSubmit: (CreateRequest) -> Unit,
+    onBack: () -> Unit,
+    persistDraft: Boolean = false,
+    initialPrompt: String? = null,
+    promptSeedKey: Int = 0,
+    titleOverride: String? = null,
+    headerContent: (@Composable () -> Unit)? = null,
+) {
     val dismissKeyboard = rememberKeyboardDismissal()
     val colors = LodyTheme.colors
     // Multi-repository projects (web Project groups), read once; listed as projects pinned to
@@ -163,11 +175,22 @@ fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService,
     val catalog = base.copy(projects = base.projects.filterNot { CreateSessionModel.isGroup(it.id) } + groupProjects)
     var target by remember(catalog.revision == 0L) { mutableStateOf(CreateSessionModel.initial(catalog)) }
     val draftContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
-    var prompt by rememberSaveable { mutableStateOf(if (persistDraft) app.lody.android.chat.ComposerDrafts.read(draftContext, runtimeScope, app.lody.android.chat.ComposerDrafts.CREATE) else "") }
+    var userEditedPrompt by remember { mutableStateOf(false) }
+    var prompt by rememberSaveable {
+        mutableStateOf(
+            initialPrompt
+                ?: if (persistDraft) app.lody.android.chat.ComposerDrafts.read(draftContext, runtimeScope, app.lody.android.chat.ComposerDrafts.CREATE) else "",
+        )
+    }
+    LaunchedEffect(promptSeedKey, initialPrompt) {
+        if (initialPrompt != null && !userEditedPrompt) {
+            prompt = initialPrompt
+        }
+    }
     // The typed new-chat text stays on the device until a chat is started with it.
     var draftSubmitted by remember { mutableStateOf(false) }
     LaunchedEffect(runtimeScope, prompt, draftSubmitted) {
-        if (persistDraft && !draftSubmitted) app.lody.android.chat.ComposerDrafts.write(draftContext, runtimeScope, app.lody.android.chat.ComposerDrafts.CREATE, prompt)
+        if (persistDraft && initialPrompt == null && !draftSubmitted) app.lody.android.chat.ComposerDrafts.write(draftContext, runtimeScope, app.lody.android.chat.ComposerDrafts.CREATE, prompt)
     }
     // The field with its caret and IME composition; the @ panel reads the trigger at the caret.
     var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(prompt, androidx.compose.ui.text.TextRange(prompt.length))) }
@@ -416,7 +439,7 @@ fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService,
         topBar = {
             TopAppBar(
                 windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-                title = { Text(stringResource(R.string.create_title), style = LodyTheme.typography.headline, color = colors.textPrimary) },
+                title = { Text(titleOverride ?: stringResource(R.string.create_title), style = LodyTheme.typography.headline, color = colors.textPrimary) },
                 navigationIcon = {
                     val back = stringResource(R.string.chat_back)
                     IconButton(onClick = onBack, enabled = !busy, modifier = Modifier.semantics { contentDescription = back }) {
@@ -435,6 +458,7 @@ fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService,
                 .imePadding()
                 .pointerInput(dismissKeyboard) { detectTapGestures(onTap = { dismissKeyboard(); openContext = null }) },
         ) {
+            headerContent?.invoke()
             // Bottom-aligned above the composer; an expanded list grows upward and, once the
             // panel outgrows the space, scrolls (anchored at its bottom).
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
@@ -497,7 +521,7 @@ fun CreateSessionScreen(snapshot: CatalogSnapshot?, repository: CreationService,
                 )
                 Composer(
                     field,
-                    onPromptChange = { if (!attempted && it.text.length <= 32000) { field = app.lody.android.chat.MentionPresentation.edit(field, it); prompt = field.text } },
+                    onPromptChange = { if (!attempted && it.text.length <= 32000) { if (it.text != field.text) userEditedPrompt = true; field = app.lody.android.chat.MentionPresentation.edit(field, it); prompt = field.text } },
                     onFocusChange = { composerFocused = it },
                 referencePresentation = mentions.presentation(LodyTheme.colors.accentOnSubtle, LodyTheme.colors.accentSubtle),
                     attachments = attachments,
@@ -954,23 +978,24 @@ private fun Composer(
         Modifier
             .padding(horizontal = LodyLayout.screenPaddingX, vertical = LodySpacing.sm)
             .fillMaxWidth()
-            .dropShadow(shape, LodyElevations.md.shadow())
-            .clip(shape)
-            .background(colors.bgOverlay, shape)
+            .lodyFloatingSurface(shape, LodyElevations.md, outline = false)
             .animateContentSize()
             .padding(LodySpacing.sm),
     ) {
-        if (attachments.isNotEmpty()) {
-            val remove = stringResource(R.string.chat_attach_remove)
-            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
-                items(attachments, key = { it.id }) { item ->
-                    AttachmentChip(item.name, item.image) {
-                        IconButton(onClick = { onRemoveAttachment(item.id) }, enabled = !busy) {
-                            Icon(LodyIcons.Close, "$remove ${item.name}", modifier = Modifier.size(LodyIconSize.xs))
-                        }
-                    }
-                }
-            }
+        AnimatedVisibility(
+            attachments.isNotEmpty(),
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            ComposerAttachmentStrip(
+                attachments = attachments,
+                onRemoveAttachment = onRemoveAttachment,
+                removeEnabled = !busy,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    horizontal = LodySpacing.sm,
+                    vertical = LodySpacing.xs,
+                ),
+            )
         }
         if (busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
         BasicTextField(

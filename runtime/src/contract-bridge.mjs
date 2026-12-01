@@ -63,11 +63,22 @@ export function contractBridge(runtime, emit) {
   // The free-plan turn quota alone (no write), asked before native uploads a turn's attachments.
   checkTurnQuota:args=>invoke('checkTurnQuota',{sessionId:args.sessionId,billingEntitlement:args.billingEntitlement??null}),
   setTabClosed:args=>invoke('setTabClosed',args),
+  // The user's unlink record for one linked PR; the catalog hides it at once.
+  unlinkPullRequest:args=>invoke('unlinkPullRequest',args),
   archiveSession:args=>invoke('archiveSession',args),
   // Status view: one planned command (Later, Settle, Move to Focus, pin, move, sections) and the Later presets.
   statusViewCommand:args=>invoke('statusViewCommand',args),
   snoozePresets:args=>invoke('snoozePresets',args),
   markSessionRead:args=>invoke('markSessionRead',args),
+  markSessionUnread:args=>invoke('markSessionUnread',args),
+  todayListDates:args=>invoke('todayListDates',args),
+  todayOpenPage:args=>invoke('todayOpenPage',args),
+  todayClosePage:args=>invoke('todayClosePage',args),
+  todayCloseAll:args=>invoke('todayCloseAll',args),
+  todayGetSubtree:args=>invoke('todayGetSubtree',args),
+  todayCommand:args=>invoke('todayCommand',args),
+  todayExtract:args=>invoke('todayExtract',args),
+  todayAppendSession:args=>invoke('todayAppendSession',args),
   // A Tab is a session: the contract requires the entitlement (null fails open), as on createSession.
   createTab:args=>invoke('createTab',{...args,billingEntitlement:args.billingEntitlement??null}),
   // Agent Roles readable by this user, listed for the new-chat Role row.

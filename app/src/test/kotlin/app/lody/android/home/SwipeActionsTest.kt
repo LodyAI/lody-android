@@ -73,9 +73,13 @@ class SwipeActionsTest {
     }
 
     @Test fun laterAndSettleMatchTheirReferenceButtons() {
+        // The references are Display P3 screenshots; these are their sRGB equivalents. The raw P3
+        // triplets (#E29E4B, #60BCAD) render washed out when treated as sRGB.
+        val later = Color(0xFFEE9A35)
+        val settle = Color(0xFF31BFAD)
         for (colors in listOf(LodyLightColors, LodyDarkColors)) {
-            assertEquals("Later matches the mute button", Color(0xFFE29E4B), colors.warningSolid)
-            assertEquals("Settle matches the done button", Color(0xFF60BCAD), colors.successSolid)
+            assertEquals("Later matches the mute button", later, colors.warningSolid)
+            assertEquals("Settle matches the done button", settle, colors.successSolid)
         }
     }
 

@@ -32,7 +32,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import app.lody.android.chat.TabBrowsing
 import app.lody.android.runtime.StatusClock
@@ -63,6 +65,10 @@ import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.today.TodayDateHelper
+import app.lody.android.today.TodayDeepLink
+import app.lody.android.today.TodayExternalTarget
+import app.lody.android.today.appendSessionToLocalToday
 
 /** Launcher: sign-in when there is no account, otherwise the Home chat list. Reads app-owned state only. */
 class HomeActivity : ComponentActivity() {
@@ -116,11 +122,18 @@ class HomeActivity : ComponentActivity() {
                 }
                 val user = account.account
                 val pushClick by app.notifications.click.collectAsState()
+                val activityScope = rememberCoroutineScope()
+                var pendingTodayDeepLink by remember { mutableStateOf<TodayDeepLink?>(null) }
+                var externalTodayTarget by remember { mutableStateOf<TodayExternalTarget?>(null) }
                 LaunchedEffect(account.verified, pushIntent) {
                     if (account.verified) {
-                        pushIntent?.let {
-                            app.notifications.acceptClick(it.getStringExtra("route"), it.getStringExtra("recipientUserId"))
-                            it.removeExtra("route"); it.removeExtra("recipientUserId")
+                        pushIntent?.let { incoming ->
+                            incoming.dataString?.let { TodayDateHelper.parseDeepLink(it) }?.let { link ->
+                                pendingTodayDeepLink = link
+                                incoming.data = null
+                            }
+                            app.notifications.acceptClick(incoming.getStringExtra("route"), incoming.getStringExtra("recipientUserId"))
+                            incoming.removeExtra("route"); incoming.removeExtra("recipientUserId")
                         }
                         pushIntent = null
                         if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -135,6 +148,28 @@ class HomeActivity : ComponentActivity() {
                 var selectedId by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf<String?>(null) }
                 var selectedTitle by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf("") }
                 var creating by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf(false) }
+                LaunchedEffect(pendingTodayDeepLink, account.verified, catalog.workspace?.id, user) {
+                    val link = pendingTodayDeepLink ?: return@LaunchedEffect
+                    if (!account.verified) return@LaunchedEffect
+                    val requestedWorkspace = link.workspaceId?.let { wid ->
+                        user?.workspaces?.firstOrNull { it.id == wid }
+                    }
+                    if (link.workspaceId != null && requestedWorkspace == null) {
+                        pendingTodayDeepLink = null
+                        return@LaunchedEffect
+                    }
+                    val targetWorkspace = requestedWorkspace ?: catalog.workspace ?: user?.workspaces?.firstOrNull()
+                    if (targetWorkspace != null && catalog.workspace?.id != targetWorkspace.id) {
+                        app.cloud.select(targetWorkspace)
+                        return@LaunchedEffect
+                    }
+                    selectedId = null; selectedTitle = ""; creating = false
+                    externalTodayTarget = TodayExternalTarget(
+                        ownerUserId = link.ownerUserId,
+                        anchorDate = link.date,
+                    )
+                    pendingTodayDeepLink = null
+                }
                 LaunchedEffect(pushClick, account.verified, catalog.workspace?.id, catalog.snapshot) {
                     val target = pushClick ?: return@LaunchedEffect
                     if (!account.verified) return@LaunchedEffect
@@ -217,6 +252,17 @@ class HomeActivity : ComponentActivity() {
                                     isDraftTab = activeDraft != null,
                                     onNewTab = { draft -> draftTab = draft; selectedId = draft.id; selectedTitle = draft.title },
                                     onSubmitDraftTab = { request -> draftTab = null; app.submissions.submit(chatScope, request); selectedTitle = request.text.take(200) },
+                                    onAddToToday = if (workspace.contentMode == WorkspaceContentMode.PLAINTEXT && activeDraft == null) {
+                                        { app.today.appendSessionToLocalToday(chatScope, id) }
+                                    } else null,
+                                    onOpenToday = {
+                                        if (draftTab?.id == id) draftTab = null
+                                        selectedId = null
+                                        externalTodayTarget = TodayExternalTarget(
+                                            ownerUserId = user.id,
+                                            anchorDate = TodayDateHelper.localToday(),
+                                        )
+                                    },
                                 )
                                 openSchedule?.let { editing ->
                                     ScheduleEditorOverlay(app.schedules, chatScope, editing, catalog.snapshot, creator,
@@ -249,6 +295,7 @@ class HomeActivity : ComponentActivity() {
                                 shortcutSettings = remember { RuntimeShortcutSettingsService(app.runtimeOwner) },
                                 settingsCache = app.settingsCache,
                                 githubSettings = remember { LiveGitHubSettingsService(app.account) },
+                                workspaceMembers = remember { LiveWorkspaceMembersService(app.account, select = { app.cloud.select(it) }) },
                                 projectVisibility = remember { LiveProjectVisibilityService(app.account) },
                                 scope = workspace?.let { RuntimeScope(user.id, it.id) },
                                 onOpenSession = { id -> selectedId = id; selectedTitle = "" },
@@ -257,6 +304,32 @@ class HomeActivity : ComponentActivity() {
                                     val write: suspend (String, Boolean) -> Unit = { id, archived -> repository.setArchived(RuntimeScope(user.id, selected.id), id, archived) }
                                     write
                                 },
+                                todayService = app.today,
+                                onToggleSessionRead = workspace?.let { selected ->
+                                    val toggleScope = RuntimeScope(user.id, selected.id)
+                                    val toggle: (String, Boolean) -> Unit = { sessionId, markAsRead ->
+                                        activityScope.launch {
+                                            try {
+                                                if (markAsRead) repository.markRead(toggleScope, sessionId, StatusClock.now())
+                                                else repository.markUnread(toggleScope, sessionId)
+                                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                throw cancelled
+                                            } catch (_: Exception) { }
+                                        }
+                                    }
+                                    toggle
+                                },
+                                onSubmitConvertedTask = workspace?.let { selected ->
+                                    { request -> app.submissions.submit(RuntimeScope(user.id, selected.id), request) }
+                                },
+                                onAddToToday = workspace?.takeIf { it.contentMode == WorkspaceContentMode.PLAINTEXT }?.let { selected ->
+                                    val write: suspend (String) -> Unit = { sessionId ->
+                                        app.today.appendSessionToLocalToday(RuntimeScope(user.id, selected.id), sessionId)
+                                    }
+                                    write
+                                },
+                                externalTodayTarget = externalTodayTarget,
+                                onConsumedExternalTodayTarget = { externalTodayTarget = null },
                             )
                         }
                     }
