@@ -47,8 +47,15 @@ the API is missing; the individual fallback modules only export, so a document m
 `platform-fallbacks.ts`, not them. `runtime/test/network-document.test.mjs` bundles the network
 document with all three deleted, reads through its guarded fetch and checks `URL.canParse`.
 
-The current runtime pins Flock 0.5.0, Streams Client 0.13.1, Streams CRDT
-0.21.1 and Loro 1.17.0, matching the root workspace and iOS decoder.
+The current runtime pins Flock 0.5.0, Loro 1.19.1, `loro-repo` 0.29.2, Streams Client
+0.17.1 and Streams CRDT 0.26.2, matching the verbatim `lody-ios` snapshot at `c10c58a5`
+([lody-ios#250](https://github.com/LodyAI/lody-ios/pull/250)). npm overrides keep
+`loro-crdt`, `@loro-dev/streams-client` and `@loro-dev/streams-crdt` single-copy across
+transitive dependencies, and esbuild aliases bare `@loro-dev/flock-wasm` imports (used by
+`loro-repo`) to `@loro-dev/flock-wasm/base64` so all Flock usage initializes asynchronously
+from inlined WASM without Node built-ins. After a 401/403 the client resends only when its
+auth callback returns a different token; the catalog invalidates the cached grant and
+retries from its cursor (while suspension and 429 rate-limit backoff retain the cached grant).
 Control requests and durable uploads each retain a 15-second budget, with
 `uploadTimeoutMs` set explicitly because SDK 0.12+ defaults uploads to 60 seconds.
 The full iOS snapshot also carries Loro transcript windowing and explicit pending-input
@@ -293,10 +300,33 @@ Two machine initialization slots leave metadata and live reads independent.
 Publication coalesces bursts over 16 ms using the current scope, and catalog and
 provider projections share one machine scan.
 
-The trusted NetworkRuntime permits only the validated grant HTTPS origin and its
-matching WSS origin. The offline runtime keeps `connect-src none`. The mirrored
-iOS DataRuntime template permits `https:` and `wss:` while retaining its other CSP
-directives. This permission does not enable the Streams WebSocket transport.
+The trusted NetworkRuntime permits only the validated grant HTTPS origin, its matching
+WSS origin, and any validated `shardHostSuffix` traffic-class shard origins
+(`control-{a,b,c}`, `write-{a,b,c,d}`, `api-{a,b}`, `presence`) for `/ds/lody/` requests.
+The offline runtime keeps `connect-src none`. The mirrored iOS DataRuntime template
+permits `https:` and `wss:` while retaining its other CSP directives.
+
+The snapshot at `c10c58a5` ([lody-ios#250](https://github.com/LodyAI/lody-ios/pull/250))
+adds workspace-scoped `LoroRepo` persistence (IndexedDB-backed doc & cursor cache with
+graceful HTTP fallback when IndexedDB is unavailable), pooled Streams WebSocket transport
+(`live-read.ts`), transient `error` grace window handling, and large-workspace `:meta`
+`Flock.scan()` coalescing/caching (`projectMeta`, `patchMetaSession`, `stageFlockAppend`,
+`markSessionRead` single-session patch). The Streams WebSocket transport is built in only
+when the shared backend config sets `LODY_LORO_STREAMS_WS_ENABLED`
+(`LODY_MOBILE_STREAMS_WS`, `BuildConfig.STREAMS_WEBSOCKET`); otherwise the network
+document keeps `WebSocket` undefined and every request stays on HTTP. When on, caught-up
+catalog and session reads, Machine RPC replies, read-only workspace presence and appends
+(once the pooled socket is ready) use one `loro-ds-v1` socket, and `read-access.mjs`
+installs the only `WebSocket`: it connects solely to `wss://<grant origin>/ds/ws`, opens
+nothing while the runtime is inactive, closes its sockets on suspension and scope changes,
+and decodes every client frame. Each frame passes exactly when its HTTP equivalent would:
+JOIN = GET, APPEND = POST (by stream or by its JOIN alias), `createIfNotFound` = PUT. The
+ephemeral JOIN of this workspace's `:meta` `presence` channel is the one ephemeral frame;
+EPH_PUB and every other frame close the socket. The fetch gate and native interception also
+admit the credential-free `GET <grant origin>/ds/ws` probe. `catalog-budget.test.mjs` runs
+the real watcher, tail reader, Streams SDK, LoroRepo watcher path and gate against a
+synthetic `loro-ds-v1.1` server, and `read-access.test.mjs` runs the vendored presence
+watcher and shard origin allowlist through the gate.
 
 The snapshot at `9f9483cc` ([lody-ios#123](https://github.com/LodyAI/lody-ios/pull/123)) sends
 `readFile`, `fileDiff` and `turnDiff` for a path under a Project group member used in place
@@ -336,3 +366,5 @@ The `outboxAutoReconciliation` update at `7604de0b` ([lody-ios#229](https://gith
 The `creationOptionsCatchUp` update at `d1c9b7a9` ([lody-ios#241](https://github.com/LodyAI/lody-ios/pull/241)) selectively mirrors `src/runtime/index.ts`, `src/runtime/handlers/projects.ts` and `src/runtime/handlers/settings.ts` from `apps/mobile/ios/packages/cloud-runtime` (keeping Streams WebSocket outside this snapshot): `watch` tracks initial error-free `meta` and machine stream bootstraps in `state.catchingUp` without marking `unhealthy`, and `creationOptions` (plus `agentRoles` list during initial `meta` bootstrap) waits up to 3 s for active error-free `meta` and relevant machine catch-ups/bootstraps while failing or skipping immediately on offline/errored streams. Dependencies and licenses are unchanged.
 
 The `loroLocalSessionReads` update at `953eeb47` ([lody-ios#249](https://github.com/LodyAI/lody-ios/pull/249)) selectively mirrors `src/runtime/loro-history.ts`, `src/runtime/execution.ts`, `src/runtime/project.ts`, `src/runtime/session.ts` and `src/runtime/handlers/sessions.ts` from `apps/mobile/ios/packages/cloud-runtime` (keeping Streams WebSocket out of `session.ts`): replaces hot-path full `history.toJSON()` and `doc.toJSON()` calls on Loro sessions with `LoroHistoryIndex` and container-versioned projection caches, yields macrotasks between 12 ms slices during multi-frame session imports, stages local Loro writes via shallow snapshots, and frees evicted/stopped `LoroDoc` instances via ref-counted holds once in-flight work settles. Android's `runtime/src/message-quotes.mjs` also reads quoted user turns directly by ID from the live `LoroList`. Dependencies and licenses are unchanged.
+
+The `messageAuthorProjection` update at `f35d2de1` ([lody-ios#251](https://github.com/LodyAI/lody-ios/pull/251)) mirrors `src/protocol/message-author.ts`, `src/models/session.ts` and `src/runtime/project.ts` from `apps/mobile/ios/packages/cloud-runtime`: projects stored `AgentMessageAuthor` snapshots (`kind: 'agent'`, source session/turn, Role snapshot with `🪼` default emoji, Agent Config/brand/cliType/agentType, formatted model `displayName` and `runtime`/`configured` source, `reasoningEffort`, `fastMode`, `planMode`) onto `EntrySummary.author` alongside human authorization `userId` across Loro and Roost history. Dependencies and licenses are unchanged.

@@ -24,16 +24,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.lody.android.R
 import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodySize
+import app.lody.android.home.AgentLogo
+import app.lody.android.home.AgentLogoDrawables
 import app.lody.android.home.Avatar
+import app.lody.android.runtime.MessageAuthor
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -79,7 +84,38 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** Who wrote a turn and when, for its header: avatar (or agent mark), name, time. */
-data class TurnIdentity(val name: String, val image: String? = null, val time: String = "")
+data class TurnIdentity(
+    val name: String,
+    val image: String? = null,
+    val time: String = "",
+    val agent: MessageAuthor? = null,
+)
+
+internal sealed interface AgentAuthorVisual {
+    data class Emoji(val emoji: String) : AgentAuthorVisual
+    data class Logo(val name: String) : AgentAuthorVisual
+    data object Terminal : AgentAuthorVisual
+    data class Initial(val letter: String) : AgentAuthorVisual
+}
+
+internal fun resolveAgentAuthorVisual(author: MessageAuthor): AgentAuthorVisual {
+    author.resolvedEmoji?.let { return AgentAuthorVisual.Emoji(it) }
+    val initial = author.name.trim().take(1).uppercase().ifEmpty { "?" }
+    author.brandId?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let { brand ->
+        val brandMark = AgentLogo.mark("builtin", brand)
+        if (brandMark is AgentLogo.Mark.Logo) return AgentAuthorVisual.Logo(brandMark.name)
+    }
+    val cliType = author.cliType?.trim().orEmpty()
+    val agentType = author.agentType?.trim().orEmpty()
+    if (cliType.isNotEmpty() && agentType.isNotEmpty()) {
+        return when (val mark = AgentLogo.mark(cliType, agentType)) {
+            is AgentLogo.Mark.Logo -> AgentAuthorVisual.Logo(mark.name)
+            AgentLogo.Mark.Terminal -> AgentAuthorVisual.Terminal
+            AgentLogo.Mark.Generic -> AgentAuthorVisual.Initial(initial)
+        }
+    }
+    return AgentAuthorVisual.Initial(initial)
+}
 
 /** A user turn's delivery as web's `UserMessageSendStatus` shows it. */
 enum class Delivery { Waiting, Sending, Sent, Queued, Seen, Failed, Unknown }
@@ -150,6 +186,7 @@ fun ChatTranscript(
     onRetryPending: ((String) -> Unit)? = null,
     retryablePendingIds: Set<String> = emptySet(),
     actions: MessageActionState = MessageActionState(),
+    currentSessionId: String = "",
     relatedSessions: List<app.lody.android.runtime.CatalogSession> = emptyList(),
     navigateSession: (String) -> Unit = {},
     /** Opens a step's detail; null where there is no runtime (previews, the stream probe). */
@@ -299,7 +336,7 @@ fun ChatTranscript(
         }
         with(KeyRecorder(this@content, keys)) {
             transcriptRows(
-                entries, open, toggle, details, openTasks, openFiles, actions,
+                entries, open, toggle, details, openTasks, openFiles, actions, currentSessionId,
                 relatedSessions, navigateSession, onForgetPending, onRetryPending, retryablePendingIds, meId, decideProposal,
                 inspectProposal, openSchedule, proposalReads, failureActions, respondPermission, shareSelection,
             )
@@ -357,6 +394,7 @@ private fun LazyListScope.transcriptRows(
     onOpenTasks: (String) -> Unit,
     onOpenFiles: (String) -> Unit,
     actions: MessageActionState,
+    currentSessionId: String,
     relatedSessions: List<app.lody.android.runtime.CatalogSession>,
     navigateSession: (String) -> Unit,
     onForgetPending: ((String) -> Unit)?,
@@ -391,7 +429,15 @@ private fun LazyListScope.transcriptRows(
                         }
                     }
                     is ChatEntry.User -> item(key = entry.id, contentType = "user") {
-                        UserTurn(entry, actions, onForgetPending, onRetryPending?.takeIf { entry.id in retryablePendingIds })
+                        UserTurn(
+                            entry,
+                            actions,
+                            onForgetPending,
+                            onRetryPending?.takeIf { entry.id in retryablePendingIds },
+                            currentSessionId = currentSessionId,
+                            relatedSessions = relatedSessions,
+                            navigateSession = navigateSession,
+                        )
                     }
                     is ChatEntry.Assistant -> {
                         val layout = entry.layout
@@ -431,11 +477,23 @@ val TranscriptMargin = LodySpacing.lg
  * rounded bubble, with the sender's avatar beside the bubble's top.
  */
 @Composable
-private fun UserTurn(entry: ChatEntry.User, actions: MessageActionState, onForgetPending: ((String) -> Unit)?, onRetryPending: ((String) -> Unit)?) {
+private fun UserTurn(
+    entry: ChatEntry.User,
+    actions: MessageActionState,
+    onForgetPending: ((String) -> Unit)?,
+    onRetryPending: ((String) -> Unit)?,
+    currentSessionId: String = "",
+    relatedSessions: List<app.lody.android.runtime.CatalogSession> = emptyList(),
+    navigateSession: (String) -> Unit = {},
+) {
     val colors = LodyTheme.colors
     var expanded by androidx.compose.runtime.saveable.rememberSaveable(entry.id) { mutableStateOf(false) }
     var overflowing by remember(entry.text) { mutableStateOf(false) }
     var menu by remember(entry.id) { mutableStateOf(false) }
+    val agentAuthor = entry.who.agent
+    val sourceSession = remember(agentAuthor?.sessionId, currentSessionId, relatedSessions) {
+        agentAuthor?.sessionId?.takeIf { it.isNotBlank() && it != currentSessionId }?.let { SessionRelations.target(it, relatedSessions) }
+    }
     // Pictures the server can address render as tiles; the viewer pages through them.
     val images = entry.attachments.mapNotNull { it.turnImage }
     var imageViewer by rememberSaveable(entry.id) { mutableStateOf<Int?>(null) }
@@ -456,13 +514,40 @@ private fun UserTurn(entry: ChatEntry.User, actions: MessageActionState, onForge
             Row(
                 Modifier.height(UserHeaderHeight).padding(end = LodySpacing.xs),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
             ) {
                 DeliveryMark(entry.delivery)
                 if (entry.delivery == Delivery.Waiting) Text(stringResource(R.string.chat_delivery_waiting_connection), style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
                 if (entry.delivery == Delivery.Unknown) Text(stringResource(R.string.chat_delivery_unknown), style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
                 if (entry.who.time.isNotEmpty()) Text(entry.who.time, style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
-                Text(entry.who.name, style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (sourceSession != null) {
+                    val openSourceLabel = stringResource(R.string.chat_message_author_source)
+                    val sourceTitle = sourceSession.title.trim()
+                    val displayLabel = sourceTitle.ifEmpty { openSourceLabel }
+                    val accessibleLabel = if (sourceTitle.isEmpty()) openSourceLabel else "$openSourceLabel: $sourceTitle"
+                    Row(
+                        Modifier
+                            .widthIn(max = 132.dp)
+                            .clip(RoundedCornerShape(LodyRadius.sm))
+                            .semantics { contentDescription = accessibleLabel }
+                            .clickable(role = Role.Button) { navigateSession(sourceSession.id) }
+                            .padding(horizontal = LodySpacing.xxs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Icon(LodyIcons.CornerLeftUp, contentDescription = null, tint = colors.textTertiary, modifier = Modifier.size(12.dp))
+                        Text(displayLabel, style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text("\u00B7", style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
+                }
+                Text(
+                    entry.who.name,
+                    style = LodyTheme.typography.footnote,
+                    color = colors.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (sourceSession != null) Modifier.widthIn(max = 120.dp) else Modifier,
+                )
             }
             if (onRetryPending != null) {
                 androidx.compose.material3.TextButton(onClick = { onRetryPending(entry.id) }) {
@@ -550,10 +635,124 @@ private fun UserTurn(entry: ChatEntry.User, actions: MessageActionState, onForge
             }
         }
         // Beside the bubble's top: past the header line and the gap under it.
-        Avatar(entry.who.image, entry.who.name, UserAvatarSize, Modifier.padding(top = UserHeaderHeight + LodySpacing.xs))
+        if (agentAuthor != null) {
+            AgentAuthorAvatar(
+                author = agentAuthor,
+                sourceSession = sourceSession,
+                onNavigateSession = navigateSession,
+                modifier = Modifier.padding(top = UserHeaderHeight + LodySpacing.xs),
+            )
+        } else {
+            Avatar(entry.who.image, entry.who.name, UserAvatarSize, Modifier.padding(top = UserHeaderHeight + LodySpacing.xs))
+        }
     }
     imageViewer?.takeIf { it in images.indices }?.let { start ->
         ImageViewer(images, start) { imageViewer = null }
+    }
+}
+
+@Composable
+private fun AgentAuthorAvatar(
+    author: MessageAuthor,
+    sourceSession: app.lody.android.runtime.CatalogSession?,
+    onNavigateSession: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LodyTheme.colors
+    var detailsOpen by remember(author.sessionId, author.turnId) { mutableStateOf(false) }
+    val detailsLabel = stringResource(R.string.chat_message_author_details, author.displayName)
+    val visual = remember(author) { resolveAgentAuthorVisual(author) }
+
+    Box(modifier) {
+        Box(
+            modifier = Modifier
+                .size(UserAvatarSize)
+                .clip(CircleShape)
+                .background(colors.fillSecondary)
+                .semantics { contentDescription = detailsLabel }
+                .clickable(role = Role.Button) { detailsOpen = true },
+            contentAlignment = Alignment.Center,
+        ) {
+            when (visual) {
+                is AgentAuthorVisual.Emoji -> Text(visual.emoji, fontSize = 18.sp)
+                is AgentAuthorVisual.Logo -> Icon(
+                    painterResource(AgentLogoDrawables.getValue(visual.name)),
+                    contentDescription = null,
+                    tint = colors.iconPrimary,
+                    modifier = Modifier.size(LodyIconSize.md),
+                )
+                AgentAuthorVisual.Terminal -> Icon(
+                    LodyIcons.Terminal,
+                    contentDescription = null,
+                    tint = colors.iconPrimary,
+                    modifier = Modifier.size(LodyIconSize.md),
+                )
+                is AgentAuthorVisual.Initial -> Text(
+                    visual.letter,
+                    style = LodyTheme.typography.subhead,
+                    color = colors.textPrimary,
+                )
+            }
+        }
+        DropdownMenu(expanded = detailsOpen, onDismissRequest = { detailsOpen = false }) {
+            Column(
+                Modifier.widthIn(max = LodyLayout.readableMaxWidth).padding(LodySpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+            ) {
+                Text(author.displayName, style = LodyTheme.typography.bodyEmphasis, color = colors.textPrimary)
+                if (author.role != null) {
+                    Text(author.name, style = LodyTheme.typography.footnote, color = colors.textSecondary)
+                }
+                author.model?.let { model ->
+                    val modelLabel = if (model.source == "runtime") {
+                        stringResource(R.string.chat_message_author_model, model.displayName)
+                    } else {
+                        stringResource(R.string.chat_message_author_configured_model, model.displayName)
+                    }
+                    Text(modelLabel, style = LodyTheme.typography.footnote, color = colors.textPrimary)
+                }
+                author.reasoningEffort?.takeIf { it.isNotBlank() }?.let { effort ->
+                    Text(
+                        stringResource(R.string.chat_message_author_reasoning, effort),
+                        style = LodyTheme.typography.footnote,
+                        color = colors.textPrimary,
+                    )
+                }
+                author.fastMode?.let { fast ->
+                    val stateText = stringResource(if (fast) R.string.chat_message_author_on else R.string.chat_message_author_off)
+                    Text(
+                        stringResource(R.string.chat_message_author_fast, stateText),
+                        style = LodyTheme.typography.footnote,
+                        color = colors.textPrimary,
+                    )
+                }
+                author.planMode?.let { plan ->
+                    val stateText = stringResource(if (plan) R.string.chat_message_author_on else R.string.chat_message_author_off)
+                    Text(
+                        stringResource(R.string.chat_message_author_plan, stateText),
+                        style = LodyTheme.typography.footnote,
+                        color = colors.textPrimary,
+                    )
+                }
+                if (sourceSession != null) {
+                    Row(
+                        Modifier
+                            .padding(top = LodySpacing.xxs)
+                            .clip(RoundedCornerShape(LodyRadius.sm))
+                            .clickable(role = Role.Button) {
+                                detailsOpen = false
+                                onNavigateSession(sourceSession.id)
+                            }
+                            .padding(vertical = LodySpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+                    ) {
+                        Icon(LodyIcons.CornerLeftUp, contentDescription = null, tint = colors.accentFg, modifier = Modifier.size(LodyIconSize.sm))
+                        Text(stringResource(R.string.chat_message_author_source), style = LodyTheme.typography.footnote, color = colors.accentFg)
+                    }
+                }
+            }
+        }
     }
 }
 

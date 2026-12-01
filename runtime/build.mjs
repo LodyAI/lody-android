@@ -17,9 +17,12 @@ const documents={main:'DataRuntime.html',debug:'DebugRuntime.html',network:'Netw
 for (const variant of Object.keys(documents)) {
   const result = await build({entryPoints:[path.join(root,`src/${variant}.mjs`)], bundle:true,format:'esm',platform:'browser',target:'chrome100',write:false,
     // The worker origin the runtime's server clock reads (`/api/time`), from the shared backend config.
-    define:{LODY_MOBILE_STORAGE_SUFFIX:JSON.stringify(backends.STORAGE_SUFFIX),LODY_MOBILE_WORKER_URL:JSON.stringify(backends.CF_WORKER_URL)},
+    define:{LODY_MOBILE_STORAGE_SUFFIX:JSON.stringify(backends.STORAGE_SUFFIX),LODY_MOBILE_WORKER_URL:JSON.stringify(backends.CF_WORKER_URL),LODY_MOBILE_STREAMS_WS:JSON.stringify(backends.LORO_STREAMS_WS_ENABLED==='1')},
     loader:{'.wasm':'binary'},
-    plugins:[{name:'inline-loro-wasm',setup(b){b.onResolve({filter:/^loro-crdt(?:\/base64)?$/},()=>({path:path.join(root,'src/loro-wasm.mjs')}));}}]});
+    plugins:[{name:'inline-loro-wasm',setup(b){
+      b.onResolve({filter:/^loro-crdt(?:\/base64)?$/},()=>({path:path.join(root,'src/loro-wasm.mjs')}));
+      b.onResolve({filter:/^@loro-dev\/flock-wasm$/},()=>b.resolve('@loro-dev/flock-wasm/base64',{resolveDir:root,kind:'import-statement'}));
+    }}]});
   const dir=path.join(output,variant==='network'?'main':variant,'runtime');await mkdir(dir,{recursive:true});
   const script=result.outputFiles[0].text.replaceAll('</script','<\\/script');
   // Offline probe: no network access, external scripts or frames.
@@ -39,9 +42,16 @@ for (const [location, info] of Object.entries(lock.packages)) {
  const version=info.version;
  const dir=path.join(root,location);
  const file=(await readdir(dir)).find(name=>/^LICENSE(?:\.|$)/i.test(name));
- // loro-mirror declares MIT but its npm tarball omits the text; this is the
- // same canonical notice used by iOS for the upstream package metadata.
- const fallback=name==='loro-mirror'&&version==='2.3.2' ? path.join(root,'vendor/licenses/loro-mirror-2.3.2-LICENSE.txt') : undefined;
+ // These Loro Team packages declare MIT but their npm tarballs omit the text;
+ // these are the canonical notices for those reviewed upstream packages.
+ const fallbackLicenses = {
+   'loro-adaptors@0.6.1': path.join(root, 'vendor/licenses/loro-adaptors-0.6.1-LICENSE.txt'),
+   'loro-mirror@2.3.2': path.join(root, 'vendor/licenses/loro-mirror-2.3.2-LICENSE.txt'),
+   'loro-protocol@0.3.0': path.join(root, 'vendor/licenses/loro-protocol-0.3.0-LICENSE.txt'),
+   'loro-repo@0.29.2': path.join(root, 'vendor/licenses/loro-repo-0.29.2-LICENSE.txt'),
+   'loro-websocket@0.6.2': path.join(root, 'vendor/licenses/loro-websocket-0.6.2-LICENSE.txt'),
+ };
+ const fallback = fallbackLicenses[`${name}@${version}`];
  if(!file&&!fallback) throw Error(`Missing license: ${name}@${version}`);
  const text=await readFile(file?path.join(dir,file):fallback);
  await writeFile(path.join(licenses,name.replaceAll('/','-')+'-'+version+'-LICENSE.txt'),text);

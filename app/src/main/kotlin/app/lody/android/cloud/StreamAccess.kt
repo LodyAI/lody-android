@@ -4,8 +4,11 @@ import java.net.URI
 import java.net.URLDecoder
 
 /** Only a successful official grant response may construct this permission. */
-internal class StreamAccess(val workspaceId: String, gateway: String) {
+internal class StreamAccess(val workspaceId: String, gateway: String, rawShardHostSuffix: String? = null) {
     val origin: String
+    val shardHostSuffix: String?
+    private val shardOrigins: Set<String>
+    private val allowedOrigins: Set<String>
     private val roostHistory = Regex(
         "${Regex.escape(workspaceId)}:rh:[a-zA-Z0-9_-]{1,256}:[a-zA-Z0-9_-]{1,256}:" +
             "[a-zA-Z0-9_-]{43}:(?:root|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})"
@@ -17,15 +20,39 @@ internal class StreamAccess(val workspaceId: String, gateway: String) {
         val host = uri.host ?: throw IllegalArgumentException()
         require(host.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9.-]*\\.[a-zA-Z]{2,}")) && !host.endsWith(".local") && !host.endsWith(".internal"))
         origin = "https://${host.lowercase()}"
+        val candidate = rawShardHostSuffix?.trim()?.lowercase()?.takeIf {
+            it.isNotEmpty() &&
+                it.matches(Regex("[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")) &&
+                !it.endsWith(".local") &&
+                !it.endsWith(".internal")
+        }
+        shardHostSuffix = candidate
+        shardOrigins = if (candidate != null) {
+            buildSet {
+                for (id in listOf("a", "b", "c")) add("https://control-$id.$candidate")
+                for (id in listOf("a", "b", "c", "d")) add("https://write-$id.$candidate")
+                for (id in listOf("a", "b")) add("https://api-$id.$candidate")
+                add("https://presence.$candidate")
+            }
+        } else {
+            emptySet()
+        }
+        allowedOrigins = setOf(origin) + shardOrigins
     }
-    /** CSP sources from the validated HTTPS grant, including its WebSocket counterpart. */
-    val connectSources: String get() = "$origin wss://${URI(origin).rawAuthority}"
+    /** CSP sources from the validated HTTPS grant, including its WebSocket counterpart and shard origins. */
+    val connectSources: String
+        get() = buildList {
+            add(origin)
+            add("wss://${URI(origin).rawAuthority}")
+            addAll(shardOrigins)
+        }.joinToString(" ")
     fun allows(url: String, method: String): Boolean = try {
         val uri = URI(url)
         val parts = uri.rawPath.split('/')
         val stream = if (parts.size >= 4) URLDecoder.decode(parts[3], "UTF-8") else ""
         val read = method in setOf("GET", "HEAD", "OPTIONS")
-        val gatewayMatches = uri.scheme == "https" && "https://${uri.host}" == origin &&
+        val requestOrigin = if (uri.scheme == "https" && uri.host != null) "https://${uri.host.lowercase()}" else ""
+        val baseValid = uri.scheme == "https" &&
             uri.port == -1 && uri.userInfo == null && uri.fragment == null && parts.getOrNull(1) == "ds"
         val id = "[a-zA-Z0-9_-]{1,128}"
         val workspace = Regex.escape(workspaceId)
@@ -47,13 +74,17 @@ internal class StreamAccess(val workspaceId: String, gateway: String) {
             stream.matches(Regex("$workspace:rpc:res:$id:$id")) -> read || method == "PUT"
             else -> false
         }
-        gatewayMatches && when (parts.getOrNull(2)) {
-            "lody" -> permitted && parts.size in 4..5 && (parts.size == 4 || (parts[4] == "bootstrap" && read))
-            "lody-rh" -> read && parts.size == 4 && roostHistory.matches(stream)
+        baseValid && when (parts.getOrNull(2)) {
+            "lody" -> requestOrigin in allowedOrigins && permitted && parts.size in 4..5 && (parts.size == 4 || (parts[4] == "bootstrap" && read))
+            "lody-rh" -> requestOrigin == origin && read && parts.size == 4 && roostHistory.matches(stream)
             else -> false
         }
 
     } catch (_: Exception) { false }
+
+    /** The credential-free `loro-ds-v1` capability probe: exactly `GET <grant origin>/ds/ws`. */
+    fun allowsWebSocketProbe(url: String, method: String, headers: Map<String, String>): Boolean =
+        method == "GET" && url == "$origin/ds/ws" && headers.keys.none { it.equals("Authorization", ignoreCase = true) }
 }
 
 /**

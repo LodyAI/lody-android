@@ -13,7 +13,12 @@ import {
   resumeAcceptedInputs,
   resumeSessions,
 } from '../session';
-import type { RuntimeContext } from './context.ts';
+import { scopedWorkspaceGrant, type RuntimeContext } from './context.ts';
+import {
+  resumeTailReaders,
+  setWorkspaceSocketGrant,
+  streamsWebSocketEnabled,
+} from '../live-read.ts';
 import type { HistoryTokenIntent } from '../../contract/sharing.ts';
 import { sessionActionMeta } from '../fork-session';
 
@@ -132,6 +137,7 @@ export function registerLifecycle(ctx: RuntimeContext) {
         forgetSettings();
         forgetShortcuts();
         await ctx.disposeProviderOperations?.();
+        await ctx.resetWorkspaceRepo?.();
       }
       if (version !== scopeStartVersion) return {};
       const scopeChanged =
@@ -144,6 +150,12 @@ export function registerLifecycle(ctx: RuntimeContext) {
       }
       state.workspace = workspaceId;
       state.userId = userId;
+      if (scopeChanged && streamsWebSocketEnabled)
+        setWorkspaceSocketGrant(
+          workspaceId,
+          scopedWorkspaceGrant(ctx, workspaceId, userId),
+          userId,
+        );
       state.workspaceReadOnly = workspaceReadOnly === true;
       startAcceptedInputs({
         accountId: userId,
@@ -187,6 +199,8 @@ export function registerLifecycle(ctx: RuntimeContext) {
       refreshClock();
       ctx.publish();
       ctx.startPresence();
+      ctx.reconnectWorkspaceRepo?.();
+      resumeTailReaders();
       resumeSessions();
       traceSessionResume();
       resumeAcceptedInputs();

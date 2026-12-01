@@ -1380,4 +1380,13 @@
     <string name="workspace_members_owner_hint">擁有者無法退出工作區。請先在 Lody 網頁版轉讓擁有權。</string>
     <string name="workspace_members_encrypted">加密工作區的成員請在 Lody 桌面版管理。</string>
     <string name="workspace_members_unavailable">無法載入成員</string>
+    <string name="chat_message_author_details">檢視傳送者：%1$s</string>
+    <string name="chat_message_author_model">模型：%1$s</string>
+    <string name="chat_message_author_configured_model">設定的模型：%1$s</string>
+    <string name="chat_message_author_reasoning">推理強度：%1$s</string>
+    <string name="chat_message_author_fast">快速模式：%1$s</string>
+    <string name="chat_message_author_plan">規劃模式：%1$s</string>
+    <string name="chat_message_author_source">開啟來源對話</string>
+    <string name="chat_message_author_on">開啟</string>
+    <string name="chat_message_author_off">關閉</string>
 </resources>

@@ -982,7 +982,6 @@ private fun MarkdownTableViewerDialog(
                 val availableWidthPx = (constraints.maxWidth - outerPadPx).coerceAtLeast(1)
                 SelectionContainer(
                     modifier = Modifier
-                        .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .horizontalScroll(rememberScrollState())
                         .padding(LodySpacing.lg),

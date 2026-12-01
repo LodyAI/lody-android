@@ -82,6 +82,7 @@ internal object RuntimeProtocol {
                     timestamp = (entry.opt("timestamp") as? String)?.takeIf { it.isNotBlank() },
                     status = entry.optString("status"),
                     userId = (entry.opt("userId") as? String)?.takeIf { it.isNotBlank() },
+                    author = entry.optJSONObject("author")?.let(::parseMessageAuthor),
                     startedAt = (entry.opt("startedAt") as? Number)?.toLong(),
                     endedAt = (entry.opt("endedAt") as? Number)?.toLong(),
                     permissionWaitMs = (entry.opt("permissionWaitMs") as? Number)?.toLong()?.coerceAtLeast(0) ?: 0,
@@ -571,4 +572,41 @@ internal object RuntimeProtocol {
     }
     private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
     private fun strings(array: JSONArray) = (0 until array.length()).map { array.get(it) as String }
+
+    private fun parseMessageAuthor(raw: JSONObject): MessageAuthor? {
+        if (raw.optString("kind") != "agent") return null
+        val sessionId = (raw.opt("sessionId") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val turnId = (raw.opt("turnId") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val name = (raw.opt("name") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val role = raw.optJSONObject("role")?.let { r ->
+            val roleId = (r.opt("id") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@let null
+            val roleName = (r.opt("name") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@let null
+            val revision = (r.opt("revision") as? Number)?.toInt()?.takeIf { it >= 0 } ?: return@let null
+            val emoji = (r.opt("emoji") as? String).orEmpty()
+            MessageAuthorRole(id = roleId, revision = revision, name = roleName, emoji = emoji)
+        }
+        val model = raw.optJSONObject("model")?.let { m ->
+            val modelId = (m.opt("id") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@let null
+            val source = (m.opt("source") as? String)?.takeIf { it == "runtime" || it == "configured" } ?: return@let null
+            val modelName = (m.opt("name") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            val displayName = (m.opt("displayName") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: modelName?.takeIf { it != modelId }
+                ?: modelId
+            MessageAuthorModel(id = modelId, name = modelName, displayName = displayName, source = source)
+        }
+        return MessageAuthor(
+            sessionId = sessionId,
+            turnId = turnId,
+            agentConfigId = (raw.opt("agentConfigId") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+            cliType = (raw.opt("cliType") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+            agentType = (raw.opt("agentType") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+            brandId = (raw.opt("brandId") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+            name = name,
+            role = role,
+            model = model,
+            reasoningEffort = (raw.opt("reasoningEffort") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+            fastMode = raw.opt("fastMode") as? Boolean,
+            planMode = raw.opt("planMode") as? Boolean,
+        )
+    }
 }

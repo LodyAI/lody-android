@@ -1402,4 +1402,13 @@
     <string name="workspace_members_owner_hint">所有者无法退出工作区。请先在 Lody 网页端转让所有权。</string>
     <string name="workspace_members_encrypted">加密工作区的成员请在 Lody 桌面端管理。</string>
     <string name="workspace_members_unavailable">无法加载成员</string>
+    <string name="chat_message_author_details">查看发送者：%1$s</string>
+    <string name="chat_message_author_model">模型：%1$s</string>
+    <string name="chat_message_author_configured_model">配置模型：%1$s</string>
+    <string name="chat_message_author_reasoning">推理强度：%1$s</string>
+    <string name="chat_message_author_fast">快速模式：%1$s</string>
+    <string name="chat_message_author_plan">规划模式：%1$s</string>
+    <string name="chat_message_author_source">打开来源会话</string>
+    <string name="chat_message_author_on">开启</string>
+    <string name="chat_message_author_off">关闭</string>
 </resources>

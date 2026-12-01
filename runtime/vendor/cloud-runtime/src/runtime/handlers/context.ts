@@ -43,6 +43,14 @@ export type RuntimeContext = {
   getGrant: GrantProvider;
   broker: (operation: string, args: object) => Promise<unknown>;
   publish: () => void;
+  /** Re-projects `meta` after a local mutation and dedupes any pending Flock subscriber scan. */
+  projectMeta?: (flock: Flock) => void;
+  /** Patches a single session in the cached `meta` catalog without a full Flock scan when no concurrent update landed. */
+  patchMetaSession?: (
+    flock: Flock,
+    sessionId: string,
+    patch: Partial<Catalog['sessions'][number]>,
+  ) => boolean;
   publishSubscriptions: () => void;
   emitSession: (event: SessionRuntimeEvent) => void;
   markDispatch: (
@@ -66,6 +74,10 @@ export type RuntimeContext = {
   observeMeta: (wake: () => void) => () => void;
   /** Restarts the live workspace settings read, keeping the current replica. */
   refreshWorkspace: () => void;
+  /** Reinitializes the workspace LoroRepo when account or workspace changes. */
+  resetWorkspaceRepo?: () => Promise<void>;
+  /** Reconnects LoroRepo rooms after foreground resume. */
+  reconnectWorkspaceRepo?: () => void;
   watch: (mode: string) => void;
   startPresence: () => void;
   stopPresence: () => void;

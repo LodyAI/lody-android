@@ -1380,4 +1380,13 @@
     <string name="workspace_members_owner_hint">소유자는 워크스페이스에서 나갈 수 없습니다. 먼저 Lody 웹에서 소유권을 이전하세요.</string>
     <string name="workspace_members_encrypted">암호화된 워크스페이스의 멤버는 Lody 데스크톱 앱에서 관리하세요.</string>
     <string name="workspace_members_unavailable">멤버를 불러올 수 없음</string>
+    <string name="chat_message_author_details">발신자 보기: %1$s</string>
+    <string name="chat_message_author_model">모델: %1$s</string>
+    <string name="chat_message_author_configured_model">설정된 모델: %1$s</string>
+    <string name="chat_message_author_reasoning">추론: %1$s</string>
+    <string name="chat_message_author_fast">빠른 모드: %1$s</string>
+    <string name="chat_message_author_plan">계획 모드: %1$s</string>
+    <string name="chat_message_author_source">원본 대화 열기</string>
+    <string name="chat_message_author_on">켜짐</string>
+    <string name="chat_message_author_off">꺼짐</string>
 </resources>

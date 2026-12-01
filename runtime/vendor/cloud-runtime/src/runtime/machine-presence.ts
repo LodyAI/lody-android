@@ -3,6 +3,7 @@ import {
   EphemeralStoreAdaptor,
   EphemeralStreamCrdt,
 } from '@loro-dev/streams-crdt/loro';
+import { streamsWebSocket, streamsWebSocketEnabled } from './live-read.ts';
 import type { MachinePresence } from '../models/machines.ts';
 import type { CreationOptions } from '../models/send.ts';
 
@@ -128,6 +129,7 @@ export function watchMachinePresence(
   let generation = 0;
   let close = () => {};
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let retryAttempt = 0;
   let last = '';
   const emit = (value: MachinePresence) => {
     const next = JSON.stringify(value);
@@ -150,6 +152,16 @@ export function watchMachinePresence(
       const room = new EphemeralStreamCrdt({
         streamUrl: presenceURL(grant, workspace),
         auth: async () => (await getGrant()).token,
+        // A shard presence URL still joins over the grant gateway's pooled socket.
+        ...(streamsWebSocketEnabled
+          ? {
+              webSocket: streamsWebSocket(
+                getGrant,
+                grant.gatewayBaseUrl,
+                workspace,
+              ),
+            }
+          : {}),
         adaptor: EphemeralStoreAdaptor(store),
       });
       let joined = false;
@@ -176,9 +188,9 @@ export function watchMachinePresence(
         clearInterval(tick);
         detach();
         onSessionReader?.(undefined);
-        // Close transport before destroying its WASM store.
-        void room
-          .close()
+        // Close transport before destroying its WASM store. Only dispose
+        // releases the pooled WebSocket lease; `close` alone keeps it open.
+        void (streamsWebSocketEnabled ? room.disposeLegacy() : room.close())
           .catch(() => {})
           .finally(() => store.destroy());
       };
@@ -188,6 +200,7 @@ export function watchMachinePresence(
           if (joined && status !== 'joined') disconnectedAt = Date.now();
           joined = status === 'joined';
           if (joined) {
+            retryAttempt = 0;
             onSessionReader?.(readSessionStatus);
             emitSnapshot();
           } else {
@@ -207,10 +220,11 @@ export function watchMachinePresence(
     close();
     close = () => {};
     unknown();
+    const delayMs = Math.min(30_000, 3_000 * 2 ** Math.min(retryAttempt++, 4));
     retry = setTimeout(() => {
       retry = undefined;
       void start();
-    }, 3_000);
+    }, delayMs);
   }
   void start();
   return () => {

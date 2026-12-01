@@ -221,7 +221,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             "system" -> ChatEntry.Operations(message.id, message.operations, message.proposals, message.notices)
                             "user" -> ChatEntry.User(
                                 message.id, message.text,
-                                TurnIdentity("", time = turnTime(message.timestamp)),
+                                TurnIdentity(message.author?.displayName.orEmpty(), time = turnTime(message.timestamp), agent = message.author),
                                 delivery(message.status),
                                 message.attachments,
                                 message.references,
@@ -366,9 +366,14 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val all = remember(entries, authorsByMessage, members, context.me, memberLabel, pendingTranscript, mentions.catalogs, forgotten, unconfirmedOutboxId) {
         entries.filterNot { it is ChatEntry.User && it.delivery == Delivery.Unknown && it.id in forgotten }.map { entry ->
             if (entry is ChatEntry.User) {
-                val userId = authorsByMessage[entry.id]
                 val delivery = if (entry.id == unconfirmedOutboxId && entry.delivery == Delivery.Sent) Delivery.Unknown else entry.delivery
-                entry.copy(who = senderIdentity(userId, context.me, members[userId ?: context.me?.id], memberLabel, entry.who.time), delivery = delivery)
+                val who = if (entry.who.agent != null) {
+                    entry.who
+                } else {
+                    val userId = authorsByMessage[entry.id]
+                    senderIdentity(userId, context.me, members[userId ?: context.me?.id], memberLabel, entry.who.time)
+                }
+                entry.copy(who = who, delivery = delivery)
             } else entry
         } + pendingTranscript.map {
             // The composer's own labels and chips (the new chat's first turn carries them, as this
@@ -2009,6 +2014,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 }
                             }),
                             actions = if (selectingForShare) MessageActionState() else messageActions,
+                            currentSessionId = id,
                             relatedSessions = context.relatedSessions,
                             navigateSession = { target -> if (!selectingForShare && SessionRelations.target(target, context.relatedSessions) != null) onSelectTab(target) },
                             loadDetail = { entryId, itemId -> repository.detail(scope, id, entryId, itemId) },
@@ -2120,6 +2126,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     ChatActionBar(
                                         bar,
                                         writing = writing,
+                                        // iOS `ChatComposerView.queueGap`: 8 pt under a shown bar while
+                                        // the queue is present, 0 without it.
+                                        queueGap = if (queueRows.isNotEmpty()) LodySpacing.sm else 0.dp,
                                         // `writing` changes with every begin/finish, so this read recomposes with it.
                                         pullRequestBusy = writing != null && bar.pullRequest?.let(prUpdates::writes) == true,
                                         pullRequestPanel = pullRequestPanel,
@@ -3055,6 +3064,8 @@ internal fun ChatActionBar(
     onAction: (SessionInfoBar.Action) -> Unit,
     onCopied: (String) -> Unit,
     writing: SessionInfoBar.Action? = null,
+    /** Space below a shown bar before the queue; iOS `ChatComposerView.queueGap`. */
+    queueGap: Dp = 0.dp,
     /** A merge or Ready for review on the bar's PR is in flight: a spinner replaces its mark. */
     pullRequestBusy: Boolean = false,
     relations: (@Composable () -> Unit)? = null,
@@ -3110,7 +3121,7 @@ internal fun ChatActionBar(
     val stages: List<@Composable (Boolean) -> Unit> = listOf<@Composable (Boolean) -> Unit>({ fill -> Line(fill, diffDot = false, caps.first()) }) +
         caps.map { cap -> @Composable { fill: Boolean -> Line(fill, diffDot = true, cap) } }
     FirstThatFits(
-        Modifier.padding(horizontal = LodyLayout.screenPaddingX).padding(top = LodySpacing.xs).fillMaxWidth(),
+        Modifier.padding(horizontal = LodyLayout.screenPaddingX).padding(top = LodySpacing.xs).padding(bottom = queueGap).fillMaxWidth(),
         stages = stages,
     ) { Line(fill = true, diffDot = true, caps.last(), last = true) }
 }

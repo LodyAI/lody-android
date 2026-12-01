@@ -47,7 +47,12 @@ import {
   type RoostHistorySyncState,
 } from './upstream-roost.js';
 import { retrySessionRead, wakeSessionReads } from './session-read';
-import { resolveTurnRole, type TurnRole } from './agent-roles';
+import {
+  resolveTurnRole,
+  type TurnRole,
+  type WorkspaceFlockReplica,
+} from './agent-roles';
+import type { WorkspaceRepoSession } from './workspace-repo.ts';
 import { record, roleRunConfigApplied } from '../protocol/agent-roles';
 import type {
   CheckTurnQuotaResult,
@@ -77,6 +82,12 @@ import {
   samePermissionOutcome,
 } from '../protocol/permissionQuestions.ts';
 export { projectSession } from './project';
+import {
+  createTailReader,
+  streamsWebSocket,
+  streamsWebSocketEnabled,
+  streamsWebSocketFor,
+} from './live-read.ts';
 
 type Grant = { token: string; gatewayBaseUrl: string };
 export type SessionTarget =
@@ -173,10 +184,20 @@ type SessionState = {
   unsent: Map<
     string,
     {
-      version: ReturnType<LoroDoc['version']>;
+      update: Uint8Array;
       outcome: Record<string, unknown>;
     }
   >;
+  inFlightPermissions?: Map<
+    string,
+    {
+      outcome: Record<string, unknown>;
+      promise: Promise<{ state: 'accepted' | 'conflict' | 'stale' }>;
+    }
+  >;
+  inFlightNotices?: Map<string, Promise<void>>;
+  /** WorkspaceRepoSession owning `doc` when opened via LoroRepo (never call `doc.free()` directly). */
+  repo?: WorkspaceRepoSession;
   getGrant: () => Promise<Grant>;
   markDispatch: (
     sessionId: string,
@@ -202,8 +223,58 @@ let active: SessionState | undefined;
 // Working sessions use visit order; idle visits never enter the background LRU.
 const sessions = new Map<string, SessionState>();
 const reserved = new Set<string>();
+const pendingUnloads = new WeakMap<
+  WorkspaceRepoSession,
+  Map<string, Promise<void>>
+>();
+
+function repoPendingUnloads(repo: WorkspaceRepoSession) {
+  let map = pendingUnloads.get(repo);
+  if (!map) {
+    map = new Map();
+    pendingUnloads.set(repo, map);
+  }
+  return map;
+}
 let acceptedInputs:
   ReturnType<typeof createWorkspaceAcceptedInputs> | undefined;
+type SessionWorkspaceRepoResolver = (
+  workspaceId: string,
+  signal: AbortSignal,
+) =>
+  Promise<WorkspaceRepoSession | undefined> | WorkspaceRepoSession | undefined;
+let sessionWorkspaceRepoResolver: SessionWorkspaceRepoResolver | undefined;
+
+export function setSessionWorkspaceRepo(
+  resolver: SessionWorkspaceRepoResolver | undefined,
+) {
+  sessionWorkspaceRepoResolver = resolver;
+}
+
+function persistSessionDocIfManaged(state: SessionState) {
+  if (state.repo && !state.repo.destroyed()) {
+    void state.repo.persistSessionDoc(state.id, state.doc).catch(() => {});
+  }
+}
+
+function isDeterministicNonExecutionCode(code: string): boolean {
+  return [
+    'rate_limited',
+    'forbidden',
+    'unauthorized',
+    'not_found',
+    'bad_request',
+    'payload_too_large',
+  ].includes(code);
+}
+
+function streamErrorFrom(result: { code: string; retryAfterMs?: number }) {
+  const error = new Error(result.code) as Error & { retryAfterMs?: number };
+  if (typeof result.retryAfterMs === 'number' && result.retryAfterMs > 0) {
+    error.retryAfterMs = result.retryAfterMs;
+  }
+  return error;
+}
 
 /** Bind the shared workspace coordinator to the existing mobile Streams replica. */
 export function startAcceptedInputs(options: {
@@ -299,6 +370,7 @@ export function startAcceptedInputs(options: {
               });
               if (!saved.ok) throw new Error(saved.result.code);
               state.doc.import(update);
+              persistSessionDocIfManaged(state);
             }
             signal.throwIfAborted();
             return value;
@@ -488,6 +560,38 @@ function forkStagedSessionDoc(doc: LoroDoc): LoroDoc {
   return LoroDoc.fromSnapshot(snapshot);
 }
 
+function releaseOwnedDoc(state: SessionState): void {
+  if (state.docFreed) return;
+  state.docFreed = true;
+  if (state.repo) {
+    // If a newer SessionState has already reopened the same session on the
+    // same WorkspaceRepoSession, hand ownership to it: unloading now would
+    // detach the successor's live room and swap its LoroDoc instance.
+    const current = sessions.get(state.id);
+    if (
+      current &&
+      current !== state &&
+      current.workspace === state.workspace &&
+      (!current.repo || current.repo === state.repo)
+    ) {
+      if (current.doc !== state.doc) disposeProjection(state.doc);
+      return;
+    }
+    disposeProjection(state.doc);
+    // Repo owns the LoroDoc instance: never call doc.free(); unload via repo
+    // so persisted state flushes cleanly and cached room state drops without UAF.
+    const unloads = repoPendingUnloads(state.repo);
+    const unload = state.repo.unloadSessionDoc(state.id);
+    unloads.set(state.id, unload);
+    void unload.finally(() => {
+      if (unloads.get(state.id) === unload) unloads.delete(state.id);
+    });
+  } else {
+    disposeProjection(state.doc);
+    state.doc.free();
+  }
+}
+
 function holdDoc(state: SessionState): () => void {
   state.docHolders += 1;
   let released = false;
@@ -496,9 +600,7 @@ function holdDoc(state: SessionState): () => void {
     released = true;
     state.docHolders -= 1;
     if (state.docRetire && state.docHolders === 0 && !state.docFreed) {
-      state.docFreed = true;
-      disposeProjection(state.doc);
-      state.doc.free();
+      releaseOwnedDoc(state);
     }
   };
 }
@@ -506,9 +608,7 @@ function holdDoc(state: SessionState): () => void {
 function retireDoc(state: SessionState): void {
   state.docRetire = true;
   if (state.docHolders === 0 && !state.docFreed) {
-    state.docFreed = true;
-    disposeProjection(state.doc);
-    state.doc.free();
+    releaseOwnedDoc(state);
   }
 }
 
@@ -649,24 +749,34 @@ export async function cancelRoostInputs(ids: readonly string[]) {
 function raceWithAbort<T>(
   signal: AbortSignal,
   promise: Promise<T>,
+  onLateResolve?: (value: T) => void,
 ): Promise<T> {
   if (signal.aborted) {
-    void promise.catch(() => {});
+    if (onLateResolve) void promise.then(onLateResolve, () => {});
+    else void promise.catch(() => {});
     return Promise.reject(signal.reason ?? new Error('cancelled'));
   }
   return new Promise<T>((resolve, reject) => {
+    let settled = false;
     const onAbort = () => {
-      void promise.catch(() => {});
+      settled = true;
       reject(signal.reason ?? new Error('cancelled'));
     };
     signal.addEventListener('abort', onAbort, { once: true });
     promise.then(
       (value) => {
         signal.removeEventListener('abort', onAbort);
+        if (settled) {
+          onLateResolve?.(value);
+          return;
+        }
+        settled = true;
         resolve(value);
       },
       (error) => {
         signal.removeEventListener('abort', onAbort);
+        if (settled) return;
+        settled = true;
         reject(error);
       },
     );
@@ -768,6 +878,34 @@ async function syncRemoteSessionDoc(
   check: () => void,
 ): Promise<LoroDoc> {
   const slice = createImportSlice(signal);
+  // Repo-owned sessions sync the live repo-owned doc in place so we never pass
+  // a different LoroDoc instance into the live room (which would tear down the
+  // active subscription and fail persistDocNow with StaleReplicaError).
+  if (
+    state.repo &&
+    !state.repo.destroyed() &&
+    !state.docDirty &&
+    state.unsent.size === 0 &&
+    state.ready
+  ) {
+    check();
+    const synced = await state.repo.transport.syncDoc(
+      `session-${state.id}`,
+      state.doc,
+      { signal },
+    );
+    check();
+    if (synced.ok) {
+      return state.doc.fork();
+    }
+    const err = synced.error as
+      | { streamsCode?: string; code?: string; retryAfterMs?: number }
+      | undefined;
+    throw streamErrorFrom({
+      code: err?.streamsCode ?? err?.code ?? 'sync_failed',
+      retryAfterMs: err?.retryAfterMs,
+    });
+  }
   const canCatchUp =
     !state.docDirty &&
     state.unsent.size === 0 &&
@@ -1760,6 +1898,7 @@ export async function clientFor(id: string, getGrant: () => Promise<Grant>) {
   return new StreamsClient({
     url: `${grant.gatewayBaseUrl.replace(/\/$/, '')}/ds/lody/${encodeURIComponent(id)}`,
     auth: async () => (await getGrant()).token,
+    ...streamsWebSocketFor(getGrant, grant.gatewayBaseUrl, id),
     retry: { maxAttempts: 1 },
     // Keep writes within the native command budget; SDK 0.12+ defaults uploads to 60s.
     timeout: {
@@ -1920,28 +2059,29 @@ export async function openSession(
     if (sessionControlsReady(state)) settleControls(state);
   };
   event('syncing');
+  let tail: ReturnType<typeof createTailReader> | undefined;
+  let repoSubscription:
+    | Awaited<
+        ReturnType<WorkspaceRepoSession['joinSessionDoc']>
+      >['subscription']
+    | undefined;
+  let unsubRepoDoc: (() => void) | undefined;
+  let unsubRepoStatus: (() => void) | undefined;
+  let repoErrorGraceTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearRepoErrorGrace = () => {
+    if (repoErrorGraceTimer !== undefined) {
+      clearTimeout(repoErrorGraceTimer);
+      repoErrorGraceTimer = undefined;
+    }
+  };
+  let repoSession: WorkspaceRepoSession | undefined;
   const releaseSessionDoc = holdDoc(state);
   void (async () => {
     try {
       const slice = createImportSlice(controller.signal);
-      const data = await retrySessionRead(
-        controller.signal,
-        () =>
-          readAttempt(state, 'bootstrap', async () => {
-            state.client = await clientFor(`${workspace}:s:${id}`, () =>
-              sessionGrant(state),
-            );
-            controller.signal.throwIfAborted();
-            const initial = await state.client.bootstrap({
-              signal: controller.signal,
-            });
-            if (!initial.ok) throw new Error(initial.result.code);
-            return initial.result;
-          }),
-        retryStream,
-      );
-      if (sessions.get(id) !== state) return;
-      slice.reset();
+      let offset = '';
+      let cursor: string | undefined;
+      let upToDate = false;
       let size = 0;
       let hasImportedInBatch = false;
       const consumeSyncOrYield = (
@@ -1987,48 +2127,230 @@ export async function openSession(
         state.roostReader?.wake();
         return undefined;
       };
-      if (data.snapshotOffset !== '-1' && data.snapshot) {
-        const pending = consumeSyncOrYield(data.snapshot.body, true);
-        if (pending) await pending;
+      if (sessionWorkspaceRepoResolver) {
+        const resolved = sessionWorkspaceRepoResolver(
+          workspace,
+          controller.signal,
+        );
+        const candidate =
+          resolved && typeof (resolved as Promise<unknown>).then === 'function'
+            ? await resolved
+            : (resolved as WorkspaceRepoSession | undefined);
+        if (
+          candidate &&
+          candidate.workspaceId === workspace &&
+          !candidate.destroyed()
+        ) {
+          repoSession = candidate;
+        }
+        if (sessions.get(id) !== state || controller.signal.aborted) return;
       }
-      for (const part of data.updates) {
-        if (sessions.get(id) !== state) return;
-        const pending = consumeSyncOrYield(part.body);
-        if (pending) await pending;
-      }
-      if (sessions.get(id) !== state) return;
-      let offset = data.nextOffset,
-        cursor = data.cursor,
-        upToDate = data.upToDate;
-      let pages = 0;
-      while (!upToDate && !controller.signal.aborted) {
-        if (++pages > 100) throw new Error('session_limit');
-        const next = await retrySessionRead(
+      let repoRoomLost: Promise<never> | undefined;
+      let repoRoomLostError: Error | undefined;
+      const attachRepoRoom = async (stage: 'bootstrap' | 'poll') => {
+        await retrySessionRead(
           controller.signal,
           () =>
-            readAttempt(state, 'catchup', async () => {
-              const result = await state.client.readOnce({
-                offset,
-                cursor,
+            readAttempt(state, stage, async () => {
+              clearRepoErrorGrace();
+              unsubRepoDoc?.();
+              unsubRepoDoc = undefined;
+              unsubRepoStatus?.();
+              unsubRepoStatus = undefined;
+              repoSubscription?.unsubscribe();
+              repoSubscription = undefined;
+              const joined = await raceWithAbort(
+                controller.signal,
+                repoSession!.joinSessionDoc(id),
+                (late) => late.subscription.unsubscribe(),
+              );
+              if (sessions.get(id) !== state || controller.signal.aborted) {
+                joined.subscription.unsubscribe();
+                throw new Error('cancelled');
+              }
+              if (state.doc !== joined.doc) {
+                const previousDoc = state.doc;
+                const previousOwnedByRepo = Boolean(state.repo);
+                state.doc = joined.doc;
+                state.repo = repoSession;
+                if (!previousOwnedByRepo) {
+                  disposeProjection(previousDoc);
+                  previousDoc.free();
+                }
+              } else {
+                state.repo = repoSession;
+              }
+              repoSubscription = joined.subscription;
+              state.client = await clientFor(`${workspace}:s:${id}`, () =>
+                sessionGrant(state),
+              );
+              controller.signal.throwIfAborted();
+              let initialSynced = false;
+              let rejectLost: ((error: Error) => void) | undefined;
+              repoRoomLostError = undefined;
+              repoRoomLost = new Promise<never>((_resolve, reject) => {
+                rejectLost = reject;
+              });
+              repoRoomLost.catch(() => {});
+              unsubRepoStatus = repoSubscription.onStatusChange((status) => {
+                if (controller.signal.aborted || sessions.get(id) !== state)
+                  return;
+                if (status === 'joined') {
+                  clearRepoErrorGrace();
+                  if (initialSynced) {
+                    state.streamReady = true;
+                    updateReadiness();
+                    event(state.ready ? 'live' : 'syncing');
+                  }
+                } else if (
+                  status === 'reconnecting' ||
+                  status === 'disconnected'
+                ) {
+                  clearRepoErrorGrace();
+                  state.streamReady = false;
+                  state.ready = false;
+                  event('syncing', status);
+                  if (initialSynced && status === 'disconnected') {
+                    const err = new Error('repo_room_disconnected');
+                    repoRoomLostError ??= err;
+                    rejectLost?.(err);
+                  }
+                } else if (status === 'error') {
+                  // Allow non-terminal persistence degradation to self-heal
+                  // back to 'joined' before tearing down the live session room.
+                  if (repoErrorGraceTimer === undefined) {
+                    repoErrorGraceTimer = setTimeout(() => {
+                      repoErrorGraceTimer = undefined;
+                      if (
+                        controller.signal.aborted ||
+                        sessions.get(id) !== state
+                      )
+                        return;
+                      state.streamReady = false;
+                      state.ready = false;
+                      event('syncing', 'error');
+                      if (initialSynced) {
+                        (
+                          state.getGrant as { invalidate?: () => void }
+                        ).invalidate?.();
+                        const err = new Error('repo_room_error');
+                        repoRoomLostError ??= err;
+                        rejectLost?.(err);
+                      }
+                    }, 2_500);
+                  }
+                }
+              });
+              const waited = await repoSubscription.waitFor({
+                phase: 'caught-up',
                 signal: controller.signal,
               });
-              if (!result.ok) throw new Error(result.result.code);
-              return result;
+              if (
+                controller.signal.aborted ||
+                waited.status === 'aborted' ||
+                sessions.get(id) !== state
+              ) {
+                throw new Error('cancelled');
+              }
+              if (waited.status !== 'complete') {
+                const rawErr = waited.error as
+                  | {
+                      streamsCode?: string;
+                      code?: string;
+                      retryAfterMs?: number;
+                      message?: string;
+                    }
+                  | undefined;
+                throw streamErrorFrom({
+                  code:
+                    rawErr?.streamsCode ??
+                    rawErr?.code ??
+                    rawErr?.message ??
+                    `repo_sync_${waited.status}`,
+                  retryAfterMs: rawErr?.retryAfterMs,
+                });
+              }
+              initialSynced = true;
+            }),
+          retryStream,
+        );
+        if (sessions.get(id) !== state || controller.signal.aborted) return;
+        unsubRepoDoc = state.doc.subscribe(() => {
+          if (controller.signal.aborted || sessions.get(id) !== state) return;
+          state.roostReader?.wake();
+          if (state.streamReady) event(state.ready ? 'live' : 'syncing');
+        });
+      };
+      if (repoSession) {
+        const pendingUnload = pendingUnloads.get(repoSession)?.get(id);
+        if (pendingUnload) {
+          await raceWithAbort(controller.signal, pendingUnload);
+          if (sessions.get(id) !== state || controller.signal.aborted) return;
+        }
+        await attachRepoRoom('bootstrap');
+        if (sessions.get(id) !== state || controller.signal.aborted) return;
+      } else {
+        const data = await retrySessionRead(
+          controller.signal,
+          () =>
+            readAttempt(state, 'bootstrap', async () => {
+              state.client = await clientFor(`${workspace}:s:${id}`, () =>
+                sessionGrant(state),
+              );
+              controller.signal.throwIfAborted();
+              const initial = await state.client.bootstrap({
+                signal: controller.signal,
+              });
+              if (!initial.ok) throw streamErrorFrom(initial.result);
+              return initial.result;
             }),
           retryStream,
         );
         if (sessions.get(id) !== state) return;
-        if (next.result.payload) {
-          const pending = consumeSyncOrYield(next.result.payload.body);
+        slice.reset();
+        if (data.snapshotOffset !== '-1' && data.snapshot) {
+          const pending = consumeSyncOrYield(data.snapshot.body, true);
+          if (pending) await pending;
+        }
+        for (const part of data.updates) {
+          if (sessions.get(id) !== state) return;
+          const pending = consumeSyncOrYield(part.body);
           if (pending) await pending;
         }
         if (sessions.get(id) !== state) return;
-        if (next.result.nextOffset === offset && !next.result.upToDate)
-          throw new Error('stalled_cursor');
-        offset = next.result.nextOffset;
-        cursor = next.result.cursor;
-        upToDate = next.result.upToDate;
-        if (next.result.closed) throw new Error('stream_closed');
+        offset = data.nextOffset;
+        cursor = data.cursor;
+        upToDate = data.upToDate;
+        let pages = 0;
+        while (!upToDate && !controller.signal.aborted) {
+          if (++pages > 100) throw new Error('session_limit');
+          const next = await retrySessionRead(
+            controller.signal,
+            () =>
+              readAttempt(state, 'catchup', async () => {
+                const result = await state.client.readOnce({
+                  offset,
+                  cursor,
+                  signal: controller.signal,
+                });
+                if (!result.ok) throw streamErrorFrom(result.result);
+                return result;
+              }),
+            retryStream,
+          );
+          if (sessions.get(id) !== state) return;
+          if (next.result.payload) {
+            const pending = consumeSyncOrYield(next.result.payload.body);
+            if (pending) await pending;
+          }
+          if (sessions.get(id) !== state) return;
+          if (next.result.nextOffset === offset && !next.result.upToDate)
+            throw new Error('stalled_cursor');
+          offset = next.result.nextOffset;
+          cursor = next.result.cursor;
+          upToDate = next.result.upToDate;
+          if (next.result.closed) throw new Error('stream_closed');
+        }
       }
       let target: SessionTarget | undefined = resolveTarget
         ? undefined
@@ -2276,8 +2598,47 @@ export async function openSession(
           }
         })();
       }
-      pages = 0;
+      if (repoSession) {
+        const aborted = new Promise<void>((resolve) => {
+          if (controller.signal.aborted) resolve();
+          else
+            controller.signal.addEventListener('abort', () => resolve(), {
+              once: true,
+            });
+        });
+        while (!controller.signal.aborted && sessions.get(id) === state) {
+          if (!repoRoomLostError) {
+            state.streamReady = true;
+            updateReadiness();
+            event(state.ready ? 'live' : 'syncing');
+            try {
+              await (repoRoomLost
+                ? Promise.race([aborted, repoRoomLost])
+                : aborted);
+              return;
+            } catch {
+              if (controller.signal.aborted || sessions.get(id) !== state)
+                return;
+            }
+          }
+          // Live room transitioned to terminal error/disconnected; tear down and
+          // re-join through retrySessionRead so recovery does not stall forever.
+          await attachRepoRoom('poll');
+        }
+        return;
+      }
+      let pages = 0;
       let changed = true;
+      // Without the build switch every read stays exactly as before.
+      const tailReader = async () =>
+        (tail ??= createTailReader(
+          state.client,
+          streamsWebSocket(
+            state.getGrant,
+            (await sessionGrant(state)).gatewayBaseUrl,
+            workspace,
+          ),
+        ));
       while (!controller.signal.aborted) {
         if (upToDate) {
           state.syncedOffset = offset;
@@ -2298,13 +2659,15 @@ export async function openSession(
           () =>
             readAttempt(state, upToDate ? 'poll' : 'catchup', async () => {
               livePoll = upToDate && state.streamReady === true;
-              const result = await state.client.readOnce({
-                offset,
-                cursor,
-                signal: controller.signal,
-                ...(livePoll ? { live: 'long-poll' as const } : {}),
-              });
-              if (!result.ok) throw new Error(result.result.code);
+              const read = { offset, cursor, signal: controller.signal };
+              const result =
+                livePoll && streamsWebSocketEnabled
+                  ? await (await tailReader()).read(read)
+                  : await state.client.readOnce({
+                      ...read,
+                      ...(livePoll ? { live: 'long-poll' as const } : {}),
+                    });
+              if (!result.ok) throw streamErrorFrom(result.result);
               return result;
             }),
           retryStream,
@@ -2337,6 +2700,11 @@ export async function openSession(
       state.ready = false;
       event('offline', failed.message);
     } finally {
+      clearRepoErrorGrace();
+      unsubRepoDoc?.();
+      unsubRepoStatus?.();
+      repoSubscription?.unsubscribe();
+      tail?.close();
       releaseSessionDoc();
     }
   })();
@@ -2454,6 +2822,7 @@ export async function sendTurn(
   selectMcp: (persisted: unknown) => Promise<string[]> = async (ids) =>
     Array.isArray(ids) ? ids : [],
   signal?: AbortSignal,
+  workspaceReplica?: () => WorkspaceFlockReplica | undefined,
 ): Promise<SendTurnResult> {
   const state = sessions.get(args.sessionId);
   if (!state || !sessionSendReady(state))
@@ -2610,7 +2979,8 @@ export async function sendTurn(
         delete configOptionValues.reasoning_effort;
         delete configOptionValues.effort;
       } else {
-        if (id !== 'reasoning_effort') delete configOptionValues.reasoning_effort;
+        if (id !== 'reasoning_effort')
+          delete configOptionValues.reasoning_effort;
         if (id !== 'effort') delete configOptionValues.effort;
         configOptionValues[id] = args.reasoningEffort;
       }
@@ -2638,6 +3008,8 @@ export async function sendTurn(
         },
         () => sessionGrant(state),
         AbortSignal.any([sendSignal, AbortSignal.timeout(15000)]),
+        undefined,
+        workspaceReplica,
       );
       sendSignal.throwIfAborted();
       if (sessions.get(state.id) !== state || !sessionControlsReady(state))
@@ -2698,7 +3070,9 @@ export async function sendTurn(
       mcpServerIds,
       taskToolsEnabled: previous.taskToolsEnabled ?? false,
       agentRoleId: role ? role.id : composerBaseline.agentRoleId,
-      agentRoleRevision: role ? role.revision : composerBaseline.agentRoleRevision,
+      agentRoleRevision: role
+        ? role.revision
+        : composerBaseline.agentRoleRevision,
       ...(role?.runConfig.memory ? { memory: role.runConfig.memory } : {}),
       ...(role
         ? {
@@ -2867,6 +3241,7 @@ export async function sendTurn(
         });
         if (!result.ok) throw new Error(result.result.code);
         state.doc.import(update);
+        persistSessionDocIfManaged(state);
         state.uncertainIds.delete(id);
         uploaded = true;
         await state.markDispatch(state.id, id, true);
@@ -2944,6 +3319,7 @@ export async function sendTurn(
     });
     if (!result.ok) throw new Error(result.result.code);
     state.doc.import(update);
+    persistSessionDocIfManaged(state);
     state.uncertainIds.delete(id);
     uploaded = true;
     if (guide) {
@@ -3119,6 +3495,11 @@ export async function controlTurn(
         typeof item?.userTurnId === 'string' && item.userTurnId.trim()
           ? item.userTurnId.trim()
           : args.messageId;
+      if (
+        state.uncertainIds.has(args.messageId) ||
+        state.uncertainIds.has(itemTurnId)
+      )
+        throw new Error('message_not_queued');
       trackedSteerId = itemTurnId;
       const config = entry?.inputConfig ?? item?.acpSessionConfig;
       const userId = entry?.userId ?? item?.userId;
@@ -3179,23 +3560,37 @@ export async function controlTurn(
         const currentIndex = findQueueItemIndex(queue, args.messageId);
         if (currentIndex < 0) throw new Error('message_not_queued');
         const beforeRemove = state.doc.version();
-        state.doc
-          .getMap('lodySteerLinks')
-          .set(itemTurnId, { targetId: args.turnId, mode: 'native' });
-        queue.delete(currentIndex, 1);
-        state.doc.commit();
+        const stagedRemove = forkStagedSessionDoc(state.doc);
+        let removeUpdate: Uint8Array;
+        try {
+          stagedRemove
+            .getMap('lodySteerLinks')
+            .set(itemTurnId, { targetId: args.turnId, mode: 'native' });
+          stagedRemove.getMovableList('mq').delete(currentIndex, 1);
+          stagedRemove.commit();
+          removeUpdate = stagedRemove.export({
+            mode: 'update',
+            from: beforeRemove,
+          });
+        } finally {
+          stagedRemove.free();
+        }
+        state.uncertainIds.add(itemTurnId);
         const removed = await state.client.append({
           part: {
             contentType: 'application/octet-stream',
-            body: encodeFrame(
-              state.doc.export({ mode: 'update', from: beforeRemove }),
-            ),
+            body: encodeFrame(removeUpdate),
           },
         });
         if (!removed.ok) {
-          state.docDirty = true;
+          if (isDeterministicNonExecutionCode(removed.result.code)) {
+            state.uncertainIds.delete(itemTurnId);
+          }
           throw new Error('steer_unconfirmed');
         }
+        state.uncertainIds.delete(itemTurnId);
+        state.doc.import(removeUpdate);
+        persistSessionDocIfManaged(state);
         scheduleEmit(state, state.status);
         return { state: 'not_applied', reason: 'steer_pending' };
       }
@@ -3203,51 +3598,66 @@ export async function controlTurn(
       if (args.interrupt) {
         // Cancellation resumes the existing FIFO queue. Persist the exact edge
         // before cancellation; do not move/replay the machine-owned queue.
-        if (index > 0 && item?.paused === true) queue.move(index, 0);
-        const targetIndex = index > 0 && item?.paused === true ? 0 : index;
-        const queued = queue.get(targetIndex);
-        if (!(queued instanceof LoroMap)) throw new Error('invalid_queue');
-        const queuedConfig = queued.get('acpSessionConfig');
-        if (!(queuedConfig instanceof LoroMap))
-          throw new Error('invalid_queue');
-        const paused = queued.get('paused') === true;
-        const steerMessageId = paused
-          ? `queue-resend:${itemTurnId}`
-          : itemTurnId;
-        trackedSteerId = steerMessageId;
-        if (paused) {
-          queued.delete('paused');
-          queued.set('userTurnId', steerMessageId);
-          state.steerReceipts.delete(itemTurnId);
-          state.steerReceipts.set(steerMessageId, {
+        const stagedInterrupt = forkStagedSessionDoc(state.doc);
+        let interruptUpdate: Uint8Array;
+        try {
+          const stagedQueue = stagedInterrupt.getMovableList('mq');
+          if (index > 0 && item?.paused === true) stagedQueue.move(index, 0);
+          const targetIndex = index > 0 && item?.paused === true ? 0 : index;
+          const queued = stagedQueue.get(targetIndex);
+          if (!(queued instanceof LoroMap)) throw new Error('invalid_queue');
+          const queuedConfig = queued.get('acpSessionConfig');
+          if (!(queuedConfig instanceof LoroMap))
+            throw new Error('invalid_queue');
+          const paused = queued.get('paused') === true;
+          const steerMessageId = paused
+            ? `queue-resend:${itemTurnId}`
+            : itemTurnId;
+          trackedSteerId = steerMessageId;
+          if (paused) {
+            queued.delete('paused');
+            queued.set('userTurnId', steerMessageId);
+            state.steerReceipts.delete(itemTurnId);
+            state.steerReceipts.set(steerMessageId, {
+              targetId: args.turnId,
+              state: 'confirming',
+            });
+          }
+          stagedInterrupt
+            .getMap('humanInputReceipts')
+            .set(steerMessageId, { userId: userId.trim() });
+          stagedInterrupt.getMap('lodySteerLinks').set(steerMessageId, {
             targetId: args.turnId,
-            state: 'confirming',
+            mode: 'interrupt',
           });
+          queuedConfig.delete('_lodyDeliveryKind');
+          queuedConfig.set('_lodySteerTarget', args.turnId);
+          queuedConfig.set('_lodySteerMode', 'interrupt');
+          stagedInterrupt.commit();
+          interruptUpdate = stagedInterrupt.export({
+            mode: 'update',
+            from: before,
+          });
+        } finally {
+          stagedInterrupt.free();
         }
-        state.doc
-          .getMap('humanInputReceipts')
-          .set(steerMessageId, { userId: userId.trim() });
-        state.doc.getMap('lodySteerLinks').set(steerMessageId, {
-          targetId: args.turnId,
-          mode: 'interrupt',
-        });
-        queuedConfig.delete('_lodyDeliveryKind');
-        queuedConfig.set('_lodySteerTarget', args.turnId);
-        queuedConfig.set('_lodySteerMode', 'interrupt');
-        state.doc.commit();
-        scheduleEmit(state, state.status);
+        state.uncertainIds.add(itemTurnId);
         const uploaded = await state.client.append({
           part: {
             contentType: 'application/octet-stream',
-            body: encodeFrame(
-              state.doc.export({ mode: 'update', from: before }),
-            ),
+            body: encodeFrame(interruptUpdate),
           },
         });
         if (!uploaded.ok) {
-          state.docDirty = true;
+          if (isDeterministicNonExecutionCode(uploaded.result.code)) {
+            state.uncertainIds.delete(itemTurnId);
+          }
           throw new Error('steer_unconfirmed');
         }
+        state.uncertainIds.delete(itemTurnId);
+        state.doc.import(interruptUpdate);
+        persistSessionDocIfManaged(state);
+        scheduleEmit(state, state.status);
         const reply = await machineRpc(
           state.workspace,
           args.machineId,
@@ -3280,46 +3690,63 @@ export async function controlTurn(
           state: 'confirming',
         });
       }
-      state.doc
-        .getMap('humanInputReceipts')
-        .set(nativeSteerId, { userId: userId.trim() });
-      state.doc.getMap('lodySteerLinks').set(nativeSteerId, {
-        targetId: args.turnId,
-        mode: 'native',
-      });
       // Move the same id atomically. pending_apply is durable intent, not delivery.
       // A lost append/RPC ACK must never trigger an automatic replay.
       const { _lodyDeliveryKind: _ignoredDeliveryKind, ...steerConfig } =
         config;
-      if (!entry) {
-        appendUserTurn(
-          state.doc,
-          nativeSteerId,
-          item.task,
-          userId,
-          steerConfig,
-          timestamp,
-          'pending_apply',
-        );
-      } else {
-        const pending = history.get(entryIndex);
-        if (!(pending instanceof LoroMap)) throw new Error('invalid_history');
-        pending.set('status', 'pending_apply');
-        pending.set('read', false);
+      const stagedNative = forkStagedSessionDoc(state.doc);
+      let nativeUpdate: Uint8Array;
+      try {
+        stagedNative
+          .getMap('humanInputReceipts')
+          .set(nativeSteerId, { userId: userId.trim() });
+        stagedNative.getMap('lodySteerLinks').set(nativeSteerId, {
+          targetId: args.turnId,
+          mode: 'native',
+        });
+        if (!entry) {
+          appendUserTurn(
+            stagedNative,
+            nativeSteerId,
+            item.task,
+            userId,
+            steerConfig,
+            timestamp,
+            'pending_apply',
+          );
+        } else {
+          const stagedHistory = stagedNative.getList('history');
+          const pending = stagedHistory.get(entryIndex);
+          if (!(pending instanceof LoroMap)) throw new Error('invalid_history');
+          pending.set('status', 'pending_apply');
+          pending.set('read', false);
+        }
+        if (index >= 0) stagedNative.getMovableList('mq').delete(index, 1);
+        stagedNative.commit();
+        nativeUpdate = stagedNative.export({ mode: 'update', from: before });
+      } finally {
+        stagedNative.free();
       }
-      if (index >= 0) queue.delete(index, 1);
-      state.doc.commit();
+      state.uncertainIds.add(itemTurnId);
+      state.uncertainIds.add(nativeSteerId);
       const uploaded = await state.client.append({
         part: {
           contentType: 'application/octet-stream',
-          body: encodeFrame(state.doc.export({ mode: 'update', from: before })),
+          body: encodeFrame(nativeUpdate),
         },
       });
-      scheduleEmit(state, state.status);
       if (!uploaded.ok) {
-        state.docDirty = true;
+        if (isDeterministicNonExecutionCode(uploaded.result.code)) {
+          state.uncertainIds.delete(itemTurnId);
+          state.uncertainIds.delete(nativeSteerId);
+        }
         throw new Error('steer_unconfirmed');
       }
+      state.uncertainIds.delete(itemTurnId);
+      state.uncertainIds.delete(nativeSteerId);
+      state.doc.import(nativeUpdate);
+      persistSessionDocIfManaged(state);
+      scheduleEmit(state, state.status);
       params = {
         sessionId: state.id,
         expectedTurnId: args.turnId,
@@ -3369,29 +3796,37 @@ async function promoteUndeliveredSteer(
   machineId: string,
   params: Record<string, unknown>,
 ) {
-  const history = state.doc.getList('history');
   const before = state.doc.version();
+  const staged = forkStagedSessionDoc(state.doc);
   let promoted = false;
-  for (let i = 0; i < history.length; i++) {
-    const entry = history.get(i);
-    if (
-      entry instanceof LoroMap &&
-      entry.get('id') === params.userTurnId &&
-      entry.get('status') === 'pending_apply'
-    ) {
-      entry.set('status', 'pending');
-      entry.set('read', false);
-      promoted = true;
+  let update: Uint8Array | undefined;
+  try {
+    const history = staged.getList('history');
+    for (let i = 0; i < history.length; i++) {
+      const entry = history.get(i);
+      if (
+        entry instanceof LoroMap &&
+        entry.get('id') === params.userTurnId &&
+        entry.get('status') === 'pending_apply'
+      ) {
+        entry.set('status', 'pending');
+        entry.set('read', false);
+        promoted = true;
+      }
     }
+    if (promoted) {
+      staged.commit();
+      update = staged.export({ mode: 'update', from: before });
+    }
+  } finally {
+    staged.free();
   }
-  if (!promoted) return;
-  state.doc.commit();
-  scheduleEmit(state, state.status);
+  if (!promoted || !update) return;
   const uploaded = await state.client
     .append({
       part: {
         contentType: 'application/octet-stream',
-        body: encodeFrame(state.doc.export({ mode: 'update', from: before })),
+        body: encodeFrame(update),
       },
     })
     .catch(() => null);
@@ -3401,6 +3836,9 @@ async function promoteUndeliveredSteer(
     !targetIsCurrent(state)
   )
     return;
+  state.doc.import(update);
+  persistSessionDocIfManaged(state);
+  scheduleEmit(state, state.status);
   await state.markDispatch(state.id, String(params.userTurnId)).catch(() => {});
   await machineRpc(
     state.workspace,
@@ -3471,32 +3909,48 @@ async function steerTurn(
       return { state: 'not_applied', reason: result?.disposition ?? 'unknown' };
     }
     record('accepted');
-    const history = state.doc.getList('history');
     const before = state.doc.version();
-    for (let i = 0; i < history.length; i++) {
-      const entry = history.get(i);
-      if (
-        entry instanceof LoroMap &&
-        entry.get('id') === params.userTurnId &&
-        entry.get('status') === 'pending_apply'
-      ) {
-        entry.set('status', 'processing');
-        entry.set('read', true);
-        const input = entry.get('inputConfig');
-        if (input instanceof LoroMap) input.set('_lodyDeliveryKind', 'steer');
+    const staged = forkStagedSessionDoc(state.doc);
+    let update: Uint8Array | undefined;
+    try {
+      const history = staged.getList('history');
+      let changed = false;
+      for (let i = 0; i < history.length; i++) {
+        const entry = history.get(i);
+        if (
+          entry instanceof LoroMap &&
+          entry.get('id') === params.userTurnId &&
+          entry.get('status') === 'pending_apply'
+        ) {
+          entry.set('status', 'processing');
+          entry.set('read', true);
+          const input = entry.get('inputConfig');
+          if (input instanceof LoroMap) input.set('_lodyDeliveryKind', 'steer');
+          changed = true;
+        }
       }
+      if (changed) {
+        staged.commit();
+        update = staged.export({ mode: 'update', from: before });
+      }
+    } finally {
+      staged.free();
     }
-    state.doc.commit();
-    scheduleEmit(state, state.status);
-    // Delivery is confirmed even if this redundant display-status append fails.
-    await state.client
-      .append({
-        part: {
-          contentType: 'application/octet-stream',
-          body: encodeFrame(state.doc.export({ mode: 'update', from: before })),
-        },
-      })
-      .catch(() => {});
+    if (update) {
+      // Delivery is confirmed even if this redundant display-status append fails.
+      // Import as remote update so StreamsCrdt never double-uploads.
+      state.doc.import(update);
+      persistSessionDocIfManaged(state);
+      scheduleEmit(state, state.status);
+      await state.client
+        .append({
+          part: {
+            contentType: 'application/octet-stream',
+            body: encodeFrame(update),
+          },
+        })
+        .catch(() => {});
+    }
     return { state: 'applied' };
   } finally {
     releaseDoc();
@@ -3665,6 +4119,31 @@ export async function editSession(
 function scalar(value: unknown) {
   return value instanceof LoroText ? value.toString() : value;
 }
+function locateDocItem(
+  doc: LoroDoc,
+  entryId: string,
+  itemId: string,
+): LoroMap | undefined {
+  const history = doc.getList('history');
+  for (let i = 0; i < history.length; i++) {
+    const entry = history.get(i);
+    if (!(entry instanceof LoroMap) || entry.get('id') !== entryId) continue;
+    const items = entry.get('items');
+    if (!(items instanceof LoroList)) return undefined;
+    for (let j = 0; j < items.length; j++) {
+      const item = items.get(j);
+      if (!(item instanceof LoroMap)) continue;
+      const callId = scalar(item.get('toolCallId'));
+      const id =
+        scalar(item.get('type')) === 'tool_call' && typeof callId === 'string'
+          ? callId
+          : identityAt(items, j);
+      if (id === itemId) return item;
+    }
+    return undefined;
+  }
+  return undefined;
+}
 function locateItem(entryId: string, itemId: string) {
   const state = active;
   if (!state) return undefined;
@@ -3827,32 +4306,78 @@ export async function respondPermission(args: {
       );
     return { state: accepted ? ('accepted' as const) : ('stale' as const) };
   }
-  const releaseDoc = holdDoc(state);
+  state.inFlightPermissions ??= new Map();
+  const inFlight = state.inFlightPermissions.get(key);
+  if (inFlight) {
+    if (!samePermissionOutcome(inFlight.outcome, outcome)) {
+      return { state: 'conflict' as const };
+    }
+    return inFlight.promise;
+  }
+  const existingUnsent = state.unsent.get(key);
+  if (
+    existingUnsent &&
+    !samePermissionOutcome(existingUnsent.outcome, outcome)
+  ) {
+    return { state: 'conflict' as const };
+  }
+  const run = (async (): Promise<{
+    state: 'accepted' | 'conflict' | 'stale';
+  }> => {
+    const releaseDoc = holdDoc(state);
+    try {
+      let update: Uint8Array;
+      const cachedUnsent = state.unsent.get(key);
+      if (
+        cachedUnsent &&
+        samePermissionOutcome(cachedUnsent.outcome, outcome)
+      ) {
+        update = cachedUnsent.update;
+      } else {
+        const before = state.doc.version();
+        const staged = forkStagedSessionDoc(state.doc);
+        try {
+          const stagedItem = locateDocItem(staged, args.entryId, args.itemId);
+          if (!stagedItem) return { state: 'stale' as const };
+          const stagedRequest = stagedItem.get('permissionRequest');
+          if (stagedRequest instanceof LoroMap)
+            stagedRequest.set('outcome', outcome);
+          else stagedItem.set('permissionRequest', { ...current, outcome });
+          staged.commit();
+          update = staged.export({ mode: 'update', from: before });
+        } finally {
+          staged.free();
+        }
+      }
+      // Register before awaiting: a thrown transport error also needs explicit retry.
+      state.unsent.set(key, { update, outcome });
+      const result = await state.client.append({
+        part: {
+          contentType: 'application/octet-stream',
+          body: encodeFrame(update),
+        },
+      });
+      if (!result.ok) {
+        // A user-initiated retry re-sends the staged update; nothing replays on its own.
+        state.unsent.set(key, { update, outcome });
+        throw new Error('upload_failed');
+      }
+      state.doc.import(update);
+      persistSessionDocIfManaged(state);
+      state.unsent.delete(key);
+      if (active === state) scheduleEmit(state, 'live');
+      return { state: 'accepted' as const };
+    } finally {
+      releaseDoc();
+    }
+  })();
+  state.inFlightPermissions.set(key, { outcome, promise: run });
   try {
-    const before = state.unsent.get(key)?.version ?? state.doc.version();
-    if (current.outcome == null) {
-      if (request instanceof LoroMap) request.set('outcome', outcome);
-      else item.set('permissionRequest', { ...current, outcome });
-      state.doc.commit();
-    }
-    // Register before awaiting: a thrown transport error also needs explicit retry.
-    state.unsent.set(key, { version: before, outcome });
-    const result = await state.client.append({
-      part: {
-        contentType: 'application/octet-stream',
-        body: encodeFrame(state.doc.export({ mode: 'update', from: before })),
-      },
-    });
-    if (!result.ok) {
-      // A user-initiated retry re-exports from this version; nothing replays on its own.
-      state.unsent.set(key, { version: before, outcome });
-      throw new Error('upload_failed');
-    }
-    state.unsent.delete(key);
-    if (active === state) scheduleEmit(state, 'live');
-    return { state: 'accepted' as const };
+    return await run;
   } finally {
-    releaseDoc();
+    if (state.inFlightPermissions.get(key)?.promise === run) {
+      state.inFlightPermissions.delete(key);
+    }
   }
 }
 
@@ -3948,38 +4473,81 @@ export async function writeNoticeMeta(
     throw new Error('proposal_unavailable');
   const key = `${args.entryId}/${args.itemId}/notice`;
   const meta = item.get('meta');
-  const current: Record<string, unknown> =
-    meta instanceof LoroMap
-      ? (meta.toJSON() as Record<string, unknown>)
-      : meta && typeof meta === 'object'
-        ? (meta as Record<string, unknown>)
-        : {};
+  let current: Record<string, unknown> = {};
+  if (meta instanceof LoroMap) {
+    current = meta.toJSON() as Record<string, unknown>;
+  } else if (meta && typeof meta === 'object') {
+    current = meta as Record<string, unknown>;
+  }
   const applied = Object.entries(args.patch).every(
     ([field, value]) => current[field] === value,
   );
   if (applied && !state.unsent.has(key)) return;
-  const releaseDoc = holdDoc(state);
-  try {
-    const before = state.unsent.get(key)?.version ?? state.doc.version();
-    if (!applied) {
-      if (meta instanceof LoroMap)
-        for (const [field, value] of Object.entries(args.patch))
-          meta.set(field, value);
-      else item.set('meta', { ...current, ...args.patch });
-      state.doc.commit();
-    }
-    state.unsent.set(key, { version: before, outcome: args.patch });
-    const result = await state.client.append({
-      part: {
-        contentType: 'application/octet-stream',
-        body: encodeFrame(state.doc.export({ mode: 'update', from: before })),
-      },
+  state.inFlightNotices ??= new Map();
+  const prevNotice = state.inFlightNotices.get(key) ?? Promise.resolve();
+  const runNotice = prevNotice
+    .catch(() => {})
+    .then(async () => {
+      if (sessions.get(state.id) !== state || !targetIsCurrent(state)) {
+        throw new Error('session_not_ready');
+      }
+      const releaseDoc = holdDoc(state);
+      try {
+        let update: Uint8Array;
+        const cachedUnsent = state.unsent.get(key);
+        if (
+          cachedUnsent &&
+          JSON.stringify(cachedUnsent.outcome) === JSON.stringify(args.patch)
+        ) {
+          update = cachedUnsent.update;
+        } else {
+          const before = state.doc.version();
+          const staged = forkStagedSessionDoc(state.doc);
+          try {
+            const stagedItem = locateDocItem(staged, args.entryId, args.itemId);
+            if (!stagedItem) throw new Error('proposal_unavailable');
+            const stagedMeta = stagedItem.get('meta');
+            let stagedCurrent: Record<string, unknown> = {};
+            if (stagedMeta instanceof LoroMap) {
+              stagedCurrent = stagedMeta.toJSON() as Record<string, unknown>;
+            } else if (stagedMeta && typeof stagedMeta === 'object') {
+              stagedCurrent = stagedMeta as Record<string, unknown>;
+            }
+            if (stagedMeta instanceof LoroMap)
+              for (const [field, value] of Object.entries(args.patch))
+                stagedMeta.set(field, value);
+            else stagedItem.set('meta', { ...stagedCurrent, ...args.patch });
+            staged.commit();
+            update = staged.export({ mode: 'update', from: before });
+          } finally {
+            staged.free();
+          }
+        }
+        state.unsent.set(key, { update, outcome: args.patch });
+        const result = await state.client.append({
+          part: {
+            contentType: 'application/octet-stream',
+            body: encodeFrame(update),
+          },
+        });
+        if (!result.ok) throw new Error('upload_failed');
+        state.doc.import(update);
+        persistSessionDocIfManaged(state);
+        if (state.unsent.get(key)?.update === update) {
+          state.unsent.delete(key);
+        }
+        if (active === state) scheduleEmit(state, 'live');
+      } finally {
+        releaseDoc();
+      }
     });
-    if (!result.ok) throw new Error('upload_failed');
-    state.unsent.delete(key);
-    if (active === state) scheduleEmit(state, 'live');
+  state.inFlightNotices.set(key, runNotice);
+  try {
+    await runNotice;
   } finally {
-    releaseDoc();
+    if (state.inFlightNotices.get(key) === runNotice) {
+      state.inFlightNotices.delete(key);
+    }
   }
 }
 
@@ -4095,6 +4663,7 @@ async function appendStagedQueueUpdate(
     });
     if (!result.ok) return 'failed';
     state.doc.import(update);
+    persistSessionDocIfManaged(state);
     if (options?.bumpQueueWatermark !== false) {
       await state
         .markDispatch(state.id, outcome.turnId ?? state.id, true)
@@ -4149,6 +4718,7 @@ export async function manageMessageQueue(
     text,
   ) => text,
   signal?: AbortSignal,
+  workspaceReplica?: () => WorkspaceFlockReplica | undefined,
 ): Promise<ManageMessageQueueResult> {
   const state = active;
   if (!state || state.id !== args.sessionId || !sessionControlsReady(state)) {
@@ -4438,6 +5008,8 @@ export async function manageMessageQueue(
               },
               () => sessionGrant(state),
               AbortSignal.any([saveSignal, AbortSignal.timeout(15000)]),
+              undefined,
+              workspaceReplica,
             );
           } catch (error) {
             return {

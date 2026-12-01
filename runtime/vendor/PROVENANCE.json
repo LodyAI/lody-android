@@ -760,5 +760,31 @@
       "src/runtime/session.ts"
     ],
     "note": "Replaces hot-path full history.toJSON() and doc.toJSON() calls on Loro sessions with LoroHistoryIndex (container-level version tracking and scalar turn metadata), container-versioned EntrySummary/ItemSummary caches, 12 ms macrotask-yielding frame imports, shallow-snapshot local write staging, and ref-counted LoroDoc.free() (including holding state.doc across background steerTurn RPC) on session eviction/stop. Selectively mirrored from the merged iOS runtime commit while keeping Streams WebSocket out of session.ts; Android's runtime/src/message-quotes.mjs also reads quoted user turns directly by ID from the live LoroList. Dependencies and licenses are unchanged."
+  },
+  "messageAuthorProjection": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "f35d2de143329cbd04c5ebbb0fb2155bc074383d",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/251",
+    "files": [
+      "src/models/session.ts",
+      "src/protocol/message-author.ts",
+      "src/runtime/project.ts"
+    ],
+    "note": "Projects stored AgentMessageAuthor snapshots (source session/turn, Role snapshot with default emoji fallback, Agent Config/brand/cliType/agentType, formatted model displayName and runtime/configured source, reasoningEffort, fastMode, planMode) onto EntrySummary alongside human authorization userId across Loro and Roost history. Mirrored verbatim from the merged iOS runtime commit; dependencies and licenses are unchanged."
+  },
+  "wsProactiveRenewInvalidate": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "09e7e4f572b0f0565ea2496a60dcf2314bd5095e",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/253",
+    "files": [
+      "src/runtime/live-read.ts"
+    ],
+    "note": "Invalidates the cached workspace Streams grant on proactive WebSocket renewal (`reason === 'renew'`) as well as `reauth`, so in-band WS renewal fetches a fresh grant instead of reusing the soon-to-expire cached token until expiry. Mirrored verbatim from the iOS runtime source in the same change while keeping LODY_MOBILE_STREAMS_WS off on Android; dependencies and licenses are unchanged."
+  },
+  "loroRepoWsAndMetaPerf": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "c10c58a5270412d9df6814504bfc359b8184bbe6",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/250",
+    "note": "Complete verbatim snapshot of packages/cloud-runtime from LodyAI/lody-ios@c10c58a5 (excluding Roost authoring source/generator), adopting LoroRepo IndexedDB persistence (workspace-repo.ts), staged explicit-ACK Flock appends (flock-stage.ts), pooled loro-ds-v1 WebSocket transport behind LODY_MOBILE_STREAMS_WS, shardHostSuffix routing, transient Repo room error recovery grace windows, and large-workspace meta Flock scan optimizations (range/prefix scans, includeRaw: false, creationOptionsChanged dedup, meta subscribe debounce/version dedup, incremental markSessionRead catalog patch). Pins loro-repo@0.29.2, @loro-dev/streams-client@0.17.1, @loro-dev/streams-crdt@0.26.2, and loro-crdt@1.19.1."
   }
 }

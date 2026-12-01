@@ -6,7 +6,19 @@ import {StreamsClient} from '@loro-dev/streams-client';
 import {Flock} from '@loro-dev/flock-wasm/base64';
 import {readCatalogRefresh, importCatalogUpdates, catalogBootstrapSlots} from '../vendor/cloud-runtime/src/runtime/catalog-sync.ts';
 import {retrySessionRead} from '../vendor/cloud-runtime/src/runtime/session-read.ts';
+import {streamErrorFromResult} from '../vendor/cloud-runtime/src/runtime/flock-stage.ts';
 import {createReadAccess} from '../src/read-access.mjs';
+import {createTailReader,streamsWebSocket,streamsWebSocketFor} from '../vendor/cloud-runtime/src/runtime/live-read.ts';
+import {decodeClientFrame,encodeServerFrame} from '@loro-dev/streams-client';
+// The watcher's live-read & repo bindings; WebSocket and LoroRepo stay off unless a test enables them.
+const LIVE_READ={
+ createTailReader,streamsWebSocket,streamsWebSocketFor,streamsWebSocketEnabled:false,
+ canUseWorkspaceRepo:()=>false,
+ isStreamNotFoundError:()=>false,
+ streamErrorFrom:streamErrorFromResult,
+ retryAfterOf:error=>(error && typeof error==='object' && typeof error.retryAfterMs==='number' && error.retryAfterMs>0 ? error.retryAfterMs : 0),
+};
+const makeProjectMeta=(catalogs,projectRows)=>flock=>{catalogs.set('meta',projectRows(flock.scan({includeRaw:false}),'meta'));return true;};
 
 const source=await readFile(new URL('../vendor/cloud-runtime/src/runtime/index.ts',import.meta.url),'utf8');
 // Module constants the extracted functions read: the live workspace Flock read (pin sections)
@@ -18,11 +30,12 @@ async function runWatcher({snapshot=1024, updates=0, initialReady=true, reads=[]
  const {transform}=await import('esbuild');
  const start=source.indexOf('function watch(');
  const js=(await transform(source.slice(start,source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
- const events=[],watchers=new Map(),catalogs=new Map(), replicas=new Map();
+ const events=[],watchers=new Map(),catalogs=new Map(), replicas=new Map(), machineCatalogVersions=new Map();
  let bootstraps=0,index=0,finish;
  const done=new Promise(resolve=>{finish=resolve;});
+ const projectRows=()=>({projects:[],sessions:[]});
  const context={
-  readCatalogRefresh, importCatalogUpdates:async()=>{}, catalogImportCheckpoint:()=>async()=>{}, acquireCatalogBootstrap:catalogBootstrapSlots(), retrySessionRead,AbortController,DOMException,Error,Uint8Array,crypto,watchers,catalogs,unhealthy:new Set(),machineReplicas:replicas,state:{workspace:'fixture'},
+  readCatalogRefresh, importCatalogUpdates:async()=>{}, catalogImportCheckpoint:()=>async()=>{}, acquireCatalogBootstrap:catalogBootstrapSlots(), ...LIVE_READ, retrySessionRead,AbortController,DOMException,Error,Uint8Array,crypto,watchers,catalogs,unhealthy:new Set(),machineReplicas:replicas,machineCatalogVersions,state:{workspace:'fixture'},
   getGrant:async()=>({gatewayBaseUrl:'https://example.org',token:'fixture'}),
   Flock:class {importFile(){} scan(){return [];}},
   StreamsClient:class {
@@ -34,7 +47,7 @@ async function runWatcher({snapshot=1024, updates=0, initialReady=true, reads=[]
     return {ok:true,result:{payload:{body:new Uint8Array(page.bytes)},nextOffset:String(index+1),upToDate:page.ready}};
    }
   },
-  apply(){},resumeAcceptedInputs(){},providerRows:()=>[],decompress:bytes=>bytes,projectRows:()=>({projects:[],sessions:[]}),
+  apply(){},resumeAcceptedInputs(){},providerRows:()=>[],decompress:bytes=>bytes,projectRows,projectMeta:makeProjectMeta(catalogs,projectRows),
   publish(){events.push({type:'published'});},
   channel:{emit(type,payload){events.push({type,...payload});if(type==='syncError' || payload.stage==='sync_error:catalog_limit')finish();}},
   delay:async()=>{},grant:{},
@@ -104,7 +117,7 @@ async function reconnectingCatalog(t) {
  }),event=>events.push(event));
  access.configure({gatewayBaseUrl:'https://example.org',workspaceId:'fixture'});
  const context={
-  readCatalogRefresh, importCatalogUpdates, catalogImportCheckpoint:()=>async()=>{}, acquireCatalogBootstrap:catalogBootstrapSlots(), retrySessionRead,AbortController,DOMException,Error,Uint8Array,crypto,watchers,unhealthy,catalogs,machineReplicas,
+  readCatalogRefresh, importCatalogUpdates, catalogImportCheckpoint:()=>async()=>{}, acquireCatalogBootstrap:catalogBootstrapSlots(), ...LIVE_READ, retrySessionRead,AbortController,DOMException,Error,Uint8Array,crypto,watchers,unhealthy,catalogs,machineReplicas,machineCatalogVersions:new Map(),
   state:{workspace:'fixture'},grant:undefined,
   getGrant:async()=>context.grant ??= {gatewayBaseUrl:'https://example.org',token:'fixture-'+(++grantRequests)},Flock,
   StreamsClient:class extends StreamsClient {
@@ -113,7 +126,7 @@ async function reconnectingCatalog(t) {
    async bootstrap(){bootstraps++;return {ok:true,result:{snapshotOffset:'0',snapshot:{body:snapshot},updates:[],nextOffset:'1',cursor:'cursor-1',upToDate:true}};}
   },
   apply(flock,bytes){if(bytes.length)flock.importJson(JSON.parse(new TextDecoder().decode(bytes)));},
-  providerRows:()=>[],projectRows:rows=>rows,
+  providerRows:()=>[],projectRows:rows=>rows,projectMeta:makeProjectMeta(catalogs,rows=>rows),
   publish(){events.push({type:'published',title:machineReplicas.get('machine')?.get(['title'])});},
   channel:{emit(type,payload){events.push({type,...payload});}},
   delay:async(ms,signal)=>{signal.throwIfAborted();await new Promise(resolve=>setTimeout(resolve,ms));signal.throwIfAborted();},
@@ -138,16 +151,16 @@ for(const failure of ['background','network','server','transportAbort','unauthor
  c.pending.shift();
  await turn();
  if(failure==='unauthorized' || failure==='forbidden'){
-  // Streams first asks its auth callback again; the catalog owns invalidating
-  // the cached grant once that attempt also fails.
-  c.pending.shift().resolve(new Response(null,{status:failure==='unauthorized'?401:403}));
-  await turn();
+  // Streams asks its auth callback again but does not resend the unchanged
+  // cached token; the catalog owns invalidating that grant.
+  assert.equal(c.pending.length,0);
  }
  assert.equal(c.unhealthy.has('machine'),true);
  assert.ok(c.events.some(e=>e.stage==='sync_error:network_or_auth'));
  assert.equal(c.events.some(e=>e.type==='syncError'),false);
  assert.equal(c.machineReplicas.get('machine'),replica);
- assert.equal(c.context.grant !== undefined,failure==='background','only explicit host suspension retains the grant');
+ const keepsGrant = failure === 'background' || failure === 'rateLimited';
+ assert.equal(c.context.grant !== undefined,keepsGrant,'host suspension and rate-limit backoff retain the grant');
  const published=c.events.filter(e=>e.type==='published').length;
  t.mock.timers.tick(1000);await turn();
  if(failure==='background'){
@@ -157,9 +170,9 @@ for(const failure of ['background','network','server','transportAbort','unauthor
  assert.equal(c.bootstraps,1);
  assert.equal(c.requests.at(-1).searchParams.get('offset'),'1');
  assert.equal(c.requests.at(-1).searchParams.get('cursor'),'cursor-1');
- assert.equal(c.grantRequests,failure==='background'?1:2,'suspension alone must not request a new grant');
+ assert.equal(c.grantRequests,keepsGrant?1:2,'suspension and rate-limit backoff must not request a new grant');
  assert.equal(c.authorizations[0],'Bearer fixture-1');
- assert.equal(c.authorizations.at(-1),failure==='background'?'Bearer fixture-1':'Bearer fixture-2');
+ assert.equal(c.authorizations.at(-1),keepsGrant?'Bearer fixture-1':'Bearer fixture-2');
  c.reply(c.update,false);await turn();
  assert.equal(c.unhealthy.has('machine'),true,'partial catch-up cannot restore readiness');
  assert.equal(c.events.filter(e=>e.type==='published').length,published);
@@ -276,7 +289,7 @@ test('queued machine bootstraps cannot block metadata, cancellation or healthy m
  const watchers=new Map(), catalogs=new Map(), machineReplicas=new Map(), unhealthy=new Set(), pending=new Map(), events=[];
  const context={
   catalogImportCheckpoint:()=>async()=>{},importCatalogUpdates,readCatalogRefresh,acquireCatalogBootstrap:catalogBootstrapSlots(2),
-  retrySessionRead,AbortController,DOMException,Error,Uint8Array,crypto,watchers,catalogs,machineReplicas,unhealthy,state:{workspace:'fixture'},Flock,projectRows,
+  ...LIVE_READ,retrySessionRead,AbortController,DOMException,Error,Uint8Array,crypto,watchers,catalogs,machineReplicas,machineCatalogVersions:new Map(),unhealthy,state:{workspace:'fixture'},Flock,projectRows,projectMeta:makeProjectMeta(catalogs,projectRows),
   getGrant:async()=>({gatewayBaseUrl:'https://example.org',token:'fixture'}),resumeAcceptedInputs(){},providerRows:()=>[],decompress:bytes=>bytes,
   StreamsClient:class {
    constructor({url}){this.mode=decodeURIComponent(url).split(':').at(-1);}
@@ -330,7 +343,7 @@ test('session and Machine RPC uploads keep the native 15-second deadline with th
  for(const stream of ['fixture:session:s1','fixture:rpc:req:m1']) {
   const requestStarted=Promise.withResolvers();
   let requests=0;
-  const context={StreamsClient:class extends StreamsClient {
+  const context={...LIVE_READ,StreamsClient:class extends StreamsClient {
    constructor(options){super({...options,fetch:(_url,init)=>{
     requests++;requestStarted.resolve();
     return new Promise((_resolve,reject)=>init.signal.addEventListener('abort',()=>reject(init.signal.reason),{once:true}));
@@ -375,13 +388,14 @@ test('caught-up live frames stay healthy across idle long-polls while multi-page
   delete:v=>unhealthy.delete(v),
   has:v=>unhealthy.has(v),
  };
+ const projectRows=rows=>({projects:[],sessions:rows.filter(r=>r.key[0]==='m').map(r=>r.value),machineIds:[]});
  const context={
-  readCatalogRefresh,importCatalogUpdates,catalogImportCheckpoint,acquireCatalogBootstrap:catalogBootstrapSlots(),retrySessionRead,
-  AbortController,DOMException,Error,Uint8Array,crypto,watchers,catalogs,machineReplicas,unhealthy:trackedUnhealthy,
+  ...LIVE_READ,readCatalogRefresh,importCatalogUpdates,catalogImportCheckpoint,acquireCatalogBootstrap:catalogBootstrapSlots(),retrySessionRead,
+  AbortController,DOMException,Error,Uint8Array,crypto,watchers,catalogs,machineReplicas,machineCatalogVersions:new Map(),unhealthy:trackedUnhealthy,
   state:{workspace:'fixture',catchingUp},
   getGrant:async()=>({gatewayBaseUrl:'https://example.org',token:'fixture'}),
   Flock,resumeAcceptedInputs(){},providerRows:()=>[],decompress:bytes=>bytes,
-  projectRows:rows=>({projects:[],sessions:rows.filter(r=>r.key[0]==='m').map(r=>r.value),machineIds:[]}),
+  projectRows,projectMeta:makeProjectMeta(catalogs,projectRows),
   StreamsClient:class {
    async bootstrap(){return {ok:true,result:{snapshotOffset:'0',snapshot:{body:snapshot},updates:[],nextOffset:'1',cursor:'c1',upToDate:true}};}
    async head(){return {ok:true,result:{nextOffset:'1'}};}
@@ -413,4 +427,123 @@ test('caught-up live frames stay healthy across idle long-polls while multi-page
  assert.equal(unhealthy.has('meta'),false);
  assert.equal(catchingUp.has('meta'),false);
  assert.equal(catalogs.get('meta')?.sessions.length,4);
+});
+
+// Real watcher, tail reader, Streams SDK and Android socket gate; synthetic loro-ds-v1.1 server.
+test('caught-up catalog updates arrive over the gated WebSocket without long-poll',async t=>{
+ const {transform}=await import('esbuild');
+ const start=source.indexOf('function watch(');
+ const js=(await transform(source.slice(start,source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
+ const server=new Flock('server');server.set(['title'],'Before',1);
+ const snapshot=server.exportFile(), version=server.version();
+ server.set(['title'],'After',2);
+ const update=new TextEncoder().encode(JSON.stringify(server.exportJson(version)));
+ const requests=[], joins=[], sockets=[], events=[], watchers=new Map(), machineReplicas=new Map();
+ class NativeWebSocket {
+  constructor(url){this.url=url;this.protocol='loro-ds-v1.1';sockets.push(this);queueMicrotask(()=>this.onopen?.({}));}
+  push(frame){const data=encodeServerFrame(frame,true).slice().buffer;queueMicrotask(()=>this.onmessage?.({data}));}
+  send(data){
+   const frame=decodeClientFrame(data,true);
+   if(frame.type==='auth')this.push({type:'auth_ok',reqId:frame.reqId,expiresAtUnixSec:BigInt(Math.floor(Date.now()/1000)+3600)});
+   if(frame.type==='join'){joins.push(frame);this.alias=frame.alias;this.push({type:'join_ok',alias:frame.alias,startOffset:frame.offset,streamClosed:false,contentType:'application/octet-stream'});}
+  }
+  close(code){this.onclose?.({code:code??1000});}
+ }
+ const access=createReadAccess(async request=>{
+  requests.push(new URL(request.url));
+  if(new URL(request.url).pathname==='/ds/ws')return new Response(null,{status:426,headers:{'Sec-WebSocket-Protocol':'loro-ds-v1.1'}});
+  return new Promise(()=>{});
+ },()=>{},{NativeWebSocket});
+ access.configure({gatewayBaseUrl:'https://example.org',workspaceId:'fixture'});
+ const catalogs=new Map();
+ const projectRows=rows=>rows;
+ const context={
+  ...LIVE_READ,streamsWebSocketEnabled:true,
+  // Production passes no factory: the network document installs the gated socket as WebSocket.
+  streamsWebSocket:(grant,url,workspace)=>({...streamsWebSocket(grant,url,workspace,true),webSocketFactory:(target,{protocols})=>new access.WebSocket(target,protocols)}),
+  readCatalogRefresh, importCatalogUpdates, catalogImportCheckpoint:()=>async()=>{}, acquireCatalogBootstrap:catalogBootstrapSlots(), retrySessionRead,AbortController,DOMException,Error,Uint8Array,crypto,watchers,unhealthy:new Set(),catalogs,machineReplicas,machineCatalogVersions:new Map(),
+  state:{workspace:'fixture'},
+  getGrant:async()=>({gatewayBaseUrl:'https://example.org',token:'fixture'}),Flock,
+  StreamsClient:class extends StreamsClient {
+   constructor(options){super({...options,fetch:access.fetch});}
+   async bootstrap(){return {ok:true,result:{snapshotOffset:'0',snapshot:{body:snapshot},updates:[],nextOffset:'1',cursor:'cursor-1',upToDate:true}};}
+  },
+  apply(flock,bytes){if(bytes.length)flock.importJson(JSON.parse(new TextDecoder().decode(bytes)));},
+  providerRows:()=>[],projectRows,projectMeta:makeProjectMeta(catalogs,projectRows),
+  publish(){events.push({type:'published',title:machineReplicas.get('machine')?.get(['title'])});},
+  channel:{emit(type,payload){events.push({type,...payload});}},
+  delay:async(ms,signal)=>{signal.throwIfAborted();},
+ };
+ vm.runInNewContext(js+'\nwatch("machine");',context);
+ t.after(()=>watchers.get('machine').abort());
+ for(let i=0;i<200 && !joins.length;i++)await turn();
+ assert.equal(joins[0]?.stream,'lody/fixture:mf:machine');
+ assert.equal(joins[0].offset,1n);
+ for(let i=0;i<20;i++)await turn();
+ sockets[0].push({type:'data',alias:sockets[0].alias,nextOffset:2n,upToDate:true,streamClosed:false,checkpoint:true,messages:[update]});
+ for(let i=0;i<200 && events.filter(e=>e.type==='published').at(-1)?.title!=='After';i++)await turn();
+ assert.equal(events.filter(e=>e.type==='published').at(-1).title,'After');
+ assert.deepEqual(requests.map(url=>url.pathname),['/ds/ws'],'only the credential-free probe used HTTP');
+ assert.equal(events.some(e=>e.stage==='sync_error:network_or_auth'),false);
+});
+
+// LoroRepo watch path: transient errors wait out the grace window and bursts coalesce :meta Flock.scan().
+test('LoroRepo meta watcher absorbs transient errors during grace window and coalesces burst scans',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const {transform}=await import('esbuild');
+ const start=source.indexOf('function watch(');
+ const js=(await transform(source.slice(start,source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
+ const flock=new Flock('repo-meta');
+ flock.set(['e','session-s1'],true,1);
+ flock.set(['m','session-s1'],{id:'s1',title:'First'},1);
+ let scans=0;
+ const origScan=flock.scan.bind(flock);
+ flock.scan=(...args)=>{scans++;return origScan(...args);};
+ const statusListeners=new Set();
+ const subscription={
+  status:'joined',
+  waitFor:async()=>({status:'complete'}),
+  onStatusChange(fn){statusListeners.add(fn);return()=>statusListeners.delete(fn);},
+  unsubscribe(){statusListeners.clear();},
+ };
+ const setStatus=next=>{subscription.status=next;for(const fn of [...statusListeners])fn(next);};
+ const watchers=new Map(),catalogs=new Map(),machineReplicas=new Map(),unhealthy=new Set(),events=[];
+ const projectRows=rows=>({projects:[],sessions:rows.filter(r=>r.key[0]==='m').map(r=>r.value),machineIds:[]});
+ const context={
+  ...LIVE_READ,canUseWorkspaceRepo:()=>true,REPO_ERROR_GRACE_MS:3000,
+  ensureWorkspaceRepo:async()=>({gatewayBaseUrl:'https://example.org',joinMeta:async()=>({flock,subscription})}),
+  raceSignal:(p)=>p,isWorkspaceRepoStorageError:()=>false,enterWorkspaceRepoCooldown(){},
+  readCatalogRefresh,importCatalogUpdates,catalogImportCheckpoint:()=>async()=>{},acquireCatalogBootstrap:catalogBootstrapSlots(),retrySessionRead,
+  AbortController,DOMException,Error,Uint8Array,crypto,setTimeout,clearTimeout,watchers,catalogs,machineReplicas,machineCatalogVersions:new Map(),unhealthy,
+  state:{workspace:'fixture'},
+  getGrant:async()=>({gatewayBaseUrl:'https://example.org',token:'fixture'}),
+  Flock,StreamsClient:class{},resumeAcceptedInputs(){},providerRows:()=>[],decompress:bytes=>bytes,
+  projectRows,projectMeta:makeProjectMeta(catalogs,projectRows),
+  publish(){events.push({type:'published',count:catalogs.get('meta')?.sessions.length});},
+  channel:{emit(type,payload){events.push({type,...payload});}},
+  delay:async(ms,signal)=>{signal.throwIfAborted();await new Promise(resolve=>setTimeout(resolve,ms));signal.throwIfAborted();},grant:{},
+ };
+ vm.runInNewContext(js+'\nwatch("meta");',context);
+ t.after(()=>watchers.get('meta')?.abort());
+ for(let i=0;i<20 && !catalogs.has('meta');i++)await turn();
+ assert.equal(scans,1,'initial synced meta projects once');
+ assert.equal(unhealthy.has('meta'),false);
+ // Transient error recovering within the 3s grace window does not flip meta unhealthy.
+ setStatus('error');
+ t.mock.timers.tick(1500);await turn();
+ assert.equal(unhealthy.has('meta'),false,'transient error inside grace window stays healthy');
+ setStatus('joined');
+ t.mock.timers.tick(2000);await turn();
+ assert.equal(unhealthy.has('meta'),false);
+ // Burst of 5 consecutive :meta writes coalesces into a single trailing Flock.scan().
+ const scansBeforeBurst=scans;
+ for(let i=2;i<=6;i++){
+  flock.set(['e',`session-s${i}`],true,i);
+  flock.set(['m',`session-s${i}`],{id:`s${i}`,title:`Session ${i}`},i);
+  flock.commit();
+ }
+ assert.equal(scans,scansBeforeBurst,'burst updates wait for the trailing coalesce window');
+ t.mock.timers.tick(200);await turn();
+ assert.equal(scans,scansBeforeBurst+1,'burst coalesces into one Flock.scan()');
+ assert.equal(catalogs.get('meta')?.sessions.length,6);
 });

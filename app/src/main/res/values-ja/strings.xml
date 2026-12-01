@@ -1380,4 +1380,13 @@
     <string name="workspace_members_owner_hint">オーナーはワークスペースから退出できません。先に Lody のウェブ版で所有権を移譲してください。</string>
     <string name="workspace_members_encrypted">暗号化されたワークスペースのメンバーは Lody デスクトップアプリで管理してください。</string>
     <string name="workspace_members_unavailable">メンバーを読み込めません</string>
+    <string name="chat_message_author_details">送信者を表示：%1$s</string>
+    <string name="chat_message_author_model">モデル：%1$s</string>
+    <string name="chat_message_author_configured_model">設定モデル：%1$s</string>
+    <string name="chat_message_author_reasoning">推論：%1$s</string>
+    <string name="chat_message_author_fast">高速モード：%1$s</string>
+    <string name="chat_message_author_plan">プランモード：%1$s</string>
+    <string name="chat_message_author_source">元の会話を開く</string>
+    <string name="chat_message_author_on">オン</string>
+    <string name="chat_message_author_off">オフ</string>
 </resources>
