@@ -3,6 +3,7 @@ import { StreamsClient } from '@loro-dev/streams-client';
 import { decompress } from 'fzstd';
 import type { Flock } from '@loro-dev/flock-wasm/base64';
 import { decodeFrames, encodeFrame } from '../frames.ts';
+import { stageFlockAppend } from './flock-stage.ts';
 import {
   createTailReader,
   streamsWebSocket,
@@ -526,22 +527,15 @@ export function createTodayManager(env: TodayManagerEnv) {
       }
       page.registerInFlight = true;
       try {
-        const version = currentMeta.flock.version();
-        currentMeta.flock.set(['e', page.docId], true);
-        currentMeta.flock.set(['m', page.docId, 'userId'], page.userId);
-        currentMeta.flock.set(['m', page.docId, 'date'], page.date);
-        currentMeta.flock.commit();
-        const update = currentMeta.flock.exportJson(version);
-        const result = await currentMeta.client.append({
-          part: {
-            contentType: 'application/octet-stream',
-            body: encodeFrame(new TextEncoder().encode(JSON.stringify(update))),
+        await stageFlockAppend(
+          currentMeta.flock,
+          currentMeta.client,
+          (staged) => {
+            staged.set(['e', page.docId], true);
+            staged.set(['m', page.docId, 'userId'], page.userId);
+            staged.set(['m', page.docId, 'date'], page.date);
           },
-        });
-        if (!result.ok) {
-          env.discardMetaReplica(currentMeta.flock);
-          throw new Error(result.result.code);
-        }
+        );
         page.registeredInMeta = true;
         page.registerFailures = 0;
         const dates = listRegisteredTodayDates(currentMeta.flock, page.userId);

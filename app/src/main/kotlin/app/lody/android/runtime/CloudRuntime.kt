@@ -697,7 +697,13 @@ fun interface BillingProvider { suspend fun entitlement(scope: RuntimeScope): or
  * or the HTTP status (Int) the backend refused with; throws on any other failure.
  */
 fun interface MachineTokenProvider { suspend fun mint(scope: RuntimeScope, operation: String, intent: org.json.JSONObject): Any }
-class ShortLivedGrant(val token: String, val gatewayBaseUrl: String, val expiresIn: Int, private val receivedAtNanos: Long = System.nanoTime()) {
+class ShortLivedGrant(
+    val token: String,
+    val gatewayBaseUrl: String,
+    val expiresIn: Int,
+    private val receivedAtNanos: Long = System.nanoTime(),
+    val shardHostSuffix: String? = null,
+) {
     init { require(token.isNotBlank()); require(expiresIn in 1..3600) }
     fun remainingSeconds(nowNanos: Long = System.nanoTime()): Int =
         (expiresIn - ((nowNanos - receivedAtNanos).coerceAtLeast(0) / 1_000_000_000L)).coerceAtLeast(0).toInt()

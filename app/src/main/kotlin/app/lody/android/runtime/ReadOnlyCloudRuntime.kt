@@ -18,7 +18,7 @@ internal class ReadOnlyCloudRuntime(
     /** The member's workspace is read-only (a viewer role): the runtime then offers no Status view writes. */
     private val workspaceReadOnly: suspend (RuntimeScope) -> Boolean = { false },
 ) : CloudRuntime {
-    private val access = StreamAccess(scope.workspaceId, initialGrant.gatewayBaseUrl)
+    private val access = StreamAccess(scope.workspaceId, initialGrant.gatewayBaseUrl, initialGrant.shardHostSuffix)
     private val runtime = WebViewRuntime(scope, WebViewCloudRuntime(context, "NetworkRuntime.html", access))
     override val state = runtime.state
     private val mutableEvents = MutableSharedFlow<RuntimeEmission>()
@@ -63,10 +63,13 @@ internal class ReadOnlyCloudRuntime(
                     if (state.value.generation != generation) return@launch
                     if (StreamAccess(scope.workspaceId, grant.gatewayBaseUrl).origin != access.origin) throw RuntimeException(RuntimeFault("grant_endpoint_changed", RuntimeErrorCategory.AUTH))
                     val payload = JSONObject().put("token", grant.token).put("gatewayBaseUrl", access.origin).put("expiresIn", grant.remainingSeconds().also { if (it <= 0) throw RuntimeException(RuntimeFault("grant_expired", RuntimeErrorCategory.AUTH)) })
+                    access.shardHostSuffix?.let { payload.put("shardHostSuffix", it) }
                     runtime.call("grant", JSONArray().put(payload))
                     if (connectedGeneration != generation) {
                         val readOnly = try { workspaceReadOnly(scope) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { false }
-                        runtime.call("connect", JSONArray().put(scope.workspaceId).put(access.origin).put(scope.accountId).put(readOnly))
+                        val connectArgs = JSONArray().put(scope.workspaceId).put(access.origin).put(scope.accountId).put(readOnly)
+                        access.shardHostSuffix?.let { connectArgs.put(it) }
+                        runtime.call("connect", connectArgs)
                         connectedGeneration = generation
                     }
                     return@launch

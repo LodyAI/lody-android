@@ -27,9 +27,7 @@ export type ResolvedSessionComposerState = {
 const SENSITIVE_OPTION_KEY =
   /(?:api[_-]?key|auth|bearer|credential|password|passwd|secret|token)/i;
 
-function sanitizeConfigOptions(
-  raw: unknown,
-): Record<string, string | boolean> {
+function sanitizeConfigOptions(raw: unknown): Record<string, string | boolean> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const entries = Object.entries(raw as Record<string, unknown>).filter(
     ([key, value]) =>
@@ -187,14 +185,14 @@ export function resolveSessionComposerState(args: {
     sources.some((source) => source.blocksRuntime);
   const runtimeValid = Boolean(
     !blocksRuntime &&
-      runtimeRaw &&
-      trimmedString(runtimeRaw.acpSessionId) &&
-      trimmedString(runtimeRaw.basedOnUserTurnId) &&
-      typeof runtimeRaw.revision === 'number' &&
-      Number.isFinite(runtimeRaw.revision) &&
-      (latestLandedUserTurn
-        ? runtimeRaw.basedOnUserTurnId === latestLandedUserTurn.id
-        : sources.length === 0),
+    runtimeRaw &&
+    trimmedString(runtimeRaw.acpSessionId) &&
+    trimmedString(runtimeRaw.basedOnUserTurnId) &&
+    typeof runtimeRaw.revision === 'number' &&
+    Number.isFinite(runtimeRaw.revision) &&
+    (latestLandedUserTurn
+      ? runtimeRaw.basedOnUserTurnId === latestLandedUserTurn.id
+      : sources.length === 0),
   );
 
   const turnModeId = trimmedString(turnPrevious.modeId);
@@ -207,10 +205,10 @@ export function resolveSessionComposerState(args: {
     : undefined;
   const hasRuntimeOptionTable = Boolean(
     runtimeValid &&
-      Object.prototype.hasOwnProperty.call(runtimeRaw, 'configOptionValues') &&
-      runtimeRaw!.configOptionValues &&
-      typeof runtimeRaw!.configOptionValues === 'object' &&
-      !Array.isArray(runtimeRaw!.configOptionValues),
+    Object.prototype.hasOwnProperty.call(runtimeRaw, 'configOptionValues') &&
+    runtimeRaw!.configOptionValues &&
+    typeof runtimeRaw!.configOptionValues === 'object' &&
+    !Array.isArray(runtimeRaw!.configOptionValues),
   );
 
   const modeId = runtimeModeId ?? turnModeId;
@@ -228,7 +226,9 @@ export function resolveSessionComposerState(args: {
   const effort = [
     sanitizedOptions.reasoning_effort,
     sanitizedOptions.effort,
-  ].find((value): value is string => typeof value === 'string' && value.length > 0);
+  ].find(
+    (value): value is string => typeof value === 'string' && value.length > 0,
+  );
   const composerValues = Object.fromEntries(
     Object.entries(sanitizedOptions).filter(
       ([id]) => id !== 'effort' && id !== 'reasoning_effort',

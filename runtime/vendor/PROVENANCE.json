@@ -780,5 +780,11 @@
       "src/runtime/live-read.ts"
     ],
     "note": "Invalidates the cached workspace Streams grant on proactive WebSocket renewal (`reason === 'renew'`) as well as `reauth`, so in-band WS renewal fetches a fresh grant instead of reusing the soon-to-expire cached token until expiry. Mirrored verbatim from the iOS runtime source in the same change while keeping LODY_MOBILE_STREAMS_WS off on Android; dependencies and licenses are unchanged."
+  },
+  "loroRepoWsAndMetaPerf": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "c10c58a5270412d9df6814504bfc359b8184bbe6",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/250",
+    "note": "Complete verbatim snapshot of packages/cloud-runtime from LodyAI/lody-ios@c10c58a5 (excluding Roost authoring source/generator), adopting LoroRepo IndexedDB persistence (workspace-repo.ts), staged explicit-ACK Flock appends (flock-stage.ts), pooled loro-ds-v1 WebSocket transport behind LODY_MOBILE_STREAMS_WS, shardHostSuffix routing, transient Repo room error recovery grace windows, and large-workspace meta Flock scan optimizations (range/prefix scans, includeRaw: false, creationOptionsChanged dedup, meta subscribe debounce/version dedup, incremental markSessionRead catalog patch). Pins loro-repo@0.29.2, @loro-dev/streams-client@0.17.1, @loro-dev/streams-crdt@0.26.2, and loro-crdt@1.19.1."
   }
 }

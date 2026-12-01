@@ -131,7 +131,8 @@ internal class CloudAuthHttp(private val pins: WorkspaceModePins, private val tr
         val body = request("/api/loro-streams/token", credential, JSONObject().put("workspaceId", workspaceId))
         return decode {
             val data = JSONObject(body)
-            ShortLivedGrant(data.text("token"), data.text("gatewayBaseUrl").trimEnd('/'), data.seconds("expiresIn", 3600))
+            val shardHostSuffix = data.optString("shardHostSuffix", "").trim().takeIf { it.isNotEmpty() }
+            ShortLivedGrant(data.text("token"), data.text("gatewayBaseUrl").trimEnd('/'), data.seconds("expiresIn", 3600), shardHostSuffix = shardHostSuffix)
         }
     }
     override suspend fun members(credential: Credential, workspaceId: String): List<WorkspaceMember> {

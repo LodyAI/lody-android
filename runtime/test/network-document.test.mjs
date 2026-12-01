@@ -10,10 +10,13 @@ import {build} from 'esbuild';
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 // The network document exactly as build.mjs bundles it for NetworkRuntime.html.
-async function bundle(entry) {
+async function bundle(entry, streamsWs = false) {
  const result = await build({entryPoints:[path.join(root,entry)],bundle:true,format:'esm',platform:'browser',target:'chrome100',write:false,
-  define:{LODY_MOBILE_STORAGE_SUFFIX:'""',LODY_MOBILE_WORKER_URL:'"https://worker.example.org"'},loader:{'.wasm':'binary'},
-  plugins:[{name:'inline-loro-wasm',setup(b){b.onResolve({filter:/^loro-crdt(?:\/base64)?$/},()=>({path:path.join(root,'src/loro-wasm.mjs')}));}}]});
+  define:{LODY_MOBILE_STORAGE_SUFFIX:'""',LODY_MOBILE_WORKER_URL:'"https://worker.example.org"',LODY_MOBILE_STREAMS_WS:JSON.stringify(streamsWs)},loader:{'.wasm':'binary'},
+  plugins:[{name:'inline-loro-wasm',setup(b){
+   b.onResolve({filter:/^loro-crdt(?:\/base64)?$/},()=>({path:path.join(root,'src/loro-wasm.mjs')}));
+   b.onResolve({filter:/^@loro-dev\/flock-wasm$/},()=>b.resolve('@loro-dev/flock-wasm/base64',{resolveDir:root,kind:'import-statement'}));
+  }}]});
  return result.outputFiles[0].text;
 }
 
@@ -48,18 +51,20 @@ function run(file) {
 test('the network document reads through its guarded fetch on a WebView without AbortSignal.any or URL.canParse',async t=>{
  const dir = await mkdtemp(path.join(os.tmpdir(),'lody-network-document-'));
  t.after(()=>rm(dir,{recursive:true,force:true}));
- const file = path.join(dir,'network.mjs');
- await writeFile(file, await bundle('src/network.mjs'));
- const result = await run(file);
- assert.equal(result.installed, 'function');
- assert.equal(result.timeout, 'function');
- // URL.canParse answers as the URL standard: absolute, invalid, relative with and without a base.
- assert.deepEqual(result.canParse, [true, false, true, false]);
- assert.equal(result.body, 'ok');
- assert.equal(result.time, 'ok');
- // Only gateway reads and the time read reach the network; the runtime's own clock calibration
- // (started by connect) may add time reads of its own.
- assert.deepEqual([...new Set(result.requests.map(r=>r.url))].sort(), ['https://gateway.example.org/ds/lody/fixture%3Ameta','https://worker.example.org/api/time']);
+ for (const streamsWs of [false, true]) {
+  const file = path.join(dir,`network-${streamsWs?'ws':'http'}.mjs`);
+  await writeFile(file, await bundle('src/network.mjs', streamsWs));
+  const result = await run(file);
+  assert.equal(result.installed, 'function');
+  assert.equal(result.timeout, 'function');
+  // URL.canParse answers as the URL standard: absolute, invalid, relative with and without a base.
+  assert.deepEqual(result.canParse, [true, false, true, false]);
+  assert.equal(result.body, 'ok');
+  assert.equal(result.time, 'ok');
+  // Only gateway reads and the time read reach the network; the runtime's own clock calibration
+  // (started by connect) may add time reads of its own.
+  assert.deepEqual([...new Set(result.requests.map(r=>r.url))].sort(), ['https://gateway.example.org/ds/lody/fixture%3Ameta','https://worker.example.org/api/time']);
+ }
 });
 
 test('the timeout fallback aborts with a TimeoutError after its delay, and only installs where missing',async t=>{

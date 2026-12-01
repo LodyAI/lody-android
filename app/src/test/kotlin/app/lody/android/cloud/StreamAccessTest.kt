@@ -17,6 +17,34 @@ class StreamAccessTest {
   for(url in listOf("https://evil.example.org/ds/lody/workspace%3Ameta","https://streams.example.org/ds/lody/other%3Ameta","https://streams.example.org/ds/lody/workspace%3Arpc","https://streams.example.org/script.js","http://streams.example.org/ds/lody/workspace%3Ameta"))assertFalse(url,access.allows(url,"GET"))
   assertTrue(access.allows("https://streams.example.org/ds/lody/workspace%3Amf%3Amachine","POST"))
  }
+ @Test fun permitsOnlyTheCredentialFreeWebSocketProbeOfTheGrantOrigin() {
+  val access=StreamAccess("workspace","https://streams.example.org")
+  assertTrue(access.allowsWebSocketProbe("https://streams.example.org/ds/ws","GET",emptyMap()))
+  assertFalse(access.allowsWebSocketProbe("https://streams.example.org/ds/ws","GET",mapOf("authorization" to "Bearer grant")))
+  for(url in listOf("https://streams.example.org/ds/ws?x=1","https://evil.example.org/ds/ws","https://streams.example.org/ds/ws/","https://streams.example.org/ds/lody/workspace%3Ameta"))assertFalse(url,access.allowsWebSocketProbe(url,"GET",emptyMap()))
+  assertFalse(access.allowsWebSocketProbe("https://streams.example.org/ds/ws","POST",emptyMap()))
+  assertFalse(access.allows("https://streams.example.org/ds/ws","GET"))
+ }
+ @Test fun permitsValidatedShardOriginsOnlyForScopedLodyStreams() {
+  val access=StreamAccess("workspace","https://api.streams-api-x.loro.dev","streams-api-x.loro.dev")
+  assertEquals("streams-api-x.loro.dev",access.shardHostSuffix)
+  assertTrue(access.connectSources.contains("https://control-a.streams-api-x.loro.dev"))
+  assertTrue(access.connectSources.contains("https://write-d.streams-api-x.loro.dev"))
+  assertTrue(access.connectSources.contains("https://api-b.streams-api-x.loro.dev"))
+  assertTrue(access.connectSources.contains("https://presence.streams-api-x.loro.dev"))
+  assertTrue(access.allows("https://control-a.streams-api-x.loro.dev/ds/lody/workspace%3Ameta/bootstrap","GET"))
+  assertTrue(access.allows("https://write-a.streams-api-x.loro.dev/ds/lody/workspace%3As%3Asession-1","POST"))
+  assertTrue(access.allows("https://api-a.streams-api-x.loro.dev/ds/lody/workspace%3Amf%3Amachine","GET"))
+  assertTrue(access.allows("https://presence.streams-api-x.loro.dev/ds/lody/workspace%3Ameta?ephemeral=presence","GET"))
+  assertFalse(access.allows("https://evil-a.streams-api-x.loro.dev/ds/lody/workspace%3Ameta","GET"))
+  assertFalse(access.allows("https://control-a.streams-api-x.loro.dev/ds/lody/other%3Ameta","GET"))
+  assertFalse(access.allowsWebSocketProbe("https://control-a.streams-api-x.loro.dev/ds/ws","GET",emptyMap()))
+  for (bad in listOf("", ".streams-api-x.loro.dev", "localhost", "bad..example.org", "example.org/path", "user@example.org", "streams.local")) {
+   val ignored = StreamAccess("workspace", "https://api.streams-api-x.loro.dev", bad)
+   assertNull(bad, ignored.shardHostSuffix)
+   assertEquals("https://api.streams-api-x.loro.dev wss://api.streams-api-x.loro.dev", ignored.connectSources)
+  }
+ }
  @Test fun permitsWorkspaceSessionReadsOnly() {
   val access=StreamAccess("workspace","https://streams.example.org")
   assertTrue(access.allows("https://streams.example.org/ds/lody/workspace%3As%3Asession-1/bootstrap","GET"))

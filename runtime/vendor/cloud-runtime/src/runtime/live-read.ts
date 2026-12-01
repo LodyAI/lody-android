@@ -21,16 +21,34 @@ type SocketAuth = Pick<StreamsClientWebSocketOptions, 'auth' | 'onEvent'>;
 let workspaceSocket:
   | {
       workspace: string;
+      accountId: string;
       grant: GrantSource;
       generation: number;
       authByGateway: Map<string, SocketAuth>;
     }
   | undefined;
 
+/** Stable single WebSocket pool key shared by LoroRepo and explicit-ACK StreamsClients. */
+export function workspaceSocketPoolKey(
+  workspace: string,
+  _accountId?: string,
+): string {
+  const gen =
+    workspaceSocket && workspaceSocket.workspace === workspace
+      ? workspaceSocket.generation
+      : 0;
+  return `lody-mobile:${workspace}:${gen}`;
+}
+
 /** The SDK retains the first auth callback until the last pooled lease closes. */
-export function setWorkspaceSocketGrant(workspace: string, grant: GrantSource) {
+export function setWorkspaceSocketGrant(
+  workspace: string,
+  grant: GrantSource,
+  accountId = '',
+) {
   workspaceSocket = {
     workspace,
+    accountId,
     grant,
     generation: (workspaceSocket?.generation ?? 0) + 1,
     authByGateway: new Map(),
@@ -54,9 +72,10 @@ export function streamsWebSocket(
   if (!socketAuth) {
     let last: string | undefined;
     const isCurrent = () => !scope || scope === workspaceSocket;
-    const invalidate = () => {
-      if (last !== undefined && isCurrent()) grant.invalidate?.(last);
-      last = undefined;
+    const invalidate = (failedToken?: string) => {
+      const target = failedToken ?? last;
+      if (target !== undefined && isCurrent()) grant.invalidate?.(target);
+      if (target === last) last = undefined;
     };
     socketAuth = {
       auth: async ({ reason }) => {
@@ -82,7 +101,7 @@ export function streamsWebSocket(
   return {
     enabled: true,
     url: gatewayBaseUrl,
-    authPoolKey: `lody-mobile:${workspace}:${scope?.generation ?? 0}`,
+    authPoolKey: workspaceSocketPoolKey(workspace, scope?.accountId),
     ...socketAuth,
   };
 }
@@ -141,6 +160,12 @@ function joinMessages(contentType: string, parts: Uint8Array[]) {
 
 /** Pushed bytes held before an up-to-date checkpoint, as one long-poll window. */
 const MAX_PENDING_BYTES = 8 * 1024 * 1024;
+const cooldownResetters = new Set<() => void>();
+
+/** Clears WebSocket fallback cooldowns after foreground resume so suspended sockets reconnect over WS. */
+export function resumeTailReaders() {
+  for (const reset of [...cooldownResetters]) reset();
+}
 
 /**
  * Caught-up reads with the result shape of `readOnce({live: 'long-poll'})`.
@@ -175,14 +200,23 @@ export function createTailReader(
   const coolDown = () => {
     wsOffUntil = now() + cooldownMs * Math.min(20, 2 ** failures++);
   };
+  const resetCooldown = () => {
+    wsOffUntil = 0;
+    failures = 0;
+  };
+  cooldownResetters.add(resetCooldown);
 
-  const close = () => {
+  const closeSubscription = () => {
     waiting?.('aborted');
     stop?.();
     void subscription?.return?.().catch(() => {});
     subscription = stop = expected = joinedOffset = buffered = undefined;
     pulling = false;
     reportedTail = false;
+  };
+  const close = () => {
+    cooldownResetters.delete(resetCooldown);
+    closeSubscription();
   };
   const longPoll = (input: TailRead) =>
     client.readOnce({
@@ -192,7 +226,7 @@ export function createTailReader(
       live: 'long-poll',
     });
   const fallBack = (input: TailRead) => {
-    close();
+    closeSubscription();
     coolDown();
     return longPoll(input);
   };
@@ -251,11 +285,11 @@ export function createTailReader(
 
   async function read(input: TailRead): Promise<ReadOnceResult> {
     if (!webSocket || now() < wsOffUntil || input.signal.aborted) {
-      if (subscription) close();
+      if (subscription) closeSubscription();
       return longPoll(input);
     }
     if (!subscription || expected !== input.offset) {
-      close();
+      closeSubscription();
       try {
         open(input);
       } catch {
@@ -276,7 +310,7 @@ export function createTailReader(
       if (upToDate && !closed) {
         expected = nextOffset;
         reportedTail = true;
-      } else close();
+      } else closeSubscription();
       return {
         ok: true,
         result: {
@@ -300,7 +334,7 @@ export function createTailReader(
     for (;;) {
       const next = await nextEvent(input.signal);
       if (next === 'aborted' || input.signal.aborted) {
-        close();
+        closeSubscription();
         const signal = input.signal.aborted
           ? input.signal
           : AbortSignal.abort();
