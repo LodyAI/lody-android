@@ -774,7 +774,7 @@
   },
   "wsProactiveRenewInvalidate": {
     "repository": "LodyAI/lody-ios",
-    "commit": "48cfd940e5567a899a81931ec7c2bca463168030",
+    "commit": "09e7e4f572b0f0565ea2496a60dcf2314bd5095e",
     "pullRequest": "https://github.com/LodyAI/lody-ios/pull/253",
     "files": [
       "src/runtime/live-read.ts"
