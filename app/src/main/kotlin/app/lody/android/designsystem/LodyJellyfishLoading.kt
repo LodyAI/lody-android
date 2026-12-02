@@ -77,8 +77,16 @@ internal object JellyfishLoadingModel {
     const val COMPACT_TENTACLE_COUNT = 3
     const val COMPACT_TENTACLE_SEGMENTS = 6
     const val COMPACT_TENTACLE_VERTICES = COMPACT_TENTACLE_SEGMENTS + 1
-    const val COMPACT_HOP_LIFT = 0.19f
-    const val POINT_CLOUD_HOP_LIFT = 0.85f
+    const val COMPACT_HOP_LIFT = 0.149f
+    const val POINT_CLOUD_HOP_LIFT = 0.72f
+    // The body settles so the bell rim sits just past the box mid-line on the first frame and
+    // the pulse presses a few dp further at the pill's 30 dp mark: the jellyfish pulses mostly
+    // in place instead of bobbing far.
+    const val COMPACT_MIDLINE_SETTLE = 0.156f
+    const val POINT_CLOUD_MIDLINE_SETTLE = 0.60f
+    // Settling the body shortens the silhouette, so the body also narrows to keep the website's
+    // slender width/height proportion in the square icon box.
+    const val POINT_CLOUD_WIDTH_SCALE = 0.82f
     const val COMPACT_BELL_SEGMENTS = 12
     const val COMPACT_BELL_OUTLINE_POINTS = COMPACT_BELL_SEGMENTS * 2 + 1
 
@@ -172,13 +180,14 @@ internal object JellyfishLoadingModel {
 
     /**
      * The point-cloud body hop: the contraction wave squeezes the bell and drives the body down,
-     * then relaxing lets it settle back. The dip is deep enough that the bell's lower edge settles
-     * on the icon's mid-line at the bottom of each pulse; the trailing tentacle tips hold their
-     * place, so the visible effect is the bell pressing the tentacle curtain flat.
+     * then relaxing lets it settle back. The hop is shallow so the bell rim stays near the
+     * icon's mid-line, pressing a few dp past it at the bottom of the pulse; the contraction
+     * still gives the pulse its life. The trailing tentacle tips hold their place, so the
+     * visible effect is the bell pressing the curtain flat.
      */
     fun bodyHopY(timeSeconds: Double): Float {
         val c = contractionWave(timeSeconds, 0.9f)
-        return -POINT_CLOUD_HOP_LIFT * (0.5f + 0.5f * c)
+        return -(POINT_CLOUD_MIDLINE_SETTLE + POINT_CLOUD_HOP_LIFT * (0.5f + 0.5f * c))
     }
 
     private fun buildPointCloud(): List<JellyfishPoint> = buildList {
@@ -324,10 +333,12 @@ internal object JellyfishLoadingModel {
                 else -> 1f
             }
             py += bobY * hopWeight
-            val rx = px * cosRoll - py * sinRoll
-            val ry0 = px * sinRoll + py * cosRoll
-            val ry = ry0 * cosTilt - pz * sinTilt
-            val rz = ry0 * sinTilt + pz * cosTilt
+            val sx = px * POINT_CLOUD_WIDTH_SCALE
+            val sz = pz * POINT_CLOUD_WIDTH_SCALE
+            val rx = sx * cosRoll - py * sinRoll
+            val ry0 = sx * sinRoll + py * cosRoll
+            val ry = ry0 * cosTilt - sz * sinTilt
+            val rz = ry0 * sinTilt + sz * cosTilt
 
             val persp = CAMERA_Z / (CAMERA_Z - rz)
             val nx = 0.5f + (rx * persp) / (2f * WORLD_HALF_SPAN)
@@ -377,16 +388,16 @@ internal object JellyfishLoadingModel {
     fun compactBellPose(timeSeconds: Double): CompactBellPose {
         val c = contractionWave(timeSeconds, 0.9f)
         // The squeeze presses the jellyfish down and relaxing lets it settle back, the same motion
-        // the point-cloud tier makes. At the bottom the rim reaches the icon's mid-line.
+        // the point-cloud tier makes. The shallow hop keeps the rim just past the icon's mid-line
+        // and presses a few dp deeper at the bottom of the pulse.
         val hop = COMPACT_HOP_LIFT * (0.5f + 0.5f * c)
         return CompactBellPose(
             centerX = 0.5f,
-            rimY = 0.325f + hop - 0.018f * c,
-            apexY = 0.145f + hop - 0.028f * c,
-            // The point-cloud bell is a wide shallow cap (height ≈ 0.36 of its width); matching
-            // that ratio is what keeps the compact tier reading as the same jellyfish. The bell
-            // is the visually heavy part, so the pose sits low enough for its mass to read centred.
-            halfWidth = 0.243f * (1f - 0.16f * c),
+            rimY = 0.325f + COMPACT_MIDLINE_SETTLE + hop - 0.018f * c,
+            apexY = 0.145f + COMPACT_MIDLINE_SETTLE + hop - 0.028f * c,
+            // Keep the bell's width/height ratio close to the point-cloud cap so one jellyfish
+            // reads at every size. Narrower than before because the settled silhouette is shorter.
+            halfWidth = 0.19f * (1f - 0.16f * c),
             rimWave = c,
         )
     }
@@ -407,7 +418,10 @@ internal object JellyfishLoadingModel {
         val c = contractionWave(timeSeconds, 1f + s)
         // The bell leads the hop; the tip trails so the curtain compresses as the bell presses down.
         val bodyHop = COMPACT_HOP_LIFT * (0.5f + 0.5f * contractionWave(timeSeconds, 0.9f))
-        return (bell.rimY - bodyHop * s + s * length + 0.012f * c * s).coerceIn(0.06f, 0.955f)
+        // The settled bell keeps the curtain's reach below the box centre, so the tentacle span
+        // shrinks by the same settle and the tips stay where they were.
+        return (bell.rimY - bodyHop * s + s * (length - COMPACT_MIDLINE_SETTLE) + 0.012f * c * s)
+            .coerceIn(0.06f, 0.955f)
     }
 
     fun compactTentaclePoint(

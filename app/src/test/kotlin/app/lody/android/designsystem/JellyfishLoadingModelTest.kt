@@ -10,6 +10,51 @@ import kotlin.math.abs
 class JellyfishLoadingModelTest {
 
     @Test
+    fun bellRimHoversJustPastTheMidlineThroughTheCycle() {
+        val points = JellyfishLoadingModel.pointCloud
+        val rim = points.indices.filter {
+            points[it].part == JellyfishPart.Bell && points[it].param >= 0.99f
+        }
+        assertTrue("Bell rim points exist", rim.isNotEmpty())
+        val buf = FloatArray(points.size * JellyfishLoadingModel.STRIDE)
+
+        fun lowerEdge(timeSeconds: Double): Float {
+            JellyfishLoadingModel.projectPointCloud(timeSeconds, buf)
+            return rim.maxOf { buf[it * JellyfishLoadingModel.STRIDE + 1] }
+        }
+
+        val period = 2.0 * PI / JellyfishLoadingModel.PULSE_SPEED
+        val edges = (0..240).map { lowerEdge(it * period / 240) }
+
+        val firstFrame = lowerEdge(JellyfishLoadingModel.REST_TIME_SECONDS)
+        assertTrue(
+            "First frame bell rim $firstFrame crosses the midline only slightly",
+            firstFrame in 0.50f..0.53f,
+        )
+        val shallowest = edges.min()
+        assertTrue("Shallowest bell rim $shallowest stays near the midline", shallowest >= 0.48f)
+        val deepest = edges.max()
+        assertTrue("Deepest bell rim $deepest crosses the midline only slightly", deepest <= 0.63f)
+    }
+
+    @Test
+    fun compactBellRimHoversJustPastTheMidlineThroughTheCycle() {
+        val period = 2.0 * PI / JellyfishLoadingModel.PULSE_SPEED
+        fun rimAt(t: Double) = JellyfishLoadingModel.compactBellPose(t).rimY
+        val rims = (0..240).map { rimAt(it * period / 240) }
+
+        val firstFrame = rimAt(JellyfishLoadingModel.REST_TIME_SECONDS)
+        assertTrue(
+            "First frame compact rim $firstFrame crosses the midline only slightly",
+            firstFrame in 0.50f..0.53f,
+        )
+        val shallowest = rims.min()
+        assertTrue("Shallowest compact bell rim $shallowest stays near the midline", shallowest >= 0.48f)
+        val deepest = rims.max()
+        assertTrue("Deepest compact bell rim $deepest crosses the midline only slightly", deepest <= 0.63f)
+    }
+
+    @Test
     fun pointCloudIncludesAllPartsAndIsDeterministic() {
         val points = JellyfishLoadingModel.pointCloud
         assertTrue(points.any { it.part == JellyfishPart.Bell })
@@ -126,6 +171,10 @@ class JellyfishLoadingModelTest {
         val buf = FloatArray(points.size * JellyfishLoadingModel.STRIDE)
         var relaxedRatio = Float.MAX_VALUE
         var relaxedHop = Float.MAX_VALUE
+        var relaxedWidth = 0f
+        var relaxedHeight = 0f
+        var relaxedMinY = 0f
+        var relaxedMaxY = 0f
         var widestRatio = 0f
         for (step in 0 until 24) {
             val t = step * 0.12
@@ -151,6 +200,10 @@ class JellyfishLoadingModelTest {
             if (hop < relaxedHop) {
                 relaxedHop = hop
                 relaxedRatio = ratio
+                relaxedWidth = pcWidth
+                relaxedHeight = pcHeight
+                relaxedMinY = minY
+                relaxedMaxY = maxY
             }
 
             val bell = JellyfishLoadingModel.compactBellPose(t)
@@ -159,7 +212,7 @@ class JellyfishLoadingModelTest {
             val compactHeight = tipY - bell.apexY
             assertTrue("Compact width ($compactWidth) < 0.75 * height ($compactHeight) at t=$t", compactWidth < 0.75f * compactHeight)
         }
-        assertTrue("Relaxed point cloud width/height $relaxedRatio < 0.75", relaxedRatio < 0.75f)
+        assertTrue("Relaxed point cloud width/height $relaxedRatio < 0.75 (width=$relaxedWidth, height=$relaxedHeight, y=$relaxedMinY..$relaxedMaxY)", relaxedRatio < 0.75f)
         assertTrue("Widest point cloud width/height $widestRatio < 0.80", widestRatio < 0.80f)
     }
 
@@ -172,15 +225,16 @@ class JellyfishLoadingModelTest {
             val bell = JellyfishLoadingModel.compactBellPose(t)
             val (_, longestTipY) = JellyfishLoadingModel.compactTentaclePoint(t, 1, 1f, bell)
             assertTrue("Bell apexY=${bell.apexY} does not crowd top edge at t=$t", bell.apexY >= 0.05f)
-            // The dense bell carries most of the ink, so its silhouette midpoint sits a little
-            // below the box centre at rest; the dip swings it down from there.
+            // The dense bell is the visually heavy part; it settles below the box centre so its
+            // lower edge crosses the mid-line, and the thin curtain runs long beneath it. The
+            // relaxed silhouette midpoint therefore sits well below the box centre.
             val c = JellyfishLoadingModel.contractionWave(t, 0.9f)
             if (c < relaxedC) {
                 relaxedC = c
                 relaxedMidpoint = (bell.apexY + longestTipY) / 2f
             }
         }
-        assertTrue("Rest midpoint=$relaxedMidpoint balanced around box center", relaxedMidpoint in 0.44f..0.57f)
+        assertTrue("Rest midpoint=$relaxedMidpoint sits with the settled bell", relaxedMidpoint in 0.60f..0.68f)
     }
 
     @Test
