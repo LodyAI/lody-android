@@ -121,12 +121,12 @@ fun LodyFilledIconButton(
     }
 }
 
-/** M3E indeterminate loading, constrained by each existing inline indicator's bounds. */
+/** Size-adaptive jellyfish indeterminate loading, constrained by each existing inline indicator's bounds. */
 @Composable
 fun LodyLoadingIndicator(
     modifier: Modifier = Modifier,
     color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
-) = LoadingIndicator(modifier = modifier, color = color)
+) = LodyJellyfishLoading(modifier = modifier, color = color)
 
 /**
  * One line of text that fades out at its trailing edge instead of an ellipsis when it overflows

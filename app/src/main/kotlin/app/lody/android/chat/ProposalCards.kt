@@ -361,6 +361,6 @@ fun AgentFileCard(item: TurnItem.File, modifier: Modifier = Modifier) {
             Text(item.fileName, style = LodyTheme.typography.callout, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             if (detail.isNotEmpty()) Text(detail, style = LodyTheme.typography.caption, color = colors.textSecondary, maxLines = 1)
         }
-        if (files != null && ref.id in files.busy) LodyLoadingIndicator(Modifier.size(LodyIconSize.sm), color = colors.iconTertiary)
+        if (files != null && ref.id in files.busy) LodyLoadingIndicator(Modifier.size(LodyIconSize.sm))
     }
 }

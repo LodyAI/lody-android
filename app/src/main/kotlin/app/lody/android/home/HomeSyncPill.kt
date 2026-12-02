@@ -97,7 +97,7 @@ private fun Pill(shown: HomeSyncShown) {
         HomeSyncShown.Connecting -> stringResource(R.string.home_connecting) to colors.textSecondary
         HomeSyncShown.Recovered -> stringResource(R.string.home_connected) to colors.successDefault
     }
-    val markSize = LodyIconSize.xs + LodySpacing.xxs
+    val markSize = LodyIconSize.lg
     Row(
         modifier = Modifier
             .height(LodySize.touchTarget)
@@ -108,7 +108,7 @@ private fun Pill(shown: HomeSyncShown) {
         horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs + LodySpacing.xxs),
     ) {
         when (shown) {
-            HomeSyncShown.Syncing, HomeSyncShown.Connecting -> app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(markSize), color = colors.textSecondary)
+            HomeSyncShown.Syncing, HomeSyncShown.Connecting -> app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(markSize))
             HomeSyncShown.Recovered -> Icon(LodyIcons.Check, contentDescription = null, tint = colors.successDefault, modifier = Modifier.size(markSize))
         }
         Text(label, style = LodyTheme.typography.label, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)

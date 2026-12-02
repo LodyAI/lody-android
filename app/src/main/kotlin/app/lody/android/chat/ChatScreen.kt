@@ -3718,7 +3718,7 @@ private fun ActionSplit(actions: List<SessionInfoBar.Action>, onAction: (Session
                 elevation = null,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
-                    if (pending) app.lody.android.designsystem.LodyLoadingIndicator(modifier = Modifier.size(LodyIconSize.sm), color = colors.textSecondary)
+                    if (pending) app.lody.android.designsystem.LodyLoadingIndicator(modifier = Modifier.size(LodyIconSize.sm))
                     val label = if (pending) stringResource(if (first == SessionInfoBar.Action.Merge) R.string.bar_merge_pending else R.string.bar_ready_pending) else actionTitle(first)
                     Text(label, style = type.subhead, color = colors.textPrimary, maxLines = 1)
                     if (!pending && first == SessionInfoBar.Action.Merge && actions.size == 1) {
