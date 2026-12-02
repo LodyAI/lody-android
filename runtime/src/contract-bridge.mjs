@@ -1,6 +1,6 @@
 // Translate Android's native command surface to the shared runtime envelope contract.
 export function contractBridge(runtime, emit) {
- const pending=new Map(), grants=new Map(), tokens=new Map(), localGrants=new Set(); let serial=0, workspace='';
+ const pending=new Map(), grants=new Map(), tokens=new Map(), localGrants=new Set(); let serial=0, workspace='', cachedGrant=null;
  const tokenOperations=new Set(['previewToken','historyToken']);
  const receive=envelope=>runtime.receive(JSON.stringify(envelope));
  function call(method,payload={}) {
@@ -46,7 +46,7 @@ export function contractBridge(runtime, emit) {
  return {
   ping:async()=>{await invoke('ping');return true;},
   setActive:async active=>{await invoke('setActive',{active});return true;},
-  start:async(workspaceId,userId='',active=false,workspaceReadOnly=false)=>{workspace=workspaceId;await invoke('start',{workspaceId,userId,active,...(workspaceReadOnly?{workspaceReadOnly:true}:{})});return true;},
+  start:async(workspaceId,userId='',active=false,workspaceReadOnly=false)=>{if(workspace!==workspaceId)cachedGrant=null;workspace=workspaceId;await invoke('start',{workspaceId,userId,active,...(workspaceReadOnly?{workspaceReadOnly:true}:{})});return true;},
   probeSchema:()=>workspace?invoke('probeSchema',{workspaceId:workspace}):ready.then(()=>({creationOptionsTrial:{},machines:{}})),
   session:(id,historyStart)=>invoke('openSession',{sessionId:id,...(historyStart===undefined?{}:{historyStart})}),
   loadOlderSession:args=>invoke('loadOlderSession',args),
@@ -120,13 +120,25 @@ export function contractBridge(runtime, emit) {
   inspectProposal:args=>invoke('inspectProposal',args),
   machineToken,
   grant(value){
+   if(value && typeof value==='object' && typeof value.token==='string' && typeof value.gatewayBaseUrl==='string') {
+    const expiresIn=typeof value.expiresIn==='number' && Number.isFinite(value.expiresIn) ? value.expiresIn : 300;
+    cachedGrant={workspace,value,expiresAt:Date.now()+expiresIn*1000};
+   } else {
+    cachedGrant=null;
+   }
    for(const e of grants.values())receive(value?{...e,kind:'result',payload:value}:{...e,kind:'error',payload:undefined,error:{code:'grant_unavailable',retryable:true}});grants.clear();
    for(const waiter of localGrants)waiter(value);localGrants.clear();
    return true;
   },
-  // A workspace Streams grant for an Android adapter read (the turn's MCP defaults), asked of the
-  // native host like the runtime's own grant requests and answered by the same `grant` reply.
+  invalidateGrant(failedToken){
+   if(!failedToken || cachedGrant?.value?.token===failedToken)cachedGrant=null;
+  },
+  // A workspace Streams grant for an Android adapter read (the turn's MCP defaults), reusing the
+  // latest valid grant delivered for this workspace before asking the native host for a fresh one.
   requestGrant(){
+   if(cachedGrant && cachedGrant.workspace===workspace && cachedGrant.expiresAt-Date.now()>30000) {
+    return Promise.resolve(cachedGrant.value);
+   }
    return new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>{localGrants.delete(waiter);reject(Error('grant_unavailable'));},30000);
     const waiter=value=>{clearTimeout(timer);if(value)resolve(value);else reject(Error('grant_unavailable'));};

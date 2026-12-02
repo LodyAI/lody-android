@@ -18,7 +18,11 @@ const LIVE_READ={
  streamErrorFrom:streamErrorFromResult,
  retryAfterOf:error=>(error && typeof error==='object' && typeof error.retryAfterMs==='number' && error.retryAfterMs>0 ? error.retryAfterMs : 0),
 };
-const makeProjectMeta=(catalogs,projectRows)=>flock=>{catalogs.set('meta',projectRows(flock.scan({includeRaw:false}),'meta'));return true;};
+const makeMetaProjection=(catalogs,projectRows)=>{
+ const projectMeta=flock=>{catalogs.set('meta',projectRows(flock.scan({includeRaw:false}),'meta'));return true;};
+ return {projectMeta,projectMetaRooms:projectMeta,recordMetaBatch(){}};
+};
+const idlePresence=()=>({state:'unknown',onlineMachineIds:[]});
 
 const source=await readFile(new URL('../vendor/cloud-runtime/src/runtime/index.ts',import.meta.url),'utf8');
 // Module constants the extracted functions read: the live workspace Flock read (pin sections)
@@ -35,7 +39,7 @@ async function runWatcher({snapshot=1024, updates=0, initialReady=true, reads=[]
  const done=new Promise(resolve=>{finish=resolve;});
  const projectRows=()=>({projects:[],sessions:[]});
  const context={
-  readCatalogRefresh, importCatalogUpdates:async()=>{}, catalogImportCheckpoint:()=>async()=>{}, acquireCatalogBootstrap:catalogBootstrapSlots(), ...LIVE_READ, retrySessionRead,AbortController,DOMException,Error,Uint8Array,crypto,watchers,catalogs,unhealthy:new Set(),machineReplicas:replicas,machineCatalogVersions,state:{workspace:'fixture'},
+  readCatalogRefresh, importCatalogUpdates:async()=>{}, catalogImportCheckpoint:()=>async()=>{}, acquireCatalogBootstrap:catalogBootstrapSlots(), ...LIVE_READ, retrySessionRead,AbortController,DOMException,Error,Uint8Array,crypto,watchers,catalogs,unhealthy:new Set(),machineReplicas:replicas,machineCatalogVersions,state:{workspace:'fixture',presence:idlePresence()},
   getGrant:async()=>({gatewayBaseUrl:'https://example.org',token:'fixture'}),
   Flock:class {importFile(){} scan(){return [];}},
   StreamsClient:class {
@@ -47,7 +51,7 @@ async function runWatcher({snapshot=1024, updates=0, initialReady=true, reads=[]
     return {ok:true,result:{payload:{body:new Uint8Array(page.bytes)},nextOffset:String(index+1),upToDate:page.ready}};
    }
   },
-  apply(){},resumeAcceptedInputs(){},providerRows:()=>[],decompress:bytes=>bytes,projectRows,projectMeta:makeProjectMeta(catalogs,projectRows),
+  apply(){},resumeAcceptedInputs(){},providerRows:()=>[],decompress:bytes=>bytes,projectRows,...makeMetaProjection(catalogs,projectRows),
   publish(){events.push({type:'published'});},
   channel:{emit(type,payload){events.push({type,...payload});if(type==='syncError' || payload.stage==='sync_error:catalog_limit')finish();}},
   delay:async()=>{},grant:{},
@@ -118,7 +122,7 @@ async function reconnectingCatalog(t) {
  access.configure({gatewayBaseUrl:'https://example.org',workspaceId:'fixture'});
  const context={
   readCatalogRefresh, importCatalogUpdates, catalogImportCheckpoint:()=>async()=>{}, acquireCatalogBootstrap:catalogBootstrapSlots(), ...LIVE_READ, retrySessionRead,AbortController,DOMException,Error,Uint8Array,crypto,watchers,unhealthy,catalogs,machineReplicas,machineCatalogVersions:new Map(),
-  state:{workspace:'fixture'},grant:undefined,
+  state:{workspace:'fixture',presence:idlePresence()},grant:undefined,
   getGrant:async()=>context.grant ??= {gatewayBaseUrl:'https://example.org',token:'fixture-'+(++grantRequests)},Flock,
   StreamsClient:class extends StreamsClient {
    constructor(options){super({...options,fetch:access.fetch});}
@@ -126,7 +130,7 @@ async function reconnectingCatalog(t) {
    async bootstrap(){bootstraps++;return {ok:true,result:{snapshotOffset:'0',snapshot:{body:snapshot},updates:[],nextOffset:'1',cursor:'cursor-1',upToDate:true}};}
   },
   apply(flock,bytes){if(bytes.length)flock.importJson(JSON.parse(new TextDecoder().decode(bytes)));},
-  providerRows:()=>[],projectRows:rows=>rows,projectMeta:makeProjectMeta(catalogs,rows=>rows),
+  providerRows:()=>[],projectRows:rows=>rows,...makeMetaProjection(catalogs,rows=>rows),
   publish(){events.push({type:'published',title:machineReplicas.get('machine')?.get(['title'])});},
   channel:{emit(type,payload){events.push({type,...payload});}},
   delay:async(ms,signal)=>{signal.throwIfAborted();await new Promise(resolve=>setTimeout(resolve,ms));signal.throwIfAborted();},
@@ -216,7 +220,7 @@ test('healthy metadata publishes with missing or failed machine streams and keep
  const meta={projects:[{id:'meta-project',name:'Meta'}],sessions:[{id:'s',createdAt:'2026-01-01'}],machineIds:['good','bad','pending']};
  const catalogs=new Map([['meta',meta],['good',{projects:[{id:'good-project',name:'Good'}]}],['bad',{projects:[{id:'cached-project',name:'Cached'}]}]]);
  const unhealthy=new Set(['bad']);
- const context={setTimeout:task=>{tasks.push(task);return tasks.length;},catalogs,unhealthy,watchers:new Map(),machineReplicas:new Map(),state:{knownProjects:[],pinSections:{sections:[],loaded:false}},gitRepos:new Map(),
+ const context={setTimeout:task=>{tasks.push(task);return tasks.length;},catalogs,unhealthy,watchers:new Map(),machineReplicas:new Map(),state:{knownProjects:[],pinSections:{sections:[],loaded:false},presence:idlePresence()},gitRepos:new Map(),
   // Before metadata the Status view has no sources, so publication carries no layout.
   statusSources:()=>undefined,catalogStatusView:()=>undefined,statusViewNextChangeAt:()=>null,scheduleStatusRefresh(){},
   // The change signature includes the clock calibration, so a new offset republishes.
@@ -289,7 +293,7 @@ test('queued machine bootstraps cannot block metadata, cancellation or healthy m
  const watchers=new Map(), catalogs=new Map(), machineReplicas=new Map(), unhealthy=new Set(), pending=new Map(), events=[];
  const context={
   catalogImportCheckpoint:()=>async()=>{},importCatalogUpdates,readCatalogRefresh,acquireCatalogBootstrap:catalogBootstrapSlots(2),
-  ...LIVE_READ,retrySessionRead,AbortController,DOMException,Error,Uint8Array,crypto,watchers,catalogs,machineReplicas,machineCatalogVersions:new Map(),unhealthy,state:{workspace:'fixture'},Flock,projectRows,projectMeta:makeProjectMeta(catalogs,projectRows),
+  ...LIVE_READ,retrySessionRead,AbortController,DOMException,Error,Uint8Array,crypto,watchers,catalogs,machineReplicas,machineCatalogVersions:new Map(),unhealthy,state:{workspace:'fixture',presence:idlePresence()},Flock,projectRows,...makeMetaProjection(catalogs,projectRows),
   getGrant:async()=>({gatewayBaseUrl:'https://example.org',token:'fixture'}),resumeAcceptedInputs(){},providerRows:()=>[],decompress:bytes=>bytes,
   StreamsClient:class {
    constructor({url}){this.mode=decodeURIComponent(url).split(':').at(-1);}
@@ -392,10 +396,10 @@ test('caught-up live frames stay healthy across idle long-polls while multi-page
  const context={
   ...LIVE_READ,readCatalogRefresh,importCatalogUpdates,catalogImportCheckpoint,acquireCatalogBootstrap:catalogBootstrapSlots(),retrySessionRead,
   AbortController,DOMException,Error,Uint8Array,crypto,watchers,catalogs,machineReplicas,machineCatalogVersions:new Map(),unhealthy:trackedUnhealthy,
-  state:{workspace:'fixture',catchingUp},
+  state:{workspace:'fixture',catchingUp,presence:idlePresence()},
   getGrant:async()=>({gatewayBaseUrl:'https://example.org',token:'fixture'}),
   Flock,resumeAcceptedInputs(){},providerRows:()=>[],decompress:bytes=>bytes,
-  projectRows,projectMeta:makeProjectMeta(catalogs,projectRows),
+  projectRows,...makeMetaProjection(catalogs,projectRows),
   StreamsClient:class {
    async bootstrap(){return {ok:true,result:{snapshotOffset:'0',snapshot:{body:snapshot},updates:[],nextOffset:'1',cursor:'c1',upToDate:true}};}
    async head(){return {ok:true,result:{nextOffset:'1'}};}
@@ -462,14 +466,14 @@ test('caught-up catalog updates arrive over the gated WebSocket without long-pol
   // Production passes no factory: the network document installs the gated socket as WebSocket.
   streamsWebSocket:(grant,url,workspace)=>({...streamsWebSocket(grant,url,workspace,true),webSocketFactory:(target,{protocols})=>new access.WebSocket(target,protocols)}),
   readCatalogRefresh, importCatalogUpdates, catalogImportCheckpoint:()=>async()=>{}, acquireCatalogBootstrap:catalogBootstrapSlots(), retrySessionRead,AbortController,DOMException,Error,Uint8Array,crypto,watchers,unhealthy:new Set(),catalogs,machineReplicas,machineCatalogVersions:new Map(),
-  state:{workspace:'fixture'},
+  state:{workspace:'fixture',presence:idlePresence()},
   getGrant:async()=>({gatewayBaseUrl:'https://example.org',token:'fixture'}),Flock,
   StreamsClient:class extends StreamsClient {
    constructor(options){super({...options,fetch:access.fetch});}
    async bootstrap(){return {ok:true,result:{snapshotOffset:'0',snapshot:{body:snapshot},updates:[],nextOffset:'1',cursor:'cursor-1',upToDate:true}};}
   },
   apply(flock,bytes){if(bytes.length)flock.importJson(JSON.parse(new TextDecoder().decode(bytes)));},
-  providerRows:()=>[],projectRows,projectMeta:makeProjectMeta(catalogs,projectRows),
+  providerRows:()=>[],projectRows,...makeMetaProjection(catalogs,projectRows),
   publish(){events.push({type:'published',title:machineReplicas.get('machine')?.get(['title'])});},
   channel:{emit(type,payload){events.push({type,...payload});}},
   delay:async(ms,signal)=>{signal.throwIfAborted();},
@@ -515,10 +519,10 @@ test('LoroRepo meta watcher absorbs transient errors during grace window and coa
   raceSignal:(p)=>p,isWorkspaceRepoStorageError:()=>false,enterWorkspaceRepoCooldown(){},
   readCatalogRefresh,importCatalogUpdates,catalogImportCheckpoint:()=>async()=>{},acquireCatalogBootstrap:catalogBootstrapSlots(),retrySessionRead,
   AbortController,DOMException,Error,Uint8Array,crypto,setTimeout,clearTimeout,watchers,catalogs,machineReplicas,machineCatalogVersions:new Map(),unhealthy,
-  state:{workspace:'fixture'},
+  state:{workspace:'fixture',presence:idlePresence()},
   getGrant:async()=>({gatewayBaseUrl:'https://example.org',token:'fixture'}),
   Flock,StreamsClient:class{},resumeAcceptedInputs(){},providerRows:()=>[],decompress:bytes=>bytes,
-  projectRows,projectMeta:makeProjectMeta(catalogs,projectRows),
+  projectRows,...makeMetaProjection(catalogs,projectRows),
   publish(){events.push({type:'published',count:catalogs.get('meta')?.sessions.length});},
   channel:{emit(type,payload){events.push({type,...payload});}},
   delay:async(ms,signal)=>{signal.throwIfAborted();await new Promise(resolve=>setTimeout(resolve,ms));signal.throwIfAborted();},grant:{},
@@ -546,4 +550,22 @@ test('LoroRepo meta watcher absorbs transient errors during grace window and coa
  t.mock.timers.tick(200);await turn();
  assert.equal(scans,scansBeforeBurst+1,'burst coalesces into one Flock.scan()');
  assert.equal(catalogs.get('meta')?.sessions.length,6);
+});
+
+test('online machine bootstraps preempt offline machines queued earlier',async()=>{
+ const acquire=catalogBootstrapSlots(2);
+ const {signal}=new AbortController();
+ const order=[];
+ const r1=await acquire(signal,()=>false);
+ const r2=await acquire(signal,()=>false);
+ const offline=acquire(signal,()=>false).then(release=>{order.push('offline');return release;});
+ const online=acquire(signal,()=>true).then(release=>{order.push('online');return release;});
+ r1();
+ const onlineRelease=await online;
+ assert.deepEqual(order,['online'],'online machine takes the first freed slot ahead of offline waiters');
+ r2();
+ const offlineRelease=await offline;
+ assert.deepEqual(order,['online','offline']);
+ onlineRelease();
+ offlineRelease();
 });

@@ -290,3 +290,28 @@ test('status view commands, presets, read receipts and the read-only start satis
  assert.equal(runtimeCalls.controlTurn.params.safeParse({sessionId:'s',machineId:'m',turnId:'t1',action:'steer',messageId:'q1',interrupt:false}).success,true);
  delete globalThis.androidRuntimeMessage;
 });
+
+test('requestGrant reuses a fresh workspace grant and refetches after invalidate or workspace switch',async()=>{
+ const events=[];
+ const runtime={receive(text){const e=JSON.parse(text);if(e.kind!=='request')return;
+  globalThis.androidRuntimeMessage({type:'envelope',envelope:JSON.stringify({...e,kind:'result',payload:{}})});}};
+ const bridge=contractBridge(runtime,event=>events.push(event));
+ await bridge.start('w1','u1',true);
+ bridge.grant({token:'tok-1',gatewayBaseUrl:'https://streams.example.org',expiresIn:300});
+ // Fresh grant resolves locally without asking native for another token.
+ assert.deepEqual(await bridge.requestGrant(),{token:'tok-1',gatewayBaseUrl:'https://streams.example.org',expiresIn:300});
+ assert.equal(events.filter(e=>e.type==='grant').length,0);
+ // Invalidating the active token forces a fresh native request.
+ bridge.invalidateGrant('tok-1');
+ const nextGrant=bridge.requestGrant();
+ assert.equal(events.filter(e=>e.type==='grant').length,1);
+ bridge.grant({token:'tok-2',gatewayBaseUrl:'https://streams.example.org',expiresIn:300});
+ assert.deepEqual(await nextGrant,{token:'tok-2',gatewayBaseUrl:'https://streams.example.org',expiresIn:300});
+ // Switching workspaces clears the cached grant.
+ await bridge.start('w2','u1',true);
+ const switchedGrant=bridge.requestGrant();
+ assert.equal(events.filter(e=>e.type==='grant').length,2);
+ bridge.grant({token:'tok-3',gatewayBaseUrl:'https://streams.example.org',expiresIn:300});
+ assert.deepEqual(await switchedGrant,{token:'tok-3',gatewayBaseUrl:'https://streams.example.org',expiresIn:300});
+ delete globalThis.androidRuntimeMessage;
+});

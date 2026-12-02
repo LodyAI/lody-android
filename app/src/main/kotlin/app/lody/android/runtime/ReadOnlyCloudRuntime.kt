@@ -71,6 +71,7 @@ internal class ReadOnlyCloudRuntime(
                         access.shardHostSuffix?.let { connectArgs.put(it) }
                         runtime.call("connect", connectArgs)
                         connectedGeneration = generation
+                        warmEntitlement()
                     }
                     return@launch
                 } catch (cancelled: CancellationException) { throw cancelled }
@@ -130,24 +131,88 @@ internal class ReadOnlyCloudRuntime(
             runtime.execute(if (command.kind == "edit" && command.payload.optString("action") == "send") command.copy(billing = entitlement()) else command)
         is RuntimeCommand.CreateTab -> runtime.execute(command.copy(billing = entitlement()))
         is RuntimeCommand.TurnQuota -> runtime.execute(command.copy(billing = entitlement()))
+        is RuntimeCommand.GetCreationOptions -> {
+            warmEntitlement()
+            runtime.execute(command)
+        }
         RuntimeCommand.WorkspacePlan -> RuntimeResult.Plan(entitlement()?.optString("effectivePlanTier")?.ifBlank { null })
         else -> runtime.execute(command)
     }
-    private var cachedEntitlement: Pair<Long, JSONObject>? = null
-    /** The plan projection, cached for a minute after a successful read; a failed read is null (fail open). */
-    private suspend fun entitlement(): JSONObject? {
-        val provider = billing ?: return null
-        cachedEntitlement?.let { (at, value) -> if (System.nanoTime() - at < 60_000_000_000L) return JSONObject(value.toString()) }
-        val value = withTimeoutOrNull(15_000) {
+    private val entitlementCache = billing?.let { provider ->
+        EntitlementCache(fetch = { fetchEntitlement(provider) })
+    }
+
+    /** Pre-warms the short-lived entitlement cache so creation/send does not stall on cold HTTP. */
+    private fun warmEntitlement() {
+        if (!foreground) return
+        val scopeTasks = lifetime ?: return
+        entitlementCache?.warm(scopeTasks)
+    }
+
+    /** The plan projection, cached for a minute after a successful read; concurrent callers share one request. */
+    private suspend fun entitlement(): JSONObject? = entitlementCache?.get(lifetime)
+
+    private suspend fun fetchEntitlement(provider: BillingProvider): JSONObject? =
+        withTimeoutOrNull(15_000) {
             try { provider.entitlement(scope) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null }
-        } ?: return null
-        cachedEntitlement = System.nanoTime() to value
-        return JSONObject(value.toString())
-    }
+        }
+
     override suspend fun stop() = withContext(Dispatchers.Main.immediate) {
-        lifetime?.cancel(); lifetime = null; grantJob = null; firstGrant = null; cachedEntitlement = null
+        lifetime?.cancel(); lifetime = null; grantJob = null; firstGrant = null
+        entitlementCache?.clear()
         runtime.stop()
+    }
+}
+
+/**
+ * Short-lived cache with in-flight deduplication and background pre-warming for the
+ * workspace billing projection. All state transitions serialize on [dispatcher].
+ */
+internal class EntitlementCache(
+    private val fetch: suspend () -> JSONObject?,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val nowNanos: () -> Long = System::nanoTime,
+    private val ttlNanos: Long = 60_000_000_000L,
+) {
+    private var cached: Pair<Long, JSONObject>? = null
+    private var inflight: Deferred<JSONObject?>? = null
+
+    fun warm(scope: CoroutineScope) {
+        scope.launch(dispatcher) {
+            if (fresh() != null || inflight?.isActive == true) return@launch
+            startOrJoin(scope)
+        }
+    }
+
+    suspend fun get(scope: CoroutineScope?): JSONObject? = withContext(dispatcher) {
+        fresh()?.let { return@withContext it }
+        startOrJoin(scope)?.let { JSONObject(it.toString()) }
+    }
+
+    fun clear() {
+        inflight?.cancel()
+        inflight = null
+        cached = null
+    }
+
+    private fun fresh(): JSONObject? =
+        cached?.let { (at, value) -> if (nowNanos() - at < ttlNanos) JSONObject(value.toString()) else null }
+
+    private suspend fun startOrJoin(scope: CoroutineScope?): JSONObject? {
+        inflight?.takeIf { it.isActive }?.let { return it.await() }
+        if (scope == null) {
+            return fetch()?.also { cached = nowNanos() to it }
+        }
+        val deferred = scope.async(dispatcher) {
+            fetch()?.also { cached = nowNanos() to it }
+        }
+        inflight = deferred
+        return try {
+            deferred.await()
+        } finally {
+            if (inflight === deferred) inflight = null
+        }
     }
 }
