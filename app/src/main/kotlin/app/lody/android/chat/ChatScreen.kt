@@ -157,6 +157,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var queuedMessages by remember(id, scope) { mutableStateOf(emptyList<QueuedMessage>()) }
     var queueEdit by remember(id, scope) { mutableStateOf<QueueEditState?>(null) }
     var queueBusy by remember(id, scope) { mutableStateOf(false) }
+    // Optimistic queue deletions: cid -> Pair(turnId, confirmed).
+    // Confirmed entries stay hidden until the authoritative snapshot omits them, avoiding flash-back.
+    var optimisticQueueRemovals by remember(id, scope) { mutableStateOf<Map<String, Pair<String, Boolean>>>(emptyMap()) }
+    val pendingQueueRemovalQueue = remember(id, scope) { ArrayDeque<QueuedMessage>() }
+    var queueRemovalJob by remember(id, scope) { mutableStateOf<Job?>(null) }
     var inspectingQueued by remember(id, scope) { mutableStateOf<QueuedMessage?>(null) }
     var readableSnapshot by remember(id, scope) { mutableStateOf<SessionSnapshot?>(null) }
     // The latest user turn's run config, from the session snapshot (iOS `composerJSON`).
@@ -265,6 +270,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 }
                 messages = snapshot.messages
                 queuedMessages = snapshot.queuedMessages
+                if (optimisticQueueRemovals.isNotEmpty()) {
+                    val presentCids = snapshot.queuedMessages.mapTo(mutableSetOf()) { it.cid }
+                    val presentIds = snapshot.queuedMessages.mapTo(mutableSetOf()) { it.id }
+                    val pruned = optimisticQueueRemovals.filter { (cid, entry) ->
+                        val (turnId, confirmed) = entry
+                        !confirmed || cid in presentCids || turnId in presentIds
+                    }
+                    if (pruned.size != optimisticQueueRemovals.size) {
+                        optimisticQueueRemovals = pruned
+                    }
+                }
                 snapshotChoice = snapshot.composer
                 snapshotTurnKey = snapshot.composerTurnKey
                 browserCandidate = snapshot.preview
@@ -330,8 +346,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             .map { it.turnId }
             .toSet()
     }
-    val queueRows = remember(queuedMessages, pendingQueue, unconfirmedQueuedIds) {
-        val visibleQueued = queuedMessages.filterNot { it.id in unconfirmedQueuedIds }
+    val visibleQueuedMessages = remember(queuedMessages, optimisticQueueRemovals) {
+        if (optimisticQueueRemovals.isEmpty()) queuedMessages
+        else {
+            val removedIds = optimisticQueueRemovals.values.mapTo(mutableSetOf()) { it.first }
+            queuedMessages.filterNot { it.cid in optimisticQueueRemovals || it.id in removedIds }
+        }
+    }
+    val queueRows = remember(visibleQueuedMessages, pendingQueue, unconfirmedQueuedIds) {
+        val visibleQueued = visibleQueuedMessages.filterNot { it.id in unconfirmedQueuedIds }
         val queuedIds = visibleQueued.map { it.id }.toSet()
         visibleQueued.map { item ->
             ChatQueueRowItem(
@@ -718,13 +741,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val running = session?.status in RunningStatuses || pending.any { it.delivery == Delivery.Sending || it.delivery == Delivery.Waiting }
     val hasStreamingAssistant = messages.lastOrNull { it.role != "user" }?.streaming == true
     val queuedBehavior = AppPreferences.queuedMessageBehavior(appContext)
-    LaunchedEffect(scope, id, sendReady, session?.status, hasStreamingAssistant, queuedMessages.isNotEmpty(), capability?.steer, queuedBehavior) {
+    LaunchedEffect(scope, id, sendReady, session?.status, hasStreamingAssistant, visibleQueuedMessages.isNotEmpty(), capability?.steer, queuedBehavior) {
         application.sessionOutbox.setForeground(
             scope, id,
             SessionOutbox.Foreground(
                 // Roost delivery follows send readiness, which survives a history subscription reconnect.
                 live = sendReady,
-                busy = session?.status in RunningStatuses || hasStreamingAssistant || queuedMessages.isNotEmpty(),
+                busy = session?.status in RunningStatuses || hasStreamingAssistant || visibleQueuedMessages.isNotEmpty(),
                 streaming = hasStreamingAssistant,
                 steerable = capability?.steer == true,
                 queuedBehavior = queuedBehavior,
@@ -998,6 +1021,14 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         restoreStashedRunConfig(edit.stashedRunConfig)
     }
 
+    val awaitPendingQueueRemovals: suspend () -> Unit = {
+        while (true) {
+            val job = queueRemovalJob ?: break
+            if (!job.isActive) break
+            job.join()
+        }
+    }
+
     val cancelQueueEdit: () -> Unit = cancel@{
         val edit = queueEdit ?: return@cancel
         if (edit.saving) return@cancel
@@ -1005,6 +1036,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         restoreStashedComposer(edit)
         coroutines.launch {
             try {
+                awaitPendingQueueRemovals()
                 repository.manageQueue(
                     scope,
                     org.json.JSONObject()
@@ -1030,6 +1062,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         while (true) {
             delay(60_000L)
             try {
+                awaitPendingQueueRemovals()
                 repository.manageQueue(
                     scope,
                     org.json.JSONObject()
@@ -1135,6 +1168,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 }
             }
             try {
+                awaitPendingQueueRemovals()
                 val result = repository.manageQueue(scope, payload)
                 when (result.state) {
                     "ok" -> {
@@ -1170,6 +1204,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 queueBusy = true
                 coroutines.launch {
                     try {
+                        awaitPendingQueueRemovals()
                         val result = repository.manageQueue(
                             scope,
                             org.json.JSONObject()
@@ -1244,7 +1279,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     is QueueRowAction.MoveDown -> action.item
                     else -> return@handle
                 }
-                val cids = queuedMessages.map { it.cid }.toMutableList()
+                val cids = visibleQueuedMessages.map { it.cid }.toMutableList()
                 val idx = cids.indexOf(item.cid)
                 if (idx < 0) return@handle
                 val targetIdx = when (action) {
@@ -1259,6 +1294,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 queueBusy = true
                 coroutines.launch {
                     try {
+                        awaitPendingQueueRemovals()
                         val result = repository.manageQueue(
                             scope,
                             org.json.JSONObject()
@@ -1281,27 +1317,47 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             is QueueRowAction.Remove -> {
                 if (!canMutateQueue || queueBusy) return@handle
                 val item = action.item
-                queueBusy = true
-                coroutines.launch {
-                    try {
-                        val result = repository.manageQueue(
-                            scope,
-                            org.json.JSONObject()
-                                .put("action", "remove")
-                                .put("sessionId", id)
-                                .put("itemId", item.cid),
-                        )
-                        if (result.state == "ok" || result.state == "gone") {
-                            application.sessionOutbox.forget(scope, id, item.id)
-                        } else {
-                            snackbar.showSnackbar(queueRemoveFailed)
+                if (queueEdit?.let { it.cid == item.cid || it.id == item.id } == true) return@handle
+                val alreadyRemoved = item.cid in optimisticQueueRemovals ||
+                    optimisticQueueRemovals.values.any { it.first == item.id }
+                if (alreadyRemoved) return@handle
+                optimisticQueueRemovals = optimisticQueueRemovals + (item.cid to (item.id to false))
+                pendingQueueRemovalQueue.addLast(item)
+                if (queueRemovalJob?.isActive != true) {
+                    queueRemovalJob = coroutines.launch {
+                        try {
+                            while (pendingQueueRemovalQueue.isNotEmpty()) {
+                                val next = pendingQueueRemovalQueue.removeFirst()
+                                val ok = try {
+                                    val result = repository.manageQueue(
+                                        scope,
+                                        org.json.JSONObject()
+                                            .put("action", "remove")
+                                            .put("sessionId", id)
+                                            .put("itemId", next.cid),
+                                    )
+                                    result.state == "ok" || result.state == "gone"
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    false
+                                }
+                                if (ok) {
+                                    application.sessionOutbox.forget(scope, id, next.id)
+                                    val stillPresent = queuedMessages.any { it.cid == next.cid || it.id == next.id }
+                                    optimisticQueueRemovals = if (stillPresent) {
+                                        optimisticQueueRemovals + (next.cid to (next.id to true))
+                                    } else {
+                                        optimisticQueueRemovals - next.cid
+                                    }
+                                } else {
+                                    optimisticQueueRemovals = optimisticQueueRemovals - next.cid
+                                    coroutines.launch { snackbar.showSnackbar(queueRemoveFailed) }
+                                }
+                            }
+                        } finally {
+                            queueRemovalJob = null
                         }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        snackbar.showSnackbar(queueRemoveFailed)
-                    } finally {
-                        queueBusy = false
                     }
                 }
             }
@@ -1312,6 +1368,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 queueBusy = true
                 coroutines.launch {
                     try {
+                        awaitPendingQueueRemovals()
                         val payload = org.json.JSONObject()
                             .put("action", "send")
                             .put("sessionId", id)
@@ -1342,6 +1399,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 queueBusy = true
                 coroutines.launch {
                     try {
+                        awaitPendingQueueRemovals()
                         val result = repository.steer(
                             scope = scope,
                             sessionId = id,
@@ -2357,7 +2415,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             editDisabled = !canMutateQueue || queueBusy || queueEdit != null || item.isEditing,
             onDismiss = { inspectingQueued = null },
             onEdit = {
-                val idx = queuedMessages.indexOfFirst { it.cid == item.cid }
+                val idx = visibleQueuedMessages.indexOfFirst { it.cid == item.cid }
                 if (idx >= 0) handleQueueAction(QueueRowAction.Edit(item, idx + 1))
             },
         )
