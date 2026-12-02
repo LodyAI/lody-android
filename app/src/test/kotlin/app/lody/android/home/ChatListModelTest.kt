@@ -127,12 +127,29 @@ class ChatListModelTest {
         fun assertDestinations(groups: List<HomeSection>, expected: List<Int>) {
             val targets = projectIndexTargets(groups)
             assertEquals(expected, targets)
-            val rows = groups.flatMap { listOf(it.id) + it.chats.map(ChatItem::id) }
-            assertEquals(groups.map(HomeSection::id), targets.map(rows::get))
+            // A family's children render inside their root's item, never as list items of their own.
+            val items = groups.flatMap { listOf(it.id) + it.chats.filter { chat -> chat.nestedUnder == null }.map(ChatItem::id) }
+            assertEquals(groups.map(HomeSection::id), targets.map(items::get))
         }
-        assertDestinations(rendered(emptySet()), listOf(0, 2, 5, 7))
+        assertDestinations(rendered(emptySet()), listOf(0, 2, 4, 6))
         assertDestinations(rendered(setOf("parent")), listOf(0, 2, 4, 6))
         assertEquals(emptyList<Int>(), projectIndexTargets(emptyList()))
+    }
+
+    @Test fun projectIndexCountsFocusGapAndSectionTrailers() {
+        val settled = HomeSection(
+            "settled", HomeSection.Header.Tier(StatusTier.Settled),
+            (1..ChatListModel.SETTLED_LIMIT + 1).map { ChatItem("s$it", "Chat $it", null) },
+        )
+        val sections = listOf(
+            HomeSection("focus", HomeSection.Header.Tier(StatusTier.Focus), emptyList()),
+            settled,
+            HomeSection("pins", HomeSection.Header.Pinned(), listOf(ChatItem("a", "A", null)), hiddenCount = 2),
+        )
+        // Focus: label then its empty drop hint. Settled: label, the fold limit of rows, "Show all".
+        assertEquals(listOf(0, 2, ChatListModel.SETTLED_LIMIT + 4), projectIndexTargets(sections))
+        // Expanded shows one more row before "Show less".
+        assertEquals(listOf(0, 2, ChatListModel.SETTLED_LIMIT + 5), projectIndexTargets(sections, settledExpanded = true))
     }
 
     @Test fun internalTabsContributeStatusWithoutBecomingRows() {

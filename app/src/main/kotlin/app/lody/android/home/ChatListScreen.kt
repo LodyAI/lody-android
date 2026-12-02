@@ -559,16 +559,17 @@ fun ChatListScreen(
             }
         },
     ) { padding ->
-        // The bars float over this content; their glass samples it.
-        Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+        // The bars float over this content; their glass samples it. Each tab marks the page
+        // under its chrome. HomeList records the Chats page itself, so the project index
+        // floating over that list stays outside the source subtree and samples the list.
         when {
             tab == HomeTab.Today && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE -> {
-                Box(Modifier.fillMaxSize().padding(padding)) {
+                Box(Modifier.fillMaxSize().padding(padding).lodyBackdropSource(backdrop)) {
                     app.lody.android.today.TodayE2eeLockScreen()
                 }
             }
             tab != HomeTab.Settings && selectedWorkspace?.contentMode != app.lody.android.auth.WorkspaceContentMode.PLAINTEXT -> {
-                Column(Modifier.fillMaxSize().padding(padding), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Column(Modifier.fillMaxSize().padding(padding).lodyBackdropSource(backdrop), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Text(state.placeholder, style = LodyTheme.typography.body, modifier = Modifier.padding(horizontal = app.lody.android.designsystem.LodySpacing.lg))
                     if (selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.UNKNOWN) {
                         TextButton(onClick = { onSelectWorkspace(selectedWorkspace) }) { Text(stringResource(R.string.workspace_mode_retry)) }
@@ -577,37 +578,41 @@ fun ChatListScreen(
             }
             tab == HomeTab.Today && todayService != null && scope != null -> {
                 val target = externalTodayTarget ?: pendingTodayTarget
-                app.lody.android.today.TodayTabHost(
-                    scope = scope,
-                    service = todayService,
-                    snapshot = state.snapshot,
-                    members = state.members,
-                    creation = creation,
-                    statusActions = statusActions,
-                    onToggleSessionRead = { sessionId, markAsRead -> onToggleSessionRead?.invoke(sessionId, markAsRead) },
+                Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+                    app.lody.android.today.TodayTabHost(
+                        scope = scope,
+                        service = todayService,
+                        snapshot = state.snapshot,
+                        members = state.members,
+                        creation = creation,
+                        statusActions = statusActions,
+                        onToggleSessionRead = { sessionId, markAsRead -> onToggleSessionRead?.invoke(sessionId, markAsRead) },
+                        onOpenSession = onOpenSession,
+                        onSubmitConvertedTask = { req -> onSubmitConvertedTask?.invoke(req) },
+                        externalTarget = target,
+                        onConsumedExternalTarget = {
+                            if (externalTodayTarget != null) onConsumedExternalTodayTarget()
+                            else pendingTodayTarget = null
+                        },
+                        bottomBarPadding = padding,
+                        onChromeOccupancyChanged = { hideBottomBarForToday = it },
+                    )
+                }
+            }
+            tab == HomeTab.Schedules -> Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+                app.lody.android.schedules.SchedulesList(
+                    scheduleList, if (searching) query else "", showFinished, { showFinished = true }, padding,
+                    onOpen = { scheduleEditor = it.scheduleId },
+                    onNew = { scheduleEditor = NEW_SCHEDULE },
                     onOpenSession = onOpenSession,
-                    onSubmitConvertedTask = { req -> onSubmitConvertedTask?.invoke(req) },
-                    externalTarget = target,
-                    onConsumedExternalTarget = {
-                        if (externalTodayTarget != null) onConsumedExternalTodayTarget()
-                        else pendingTodayTarget = null
-                    },
-                    bottomBarPadding = padding,
-                    onChromeOccupancyChanged = { hideBottomBarForToday = it },
+                    onNotice = notice,
+                    snapshot = state.snapshot,
                 )
             }
-            tab == HomeTab.Schedules -> app.lody.android.schedules.SchedulesList(
-                scheduleList, if (searching) query else "", showFinished, { showFinished = true }, padding,
-                onOpen = { scheduleEditor = it.scheduleId },
-                onNew = { scheduleEditor = NEW_SCHEDULE },
-                onOpenSession = onOpenSession,
-                onNotice = notice,
-                snapshot = state.snapshot,
-            )
             // First run (web `showChatOnboarding`): a loaded catalog with no computers and no chats at all,
             // archived included, regardless of the view menu's scope. Never while loading, searching or archived.
             tab == HomeTab.Chats && !searching && !archived && state.snapshot?.let { it.machineIds.isEmpty() && it.sessions.isEmpty() } == true ->
-                HomeOnboarding(padding)
+                Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) { HomeOnboarding(padding) }
             searching -> HomeList(
                 ChatListModel.searchTimeline(if (archived && tab == HomeTab.Chats) archivedTimeline else state.timeline, query).map { HomeSection("bucket-${it.bucket}", HomeSection.Header.Bucket(it.bucket), it.chats) },
                 details, padding, empty = stringResource(R.string.home_search_empty, query.trim()).takeIf { query.isNotBlank() },
@@ -635,8 +640,9 @@ fun ChatListScreen(
                 archivedList = archived,
                 status = statusControls.takeIf { !archived },
             )
-            else -> SettingsHome(state, padding, onSelectWorkspace, onSignOut, onAgents = { agentsOpen = true }, onPreferences = { preferencesOpen = true }, onRoles = { rolesOpen = true }, onShortcuts = { shortcutsOpen = true }, onGitHub = { githubOpen = true }, onProjects = { projectsOpen = true }, onMembers = { membersOpen = true }, onDeferred = { notice(deferredMessage) })
-        }
+            else -> Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+                SettingsHome(state, padding, onSelectWorkspace, onSignOut, onAgents = { agentsOpen = true }, onPreferences = { preferencesOpen = true }, onRoles = { rolesOpen = true }, onShortcuts = { shortcutsOpen = true }, onGitHub = { githubOpen = true }, onProjects = { projectsOpen = true }, onMembers = { membersOpen = true }, onDeferred = { notice(deferredMessage) })
+            }
         }
     }
     }
@@ -1133,8 +1139,12 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
                     }
                 }
                 .drawWithContent {
-                    barLayer.record { this@drawWithContent.drawContent() }
-                    drawLayer(barLayer)
+                    // The lens is the only reader of this recording; without it the bar draws
+                    // straight through instead of into a layer every frame.
+                    if (lensOn && geometry != null && lens.up) {
+                        barLayer.record { this@drawWithContent.drawContent() }
+                        drawLayer(barLayer)
+                    } else drawContent()
                 }
                 .lodyFloatingCapsule(elevation = LodyElevations.md, outline = false, press = if (lens.up) lens.liftAmount else 0f)
                 .then(if (lensOn) Modifier.pointerInput(geometry, selected) {
@@ -1265,7 +1275,8 @@ internal fun HomeList(
     onOpenChat: (ChatItem) -> Unit,
 ) {
     if (sections.isEmpty()) {
-        EmptyText(empty.orEmpty(), padding)
+        // The empty page still sits under the floating chrome; mark it or the bar tones flat.
+        Box(Modifier.fillMaxSize().lodyBackdropSource(LocalLodyBackdrop.current)) { EmptyText(empty.orEmpty(), padding) }
         return
     }
     val now = rememberNow()
@@ -1345,7 +1356,7 @@ internal fun HomeList(
     val sectionOrder = shown.mapNotNull { (it.header as? HomeSection.Header.Pinned)?.sectionId }
     // Keep the sticky slot below the app bar; content padding alone scrolls away.
     ProjectIndexList(shown, titles, listState, projectIndex, padding.calculateBottomPadding(),
-        Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+        Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()), settledExpanded = settledExpanded) {
         LazyColumn(
             Modifier.fillMaxSize(),
             state = listState,
@@ -1364,7 +1375,7 @@ internal fun HomeList(
                         Modifier.animateItem(),
                     )
                 }
-                if (!section.collapsed) hiddenLabels[section.id]?.let { label -> item(key = "${section.id}/hidden") { MoreRow(label, {}, Modifier.animateItem(), enabled = false) } }
+                if (section.showsHiddenLabel) hiddenLabels[section.id]?.let { label -> item(key = "${section.id}/hidden") { MoreRow(label, {}, Modifier.animateItem(), enabled = false) } }
             }
             slots.forEachIndexed { index, slot ->
                 when (slot) {

@@ -95,6 +95,10 @@ data class HomeSection(
     val rootCount: Int get() = chats.count { it.nestedUnder == null }
     /** Settled folds behind "Show all" past [ChatListModel.SETTLED_LIMIT] conversations. */
     val folds: Boolean get() = !collapsed && (header as? Header.Tier)?.tier == StatusTier.Settled && rootCount > ChatListModel.SETTLED_LIMIT
+    /** Whether the section ends with the label naming rows the view scope hid (only while expanded). */
+    val showsHiddenLabel: Boolean get() = !collapsed && hiddenCount > 0
+    /** The rows HomeList appends after the section's rows: its fold toggle and hidden-count label. */
+    val trailerRows: Int get() = (if (folds) 1 else 0) + (if (showsHiddenLabel) 1 else 0)
     fun visibleChats(settledExpanded: Boolean): List<ChatItem> {
         if (collapsed) return emptyList()
         if (!folds || settledExpanded) return chats

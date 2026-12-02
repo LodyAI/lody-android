@@ -9,6 +9,7 @@ import android.view.PixelCopy
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,14 +60,19 @@ class LodyGlassTest {
                         val backdrop = rememberLodyBackdrop(Color.White)
                         CompositionLocalProvider(LocalLodyBackdrop provides backdrop) {
                             Box(Modifier.fillMaxSize()) {
-                                Column(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
-                                    repeat(120) { row ->
-                                        val color = when (page) {
-                                            Page.Stripes -> if (row % 2 == 0) Color.Black else Color.White
-                                            Page.Black -> Color.Black
-                                            Page.White -> Color.White
+                                // The page must cover the whole screen, or the surface at the centre
+                                // samples the window background beyond the rows.
+                                BoxWithConstraints(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+                                    val rows = (maxHeight / 4.dp).toInt() + 1
+                                    Column(Modifier.fillMaxSize()) {
+                                        repeat(rows) { row ->
+                                            val color = when (page) {
+                                                Page.Stripes -> if (row % 2 == 0) Color.Black else Color.White
+                                                Page.Black -> Color.Black
+                                                Page.White -> Color.White
+                                            }
+                                            Box(Modifier.fillMaxWidth().height(4.dp).background(color))
                                         }
-                                        Box(Modifier.fillMaxWidth().height(4.dp).background(color))
                                     }
                                 }
                                 Box(
@@ -92,11 +98,14 @@ class LodyGlassTest {
             assertTrue("Glass washes out fine detail", spread(striped, x, center.y.toInt() - 8, center.y.toInt() + 8) < 0.25f)
 
             scenario.onActivity { page = Page.Black }
-            val black = luma(capture(scenario).getPixel(x, center.y.toInt()))
-            assertTrue("Glass over black follows the page and lifts it to the measured tone ($black)", black in 0.45f..0.6f)
+            // The glass samples this frame's page; wait until the change is actually drawn.
+            val blackShot = awaitPage(scenario, capsule.left.toInt() - 24, center.y.toInt()) { it < 0.05f }
+            val black = luma(blackShot.getPixel(x, center.y.toInt()))
+            val outsideBlack = luma(blackShot.getPixel(capsule.left.toInt() - 24, center.y.toInt()))
+            assertTrue("Glass over black follows the page and lifts it to the measured tone ($black, page $outsideBlack)", black in 0.45f..0.6f)
 
             scenario.onActivity { page = Page.White }
-            val white = capture(scenario)
+            val white = awaitPage(scenario, capsule.left.toInt() - 24, center.y.toInt()) { it > 0.95f }
             val glass = luma(white.getPixel(x, center.y.toInt()))
             val selection = luma(white.getPixel(mark.center.x.toInt(), mark.center.y.toInt()))
             assertTrue("Glass over white holds it ($glass)", glass > 0.95f)
@@ -155,10 +164,18 @@ class LodyGlassTest {
             }
             capture(scenario)
             val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val density = instrumentation.targetContext.resources.displayMetrics.density
+            val tabs = app.lody.android.home.HomeTab.entries
+            // Mirror HomeBottomBar's layout: screen padding, then the capsule that leaves room for
+            // the create button, as wide as the bar less its own height and the gap before it.
+            val padding = LodyLayout.screenPaddingX.value * density
+            val capsuleHeight = (LodySize.controlLg + LodySpacing.sm).value * density
+            val gap = LodySpacing.md.value * density
+            val inset = LodySpacing.xs.value * density
+            val left = bar.left + padding
+            val slot = (bar.width - padding * 2 - capsuleHeight - gap - inset * 2) / tabs.size
+            fun center(index: Int) = left + inset + slot * (index + 0.5f)
             val y = bar.center.y
-            // The tabs share the capsule left of the create button; slots are thirds of it.
-            val capsuleRight = bar.right - bar.height
-            fun slot(i: Int) = bar.left + (capsuleRight - bar.left) * (i + 0.5f) / 3f
             val origin = IntArray(2)
             scenario.onActivity { it.window.decorView.getLocationOnScreen(origin) }
             fun send(action: Int, x: Float, down: Long, at: Long) {
@@ -167,17 +184,142 @@ class LodyGlassTest {
                 event.recycle()
             }
             val start = android.os.SystemClock.uptimeMillis()
-            send(android.view.MotionEvent.ACTION_DOWN, slot(0), start, start)
-            (1..10).forEach { step -> send(android.view.MotionEvent.ACTION_MOVE, slot(0) + (slot(2) - slot(0)) * step / 10f, start, start + step * 16L) }
-            send(android.view.MotionEvent.ACTION_UP, slot(2), start, start + 200L)
+            val last = tabs.lastIndex
+            send(android.view.MotionEvent.ACTION_DOWN, center(0), start, start)
+            (1..10).forEach { step -> send(android.view.MotionEvent.ACTION_MOVE, center(0) + (center(last) - center(0)) * step / 10f, start, start + step * 16L) }
+            send(android.view.MotionEvent.ACTION_UP, center(last), start, start + 200L)
             capture(scenario)
-            assertTrue("A drag selects the tab where it ends, once ($picks)", picks == listOf(app.lody.android.home.HomeTab.Settings))
+            assertTrue("A drag selects the tab where it ends, once ($picks)", picks == listOf(tabs[last]))
 
             val tap = android.os.SystemClock.uptimeMillis()
-            send(android.view.MotionEvent.ACTION_DOWN, slot(1), tap, tap)
-            send(android.view.MotionEvent.ACTION_UP, slot(1), tap, tap + 50L)
+            val tapped = tabs.size - 2
+            send(android.view.MotionEvent.ACTION_DOWN, center(tapped), tap, tap)
+            send(android.view.MotionEvent.ACTION_UP, center(tapped), tap, tap + 50L)
             capture(scenario)
-            assertTrue("A tap selects its tab ($picks)", picks == listOf(app.lody.android.home.HomeTab.Settings, app.lody.android.home.HomeTab.Schedules))
+            assertTrue("A tap selects its tab ($picks)", picks == listOf(tabs[last], tabs[tapped]))
+        }
+    }
+
+    /** Two sources on one backdrop are a misconfiguration; the inner one must not re-record the layer. */
+    @Test fun nestedSourcesOnOneBackdropRender() {
+        var page = Rect.Zero
+        var inner = Rect.Zero
+        ActivityScenario.launch(ComposerMotionProbeActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    LodyTheme(darkTheme = false) {
+                        val backdrop = rememberLodyBackdrop(Color.White)
+                        CompositionLocalProvider(LocalLodyBackdrop provides backdrop) {
+                            Box(
+                                Modifier.fillMaxSize().lodyBackdropSource(backdrop)
+                                    .onGloballyPositioned { page = it.boundsInWindow() },
+                            ) {
+                                Box(
+                                    Modifier.fillMaxSize().padding(top = 96.dp).lodyBackdropSource(backdrop)
+                                        .background(Color.Black)
+                                        .onGloballyPositioned { inner = it.boundsInWindow() },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            val shot = capture(scenario)
+            val x = shot.width / 2
+            val black = luma(shot.getPixel(x, inner.center.y.toInt()))
+            val white = luma(shot.getPixel(x, page.top.toInt() + 8))
+            assertTrue("Inner source draws once ($black at ${inner.center})", black < 0.05f)
+            assertTrue("Outer page stays ($white at ${page.top})", white > 0.95f)
+        }
+    }
+
+    /** A surface inside the page's own source has no page to sample; it tones the flat page. */
+    @Test fun surfaceInsideItsSourceTonesTheFlatPage() {
+        var capsule = Rect.Zero
+        ActivityScenario.launch(ComposerMotionProbeActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    LodyTheme(darkTheme = false) {
+                        val backdrop = rememberLodyBackdrop(Color.White)
+                        CompositionLocalProvider(
+                            LocalLodyBackdrop provides backdrop,
+                            LocalLodyGlassPage provides Color.White,
+                        ) {
+                            Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop).background(Color.Black)) {
+                                Box(
+                                    Modifier.align(Alignment.Center).size(200.dp, 56.dp)
+                                        .onGloballyPositioned { capsule = it.boundsInWindow() }
+                                        .lodyFloatingCapsule(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            val shot = capture(scenario)
+            val glass = luma(shot.getPixel(capsule.center.x.toInt(), capsule.center.y.toInt()))
+            assertTrue("Glass inside its source tones the flat page, not the black page ($glass)", glass > 0.9f)
+        }
+    }
+
+    /**
+     * Swapping in a different backdrop instance for the same page keeps drawing that page.
+     * Compose runs another placement pass after the modifier update and re-registers the source
+     * itself, so this covers the rendered result, not the source node's eager registration.
+     */
+    @Test fun swappedBackdropKeepsDrawingThePage() {
+        var other by mutableStateOf(false)
+        var capsule = Rect.Zero
+        ActivityScenario.launch(ComposerMotionProbeActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    LodyTheme(darkTheme = false) {
+                        // Two backdrops for one page; switching swaps the instance without moving it.
+                        val first = rememberLodyBackdrop(Color.Black)
+                        val second = rememberLodyBackdrop(Color.Black)
+                        val backdrop = if (other) second else first
+                        CompositionLocalProvider(
+                            LocalLodyBackdrop provides backdrop,
+                            // A flat page unlike either page colour, so a dropped source is visible.
+                            LocalLodyGlassPage provides Color.Red,
+                        ) {
+                            Box(Modifier.fillMaxSize()) {
+                                Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop).background(Color.Black))
+                                Box(
+                                    Modifier.align(Alignment.Center).size(200.dp, 56.dp)
+                                        .onGloballyPositioned { capsule = it.boundsInWindow() }
+                                        .lodyFloatingCapsule(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            capture(scenario)
+            fun toned(): Float {
+                val shot = capture(scenario)
+                return luma(shot.getPixel(capsule.center.x.toInt(), capsule.center.y.toInt()))
+            }
+            val initial = toned()
+            assertTrue("Glass tones the black page ($initial)", initial in 0.45f..0.6f)
+
+            // Replacing the instance builds a new backdrop; the source must register with it.
+            scenario.onActivity { other = true }
+            capture(scenario)
+            capture(scenario)
+            val glass = toned()
+            assertTrue("Glass samples the page after the backdrop changes ($glass)", glass in 0.45f..0.6f)
+        }
+    }
+
+    /** Captures until the page at [x], [y] matches [drawn]; a stale window frame is not the page. */
+    private fun awaitPage(
+        scenario: ActivityScenario<ComposerMotionProbeActivity>, x: Int, y: Int, drawn: (Float) -> Boolean,
+    ): Bitmap {
+        val deadline = android.os.SystemClock.uptimeMillis() + 5_000
+        while (true) {
+            val shot = capture(scenario)
+            if (drawn(luma(shot.getPixel(x, y))) || android.os.SystemClock.uptimeMillis() > deadline) return shot
         }
     }
 

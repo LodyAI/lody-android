@@ -37,10 +37,23 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-/** Indices refer to the rendered list, after family folding, including each header. */
-internal fun projectIndexTargets(sections: List<HomeSection>): List<Int> {
+/**
+ * Indices refer to the rendered list: a section's header, its visible family roots, an empty
+ * Focus's drop hint, and the "Show all" or hidden-count rows the section ends with.
+ */
+internal fun projectIndexTargets(sections: List<HomeSection>, settledExpanded: Boolean = false): List<Int> {
+    val targets = mutableListOf<Int>()
     var index = 0
-    return sections.map { section -> index.also { index += 1 + if (section.collapsed) 0 else section.chats.size } }
+    var open: HomeSection? = null
+    for (slot in StatusMoves.slots(sections, settledExpanded)) {
+        if (slot is ListSlot.Header) {
+            open?.let { index += it.trailerRows }
+            open = slot.section
+            targets += index
+        }
+        index += 1
+    }
+    return targets
 }
 
 /** Capsule-local coordinates; retain the down target inside touch slop, then use absolute cells. */
@@ -93,10 +106,12 @@ internal fun ProjectIndexList(
     enabled: Boolean,
     bottom: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
+    settledExpanded: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val backdrop = LocalLodyBackdrop.current
     if (!enabled || sections.size < 2) {
-        Box(modifier) { content() }
+        Box(modifier.lodyBackdropSource(backdrop)) { content() }
         return
     }
     val dragging by state.interactionSource.collectIsDraggedAsState()
@@ -108,7 +123,7 @@ internal fun ProjectIndexList(
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var foreground by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
-    val targets = remember(sections) { projectIndexTargets(sections) }
+    val targets = remember(sections, settledExpanded) { projectIndexTargets(sections, settledExpanded) }
     val identities = sections.map { it.id }
     var visibility by remember(identities) { mutableStateOf(ProjectIndexVisibility()) }
     var interaction by remember(identities) { mutableIntStateOf(0) }
@@ -167,7 +182,9 @@ internal fun ProjectIndexList(
         }
         val latestSelect by rememberUpdatedState<(Int) -> Unit> { select(it) }
         Box(Modifier.fillMaxSize().clipToBounds()) {
-            content()
+            // The list is the page the index glass samples. Keep the index outside its source
+            // subtree, or the page would record the index's own layers and close a RenderNode cycle.
+            Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) { content() }
             // Availability loss removes the overlay immediately; ordinary linger expiry slides
             // an opaque surface away, without retaining pointer or accessibility targets.
             if (available) AnimatedVisibility(

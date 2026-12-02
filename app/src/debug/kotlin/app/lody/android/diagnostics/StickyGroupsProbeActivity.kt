@@ -34,7 +34,6 @@ import app.lody.android.designsystem.LodyLoadingIndicator
 import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodyTheme
-import app.lody.android.designsystem.lodyBackdropSource
 import app.lody.android.home.ChatAttention
 import app.lody.android.home.ChatItem
 import app.lody.android.home.ChatRowDetail
@@ -150,9 +149,9 @@ class StickyGroupsProbeActivity : ComponentActivity() {
                         val backdrop = app.lody.android.designsystem.rememberLodyBackdrop(page)
                         androidx.compose.runtime.CompositionLocalProvider(app.lody.android.designsystem.LocalLodyBackdrop provides backdrop) {
                             Box(Modifier.fillMaxSize()) {
-                                Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
-                                    HomeList(sections, setOf(ChatRowDetail.Project, ChatRowDetail.PullRequest), PaddingValues(top = 96.dp, bottom = 120.dp), empty = null, onOpenChat = {})
-                                }
+                                // HomeList marks the list as the page source itself; marking it here
+                                // too would nest two sources on one backdrop.
+                                HomeList(sections, setOf(ChatRowDetail.Project, ChatRowDetail.PullRequest), PaddingValues(top = 96.dp, bottom = 120.dp), empty = null, onOpenChat = {})
                                 Box(Modifier.fillMaxSize()) { ChatHeader("Glass review", emptyList(), emptyList(), "current", false, null, {}, {}, {}, { _, _ -> }) }
                                 Box(Modifier.align(Alignment.BottomCenter)) {
                                     var tab by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(app.lody.android.home.HomeTab.Chats) }

@@ -93,6 +93,16 @@ fun rememberLodyBackdrop(pageColor: Color): LodyBackdrop? {
 fun Modifier.lodyBackdropSource(backdrop: LodyBackdrop?): Modifier =
     if (backdrop == null) this else this then BackdropSourceElement(backdrop)
 
+/** Whether this lies under [ancestor] in the same layout tree, [ancestor] itself included. */
+internal fun LayoutCoordinates.isInside(ancestor: LayoutCoordinates): Boolean {
+    var node: LayoutCoordinates? = this
+    while (node != null) {
+        if (node === ancestor) return true
+        node = node.parentCoordinates
+    }
+    return false
+}
+
 /** Glass behind this element's bounds in [shape]; the shadow and outer line reach past them. */
 internal fun Modifier.lodyGlass(backdrop: LodyBackdrop?, shape: Shape, page: Color, night: Boolean, press: Float = 0f): Modifier =
     this then GlassElement(backdrop, shape, page, night, press)
@@ -161,6 +171,9 @@ private data class BackdropSourceElement(val backdrop: LodyBackdrop) : ModifierN
     override fun update(node: BackdropSourceNode) {
         if (node.backdrop !== backdrop) node.release()
         node.backdrop = backdrop
+        // Only the backdrop instance changed; register the coordinates we already hold so
+        // surfaces can sample it without waiting for another placement pass.
+        node.rebind()
         node.invalidateDraw()
     }
     override fun InspectorInfo.inspectableProperties() { name = "lodyBackdropSource" }
@@ -185,9 +198,22 @@ private class BackdropSourceNode(var backdrop: LodyBackdrop) :
         if (backdrop.source === coordinates) backdrop.source = null
     }
 
+    /** Registers the laid-out coordinates with the current backdrop. */
+    fun rebind() {
+        val coordinates = coordinates ?: return
+        backdrop.source = coordinates
+        backdrop.moved.intValue++
+    }
+
     override fun onDetach() = release()
 
     override fun ContentDrawScope.draw() {
+        // A caller can mark a page that already holds a source for the same backdrop. Its content
+        // is inside the outer record already; recording the shared layer again would re-enter it.
+        if (backdrop.recording) {
+            drawContent()
+            return
+        }
         backdrop.recording = true
         try {
             backdrop.layer.record {
@@ -301,6 +327,10 @@ private class GlassNode(
         val source = backdrop.source ?: return null
         val own = coordinates ?: return null
         if (!source.isAttached || !own.isAttached) return null
+        // A surface floating over the page must be drawn outside its source. One nested in it
+        // would place the page's layer inside the surface's own layers, a RenderNode cycle whose
+        // prepare pass recurses until the render thread runs out of stack. Tone a flat page there.
+        if (own.isInside(source)) return null
         // A popup window draws the same page: place it by screen position.
         if (source.findRootCoordinates() !== own.findRootCoordinates()) return own.positionOnScreen() - source.positionOnScreen()
         return source.localPositionOf(own, Offset.Zero)

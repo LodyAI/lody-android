@@ -214,6 +214,8 @@ private class LensHolder {
         val source = backdrop?.source ?: return null
         val own = coordinates ?: return null
         if (backdrop.recording || !source.isAttached || !own.isAttached) return null
+        // Same rule as glass: a lens nested in the page's source would record the page into itself.
+        if (own.isInside(source)) return null
         if (source.findRootCoordinates() !== own.findRootCoordinates()) return null
         return source.localPositionOf(own, Offset.Zero)
     }

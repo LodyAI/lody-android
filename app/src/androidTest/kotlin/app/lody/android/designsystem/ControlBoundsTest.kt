@@ -232,6 +232,7 @@ class ControlBoundsTest {
                         onShortcuts = {},
                         onGitHub = {},
                         onProjects = {},
+                        onMembers = {},
                         onDeferred = {},
                     )
                 }
