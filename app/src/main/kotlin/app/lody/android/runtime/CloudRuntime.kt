@@ -646,6 +646,15 @@ data class QueuedMessage(
     val runConfig: QueuedRunConfig? = null,
 )
 
+/** Ephemeral remote execution phase for an open session (cloning, resuming, starting agent, finalizing). */
+data class LiveSessionStatus(
+    val type: String,
+    val stage: String? = null,
+    val detail: String? = null,
+    val phase: String? = null,
+    val activity: String? = null,
+)
+
 /** [preview]: the session's managed web preview candidate, null without one. */
 data class SessionSnapshot(
     val id: String,
@@ -664,6 +673,7 @@ data class SessionSnapshot(
     val historySync: RoostHistorySync? = null,
     val historyStart: Int? = null,
     val composerTurnKey: String? = null,
+    val liveStatus: LiveSessionStatus? = null,
 )
 sealed interface RuntimeEvent {
     data class ProvidersChanged(val machineId: String) : RuntimeEvent

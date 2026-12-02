@@ -1414,4 +1414,20 @@
     <string name="chat_message_author_source">打开来源会话</string>
     <string name="chat_message_author_on">开启</string>
     <string name="chat_message_author_off">关闭</string>
+    <string name="chat_live_status_cloning_repo">正在克隆仓库…</string>
+    <string name="chat_live_status_preparing_worktree">正在准备工作树…</string>
+    <string name="chat_live_status_worktree_setup">正在运行工作树初始化脚本…</string>
+    <string name="chat_live_status_project_prep_resolve">正在查找项目组仓库…</string>
+    <string name="chat_live_status_project_prep_member">正在准备仓库 %1$d/%2$d · %3$s</string>
+    <string name="chat_live_status_project_prep_submodules">正在检出子模块…</string>
+    <string name="chat_live_status_project_prep_setup">正在运行 %1$s 的初始化脚本…</string>
+    <string name="chat_live_status_preparing_runtime">正在准备 Agent 运行时…</string>
+    <string name="chat_live_status_resuming">正在恢复会话…</string>
+    <string name="chat_live_status_starting_agent">正在启动 Agent 进程…</string>
+    <string name="chat_live_status_connecting_agent">正在连接 Agent 进程…</string>
+    <string name="chat_live_status_creating_agent_session">正在创建 Agent 会话…</string>
+    <string name="chat_live_status_git_identity">正在准备 Git 身份…</string>
+    <string name="chat_live_status_initializing">正在初始化会话…</string>
+    <string name="chat_live_status_finalizing">正在整理回复…</string>
+    <string name="chat_live_status_generating_image">正在生成图片…</string>
 </resources>

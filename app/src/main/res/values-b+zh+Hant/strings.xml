@@ -1392,4 +1392,20 @@
     <string name="chat_message_author_source">開啟來源對話</string>
     <string name="chat_message_author_on">開啟</string>
     <string name="chat_message_author_off">關閉</string>
+    <string name="chat_live_status_cloning_repo">正在複製儲存庫…</string>
+    <string name="chat_live_status_preparing_worktree">正在準備工作樹…</string>
+    <string name="chat_live_status_worktree_setup">正在執行工作樹初始化腳本…</string>
+    <string name="chat_live_status_project_prep_resolve">正在尋找專案組儲存庫…</string>
+    <string name="chat_live_status_project_prep_member">正在準備儲存庫 %1$d/%2$d · %3$s</string>
+    <string name="chat_live_status_project_prep_submodules">正在簽出子模組…</string>
+    <string name="chat_live_status_project_prep_setup">正在執行 %1$s 的初始化腳本…</string>
+    <string name="chat_live_status_preparing_runtime">正在準備 Agent 執行環境…</string>
+    <string name="chat_live_status_resuming">正在恢復對話…</string>
+    <string name="chat_live_status_starting_agent">正在啟動 Agent 行程…</string>
+    <string name="chat_live_status_connecting_agent">正在連線 Agent 行程…</string>
+    <string name="chat_live_status_creating_agent_session">正在建立 Agent 對話…</string>
+    <string name="chat_live_status_git_identity">正在準備 Git 身分…</string>
+    <string name="chat_live_status_initializing">正在初始化對話…</string>
+    <string name="chat_live_status_finalizing">正在整理回覆…</string>
+    <string name="chat_live_status_generating_image">正在生成圖片…</string>
 </resources>

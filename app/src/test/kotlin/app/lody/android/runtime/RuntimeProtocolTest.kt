@@ -428,4 +428,42 @@ class RuntimeProtocolTest {
   assertEquals("plan", applied.third)
   assertEquals(mapOf<String, Any>("fast" to false, "plan" to true, "custom" to "v"), applied.fourth)
  }
+
+ @Test fun sessionEnvelopeParsesLiveStatusAndMapsIntermediateStages() {
+  val body = """{"v":1,"status":"syncing","liveStatus":{"type":"initializing","stage":"resuming","detail":"Resuming agent session"},"entries":[]}"""
+  val snapshot = (RuntimeProtocol.event(JSONObject().put("type", "session").put("sessionId", "s").put("session", body)) as RuntimeEvent.SessionUpdated).snapshot
+  assertEquals(
+   LiveSessionStatus(type = "initializing", stage = "resuming", detail = "Resuming agent session"),
+   snapshot.liveStatus,
+  )
+  assertEquals(
+   app.lody.android.chat.LiveStatusCopy.Resource(app.lody.android.R.string.chat_live_status_resuming),
+   app.lody.android.chat.resolveLiveStatusCopy(snapshot.liveStatus),
+  )
+  assertEquals(
+   app.lody.android.chat.LiveStatusCopy.Resource(app.lody.android.R.string.chat_live_status_starting_agent),
+   app.lody.android.chat.resolveLiveStatusCopy(LiveSessionStatus("initializing", "acp", "Starting agent process")),
+  )
+  assertEquals(
+   app.lody.android.chat.LiveStatusCopy.Resource(app.lody.android.R.string.chat_live_status_cloning_repo),
+   app.lody.android.chat.resolveLiveStatusCopy(LiveSessionStatus("initializing", "git-clone", "Cloning repository")),
+  )
+  assertEquals(
+   app.lody.android.chat.LiveStatusCopy.Resource(app.lody.android.R.string.chat_live_status_preparing_worktree),
+   app.lody.android.chat.resolveLiveStatusCopy(LiveSessionStatus("initializing", "git-clone", "Preparing worktree")),
+  )
+  assertEquals(
+   app.lody.android.chat.LiveStatusCopy.Resource(app.lody.android.R.string.chat_live_status_project_prep_member, listOf(2, 4, "apps/api")),
+   app.lody.android.chat.resolveLiveStatusCopy(LiveSessionStatus("initializing", "git-clone", """lody-project-prep:{"step":"member","done":2,"total":4,"path":"apps/api"}""")),
+  )
+  assertEquals(
+   app.lody.android.chat.LiveStatusCopy.Literal("Downloading Codex runtime 65%"),
+   app.lody.android.chat.resolveLiveStatusCopy(LiveSessionStatus("initializing", "managed-runtime", "Downloading Codex runtime 65%")),
+  )
+  assertEquals(
+   app.lody.android.chat.LiveStatusCopy.Resource(app.lody.android.R.string.chat_live_status_finalizing),
+   app.lody.android.chat.resolveLiveStatusCopy(LiveSessionStatus("running", phase = "finalizing")),
+  )
+  assertNull(app.lody.android.chat.resolveLiveStatusCopy(LiveSessionStatus("running")))
+ }
 }

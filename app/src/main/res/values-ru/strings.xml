@@ -1488,4 +1488,20 @@
     <string name="chat_message_author_source">Открыть исходную переписку</string>
     <string name="chat_message_author_on">Вкл.</string>
     <string name="chat_message_author_off">Выкл.</string>
+    <string name="chat_live_status_cloning_repo">Клонирование репозитория…</string>
+    <string name="chat_live_status_preparing_worktree">Подготовка worktree…</string>
+    <string name="chat_live_status_worktree_setup">Выполнение настройки worktree…</string>
+    <string name="chat_live_status_project_prep_resolve">Поиск репозиториев группы…</string>
+    <string name="chat_live_status_project_prep_member">Подготовка репозиториев %1$d/%2$d · %3$s</string>
+    <string name="chat_live_status_project_prep_submodules">Загрузка подмодулей…</string>
+    <string name="chat_live_status_project_prep_setup">Настройка %1$s…</string>
+    <string name="chat_live_status_preparing_runtime">Подготовка среды агента…</string>
+    <string name="chat_live_status_resuming">Возобновление сессии…</string>
+    <string name="chat_live_status_starting_agent">Запуск процесса агента…</string>
+    <string name="chat_live_status_connecting_agent">Подключение к агенту…</string>
+    <string name="chat_live_status_creating_agent_session">Создание сессии агента…</string>
+    <string name="chat_live_status_git_identity">Определение профиля Git…</string>
+    <string name="chat_live_status_initializing">Инициализация сессии…</string>
+    <string name="chat_live_status_finalizing">Завершение…</string>
+    <string name="chat_live_status_generating_image">Генерация изображения…</string>
 </resources>

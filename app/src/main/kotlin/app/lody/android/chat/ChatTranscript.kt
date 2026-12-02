@@ -209,6 +209,8 @@ fun ChatTranscript(
     respondPermission: PermissionResponder? = null,
     /** Multi-turn selection mode for Share as image; null during ordinary reading. */
     shareSelection: TranscriptShareSelection? = null,
+    /** Fine-grained remote execution phase (cloning, resuming, starting agent, finalizing). */
+    liveStatusLabel: String? = null,
 ) {
     // Only an actual drag leaves follow mode. Programmatic positioning and IME layout
     // changes must not look like the reader scrolled away from the end.
@@ -338,8 +340,13 @@ fun ChatTranscript(
             transcriptRows(
                 entries, open, toggle, details, openTasks, openFiles, actions, currentSessionId,
                 relatedSessions, navigateSession, onForgetPending, onRetryPending, retryablePendingIds, meId, decideProposal,
-                inspectProposal, openSchedule, proposalReads, failureActions, respondPermission, shareSelection,
+                inspectProposal, openSchedule, proposalReads, failureActions, respondPermission, shareSelection, liveStatusLabel,
             )
+            if (liveStatusLabel != null && entries.isNotEmpty() && entries.none { it is ChatEntry.Assistant && it.working }) {
+                item(key = "session#live-status", contentType = "live") {
+                    LiveStatus(thinking = false, modifier = Modifier.animateItem(), statusLabel = liveStatusLabel)
+                }
+            }
         }
         // A small stable end anchor avoids enormous scroll offsets and measuring the
         // whole final Markdown block merely to discover its bottom.
@@ -408,6 +415,7 @@ private fun LazyListScope.transcriptRows(
     failureActions: FailureActions?,
     respondPermission: PermissionResponder?,
     shareSelection: TranscriptShareSelection?,
+    liveStatusLabel: String?,
 ) {
         entries.forEach { entry ->
             val rowScope: LazyListScope = if (shareSelection != null) {
@@ -458,7 +466,9 @@ private fun LazyListScope.transcriptRows(
                         if (entry.working) {
                             val last = layout.blocks.lastOrNull()
                             val thinking = last is TurnLayout.Activity && last.items.lastOrNull() is TurnItem.Thought
-                            item(key = "${entry.id}#live", contentType = "live") { LiveStatus(thinking, Modifier.animateItem()) }
+                            item(key = "${entry.id}#live", contentType = "live") {
+                                LiveStatus(thinking, Modifier.animateItem(), statusLabel = liveStatusLabel)
+                            }
                         }
                         turnOutput(entry, onOpenTasks, onOpenFiles)
                         turnFooter(entry, actions)

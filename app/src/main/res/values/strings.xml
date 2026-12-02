@@ -1445,4 +1445,20 @@
     <string name="chat_message_author_source">Open source conversation</string>
     <string name="chat_message_author_on">On</string>
     <string name="chat_message_author_off">Off</string>
+    <string name="chat_live_status_cloning_repo">Cloning repository…</string>
+    <string name="chat_live_status_preparing_worktree">Preparing worktree…</string>
+    <string name="chat_live_status_worktree_setup">Running worktree setup…</string>
+    <string name="chat_live_status_project_prep_resolve">Finding group repositories…</string>
+    <string name="chat_live_status_project_prep_member">Preparing repositories %1$d/%2$d · %3$s</string>
+    <string name="chat_live_status_project_prep_submodules">Checking out submodules…</string>
+    <string name="chat_live_status_project_prep_setup">Running setup for %1$s…</string>
+    <string name="chat_live_status_preparing_runtime">Preparing agent runtime…</string>
+    <string name="chat_live_status_resuming">Resuming session…</string>
+    <string name="chat_live_status_starting_agent">Starting agent process…</string>
+    <string name="chat_live_status_connecting_agent">Connecting to agent…</string>
+    <string name="chat_live_status_creating_agent_session">Creating agent session…</string>
+    <string name="chat_live_status_git_identity">Resolving Git identity…</string>
+    <string name="chat_live_status_initializing">Initializing session…</string>
+    <string name="chat_live_status_finalizing">Finalizing…</string>
+    <string name="chat_live_status_generating_image">Generating image…</string>
 </resources>

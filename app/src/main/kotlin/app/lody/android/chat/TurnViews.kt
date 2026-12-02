@@ -295,7 +295,7 @@ internal fun Disclosure(label: String, expanded: Boolean, modifier: Modifier = M
 
 /** Text-only live status at the end of a running turn. */
 @Composable
-internal fun LiveStatus(thinking: Boolean, modifier: Modifier = Modifier) {
+internal fun LiveStatus(thinking: Boolean, modifier: Modifier = Modifier, statusLabel: String? = null) {
     val colors = LodyTheme.colors
     Row(
         modifier.fillMaxWidth().padding(horizontal = TranscriptMargin, vertical = LodySpacing.sm),
@@ -303,13 +303,84 @@ internal fun LiveStatus(thinking: Boolean, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
     ) {
         Text(
-            stringResource(if (thinking) R.string.chat_activity_thinking else R.string.chat_working),
+            statusLabel ?: stringResource(if (thinking) R.string.chat_activity_thinking else R.string.chat_working),
             style = LodyTheme.typography.footnote,
             color = colors.textTertiary,
             modifier = Modifier.shimmer(),
         )
     }
 }
+
+private const val PROJECT_PREP_PREFIX = "lody-project-prep:"
+
+/** Maps a structured remote `SessionLiveStatus` into a localized string resource or verbatim runtime detail. */
+internal sealed interface LiveStatusCopy {
+    data class Resource(val resId: Int, val args: List<Any> = emptyList()) : LiveStatusCopy
+    data class Literal(val text: String) : LiveStatusCopy
+}
+
+internal fun resolveLiveStatusCopy(status: app.lody.android.runtime.LiveSessionStatus?): LiveStatusCopy? {
+    if (status == null) return null
+    return when (status.type) {
+        "initializing" -> when (status.stage) {
+            "git-clone" -> projectPrepCopy(status.detail) ?: when (status.detail) {
+                "Preparing worktree" -> LiveStatusCopy.Resource(R.string.chat_live_status_preparing_worktree)
+                "Running worktree setup" -> LiveStatusCopy.Resource(R.string.chat_live_status_worktree_setup)
+                else -> LiveStatusCopy.Resource(R.string.chat_live_status_cloning_repo)
+            }
+            "managed-runtime" -> status.detail?.takeIf { it.isNotBlank() }?.let { LiveStatusCopy.Literal(it) }
+                ?: LiveStatusCopy.Resource(R.string.chat_live_status_preparing_runtime)
+            "resuming" -> if (status.detail == "Resolving agent runtime") {
+                LiveStatusCopy.Resource(R.string.chat_live_status_preparing_runtime)
+            } else {
+                LiveStatusCopy.Resource(R.string.chat_live_status_resuming)
+            }
+            "acp" -> when (status.detail) {
+                "Resolving agent runtime" -> LiveStatusCopy.Resource(R.string.chat_live_status_preparing_runtime)
+                "Negotiating ACP capabilities" -> LiveStatusCopy.Resource(R.string.chat_live_status_connecting_agent)
+                "Creating ACP session" -> LiveStatusCopy.Resource(R.string.chat_live_status_creating_agent_session)
+                else -> LiveStatusCopy.Resource(R.string.chat_live_status_starting_agent)
+            }
+            else -> if (status.detail == "Resolving Git identity") {
+                LiveStatusCopy.Resource(R.string.chat_live_status_git_identity)
+            } else {
+                LiveStatusCopy.Resource(R.string.chat_live_status_initializing)
+            }
+        }
+        "running" -> when {
+            status.phase == "finalizing" -> LiveStatusCopy.Resource(R.string.chat_live_status_finalizing)
+            status.activity == "image_generation" -> LiveStatusCopy.Resource(R.string.chat_live_status_generating_image)
+            else -> null
+        }
+        else -> null
+    }
+}
+
+private fun projectPrepCopy(detail: String?): LiveStatusCopy? {
+    if (detail == null || !detail.startsWith(PROJECT_PREP_PREFIX)) return null
+    val parsed = runCatching { org.json.JSONObject(detail.removePrefix(PROJECT_PREP_PREFIX)) }.getOrNull() ?: return null
+    return when (parsed.optString("step")) {
+        "resolve" -> LiveStatusCopy.Resource(R.string.chat_live_status_project_prep_resolve)
+        "member" -> LiveStatusCopy.Resource(
+            R.string.chat_live_status_project_prep_member,
+            listOf(parsed.optInt("done"), parsed.optInt("total"), parsed.optString("path")),
+        )
+        "submodules" -> LiveStatusCopy.Resource(R.string.chat_live_status_project_prep_submodules)
+        "setup" -> LiveStatusCopy.Resource(
+            R.string.chat_live_status_project_prep_setup,
+            listOf(parsed.optString("path")),
+        )
+        else -> null
+    }
+}
+
+@Composable
+internal fun rememberLiveStatusLabel(status: app.lody.android.runtime.LiveSessionStatus?): String? =
+    when (val copy = resolveLiveStatusCopy(status)) {
+        null -> null
+        is LiveStatusCopy.Literal -> copy.text
+        is LiveStatusCopy.Resource -> if (copy.args.isEmpty()) stringResource(copy.resId) else stringResource(copy.resId, *copy.args.toTypedArray())
+    }
 
 /**
  * One tool step as a sentence: the verb in its tense ("Ran" / "Running"), then its target — a

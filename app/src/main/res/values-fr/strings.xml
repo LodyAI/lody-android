@@ -1456,4 +1456,20 @@
     <string name="chat_message_author_source">Ouvrir la conversation source</string>
     <string name="chat_message_author_on">Activé</string>
     <string name="chat_message_author_off">Désactivé</string>
+    <string name="chat_live_status_cloning_repo">Clonage du dépôt…</string>
+    <string name="chat_live_status_preparing_worktree">Préparation du worktree…</string>
+    <string name="chat_live_status_worktree_setup">Exécution de la configuration du worktree…</string>
+    <string name="chat_live_status_project_prep_resolve">Recherche des dépôts du groupe…</string>
+    <string name="chat_live_status_project_prep_member">Préparation des dépôts %1$d/%2$d · %3$s</string>
+    <string name="chat_live_status_project_prep_submodules">Extraction des sous-modules…</string>
+    <string name="chat_live_status_project_prep_setup">Configuration de %1$s…</string>
+    <string name="chat_live_status_preparing_runtime">Préparation du runtime de l’agent…</string>
+    <string name="chat_live_status_resuming">Reprise de la session…</string>
+    <string name="chat_live_status_starting_agent">Démarrage du processus agent…</string>
+    <string name="chat_live_status_connecting_agent">Connexion à l’agent…</string>
+    <string name="chat_live_status_creating_agent_session">Création de la session agent…</string>
+    <string name="chat_live_status_git_identity">Résolution de l’identité Git…</string>
+    <string name="chat_live_status_initializing">Initialisation de la session…</string>
+    <string name="chat_live_status_finalizing">Finalisation…</string>
+    <string name="chat_live_status_generating_image">Génération de l’image…</string>
 </resources>

@@ -810,5 +810,18 @@
     "commit": "9731c4d067608b4a32b9d8ab4d5a7a0fa7531281",
     "pullRequest": "https://github.com/LodyAI/lody-ios/pull/254",
     "note": "Complete verbatim iOS cloud-runtime export at this commit includes both Today cross-day moves with linked undo and the new-session latency improvements from lody-ios #262. The Roost authoring paths are omitted. Dependencies and licenses are unchanged."
+  },
+  "sessionLiveStatus": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "66085ff43f9414e8cc27d6d55d8a4064cf24e63c",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/267",
+    "files": [
+      "src/models/session.ts",
+      "src/runtime/machine-presence.ts",
+      "src/runtime/project.ts",
+      "src/runtime/session.ts",
+      "src/runtime/index.ts"
+    ],
+    "note": "Preserves structured ephemeral session presence (initializing stages git-clone / managed-runtime / acp / resuming with detail, running finalizing / image_generation) in machine-presence.ts and attaches liveStatus onto SessionSnapshot envelopes so mobile chat UIs surface remote repository cloning, worktree setup, runtime downloads, process startup, and session resume instead of a generic connecting label. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
   }
 }

@@ -1392,4 +1392,20 @@
     <string name="chat_message_author_source">원본 대화 열기</string>
     <string name="chat_message_author_on">켜짐</string>
     <string name="chat_message_author_off">꺼짐</string>
+    <string name="chat_live_status_cloning_repo">저장소 복제 중…</string>
+    <string name="chat_live_status_preparing_worktree">워크트리 준비 중…</string>
+    <string name="chat_live_status_worktree_setup">워크트리 설정 스크립트 실행 중…</string>
+    <string name="chat_live_status_project_prep_resolve">그룹 저장소 찾는 중…</string>
+    <string name="chat_live_status_project_prep_member">저장소 준비 중 %1$d/%2$d · %3$s</string>
+    <string name="chat_live_status_project_prep_submodules">서브모듈 체크아웃 중…</string>
+    <string name="chat_live_status_project_prep_setup">%1$s 설정 실행 중…</string>
+    <string name="chat_live_status_preparing_runtime">에이전트 런타임 준비 중…</string>
+    <string name="chat_live_status_resuming">세션 재개 중…</string>
+    <string name="chat_live_status_starting_agent">에이전트 프로세스 시작 중…</string>
+    <string name="chat_live_status_connecting_agent">에이전트에 연결 중…</string>
+    <string name="chat_live_status_creating_agent_session">에이전트 세션 생성 중…</string>
+    <string name="chat_live_status_git_identity">Git 신원 확인 중…</string>
+    <string name="chat_live_status_initializing">세션 초기화 중…</string>
+    <string name="chat_live_status_finalizing">마무리 중…</string>
+    <string name="chat_live_status_generating_image">이미지 생성 중…</string>
 </resources>

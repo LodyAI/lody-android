@@ -132,6 +132,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     BackHandler(onBack = onBack)
     var retry by remember(id, scope) { mutableIntStateOf(0) }
     var status by remember(id, scope) { mutableStateOf("syncing") }
+    var liveStatus by remember(id, scope) { mutableStateOf<app.lody.android.runtime.LiveSessionStatus?>(null) }
     var sendReady by remember(id, scope) { mutableStateOf(false) }
     var controlReady by remember(id, scope) { mutableStateOf(false) }
     var manualReconnect by remember(id, scope) { mutableStateOf(false) }
@@ -289,6 +290,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 historyLoading = snapshot.historyLoading
                 billableTurns = snapshot.billableTurnCount
                 status = snapshot.status
+                liveStatus = snapshot.liveStatus
                 sendReady = snapshot.sendReady
                 controlReady = snapshot.controlReady
                 historySync = snapshot.historySync
@@ -2030,6 +2032,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom))
                     .onSizeChanged { columnHeightPx = it.height },
             )
+            val closedOrDraft = context.session?.isTabClosed == true || creationUnconfirmed || isDraftTab
+            val liveStatusLabel = if (closedOrDraft) null else rememberLiveStatusLabel(liveStatus)
             val top = headerRoom
             ScopedBottomInset({ with(density) { bottomDockHeightPx.toDp() } + LodySpacing.md }) { bottomInset ->
                 // The header, overlays and bottom dock float over this content; their glass samples it.
@@ -2088,11 +2092,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 repository.respondPermission(scope, id, entryId, itemId, requestId, optionId, answers)
                             }) else null,
                             shareSelection = transcriptShareSelection,
+                            liveStatusLabel = liveStatusLabel,
                         ) }
                 }
                 }
             }
-            val closedOrDraft = context.session?.isTabClosed == true || creationUnconfirmed || isDraftTab
             val historyLabel = if (closedOrDraft) null else historySync?.let { historySyncLabel(it) }
             val connectionSlot = when {
                 closedOrDraft -> null
@@ -2110,7 +2114,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 val paused = connectionSlot == "paused"
                                 val connectionLabel = when (connectionSlot) {
                                     "paused" -> stringResource(R.string.chat_connection_paused)
-                                    "connecting" -> stringResource(R.string.chat_connection_connecting)
+                                    "connecting" -> liveStatusLabel ?: stringResource(R.string.chat_connection_connecting)
                                     else -> null
                                 }
                                 val statusLabel = listOfNotNull(historyLabel, connectionLabel).joinToString("\n")

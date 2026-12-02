@@ -200,6 +200,16 @@ internal object RuntimeProtocol {
                 )
             }.orEmpty()
             val status = envelope.text("status")
+            val liveStatus = envelope.optJSONObject("liveStatus")?.let { raw ->
+                val type = (raw.opt("type") as? String)?.takeIf { it.isNotBlank() } ?: return@let null
+                LiveSessionStatus(
+                    type = type,
+                    stage = (raw.opt("stage") as? String)?.takeIf { it.isNotBlank() },
+                    detail = (raw.opt("detail") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                    phase = (raw.opt("phase") as? String)?.takeIf { it.isNotBlank() },
+                    activity = (raw.opt("activity") as? String)?.takeIf { it.isNotBlank() },
+                )
+            }
             RuntimeEvent.SessionUpdated(SessionSnapshot(
                 id = message.text("sessionId"),
                 status = status,
@@ -216,6 +226,7 @@ internal object RuntimeProtocol {
                 historySync = envelope.optJSONObject("historySync")?.let(::historySync),
                 historyStart = (message.opt("historyStart") as? Number)?.toInt()?.takeIf { it >= 0 },
                 composerTurnKey = (envelope.opt("composerTurnKey") as? String)?.takeIf { it.isNotBlank() },
+                liveStatus = liveStatus,
             ))
         }
         "catalog" -> {

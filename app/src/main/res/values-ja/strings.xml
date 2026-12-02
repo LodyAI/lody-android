@@ -1392,4 +1392,20 @@
     <string name="chat_message_author_source">元の会話を開く</string>
     <string name="chat_message_author_on">オン</string>
     <string name="chat_message_author_off">オフ</string>
+    <string name="chat_live_status_cloning_repo">リポジトリをクローン中…</string>
+    <string name="chat_live_status_preparing_worktree">ワークツリーを準備中…</string>
+    <string name="chat_live_status_worktree_setup">ワークツリーのセットアップを実行中…</string>
+    <string name="chat_live_status_project_prep_resolve">グループのリポジトリを検索中…</string>
+    <string name="chat_live_status_project_prep_member">リポジトリを準備中 %1$d/%2$d · %3$s</string>
+    <string name="chat_live_status_project_prep_submodules">サブモジュールをチェックアウト中…</string>
+    <string name="chat_live_status_project_prep_setup">%1$s のセットアップを実行中…</string>
+    <string name="chat_live_status_preparing_runtime">エージェントランタイムを準備中…</string>
+    <string name="chat_live_status_resuming">セッションを再開中…</string>
+    <string name="chat_live_status_starting_agent">エージェントプロセスを起動中…</string>
+    <string name="chat_live_status_connecting_agent">エージェントに接続中…</string>
+    <string name="chat_live_status_creating_agent_session">エージェントセッションを作成中…</string>
+    <string name="chat_live_status_git_identity">Git ID を確認中…</string>
+    <string name="chat_live_status_initializing">セッションを初期化中…</string>
+    <string name="chat_live_status_finalizing">仕上げ中…</string>
+    <string name="chat_live_status_generating_image">画像を生成中…</string>
 </resources>
