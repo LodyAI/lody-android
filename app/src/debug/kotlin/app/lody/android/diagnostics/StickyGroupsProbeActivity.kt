@@ -86,7 +86,7 @@ class StickyGroupsProbeActivity : ComponentActivity() {
                             Text("Jellyfish Loading · Size-Adaptive", style = type.headline, color = colors.textPrimary)
 
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("HomeSyncPill (24 dp · Point Cloud)", style = type.footnote, color = colors.textSecondary)
+                                Text("HomeSyncPill (30 dp · Point Cloud)", style = type.footnote, color = colors.textSecondary)
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     HomeSyncPill(HomeSyncShown.Syncing)
                                     HomeSyncPill(HomeSyncShown.Connecting)

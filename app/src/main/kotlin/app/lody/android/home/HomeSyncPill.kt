@@ -30,8 +30,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import app.lody.android.R
-import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
@@ -97,7 +97,8 @@ private fun Pill(shown: HomeSyncShown) {
         HomeSyncShown.Connecting -> stringResource(R.string.home_connecting) to colors.textSecondary
         HomeSyncShown.Recovered -> stringResource(R.string.home_connected) to colors.successDefault
     }
-    val markSize = LodyIconSize.lg
+    // A touch larger than LodyIconSize.xl (28 dp) so the mark reads beside the 13 sp label.
+    val markSize = 30.dp
     Row(
         modifier = Modifier
             .height(LodySize.touchTarget)
@@ -105,7 +106,7 @@ private fun Pill(shown: HomeSyncShown) {
             .semantics { liveRegion = LiveRegionMode.Polite }
             .padding(horizontal = LodySpacing.md),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs + LodySpacing.xxs),
+        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xxs),
     ) {
         when (shown) {
             HomeSyncShown.Syncing, HomeSyncShown.Connecting -> app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(markSize))
