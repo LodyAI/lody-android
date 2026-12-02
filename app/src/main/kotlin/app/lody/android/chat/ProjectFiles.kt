@@ -50,6 +50,7 @@ import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodyLoadingIndicator
 import app.lody.android.designsystem.LodySpacing
+import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.runtime.CatalogSession
 import app.lody.android.runtime.DirectoryListing
@@ -214,7 +215,7 @@ private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListi
     val title = if (path.isEmpty()) stringResource(R.string.files_title) else path.substringAfterLast('/')
     PageHeader(title, path.substringBeforeLast('/', ""), back)
     when (val current = state) {
-        Loaded.Loading -> Centered { LodyLoadingIndicator(Modifier.size(LodyIconSize.md), color = colors.iconTertiary) }
+        Loaded.Loading -> Centered { LodyLoadingIndicator(Modifier.size(LodySize.controlLg)) }
         Loaded.Failed -> Notice(stringResource(R.string.files_error_folder)) { attempt++ }
         is Loaded.Ready -> {
             val entries = current.value.entries
@@ -305,7 +306,7 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
         }
     }
     when (val current = state) {
-        Loaded.Loading -> Centered { LodyLoadingIndicator(Modifier.size(LodyIconSize.md), color = colors.iconTertiary) }
+        Loaded.Loading -> Centered { LodyLoadingIndicator(Modifier.size(LodySize.controlLg)) }
         Loaded.Failed -> Notice(stringResource(error ?: R.string.files_error_read)) { attempt++ }
         is Loaded.Ready -> if (source) {
             val code = type.footnote.copy(fontFamily = type.code.fontFamily)

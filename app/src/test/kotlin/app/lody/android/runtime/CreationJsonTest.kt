@@ -73,6 +73,18 @@ class CreationJsonTest {
         assertFalse(json.has("userId")); assertFalse(json.has("workspaceId")); assertFalse(json.has("projectId"))
     }
 
+    @Test fun anAttachmentOnlyCreationCarriesItsLocalizedDraftTitle() {
+        val request = CreateRequest("s", "t", null, "m", "a", "", null, false, null, null, null, title = "New chat")
+        assertEquals("New chat", CreationJson.request(request).getString("title"))
+        assertFalse(CreationJson.request(request.copy(title = null)).has("title"))
+    }
+
+    @Test fun aCreationCarriesTheShownPromptForItsTitle() {
+        val request = CreateRequest("s", "t", null, "m", "a", "@role:r fix", null, false, null, null, null, displayText = "🧪 Reviewer fix")
+        assertEquals("🧪 Reviewer fix", CreationJson.request(request).getString("displayText"))
+        assertFalse(CreationJson.request(request.copy(displayText = null)).has("displayText"))
+    }
+
     @Test fun agentRolesKeepPinsAsStringsOrBooleansAndDefaultTheEmoji() {
         val json = JSONObject("""{"roles":[{"id":"r","name":"Reviewer","revision":3,"targets":[{"machineId":"m","agentConfigId":"a","state":"configured",
           "runConfig":{"modelId":"opus","configOptionValues":{"reasoning_effort":"high","plan_mode":true,"nested":{"x":1}}}}]}]}""")

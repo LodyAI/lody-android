@@ -50,6 +50,7 @@ import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodyLoadingIndicator
 import app.lody.android.designsystem.LodySpacing
+import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.runtime.RuntimeScope
 import kotlinx.coroutines.CancellationException
@@ -344,7 +345,7 @@ fun MarkdownAttachmentSheet(file: SessionFileRef, opener: SessionFileOpener, onD
             }
             when (val current = state) {
                 FileLoad.Loading -> Box(Modifier.fillMaxWidth().padding(LodySpacing.xl), contentAlignment = Alignment.Center) {
-                    LodyLoadingIndicator(Modifier.size(LodyIconSize.md), color = colors.iconTertiary)
+                    LodyLoadingIndicator(Modifier.size(LodySize.controlLg))
                 }
                 is FileLoad.Failed -> Column(Modifier.fillMaxWidth().padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg), verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
                     Text(stringResource(SessionFiles.message(current.code)), style = type.subhead, color = colors.textSecondary)

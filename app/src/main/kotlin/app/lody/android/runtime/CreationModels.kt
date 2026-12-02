@@ -143,7 +143,7 @@ data class CreateRequest(
     /** Option values the Role pins beyond model / mode / effort (strings or booleans). */
     val configOptionValues: Map<String, Any> = emptyMap(),
     val attachments: List<org.json.JSONObject> = emptyList(),
-    /** The prompt as the composer showed it (references as their chips' labels); display only. */
+    /** The prompt as the composer showed it (references as their chips' labels); titles the chat and fills the local bubble. */
     val displayText: String? = null,
     /** The chips' ranges in [displayText]. */
     val displayReferences: List<MessageReference> = emptyList(),
@@ -151,7 +151,24 @@ data class CreateRequest(
     val parentSessionId: String? = null,
     /** Explicit per-turn MCP server IDs (including empty list to disable all); null lets the runtime fall back to defaults. */
     val mcpServerIds: List<String>? = null,
-)
+    /** Draft title for an attachment-only first turn, whose text is empty; the runtime refuses an empty title (iOS `session.newTitle`). */
+    val title: String? = null,
+) {
+    /** The title to show before the cloud session lands: the shown prompt, else the wire text, else the draft title. */
+    val optimisticTitle: String
+        get() = draftChatTitle(displayText?.takeIf { it.isNotEmpty() } ?: text, title.orEmpty())
+}
+
+/**
+ * The created session's title, matching iOS `CreateDraftRecord.title` and the runtime's
+ * `draftTitle`: the first non-empty line, at most 24 Unicode scalars, else [fallback].
+ */
+internal fun draftChatTitle(source: String, fallback: String): String {
+    val line = source.trim().split('\n').firstOrNull { it.isNotEmpty() }?.trim().orEmpty()
+    if (line.isEmpty()) return fallback
+    if (line.codePointCount(0, line.length) <= 24) return line
+    return line.substring(0, line.offsetByCodePoints(0, 24)) + "…"
+}
 
 /** What one machine target of an Agent Role pins (runtime listing; secrets never cross). */
 data class RoleRunConfig(val modelId: String? = null, val modeId: String? = null, val options: Map<String, Any> = emptyMap())

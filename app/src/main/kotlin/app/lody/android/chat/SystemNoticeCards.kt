@@ -143,7 +143,7 @@ private fun NoticeRow(
         verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs),
     ) {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
-            if (running) LodyLoadingIndicator(Modifier.padding(top = 2.dp).size(LodyIconSize.sm), color = colors.iconTertiary)
+            if (running) LodyLoadingIndicator(Modifier.padding(top = 2.dp).size(LodyIconSize.sm))
             else Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.padding(top = 2.dp).size(LodyIconSize.sm))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs)) {
                 Text(title, style = LodyTheme.typography.subhead, color = if (danger) colors.dangerDefault else colors.textSecondary)

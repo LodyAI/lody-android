@@ -5,6 +5,7 @@ import './abort-signal-timeout.mjs';
 import {expandMentions} from '../vendor/cloud-runtime/src/runtime/mention-expansion.ts';
 import {expandShortcuts} from '../vendor/cloud-runtime/src/runtime/prompt-shortcuts.ts';
 import {sessionMcpSelection} from '../vendor/cloud-runtime/src/runtime/mcp.ts';
+import {sessionMcpSelectionWithCatalogFallback} from './mcp-selection.mjs';
 import {referenceSpans} from '../vendor/cloud-runtime/src/protocol/message-references.ts';
 import {contractBridge} from './contract-bridge.mjs';
 import '../vendor/cloud-runtime/src/runtime/index.ts';
@@ -124,15 +125,22 @@ const sendWithReferences = ({quotes,quoteMain,projectMcpKey,...args}, signal) =>
  return quotes?.length ? appendMessageQuotes(expanded,spans,quotes) : {text:expanded,spans};
 },
 // A conversation's first turn takes the workspace's default MCP servers; later turns keep their
-// persisted selection, [] included (the shared `sendTurn` handler, iOS #156).
+// persisted selection, [] included (the shared `sendTurn` handler, iOS #156). As on iOS, a
+// transient settings read falls back to the runtime's synced workspace replica instead of failing
+// the first turn; the shared `mcpCatalog` command performs exactly that replica-backed read.
 persisted => {
  const workspaceId=identity.workspaceId;
  const mcpTimeout=AbortSignal.timeout(15000);
- return sessionMcpSelection(workspaceId, async () => {
-  const value=await runtime.requestGrant();
-  if(identity?.workspaceId!==workspaceId)throw Error('workspace_changed');
-  return value;
- }, persisted, signal ? AbortSignal.any([signal, mcpTimeout]) : mcpTimeout, undefined, projectMcpKey);
+ return sessionMcpSelectionWithCatalogFallback(
+  () => sessionMcpSelection(workspaceId, async () => {
+   const value=await runtime.requestGrant();
+   if(identity?.workspaceId!==workspaceId)throw Error('workspace_changed');
+   return value;
+  }, persisted, signal ? AbortSignal.any([signal, mcpTimeout]) : mcpTimeout, undefined, projectMcpKey),
+  () => runtime.mcpCatalog({workspaceId}),
+  persisted,
+  projectMcpKey,
+ );
 }, signal);
 globalThis.androidDispatch=createDispatcher(core,emit,{...cloud,...createCommands(runtime,sendWithReferences,()=>identity),...scheduleCommands(runtime,()=>identity),...proposalCommands(runtime,()=>identity),...providerCommands(runtime,()=>identity),...roleCommands(runtime,()=>identity),...shortcutCommands(runtime,()=>identity),...todayCommands(runtime,()=>identity),...detail});
 emit({type:'hostReady',protocol:HOST_PROTOCOL,capabilities:[...CORE_CAPABILITIES,'connect','grant','watchSession','closeSession','loadOlderSession','forgetPendingInput','retryPendingInput','creationOptions','createAndSend','sendText','turnQuota','itemDetail','createTab','turnDiff','workspaceChanges','fileDiff','listDir','readFile','conversationShareMessages','controlTurn','manageMessageQueue','respondPermission','agentRoles','mcpCatalog','mentionCatalog','localProjects','shortcutBody','projectGroups','messageAction','setTabClosed','unlinkPullRequest','archiveSession','statusViewCommand','snoozePresets','markSessionRead','markSessionUnread','schedules','scheduleDetail','scheduleCommand','sessionLiveStatus','decideProposal','inspectProposal','agentProviders','agentProviderDetail','agentProviderProbe','agentProviderAuth','agentProviderOperation','agentRoleSettings','shortcutSettings','sessionPreview','iosSimulatorControl','androidEmulatorControl','machineTokenReply','todayListDates','todayOpenPage','todayClosePage','todayCloseAll','todayGetSubtree','todayCommand','todayExtract','todayAppendSession']});

@@ -210,6 +210,7 @@ fun CreateSessionScreen(
     val application = context.applicationContext as app.lody.android.LodyApplication
     var attachments by remember(runtimeScope) { mutableStateOf<List<PendingAttachment>>(emptyList()) }
     val uploadFailed = stringResource(R.string.chat_attach_failed)
+    val draftTitle = stringResource(R.string.create_title)
     val resources = androidx.compose.ui.platform.LocalResources.current
     val attachLimit = stringResource(R.string.chat_attach_limit)
     var attachMenu by remember { mutableStateOf(false) }
@@ -396,6 +397,8 @@ fun CreateSessionScreen(
                 agentRoleId = activeRole?.role?.id,
                 configOptionValues = optionValues,
                 mcpServerIds = if (mcpOverride != null || mcpCatalog != null) selectedMcpIds else null,
+                // An attachment-only first turn has no text; native supplies the draft title.
+                title = draftTitle.takeIf { prompt.isBlank() },
             ).let { request ->
                 // The first bubble shows the prompt as composed, chips included, not its tokens.
                 val (shown, references) = mentions.shown(prompt)

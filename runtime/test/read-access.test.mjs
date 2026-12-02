@@ -268,19 +268,19 @@ test('the credential-free WebSocket probe is readable only when the socket is en
 test('validated shardHostSuffix admits only allowlisted shard origins for scoped /ds/lody requests',async()=>{
  const calls=[];
  const access=createReadAccess(async request=>{calls.push(request.url);return new Response('ok');},()=>{},{NativeWebSocket:class{}});
- access.configure({gatewayBaseUrl:'https://api.streams-api-x.loro.dev',workspaceId:'workspace',shardHostSuffix:'streams-api-x.loro.dev'});
- assert.equal(await (await access.fetch('https://control-a.streams-api-x.loro.dev/ds/lody/workspace%3Ameta/bootstrap')).text(),'ok');
- assert.equal(await (await access.fetch('https://write-d.streams-api-x.loro.dev/ds/lody/workspace%3As%3As1',{method:'POST'})).text(),'ok');
- assert.equal(await (await access.fetch('https://api-b.streams-api-x.loro.dev/ds/lody/workspace%3Amf%3Am1')).text(),'ok');
- assert.equal(await (await access.fetch('https://presence.streams-api-x.loro.dev/ds/lody/workspace%3Ameta?ephemeral=presence')).text(),'ok');
- await assert.rejects(access.fetch('https://evil-a.streams-api-x.loro.dev/ds/lody/workspace%3Ameta'),/network_denied/);
- await assert.rejects(access.fetch('https://control-a.streams-api-x.loro.dev/ds/lody/other%3Ameta'),/network_denied/);
- await assert.rejects(access.fetch('https://control-a.streams-api-x.loro.dev/ds/ws'),/network_denied/);
+ access.configure({gatewayBaseUrl:'https://api.streams.example.org',workspaceId:'workspace',shardHostSuffix:'streams.example.org'});
+ assert.equal(await (await access.fetch('https://control-a.streams.example.org/ds/lody/workspace%3Ameta/bootstrap')).text(),'ok');
+ assert.equal(await (await access.fetch('https://write-d.streams.example.org/ds/lody/workspace%3As%3As1',{method:'POST'})).text(),'ok');
+ assert.equal(await (await access.fetch('https://api-b.streams.example.org/ds/lody/workspace%3Amf%3Am1')).text(),'ok');
+ assert.equal(await (await access.fetch('https://presence.streams.example.org/ds/lody/workspace%3Ameta?ephemeral=presence')).text(),'ok');
+ await assert.rejects(access.fetch('https://evil-a.streams.example.org/ds/lody/workspace%3Ameta'),/network_denied/);
+ await assert.rejects(access.fetch('https://control-a.streams.example.org/ds/lody/other%3Ameta'),/network_denied/);
+ await assert.rejects(access.fetch('https://control-a.streams.example.org/ds/ws'),/network_denied/);
  assert.equal(calls.length,4);
  // Malformed shard suffixes (leading dot, single label, local) are ignored without opening extra origins.
- for(const bad of ['.streams-api-x.loro.dev','localhost','bad.local','bad..example.org','user@example.org']) {
-  access.configure({gatewayBaseUrl:'https://api.streams-api-x.loro.dev',workspaceId:'workspace',shardHostSuffix:bad});
-  await assert.rejects(access.fetch('https://control-a.streams-api-x.loro.dev/ds/lody/workspace%3Ameta'),/network_denied/,bad);
+ for(const bad of ['.streams.example.org','localhost','bad.local','bad..example.org','user@example.org']) {
+  access.configure({gatewayBaseUrl:'https://api.streams.example.org',workspaceId:'workspace',shardHostSuffix:bad});
+  await assert.rejects(access.fetch('https://control-a.streams.example.org/ds/lody/workspace%3Ameta'),/network_denied/,bad);
  }
 });
 

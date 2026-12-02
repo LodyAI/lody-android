@@ -7,6 +7,15 @@ export function billingEntitlement(value) {
  return value && typeof value==='object' && ['free','plus','enterprise'].includes(value.effectivePlanTier) && typeof value.checkoutPending==='boolean'
   ? {effectivePlanTier:value.effectivePlanTier,checkoutPending:value.checkoutPending} : null;
 }
+// iOS `CreateDraftRecord.title`: the first non-empty line, at most 24 Unicode scalars, else the
+// native fallback (an attachment-only creation's localized draft title).
+function draftTitle(source, fallback) {
+ const line=(typeof source==='string'?source:'').trim().split('\n').find(part=>part.length>0) ?? '';
+ const text=line.trim();
+ if(!text)return fallback;
+ const scalars=[...text];
+ return scalars.length>24 ? scalars.slice(0,24).join('')+'…' : text;
+}
 export function createCommands(runtime, sendTurn, identity) {
  const attempted=new Set();
  const uuid=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -148,6 +157,14 @@ export function createCommands(runtime, sendTurn, identity) {
    if(pinned!==undefined && (!pinned || typeof pinned!=='object' || Array.isArray(pinned) || Object.keys(pinned).length>64 || Object.entries(pinned).some(([k,v])=>!k || k.length>128 || !['string','boolean'].includes(typeof v) || (typeof v==='string' && v.length>128))))throw Error('invalid_creation');
    if(input.agentRoleId!==undefined && (typeof input.agentRoleId!=='string' || !input.agentRoleId))throw Error('invalid_creation');
    if(input.mcpServerIds!==undefined && (!Array.isArray(input.mcpServerIds) || input.mcpServerIds.length>256 || input.mcpServerIds.some(id=>typeof id!=='string' || !id.trim() || id.length>256)))throw Error('invalid_creation');
+   if(input.displayText!==undefined && (typeof input.displayText!=='string' || input.displayText.length>64000))throw Error('invalid_creation');
+   if(input.title!==undefined && (typeof input.title!=='string' || !input.title.trim() || input.title.length>200))throw Error('invalid_creation');
+   // The composer's shown text (chips as labels) titles the chat; the wire text keeps the tokens.
+   // An attachment-only creation has no text, so native supplies the localized draft title.
+   const shown=typeof input.displayText==='string' && input.displayText.length>0 ? input.displayText : input.text;
+   const title=draftTitle(shown, typeof input.title==='string' ? input.title.trim() : '');
+   // The runtime refuses an empty title; reject it here so the caller learns nothing was written.
+   if(!title)throw Error('invalid_creation');
    let scope, agent, capability, role;
    try {
     scope=identity();
@@ -175,7 +192,7 @@ export function createCommands(runtime, sendTurn, identity) {
    try {
     let result;
     try {
-     result=await runtime.createSession({billingEntitlement:billing,workspaceId:scope.workspaceId,userId:scope.userId,preferRoost:input.preferRoost===true,sessionId:input.sessionId,machineId:agent.machineId,agentConfigId:agent.id,...(parentSessionId?{parentSessionId}:group===undefined?{projectId:input.projectId,branch:input.branch,useWorktree:input.worktree===true}:{projectGroupId:group}),title:input.text.trim().slice(0,200),...(role?{agentRoleId:role.id,agentRoleRevision:role.revision}:{})});
+     result=await runtime.createSession({billingEntitlement:billing,workspaceId:scope.workspaceId,userId:scope.userId,preferRoost:input.preferRoost===true,sessionId:input.sessionId,machineId:agent.machineId,agentConfigId:agent.id,...(parentSessionId?{parentSessionId}:group===undefined?{projectId:input.projectId,branch:input.branch,useWorktree:input.worktree===true}:{projectGroupId:group}),title,...(role?{agentRoleId:role.id,agentRoleRevision:role.revision}:{})});
     } catch(error) {
      // The shared channel answers these before its handler runs, so no write was attempted.
      if(['invalid_params','unsupported_method'].includes(error?.message))return {state:'rejected',sessionId:input.sessionId};

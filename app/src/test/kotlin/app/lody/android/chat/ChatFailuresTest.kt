@@ -33,6 +33,13 @@ class ChatFailuresTest {
         assertEquals("socket closed", ChatFailures.message("socket closed\nstack"))
     }
 
+    @Test fun aFirstTurnRefusedForMcpSettingsNamesTheCause() {
+        assertEquals(R.string.chat_error_mcp_catalog, creationFailure("mcp_catalog_unavailable"))
+        assertEquals(R.string.chat_error_mcp_connection, creationFailure("mcp_connection_missing"))
+        assertNull(creationFailure("session_not_ready"))
+        assertNull(creationFailure(null))
+    }
+
     @Test fun signInFollowsTheWebAuthenticationGate() {
         assertTrue(ChatFailures.canAuthenticate("builtin", "claude", "c1", emptyMap()))
         assertFalse(ChatFailures.canAuthenticate("builtin", "pi", "c1", emptyMap()))

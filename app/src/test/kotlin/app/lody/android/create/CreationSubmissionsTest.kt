@@ -42,6 +42,20 @@ class CreationSubmissionsTest {
         assertEquals(1, calls)
     }
 
+    @Test fun anAttachmentOnlySubmissionTitlesItsOptimisticSession() = runTest {
+        val image = org.json.JSONObject().put("type", "image").put("imageId", "i1").put("mimeType", "image/png").put("sizeBytes", 3)
+        val onlyImage = request.copy(text = "", displayText = "", attachments = listOf(image), title = "New session")
+        val store = CreationSubmissions(backgroundScope) { _, _ -> error("No send expected") }
+        store.submit(scope, onlyImage)
+        assertEquals("New session", store.state.value["session"]!!.session.title)
+    }
+
+    @Test fun aBlankShownPromptFallsBackToTheWireText() = runTest {
+        val store = CreationSubmissions(backgroundScope) { _, _ -> error("No send expected") }
+        store.submit(scope, request.copy(displayText = "", title = "New session"))
+        assertEquals("Hello", store.state.value["session"]!!.session.title)
+    }
+
     @Test fun switchingScopeRemovesDraftAndFencesThePendingWrite() = runTest {
         val response = CompletableDeferred<CreationReceipt>()
         val store = CreationSubmissions(backgroundScope) { _, _ -> response.await() }

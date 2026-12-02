@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -86,7 +85,7 @@ class StickyGroupsProbeActivity : ComponentActivity() {
                             Text("Jellyfish Loading · Size-Adaptive", style = type.headline, color = colors.textPrimary)
 
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("HomeSyncPill (14 dp · Compact Vector)", style = type.footnote, color = colors.textSecondary)
+                                Text("HomeSyncPill (30 dp · Point Cloud)", style = type.footnote, color = colors.textSecondary)
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     HomeSyncPill(HomeSyncShown.Syncing)
                                     HomeSyncPill(HomeSyncShown.Connecting)
@@ -112,15 +111,15 @@ class StickyGroupsProbeActivity : ComponentActivity() {
                             }
 
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("Compact Inline Tier (< 32 dp)", style = type.footnote, color = colors.textSecondary)
+                                Text("Compact Inline Tier (< 24 dp)", style = type.footnote, color = colors.textSecondary)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.Bottom,
                                 ) {
-                                    listOf(12, 14, 16, 20, 24).forEach { dpSize ->
+                                    listOf(12, 14, 16, 20).forEach { dpSize ->
                                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            LodyLoadingIndicator(Modifier.size(dpSize.dp), color = colors.textSecondary)
+                                            LodyLoadingIndicator(Modifier.size(dpSize.dp))
                                             Text("${dpSize}dp", style = type.caption, color = colors.textTertiary)
                                         }
                                     }
@@ -128,15 +127,15 @@ class StickyGroupsProbeActivity : ComponentActivity() {
                             }
 
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("Point-Cloud Tier (>= 32 dp)", style = type.footnote, color = colors.textSecondary)
+                                Text("Point-Cloud Tier (>= 24 dp)", style = type.footnote, color = colors.textSecondary)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.Bottom,
                                 ) {
-                                    listOf(32, 40, 48, 64).forEach { dpSize ->
+                                    listOf(24, 32, 40, 48, 64).forEach { dpSize ->
                                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            LodyLoadingIndicator(Modifier.size(dpSize.dp), color = MaterialTheme.colorScheme.primary)
+                                            LodyLoadingIndicator(Modifier.size(dpSize.dp))
                                             Text("${dpSize}dp", style = type.caption, color = colors.textTertiary)
                                         }
                                     }

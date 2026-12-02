@@ -16,6 +16,38 @@ test('a local project creation passes the worktree choice to the runtime contrac
   assert.equal(calls[0][1].useWorktree,worktree);
  }
 });
+test('an attachment-only creation carries its localized draft title',async()=>{
+ const {c,calls}=fixture();
+ const image={type:'image',imageId:'i1',mimeType:'image/png',fileName:'photo.png',sizeBytes:3};
+ assert.equal((await c.createAndSend({...input,text:'',attachments:[image],title:'New chat'})).state,'accepted');
+ assert.equal(calls[0][1].title,'New chat');
+});
+test('the shown prompt titles a chat instead of its mention tokens',async()=>{
+ const {c,calls}=fixture();
+ assert.equal((await c.createAndSend({...input,text:'@role:9886d487-f575-47f9-b4e4-a6ab01fd838c fix the bug',displayText:'🧪 Reviewer fix the bug'})).state,'accepted');
+ assert.equal(calls[0][1].title,'🧪 Reviewer fix the bug');
+});
+test('a chat title is its first line, truncated at 24 characters',async()=>{
+ const first=fixture();
+ assert.equal((await first.c.createAndSend({...input,text:'First line\nsecond line'})).state,'accepted');
+ assert.equal(first.calls[0][1].title,'First line');
+ const long=fixture();
+ assert.equal((await long.c.createAndSend({...input,text:'x'.repeat(30)})).state,'accepted');
+ assert.equal(long.calls[0][1].title,'x'.repeat(24)+'…');
+});
+test('a malformed draft title is rejected before any write',async()=>{
+ const {c,calls}=fixture();
+ const image={type:'image',imageId:'i1',mimeType:'image/png',sizeBytes:3};
+ await assert.rejects(c.createAndSend({...input,text:'',attachments:[image],title:'x'.repeat(201)}),/invalid_creation/);
+ await assert.rejects(c.createAndSend({...input,text:'',attachments:[image],title:'   '}),/invalid_creation/);
+ assert.equal(calls.length,0);
+});
+test('an attachment-only first turn without a draft title is rejected before any write',async()=>{
+ const {c,calls}=fixture();
+ const image={type:'image',imageId:'i1',mimeType:'image/png',sizeBytes:3};
+ await assert.rejects(c.createAndSend({...input,text:'',attachments:[image]}),/invalid_creation/);
+ assert.equal(calls.length,0);
+});
 test('cancellation after creation never advances to sending',async()=>{const {c,calls}=fixture();const ctl=new AbortController();ctl.abort();await assert.rejects(c.createAndSend(input,ctl.signal));assert.equal(calls.length,0);});
 test('a lost send acknowledgement is reported without replay',async()=>{
  const calls=[];const runtime={creationOptions:()=>({agents:[{id:'a',machineId:'m',cliType:'builtin',agentType:'codex'}],capabilities:[]}),createSession:async()=>({state:'created'}),ensureSession:async()=>true};
@@ -118,7 +150,7 @@ test('a conversation turn carries the agent switches it changed (Plan, Fast)',as
  await assert.rejects(c.sendText({...turn,configOptionValues:['x']}),/invalid_send/);
 });
 
-test('attachment-only creation forwards uploads to the first turn',async()=>{const {c,calls}=fixture();const attachments=[{type:'image',imageId:'image-1',mimeType:'image/png',sizeBytes:10}];assert.equal((await c.createAndSend({...input,text:'',attachments})).state,'accepted');assert.deepEqual(calls.at(-1)[1].attachmentBlocks,attachments);});
+test('attachment-only creation forwards uploads to the first turn',async()=>{const {c,calls}=fixture();const attachments=[{type:'image',imageId:'image-1',mimeType:'image/png',sizeBytes:10}];assert.equal((await c.createAndSend({...input,text:'',attachments,title:'New chat'})).state,'accepted');assert.deepEqual(calls.at(-1)[1].attachmentBlocks,attachments);});
 test('invalid attachments reject creation before writes',async()=>{const {c,calls}=fixture();await assert.rejects(c.createAndSend({...input,attachments:[{type:'video'}]}),/invalid_creation/);assert.equal(calls.length,0);});
 
 test('creation the runtime refused unread is rejected; an unanswered write stays unknown and is never replayed',async()=>{

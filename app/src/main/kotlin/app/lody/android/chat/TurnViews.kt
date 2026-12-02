@@ -526,7 +526,7 @@ private fun StepDetailCard(entryId: String, tool: TurnItem.Tool, details: StepDe
     ) {
         when {
             failed -> Text(stringResource(R.string.chat_step_detail_failed), style = type.footnote, color = colors.textTertiary)
-            detail == null -> app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodyIconSize.sm), color = colors.iconTertiary)
+            detail == null -> app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodyIconSize.sm))
             detail.blocks.isEmpty() -> Text(stringResource(R.string.chat_step_detail_empty), style = type.footnote, color = colors.textTertiary)
             else -> androidx.compose.foundation.text.selection.SelectionContainer {
                 androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
@@ -778,7 +778,7 @@ internal fun WorkspaceChangesSheet(
                 WorkspaceFiles.Loading -> Box(
                     Modifier.fillMaxSize().padding(top = SheetHeaderRowHeight),
                     contentAlignment = Alignment.Center,
-                ) { app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodyIconSize.md), color = colors.iconTertiary) }
+                ) { app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodySize.controlLg)) }
                 is WorkspaceFiles.Unavailable -> Column(
                     Modifier.fillMaxSize().padding(top = SheetHeaderRowHeight)
                         .padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg),
@@ -1053,7 +1053,7 @@ private fun DiffPage(
                     Modifier.fillMaxWidth().padding(top = SheetHeaderRowHeight).padding(LodySpacing.xl),
                     contentAlignment = Alignment.Center,
                 ) {
-                    app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodyIconSize.md), color = colors.iconTertiary)
+                    app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodySize.controlLg))
                 }
                 DiffState.Binary, DiffState.TooLarge -> Text(
                     stringResource(if (current == DiffState.Binary) R.string.chat_diff_binary else R.string.chat_diff_too_large),
@@ -1748,7 +1748,7 @@ private fun TaskCard(tasks: List<TurnItem.Task>, modifier: Modifier = Modifier, 
         leading = {
             // The mark cross-fades as tasks start and settle.
             androidx.compose.animation.Crossfade(running > 0, label = "tasks-mark") { live ->
-                if (live) app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodyIconSize.sm).padding(1.dp), color = colors.iconSecondary)
+                if (live) app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodyIconSize.sm).padding(1.dp))
                 else Icon(LodyIcons.Sessions, contentDescription = null, tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
             }
         },
@@ -1816,7 +1816,7 @@ private fun TaskMark(state: String) {
     val colors = LodyTheme.colors
     val size = Modifier.size(LodyIconSize.sm)
     when (state) {
-        "running" -> app.lody.android.designsystem.LodyLoadingIndicator(size.padding(2.dp), color = colors.iconSecondary)
+        "running" -> app.lody.android.designsystem.LodyLoadingIndicator(size.padding(2.dp))
         "completed" -> Icon(LodyIcons.Check, contentDescription = null, tint = colors.successDefault, modifier = size)
         "failed" -> Icon(LodyIcons.Alert, contentDescription = null, tint = colors.dangerDefault, modifier = size)
         else -> Icon(LodyIcons.StateWaiting, contentDescription = null, tint = colors.iconTertiary, modifier = size)
@@ -1873,7 +1873,7 @@ internal fun TasksSheet(tasks: List<TurnItem.Task>, onDismiss: () -> Unit) {
                                 shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(index, 2),
                                 icon = {
                                     // A live group carries a spinner, like web's tab; no count.
-                                    if (live) app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodyIconSize.xs), color = colors.iconSecondary)
+                                    if (live) app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodyIconSize.xs))
                                 },
                             ) { Text(stringResource(label), style = type.subhead) }
                         }

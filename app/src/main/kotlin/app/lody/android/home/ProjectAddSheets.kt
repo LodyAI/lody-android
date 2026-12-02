@@ -200,7 +200,7 @@ fun LocalFolderSheet(service: ProjectAdding, scope: RuntimeScope, onDismiss: () 
                 HorizontalDivider(color = colors.borderSubtle, thickness = androidx.compose.ui.unit.Dp.Hairline)
                 Box(Modifier.weight(1f)) {
                     when {
-                        loading && folder == null -> app.lody.android.designsystem.LodyLoadingIndicator(Modifier.align(Alignment.Center).size(LodyIconSize.lg))
+                        loading && folder == null -> app.lody.android.designsystem.LodyLoadingIndicator(Modifier.align(Alignment.Center).size(LodySize.controlLg))
                         folder != null -> LazyColumn(Modifier.fillMaxSize()) {
                             if (folder.entries.isEmpty()) item {
                                 Text(stringResource(R.string.projects_local_empty), style = type.subhead, color = colors.textTertiary,
@@ -335,7 +335,7 @@ fun GitHubRepoSheet(service: ProjectAdding, scope: RuntimeScope, onDismiss: () -
             Box(Modifier.weight(1f)) {
                 when {
                     failed -> Message(stringResource(R.string.projects_github_load_failed)) { TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.chat_retry)) } }
-                    current == null -> app.lody.android.designsystem.LodyLoadingIndicator(Modifier.align(Alignment.Center).size(LodyIconSize.lg))
+                    current == null -> app.lody.android.designsystem.LodyLoadingIndicator(Modifier.align(Alignment.Center).size(LodySize.controlLg))
                     current.repositories.isNullOrEmpty() -> Message(stringResource(if (current.canManage) R.string.projects_github_none else R.string.projects_github_none_member)) {
                         if (current.canManage) TextButton(onClick = install) { Text(stringResource(R.string.projects_github_install)) }
                     }

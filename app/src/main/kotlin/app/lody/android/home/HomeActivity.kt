@@ -251,7 +251,7 @@ class HomeActivity : ComponentActivity() {
                                     proposalRefresh = scheduleClosed,
                                     isDraftTab = activeDraft != null,
                                     onNewTab = { draft -> draftTab = draft; selectedId = draft.id; selectedTitle = draft.title },
-                                    onSubmitDraftTab = { request -> draftTab = null; app.submissions.submit(chatScope, request); selectedTitle = request.text.take(200) },
+                                    onSubmitDraftTab = { request -> draftTab = null; app.submissions.submit(chatScope, request); selectedTitle = request.optimisticTitle.take(200) },
                                     onAddToToday = if (workspace.contentMode == WorkspaceContentMode.PLAINTEXT && activeDraft == null) {
                                         { app.today.appendSessionToLocalToday(chatScope, id) }
                                     } else null,
@@ -273,7 +273,7 @@ class HomeActivity : ComponentActivity() {
                         } else if (destination == "create" && workspace != null) {
                             // Like web, new session is its own full screen over Home; back returns.
                             BackHandler { creating = false }
-                            CreateSessionScreen(catalog.snapshot, creator, RuntimeScope(user.id, workspace.id), onSubmit = { request -> app.submissions.submit(RuntimeScope(user.id, workspace.id), request); selectedId = request.sessionId; selectedTitle = request.text.take(200); creating = false }, onBack = { creating = false }, persistDraft = workspace.contentMode == WorkspaceContentMode.PLAINTEXT)
+                            CreateSessionScreen(catalog.snapshot, creator, RuntimeScope(user.id, workspace.id), onSubmit = { request -> app.submissions.submit(RuntimeScope(user.id, workspace.id), request); selectedId = request.sessionId; selectedTitle = request.optimisticTitle.take(200); creating = false }, onBack = { creating = false }, persistDraft = workspace.contentMode == WorkspaceContentMode.PLAINTEXT)
                         } else screens.SaveableStateProvider("list/${user.id}/${workspace?.id}") {
                             ChatListScreen(
                                 state = uiState(account, catalog).copy(members = members + listOfNotNull(user?.let { it.id to (members[it.id] ?: WorkspaceMember(it.id, it.name, it.image)) }).toMap()),

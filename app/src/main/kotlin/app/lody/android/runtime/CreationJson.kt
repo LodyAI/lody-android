@@ -117,6 +117,8 @@ internal object CreationJson {
         value.agentRoleId?.let { put("agentRoleId", it) }
         value.parentSessionId?.let { put("parentSessionId", it) }
         value.mcpServerIds?.let { put("mcpServerIds", JSONArray(it)) }
+        value.title?.let { put("title", it) }
+        value.displayText?.let { put("displayText", it) }
         if (value.configOptionValues.isNotEmpty()) put("configOptionValues", JSONObject(value.configOptionValues))
     }
 
