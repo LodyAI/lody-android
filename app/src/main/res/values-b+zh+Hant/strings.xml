@@ -181,14 +181,12 @@
     <string name="chat_connection_connecting">連線中</string>
     <string name="chat_connection_paused">連線已暫停，點擊重新同步</string>
     <string name="chat_history_sync_checking">正在確認雲端歷史</string>
-    <string name="chat_history_sync_owner_required">需要目標電腦確認歷史讀取權限</string>
-    <string name="chat_history_sync_pending">等待發布雲端歷史</string>
     <string name="chat_history_sync_syncing">正在同步雲端歷史</string>
     <string name="chat_history_sync_unconfirmed">尚未確認雲端歷史可用，正在重試</string>
     <string name="chat_history_sync_retrying_http">正在重試讀取歷史（HTTP %1$d）</string>
     <string name="chat_history_sync_retrying">讀取歷史失敗，正在重試</string>
     <string name="chat_history_sync_refused">無法讀取雲端歷史（HTTP %1$d）</string>
-    <string name="chat_history_sync_previous">新版尚待發布，目前顯示上一版</string>
+    <string name="chat_history_sync_write_blocked">雲端歷史為唯讀狀態</string>
     <string name="chat_history_sync_denied">雲端歷史存取遭拒</string>
     <string name="chat_history_sync_unavailable">無法讀取雲端歷史</string>
     <string name="chat_delivery_waiting_connection">等待連線…</string>

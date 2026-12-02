@@ -9,10 +9,6 @@ internal class StreamAccess(val workspaceId: String, gateway: String, rawShardHo
     val shardHostSuffix: String?
     private val shardOrigins: Set<String>
     private val allowedOrigins: Set<String>
-    private val roostHistory = Regex(
-        "${Regex.escape(workspaceId)}:rh:[a-zA-Z0-9_-]{1,256}:[a-zA-Z0-9_-]{1,256}:" +
-            "[a-zA-Z0-9_-]{43}:(?:root|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})"
-    )
     init {
         require(workspaceId.matches(Regex("[a-zA-Z0-9_-]{1,128}")))
         val uri = URI(gateway)
@@ -56,6 +52,7 @@ internal class StreamAccess(val workspaceId: String, gateway: String, rawShardHo
             uri.port == -1 && uri.userInfo == null && uri.fragment == null && parts.getOrNull(1) == "ds"
         val id = "[a-zA-Z0-9_-]{1,128}"
         val workspace = Regex.escape(workspaceId)
+        val isRoostHistory = stream.matches(Regex("$workspace:sh:$id"))
         val permitted = when {
             stream == "$workspaceId:meta" -> read || method == "POST"
             stream.matches(Regex("$workspace:mf:$id")) -> read || method == "POST"
@@ -70,13 +67,15 @@ internal class StreamAccess(val workspaceId: String, gateway: String, rawShardHo
             // Today daily notes: one Loro doc per member per day (`{workspace}:td:{encodedUserId}:{YYYY-MM-DD}`).
             stream.matches(Regex("$workspace:td:[^:/]{1,512}:\\d{4}-\\d{2}-\\d{2}")) -> read || method in setOf("PUT", "POST")
             stream.matches(Regex("$workspace:s:$id")) -> read || method in setOf("PUT", "POST")
+            // Roost 0.4.0 bidirectional session history stream (`{workspaceId}:sh:{sessionId}`, no /bootstrap).
+            isRoostHistory -> read || method in setOf("PUT", "POST")
             stream.matches(Regex("$workspace:rpc:req:$id")) -> method in setOf("POST", "OPTIONS")
             stream.matches(Regex("$workspace:rpc:res:$id:$id")) -> read || method == "PUT"
             else -> false
         }
         baseValid && when (parts.getOrNull(2)) {
-            "lody" -> requestOrigin in allowedOrigins && permitted && parts.size in 4..5 && (parts.size == 4 || (parts[4] == "bootstrap" && read))
-            "lody-rh" -> requestOrigin == origin && read && parts.size == 4 && roostHistory.matches(stream)
+            "lody" -> requestOrigin in allowedOrigins && permitted &&
+                (parts.size == 4 || (parts.size == 5 && parts[4] == "bootstrap" && read && !isRoostHistory))
             else -> false
         }
 

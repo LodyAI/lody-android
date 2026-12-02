@@ -207,8 +207,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val workedFormat = stringResource(R.string.chat_worked_for)
     val durationSeconds = stringResource(R.string.message_seconds)
     val durationMinutes = stringResource(R.string.message_minutes_seconds)
-    LaunchedEffect(scope, id, retry, creation?.state, isDraftTab) {
-        if (isDraftTab || creation?.state in setOf("sending", "rejected")) return@LaunchedEffect
+    val deferObserve = isDraftTab || creation?.state in setOf("sending", "rejected")
+    LaunchedEffect(scope, id, retry, deferObserve) {
+        if (deferObserve) return@LaunchedEffect
         val repair = QuickJsMarkdownRepair.fromAssets(appContext)
         val rendered = mutableMapOf<String, Pair<SessionMessage, ChatEntry>>()
         // Prose items keep their Markdown while their text is unchanged, so a streaming turn
@@ -217,7 +218,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         // Web shows thoughts only for builtin DSH.
         val showThoughts = context.session?.cliType == "builtin" && context.session.agentType == "deepseek"
         try {
-            repository.observe(scope, id) { readableSnapshot?.historyStart }.conflate().collect { received ->
+            repository.observe(
+                scope,
+                id,
+                historyStart = { readableSnapshot?.historyStart },
+                historyAnchorId = { readableSnapshot?.historyAnchorId },
+            ).conflate().collect { received ->
                 val snapshot = received.shown(readableSnapshot)
                 if (received.readable) readableSnapshot = received
                 entries = withContext(Dispatchers.Default) {
@@ -323,7 +329,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             "sending" -> Delivery.Sending
             "accepted" -> Delivery.Sent
             "queued" -> Delivery.Queued
-            "unknown" -> Delivery.Unknown
+            "unknown", "uploaded" -> Delivery.Unknown
             else -> Delivery.Failed
         }, it.request.attachments.map { block -> MessageAttachment(block.optString("fileName", block.optString("name", "attachment")), block.optString("type") == "image") },
             it.request.displayText?.let { shown -> shown to it.request.displayReferences })
@@ -387,11 +393,21 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
     }
     // Composer focus / IME animation must not rebuild every sender row in a long chat.
-    val unconfirmedOutboxId = outboxRecord?.takeIf { it.phase in setOf("unknown", "uploaded") && it.turnId !in forgotten }?.turnId
-    val all = remember(entries, authorsByMessage, members, context.me, memberLabel, pendingTranscript, mentions.catalogs, forgotten, unconfirmedOutboxId) {
+    val creationUnconfirmed = creation != null &&
+        creation.request.turnId !in forgotten &&
+        creation.state !in setOf("accepted", "queued") &&
+        creation.request.turnId !in settledMessages &&
+        (creation.state in setOf("sending", "rejected", "unknown", "uploaded") || creation.request.turnId !in authorsByMessage)
+    val unconfirmedTurnIds = remember(outboxRecord, creation, creationUnconfirmed, forgotten) {
+        buildSet {
+            outboxRecord?.takeIf { it.phase in setOf("unknown", "uploaded") && it.turnId !in forgotten }?.turnId?.let(::add)
+            creation?.takeIf { creationUnconfirmed && it.state in setOf("unknown", "uploaded") }?.request?.turnId?.let(::add)
+        }
+    }
+    val all = remember(entries, authorsByMessage, members, context.me, memberLabel, pendingTranscript, mentions.catalogs, forgotten, unconfirmedTurnIds) {
         entries.filterNot { it is ChatEntry.User && it.delivery == Delivery.Unknown && it.id in forgotten }.map { entry ->
             if (entry is ChatEntry.User) {
-                val delivery = if (entry.id == unconfirmedOutboxId && entry.delivery == Delivery.Sent) Delivery.Unknown else entry.delivery
+                val delivery = if (entry.id in unconfirmedTurnIds && entry.delivery == Delivery.Sent) Delivery.Unknown else entry.delivery
                 val who = if (entry.who.agent != null) {
                     entry.who
                 } else {
@@ -409,7 +425,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             ChatEntry.User(it.turnId, text, senderIdentity(null, context.me, members[context.me?.id], memberLabel, turnTime(it.at)), it.delivery, it.attachments, references, blocks)
         }
     }
-    val creationUnconfirmed = creation != null && creation.request.turnId !in forgotten && creation.state !in setOf("accepted", "queued") && creation.request.turnId !in authorsByMessage
     val creationNotice = if (creationUnconfirmed && creation?.state != "sending") {
         stringResource(quotaFailure(creation?.reason) ?: if (creation?.state == "rejected") R.string.create_result_rejected else R.string.create_result_unknown)
     } else null
@@ -660,9 +675,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     val forgetFailure = stringResource(R.string.chat_forget_failed)
     val recoverFailure = stringResource(R.string.chat_recover_failed)
-    val retryablePendingIds = remember(messages, outboxRecord) {
-        messages.filter { it.inputRetryable }.map { it.id }.toSet() +
-            setOfNotNull(outboxRecord?.takeIf { it.phase in setOf("failed", "unknown", "uploaded") }?.turnId)
+    val retryablePendingIds = remember(outboxRecord, creation, creationUnconfirmed) {
+        buildSet {
+            outboxRecord?.takeIf { it.phase in setOf("failed", "unknown", "uploaded") }?.turnId?.let(::add)
+            creation?.takeIf { creationUnconfirmed && it.state in setOf("unknown", "uploaded") }?.request?.turnId?.let(::add)
+        }
     }
     forgetId?.let { inputId ->
         AlertDialog(onDismissRequest = { forgetId = null },
@@ -2067,7 +2084,16 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     try {
                                         val outcome = repository.retryPendingInput(scope, id, inputId)
                                         val reconciled = application.sessionOutbox.reconcile(scope, id, inputId, outcome)
-                                        if (reconciled && (outcome == "not_saved" || outcome == "terminal")) {
+                                        if (creation?.request?.turnId == inputId) {
+                                            when (outcome) {
+                                                "accepted", "settled" -> application.submissions.resolve(id, "accepted")
+                                                "queued" -> application.submissions.resolve(id, "queued")
+                                                "not_saved", "terminal" -> {
+                                                    application.submissions.resolve(id, "rejected")
+                                                    snackbar.showSnackbar(failedText)
+                                                }
+                                            }
+                                        } else if (reconciled && (outcome == "not_saved" || outcome == "terminal")) {
                                             snackbar.showSnackbar(failedText)
                                         }
                                     }
@@ -2500,8 +2526,6 @@ internal fun quotaFailure(reason: String?): Int? = when (reason) {
     else -> null
 }
 
-/** Runtime `not_sent` reason: an earlier Roost input awaits its owner and nothing was written. */
-internal const val PREVIOUS_INPUT_PENDING = "previous_input_pending"
 private const val RUN_ROLE = "role"
 private const val RUN_ROLE_NONE = "__none__"
 private const val RUN_AGENT = "agent"
@@ -2521,18 +2545,16 @@ internal class StatusMenu(val settle: Boolean, val focus: Boolean, val onLater: 
 internal data class HistorySyncNotice(
     val detailRes: Int? = null,
     val detailArg: Int? = null,
-    val previousRes: Int? = null,
+    val writeBlockedRes: Int? = null,
 )
 
-/** Web `RoostHistorySyncIndicator`: omit source labels and surface only non-healthy or superseded states. */
+/** Web `RoostHistorySyncIndicator`: omit source labels and surface only non-healthy or write-blocked states. */
 internal fun historySyncNotice(sync: RoostHistorySync): HistorySyncNotice? {
     if (!sync.hasNotice) return null
     val httpStatus = sync.httpStatus
     val (detailRes, detailArg) = when (sync.phase) {
         RoostHistorySync.Phase.Idle, RoostHistorySync.Phase.Ready -> null to null
         RoostHistorySync.Phase.Checking -> R.string.chat_history_sync_checking to null
-        RoostHistorySync.Phase.Pending -> R.string.chat_history_sync_pending to null
-        RoostHistorySync.Phase.OwnerRequired -> R.string.chat_history_sync_owner_required to null
         RoostHistorySync.Phase.Syncing -> R.string.chat_history_sync_syncing to null
         RoostHistorySync.Phase.Retrying -> when (httpStatus) {
             403 -> R.string.chat_history_sync_unconfirmed to null
@@ -2545,10 +2567,9 @@ internal fun historySyncNotice(sync: RoostHistorySync): HistorySyncNotice? {
             else -> R.string.chat_history_sync_refused to httpStatus
         }
     }
-    val previousRes = if (sync.source == RoostHistorySync.Source.Streams && sync.newerVersionPending)
-        R.string.chat_history_sync_previous else null
-    if (detailRes == null && previousRes == null) return null
-    return HistorySyncNotice(detailRes, detailArg, previousRes)
+    val writeBlockedRes = if (sync.writeBlocked) R.string.chat_history_sync_write_blocked else null
+    if (detailRes == null && writeBlockedRes == null) return null
+    return HistorySyncNotice(detailRes, detailArg, writeBlockedRes)
 }
 
 @Composable
@@ -2557,8 +2578,8 @@ private fun historySyncLabel(sync: RoostHistorySync): String? {
     val detail = notice.detailRes?.let { res ->
         if (notice.detailArg != null) stringResource(res, notice.detailArg) else stringResource(res)
     }
-    val previous = notice.previousRes?.let { stringResource(it) }
-    return listOfNotNull(detail, previous).takeIf { it.isNotEmpty() }?.joinToString("\n")
+    val blocked = notice.writeBlockedRes?.let { stringResource(it) }
+    return listOfNotNull(detail, blocked).takeIf { it.isNotEmpty() }?.joinToString("\n")
 }
 
 /** Isolates `bottomDockHeightPx` reads to the transcript/empty-state slot during bottom animations. */

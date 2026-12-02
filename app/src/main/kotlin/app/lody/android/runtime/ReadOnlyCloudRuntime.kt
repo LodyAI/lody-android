@@ -88,28 +88,21 @@ internal class ReadOnlyCloudRuntime(
             }
         }
     }
-    /** Delivers the scoped proof or the native transport outcome to the current generation. */
+    /** Delivers the scoped preview proof to the current generation. */
     private fun mint(request: RuntimeEvent.MachineTokenRequested, generation: Long) {
         val tokens = machineRequestTokens
         lifetime?.launch {
             val intent = runCatching { JSONObject(request.intent) }.getOrNull()
-            val value = if (tokens == null || intent == null || intent.optString("workspaceId") != scope.workspaceId) {
+            val value = if (tokens == null || request.operation != "previewToken" || intent == null || intent.optString("workspaceId") != scope.workspaceId) {
                 null
             } else {
-                val budget = if (request.operation == "historyToken") 10_000L else 55_000L
-                val reply = withTimeoutOrNull(budget) {
+                val reply = withTimeoutOrNull(55_000L) {
                     try { Result.success(tokens.mint(scope, request.operation, intent)) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (error: Exception) { Result.failure(error) }
                 }
-                val cloudHistory = request.operation == "historyToken" && intent.opt("cloudHistory") == true
-                val minted = if (reply == null && cloudHistory) {
-                    JSONObject().put("failure", "transport")
-                } else {
-                    reply?.getOrNull()
-                }
-                when (minted) {
-                    is String, is JSONObject -> JSONObject().put("value", minted)
+                when (val minted = reply?.getOrNull()) {
+                    is String -> JSONObject().put("value", minted)
                     is Int -> JSONObject().put("value", JSONObject().put("status", minted))
                     else -> null
                 }

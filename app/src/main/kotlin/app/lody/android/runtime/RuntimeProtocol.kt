@@ -103,24 +103,6 @@ internal object RuntimeProtocol {
                     attachments = attachments,
                 )
             }
-            // Locally durable inputs are not owner history. Show their uncertainty
-            // until the authoritative turn arrives; never turn them into a send.
-            val existing = entries.map { it.id }.toSet()
-            val pending = envelope.optJSONArray("pendingRoostInputs")?.objects().orEmpty().mapNotNull { entry ->
-                val id = entry.optString("id").takeIf { it.isNotBlank() && it !in existing } ?: return@mapNotNull null
-                val items = entry.optJSONArray("items")?.objects().orEmpty()
-                val text = items.filter { it.optString("type") == "text" }.joinToString("\n\n") { it.optString("text") }
-                val attachments = attachments(items)
-                if (text.isBlank() && attachments.isEmpty()) null else SessionMessage(
-                    id = id, role = "user", text = text, streaming = false, timestamp = (entry.opt("timestamp") as? String),
-                    status = when (entry.optString("inputState")) {
-                        "unknown" -> "delivery_unknown"
-                        "confirmed" -> "pending"
-                        else -> "sending"
-                    }, userId = (entry.opt("userId") as? String), attachments = attachments,
-                    inputRetryable = entry.optBoolean("inputRetryable"),
-                )
-            }
             val composer = envelope.optJSONObject("composer")?.let { value ->
                 fun field(key: String) = (value.opt(key) as? String)?.takeIf { it.isNotBlank() }
                 val options = value.optJSONObject("configOptionValues")?.let { values ->
@@ -213,7 +195,7 @@ internal object RuntimeProtocol {
             RuntimeEvent.SessionUpdated(SessionSnapshot(
                 id = message.text("sessionId"),
                 status = status,
-                messages = entries + pending,
+                messages = entries,
                 queuedMessages = queuedMessages,
                 composer = composer,
                 usage = SessionUsageJson.parse(envelope.optJSONObject("usage")),
@@ -225,6 +207,7 @@ internal object RuntimeProtocol {
                 controlReady = (envelope.opt("controlReady") as? Boolean) ?: (status == "live"),
                 historySync = envelope.optJSONObject("historySync")?.let(::historySync),
                 historyStart = (message.opt("historyStart") as? Number)?.toInt()?.takeIf { it >= 0 },
+                historyAnchorId = (message.opt("historyAnchorId") as? String)?.takeIf { it.isNotBlank() },
                 composerTurnKey = (envelope.opt("composerTurnKey") as? String)?.takeIf { it.isNotBlank() },
                 liveStatus = liveStatus,
             ))
@@ -267,9 +250,10 @@ internal object RuntimeProtocol {
             it.wireValue == value.optString("phase")
         } ?: return null
         return RoostHistorySync(
-            source, phase,
+            source,
+            phase,
             (value.opt("httpStatus") as? Number)?.toInt()?.takeIf { it in 100..599 },
-            value.optBoolean("newerVersionPending"),
+            value.optBoolean("writeBlocked"),
         )
     }
     fun schema(message: JSONObject): RuntimeResult.Schema {

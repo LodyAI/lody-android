@@ -52,4 +52,18 @@ class CreationSubmissionsTest {
         runCurrent()
         assertTrue(store.state.value.isEmpty())
     }
+
+    @Test fun resolveUpdatesUnconfirmedSubmissionWithoutInterruptingSending() = runTest {
+        val response = CompletableDeferred<CreationReceipt>()
+        val store = CreationSubmissions(backgroundScope) { _, _ -> response.await() }
+        store.submit(scope, request)
+        store.resolve("session", "accepted")
+        assertEquals("sending", store.state.value["session"]!!.state)
+        response.complete(CreationReceipt("session", "uploaded", "upload_pending"))
+        runCurrent()
+        assertEquals("uploaded", store.state.value["session"]!!.state)
+        store.resolve("session", "accepted")
+        assertEquals("accepted", store.state.value["session"]!!.state)
+        assertNull(store.state.value["session"]!!.reason)
+    }
 }

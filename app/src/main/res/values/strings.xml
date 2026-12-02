@@ -202,14 +202,12 @@
     <string name="chat_connection_connecting">Connecting</string>
     <string name="chat_connection_paused">Connection paused, tap to resync</string>
     <string name="chat_history_sync_checking">Checking cloud history</string>
-    <string name="chat_history_sync_owner_required">The target machine must confirm access to this history</string>
-    <string name="chat_history_sync_pending">Waiting for cloud publication</string>
     <string name="chat_history_sync_syncing">Syncing cloud history</string>
     <string name="chat_history_sync_unconfirmed">Cloud history unconfirmed, retrying</string>
     <string name="chat_history_sync_retrying_http">Retrying history read (HTTP %1$d)</string>
     <string name="chat_history_sync_retrying">History read failed, retrying</string>
     <string name="chat_history_sync_refused">Cloud history unavailable (HTTP %1$d)</string>
-    <string name="chat_history_sync_previous">Showing the previous version while the new one publishes</string>
+    <string name="chat_history_sync_write_blocked">Cloud history is read-only</string>
     <string name="chat_history_sync_denied">Cloud history access denied</string>
     <string name="chat_history_sync_unavailable">Cloud history unavailable</string>
     <string name="chat_delivery_waiting_connection">Waiting for connection…</string>

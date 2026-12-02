@@ -261,7 +261,12 @@ class ChatRepository(
     suspend fun send(scope: RuntimeScope, request: SendTextRequest): RuntimeResult.Sent =
         owner.use(scope) { it.execute(RuntimeCommand.SendText(request)) as RuntimeResult.Sent }
 
-    fun observe(scope: RuntimeScope, id: String, historyStart: () -> Int? = { null }): Flow<SessionSnapshot> = channelFlow {
+    fun observe(
+        scope: RuntimeScope,
+        id: String,
+        historyStart: () -> Int? = { null },
+        historyAnchorId: () -> String? = { null },
+    ): Flow<SessionSnapshot> = channelFlow {
         var latest = SessionSnapshot(id, "syncing", emptyList())
         suspend fun status(value: String) {
             latest = latest.copy(status = value, sendReady = false, controlReady = false, historySync = null)
@@ -286,7 +291,7 @@ class ChatRepository(
                 while (currentCoroutineContext().isActive) {
                     try {
                         status("syncing")
-                        owner.use(scope) { it.execute(RuntimeCommand.WatchSession(id, historyStart())) }
+                        owner.use(scope) { it.execute(RuntimeCommand.WatchSession(id, historyStart(), historyAnchorId())) }
                         break
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { status("offline"); delay(2_000) }

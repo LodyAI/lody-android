@@ -181,14 +181,12 @@
     <string name="chat_connection_connecting">接続中</string>
     <string name="chat_connection_paused">接続が一時停止しています。タップして再同期</string>
     <string name="chat_history_sync_checking">クラウドの履歴を確認中</string>
-    <string name="chat_history_sync_owner_required">履歴へのアクセスには接続先のコンピュータによる確認が必要です</string>
-    <string name="chat_history_sync_pending">履歴がクラウドに公開されるのを待機中</string>
     <string name="chat_history_sync_syncing">クラウドの履歴を同期中</string>
     <string name="chat_history_sync_unconfirmed">クラウドの履歴を確認できなかったため再試行中</string>
     <string name="chat_history_sync_retrying_http">履歴の読み込みを再試行中（HTTP %1$d）</string>
     <string name="chat_history_sync_retrying">履歴を読み込めなかったため再試行中</string>
     <string name="chat_history_sync_refused">クラウドの履歴を読み込めません（HTTP %1$d）</string>
-    <string name="chat_history_sync_previous">新版を公開するまで前の版を表示中</string>
+    <string name="chat_history_sync_write_blocked">クラウドの履歴は読み取り専用です</string>
     <string name="chat_history_sync_denied">クラウドの履歴へのアクセスが拒否されました</string>
     <string name="chat_history_sync_unavailable">クラウドの履歴を読み込めません</string>
     <string name="chat_delivery_waiting_connection">接続を待機中…</string>

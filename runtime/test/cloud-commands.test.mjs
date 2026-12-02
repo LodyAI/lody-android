@@ -13,25 +13,26 @@ test('read probe never enables presence or supplies identity for implicit Machin
 });
 test('session subscription validates ids and closes only the matching selection',async()=>{
  const calls=[];
- const commands=cloudCommands({start(){},session:id=>{calls.push(id);return 'watching';}}, {configure(){}},()=>calls.push('stop'));
+ const commands=cloudCommands({start(){},session:id=>{calls.push(id);return 'watching';},closeSession:()=>{calls.push('close');return true;}}, {configure(){}},()=>calls.push('stop'));
  assert.throws(()=>commands.watchSession('s'),/not_connected/);
  commands.connect('workspace','https://streams.example.org');
  assert.throws(()=>commands.watchSession('../other'),/invalid_session/);
  await commands.watchSession('s1');await commands.watchSession('s2');
  commands.closeSession('s1');
- assert.deepEqual(calls,['stop','s1','stop','s2']);
- commands.closeSession('s2');assert.equal(calls.at(-1),'stop');
+ assert.deepEqual(calls,['s1','s2']);
+ commands.closeSession('s2');assert.equal(calls.at(-1),'close');
  assert.equal(commands.sendTurn,undefined);
 });
-test('an omitted history start never forwards the dispatcher signal to the runtime',async()=>{
+test('an omitted history start or anchor never forwards the dispatcher signal to the runtime',async()=>{
  const starts=[];const replies=[];
- const commands=cloudCommands({start(){},session:(id,start)=>{starts.push([id,start]);return true;}},{configure(){}},()=>{});
+ const commands=cloudCommands({start(){},session:(id,start,anchor)=>{starts.push([id,start,anchor]);return true;}},{configure(){}},()=>{});
  commands.connect('workspace','https://streams.example.org');
  const dispatch=createDispatcher({},reply=>replies.push(reply),commands);
  await dispatch({id:'a',method:'watchSession',args:['s1']});
  await dispatch({id:'b',method:'watchSession',args:['s2',12]});
- assert.deepEqual(starts,[['s1',undefined],['s2',12]]);
- assert.deepEqual(replies,[{type:'reply',id:'a',value:true},{type:'reply',id:'b',value:true}]);
+ await dispatch({id:'c',method:'watchSession',args:['s3',null,'turn-42']});
+ assert.deepEqual(starts,[['s1',undefined,undefined],['s2',12,undefined],['s3',undefined,'turn-42']]);
+ assert.deepEqual(replies,[{type:'reply',id:'a',value:true},{type:'reply',id:'b',value:true},{type:'reply',id:'c',value:true}]);
 });
 test('native verified identity enables presence and rejects malformed identities',()=>{
  const calls=[];const c=cloudCommands({start:(...args)=>calls.push(args)}, {configure(){}});

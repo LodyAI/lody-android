@@ -117,9 +117,9 @@ class SessionOutboxTest {
         ))
         assertTrue(shouldAcknowledgeOutbox(record("uploaded"), setOf("turn-1", "a1"), replied))
 
-        // Roost pendingRoostInputs takeover clears the outbox duplicate.
-        val roostOwned = settledTurnIds(listOf(pendingUser.copy(status = "sending")))
-        assertTrue(shouldAcknowledgeOutbox(record("uploaded"), setOf("turn-1"), roostOwned))
+        // Loro steer delivery_unknown turns settle cleanly once projected.
+        val deliveryUnknown = settledTurnIds(listOf(pendingUser.copy(status = "delivery_unknown")))
+        assertTrue(shouldAcknowledgeOutbox(record("uploaded"), setOf("turn-1"), deliveryUnknown))
     }
 
     @Test fun automaticReconciliationRepairsUncertainOutboxWithinBoundedAttemptsWithoutReplayingSend() = runTest {
@@ -177,7 +177,7 @@ class SessionOutboxTest {
         assertNull(outbox.record(testScope, "s1"))
     }
 
-    @Test fun previousInputPendingIsBoundedAndUnlocksComposerInsteadOfSpinningForever() = runTest {
+    @Test fun definiteNotSentReasonsFailImmediatelyWithoutRetrying() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val storage = MemoryStorage()
         val catalog = MutableStateFlow(CatalogState(workspace = Workspace("workspace", "Workspace"), phase = ConnectionPhase.LIVE))
@@ -190,22 +190,22 @@ class SessionOutboxTest {
             upload = { _, _, _ -> emptyList() },
             send = { _, _ ->
                 sendCount++
-                RuntimeResult.Sent("not_sent", "previous_input_pending")
+                RuntimeResult.Sent("not_sent", "workspace_read_only")
             },
             sleep = { },
         )
         outbox.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
-        outbox.submit(record("waiting", "wedged-turn"))
+        outbox.submit(record("waiting", "read-only-turn"))
 
-        assertEquals(SessionOutbox.MAX_PREVIOUS_INPUT_WAITS + 1, sendCount)
+        assertEquals(1, sendCount)
         val finalRecord = outbox.record(testScope, "s1")
         assertNotNull(finalRecord)
         assertEquals("failed", finalRecord!!.phase)
-        assertEquals("previous_input_pending", finalRecord.reason)
+        assertEquals("workspace_read_only", finalRecord.reason)
         assertFalse(finalRecord.blocksInput)
 
-        // Deleting or forgetting removes queued/failed records cleanly.
-        outbox.forget(testScope, "s1", "wedged-turn")
+        // Deleting or forgetting removes failed records cleanly.
+        outbox.forget(testScope, "s1", "read-only-turn")
         assertNull(outbox.record(testScope, "s1"))
     }
 }

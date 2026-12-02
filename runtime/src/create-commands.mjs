@@ -10,6 +10,7 @@ export function billingEntitlement(value) {
 export function createCommands(runtime, sendTurn, identity) {
  const attempted=new Set();
  const uuid=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+ const release=sessionId=>{try{void Promise.resolve(runtime.releaseReserve?.({sessionId})).catch(()=>{});}catch{}};
  // `includeOffline` (schedule targets) also lists agents on offline computers; new chats omit it.
  function options(projectId, agentConfigId, includeOffline) {
   const scope=identity();if(!scope?.userId)throw Error('not_connected');
@@ -117,18 +118,22 @@ export function createCommands(runtime, sendTurn, identity) {
    }
    const scope=identity();if(!scope?.userId)throw Error('not_connected');
    try {
-    await runtime.ensureSession({sessionId:input.sessionId});
-   } catch {
-    signal?.throwIfAborted();
-    return {state:'not_sent',reason:'session_not_ready'};
+    try {
+     await runtime.ensureSession({sessionId:input.sessionId});
+    } catch {
+     signal?.throwIfAborted();
+     return {state:'not_sent',reason:'session_not_ready'};
+    }
+    try {
+     signal?.throwIfAborted();
+     const budget=AbortSignal.timeout(105000);
+     const sendSignal=signal ? AbortSignal.any([signal, budget]) : budget;
+     const sent=await sendTurn({billingEntitlement:billingEntitlement(input.billingEntitlement),id:input.turnId,sessionId:input.sessionId,machineId:input.machineId,userId:scope.userId,text,...(quotes.length?{quotes,quoteMain:input.text.trim()}:{}),cliType:input.cliType,agentType:input.agentType,...choice,...(attachments.length?{attachmentBlocks:attachments}:{}),...(input.resume?{resume:input.resume}:{}),...(input.guide===true?{guide:true}:input.queue?{queue:true}:{})}, sendSignal);
+     return {state:sent.state,reason:sent.reason};
+    } catch {return {state:'unknown'};}
+   } finally {
+    release(input.sessionId);
    }
-   try {
-    signal?.throwIfAborted();
-    const budget=AbortSignal.timeout(105000);
-    const sendSignal=signal ? AbortSignal.any([signal, budget]) : budget;
-    const sent=await sendTurn({billingEntitlement:billingEntitlement(input.billingEntitlement),id:input.turnId,sessionId:input.sessionId,machineId:input.machineId,userId:scope.userId,text,...(quotes.length?{quotes,quoteMain:input.text.trim()}:{}),cliType:input.cliType,agentType:input.agentType,...choice,...(attachments.length?{attachmentBlocks:attachments}:{}),...(input.resume?{resume:input.resume}:{}),...(input.guide===true?{guide:true}:input.queue?{queue:true}:{})}, sendSignal);
-    return {state:sent.state,reason:sent.reason};
-   } catch {return {state:'unknown'};}
   },
   // Before the write, a selection the live options or Roles refuse (or a failed read of them) is
   // `rejected`: nothing was written. After it only a refusal the runtime made unread is.
@@ -183,16 +188,20 @@ export function createCommands(runtime, sendTurn, identity) {
     }
     if(result.state!=='created')return {state:result.state==='unknown'?'unknown':'rejected',sessionId:input.sessionId,...(result.state==='rejected'&&typeof result.reason==='string'?{reason:result.reason}:{})};
     signal?.throwIfAborted();
-    await runtime.ensureSession({sessionId:input.sessionId});
-    signal?.throwIfAborted();
-    const budget=AbortSignal.timeout(105000);
-    const sendSignal=signal ? AbortSignal.any([signal, budget]) : budget;
-    let projectMcpKey;
-    if(!parentSessionId && group===undefined && typeof input.projectId==='string' && input.projectId) {
-     projectMcpKey=input.projectId.startsWith('github:') ? `github:${input.projectId.slice(7).trim().toLowerCase()}` : input.projectId;
+    try {
+     await runtime.ensureSession({sessionId:input.sessionId});
+     signal?.throwIfAborted();
+     const budget=AbortSignal.timeout(105000);
+     const sendSignal=signal ? AbortSignal.any([signal, budget]) : budget;
+     let projectMcpKey;
+     if(!parentSessionId && group===undefined && typeof input.projectId==='string' && input.projectId) {
+      projectMcpKey=input.projectId.startsWith('github:') ? `github:${input.projectId.slice(7).trim().toLowerCase()}` : input.projectId;
+     }
+     const sent=await sendTurn({billingEntitlement:billing,id:input.turnId,sessionId:input.sessionId,machineId:agent.machineId,userId:scope.userId,text:input.text,...(attachments.length?{attachmentBlocks:attachments}:{}),cliType:agent.cliType,agentType:agent.agentType,modelId:input.modelId,modeId:input.modeId,reasoningEffort:input.effort,reasoningEffortConfigId:capability?.reasoningEffortConfigId,...(pinned?{configOptionValues:pinned}:{}),...(role?{agentRoleId:role.id,agentConfigId:agent.id}:{}),...(input.mcpServerIds!==undefined?{mcpServerIds:input.mcpServerIds}:{}),...(projectMcpKey?{projectMcpKey}:{})}, sendSignal);
+     return {state:sent.state,sessionId:input.sessionId,...(sent.state==='not_sent'&&sent.reason?{reason:sent.reason}:{})};
+    } finally {
+     release(input.sessionId);
     }
-    const sent=await sendTurn({billingEntitlement:billing,id:input.turnId,sessionId:input.sessionId,machineId:agent.machineId,userId:scope.userId,text:input.text,...(attachments.length?{attachmentBlocks:attachments}:{}),cliType:agent.cliType,agentType:agent.agentType,modelId:input.modelId,modeId:input.modeId,reasoningEffort:input.effort,reasoningEffortConfigId:capability?.reasoningEffortConfigId,...(pinned?{configOptionValues:pinned}:{}),...(role?{agentRoleId:role.id,agentConfigId:agent.id}:{}),...(input.mcpServerIds!==undefined?{mcpServerIds:input.mcpServerIds}:{}),...(projectMcpKey?{projectMcpKey}:{})}, sendSignal);
-    return {state:sent.state,sessionId:input.sessionId,...(sent.state==='not_sent'&&sent.reason?{reason:sent.reason}:{})};
    } catch {return {state:'unknown',sessionId:input.sessionId};}
   },
  };

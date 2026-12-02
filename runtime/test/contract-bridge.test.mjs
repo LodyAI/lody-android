@@ -184,16 +184,22 @@ test('previewToken share requests go to native once, only for this workspace, an
  const historyRequest={v:1,gen:1,kind:'request',id:'h1',method:'shareRequest',payload:{
   workspaceId:'workspace',operation:'historyToken',args:{intent:historyIntent}
  }};
- globalThis.androidRuntimeMessage({type:'envelope',envelope:historyRequest});
- assert.deepEqual(events.at(-1),{type:'machineToken',requestId:'h1',operation:'historyToken',intent:JSON.stringify(historyIntent)});
- bridge.machineToken('h1',{value:'scoped-history-proof'});
- assert.deepEqual(sent.at(-1).payload,{value:'scoped-history-proof'});
  const historyEvents=events.length;
- globalThis.androidRuntimeMessage({type:'envelope',envelope:{...historyRequest,id:'h2',payload:{
-  ...historyRequest.payload,args:{intent:{...historyIntent,workspaceId:'other'}}
- }}});
+ globalThis.androidRuntimeMessage({type:'envelope',envelope:historyRequest});
  assert.equal(events.length,historyEvents);
  assert.equal(sent.at(-1).error.code,'unsupported_method');
+ delete globalThis.androidRuntimeMessage;
+});
+test('session command forwards optional historyStart and historyAnchorId to openSession',async()=>{
+ const sent=[];
+ const runtime={receive(text){const e=JSON.parse(text);sent.push(e);if(e.kind==='request')globalThis.androidRuntimeMessage({type:'envelope',envelope:JSON.stringify({...e,kind:'result',payload:{}})});}};
+ const bridge=contractBridge(runtime,()=>{});
+ await bridge.session('s1');
+ assert.deepEqual(sent.at(-1).payload,{sessionId:'s1'});
+ await bridge.session('s2',12);
+ assert.deepEqual(sent.at(-1).payload,{sessionId:'s2',historyStart:12});
+ await bridge.session('s3',undefined,'turn-42');
+ assert.deepEqual(sent.at(-1).payload,{sessionId:'s3',historyAnchorId:'turn-42'});
  delete globalThis.androidRuntimeMessage;
 });
 test('preview controls forward to the shared runtime with their long deadlines',async()=>{
@@ -328,5 +334,38 @@ test('contract errors preserve their bounded code across dispatch to native',asy
   const dispatch=createDispatcher({},reply=>replies.push(reply),{readFile:(sessionId,path)=>bridge.readFile({sessionId,path})});
   await dispatch({id:'r1',method:'readFile',args:['s1','README.md']});
   assert.deepEqual(replies,[{type:'reply',id:'r1',error:'runtime_command_failed:metadata_not_ready'}]);
+ } finally {delete globalThis.androidRuntimeMessage;}
+});
+
+test('contract bridge reference-counts session reserves across concurrent holds and clears them on scope switch',async()=>{
+ const {build}=await import('esbuild');
+ const compiled=await build({entryPoints:[new URL('../vendor/cloud-runtime/src/contract/methods.ts',import.meta.url).pathname],bundle:true,platform:'node',format:'esm',write:false});
+ const {runtimeCalls}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+ const sent=[];
+ const runtime={receive(text){const e=JSON.parse(text);if(e.kind!=='request')return;sent.push(e);
+  const spec=runtimeCalls[e.method];
+  const valid=e.method==='hello' || (spec && spec.params.safeParse(e.payload).success);
+  globalThis.androidRuntimeMessage({type:'envelope',envelope:JSON.stringify(valid?{...e,kind:'result',payload:{}}:{...e,kind:'error',payload:undefined,error:{code:'invalid_params',retryable:false}})});}};
+ const bridge=contractBridge(runtime,()=>{});
+ try {
+  await bridge.start('w1','u1',true);
+  await bridge.ensureSession({sessionId:'s1'});
+  await bridge.ensureSession({sessionId:'s1'});
+  await bridge.ensureSession({sessionId:'s2'});
+  const released=()=>sent.filter(e=>e.method==='releaseReserve').map(e=>e.payload.sessionId);
+  await bridge.releaseReserve({sessionId:'s1'});
+  assert.deepEqual(released(),[],'still held by the second concurrent caller');
+  await bridge.releaseReserve({sessionId:'s2'});
+  assert.deepEqual(released(),['s2']);
+  await bridge.releaseReserve({sessionId:'s1'});
+  assert.deepEqual(released(),['s2','s1']);
+  assert.equal(await bridge.closeSession(),true);
+  assert.equal(sent.at(-1).method,'closeSession');
+  // Switching workspace resets any stale local refcount so a subsequent release forwards cleanly.
+  await bridge.ensureSession({sessionId:'s3'});
+  await bridge.ensureSession({sessionId:'s3'});
+  await bridge.start('w2','u1',true);
+  await bridge.releaseReserve({sessionId:'s3'});
+  assert.deepEqual(released(),['s2','s1','s3']);
  } finally {delete globalThis.androidRuntimeMessage;}
 });

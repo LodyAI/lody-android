@@ -1,9 +1,14 @@
-import {decodeClientFrame} from '@loro-dev/streams-client';
+import {decodeClientFrame,parseStreamErrorCode} from '@loro-dev/streams-client';
 
 const SHARD_SUFFIX_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 const CONTROL_SHARDS = ['a', 'b', 'c'];
 const WRITE_SHARDS = ['a', 'b', 'c', 'd'];
 const API_SHARDS = ['a', 'b'];
+const WRITE_BLOCKED_ERROR_CODES = new Set([
+ 'space_read_only',
+ 'space_quota_exceeded',
+ 'space_stream_limit_exceeded',
+]);
 
 function shardOriginsFor(suffix) {
  if(typeof suffix!=='string')return [];
@@ -34,7 +39,7 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket}={
   if(!/^[a-zA-Z0-9_-]{1,128}$/.test(value.workspaceId)) throw Error('network_denied');
   const streamPath=gateway.pathname.replace(/\/$/, '')+'/ds/';
   const allowedOrigins=new Set([gateway.origin,...shardOriginsFor(value.shardHostSuffix)]);
-  config={origin:gateway.origin,allowedOrigins,prefix:streamPath+'lody/',roostPrefix:streamPath+'lody-rh/',workspace:value.workspaceId};
+  config={origin:gateway.origin,allowedOrigins,prefix:streamPath+'lody/',workspace:value.workspaceId};
   // A socket authenticated for the previous scope never serves the next one.
   for(const socket of [...sockets]) socket.close(4000,'scope_changed');
  }
@@ -43,16 +48,6 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket}={
   // The credential-free `loro-ds-v1` capability probe (426 when WebSocket is served).
   if(NativeWebSocket && config && request.method==='GET' && url.origin===config.origin && url.pathname==='/ds/ws' && !url.search && !url.hash && !url.username && !url.password && !request.headers.has('Authorization'))return true;
   if(!config || !['GET','HEAD','POST','PUT'].includes(request.method) || url.username || url.password || url.hash) return false;
-  if(url.pathname.startsWith(config.roostPrefix)) {
-   if(url.origin!==config.origin) return false;
-   if(!['GET','HEAD'].includes(request.method) || !request.headers.get('Authorization')?.startsWith('Bearer ')) return false;
-   let stream;try{stream=decodeURIComponent(url.pathname.slice(config.roostPrefix.length))}catch{return false}
-   const [workspace,kind,machine,session,author,generation,...rest]=stream.split(':');
-   const id=/^[A-Za-z0-9_-]{1,256}$/;
-   return workspace===config.workspace && kind==='rh' && !rest.length &&
-    id.test(machine??'') && id.test(session??'') && /^[A-Za-z0-9_-]{43}$/.test(author??'') &&
-    (generation==='root' || /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(generation??''));
-  }
   if(!config.allowedOrigins.has(url.origin) || !url.pathname.startsWith(config.prefix)) return false;
   const parts=url.pathname.slice(config.prefix.length).split('/');
   if(parts.length>2 || (parts.length===2 && parts[1]!=='bootstrap')) return false;
@@ -71,6 +66,8 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket}={
   if(new RegExp('^'+config.workspace+':schedule:[a-zA-Z0-9_-]{1,128}$').test(stream))return true;
   if(new RegExp('^'+config.workspace+':td:[^:/]{1,512}:\\d{4}-\\d{2}-\\d{2}$').test(stream))return true;
   if(new RegExp('^'+config.workspace+':s:[a-zA-Z0-9_-]{1,128}$').test(stream))return true;
+  // Roost 0.4.0 bidirectional session history stream (`{workspaceId}:sh:{sessionId}`, no /bootstrap).
+  if(new RegExp('^'+config.workspace+':sh:[a-zA-Z0-9_-]{1,128}$').test(stream))return parts.length===1;
   if(new RegExp('^'+config.workspace+':rpc:req:[a-zA-Z0-9_-]{1,128}$').test(stream))return request.method==='POST';
   return new RegExp('^'+config.workspace+':rpc:res:[a-zA-Z0-9_-]{1,128}:[a-zA-Z0-9_-]{1,128}$').test(stream) && (read || request.method==='PUT');
  }
@@ -105,7 +102,9 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket}={
   const request=new Request(original,{redirect:'error',credentials:'omit',signal:controller.signal});
   try {
    const response=await fetch(request);
-   if(response.status===401 || response.status===403)emit({type:'networkStatus',status:'authorization_required'});
+   // A write-blocked 403 (`space_read_only`, etc.) rejects mutations while keeping workspace reads live.
+   const errorCode=response.status===403 ? parseStreamErrorCode(response.headers.get('stream-error-code')) : undefined;
+   if(response.status===401 || (response.status===403 && !WRITE_BLOCKED_ERROR_CODES.has(errorCode??'')))emit({type:'networkStatus',status:'authorization_required'});
    // WebView may expose an empty stream for a null-body HTTP status.
    // Re-wrapping it with a ReadableStream makes Response throw a TypeError.
    if([204,205,304].includes(response.status)) {

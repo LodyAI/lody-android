@@ -26,7 +26,7 @@ test('only advertised models can be sent',async()=>{const {c,calls}=fixture();as
 test('the local project reference carries an explicit worktree choice',async()=>{
  const {build}=await import('esbuild'); const {Flock}=await import('@loro-dev/flock-wasm/base64');
  const bundle=await build({stdin:{contents:"export { createSession } from './create-session.ts'",resolveDir:new URL('../vendor/cloud-runtime/src/runtime/',import.meta.url).pathname,loader:'ts'},bundle:true,format:'esm',platform:'browser',write:false,
-  plugins:[{name:'stream-fixture',setup(b){b.onResolve({filter:/^@loro-dev\/streams-client$/},()=>({path:'mock',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export class StreamsClient { async create(){return {ok:true,result:{}}} }'}));}}]});
+  plugins:[{name:'stream-fixture',setup(b){b.onResolve({filter:/^@loro-dev\/streams-client$/},()=>({path:'mock',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`export * from ${JSON.stringify(import.meta.resolve('@loro-dev/streams-client').replace(/^file:\/\//,''))}; export class StreamsClient { async create(){return {ok:true,result:{}}} }`,resolveDir:'/'}));}}]});
  const {createSession}=await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
  const flock=new Flock('android-create-fixture');const replica={flock,client:{append:async()=>({ok:true,result:{}})}};
  for(const worktree of [false,true]) {
@@ -169,4 +169,59 @@ test('mcpCatalog reads workspace servers and composer sends preserve explicit mc
  assert.equal('mcpServerIds' in calls.filter(x=>x[0]==='send').at(-1)[1],false);
  await assert.rejects(c.sendText({sessionId:'s1',turnId:input.turnId,text:'hi',machineId:'m',cliType:'builtin',agentType:'codex',mcpServerIds:[1]}),/invalid_send/);
  await assert.rejects(c.createAndSend({...input,sessionId:'44444444-4444-4444-8444-444444444444',mcpServerIds:['']}),/invalid_creation/);
+});
+
+test('sendText and createAndSend release session reserves on completion and failure without over-releasing skipped writes',async()=>{
+ const turn={sessionId:'s1',turnId:input.turnId,text:'hi',machineId:'m',cliType:'builtin',agentType:'codex'};
+ const make=({createState='created',ensureFail=false,sendFail=false}={})=>{
+  const log=[];
+  const runtime={
+   creationOptions:()=>({agents:[{id:'a',machineId:'m',cliType:'builtin',agentType:'codex'}],capabilities:[]}),
+   createSession:async()=>{log.push('create');return {state:createState};},
+   ensureSession:async({sessionId})=>{log.push(`ensure:${sessionId}`);if(ensureFail)throw Error('session_not_ready');},
+   releaseReserve:async({sessionId})=>{log.push(`release:${sessionId}`);return true;},
+  };
+  const commands=createCommands(runtime,async()=>{log.push('send');if(sendFail)throw Error('lost');return {state:'accepted'};},()=>({workspaceId:'w',userId:'u'}));
+  return {commands,log};
+ };
+ {
+  const {commands,log}=make();
+  assert.equal((await commands.sendText(turn)).state,'accepted');
+  assert.deepEqual(log,['ensure:s1','send','release:s1']);
+ }
+ {
+  const {commands,log}=make({sendFail:true});
+  assert.equal((await commands.sendText(turn)).state,'unknown');
+  assert.deepEqual(log,['ensure:s1','send','release:s1']);
+ }
+ {
+  const {commands,log}=make({ensureFail:true});
+  assert.deepEqual(await commands.sendText(turn),{state:'not_sent',reason:'session_not_ready'});
+  assert.deepEqual(log,['ensure:s1','release:s1']);
+ }
+ {
+  const {commands,log}=make();
+  await assert.rejects(commands.sendText({...turn,text:' '}),/invalid_send/);
+  assert.deepEqual(log,[]);
+ }
+ {
+  const {commands,log}=make();
+  assert.equal((await commands.createAndSend(input)).state,'accepted');
+  assert.deepEqual(log,['create',`ensure:${input.sessionId}`,'send',`release:${input.sessionId}`]);
+ }
+ {
+  const {commands,log}=make({sendFail:true});
+  assert.equal((await commands.createAndSend(input)).state,'unknown');
+  assert.deepEqual(log,['create',`ensure:${input.sessionId}`,'send',`release:${input.sessionId}`]);
+ }
+ {
+  const {commands,log}=make({ensureFail:true});
+  assert.equal((await commands.createAndSend(input)).state,'unknown');
+  assert.deepEqual(log,['create',`ensure:${input.sessionId}`,`release:${input.sessionId}`]);
+ }
+ {
+  const {commands,log}=make({createState:'rejected'});
+  assert.equal((await commands.createAndSend(input)).state,'rejected');
+  assert.deepEqual(log,['create']);
+ }
 });

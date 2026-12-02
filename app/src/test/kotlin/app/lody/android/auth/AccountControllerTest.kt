@@ -245,6 +245,18 @@ class AccountControllerTest {
   entered.await();val cancel=c.cancel();runCurrent();response.complete("late-id-token");cancel.join()
   assertNull(credentials.saved);assertNull(c.state.value.account)
  }
+ @Test fun onClearLocalSkipsNormalRestoreAndRunsOnLogoutAndRevocation()=runTest {
+  var wiped=0
+  val controller=AccountController(Api(),Store(Credential("saved")),backgroundScope).also{it.onClearLocal={wiped++}}
+  controller.restore().join()
+  assertEquals(0,wiped)
+  controller.logout().join()
+  assertEquals(1,wiped)
+  var revokedWiped=0
+  val revoked=AccountController(object:Api(){override suspend fun account(credential:Credential):Account=throw AuthFailure("auth_expired")},Store(Credential("expired")),backgroundScope).also{it.onClearLocal={revokedWiped++}}
+  revoked.restore().join()
+  assertEquals(1,revokedWiped)
+ }
 
 
 }

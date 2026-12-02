@@ -1,7 +1,7 @@
 // Translate Android's native command surface to the shared runtime envelope contract.
 export function contractBridge(runtime, emit) {
- const pending=new Map(), grants=new Map(), tokens=new Map(), localGrants=new Set(); let serial=0, workspace='', cachedGrant=null;
- const tokenOperations=new Set(['previewToken','historyToken']);
+ const pending=new Map(), grants=new Map(), tokens=new Map(), localGrants=new Set(), reserves=new Map(); let serial=0, workspace='', user='', cachedGrant=null;
+ const tokenOperations=new Set(['previewToken']);
  const receive=envelope=>runtime.receive(JSON.stringify(envelope));
  function contractError(code){
   const normalized=typeof code==='string'&&code?code:'runtime_error';
@@ -50,13 +50,28 @@ export function contractBridge(runtime, emit) {
  return {
   ping:async()=>{await invoke('ping');return true;},
   setActive:async active=>{await invoke('setActive',{active});return true;},
-  start:async(workspaceId,userId='',active=false,workspaceReadOnly=false)=>{if(workspace!==workspaceId)cachedGrant=null;workspace=workspaceId;await invoke('start',{workspaceId,userId,active,...(workspaceReadOnly?{workspaceReadOnly:true}:{})});return true;},
+  start:async(workspaceId,userId='',active=false,workspaceReadOnly=false)=>{if(workspaceId!==workspace||userId!==user){reserves.clear();cachedGrant=null;}workspace=workspaceId;user=userId;await invoke('start',{workspaceId,userId,active,...(workspaceReadOnly?{workspaceReadOnly:true}:{})});return true;},
   probeSchema:()=>workspace?invoke('probeSchema',{workspaceId:workspace}):ready.then(()=>({creationOptionsTrial:{},machines:{}})),
-  session:(id,historyStart)=>invoke('openSession',{sessionId:id,...(historyStart===undefined?{}:{historyStart})}),
+  session:(id,historyStart,historyAnchorId)=>invoke('openSession',{sessionId:id,...(historyStart===undefined?{}:{historyStart}),...(historyAnchorId===undefined?{}:{historyAnchorId})}),
+  closeSession:async()=>{await invoke('closeSession',{});return true;},
   loadOlderSession:args=>invoke('loadOlderSession',args),
   forgetPendingInput:args=>invoke('forgetPendingInput',args),
   retryPendingInput:args=>invoke('retryPendingInput',args),
-  ensureSession:args=>invoke('ensureSession',args),
+  ensureSession:args=>{
+   const id=args?.sessionId;
+   if(typeof id==='string'&&id)reserves.set(id,(reserves.get(id)??0)+1);
+   return invoke('ensureSession',args);
+  },
+  releaseReserve:async args=>{
+   const id=args?.sessionId;
+   if(typeof id==='string'&&id){
+    const next=(reserves.get(id)??1)-1;
+    if(next>0){reserves.set(id,next);return true;}
+    reserves.delete(id);
+   }
+   await invoke('releaseReserve',args);
+   return true;
+  },
   creationOptions:args=>invoke('creationOptions',args),
   // The shared contract requires the entitlement on writes that check quota. Native reads it per
   // write; null (an unavailable read) is the runtime's fail-open policy, as on iOS.

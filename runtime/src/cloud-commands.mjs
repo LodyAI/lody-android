@@ -12,16 +12,22 @@ export function cloudCommands(runtime, access, stopSessions) {
    // A read-only member (viewer) is offered no Status view, pin or section writes by the runtime.
    return runtime.start(workspaceId,userId,Boolean(userId),workspaceReadOnly===true);
   },
-  watchSession(id,historyStart,_signal) {
+  watchSession(id,historyStart,historyAnchorId,_signal) {
    if(!connected)throw Error('not_connected');
    if(typeof id!=='string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id))throw Error('invalid_session');
-   stopSessions();selected=id;
-   // The dispatcher appends its AbortSignal to every command, so an omitted historyStart arrives
-   // in this position; only a non-negative integer from native is a history start.
-   return runtime.session(id,Number.isInteger(historyStart)&&historyStart>=0?historyStart:undefined);
+   selected=id;
+   // The dispatcher appends its AbortSignal to every command, so omitted optional arguments may
+   // arrive as AbortSignal or null; only accept a non-negative integer start and non-empty string anchor.
+   const start=Number.isInteger(historyStart)&&historyStart>=0?historyStart:undefined;
+   const anchor=typeof historyAnchorId==='string'&&historyAnchorId.trim()&&historyAnchorId.length<=256?historyAnchorId:undefined;
+   return runtime.session(id,start,anchor);
   },
   closeSession(id) {
-   if(selected===id){stopSessions();selected=undefined;}
+   if(selected===id){
+    selected=undefined;
+    if(typeof runtime.closeSession==='function') return runtime.closeSession();
+    stopSessions?.();
+   }
    return true;
   },
   grant(value) {

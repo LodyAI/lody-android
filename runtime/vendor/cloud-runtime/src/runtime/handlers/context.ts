@@ -125,8 +125,7 @@ export function machineFor(
     throw new Error('invalid_path');
   const sessions = state.catalogs.get('meta')?.sessions;
   const session = sessions?.find((item) => item.id === sessionId);
-  if (!session || !session.machineId)
-    throw new Error('machine_unavailable');
+  if (!session || !session.machineId) throw new Error('machine_unavailable');
   const localPrefix = `${session.machineId}:local:`;
   // File roots belong to the owner: a child Tab reads its parent's Project group.
   const owner = session.parentSessionId

@@ -87,7 +87,7 @@ sealed interface RuntimeCommand {
     data object WorkspacePlan : RuntimeCommand
     /** The free-plan turn quota alone (upstream `checkTurnQuota`), before attachments upload; answers [RuntimeResult.Sent]. Read only. */
     data class TurnQuota(val sessionId: String, val billing: org.json.JSONObject? = null) : RuntimeCommand
-    data class WatchSession(val id: String, val historyStart: Int? = null) : RuntimeCommand
+    data class WatchSession(val id: String, val historyStart: Int? = null, val historyAnchorId: String? = null) : RuntimeCommand
     data class LoadOlderSession(val id: String) : RuntimeCommand
     data class RetryPendingInput(val sessionId: String, val inputId: String) : RuntimeCommand
     data class ForgetPendingInput(val sessionId: String, val inputId: String) : RuntimeCommand
@@ -403,7 +403,6 @@ data class SessionMessage(
     /** A user turn's attachments (images and files), by display name, in order. */
     val attachments: List<MessageAttachment> = emptyList(),
     val operations: List<OperationEvent> = emptyList(),
-    val inputRetryable: Boolean = false,
     /** An Agent's Role or schedule proposals (system entries), decided with [RuntimeCommand.DecideProposal]. */
     val proposals: List<ProposalCard> = emptyList(),
     /** Web's other system rows: failures, warnings, fork origin, resumed history, worktree scripts. */
@@ -573,24 +572,22 @@ data class McpCatalog(
 data class RoostHistorySync(
     val source: Source,
     val phase: Phase,
-    val httpStatus: Int?,
-    val newerVersionPending: Boolean,
+    val httpStatus: Int? = null,
+    val writeBlocked: Boolean = false,
 ) {
-    enum class Source { Machine, Streams }
+    enum class Source { Streams }
     enum class Phase(val wireValue: String) {
         Idle("idle"),
         Checking("checking"),
-        Pending("pending"),
-        OwnerRequired("owner-required"),
         Syncing("syncing"),
         Ready("ready"),
         Retrying("retrying"),
         Refused("refused"),
     }
 
-    /** Web `hasRoostHistorySyncNotice`: healthy history (`idle` / `ready` at current version) shows nothing. */
+    /** Web `hasRoostHistorySyncNotice`: healthy history (`idle` / `ready` and writable) shows nothing. */
     val hasNotice: Boolean
-        get() = (phase != Phase.Idle && phase != Phase.Ready) || (source == Source.Streams && newerVersionPending)
+        get() = (phase != Phase.Idle && phase != Phase.Ready) || writeBlocked
 }
 
 data class QueuedAttachment(
@@ -672,6 +669,7 @@ data class SessionSnapshot(
     val controlReady: Boolean = status == "live",
     val historySync: RoostHistorySync? = null,
     val historyStart: Int? = null,
+    val historyAnchorId: String? = null,
     val composerTurnKey: String? = null,
     val liveStatus: LiveSessionStatus? = null,
 )

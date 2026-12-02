@@ -183,14 +183,12 @@
     <string name="chat_connection_connecting">Conectando</string>
     <string name="chat_connection_paused">Conexión en pausa; toca para resincronizar</string>
     <string name="chat_history_sync_checking">Comprobando el historial en la nube</string>
-    <string name="chat_history_sync_owner_required">El equipo de destino debe confirmar el acceso a este historial</string>
-    <string name="chat_history_sync_pending">Esperando a que el historial se publique en la nube</string>
     <string name="chat_history_sync_syncing">Sincronizando el historial en la nube</string>
     <string name="chat_history_sync_unconfirmed">Aún no se pudo confirmar el historial en la nube. Reintentando…</string>
     <string name="chat_history_sync_retrying_http">Reintentando cargar el historial (HTTP %1$d)</string>
     <string name="chat_history_sync_retrying">No se pudo cargar el historial. Reintentando…</string>
     <string name="chat_history_sync_refused">El historial en la nube no está disponible (HTTP %1$d)</string>
-    <string name="chat_history_sync_previous">Mostrando la versión anterior hasta que se publique la nueva</string>
+    <string name="chat_history_sync_write_blocked">El historial en la nube es de solo lectura</string>
     <string name="chat_history_sync_denied">Se denegó el acceso al historial en la nube</string>
     <string name="chat_history_sync_unavailable">El historial en la nube no está disponible</string>
     <string name="chat_delivery_waiting_connection">Esperando conexión…</string>

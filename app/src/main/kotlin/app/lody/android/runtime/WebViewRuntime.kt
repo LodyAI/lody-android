@@ -250,7 +250,10 @@ open class WebViewRuntime internal constructor(
         }
         is RuntimeCommand.WatchSession -> {
             val args = JSONArray().put(command.id)
-            command.historyStart?.let { args.put(it) }
+            if (command.historyStart != null || command.historyAnchorId != null) {
+                args.put(command.historyStart ?: JSONObject.NULL)
+                command.historyAnchorId?.let { args.put(it) }
+            }
             call("watchSession", args, CommandDeadline.QUERY)
             RuntimeResult.Accepted
         }

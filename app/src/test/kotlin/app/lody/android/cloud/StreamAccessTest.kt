@@ -51,16 +51,22 @@ class StreamAccessTest {
   assertFalse(access.allows("https://streams.example.org/ds/lody/other%3As%3Asession-1","GET"))
   assertFalse(access.allows("https://streams.example.org/ds/lody/workspace%3As%3Asession-1","DELETE"))
  }
- @Test fun permitsPublishedRoostHistoryReadsAndPreflightOnly() {
-  val origin = "https://streams.example.org"
-  val access = StreamAccess("workspace", origin)
-  val suffix = "%3Arh%3Amachine%3Asession%3A${"A".repeat(43)}%3Aroot"
-  val published = "$origin/ds/lody-rh/workspace$suffix"
-  assertTrue(access.allows("$published?direction=backward", "GET"))
-  assertTrue(access.allows(published, "OPTIONS"))
-  assertFalse(access.allows(published, "POST"))
-  assertFalse(access.allows("$published/bootstrap", "GET"))
-  assertFalse(access.allows("$origin/ds/lody-rh/other$suffix", "GET"))
+ @Test fun permitsRoostBidirectionalHistoryWithoutBootstrapDeleteOrLegacyBuckets() {
+  val origin = "https://api.streams-api-x.loro.dev"
+  val access = StreamAccess("workspace", origin, "streams-api-x.loro.dev")
+  val roostStream = "$origin/ds/lody/workspace%3Ash%3Asession-1"
+  for (method in listOf("GET", "HEAD", "OPTIONS", "PUT", "POST")) {
+   assertTrue(method, access.allows(roostStream, method))
+  }
+  assertTrue(access.allows("https://write-d.streams-api-x.loro.dev/ds/lody/workspace%3Ash%3Asession-1", "POST"))
+  assertTrue(access.allows("https://control-a.streams-api-x.loro.dev/ds/lody/workspace%3Ash%3Asession-1", "GET"))
+  assertFalse(access.allows(roostStream, "DELETE"))
+  assertFalse(access.allows("$roostStream/bootstrap", "GET"))
+  assertFalse(access.allows("$roostStream/bootstrap", "POST"))
+  assertFalse(access.allows("$origin/ds/lody/other%3Ash%3Asession-1", "GET"))
+  val legacySuffix = "%3Arh%3Amachine%3Asession%3A${"A".repeat(43)}%3Aroot"
+  assertFalse(access.allows("$origin/ds/lody-rh/workspace$legacySuffix", "GET"))
+  assertFalse(access.allows("$origin/ds/lody-ec/workspace%3Ash%3Asession-1", "GET"))
  }
  @Test fun permitsCreationAndProviderAppendsButNotOtherWorkspaceWrites() {
   val access=StreamAccess("workspace","https://streams.example.org")

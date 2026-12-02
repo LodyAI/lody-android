@@ -32,12 +32,12 @@ globalThis.XMLHttpRequest=undefined;globalThis.WebSocket=access.WebSocket;global
 // The watched session's user turns carry their quote blocks (spans the shared projection drops).
 const quoted=quoteSessionEnvelopes(sessionHistory,sessionDoc);
 const runtime=contractBridge(globalThis.dataRuntime,message=>emit(quoted(message)));
-const core={ping:()=>runtime.ping(),probeSchema:()=>runtime.probeSchema(),setActive:active=>{access.setActive(active);if(!active)stopSessions();return runtime.setActive(active);}};
+const core={ping:()=>runtime.ping(),probeSchema:()=>runtime.probeSchema(),setActive:active=>{access.setActive(active);return runtime.setActive(active);}};
 const cloud=cloudCommands(runtime,access,stopSessions);
-// Native answers a scoped preview or history proof request.
+// Native answers a scoped preview proof request.
 cloud.machineTokenReply=(requestId,reply)=>runtime.machineToken(requestId,reply);
 let identity;
-const connect=cloud.connect;cloud.connect=(workspaceId,gateway,userId,readOnly)=>{const result=connect(workspaceId,gateway,userId,readOnly);identity={workspaceId,userId};return result;};
+const connect=cloud.connect;cloud.connect=(workspaceId,gateway,userId,readOnly,shardHostSuffix)=>{const result=connect(workspaceId,gateway,userId,readOnly,shardHostSuffix);identity={workspaceId,userId};return result;};
 // A tool step's detail (command, output, diff) reads the watched session's local replica only.
 const detail={
  setTabClosed:(sessionId,closed)=>{if(!identity)throw Error("not_connected");return runtime.setTabClosed({workspaceId:identity.workspaceId,sessionId,closed});},
@@ -59,7 +59,10 @@ const detail={
  },
  createTab:async(parentSessionId,sessionId,title,preferRoost,entitlement)=>{const scope=identity;if(!scope)throw Error('not_connected');const result=await runtime.createTab({workspaceId:scope.workspaceId,parentSessionId,sessionId,title,preferRoost:preferRoost===true,billingEntitlement:billingEntitlement(entitlement)});return {state:result.state,...(result.state==='rejected'&&typeof result.reason==='string'?{reason:result.reason}:{})};},
  loadOlderSession:sessionId=>runtime.loadOlderSession({sessionId}),
- retryPendingInput:async(sessionId,inputId)=>{await runtime.ensureSession({sessionId});return runtime.retryPendingInput({sessionId,inputId});},
+ retryPendingInput:async(sessionId,inputId)=>{
+  try{await runtime.ensureSession({sessionId});return await runtime.retryPendingInput({sessionId,inputId});}
+  finally{try{void Promise.resolve(runtime.releaseReserve?.({sessionId})).catch(()=>{});}catch{}}
+ },
  forgetPendingInput:(sessionId,inputId)=>runtime.forgetPendingInput({sessionId,inputId}),
  itemDetail:(sessionId,entryId,itemId)=>itemDetail({sessionId,entryId,itemId}),turnDiff:(sessionId,entryId,path)=>runtime.turnDiff({sessionId,entryId,path}),
  // Working tree changes: every changed file, and one file's current text against its base. Reads only.

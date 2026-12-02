@@ -77,15 +77,48 @@ test('workspace session reads are allowed while other workspaces and deletes are
  await assert.rejects(access.fetch('https://streams.example.org/ds/lody/workspace%3As%3Asession-1',{method:'DELETE',body:'write'}),/network_denied/);
 });
 
-test('published Roost history can be read only on the scoped gateway and workspace',async()=>{
- const access=createReadAccess(async()=>new Response('published history'));access.configure(config);
- const streamFor=workspace=>'https://streams.example.org/ds/lody-rh/'+encodeURIComponent(workspace+':rh:machine:session:'+('A'.repeat(43))+':root');
- const headers={Authorization:'Bearer exact-history-permit'};
- assert.equal(await (await access.fetch(streamFor('workspace')+'?direction=backward',{headers})).text(),'published history');
- await assert.rejects(access.fetch(streamFor('workspace')) ,/network_denied/);
- await assert.rejects(access.fetch(streamFor('other'),{headers}),/network_denied/);
- await assert.rejects(access.fetch(streamFor('workspace')+'/bootstrap',{headers}),/network_denied/);
- await assert.rejects(access.fetch(streamFor('workspace'),{method:'POST',headers,body:'write'}),/network_denied/);
+test('Roost 0.4.0 :sh: streams allow bidirectional CRUD without /bootstrap, DELETE, lody-rh, or lody-ec',async()=>{
+ const access=createReadAccess(async()=>new Response('roost history'));
+ access.configure({gatewayBaseUrl:'https://api.streams.example.org',workspaceId:'workspace',shardHostSuffix:'streams.example.org'});
+ const streamUrl=(origin,stream,suffix='')=>`${origin}/ds/lody/${encodeURIComponent(stream)}${suffix}`;
+ for(const [origin,method] of [
+  ['https://api.streams.example.org','GET'],
+  ['https://api.streams.example.org','HEAD'],
+  ['https://api.streams.example.org','PUT'],
+  ['https://api.streams.example.org','POST'],
+  ['https://write-d.streams.example.org','POST'],
+  ['https://control-a.streams.example.org','GET'],
+ ]) {
+  assert.equal(await (await access.fetch(streamUrl(origin,'workspace:sh:session-1'),{method})).text(),'roost history',`${origin} ${method}`);
+ }
+ await assert.rejects(access.fetch(streamUrl('https://api.streams.example.org','workspace:sh:session-1','/bootstrap')),/network_denied/);
+ await assert.rejects(access.fetch(streamUrl('https://api.streams.example.org','workspace:sh:session-1'),{method:'DELETE'}),/network_denied/);
+ await assert.rejects(access.fetch(streamUrl('https://api.streams.example.org','other:sh:session-1')),/network_denied/);
+ await assert.rejects(access.fetch(streamUrl('https://evil.example.org','workspace:sh:session-1')),/network_denied/);
+ // Legacy lody-rh and E2EE lody-ec buckets stay denied.
+ const legacyUrl='https://api.streams.example.org/ds/lody-rh/'+encodeURIComponent('workspace:rh:machine:session:'+('A'.repeat(43))+':root');
+ await assert.rejects(access.fetch(legacyUrl,{headers:{Authorization:'Bearer token'}}),/network_denied/);
+ const e2eeUrl='https://api.streams.example.org/ds/lody-ec/'+encodeURIComponent('workspace:sh:session-1');
+ await assert.rejects(access.fetch(e2eeUrl,{headers:{Authorization:'Bearer token'}}),/network_denied/);
+});
+
+test('HTTP 403 space_read_only does not trigger authorization_required while auth 401/403 still do',async()=>{
+ const events=[];
+ let nextStatus=403, nextHeaders={'stream-error-code':'space_read_only'};
+ const access=createReadAccess(async()=>new Response('',{status:nextStatus,headers:nextHeaders}),event=>events.push(event));
+ access.configure(config);
+ const url='https://streams.example.org/ds/lody/workspace%3Ash%3Asession-1';
+ const ro=await access.fetch(url,{method:'POST',body:'frame'});
+ assert.equal(ro.status,403);
+ assert.deepEqual(events,[],'403 space_read_only keeps workspace reads alive');
+ nextHeaders={};
+ const forbidden=await access.fetch(url);
+ assert.equal(forbidden.status,403);
+ assert.deepEqual(events,[{type:'networkStatus',status:'authorization_required'}]);
+ nextStatus=401;
+ const unauthorized=await access.fetch(url);
+ assert.equal(unauthorized.status,401);
+ assert.equal(events.length,2);
 });
 
 test('creation permissions stay inside workspace and separate stream purposes', async()=>{
@@ -195,6 +228,9 @@ test('the Streams socket carries exactly the reads and appends the HTTP gate all
   {type:'join',alias:2,stream:'lody/workspace:s:session-1',offsetMode:'tail',noEcho:false},
   // Session streams may be created over HTTP (PUT), so a creating JOIN is the same permission.
   {type:'join',alias:3,stream:'lody/workspace:s:session-2',offsetMode:'tail',noEcho:false,createIfNotFound:true,contentType:octet},
+  // Roost 0.4.0 `:sh:` streams allow JOIN (including createIfNotFound) and APPEND.
+  {type:'join',alias:6,stream:'lody/workspace:sh:session-1',offsetMode:'tail',noEcho:false,createIfNotFound:true,contentType:octet},
+  {type:'append',reqId:5,alias:6,contentType:octet,payload:new Uint8Array([1])},
   {type:'append',reqId:2,stream:'lody/workspace:meta',contentType:octet,payload:new Uint8Array([1])},
   {type:'append',reqId:3,alias:2,contentType:octet,payload:new Uint8Array([1])},
   {type:'append',reqId:4,stream:'lody/workspace:rpc:req:machine-1',contentType:'application/json',payload:new TextEncoder().encode('{}')},
@@ -212,6 +248,9 @@ test('the Streams socket carries exactly the reads and appends the HTTP gate all
   [{type:'join',alias:3,stream:'lody/other:meta',offsetMode:'tail',noEcho:false}],
   [{type:'join',alias:3,stream:'lody/workspace:rpc:req:machine-1',offsetMode:'tail',noEcho:false}],
   [{type:'join',alias:3,stream:'other/workspace:meta',offsetMode:'tail',noEcho:false}],
+  [{type:'join',alias:3,stream:'lody-rh/workspace:rh:m:s',offsetMode:'tail',noEcho:false}],
+  [{type:'join',alias:3,stream:'lody-ec/workspace:sh:s1',offsetMode:'tail',noEcho:false}],
+  [{type:'join',alias:3,stream:'lody/other:sh:s1',offsetMode:'tail',noEcho:false}],
   // `:meta` is never created over HTTP.
   [{type:'join',alias:3,stream:'lody/workspace:meta',offsetMode:'tail',noEcho:false,createIfNotFound:true,contentType:octet}],
   [{type:'append',reqId:2,stream:'lody/other:meta',contentType:octet,payload:new Uint8Array([1])}],

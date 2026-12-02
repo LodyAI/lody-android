@@ -147,6 +147,9 @@ open class LodyApplication : Application() {
             submissions.activate(null)
             cloud.disconnect()
         }
+        account.onClearLocal = {
+            runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
+        }
         app.lody.android.chat.ChatShareImageExporter.pruneStaleCache(this)
         account.browserStore = BrowserAuthStore(KeystoreCredentialStore(this, "browser-auth"))
         members = WorkspaceMembers(cache, account::members)

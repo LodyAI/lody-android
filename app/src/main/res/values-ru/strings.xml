@@ -184,14 +184,12 @@
     <string name="chat_connection_connecting">Подключение</string>
     <string name="chat_connection_paused">Подключение приостановлено, нажмите для синхронизации</string>
     <string name="chat_history_sync_checking">Проверяем историю в облаке</string>
-    <string name="chat_history_sync_owner_required">Целевой компьютер должен подтвердить доступ к этой истории</string>
-    <string name="chat_history_sync_pending">Ожидаем публикации истории в облаке</string>
     <string name="chat_history_sync_syncing">Синхронизируем историю из облака</string>
     <string name="chat_history_sync_unconfirmed">История в облаке пока не подтверждена. Повторяем попытку…</string>
     <string name="chat_history_sync_retrying_http">Повторяем попытку загрузить историю (HTTP %1$d)</string>
     <string name="chat_history_sync_retrying">Не удалось загрузить историю. Повторяем попытку…</string>
     <string name="chat_history_sync_refused">История в облаке недоступна (HTTP %1$d)</string>
-    <string name="chat_history_sync_previous">Показываем предыдущую версию, пока публикуется новая</string>
+    <string name="chat_history_sync_write_blocked">История в облаке доступна только для чтения</string>
     <string name="chat_history_sync_denied">Доступ к истории в облаке отклонён</string>
     <string name="chat_history_sync_unavailable">История в облаке недоступна</string>
     <string name="chat_delivery_waiting_connection">Ожидание подключения…</string>

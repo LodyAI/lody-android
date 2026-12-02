@@ -183,14 +183,12 @@
     <string name="chat_connection_connecting">Connexion en cours</string>
     <string name="chat_connection_paused">Connexion en pause, touchez pour resynchroniser</string>
     <string name="chat_history_sync_checking">Vérification de l’historique dans le cloud</string>
-    <string name="chat_history_sync_owner_required">L’ordinateur distant doit confirmer l’accès à cet historique</string>
-    <string name="chat_history_sync_pending">En attente de la publication de l’historique dans le cloud</string>
     <string name="chat_history_sync_syncing">Synchronisation de l’historique dans le cloud</string>
     <string name="chat_history_sync_unconfirmed">Historique dans le cloud non confirmé. Nouvelle tentative…</string>
     <string name="chat_history_sync_retrying_http">Nouvelle tentative de lecture de l’historique (HTTP %1$d)</string>
     <string name="chat_history_sync_retrying">Échec de la lecture de l’historique. Nouvelle tentative…</string>
     <string name="chat_history_sync_refused">Historique dans le cloud indisponible (HTTP %1$d)</string>
-    <string name="chat_history_sync_previous">Affichage de la version précédente en attendant la publication de la nouvelle</string>
+    <string name="chat_history_sync_write_blocked">L’historique dans le cloud est en lecture seule</string>
     <string name="chat_history_sync_denied">Accès à l’historique dans le cloud refusé</string>
     <string name="chat_history_sync_unavailable">Historique dans le cloud indisponible</string>
     <string name="chat_delivery_waiting_connection">En attente de connexion…</string>

@@ -86,7 +86,7 @@ class ChatRepositoryTest {
         var readable: SessionSnapshot? = null
         val shown = mutableListOf<SessionSnapshot>()
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            ChatRepository(owner).observe(scope, "s") { readable?.historyStart }.collect { raw ->
+            ChatRepository(owner).observe(scope, "s", historyStart = { readable?.historyStart }).collect { raw ->
                 shown += raw.shown(readable)
                 if (raw.readable) readable = raw
             }
@@ -116,6 +116,32 @@ class ChatRepositoryTest {
         runCurrent(); assertEquals(caughtUp, shown.last())
         val other = SessionSnapshot("t", "syncing", emptyList())
         assertEquals("Another conversation never shows this transcript", other, other.shown(caughtUp))
+        job.cancelAndJoin(); owner.clear()
+    }
+    @Test fun roostHistoryAnchorIdSurvivesReconnectAndResubscribesWithAnchor() = runTest {
+        val scope = RuntimeScope("account", "workspace")
+        val fake = Fake(scope)
+        val owner = RuntimeOwner({ fake }, StandardTestDispatcher(testScheduler))
+        owner.activate(scope); runCurrent()
+        var readable: SessionSnapshot? = null
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            ChatRepository(owner).observe(
+                scope,
+                "s",
+                historyStart = { readable?.historyStart },
+                historyAnchorId = { readable?.historyAnchorId },
+            ).collect { raw ->
+                if (raw.readable) readable = raw
+            }
+        }
+        runCurrent()
+        val hello = SessionMessage("u1", "user", "hello", false)
+        val loaded = SessionSnapshot("s", "live", listOf(hello), historyHasMore = true, historyAnchorId = "u1")
+        fake.emitted.emit(RuntimeEmission(1, RuntimeEvent.SessionUpdated(loaded)))
+        runCurrent()
+        fake.mutable.value = RuntimeStatus(phase = RuntimePhase.READY, generation = 2)
+        runCurrent()
+        assertEquals(RuntimeCommand.WatchSession("s", historyStart = null, historyAnchorId = "u1"), fake.commands.last())
         job.cancelAndJoin(); owner.clear()
     }
 }

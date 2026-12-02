@@ -448,12 +448,7 @@ class SessionOutbox internal constructor(
         )
         var reason: String? = null
         val state = try {
-            var sent = send(scope, request)
-            var waits = 0
-            while (sent.state == "not_sent" && sent.reason == PREVIOUS_INPUT_PENDING && waits < MAX_PREVIOUS_INPUT_WAITS) {
-                waits++
-                sent = send(scope, request)
-            }
+            val sent = send(scope, request)
             reason = sent.reason
             sent.state
         } catch (cancelled: CancellationException) {
@@ -618,19 +613,18 @@ class SessionOutbox internal constructor(
         private const val MAX_BACKGROUND_SENDS = 8
         internal const val MAX_RECONCILE_ATTEMPTS = 3
         internal val RECONCILE_BACKOFF_MS = longArrayOf(1_000L, 2_000L)
-        internal const val MAX_PREVIOUS_INPUT_WAITS = 2
     }
 }
 
 private val SettledUserStatuses = setOf(
     "seen", "processing", "handled", "failed", "canceled", "completed", "done",
-    // Roost pendingRoostInputs owns visual state & recovery for these turns once projected.
-    "delivery_unknown", "sending",
+    // Loro steer delivery_unknown turns own their visual state in the transcript.
+    "delivery_unknown",
 )
 
 /**
  * Turns that the transcript authoritatively proves settled, picked up by the computer,
- * replied to, or taken over by Roost's pending-input coordinator.
+ * or replied to.
  */
 internal fun settledTurnIds(messages: List<SessionMessage>): Set<String> {
     val settled = mutableSetOf<String>()

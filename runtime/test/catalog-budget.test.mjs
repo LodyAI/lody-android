@@ -51,7 +51,7 @@ async function runWatcher({snapshot=1024, updates=0, initialReady=true, reads=[]
     return {ok:true,result:{payload:{body:new Uint8Array(page.bytes)},nextOffset:String(index+1),upToDate:page.ready}};
    }
   },
-  apply(){},resumeAcceptedInputs(){},providerRows:()=>[],decompress:bytes=>bytes,projectRows,...makeMetaProjection(catalogs,projectRows),
+  apply(){},resumeSessions(){},providerRows:()=>[],decompress:bytes=>bytes,projectRows,...makeMetaProjection(catalogs,projectRows),
   publish(){events.push({type:'published'});},
   channel:{emit(type,payload){events.push({type,...payload});if(type==='syncError' || payload.stage==='sync_error:catalog_limit')finish();}},
   delay:async()=>{},grant:{},
@@ -130,7 +130,7 @@ async function reconnectingCatalog(t) {
    async bootstrap(){bootstraps++;return {ok:true,result:{snapshotOffset:'0',snapshot:{body:snapshot},updates:[],nextOffset:'1',cursor:'cursor-1',upToDate:true}};}
   },
   apply(flock,bytes){if(bytes.length)flock.importJson(JSON.parse(new TextDecoder().decode(bytes)));},
-  providerRows:()=>[],projectRows:rows=>rows,...makeMetaProjection(catalogs,rows=>rows),
+  resumeSessions(){},providerRows:()=>[],projectRows:rows=>rows,...makeMetaProjection(catalogs,rows=>rows),
   publish(){events.push({type:'published',title:machineReplicas.get('machine')?.get(['title'])});},
   channel:{emit(type,payload){events.push({type,...payload});}},
   delay:async(ms,signal)=>{signal.throwIfAborted();await new Promise(resolve=>setTimeout(resolve,ms));signal.throwIfAborted();},
@@ -294,7 +294,7 @@ test('queued machine bootstraps cannot block metadata, cancellation or healthy m
  const context={
   catalogImportCheckpoint:()=>async()=>{},importCatalogUpdates,readCatalogRefresh,acquireCatalogBootstrap:catalogBootstrapSlots(2),
   ...LIVE_READ,retrySessionRead,AbortController,DOMException,Error,Uint8Array,crypto,watchers,catalogs,machineReplicas,machineCatalogVersions:new Map(),unhealthy,state:{workspace:'fixture',presence:idlePresence()},Flock,projectRows,...makeMetaProjection(catalogs,projectRows),
-  getGrant:async()=>({gatewayBaseUrl:'https://example.org',token:'fixture'}),resumeAcceptedInputs(){},providerRows:()=>[],decompress:bytes=>bytes,
+  getGrant:async()=>({gatewayBaseUrl:'https://example.org',token:'fixture'}),resumeSessions(){},providerRows:()=>[],decompress:bytes=>bytes,
   StreamsClient:class {
    constructor({url}){this.mode=decodeURIComponent(url).split(':').at(-1);}
    bootstrap(){return new Promise(resolve=>pending.set(this.mode,{resolve}));}
@@ -398,7 +398,7 @@ test('caught-up live frames stay healthy across idle long-polls while multi-page
   AbortController,DOMException,Error,Uint8Array,crypto,watchers,catalogs,machineReplicas,machineCatalogVersions:new Map(),unhealthy:trackedUnhealthy,
   state:{workspace:'fixture',catchingUp,presence:idlePresence()},
   getGrant:async()=>({gatewayBaseUrl:'https://example.org',token:'fixture'}),
-  Flock,resumeAcceptedInputs(){},providerRows:()=>[],decompress:bytes=>bytes,
+  Flock,resumeSessions(){},providerRows:()=>[],decompress:bytes=>bytes,
   projectRows,...makeMetaProjection(catalogs,projectRows),
   StreamsClient:class {
    async bootstrap(){return {ok:true,result:{snapshotOffset:'0',snapshot:{body:snapshot},updates:[],nextOffset:'1',cursor:'c1',upToDate:true}};}
@@ -473,7 +473,7 @@ test('caught-up catalog updates arrive over the gated WebSocket without long-pol
    async bootstrap(){return {ok:true,result:{snapshotOffset:'0',snapshot:{body:snapshot},updates:[],nextOffset:'1',cursor:'cursor-1',upToDate:true}};}
   },
   apply(flock,bytes){if(bytes.length)flock.importJson(JSON.parse(new TextDecoder().decode(bytes)));},
-  providerRows:()=>[],projectRows,...makeMetaProjection(catalogs,projectRows),
+  resumeSessions(){},providerRows:()=>[],projectRows,...makeMetaProjection(catalogs,projectRows),
   publish(){events.push({type:'published',title:machineReplicas.get('machine')?.get(['title'])});},
   channel:{emit(type,payload){events.push({type,...payload});}},
   delay:async(ms,signal)=>{signal.throwIfAborted();},
@@ -521,7 +521,7 @@ test('LoroRepo meta watcher absorbs transient errors during grace window and coa
   AbortController,DOMException,Error,Uint8Array,crypto,setTimeout,clearTimeout,watchers,catalogs,machineReplicas,machineCatalogVersions:new Map(),unhealthy,
   state:{workspace:'fixture',presence:idlePresence()},
   getGrant:async()=>({gatewayBaseUrl:'https://example.org',token:'fixture'}),
-  Flock,StreamsClient:class{},resumeAcceptedInputs(){},providerRows:()=>[],decompress:bytes=>bytes,
+  Flock,StreamsClient:class{},resumeSessions(){},providerRows:()=>[],decompress:bytes=>bytes,
   projectRows,...makeMetaProjection(catalogs,projectRows),
   publish(){events.push({type:'published',count:catalogs.get('meta')?.sessions.length});},
   channel:{emit(type,payload){events.push({type,...payload});}},

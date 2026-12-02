@@ -21,13 +21,14 @@ For an intentional update:
 3. Replace the snapshot only after reviewing the diff; update PROVENANCE and SHA256 together. Generate hashes with the exported `hashes()` function in `runtime/snapshot.mjs`, directed at the reviewed source directory. No build regenerates the manifest automatically.
 4. Run snapshot verification, `npm ci`, JS tests, asset build, JVM and Android bridge tests. Update `runtime/contract/fixtures.json` only for an intentional contract change. Capture actual WebView/WASM results and verify release assets contain no diagnostics.
 
-Roost subscriptions use the shared owner's durable checkpoints over the existing
-RPC streams. The Android bridge accepts the scoped `historyToken` call and
-returns only the history proof minted by native for that workspace. The mirrored
-reader applies an exact-base delta or recovers from the persisted checkpoint.
-The session envelope carries the selected history source and publication status.
-The chat connection status shows authorized pending publications, read failures,
-and when Streams is serving the previous version while a replacement is pending.
+Roost 0.4.0 sessions sync bidirectionally over Loro Streams on
+`{workspaceId}:sh:{sessionId}` in bucket `lody`, reusing the workspace Streams
+grant and pooled workspace WebSocket connection (`workspaceSocketPoolKey`) with
+no `historyToken` broker or `lody-rh` bucket. The session envelope carries
+`historySync` (`source: 'streams'`, `phase`, optional `httpStatus`, and
+`writeBlocked`) and `historyAnchorId` for reopening paged transcripts. The
+chat connection status shows checking/syncing/retrying/refused states and
+read-only `writeBlocked` status without interrupting reads.
 
 The Status view runtime (lody-ios `status-view-runtime`, see PROVENANCE `statusView`)
 vendors the shared Lody layout, planner and golden vectors under
@@ -76,41 +77,30 @@ checks production document readiness and actual Flock/Loro snapshot round trips.
 
 The production lockfile remains pinned. Phase 1 reported Zod advisory **GHSA-mrhx-c7xc-m3w5** against 3.25.76. Phase 2 pins **4.6.7** and verifies real shared schemas: accepted identities, strict extra-field rejection, shortcut variants, share object validation, and oversized constrained collections failing before per-item error allocation. The oversized-input test failed on v3 and passes on the patched version. `npm audit --omit=dev` reports zero known vulnerabilities for this lockfile. No source snapshot changes or v3 compatibility shim were needed.
 
-The Roost update in `PROVENANCE.json` records the upstream bridge, input
-coordinator and storage packaged in the browser module. With Developer Mode and
-the Roost History beta preference enabled, new conversations and Tabs use Roost
-on compatible owners and Loro on other owners. Session metadata stores the choice.
+The Roost 0.4.0 update in `PROVENANCE.json` records the upstream bidirectional
+replica packaged in `src/runtime/upstream-roost.js` (`@loro-dev/roost@0.4.0`).
+With Developer Mode and the Roost History beta preference enabled, new
+conversations and Tabs use Roost on compatible owners (`sessionHistory >= 5`)
+and Loro on other owners. Session metadata stores the choice.
 
-Roost sessions request an exact-session Streams grant first. Pending
-publication, a request for machine authorization, temporary service failure, or
-local replica quota exhaustion can use a fresh machine-authorized read. The open
-reader follows publication and retries Streams while the machine serves. It
-applies a replacement generation through a captured tail before switching the
-page back to Streams.
-Sharing from Streams captures a complete history through a fixed tail offset.
-The owner machine handles commands, and Loro carries the control document and
-queue. The upstream coordinator persists pending inputs
-in IndexedDB under the backend, account and workspace, recovers the original input after
-restart, and serializes inputs for a session. Sign-out does not clear the pending
-input database. Queue-to-guide conversion preserves the queue item when local input
-saving fails. Archiving or deleting a Roost session cancels its pending inputs before changing metadata.
-A user can retry the original input after a failure, or cancel a pending
-input while its session is syncing,
-although an owner may already
-have accepted it. The native transcript opens at the latest page and requests
-older pages when needed. The Android runtime test exercises the bundled production
-session module with a synthetic Streams peer.
+Roost sessions tail-join the latest window on `lody/{workspaceId}:sh:{sessionId}`
+via the shared workspace Streams grant and page older turns backward by cursor
+(`loadOlderSession`), restoring to `historyAnchorId` across reconnects. User
+messages, permission answers, and proposal notice outcomes write directly to
+`:sh:` (refusing v4 daemons with `roost_input_unsupported` before writing, and
+surfacing HTTP `403` `space_read_only` as `workspace_read_only` with
+`historySync.writeBlocked` while keeping reads live). Loro `:s:` carries only
+the control document, `humanInputReceipts`, and the FIFO message queue (`mq`).
+Native `SessionOutbox` owns optimistic sends and `RetryPendingInput`
+reconciliation; sign-out clears WebView storage (`WebStorage.deleteAllData()`)
+including IndexedDB and the `localStorage` Ed25519 device identity seed.
 
 Roost reports a live session after the control stream and the active history
-reader are ready. After publication, Streams provides the history checkpoint.
-An access refusal clears history readiness and stops retries for that binding.
-The composer takes command readiness from the runtime projection. A readable
-Roost window and a caught-up control stream allow Stop, Steer and permission
-answers while the history subscription reconnects. Send also needs the history metadata.
-
-Roost proposal decisions write the outcome through the owner's shared
-`replaceTurn` command, as on Web. The Loro path continues to append the notice
-update to its session document.
+reader are ready. An access refusal clears history readiness and stops retries
+for that binding. The composer takes command readiness from the runtime
+projection. A readable Roost window and a caught-up control stream allow Stop,
+Steer and permission answers while the history subscription reconnects. Send
+also needs the history metadata.
 
 References: https://github.com/advisories/GHSA-mrhx-c7xc-m3w5 and https://zod.dev/v4/changelog. Audit evidence is retained separately for each phase.
 

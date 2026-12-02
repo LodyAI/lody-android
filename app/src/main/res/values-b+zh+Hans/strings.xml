@@ -201,14 +201,12 @@
     <string name="chat_connection_connecting">正在连接</string>
     <string name="chat_connection_paused">连接已暂停，点击重新同步</string>
     <string name="chat_history_sync_checking">正在确认云端历史</string>
-    <string name="chat_history_sync_owner_required">需要目标机器确认历史读取权限</string>
-    <string name="chat_history_sync_pending">等待发布云端历史</string>
     <string name="chat_history_sync_syncing">正在同步云端历史</string>
     <string name="chat_history_sync_unconfirmed">暂未确认云端历史可用，正在重试</string>
     <string name="chat_history_sync_retrying_http">正在重试读取历史（HTTP %1$d）</string>
     <string name="chat_history_sync_retrying">历史读取失败，正在重试</string>
     <string name="chat_history_sync_refused">无法读取云端历史（HTTP %1$d）</string>
-    <string name="chat_history_sync_previous">新版待发布，当前显示上一版</string>
+    <string name="chat_history_sync_write_blocked">云端历史为只读状态</string>
     <string name="chat_history_sync_denied">云端历史访问被拒绝</string>
     <string name="chat_history_sync_unavailable">无法读取云端历史</string>
     <string name="chat_delivery_waiting_connection">等待连接…</string>

@@ -45,4 +45,10 @@ class CreationSubmissions(
             jobs.remove(request.sessionId)
         }
     }
+
+    fun resolve(sessionId: String, state: String) {
+        val current = mutable.value[sessionId] ?: return
+        if (current.state == "sending") return
+        mutable.value = mutable.value + (sessionId to current.copy(state = state, reason = null))
+    }
 }

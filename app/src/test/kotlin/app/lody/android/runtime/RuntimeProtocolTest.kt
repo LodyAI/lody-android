@@ -112,39 +112,30 @@ class RuntimeProtocolTest {
   assertEquals(listOf(PromptDiffLine("del", "a"), PromptDiffLine("add", "b")), live.promptDiff)
   assertNull(ProposalInspection.parse(JSONObject("""{"state":"unavailable","isOwner":false,"timeZone":"UTC"}""")).promptDiff)
  }
- @Test fun roostHistorySourceAndNewerPendingPublicationReachTheConversation() {
-  val event = RuntimeProtocol.event(JSONObject().put("type", "session").put("sessionId", "s").put("historyStart", 24)
+ @Test fun roostHistorySyncAndAnchorIdReachTheConversation() {
+  val event = RuntimeProtocol.event(JSONObject().put("type", "session").put("sessionId", "s").put("historyAnchorId", "turn-42")
    .put("session", """{"v":1,"status":"live","entries":[],"historySync":{
-    "source":"streams","phase":"retrying","httpStatus":503,"newerVersionPending":true
+    "source":"streams","phase":"retrying","httpStatus":503,"writeBlocked":true
    }}""")) as RuntimeEvent.SessionUpdated
   assertEquals(RoostHistorySync(RoostHistorySync.Source.Streams, RoostHistorySync.Phase.Retrying, 503, true), event.snapshot.historySync)
-  assertEquals(24, event.snapshot.historyStart)
- }
- @Test fun roostHistoryRequiringMachineAuthorizationShowsItsOwnPhase() {
-  val event = RuntimeProtocol.event(JSONObject().put("type", "session").put("sessionId", "s")
-   .put("session", """{"v":1,"status":"syncing","entries":[],"historySync":{
-    "source":"streams","phase":"owner-required"
-   }}""")) as RuntimeEvent.SessionUpdated
-  assertEquals(RoostHistorySync(RoostHistorySync.Source.Streams, RoostHistorySync.Phase.OwnerRequired, null, false), event.snapshot.historySync)
-  assertFalse(event.snapshot.controlReady)
+  assertEquals("turn-42", event.snapshot.historyAnchorId)
  }
  @Test fun roostHistoryNoticeHidesHealthySourcesAndFormatsActionablePhases() {
-  assertNull(app.lody.android.chat.historySyncNotice(RoostHistorySync(RoostHistorySync.Source.Machine, RoostHistorySync.Phase.Idle, null, false)))
+  assertNull(app.lody.android.chat.historySyncNotice(RoostHistorySync(RoostHistorySync.Source.Streams, RoostHistorySync.Phase.Idle, null, false)))
   assertNull(app.lody.android.chat.historySyncNotice(RoostHistorySync(RoostHistorySync.Source.Streams, RoostHistorySync.Phase.Ready, null, false)))
-  assertNull(app.lody.android.chat.historySyncNotice(RoostHistorySync(RoostHistorySync.Source.Machine, RoostHistorySync.Phase.Ready, null, true)))
   assertEquals(
-   app.lody.android.chat.HistorySyncNotice(detailRes = app.lody.android.R.string.chat_history_sync_pending),
-   app.lody.android.chat.historySyncNotice(RoostHistorySync(RoostHistorySync.Source.Streams, RoostHistorySync.Phase.Pending, null, false)),
+   app.lody.android.chat.HistorySyncNotice(detailRes = app.lody.android.R.string.chat_history_sync_syncing),
+   app.lody.android.chat.historySyncNotice(RoostHistorySync(RoostHistorySync.Source.Streams, RoostHistorySync.Phase.Syncing, null, false)),
   )
   assertEquals(
-   app.lody.android.chat.HistorySyncNotice(previousRes = app.lody.android.R.string.chat_history_sync_previous),
-   app.lody.android.chat.historySyncNotice(RoostHistorySync(RoostHistorySync.Source.Streams, RoostHistorySync.Phase.Ready, null, true)),
+   app.lody.android.chat.HistorySyncNotice(writeBlockedRes = app.lody.android.R.string.chat_history_sync_write_blocked),
+   app.lody.android.chat.historySyncNotice(RoostHistorySync(RoostHistorySync.Source.Streams, RoostHistorySync.Phase.Ready, 403, true)),
   )
   assertEquals(
    app.lody.android.chat.HistorySyncNotice(
     detailRes = app.lody.android.R.string.chat_history_sync_retrying_http,
     detailArg = 503,
-    previousRes = app.lody.android.R.string.chat_history_sync_previous,
+    writeBlockedRes = app.lody.android.R.string.chat_history_sync_write_blocked,
    ),
    app.lody.android.chat.historySyncNotice(RoostHistorySync(RoostHistorySync.Source.Streams, RoostHistorySync.Phase.Retrying, 503, true)),
   )
@@ -231,14 +222,11 @@ class RuntimeProtocolTest {
   assertEquals("Never suggests an always",  "once",suggested.suggested?.optionId)
   assertEquals("A refusal-first request suggests refusing","no",suggested.copy(options=suggested.options.reversed()).suggested?.optionId)
  }
- @Test fun recoveredInputsStayUnconfirmedAndDoNotDuplicateOwnerHistory() {
-  val body = """{"v":1,"status":"live","entries":[{"id":"owner","role":"user","finished":true,"items":[{"type":"text","text":"confirmed"}]}],"pendingRoostInputs":[{"id":"owner","items":[{"type":"text","text":"duplicate"}]},{"id":"pending","timestamp":"2026-01-01","userId":"u","inputState":"unknown","items":[{"type":"text","text":"kept"},{"type":"file","file":{"fileName":"proof.txt"}}]}]}"""
+ @Test fun legacyPendingRoostInputsAreIgnoredInSessionEnvelopes() {
+  val body = """{"v":1,"status":"live","entries":[{"id":"owner","role":"user","finished":true,"items":[{"type":"text","text":"confirmed"}]}],"pendingRoostInputs":[{"id":"pending","timestamp":"2026-01-01","userId":"u","inputState":"unknown","items":[{"type":"text","text":"ignored"}]}]}"""
   val frame = JSONObject().put("type", "session").put("sessionId", "s").put("session", body)
   val messages = (RuntimeProtocol.event(frame) as RuntimeEvent.SessionUpdated).snapshot.messages
-  assertEquals(listOf("owner", "pending"), messages.map { it.id })
-  assertEquals("delivery_unknown", messages.last().status)
-  assertEquals("proof.txt", messages.last().attachments.single().name)
-  assertEquals("kept", messages.last().text)
+  assertEquals(listOf("owner"), messages.map { it.id })
  }
  @Test fun fileOnlyTurnsRetainAllFilesAndStats() {
   val files = org.json.JSONArray()
@@ -367,8 +355,8 @@ class RuntimeProtocolTest {
   assertEquals(1, unreadable.sessions.size)
  }
  @Test fun previewsCrossTheNativeBoundary() {
-  val token = RuntimeProtocol.event(JSONObject().put("type", "machineToken").put("operation", "historyToken").put("requestId", "r").put("intent", "{\"workspaceId\":\"w\"}"))
-  assertEquals(RuntimeEvent.MachineTokenRequested("r", "historyToken", "{\"workspaceId\":\"w\"}"), token)
+  val token = RuntimeProtocol.event(JSONObject().put("type", "machineToken").put("operation", "previewToken").put("requestId", "r").put("intent", "{\"workspaceId\":\"w\"}"))
+  assertEquals(RuntimeEvent.MachineTokenRequested("r", "previewToken", "{\"workspaceId\":\"w\"}"), token)
   val session = RuntimeProtocol.event(JSONObject().put("type", "session").put("sessionId", "s")
    .put("session", """{"v":1,"status":"live","entries":[],"preview":{"label":"localhost:5173","active":true}}""")) as RuntimeEvent.SessionUpdated
   assertEquals(BrowserPreview("localhost:5173", true), session.snapshot.preview)

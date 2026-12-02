@@ -15,6 +15,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
     private var modeRefresh: Job? = null
     private var credential: Credential? = null
     internal var browserStore: BrowserAuthStore? = null
+    internal var onClearLocal: suspend () -> Unit = {}
     internal var now: () -> Long = System::currentTimeMillis
     fun browser(provider: BrowserProvider, open: (String) -> Unit): Job = operation {
         beforeAccountChange(); credential = null; clearLocal()
@@ -228,7 +229,11 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
         }
     }
     private suspend fun clearLocal() {
-        try { browserStore?.clear() } finally { try { store.clear() } finally { context?.clear() } }
+        try { browserStore?.clear() } finally {
+            try { store.clear() } finally {
+                try { context?.clear() } finally { cache { onClearLocal() } }
+            }
+        }
     }
     private suspend fun <T> cache(block: suspend () -> T): T? = try { block() }
     catch (cancelled: CancellationException) { throw cancelled }
