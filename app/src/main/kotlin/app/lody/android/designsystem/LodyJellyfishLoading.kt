@@ -478,6 +478,39 @@ private class JellyfishDrawCache {
     var backRimStroke: Stroke? = null
 }
 
+// The dark-mode white lift and the per-bucket dot colors, resolved once per (color, theme) so the
+// draw loop only indexes instead of converting a Color per bucket per frame.
+private const val HIGHLIGHT_THRESHOLD = 0.30f
+private const val HIGHLIGHT_SPAN = 0.66f
+private const val HIGHLIGHT_STEPS = 15
+
+internal class JellyfishPalette(
+    val highlight: Array<Color>?,
+    val baseArgb: Int,
+    /** One resolved color per [JellyfishLoadingModel.ALPHA_BUCKETS] bucket. */
+    val dotArgb: IntArray,
+)
+
+/** The white-lift ramp level for [alpha]; levels start at the base color and end near white. */
+internal fun highlightIndex(alpha: Float): Int =
+    ((alpha - HIGHLIGHT_THRESHOLD) / HIGHLIGHT_SPAN * HIGHLIGHT_STEPS)
+        .toInt()
+        .coerceIn(0, HIGHLIGHT_STEPS)
+
+internal fun jellyfishPalette(color: Color, isDark: Boolean): JellyfishPalette {
+    val highlight = if (isDark && color.luminance() < 0.75f) {
+        Array(HIGHLIGHT_STEPS + 1) { idx -> lerp(color, Color.White, (idx / HIGHLIGHT_STEPS.toFloat()) * 0.62f) }
+    } else {
+        null
+    }
+    val baseArgb = color.toArgb()
+    val dotArgb = IntArray(JellyfishLoadingModel.ALPHA_BUCKETS) { bucket ->
+        val alpha = JellyfishLoadingModel.alphaBucketValue(bucket)
+        if (highlight != null && alpha > HIGHLIGHT_THRESHOLD) highlight[highlightIndex(alpha)].toArgb() else baseArgb
+    }
+    return JellyfishPalette(highlight, baseArgb, dotArgb)
+}
+
 /**
  * Size-adaptive indeterminate jellyfish loading indicator inspired by `lody.ai/home/`:
  * renders a 2.5D Fresnel-shaded point-cloud jellyfish at large sizes (`>= 24.dp`) and a sculpted
@@ -490,6 +523,8 @@ fun LodyJellyfishLoading(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
 ) {
+    // Honour the system animator duration scale (Developer options "Animator duration scale",
+    // accessibility "Remove animations"): the jellyfish holds its rest pose when animations are off.
     val context = LocalContext.current
     val animates = remember(context) {
         runCatching {
@@ -517,13 +552,7 @@ fun LodyJellyfishLoading(
         }
     }
     val isDark = LodyTheme.colors.bgBase.luminance() < 0.5f
-    val highlightLut = remember(color, isDark) {
-        if (isDark && color.luminance() < 0.75f) {
-            Array(16) { idx -> lerp(color, Color.White, (idx / 15f) * 0.62f) }
-        } else {
-            null
-        }
-    }
+    val palette = remember(color, isDark) { jellyfishPalette(color, isDark) }
     val cache = remember { JellyfishDrawCache() }
 
     Canvas(
@@ -590,7 +619,7 @@ fun LodyJellyfishLoading(
 
                 for (alphaBucket in JellyfishLoadingModel.HALO_FIRST_ALPHA_BUCKET until JellyfishLoadingModel.ALPHA_BUCKETS) {
                     val alpha = JellyfishLoadingModel.alphaBucketValue(alphaBucket)
-                    paint.color = color.toArgb()
+                    paint.color = palette.baseArgb
                     paint.alpha = (alpha * haloAlphaScale * 255f).roundToInt().coerceIn(0, 255)
                     for (radiusBucket in 0 until JellyfishLoadingModel.RADIUS_BUCKETS) {
                         val bucket = alphaBucket * JellyfishLoadingModel.RADIUS_BUCKETS + radiusBucket
@@ -604,11 +633,7 @@ fun LodyJellyfishLoading(
 
                 for (alphaBucket in 0 until JellyfishLoadingModel.ALPHA_BUCKETS) {
                     val alpha = JellyfishLoadingModel.alphaBucketValue(alphaBucket)
-                    paint.color = if (highlightLut != null && alpha > 0.30f) {
-                        highlightLut[((alpha - 0.30f) / 0.66f * 15f).toInt().coerceIn(0, 15)].toArgb()
-                    } else {
-                        color.toArgb()
-                    }
+                    paint.color = palette.dotArgb[alphaBucket]
                     paint.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
                     for (radiusBucket in 0 until JellyfishLoadingModel.RADIUS_BUCKETS) {
                         val bucket = alphaBucket * JellyfishLoadingModel.RADIUS_BUCKETS + radiusBucket
@@ -623,8 +648,8 @@ fun LodyJellyfishLoading(
             // The point cloud lifts its bright dots toward white in dark mode; run the vector
             // tier through the same ramp so one color reads the same at every size.
             fun tint(alpha: Float): Color =
-                if (highlightLut != null && alpha > 0.30f) {
-                    highlightLut[((alpha - 0.30f) / 0.66f * 15f).toInt().coerceIn(0, 15)]
+                if (palette.highlight != null && alpha > HIGHLIGHT_THRESHOLD) {
+                    palette.highlight[highlightIndex(alpha)]
                 } else {
                     color
                 }
