@@ -3,10 +3,14 @@ export function contractBridge(runtime, emit) {
  const pending=new Map(), grants=new Map(), tokens=new Map(), localGrants=new Set(); let serial=0, workspace='', cachedGrant=null;
  const tokenOperations=new Set(['previewToken','historyToken']);
  const receive=envelope=>runtime.receive(JSON.stringify(envelope));
+ function contractError(code){
+  const normalized=typeof code==='string'&&code?code:'runtime_error';
+  return Object.assign(Error(normalized),{code:normalized});
+ }
  function call(method,payload={}) {
   const id=`android-${++serial}`;
   return new Promise((resolve,reject)=>{
-   const timer=setTimeout(()=>{pending.delete(id);reject(Error('runtime_timeout'));},method==='agentProviderOperation' ? 355000 : method==='agentProviderAuth' ? 65000 : method==='agentProviderProbe' ? 1225000 : method==='agentProviders' ? 140000 : method==='editSession' || method==='forkSession' || method==='promptShortcuts' || method==='decideProposal' ? 130000 : method==='manageMessageQueue' ? 95000 : method==='scheduleCommand' ? 75000 : method==='retryPendingInput' ? 65000 : method==='sessionPreview' ? 335000 : method==='iosSimulatorControl' || method==='androidEmulatorControl' ? 105000 : 45000);
+   const timer=setTimeout(()=>{pending.delete(id);reject(contractError('runtime_timeout'));},method==='agentProviderOperation' ? 355000 : method==='agentProviderAuth' ? 65000 : method==='agentProviderProbe' ? 1225000 : method==='agentProviders' ? 140000 : method==='editSession' || method==='forkSession' || method==='promptShortcuts' || method==='decideProposal' ? 130000 : method==='manageMessageQueue' ? 95000 : method==='scheduleCommand' ? 75000 : method==='retryPendingInput' ? 65000 : method==='sessionPreview' ? 335000 : method==='iosSimulatorControl' || method==='androidEmulatorControl' ? 105000 : 45000);
    pending.set(id,{resolve,reject,timer,method});
    receive({v:1,gen:1,kind:'request',id,method,payload});
   });
@@ -18,7 +22,7 @@ export function contractBridge(runtime, emit) {
   if(e.kind==='result'||e.kind==='error') {
    const p=pending.get(e.id);if(!p||p.method!==e.method)return true;
    clearTimeout(p.timer);pending.delete(e.id);
-   if(e.kind==='error')p.reject(Error(e.error.code));else p.resolve(e.payload);
+   if(e.kind==='error')p.reject(contractError(e.error?.code));else p.resolve(e.payload);
   } else if(e.kind==='event')emit({type:e.method,...e.payload,...(e.method==='machinePresence'?{presence:JSON.stringify(e.payload)}:{})});
   else if(e.kind==='request') {
    if(e.method==='grant'){grants.set(e.id,e);emit({type:'grant'});}

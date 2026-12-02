@@ -424,6 +424,16 @@
     <string name="files_error_not_found">This file no longer exists.</string>
     <string name="files_error_permission">The computer does not allow reading this file.</string>
     <string name="files_error_path">This sensitive path cannot be previewed for security.</string>
+    <string name="files_error_decode">Could not decode the contents of this file.</string>
+    <string name="files_error_machine_offline">The computer is offline.</string>
+    <string name="files_error_workspace_root_unavailable">The conversation\'s workspace is unavailable on the computer.</string>
+    <string name="files_error_session_not_found">This conversation was not found on the computer.</string>
+    <string name="files_error_not_a_file">Only regular files can be previewed.</string>
+    <string name="files_error_invalid_path">Invalid file path.</string>
+    <string name="files_error_unsupported_protocol">The Lody version on this computer does not support file preview. Please update Lody.</string>
+    <string name="files_error_transient_io">Temporary read error. Please try again.</string>
+    <string name="files_error_timeout">Timed out reading this file. Please try again.</string>
+    <string name="files_error_not_ready">Still syncing workspace data. Please try again in a moment.</string>
     <string name="files_error_binary">This file is not text and cannot be previewed.</string>
     <string name="files_error_read">Could not read this file. The computer may be offline.</string>
     <string name="files_preview">Preview</string>

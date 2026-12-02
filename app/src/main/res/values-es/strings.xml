@@ -421,6 +421,16 @@
     <string name="files_error_not_found">Este archivo ya no existe.</string>
     <string name="files_error_permission">El equipo no permite leer este archivo.</string>
     <string name="files_error_path">Por seguridad, no se puede previsualizar este archivo en una ruta sensible.</string>
+    <string name="files_error_decode">No se pudo decodificar el contenido de este archivo.</string>
+    <string name="files_error_machine_offline">El equipo está sin conexión.</string>
+    <string name="files_error_workspace_root_unavailable">El espacio de trabajo de esta conversación no está disponible en el equipo.</string>
+    <string name="files_error_session_not_found">No se encontró esta conversación en el equipo.</string>
+    <string name="files_error_not_a_file">Solo se pueden previsualizar archivos normales.</string>
+    <string name="files_error_invalid_path">La ruta del archivo no es válida.</string>
+    <string name="files_error_unsupported_protocol">La versión de Lody en este equipo no admite la vista previa de archivos. Actualiza Lody.</string>
+    <string name="files_error_transient_io">Error temporal de lectura. Inténtalo de nuevo.</string>
+    <string name="files_error_timeout">Se agotó el tiempo de espera al leer este archivo. Inténtalo de nuevo.</string>
+    <string name="files_error_not_ready">Aún se están sincronizando los datos del espacio de trabajo. Inténtalo de nuevo en un momento.</string>
     <string name="files_error_binary">Este archivo no es de texto y no se puede previsualizar.</string>
     <string name="files_error_read">No se pudo leer este archivo. Es posible que el equipo esté sin conexión.</string>
     <string name="files_preview">Vista previa</string>

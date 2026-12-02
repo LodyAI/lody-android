@@ -830,5 +830,12 @@
       "src/runtime/operation-presentation.ts"
     ],
     "note": "Projects operation_progress cards for session_chat and session_chat_many with kind 'reply' instead of hardcoded 'created', ignores unknown operationKind values and items missing target.sessionId, keeps kind 'created' for session_create and session_create_many, and keeps session_chat completion reply cards visible. Mirrored verbatim from the companion lody-ios runtime source in the same change; dependencies and licenses are unchanged."
+  },
+  "machineForMetaReadiness": {
+    "repository": "LodyAI/lody-ios",
+    "files": [
+      "src/runtime/handlers/context.ts"
+    ],
+    "note": "Relaxes machineFor in src/runtime/handlers/context.ts to check only state.unhealthy.has('meta') (instead of state.unhealthy.size) and session.machineId (instead of state.machineReplicas.has(session.machineId)) so unrelated unhealthy machines or an unbootstrapped :mf:<machineId> stream do not block meta-sufficient file, diff, directory listing, and preview RPCs. Mirrored from the companion lody-ios runtime fix; dependencies and licenses are unchanged."
   }
 }

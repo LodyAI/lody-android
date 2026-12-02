@@ -393,6 +393,16 @@
     <string name="files_error_not_found">존재하지 않는 파일이에요.</string>
     <string name="files_error_permission">컴퓨터에서 이 파일 읽기를 허용하지 않아요.</string>
     <string name="files_error_path">보안을 위해 이 민감한 경로의 파일은 미리볼 수 없어요.</string>
+    <string name="files_error_decode">이 파일의 내용을 디코딩할 수 없어요.</string>
+    <string name="files_error_machine_offline">컴퓨터가 오프라인이에요.</string>
+    <string name="files_error_workspace_root_unavailable">컴퓨터에서 이 대화의 작업 공간에 접근할 수 없어요.</string>
+    <string name="files_error_session_not_found">컴퓨터에서 이 대화를 찾을 수 없어요.</string>
+    <string name="files_error_not_a_file">일반 파일만 미리볼 수 있어요.</string>
+    <string name="files_error_invalid_path">올바르지 않은 파일 경로예요.</string>
+    <string name="files_error_unsupported_protocol">이 컴퓨터의 Lody 버전은 파일 미리보기를 지원하지 않아요. Lody를 업데이트해 주세요.</string>
+    <string name="files_error_transient_io">일시적인 읽기 오류가 발생했어요. 다시 시도해 주세요.</string>
+    <string name="files_error_timeout">파일 읽기 시간이 초과되었어요. 다시 시도해 주세요.</string>
+    <string name="files_error_not_ready">작업 공간 데이터를 동기화하고 있어요. 잠시 후 다시 시도해 주세요.</string>
     <string name="files_error_binary">텍스트 파일이 아니어서 미리볼 수 없어요.</string>
     <string name="files_error_read">이 파일을 읽을 수 없어요. 컴퓨터가 오프라인일 수 있어요.</string>
     <string name="files_preview">미리보기</string>

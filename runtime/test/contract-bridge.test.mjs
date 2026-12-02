@@ -315,3 +315,18 @@ test('requestGrant reuses a fresh workspace grant and refetches after invalidate
  assert.deepEqual(await switchedGrant,{token:'tok-3',gatewayBaseUrl:'https://streams.example.org',expiresIn:300});
  delete globalThis.androidRuntimeMessage;
 });
+
+import {createDispatcher} from '../src/dispatch.mjs';
+test('contract errors preserve their bounded code across dispatch to native',async()=>{
+ const replies=[];
+ const runtime={receive(text){const e=JSON.parse(text);if(e.kind!=='request')return;
+  if(e.method==='readFile')globalThis.androidRuntimeMessage({type:'envelope',envelope:JSON.stringify({...e,kind:'error',error:{code:'metadata_not_ready',retryable:false}})});
+  else globalThis.androidRuntimeMessage({type:'envelope',envelope:JSON.stringify({...e,kind:'result',payload:{}})});
+ }};
+ const bridge=contractBridge(runtime,()=>{});
+ try {
+  const dispatch=createDispatcher({},reply=>replies.push(reply),{readFile:(sessionId,path)=>bridge.readFile({sessionId,path})});
+  await dispatch({id:'r1',method:'readFile',args:['s1','README.md']});
+  assert.deepEqual(replies,[{type:'reply',id:'r1',error:'runtime_command_failed:metadata_not_ready'}]);
+ } finally {delete globalThis.androidRuntimeMessage;}
+});

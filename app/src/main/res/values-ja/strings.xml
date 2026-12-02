@@ -393,6 +393,16 @@
     <string name="files_error_not_found">このファイルは存在しません。</string>
     <string name="files_error_permission">コンピューターでこのファイルの読み取りが許可されていません。</string>
     <string name="files_error_path">セキュリティのため、この機密パスのファイルはプレビューできません。</string>
+    <string name="files_error_decode">このファイルの内容をデコードできませんでした。</string>
+    <string name="files_error_machine_offline">コンピューターがオフラインです。</string>
+    <string name="files_error_workspace_root_unavailable">コンピューター上でこの会話のワークスペースにアクセスできません。</string>
+    <string name="files_error_session_not_found">コンピューター上でこの会話が見つかりませんでした。</string>
+    <string name="files_error_not_a_file">通常のファイルのみプレビューできます。</string>
+    <string name="files_error_invalid_path">ファイルパスが無効です。</string>
+    <string name="files_error_unsupported_protocol">このコンピューターの Lody のバージョンはファイルプレビューに対応していません。Lody をアップデートしてください。</string>
+    <string name="files_error_transient_io">一時的な読み取りエラーが発生しました。もう一度お試しください。</string>
+    <string name="files_error_timeout">ファイルの読み取りがタイムアウトしました。もう一度お試しください。</string>
+    <string name="files_error_not_ready">ワークスペースのデータを同期中です。しばらくしてからもう一度お試しください。</string>
     <string name="files_error_binary">テキストファイルではないためプレビューできません。</string>
     <string name="files_error_read">このファイルを読み込めませんでした。コンピューターがオフラインの可能性があります。</string>
     <string name="files_preview">プレビュー</string>

@@ -411,6 +411,16 @@
     <string name="files_error_not_found">此文件已不存在。</string>
     <string name="files_error_permission">电脑不允许读取此文件。</string>
     <string name="files_error_path">出于安全考虑，无法预览此敏感路径文件。</string>
+    <string name="files_error_decode">无法解码此文件内容。</string>
+    <string name="files_error_machine_offline">电脑已离线。</string>
+    <string name="files_error_workspace_root_unavailable">电脑上无法访问此对话的工作区。</string>
+    <string name="files_error_session_not_found">在电脑上找不到此对话。</string>
+    <string name="files_error_not_a_file">仅支持预览普通文件。</string>
+    <string name="files_error_invalid_path">文件路径无效。</string>
+    <string name="files_error_unsupported_protocol">此电脑上的 Lody 版本不支持文件预览，请先更新。</string>
+    <string name="files_error_transient_io">读取文件时发生临时错误，请重试。</string>
+    <string name="files_error_timeout">读取文件超时，请重试。</string>
+    <string name="files_error_not_ready">正在同步工作区数据，请稍后重试。</string>
     <string name="files_error_binary">此文件不是文本，无法预览。</string>
     <string name="files_error_read">无法读取此文件，电脑可能已离线。</string>
     <string name="files_preview">预览</string>

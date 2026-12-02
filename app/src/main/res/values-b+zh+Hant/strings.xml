@@ -393,6 +393,16 @@
     <string name="files_error_not_found">此檔案已不存在。</string>
     <string name="files_error_permission">電腦不允許讀取此檔案。</string>
     <string name="files_error_path">基於安全考量，無法預覽此敏感路徑檔案。</string>
+    <string name="files_error_decode">無法解碼此檔案內容。</string>
+    <string name="files_error_machine_offline">電腦已離線。</string>
+    <string name="files_error_workspace_root_unavailable">電腦上無法存取此對話的工作區。</string>
+    <string name="files_error_session_not_found">在電腦上找不到此對話。</string>
+    <string name="files_error_not_a_file">僅支援預覽一般檔案。</string>
+    <string name="files_error_invalid_path">檔案路徑無效。</string>
+    <string name="files_error_unsupported_protocol">此電腦上的 Lody 版本不支援檔案預覽，請先更新。</string>
+    <string name="files_error_transient_io">讀取檔案時發生暫時錯誤，請重試。</string>
+    <string name="files_error_timeout">讀取檔案逾時，請重試。</string>
+    <string name="files_error_not_ready">正在同步工作區資料，請稍後重試。</string>
     <string name="files_error_binary">此檔案非純文字格式，無法預覽。</string>
     <string name="files_error_read">無法讀取此檔案，電腦可能已離線。</string>
     <string name="files_preview">預覽</string>

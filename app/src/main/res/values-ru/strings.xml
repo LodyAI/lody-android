@@ -435,6 +435,16 @@
     <string name="files_error_not_found">Этот файл больше не существует.</string>
     <string name="files_error_permission">Компьютер не разрешает чтение этого файла.</string>
     <string name="files_error_path">В целях безопасности этот защищённый путь нельзя открыть в предпросмотре.</string>
+    <string name="files_error_decode">Не удалось декодировать содержимое этого файла.</string>
+    <string name="files_error_machine_offline">Компьютер не в сети.</string>
+    <string name="files_error_workspace_root_unavailable">Рабочая область этого диалога недоступна на компьютере.</string>
+    <string name="files_error_session_not_found">Этот диалог не найден на компьютере.</string>
+    <string name="files_error_not_a_file">Предпросмотр доступен только для обычных файлов.</string>
+    <string name="files_error_invalid_path">Недопустимый путь к файлу.</string>
+    <string name="files_error_unsupported_protocol">Версия Lody на этом компьютере не поддерживает предпросмотр файлов. Обновите Lody.</string>
+    <string name="files_error_transient_io">Временная ошибка чтения. Повторите попытку.</string>
+    <string name="files_error_timeout">Истекло время ожидания чтения файла. Повторите попытку.</string>
+    <string name="files_error_not_ready">Данные рабочей области ещё синхронизируются. Повторите попытку через мгновение.</string>
     <string name="files_error_binary">Это не текстовый файл, его нельзя открыть в предпросмотре.</string>
     <string name="files_error_read">Не удалось прочитать этот файл. Возможно, компьютер не в сети.</string>
     <string name="files_preview">Предпросмотр</string>

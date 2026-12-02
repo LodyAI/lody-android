@@ -421,6 +421,16 @@
     <string name="files_error_not_found">Ce fichier n\'existe plus.</string>
     <string name="files_error_permission">L\'ordinateur n\'autorise pas la lecture de ce fichier.</string>
     <string name="files_error_path">Pour des raisons de sécurité, ce chemin sensible ne peut pas être prévisualisé.</string>
+    <string name="files_error_decode">Impossible de décoder le contenu de ce fichier.</string>
+    <string name="files_error_machine_offline">L\'ordinateur est hors ligne.</string>
+    <string name="files_error_workspace_root_unavailable">L\'espace de travail de cette conversation est indisponible sur l\'ordinateur.</string>
+    <string name="files_error_session_not_found">Cette conversation est introuvable sur l\'ordinateur.</string>
+    <string name="files_error_not_a_file">Seuls les fichiers ordinaires peuvent être prévisualisés.</string>
+    <string name="files_error_invalid_path">Chemin de fichier invalide.</string>
+    <string name="files_error_unsupported_protocol">La version de Lody sur cet ordinateur ne prend pas en charge l\'aperçu de fichiers. Veuillez mettre à jour Lody.</string>
+    <string name="files_error_transient_io">Erreur temporaire de lecture. Veuillez réessayer.</string>
+    <string name="files_error_timeout">Délai dépassé lors de la lecture de ce fichier. Veuillez réessayer.</string>
+    <string name="files_error_not_ready">Synchronisation des données de l\'espace de travail en cours. Veuillez réessayer dans un instant.</string>
     <string name="files_error_binary">Ce fichier n\'est pas un fichier texte et ne peut pas être prévisualisé.</string>
     <string name="files_error_read">Impossible de lire ce fichier. L\'ordinateur est peut-être hors ligne.</string>
     <string name="files_preview">Aperçu</string>

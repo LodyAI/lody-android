@@ -111,6 +111,57 @@ internal object ProjectFiles {
         val resolved = prefix + parts.joinToString("/")
         return resolved.takeIf { parts.isNotEmpty() && isPreviewable(it) }
     }
+
+    private val filePreviewErrors = mapOf(
+        "too_large" to R.string.files_error_too_large,
+        "file_not_found" to R.string.files_error_not_found,
+        "permission_denied" to R.string.files_error_permission,
+        "path_not_allowed" to R.string.files_error_path,
+        "decode_error" to R.string.files_error_decode,
+        "machine_offline" to R.string.files_error_machine_offline,
+        "workspace_root_unavailable" to R.string.files_error_workspace_root_unavailable,
+        "session_not_found" to R.string.files_error_session_not_found,
+        "not_a_file" to R.string.files_error_not_a_file,
+        "invalid_path" to R.string.files_error_invalid_path,
+        "unsupported_protocol" to R.string.files_error_unsupported_protocol,
+        "transient_io" to R.string.files_error_transient_io,
+    )
+
+    /** Maps a `FilePreviewV3ErrorCode` or runtime/transport error string to its localized copy. */
+    fun errorMessage(codeOrMessage: String?, fallback: Int = R.string.files_error_read): Int {
+        val raw = codeOrMessage?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return fallback
+        val normalized = raw.removePrefix("runtime_command_failed:")
+        filePreviewErrors[normalized]?.let { return it }
+        filePreviewErrors.entries.firstOrNull { (code, _) -> code in normalized }?.let { return it.value }
+        return when {
+            "machine_offline" in normalized ||
+                "machine_unavailable" in normalized ||
+                "not_connected" in normalized ||
+                "disconnected" in normalized ||
+                "offline" in normalized -> R.string.files_error_machine_offline
+            "send_timeout" in normalized || "timeout" in normalized -> R.string.files_error_timeout
+            "metadata_not_ready" in normalized || "not_ready" in normalized -> R.string.files_error_not_ready
+            else -> fallback
+        }
+    }
+
+    /** Classifies a thrown read/list exception (including [app.lody.android.runtime.RuntimeException]). */
+    fun errorMessage(error: Throwable, fallback: Int = R.string.files_error_read): Int {
+        val candidates = sequenceOf(
+            (error as? app.lody.android.runtime.RuntimeException)?.fault?.code,
+            error.message,
+            error.cause?.message,
+        )
+        for (candidate in candidates) {
+            if (candidate.isNullOrBlank()) continue
+            val mapped = errorMessage(candidate, fallback = 0)
+            if (mapped != 0) return mapped
+        }
+        if (error is java.net.SocketTimeoutException || error.cause is java.net.SocketTimeoutException) {
+            return R.string.files_error_timeout
+        }
+        return fallback
+    }
 }
 
 private sealed interface FilesPage {
@@ -205,17 +256,22 @@ private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListi
     val type = LodyTheme.typography
     var attempt by remember(path) { mutableIntStateOf(0) }
     var state by remember(path) { mutableStateOf<Loaded<DirectoryListing>>(Loaded.Loading) }
+    var error by remember(path) { mutableStateOf<Int?>(null) }
     LaunchedEffect(path, attempt) {
         state = Loaded.Loading
+        error = null
         state = try { Loaded.Ready(listDir(path)) }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { Loaded.Failed }
+        catch (failure: Exception) {
+            error = ProjectFiles.errorMessage(failure, fallback = R.string.files_error_folder)
+            Loaded.Failed
+        }
     }
     val title = if (path.isEmpty()) stringResource(R.string.files_title) else path.substringAfterLast('/')
     PageHeader(title, path.substringBeforeLast('/', ""), back)
     when (val current = state) {
         Loaded.Loading -> Centered { LodyLoadingIndicator(Modifier.size(LodyIconSize.md), color = colors.iconTertiary) }
-        Loaded.Failed -> Notice(stringResource(R.string.files_error_folder)) { attempt++ }
+        Loaded.Failed -> Notice(stringResource(error ?: R.string.files_error_folder)) { attempt++ }
         is Loaded.Ready -> {
             val entries = current.value.entries
             if (entries.isEmpty()) { Notice(stringResource(R.string.files_empty_folder), null); return }
@@ -256,13 +312,6 @@ private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListi
     }
 }
 
-private val fileErrors = mapOf(
-    "too_large" to R.string.files_error_too_large,
-    "file_not_found" to R.string.files_error_not_found,
-    "permission_denied" to R.string.files_error_permission,
-    "path_not_allowed" to R.string.files_error_path,
-)
-
 private data class MarkdownFile(val blocks: List<String>, val lines: List<String>, val text: String)
 
 @Composable
@@ -283,10 +332,10 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
                     MarkdownFile(if (html) emptyList() else MarkdownBlockSplitter.split(file.text), file.text.lines(), file.text)
                 })
                 is FileContent.Binary -> { error = R.string.files_error_binary; Loaded.Failed }
-                is FileContent.Failed -> { error = fileErrors[file.code] ?: R.string.files_error_read; Loaded.Failed }
+                is FileContent.Failed -> { error = ProjectFiles.errorMessage(file.code); Loaded.Failed }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { error = R.string.files_error_read; Loaded.Failed }
+        catch (failure: Exception) { error = ProjectFiles.errorMessage(failure); Loaded.Failed }
     }
     PageHeader(path.substringAfterLast('/'), path.substringBeforeLast('/', ""), back) {
         if (state is Loaded.Ready) TextButton(onClick = { source = !source }) {
