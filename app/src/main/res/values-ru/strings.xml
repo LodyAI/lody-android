@@ -1550,4 +1550,6 @@
     <string name="chat_live_status_initializing">Инициализация сессии…</string>
     <string name="chat_live_status_finalizing">Завершение…</string>
     <string name="chat_live_status_generating_image">Генерация изображения…</string>
+    <string name="session_link_no_workspace">Этот аккаунт не может открыть данное рабочее пространство</string>
+    <string name="session_link_unavailable">Этот диалог больше недоступен</string>
 </resources>

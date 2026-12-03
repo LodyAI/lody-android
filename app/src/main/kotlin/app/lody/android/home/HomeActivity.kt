@@ -7,15 +7,23 @@ import app.lody.android.BackendEnvironment
 import app.lody.android.auth.WorkspaceMember
 
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.delay
 import app.lody.android.schedules.ScheduleEditorOverlay
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -79,12 +87,44 @@ class HomeActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        ingestSessionLinkIntent(intent)
         pushIntent = intent
+    }
+
+    private fun ingestSessionLinkIntent(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW) return
+        val raw = incoming.dataString ?: return
+        val parsed = SessionAppLinks.parse(raw)
+        if (parsed != null) {
+            (application as LodyApplication).pendingSessionLinks.value = parsed
+            incoming.data = null
+        } else if (SessionAppLinks.isWebFallbackCandidate(raw)) {
+            incoming.data = null
+            openInExternalBrowser(raw)
+        }
+    }
+
+    private fun openInExternalBrowser(url: String) {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
+        val openedCustomTab = runCatching {
+            CustomTabsIntent.Builder().build().launchUrl(this, uri)
+            true
+        }.getOrDefault(false)
+        if (openedCustomTab) return
+        // Avoid re-entering Lody's verified App Link filter by selecting a non-self browser package.
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://lody.ai"))
+        val browserPackage = packageManager.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)
+            .firstOrNull { it.activityInfo?.packageName != null && it.activityInfo.packageName != packageName }
+            ?.activityInfo?.packageName
+        if (browserPackage != null) {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(browserPackage)) }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) ingestSessionLinkIntent(intent)
         pushIntent = intent
         val app = application as LodyApplication
         val auth = app.account.state.value
@@ -122,9 +162,30 @@ class HomeActivity : ComponentActivity() {
                 }
                 val user = account.account
                 val pushClick by app.notifications.click.collectAsState()
+                val pendingSessionLink by app.pendingSessionLinks.collectAsState()
                 val activityScope = rememberCoroutineScope()
+                val routeSnackbar = remember { SnackbarHostState() }
                 var pendingTodayDeepLink by remember { mutableStateOf<TodayDeepLink?>(null) }
                 var externalTodayTarget by remember { mutableStateOf<TodayExternalTarget?>(null) }
+                fun showSessionRouteFailure(failure: SessionRouteFailure, fallbackUrl: String?) {
+                    val message = when (failure) {
+                        SessionRouteFailure.ENCRYPTED_WORKSPACE -> getString(R.string.workspace_e2ee_unsupported)
+                        SessionRouteFailure.NO_WORKSPACE -> getString(R.string.session_link_no_workspace)
+                        SessionRouteFailure.SESSION_MISSING -> getString(R.string.session_link_unavailable)
+                    }
+                    val actionLabel = if (fallbackUrl != null) getString(R.string.preview_open_browser) else null
+                    activityScope.launch {
+                        routeSnackbar.currentSnackbarData?.dismiss()
+                        val result = routeSnackbar.showSnackbar(
+                            message = message,
+                            actionLabel = actionLabel,
+                            duration = if (actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                        )
+                        if (result == SnackbarResult.ActionPerformed && fallbackUrl != null) {
+                            openInExternalBrowser(fallbackUrl)
+                        }
+                    }
+                }
                 LaunchedEffect(account.verified, pushIntent) {
                     if (account.verified) {
                         pushIntent?.let { incoming ->
@@ -180,6 +241,50 @@ class HomeActivity : ComponentActivity() {
                         app.notifications.consumeClick()
                     }
                 }
+                LaunchedEffect(pendingSessionLink, account.verified, user, catalog.workspace, catalog.phase, catalog.snapshot) {
+                    val link = pendingSessionLink ?: return@LaunchedEffect
+                    val signedInUser = user ?: return@LaunchedEffect
+                    if (!account.verified) return@LaunchedEffect
+                    val decision = SessionRouteResolver.resolve(
+                        link = link,
+                        context = SessionRouteResolver.Context(
+                            ready = !account.busy,
+                            workspaces = signedInUser.workspaces,
+                            selectedWorkspaceId = catalog.workspace?.id,
+                            loading = catalog.phase == ConnectionPhase.CONNECTING || catalog.phase == ConnectionPhase.SYNCING || catalog.snapshot == null,
+                            connected = catalog.phase == ConnectionPhase.LIVE,
+                            sessionIds = catalog.snapshot?.sessions?.mapTo(HashSet()) { it.id }.orEmpty(),
+                        ),
+                    )
+                    when (decision) {
+                        SessionRouteDecision.Wait -> Unit
+                        is SessionRouteDecision.SwitchWorkspace -> {
+                            app.cloud.select(decision.workspace)
+                            if (decision.workspace.contentMode == WorkspaceContentMode.UNKNOWN) {
+                                app.account.refreshWorkspaceModes()
+                            }
+                        }
+                        is SessionRouteDecision.OpenSession -> {
+                            selectedId = decision.sessionId
+                            selectedTitle = ""
+                            creating = false
+                            app.pendingSessionLinks.value = null
+                        }
+                        is SessionRouteDecision.Discard -> {
+                            app.pendingSessionLinks.value = null
+                            showSessionRouteFailure(decision.failure, link.fallbackUrl)
+                        }
+                    }
+                }
+                LaunchedEffect(pendingSessionLink?.requestId, account.verified) {
+                    val link = pendingSessionLink ?: return@LaunchedEffect
+                    if (!account.verified) return@LaunchedEffect
+                    delay(15_000L)
+                    if (app.pendingSessionLinks.value?.requestId == link.requestId) {
+                        app.pendingSessionLinks.value = null
+                        showSessionRouteFailure(SessionRouteFailure.SESSION_MISSING, link.fallbackUrl)
+                    }
+                }
                 val repository = remember { ChatRepository(app.runtimeOwner, app.pullRequests, app.attachments, app.mergeStates, app.branches, app.pullRequestDetails) }
                 val selectedSession = catalog.snapshot?.sessions?.firstOrNull { it.id == selectedId }
                 LaunchedEffect(selectedSession, activeScope, resumed) {
@@ -213,9 +318,10 @@ class HomeActivity : ComponentActivity() {
                     val first = user?.workspaces?.firstOrNull()
                     if (first != null && catalog.workspace == null && !account.busy) app.cloud.select(first)
                 }
-                if (user == null) {
-                    NativeSignInScreen(account, app.account, this@HomeActivity)
-                } else {
+                Box(Modifier.fillMaxSize()) {
+                    if (user == null) {
+                        NativeSignInScreen(account, app.account, this@HomeActivity)
+                    } else {
                     val workspace = catalog.workspace
                     val route = selectedId ?: if (creating) "create" else "home"
                     AnimatedContent(
@@ -262,6 +368,10 @@ class HomeActivity : ComponentActivity() {
                                             ownerUserId = user.id,
                                             anchorDate = TodayDateHelper.localToday(),
                                         )
+                                    },
+                                    onOpenSessionLink = { link ->
+                                        if (draftTab?.id == id) draftTab = null
+                                        app.pendingSessionLinks.value = link
                                     },
                                 )
                                 openSchedule?.let { editing ->
@@ -334,6 +444,11 @@ class HomeActivity : ComponentActivity() {
                         }
                     }
                 }
+                SnackbarHost(
+                    hostState = routeSnackbar,
+                    modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding(),
+                )
+            }
             }
         }
     }

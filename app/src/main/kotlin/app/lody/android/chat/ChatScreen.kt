@@ -217,6 +217,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     onAddToToday: (suspend () -> Unit)? = null,
     /** Opens Today after the user taps "Open" on the "Added to Today" confirmation. */
     onOpenToday: (() -> Unit)? = null,
+    /** Routes in-app `https://lody.ai/<ws>/sessions/<id>` and `lody://session/...` links natively. */
+    onOpenSessionLink: ((app.lody.android.home.SessionAppLink) -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
     var retry by remember(id, scope) { mutableIntStateOf(0) }
@@ -1659,14 +1661,16 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val repositories = context.repositories
     var previewFile by remember(id) { mutableStateOf<String?>(null) }
     val markdownOnly = stringResource(R.string.files_markdown_only)
-    val transcriptLinks = remember(browser, repositories, markdownOnly) {
+    val transcriptLinks = remember(browser, repositories, markdownOnly, onOpenSessionLink) {
         object : androidx.compose.ui.platform.UriHandler {
             override fun openUri(uri: String) {
                 val file = ChatFileLink.parse(uri)
-                val link = if (file == null) PullRequestLink.resolve(uri, repositories) else null
+                val sessionLink = if (file == null) app.lody.android.home.SessionAppLinks.parse(uri) else null
+                val link = if (file == null && sessionLink == null) PullRequestLink.resolve(uri, repositories) else null
                 when {
                     file != null && file.isPreviewable -> previewFile = file.path
                     file != null -> coroutines.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(markdownOnly) }
+                    sessionLink != null && onOpenSessionLink != null -> onOpenSessionLink(sessionLink)
                     link != null -> linkedPullRequest = link
                     else -> runCatching { browser.openUri(uri) }
                 }

@@ -1448,4 +1448,6 @@
     <string name="chat_live_status_initializing">セッションを初期化中…</string>
     <string name="chat_live_status_finalizing">仕上げ中…</string>
     <string name="chat_live_status_generating_image">画像を生成中…</string>
+    <string name="session_link_no_workspace">このアカウントではそのワークスペースを開けません</string>
+    <string name="session_link_unavailable">この会話は利用できません</string>
 </resources>

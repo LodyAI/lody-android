@@ -1516,4 +1516,6 @@
     <string name="chat_live_status_initializing">Inicializando sesión…</string>
     <string name="chat_live_status_finalizing">Finalizando…</string>
     <string name="chat_live_status_generating_image">Generando imagen…</string>
+    <string name="session_link_no_workspace">Esta cuenta no puede abrir ese espacio de trabajo</string>
+    <string name="session_link_unavailable">Esta conversación ya no está disponible</string>
 </resources>

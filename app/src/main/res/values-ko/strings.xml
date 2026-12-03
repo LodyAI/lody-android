@@ -1448,4 +1448,6 @@
     <string name="chat_live_status_initializing">세션 초기화 중…</string>
     <string name="chat_live_status_finalizing">마무리 중…</string>
     <string name="chat_live_status_generating_image">이미지 생성 중…</string>
+    <string name="session_link_no_workspace">이 계정에서는 해당 워크스페이스를 열 수 없습니다</string>
+    <string name="session_link_unavailable">이 대화는 더 이상 사용할 수 없습니다</string>
 </resources>

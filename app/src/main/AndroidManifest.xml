@@ -3,6 +3,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
     <application
         android:usesCleartextTraffic="false"
         android:name="app.lody.android.LodyApplication"
@@ -41,6 +48,7 @@
         <activity
             android:name="app.lody.android.home.HomeActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:theme="@style/Theme.Lody"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -52,6 +60,20 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="lody" android:host="today" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="lody" android:host="session" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="lody.ai" />
+                <data android:pathPattern="/.*/sessions/.*" />
             </intent-filter>
         </activity>
     </application>

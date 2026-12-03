@@ -1448,4 +1448,6 @@
     <string name="chat_live_status_initializing">正在初始化對話…</string>
     <string name="chat_live_status_finalizing">正在整理回覆…</string>
     <string name="chat_live_status_generating_image">正在生成圖片…</string>
+    <string name="session_link_no_workspace">此帳號無法開啟該工作區</string>
+    <string name="session_link_unavailable">此對話已無法使用</string>
 </resources>

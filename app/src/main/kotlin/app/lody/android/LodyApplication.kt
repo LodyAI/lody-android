@@ -7,6 +7,7 @@ import app.lody.android.auth.*
 import app.lody.android.catalog.CatalogRepository
 import app.lody.android.catalog.AtomicCatalogStore
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
 import app.lody.android.cloud.NetworkAvailability
 
 open class LodyApplication : Application() {
@@ -60,6 +61,8 @@ open class LodyApplication : Application() {
         private set
     lateinit var notifications: app.lody.android.notifications.PushNotifications
         private set
+    /** Pending external or in-app conversation link waiting for auth/workspace/catalog readiness. */
+    val pendingSessionLinks = MutableStateFlow<app.lody.android.home.SessionAppLink?>(null)
     /** The Schedules tab's reads and owner writes through the shared runtime. */
     lateinit var schedules: app.lody.android.schedules.ScheduleService
         private set
@@ -136,6 +139,7 @@ open class LodyApplication : Application() {
         }
         account = AccountController(CloudAuthHttp(WorkspaceModePins(java.io.File(noBackupFilesDir, "workspace-modes" + BackendEnvironment.storageSuffix + ".json")), OkHttpAuthTransport()), KeystoreCredentialStore(this), applicationScope, cache) {
             if (::notifications.isInitialized) notifications.clear()
+            pendingSessionLinks.value = null
             app.lody.android.chat.ComposerDrafts.clear(this)
             app.lody.android.chat.ChatShareImageExporter.clearCache(this)
             app.lody.android.chat.LocalAttachmentImages.clear()
