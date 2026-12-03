@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -142,6 +143,73 @@ class LodyGlassTest {
             val shot = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
             val black = luma(shot.getPixel(menu.x.toInt(), menu.y.toInt()))
             assertTrue("Menu glass tones the black page under it, not a flat page ($black at $menu)", black in 0.4f..0.65f)
+        }
+    }
+
+    /**
+     * Menus anchored within `MenuRoom` (28 dp) of the left or right screen edges must stay flush
+     * with their anchor rather than being pushed inward by `WindowManager` clamping the shadow room.
+     */
+    @Test fun dropdownMenuAlignsWithAnchorsNearScreenEdges() {
+        var leftAnchor = Rect.Zero
+        var leftPanel = Rect.Zero
+        var rightAnchor = Rect.Zero
+        var rightPanel = Rect.Zero
+        var showRight by mutableStateOf(false)
+        ActivityScenario.launch(ComposerMotionProbeActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    LodyTheme(darkTheme = true) {
+                        Box(Modifier.fillMaxSize().padding(horizontal = LodyLayout.screenPaddingX, vertical = 72.dp)) {
+                            Box(
+                                Modifier.align(Alignment.BottomStart).size(180.dp, 36.dp)
+                                    .onGloballyPositioned {
+                                        val p = it.positionOnScreen()
+                                        leftAnchor = Rect(p.x, p.y, p.x + it.size.width, p.y + it.size.height)
+                                    },
+                            ) {
+                                LodyDropdownMenu(expanded = !showRight, onDismissRequest = {}, modifier = Modifier.width(320.dp)) {
+                                    Box(Modifier.fillMaxWidth().height(120.dp).onGloballyPositioned {
+                                        val p = it.positionOnScreen()
+                                        leftPanel = Rect(p.x, p.y, p.x + it.size.width, p.y + it.size.height)
+                                    })
+                                }
+                            }
+                            Box(
+                                Modifier.align(Alignment.BottomEnd).size(96.dp, 36.dp)
+                                    .onGloballyPositioned {
+                                        val p = it.positionOnScreen()
+                                        rightAnchor = Rect(p.x, p.y, p.x + it.size.width, p.y + it.size.height)
+                                    },
+                            ) {
+                                LodyDropdownMenu(expanded = showRight, onDismissRequest = {}, modifier = Modifier.width(200.dp)) {
+                                    Box(Modifier.fillMaxWidth().height(100.dp).onGloballyPositioned {
+                                        val p = it.positionOnScreen()
+                                        rightPanel = Rect(p.x, p.y, p.x + it.size.width, p.y + it.size.height)
+                                    })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            repeat(15) { capture(scenario) }
+            val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+            assertTrue(
+                "Left-edge menu aligns with anchor left (${leftPanel.left} vs ${leftAnchor.left})",
+                kotlin.math.abs(leftPanel.left - leftAnchor.left) <= 2f,
+            )
+            assertTrue(
+                "Left-edge menu keeps requested 320 dp width (${leftPanel.width} vs ${320f * density})",
+                kotlin.math.abs(leftPanel.width - 320f * density) <= 2f,
+            )
+
+            scenario.onActivity { showRight = true }
+            repeat(15) { capture(scenario) }
+            assertTrue(
+                "Right-edge menu aligns with anchor right (${rightPanel.right} vs ${rightAnchor.right})",
+                kotlin.math.abs(rightPanel.right - rightAnchor.right) <= 2f,
+            )
         }
     }
 
