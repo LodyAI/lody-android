@@ -72,7 +72,6 @@ internal fun LazyListScope.proposedPlan(
         PlanCard(
             plan.markdown, entry.prose[plan.id], key, open, toggle,
             defaultOpen = entry.layout.planAwaiting || (plan.streaming && entry.working),
-            modifier = Modifier.animateItem(),
         )
     }
 }
@@ -100,11 +99,10 @@ internal fun LazyListScope.planExit(
             PlanCard(
                 carried, entry.prose[tool.id], key, open, toggle,
                 defaultOpen = permission?.pending == true,
-                modifier = Modifier.animateItem(),
                 footer = decision,
             )
         } else if (decision != null) {
-            Box(Modifier.animateItem().fillMaxWidth().padding(horizontal = TranscriptMargin).padding(bottom = LodySpacing.md)) { decision() }
+            Box(Modifier.fillMaxWidth().padding(horizontal = TranscriptMargin).padding(bottom = LodySpacing.md)) { decision() }
         }
     }
 }

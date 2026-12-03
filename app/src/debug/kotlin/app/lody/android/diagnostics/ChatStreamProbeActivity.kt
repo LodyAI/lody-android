@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import app.lody.android.chat.TurnIdentity
 import app.lody.android.chat.ChatEntry
 import app.lody.android.chat.ChatTranscript
@@ -138,11 +139,13 @@ private fun ProbeScreen(fixture: String, quickJs: MarkdownRepair) {
     var coalesce by remember { mutableStateOf(true) }
     val metrics = remember(run, speed, repeat, repairOn, coalesce) { Metrics() }
     val text = remember(fixture, repeat) { List(repeat) { fixture }.joinToString("\n\n---\n\n") }
-    val markdown by remember(metrics) {
+    val isDark = colors.bgBase.luminance() < 0.5f
+    val markdown by remember(metrics, isDark) {
         tokenStream(text, speed, seed = run)
             .renderMarkdown(
                 repair = if (repairOn) quickJs else MarkdownRepair.None,
                 frame = if (coalesce) 33.milliseconds else Duration.ZERO,
+                prewarmCodeDark = isDark,
             )
             .onEach { metrics.record(it) }
     }.collectAsState(MarkdownBlocks(emptyList(), streaming = true))

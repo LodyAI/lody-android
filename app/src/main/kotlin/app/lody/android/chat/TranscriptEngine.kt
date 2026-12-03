@@ -1,0 +1,415 @@
+package app.lody.android.chat
+
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+
+/**
+ * Pure transcript engine primitives modeled directly on ChatKitCore (`CKFollowState`,
+ * `CKScrollMotion`, `CKStreamDeferral`, `CKHeightCache`, `CKRowDiff`, `CKTextReveal`,
+ * and `CKHistoryWindow` scroll-idle prepend gating).
+ *
+ * Kept free of Android/Compose runtime dependencies so every state transition and
+ * math invariant is verified deterministically in JVM unit tests.
+ */
+
+/**
+ * Explicit tail-follow state machine (ChatKitCore `CKFollowState`).
+ *
+ * Distinguishes an explicit user pause (`pausedByGesture`) from passive unfollowing so
+ * programmatic scrolls, layout/IME resizes, and streaming growth never hijack a reader
+ * who scrolled up, while settling back at the bottom (`distance <= 1 px`) or tapping
+ * Jump-to-Latest restores following cleanly.
+ */
+internal class TranscriptFollowState {
+    sealed interface Event {
+        data class Send(val queued: Boolean = false) : Event
+        data class AnchorableRowArrived(val rowId: String) : Event
+        data object ClearAnchor : Event
+        data object JumpToBottom : Event
+        data class ScrollEnded(val distanceFromBottomPx: Float) : Event
+        data class LiveTurnStarted(val distanceFromTailPx: Float, val resumeDistancePx: Float) : Event
+        data object Pause : Event
+        data object Unfollow : Event
+    }
+
+    var follows: Boolean = true
+        private set
+    var pausedByGesture: Boolean = false
+        private set
+    var awaitingAnchor: Boolean = false
+        private set
+    var anchoredRowId: String? = null
+        private set
+
+    fun handle(event: Event) {
+        when (event) {
+            is Event.Send -> {
+                if (event.queued) return
+                resume()
+                awaitingAnchor = true
+            }
+            is Event.AnchorableRowArrived -> {
+                if (!awaitingAnchor) return
+                anchoredRowId = event.rowId
+                awaitingAnchor = false
+                resume()
+            }
+            Event.ClearAnchor -> anchoredRowId = null
+            Event.JumpToBottom -> resume()
+            is Event.ScrollEnded -> {
+                if (event.distanceFromBottomPx <= 1f) resume()
+            }
+            is Event.LiveTurnStarted -> {
+                if (!follows && !pausedByGesture && event.distanceFromTailPx < event.resumeDistancePx) {
+                    follows = true
+                }
+            }
+            Event.Pause -> {
+                follows = false
+                pausedByGesture = true
+                awaitingAnchor = false
+            }
+            Event.Unfollow -> {
+                follows = false
+            }
+        }
+    }
+
+    private fun resume() {
+        follows = true
+        pausedByGesture = false
+    }
+}
+
+/**
+ * Frame-rate-independent scroll convergence math (ChatKitCore `CKScrollMotion` + iOS `ChatStream.commitInterval`).
+ *
+ * Behaves identically across 60 Hz, 90 Hz, and 120 Hz displays by converging with
+ * `1 - exp(-elapsed / response)` and snapping sub-pixel remainders so the choreographer
+ * never stalls on pixel-grid rounding.
+ */
+internal object TranscriptScrollMotion {
+    const val RESUME_DISTANCE_DP: Float = 80f
+    const val FOLLOW_RESPONSE_SECONDS: Double = 0.10
+    const val SEND_DURATION_SECONDS: Double = 0.25
+
+    fun advance(
+        current: Double,
+        target: Double,
+        elapsedSeconds: Double,
+        responseSeconds: Double = FOLLOW_RESPONSE_SECONDS,
+        minimumStepPx: Double = 1.0,
+    ): Double {
+        val dt = max(0.0, elapsedSeconds)
+        val factor = 1.0 - exp(-dt / responseSeconds)
+        val next = current + (target - current) * factor
+        if (dt > 0.0 && abs(next - current) < minimumStepPx) return target
+        return if (abs(target - next) <= 0.5) target else next
+    }
+
+    fun sendProgress(elapsedSeconds: Double): Double {
+        val progress = min(1.0, max(0.0, elapsedSeconds / SEND_DURATION_SECONDS))
+        return 1.0 - (1.0 - progress).pow(3)
+    }
+
+    /**
+     * Adaptive streaming commit cadence (iOS `ChatStream.commitInterval`):
+     * 48 ms for short tails, scaling smoothly up to 96 ms as a streaming message grows
+     * so large replies do not thrash main-thread layout at 60–120 Hz.
+     */
+    fun commitIntervalMs(tailLength: Int): Long {
+        val safeLength = tailLength.coerceAtLeast(0)
+        return min(96.0, 48.0 * (1.0 + safeLength.toDouble() / 256.0)).toLong()
+    }
+}
+
+/**
+ * Viewport anchor captured before a prepend or disclosure toggle (ChatKitCore `CKScrollAnchor`).
+ *
+ * [offsetPx] is the item's top offset relative to the LazyColumn's content start
+ * (`LazyListItemInfo.offset`). Restoring puts [rowKey] back at [offsetPx].
+ */
+internal data class TranscriptScrollAnchor(
+    val rowKey: Any,
+    val offsetPx: Int,
+)
+
+/**
+ * Hysteresis-guarded offscreen streaming deferral (ChatKitCore `CKStreamDeferral`).
+ *
+ * When the reader scrolls up to read history (`!following`), streaming prose rows whose
+ * bounding box lies more than `FREEZE_MARGIN_DP` outside the viewport are frozen so
+ * high-frequency token updates at the tail never churn layout or steal frame budget.
+ * Scrolling back within `RESUME_MARGIN_DP` (or resuming follow) catches up cleanly.
+ */
+internal class TranscriptStreamDeferral {
+    data class RowBounds(
+        val groupId: String,
+        val topPx: Int,
+        val bottomPx: Int,
+        val deferrable: Boolean,
+    )
+
+    data class Update(
+        val deferred: Set<String>,
+        val newlyFrozen: Set<String>,
+        val newlyResumed: Set<String>,
+    )
+
+    private val _deferred = LinkedHashSet<String>()
+    val deferred: Set<String> get() = _deferred
+
+    fun update(
+        streamingGroups: Set<String>,
+        visibleDeferrableRows: List<RowBounds>,
+        viewportTopPx: Int,
+        viewportBottomPx: Int,
+        freezeMarginPx: Int,
+        resumeMarginPx: Int,
+        following: Boolean,
+    ): Update {
+        val byGroup = visibleDeferrableRows.filter { it.deferrable }.groupBy { it.groupId }
+        val newlyFrozen = LinkedHashSet<String>()
+        val newlyResumed = LinkedHashSet<String>()
+        val candidates = LinkedHashSet<String>().apply {
+            addAll(streamingGroups)
+            addAll(_deferred)
+        }
+        for (group in candidates) {
+            if (group !in streamingGroups) {
+                if (_deferred.remove(group)) newlyResumed += group
+                continue
+            }
+            val margin = if (group in _deferred) resumeMarginPx else freezeMarginPx
+            val nearTop = viewportTopPx - margin
+            val nearBottom = viewportBottomPx + margin
+            val rows = byGroup[group].orEmpty()
+            // In LazyColumn, rows outside the composed viewport are absent from visibleItemsInfo.
+            val offscreen = rows.isEmpty() || rows.all { it.bottomPx < nearTop || it.topPx > nearBottom }
+            if (!following && offscreen) {
+                if (_deferred.add(group)) newlyFrozen += group
+            } else if (_deferred.remove(group)) {
+                newlyResumed += group
+            }
+        }
+        return Update(
+            deferred = _deferred.toSet(),
+            newlyFrozen = newlyFrozen,
+            newlyResumed = newlyResumed,
+        )
+    }
+
+    fun clear() {
+        _deferred.clear()
+    }
+
+    companion object {
+        const val FREEZE_MARGIN_DP: Float = 80f
+        const val RESUME_MARGIN_DP: Float = 160f
+
+        /**
+         * Applies frozen snapshots for deferred streaming assistant entries while never hiding
+         * newly arrived permission requests, failures, notices, or turn completion (mirroring
+         * iOS `ChatStream.deferringMarkdown`).
+         */
+        fun applyDeferral(
+            entries: List<ChatEntry>,
+            deferredIds: Set<String>,
+            frozenSnapshots: Map<String, ChatEntry.Assistant>,
+        ): List<ChatEntry> {
+            if (deferredIds.isEmpty() || frozenSnapshots.isEmpty()) return entries
+            var changed = false
+            val result = entries.map { entry ->
+                if (entry is ChatEntry.Assistant && entry.working && entry.id in deferredIds) {
+                    val frozen = frozenSnapshots[entry.id]
+                    val hasNewAttention = entry.layout.blocks.any {
+                        it is TurnLayout.Activity && it.attention
+                    } || entry.layout.planAwaiting
+                    if (frozen != null && !hasNewAttention) {
+                        changed = true
+                        frozen
+                    } else {
+                        entry
+                    }
+                } else {
+                    entry
+                }
+            }
+            return if (changed) result else entries
+        }
+    }
+}
+
+/**
+ * Width- and version-keyed row height cache (ChatKitCore `CKHeightCache`).
+ *
+ * Retains one measured height per row ID across scroll recycling and prunes entries
+ * for removed rows so memory stays bounded.
+ */
+internal data class TranscriptHeightKey(
+    val id: Any,
+    val version: Int,
+    val widthPx: Int,
+    val previousKind: String = "",
+)
+
+internal class TranscriptHeightCache {
+    private val entries = HashMap<Any, Pair<TranscriptHeightKey, Int>>()
+
+    fun get(key: TranscriptHeightKey): Int? {
+        val entry = entries[key.id] ?: return null
+        return if (entry.first == key) entry.second else null
+    }
+
+    fun put(key: TranscriptHeightKey, heightPx: Int) {
+        if (heightPx <= 0) return
+        entries[key.id] = key to heightPx
+    }
+
+    fun prune(retainingIds: Set<Any>) {
+        entries.keys.retainAll(retainingIds)
+    }
+
+    fun clear() {
+        entries.clear()
+    }
+
+    val size: Int get() = entries.size
+}
+
+/**
+ * Neighbor-aware row diffing (ChatKitCore `CKRowDiff`).
+ */
+internal interface DiffableTranscriptRow {
+    val id: Any
+    val neighbourKey: String
+}
+
+internal object TranscriptRowDiff {
+    data class Changes(
+        val inserted: List<Any>,
+        val deleted: List<Any>,
+        val reconfigured: List<Any>,
+    )
+
+    fun <T : DiffableTranscriptRow> compute(previous: List<T>, next: List<T>): Changes {
+        val before = index(previous)
+        val after = index(next)
+        val inserted = next.mapNotNull { row -> row.id.takeIf { it !in before } }
+        val deleted = previous.mapNotNull { row -> row.id.takeIf { it !in after } }
+        val reconfigured = next.mapNotNull { row ->
+            val old = before[row.id] ?: return@mapNotNull null
+            val currentAbove = after[row.id]?.second ?: ""
+            if (old.first != row || old.second != currentAbove) row.id else null
+        }
+        return Changes(inserted = inserted, deleted = deleted, reconfigured = reconfigured)
+    }
+
+    private fun <T : DiffableTranscriptRow> index(rows: List<T>): Map<Any, Pair<T, String>> {
+        val result = HashMap<Any, Pair<T, String>>(rows.size)
+        var above = ""
+        for (row in rows) {
+            if (row.id !in result) result[row.id] = row to above
+            above = row.neighbourKey
+        }
+        return result
+    }
+}
+
+/**
+ * Scroll-idle history prepend gate (ChatKitCore `CKHistoryWindow` commit gating).
+ *
+ * Detects when older turns are prepended ahead of the current transcript window. While the
+ * user is actively dragging or flinging (`scrollMoving == true`), holds the prepend so
+ * LazyColumn never shifts indices mid-fling; once scroll settles, commits the prepended
+ * entries so the host can restore [TranscriptScrollAnchor] without a visible jump.
+ */
+internal object HistoryPrependDetector {
+    /**
+     * Returns true when [next] begins with newly prepended older entries ahead of [previous]'s
+     * first entry (the existing first entry still exists at an index > 0 in [next]).
+     */
+    fun isPrepend(previous: List<ChatEntry>, next: List<ChatEntry>): Boolean {
+        val firstPrevId = previous.firstOrNull()?.id ?: return false
+        if (next.size <= previous.size) return false
+        if (next.firstOrNull()?.id == firstPrevId) return false
+        return next.indexOfFirst { it.id == firstPrevId } > 0
+    }
+}
+
+/**
+ * Presentation-only adaptive reveal pacing for one streaming text block (ChatKitCore `CKTextReveal`).
+ *
+ * Drains incoming token bursts smoothly within ~180 ms regardless of message length, snaps
+ * immediately on idle (>= 450 ms), large backlogs (> 2048 chars), completion, or non-prefix
+ * corrections, and never splits UTF-16 surrogate pairs.
+ */
+internal class TranscriptTextReveal {
+    var source: String = ""
+        private set
+    var shown: String = ""
+        private set
+
+    private var pendingStart: Int = 0
+    private var lastInputSeconds: Double? = null
+    private var lastAdvanceSeconds: Double = 0.0
+    private var arrivalRate: Double = MIN_RATE_CHARS_PER_SEC
+
+    val hasPending: Boolean get() = pendingStart < source.length
+
+    fun receive(text: String, animate: Boolean, atSeconds: Double) {
+        if (text == source) {
+            if (!animate) finish()
+            return
+        }
+        if (!animate || !text.startsWith(source)) {
+            source = text
+            finish()
+            lastInputSeconds = null
+            arrivalRate = MIN_RATE_CHARS_PER_SEC
+            return
+        }
+        val appendedCount = text.length - source.length
+        val prevInput = lastInputSeconds
+        if (prevInput != null) {
+            val rate = appendedCount.toDouble() / max(0.016, atSeconds - prevInput)
+            arrivalRate += (rate - arrivalRate) * 0.35
+        }
+        if (!hasPending) {
+            lastAdvanceSeconds = atSeconds
+        }
+        lastInputSeconds = atSeconds
+        source = text
+    }
+
+    fun advance(atSeconds: Double) {
+        if (!hasPending) return
+        val elapsed = min(0.12, max(0.0, atSeconds - lastAdvanceSeconds))
+        if (elapsed <= 0.0) return
+        lastAdvanceSeconds = atSeconds
+        val backlog = source.length - pendingStart
+        val speed = max(MIN_RATE_CHARS_PER_SEC, max(arrivalRate * 1.1, backlog.toDouble() / 0.18))
+        var batch = max(1, (speed * elapsed).toInt())
+        val idleTime = atSeconds - (lastInputSeconds ?: atSeconds)
+        if (idleTime >= 0.45 || backlog > 2048) batch = backlog
+        var end = min(source.length, pendingStart + batch)
+        // Never split a UTF-16 surrogate pair.
+        if (end < source.length && Character.isHighSurrogate(source[end - 1]) && Character.isLowSurrogate(source[end])) {
+            end++
+        }
+        pendingStart = end
+        shown = if (pendingStart >= source.length) source else source.substring(0, pendingStart)
+    }
+
+    fun finish() {
+        shown = source
+        pendingStart = source.length
+    }
+
+    private companion object {
+        const val MIN_RATE_CHARS_PER_SEC = 38.0
+    }
+}

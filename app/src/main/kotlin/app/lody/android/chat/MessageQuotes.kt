@@ -198,10 +198,15 @@ internal fun QuotableSelection(modifier: Modifier = Modifier, content: @Composab
     val state = rememberSelectionState()
     val transcript = LocalTranscriptSelection.current
     if (transcript != null) {
-        LaunchedEffect(state, transcript) {
-            snapshotFlow { state.selectedTexts.isNotEmpty() }.collect { if (it) transcript.selected(state) else transcript.released(state) }
+        // Avoid spawning a LaunchedEffect + snapshotFlow per scrolled block: only the single block
+        // that actually holds an active selection registers with TranscriptSelection.
+        val hasSelection by remember(state) { androidx.compose.runtime.derivedStateOf { state.selectedTexts.isNotEmpty() } }
+        if (hasSelection) {
+            DisposableEffect(state, transcript) {
+                transcript.selected(state)
+                onDispose { transcript.released(state) }
+            }
         }
-        DisposableEffect(state, transcript) { onDispose { transcript.released(state) } }
     }
     val label = stringResource(R.string.quote_action)
     Box(modifier.appendTextContextMenuComponents {

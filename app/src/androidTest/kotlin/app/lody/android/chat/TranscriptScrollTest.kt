@@ -64,7 +64,7 @@ class TranscriptScrollTest {
             // A genuine touch drag pauses following. Neither new content nor a viewport
             // resize may pull a reader away from older messages; the explicit jump resumes it.
             InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
-                "input swipe 500 150 500 600 400",
+                "input swipe 500 220 500 540 400",
             ).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
             SystemClock.sleep(500)
             scenario.onActivity { assertTrue("Drag must leave the tail", list.canScrollForward) }
@@ -117,7 +117,7 @@ class TranscriptScrollTest {
             SystemClock.sleep(200)
             assertAtEnd("Bottom padding growth must keep following at the end")
             InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
-                "input swipe 500 150 500 600 400",
+                "input swipe 500 220 500 540 400",
             ).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
             SystemClock.sleep(500)
             var anchorIndex = -1
@@ -140,6 +140,129 @@ class TranscriptScrollTest {
             scenario.onActivity { jump.value++ }
             SystemClock.sleep(200)
             assertAtEnd("Explicit jump resumes following with bottom padding")
+        }
+    }
+
+    @Test fun fastScrollMarkdownTranscriptNeverOverlapsAndMeasuresSynchronously() {
+        val sampleBlockMarkdown = """
+            ## Architecture summary
+
+            Refreshing fails when `AuthSession.refresh()` throws on `401` instead of distinguishing network failures from expired credentials. See [design](https://example.com/design).
+
+            | Component | Change | Risk |
+            | --- | --- | --- |
+            | `AuthSession.kt` | Separate `401` from network error | Low |
+            | `CatalogRepository.kt` | Disconnect on expiry | Medium |
+
+            ```kotlin
+            suspend fun refresh(): String {
+                return "ok"
+            }
+            ```
+
+            1. First step with `inlineCode()` and **bold** text
+            2. Second step with *italic* text
+            3. Third step
+        """.trimIndent()
+        val blocks = MarkdownBlockSplitter.split(sampleBlockMarkdown)
+        val entries = mutableStateOf(
+            (0 until 12).flatMap { turn ->
+                listOf(
+                    ChatEntry.User("u-$turn", "Question $turn", TurnIdentity("User"), Delivery.Sent),
+                    ChatEntry.Assistant.prose("a-$turn", MarkdownBlocks(blocks, streaming = false), TurnIdentity("Agent")),
+                )
+            },
+        )
+        val list = LazyListState()
+        ActivityScenario.launch(CreateSessionProbeActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    LodyTheme {
+                        Box(Modifier.fillMaxWidth().height(700.dp)) {
+                            ChatTranscript(entries.value, state = list)
+                        }
+                    }
+                }
+            }
+            SystemClock.sleep(400)
+            fun assertNoOverlap(phase: String) {
+                scenario.onActivity {
+                    val visible = list.layoutInfo.visibleItemsInfo
+                    assertTrue("$phase: expected visible items", visible.isNotEmpty())
+                    for (i in 0 until visible.lastIndex) {
+                        val current = visible[i]
+                        val next = visible[i + 1]
+                        assertTrue("$phase: item ${current.key} measured 0 height", current.size > 0)
+                        assertTrue(
+                            "$phase: item ${current.key} (${current.offset}+${current.size}) overlapped ${next.key} (${next.offset})",
+                            current.offset + current.size <= next.offset,
+                        )
+                    }
+                }
+            }
+            assertNoOverlap("initial-bottom")
+            repeat(3) { step ->
+                InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
+                    "input swipe 500 400 500 1500 80",
+                ).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
+                SystemClock.sleep(150)
+                assertNoOverlap("fling-up-$step")
+            }
+            repeat(2) { step ->
+                InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
+                    "input swipe 500 1500 500 400 80",
+                ).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
+                SystemClock.sleep(150)
+                assertNoOverlap("fling-down-$step")
+            }
+        }
+    }
+
+    @Test fun historyPrependPreservesAnchorWithoutJumpingToTop() {
+        val initial = (20 until 50).map {
+            ChatEntry.User("msg-$it", "Message $it\n".repeat(4), TurnIdentity("Fixture"), Delivery.Sent)
+        }
+        val entries = mutableStateOf(initial)
+        val list = LazyListState()
+        ActivityScenario.launch(CreateSessionProbeActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    LodyTheme {
+                        Box(Modifier.fillMaxWidth().height(600.dp)) {
+                            ChatTranscript(entries.value, state = list)
+                        }
+                    }
+                }
+            }
+            SystemClock.sleep(400)
+            // Drag up away from tail so the reader is inspecting mid-history.
+            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
+                "input swipe 500 400 500 1100 300",
+            ).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
+            SystemClock.sleep(600)
+
+            var anchorKey: Any? = null
+            var anchorOffset = 0
+            scenario.onActivity {
+                val first = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-earlier" }
+                anchorKey = first?.key
+                anchorOffset = first?.offset ?: 0
+            }
+            assertTrue("Expected a visible anchor row before prepend", anchorKey != null)
+
+            // Prepend 15 older turns ahead of the existing transcript.
+            val older = (5 until 20).map {
+                ChatEntry.User("msg-$it", "Earlier message $it\n".repeat(4), TurnIdentity("Fixture"), Delivery.Sent)
+            }
+            scenario.onActivity { entries.value = older + entries.value }
+            SystemClock.sleep(400)
+
+            scenario.onActivity {
+                val restored = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == anchorKey }
+                assertTrue("Anchor row $anchorKey must remain visible after history prepend", restored != null)
+                val drift = kotlin.math.abs((restored?.offset ?: Int.MAX_VALUE) - anchorOffset)
+                assertTrue("Anchor offset drifted by ${drift}px (expected <= 4px)", drift <= 4)
+            }
         }
     }
 }

@@ -79,7 +79,7 @@ internal fun LazyListScope.stepPermission(
 ) {
     val permission = tool.permission ?: return
     item(key = "$key#permission", contentType = if (permission.pending) PendingPermissionRow else "permission") {
-        Box(Modifier.animateItem().fillMaxWidth().padding(horizontal = TranscriptMargin).padding(top = LodySpacing.xs, bottom = LodySpacing.sm)) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = TranscriptMargin).padding(top = LodySpacing.xs, bottom = LodySpacing.sm)) {
             if (permission.pending) {
                 val colors = LodyTheme.colors
                 val shape = RoundedCornerShape(LodyRadius.xl)

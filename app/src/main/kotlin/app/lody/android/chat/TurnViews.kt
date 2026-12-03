@@ -122,10 +122,11 @@ import app.lody.android.runtime.TurnItem
 import kotlin.math.roundToInt
 
 /**
- * Lazy rows for [blocks] of one agent turn, web-style: prose renders as Markdown blocks;
+ * Lazy rows for [blocks] of one agent turn, web-style: prose renders as pre-parsed Markdown blocks;
  * an activity group is a disclosure row ("Ran 3 commands · Read 2 files ›") whose steps follow
- * as sibling rows when open — never a nested scroller. Rows animate in and out with the list
- * ([animateItem]) so a toggle reads as one native motion.
+ * as sibling rows when open — never a nested scroller. Placement animations are intentionally
+ * omitted on transcript rows (matching ChatKit / iOS) so fast flings and streaming growth never
+ * slide overlapping placement layers across adjacent text.
  */
 internal fun LazyListScope.turnBlocks(
     entry: ChatEntry.Assistant,
@@ -144,7 +145,7 @@ internal fun LazyListScope.turnBlocks(
                 val expanded = block.attention || (open[block.key] ?: false)
                 val running = block.key == active
                 item(key = block.key, contentType = "disclosure") {
-                    Disclosure(activityLabel(block, running), expanded, Modifier.animateItem(), shimmer = running) { toggle(block.key, it) }
+                    Disclosure(activityLabel(block, running), expanded, shimmer = running) { toggle(block.key, it) }
                 }
                 if (expanded) {
                     for (step in block.items) {
@@ -172,16 +173,16 @@ private fun LazyListScope.content(
     when (val value = block.item) {
         is TurnItem.Text -> prose(block.key, entry.prose[value.id], secondary = false, quotable = true)
         is TurnItem.ProposedPlan -> proposedPlan(entry, value, block.key, open, toggle)
-        is TurnItem.Checklist -> item(key = block.key, contentType = "checklist") { Checklist(value, Modifier.animateItem()) }
-        is TurnItem.Notice -> item(key = block.key, contentType = "notice") { Notice(value, Modifier.animateItem()) }
-        is TurnItem.Images -> item(key = block.key, contentType = "images") { TurnImages(value, Modifier.animateItem()) }
-        is TurnItem.File -> item(key = block.key, contentType = "file") { AgentFileCard(value, Modifier.animateItem()) }
+        is TurnItem.Checklist -> item(key = block.key, contentType = "checklist") { Checklist(value) }
+        is TurnItem.Notice -> item(key = block.key, contentType = "notice") { Notice(value) }
+        is TurnItem.Images -> item(key = block.key, contentType = "images") { TurnImages(value) }
+        is TurnItem.File -> item(key = block.key, contentType = "file") { AgentFileCard(value) }
         // A plan approval renders as the plan and its decision; a bare mode switch stays a step.
         is TurnItem.Tool ->
             if (value.kind == "switch_mode" && (value.plan != null || value.permission != null)) planExit(entry, value, block.key, open, toggle, details, respond)
             else step(entry, value, block.key, entry.working && value.status == "in_progress", open, toggle, details, respond)
         is TurnItem.Thought -> prose(block.key, entry.prose[value.id], secondary = true)
-        is TurnItem.Compaction -> item(key = block.key, contentType = "compaction") { Compaction(value, entry.working && value.active, Modifier.animateItem()) }
+        is TurnItem.Compaction -> item(key = block.key, contentType = "compaction") { Compaction(value, entry.working && value.active) }
         is TurnItem.Task -> Unit
     }
 }
@@ -231,32 +232,35 @@ private fun LazyListScope.step(
     val expanded = expandable && open[detailKey] == true
     item(key = key, contentType = "step") {
         ToolStep(
-            tool, running, Modifier.animateItem(),
+            tool, running,
             expanded = if (expandable) expanded else null,
             onToggle = { toggle(detailKey, it) },
         )
     }
     if (expanded) {
-        item(key = detailKey, contentType = "step-detail") { StepDetailCard(entry.id, tool, details, Modifier.animateItem()) }
+        item(key = detailKey, contentType = "step-detail") { StepDetailCard(entry.id, tool, details) }
     }
     stepPermission(entry, tool, key, details, respond)
 }
 
 /**
- * Each top-level Markdown block is its own lazy row, so streaming re-renders only the tail. An
- * answer's text ([quotable]) is selectable within its block, with Quote in the selection menu.
+ * Each top-level Markdown block is its own lazy row keyed by message and block index, using a
+ * granular per-kind `contentType` so Compose reuses matching subcompositions (paragraphs with
+ * paragraphs, code cards with code cards) and passes the pre-parsed [ParsedMarkdownBlock]
+ * synchronously with zero `State.Loading` flash.
  */
 private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondary: Boolean, quotable: Boolean = false) {
     val blocks = markdown?.blocks ?: return
     blocks.forEachIndexed { index, text ->
         val spacing = markdownBlockSpacing(blocks, index, trailingBottomDp = 12)
-        item(key = "$key#$index", contentType = "markdown") {
+        val parsed = ChatMarkdownStore.getOrParse(text)
+        val type = if (secondary) "${parsed.contentType}-sec" else parsed.contentType
+        item(key = "$key#$index", contentType = type) {
             val modifier = Modifier
-                .animateItem()
                 .padding(horizontal = TranscriptMargin)
                 .padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)
-            if (quotable) QuotableSelection(modifier) { MarkdownBlock(text, secondary = secondary) }
-            else MarkdownBlock(text, modifier, secondary = secondary)
+            if (quotable) QuotableSelection(modifier) { MarkdownBlock(parsed, secondary = secondary) }
+            else MarkdownBlock(parsed, modifier, secondary = secondary)
         }
     }
 }
@@ -660,12 +664,12 @@ internal fun LazyListScope.turnOutput(entry: ChatEntry.Assistant, onOpenTasks: (
     val key = "${entry.id}#output"
     if (tasks.isNotEmpty()) {
         item(key = "$key:tasks", contentType = "output-row") {
-            TaskCard(tasks, Modifier.animateItem().cardSegment(if (files.isEmpty()) Segment.Only else Segment.First)) { onOpenTasks(entry.id) }
+            TaskCard(tasks, Modifier.cardSegment(if (files.isEmpty()) Segment.Only else Segment.First)) { onOpenTasks(entry.id) }
         }
     }
     if (files.isNotEmpty()) {
         item(key = "$key:files", contentType = "output-row") {
-            FilesRow(files, Modifier.animateItem().cardSegment(if (tasks.isEmpty()) Segment.Only else Segment.Last)) { onOpenFiles(entry.id) }
+            FilesRow(files, Modifier.cardSegment(if (tasks.isEmpty()) Segment.Only else Segment.Last)) { onOpenFiles(entry.id) }
         }
     }
     item(key = "$key:end", contentType = "output-end") { androidx.compose.foundation.layout.Spacer(Modifier.padding(bottom = LodySpacing.md)) }
@@ -716,7 +720,7 @@ internal fun LazyListScope.turnFooter(entry: ChatEntry.Assistant, actions: Messa
     item(key = "${entry.id}#footer", contentType = "footer") {
         val inset = (app.lody.android.designsystem.LodySize.controlLg - LodyIconSize.sm) / 2
         Row(
-            Modifier.animateItem().fillMaxWidth().padding(horizontal = TranscriptMargin).offset(x = -inset),
+            Modifier.fillMaxWidth().padding(horizontal = TranscriptMargin).offset(x = -inset),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(-LodySpacing.lg),
         ) {

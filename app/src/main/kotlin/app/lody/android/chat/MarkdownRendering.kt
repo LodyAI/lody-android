@@ -27,6 +27,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -35,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +48,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.isUnspecified
 import androidx.compose.ui.graphics.luminance
@@ -92,15 +96,27 @@ import app.lody.android.designsystem.LodyStroke
 import app.lody.android.designsystem.LodyTheme
 import com.mikepenz.markdown.annotator.annotatorSettings
 import com.mikepenz.markdown.annotator.buildMarkdownAnnotatedString
+import com.mikepenz.markdown.compose.LocalBulletListHandler
+import com.mikepenz.markdown.compose.LocalImageTransformer
+import com.mikepenz.markdown.compose.LocalMarkdownAnimations
+import com.mikepenz.markdown.compose.LocalMarkdownAnnotator
 import com.mikepenz.markdown.compose.LocalMarkdownColors
+import com.mikepenz.markdown.compose.LocalMarkdownComponents
+import com.mikepenz.markdown.compose.LocalMarkdownDimens
 import com.mikepenz.markdown.compose.LocalMarkdownExtendedSpans
 import com.mikepenz.markdown.compose.LocalMarkdownInlineContent
+import com.mikepenz.markdown.compose.LocalMarkdownPadding
+import com.mikepenz.markdown.compose.LocalMarkdownTypography
+import com.mikepenz.markdown.compose.LocalOrderedListHandler
+import com.mikepenz.markdown.compose.LocalReferenceLinkHandler
 import com.mikepenz.markdown.compose.components.MarkdownComponentModel
 import com.mikepenz.markdown.compose.components.MarkdownComponents
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.elements.MarkdownCodeBlock
 import com.mikepenz.markdown.compose.elements.MarkdownCodeFence
+import com.mikepenz.markdown.compose.elements.MarkdownHeader
 import com.mikepenz.markdown.compose.elements.MarkdownListItems
+import com.mikepenz.markdown.compose.elements.MarkdownParagraph
 import com.mikepenz.markdown.compose.elements.MarkdownTableBasicText
 import com.mikepenz.markdown.compose.elements.listDepth
 import com.mikepenz.markdown.compose.elements.material.MarkdownBasicText
@@ -108,13 +124,20 @@ import com.mikepenz.markdown.compose.extendedspans.ExtendedSpanPainter
 import com.mikepenz.markdown.compose.extendedspans.ExtendedSpans
 import com.mikepenz.markdown.compose.extendedspans.SpanDrawInstructions
 import com.mikepenz.markdown.compose.extendedspans.drawBehind
+import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.DefaultMarkdownAnimation
+import com.mikepenz.markdown.model.MarkdownAnimations
 import com.mikepenz.markdown.model.MarkdownAnnotator
+import com.mikepenz.markdown.model.MarkdownColors
 import com.mikepenz.markdown.model.MarkdownDimens
 import com.mikepenz.markdown.model.MarkdownExtendedSpans
 import com.mikepenz.markdown.model.MarkdownInlineContent
 import com.mikepenz.markdown.model.MarkdownPadding
 import com.mikepenz.markdown.model.MarkdownTypography
+import com.mikepenz.markdown.model.NoOpImageTransformerImpl
+import com.mikepenz.markdown.model.ReferenceLinkHandler
+import com.mikepenz.markdown.model.ReferenceLinkHandlerImpl
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownExtendedSpans
 import com.mikepenz.markdown.model.markdownPadding
@@ -127,7 +150,9 @@ import dev.snipme.highlights.model.SyntaxThemes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.intellij.markdown.IElementType
 import org.intellij.markdown.MarkdownElementTypes
+import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.findChildOfType
 import org.intellij.markdown.ast.getTextInNode
@@ -201,6 +226,107 @@ internal fun rememberLodyMarkdownAnnotator(): Pair<MarkdownAnnotator, MarkdownIn
     )
 }
 
+private const val INLINE_CODE_BG_TAG = "lody_inline_code_bg"
+
+/**
+ * Draws per-line rounded pill backgrounds for spans annotated with [INLINE_CODE_BG_TAG].
+ * Shared between [LodyInlineCodeSpanPainter] (used by lists/blockquotes) and [LodyCachedMarkdownText]
+ * (used by cached paragraphs, headings, and table cells).
+ */
+private fun DrawScope.drawInlineCodePills(layoutResult: TextLayoutResult, path: Path) {
+    val text = layoutResult.layoutInput.text
+    val annotations = text.getStringAnnotations(INLINE_CODE_BG_TAG, start = 0, end = text.length)
+    if (annotations.isEmpty()) return
+
+    val horizontalPad = 2.dp.toPx()
+    val maxVerticalInset = 2.dp.toPx()
+    val radius = CornerRadius(4.dp.toPx())
+    val textLength = text.length
+
+    for (annotation in annotations) {
+        if (annotation.start < 0 || annotation.end <= annotation.start || annotation.end > textLength) continue
+        val background = annotation.item.toULongOrNull()?.let { Color(it) } ?: continue
+        val firstLine = layoutResult.getLineForOffset(annotation.start)
+        val lastLine = layoutResult.getLineForOffset(annotation.end - 1)
+        for (line in firstLine..lastLine) {
+            if (line >= layoutResult.lineCount) break
+            val start = maxOf(annotation.start, layoutResult.getLineStart(line))
+            val end = minOf(annotation.end, layoutResult.getLineEnd(line, visibleEnd = true))
+            if (end <= start) continue
+            val startBox = layoutResult.getBoundingBox(start)
+            val lastOffset = if (end - 1 > start && text[end - 1].isLowSurrogate()) end - 2 else end - 1
+            val endBox = layoutResult.getBoundingBox(lastOffset)
+            val left = minOf(startBox.left, endBox.left) - horizontalPad
+            val right = maxOf(startBox.right, endBox.right) + horizontalPad
+            val lineTop = layoutResult.getLineTop(line)
+            val lineBottom = layoutResult.getLineBottom(line)
+            val inset = minOf(maxVerticalInset, (lineBottom - lineTop) * 0.15f)
+            val top = lineTop + inset
+            val bottom = lineBottom - inset
+            if (right <= left || bottom - top < 1f) continue
+            path.rewind()
+            path.addRoundRect(
+                RoundRect(
+                    left = left,
+                    top = top,
+                    right = right,
+                    bottom = bottom,
+                    cornerRadius = radius,
+                ),
+            )
+            drawPath(path = path, color = background, style = Fill)
+        }
+    }
+}
+
+/**
+ * Strips `SpanStyle.background` into [INLINE_CODE_BG_TAG] annotations once during build so
+ * [AnnotatedBlockCache] stores the final display-ready [AnnotatedString] and blocks without
+ * inline code skip pill drawing and `onTextLayout` altogether.
+ */
+private fun prepareInlineText(raw: AnnotatedString): PreparedInlineText {
+    val spanStyles = raw.spanStyles
+    var hasBg = false
+    for (i in spanStyles.indices) {
+        if (!spanStyles[i].item.background.isUnspecified) {
+            hasBg = true
+            break
+        }
+    }
+    val hasLinks = raw.carriesLinkAnnotations()
+    if (!hasBg) {
+        return PreparedInlineText(displayText = raw, hasInlineCodePill = false, hasLinks = hasLinks)
+    }
+    val decorated = buildAnnotatedString {
+        append(raw.text)
+        for (range in spanStyles) {
+            val style = range.item
+            if (!style.background.isUnspecified) {
+                addStringAnnotation(INLINE_CODE_BG_TAG, style.background.value.toString(), range.start, range.end)
+                addStyle(style.copy(background = Color.Unspecified), range.start, range.end)
+            } else {
+                addStyle(style, range.start, range.end)
+            }
+        }
+        for (range in raw.paragraphStyles) {
+            addStyle(range.item, range.start, range.end)
+        }
+        for (range in raw.getStringAnnotations(0, raw.length)) {
+            addStringAnnotation(range.tag, range.item, range.start, range.end)
+        }
+        for (range in raw.getTtsAnnotations(0, raw.length)) {
+            addTtsAnnotation(range.item, range.start, range.end)
+        }
+        for (range in raw.getLinkAnnotations(0, raw.length)) {
+            when (val item = range.item) {
+                is LinkAnnotation.Url -> addLink(item, range.start, range.end)
+                is LinkAnnotation.Clickable -> addLink(item, range.start, range.end)
+            }
+        }
+    }
+    return PreparedInlineText(displayText = decorated, hasInlineCodePill = true, hasLinks = hasLinks)
+}
+
 /**
  * Draws per-line rounded pill backgrounds behind spans that carry `SpanStyle(background = …)`.
  * Uses per-line glyph bounding boxes (`flattenForFullParagraphs = false`) so multi-line inline code
@@ -217,7 +343,7 @@ private class LodyInlineCodeSpanPainter : ExtendedSpanPainter() {
         builder: AnnotatedString.Builder,
     ): SpanStyle {
         if (span.background.isUnspecified) return span
-        builder.addStringAnnotation(TAG, annotation = span.background.value.toString(), start = start, end = end)
+        builder.addStringAnnotation(INLINE_CODE_BG_TAG, annotation = span.background.value.toString(), start = start, end = end)
         return span.copy(background = Color.Unspecified)
     }
 
@@ -231,55 +357,127 @@ private class LodyInlineCodeSpanPainter : ExtendedSpanPainter() {
 
     override fun drawInstructionsFor(layoutResult: TextLayoutResult, color: Color?): SpanDrawInstructions {
         val text = layoutResult.layoutInput.text
-        val annotations = text.getStringAnnotations(TAG, start = 0, end = text.length)
-        if (annotations.isEmpty()) return SpanDrawInstructions {}
-
+        if (text.getStringAnnotations(INLINE_CODE_BG_TAG, start = 0, end = text.length).isEmpty()) {
+            return SpanDrawInstructions {}
+        }
         return SpanDrawInstructions {
-            val horizontalPad = 2.dp.toPx()
-            val maxVerticalInset = 2.dp.toPx()
-            val radius = CornerRadius(4.dp.toPx())
-            val textLength = layoutResult.layoutInput.text.length
-
-            for (annotation in annotations) {
-                if (annotation.start < 0 || annotation.end <= annotation.start || annotation.end > textLength) continue
-                val background = annotation.item.toULongOrNull()?.let { Color(it) } ?: continue
-                val firstLine = layoutResult.getLineForOffset(annotation.start)
-                val lastLine = layoutResult.getLineForOffset(annotation.end - 1)
-                for (line in firstLine..lastLine) {
-                    if (line >= layoutResult.lineCount) break
-                    val start = maxOf(annotation.start, layoutResult.getLineStart(line))
-                    val end = minOf(annotation.end, layoutResult.getLineEnd(line, visibleEnd = true))
-                    if (end <= start) continue
-                    val startBox = layoutResult.getBoundingBox(start)
-                    val lastOffset = if (end - 1 > start && text[end - 1].isLowSurrogate()) end - 2 else end - 1
-                    val endBox = layoutResult.getBoundingBox(lastOffset)
-                    val left = minOf(startBox.left, endBox.left) - horizontalPad
-                    val right = maxOf(startBox.right, endBox.right) + horizontalPad
-                    val lineTop = layoutResult.getLineTop(line)
-                    val lineBottom = layoutResult.getLineBottom(line)
-                    val inset = minOf(maxVerticalInset, (lineBottom - lineTop) * 0.15f)
-                    val top = lineTop + inset
-                    val bottom = lineBottom - inset
-                    if (right <= left || bottom - top < 1f) continue
-                    path.rewind()
-                    path.addRoundRect(
-                        RoundRect(
-                            left = left,
-                            top = top,
-                            right = right,
-                            bottom = bottom,
-                            cornerRadius = radius,
-                        ),
-                    )
-                    drawPath(path = path, color = background, style = Fill)
-                }
-            }
+            drawInlineCodePills(layoutResult, path)
         }
     }
+}
 
-    private companion object {
-        const val TAG = "lody_inline_code_bg"
+private object MarkdownAnimationsHolder {
+    val NoOp: MarkdownAnimations = DefaultMarkdownAnimation { this }
+}
+
+/** Disables mikepenz's default `animateContentSize()` which caused height lag and overlap during fast scroll. */
+internal val NoOpMarkdownAnimations: MarkdownAnimations
+    get() = MarkdownAnimationsHolder.NoOp
+
+/**
+ * Hoisted, memoized style/component bundle shared across every Markdown block in a transcript.
+ *
+ * Creating this once per `(theme, secondary)` eliminates per-item allocation of colors,
+ * typography, padding, dimens, annotators, inline content, and CompositionLocalProviders.
+ */
+@Immutable
+internal class LodyMarkdownStyleBundle(
+    val secondary: Boolean,
+    val themeSignature: Long,
+    val colors: MarkdownColors,
+    val typography: MarkdownTypography,
+    val padding: MarkdownPadding,
+    val dimens: MarkdownDimens,
+    val annotator: MarkdownAnnotator,
+    val inlineContent: MarkdownInlineContent,
+    val extendedSpans: MarkdownExtendedSpans,
+    val components: MarkdownComponents,
+    val referenceLinkHandler: ReferenceLinkHandler,
+)
+
+internal val LocalLodyMarkdownBundlePrimary = staticCompositionLocalOf<LodyMarkdownStyleBundle?> { null }
+internal val LocalLodyMarkdownBundleSecondary = staticCompositionLocalOf<LodyMarkdownStyleBundle?> { null }
+internal val LocalLodyMarkdownThemeSignature = staticCompositionLocalOf<Long> { 0L }
+
+@Composable
+internal fun rememberLodyMarkdownStyleBundle(secondary: Boolean): LodyMarkdownStyleBundle {
+    val colors = LodyTheme.colors
+    val type = LodyTheme.typography
+    val (annotator, inlineContent) = rememberLodyMarkdownAnnotator()
+    val extendedSpans = rememberLodyMarkdownExtendedSpans()
+    val mdColors = markdownColor(
+        text = if (secondary) colors.textSecondary else colors.textPrimary,
+        codeBackground = colors.codeBg,
+        inlineCodeBackground = colors.codeInlineBg,
+        dividerColor = colors.borderSubtle,
+        tableBackground = colors.fillTertiary,
+    )
+    val mdTypography = lodyMarkdownTypography(secondary)
+    val mdPadding = lodyMarkdownPadding()
+    val mdDimens = lodyMarkdownDimens()
+    val components = remember(secondary) { lodyMarkdownComponents(secondary) }
+    val referenceLinkHandler = remember { ReferenceLinkHandlerImpl() }
+    val themeSignature = remember(colors, type, secondary) {
+        var h = colors.textPrimary.value.toLong()
+        h = h * 31L + colors.textSecondary.value.toLong()
+        h = h * 31L + colors.textLink.value.toLong()
+        h = h * 31L + colors.codeInlineBg.value.toLong()
+        h = h * 31L + type.reading.fontSize.value.toBits().toLong()
+        h = h * 31L + if (secondary) 1L else 0L
+        h
     }
+    return remember(
+        secondary,
+        themeSignature,
+        mdColors,
+        mdTypography,
+        mdPadding,
+        mdDimens,
+        annotator,
+        inlineContent,
+        extendedSpans,
+        components,
+        referenceLinkHandler,
+    ) {
+        LodyMarkdownStyleBundle(
+            secondary = secondary,
+            themeSignature = themeSignature,
+            colors = mdColors,
+            typography = mdTypography,
+            padding = mdPadding,
+            dimens = mdDimens,
+            annotator = annotator,
+            inlineContent = inlineContent,
+            extendedSpans = extendedSpans,
+            components = components,
+            referenceLinkHandler = referenceLinkHandler,
+        )
+    }
+}
+
+/** Provides all mikepenz CompositionLocals once for a subtree so individual blocks skip provider setup. */
+@Composable
+internal fun ProvideLodyMarkdownLocals(
+    bundle: LodyMarkdownStyleBundle,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(
+        LocalMarkdownColors provides bundle.colors,
+        LocalMarkdownTypography provides bundle.typography,
+        LocalMarkdownPadding provides bundle.padding,
+        LocalMarkdownDimens provides bundle.dimens,
+        LocalImageTransformer provides NoOpImageTransformerImpl(),
+        LocalMarkdownAnnotator provides bundle.annotator,
+        LocalMarkdownExtendedSpans provides bundle.extendedSpans,
+        LocalMarkdownInlineContent provides bundle.inlineContent,
+        LocalMarkdownComponents provides bundle.components,
+        LocalMarkdownAnimations provides NoOpMarkdownAnimations,
+        LocalReferenceLinkHandler provides bundle.referenceLinkHandler,
+        LocalBulletListHandler provides { _, _, _, _, _ -> "• " },
+        LocalOrderedListHandler provides { _, _, _, _, _ -> "1. " },
+        LocalLodyMarkdownThemeSignature provides bundle.themeSignature,
+        content = content,
+    )
 }
 
 @Composable
@@ -345,15 +543,129 @@ internal fun lodyMarkdownDimens(): MarkdownDimens = markdownDimens(
     tableCornerSize = LodyRadius.lg,
 )
 
+@Composable
+private fun LodyCachedMarkdownParagraph(model: MarkdownComponentModel) {
+    if (remember(model.node) { model.node.containsImage() }) {
+        MarkdownParagraph(model.content, model.node, style = model.typography.paragraph)
+        return
+    }
+    LodyCachedMarkdownText(
+        content = model.content,
+        node = model.node,
+        style = model.typography.paragraph,
+        isHeading = false,
+    )
+}
+
+@Composable
+private fun LodyCachedMarkdownHeading(
+    model: MarkdownComponentModel,
+    style: TextStyle,
+    contentChildType: IElementType,
+) {
+    val contentNode = model.node.findChildOfType(contentChildType)
+    if (contentNode == null || remember(contentNode) { contentNode.containsImage() }) {
+        MarkdownHeader(model.content, model.node, style = style, contentChildType = contentChildType)
+        return
+    }
+    LodyCachedMarkdownText(
+        content = model.content,
+        node = contentNode,
+        style = style,
+        isHeading = true,
+        trimLeadingSpace = true,
+    )
+}
+
+@Composable
+private fun LodyCachedMarkdownText(
+    content: String,
+    node: ASTNode,
+    style: TextStyle,
+    isHeading: Boolean,
+    trimLeadingSpace: Boolean = false,
+) {
+    val settings = annotatorSettings()
+    val themeSignature = LocalLodyMarkdownThemeSignature.current
+    val inlineContent = LocalMarkdownInlineContent.current.inlineContent
+    val prepared = remember(content, node.startOffset, node.endOffset, style, themeSignature, trimLeadingSpace) {
+        val cacheKey = AnnotatedBlockCache.Key(
+            content = content,
+            startOffset = node.startOffset,
+            endOffset = node.endOffset,
+            styleHash = style.hashCode() * 31 + if (trimLeadingSpace) 1 else 0,
+            themeSignature = themeSignature,
+        )
+        AnnotatedBlockCache.getOrBuild(cacheKey) {
+            val raw = buildAnnotatedString {
+                pushStyle(style.toSpanStyle())
+                buildMarkdownAnnotatedString(content = content, node = node, annotatorSettings = settings)
+                pop()
+            }
+            val normalized = if (trimLeadingSpace && raw.text.startsWith(" ")) {
+                raw.subSequence(1, raw.length)
+            } else {
+                raw
+            }
+            prepareInlineText(normalized)
+        }
+    }
+    val semanticsModifier = when {
+        isHeading && prepared.hasLinks -> Modifier.semantics { heading(); isTraversalGroup = true }
+        isHeading -> Modifier.semantics { heading() }
+        prepared.hasLinks -> Modifier.semantics { isTraversalGroup = true }
+        else -> Modifier
+    }
+    if (prepared.hasInlineCodePill) {
+        var layoutResult by remember(prepared) { mutableStateOf<TextLayoutResult?>(null) }
+        val pillPath = remember { Path() }
+        MarkdownBasicText(
+            text = prepared.displayText,
+            modifier = semanticsModifier.drawBehind {
+                layoutResult?.let { drawInlineCodePills(it, pillPath) }
+            },
+            style = style,
+            inlineContent = inlineContent,
+            onTextLayout = { layoutResult = it },
+        )
+    } else {
+        MarkdownBasicText(
+            text = prepared.displayText,
+            modifier = semanticsModifier,
+            style = style,
+            inlineContent = inlineContent,
+        )
+    }
+}
+
 internal fun lodyMarkdownComponents(secondary: Boolean): MarkdownComponents = markdownComponents(
+    paragraph = { model -> LodyCachedMarkdownParagraph(model) },
+    heading1 = { model -> LodyCachedMarkdownHeading(model, model.typography.h1, MarkdownTokenTypes.ATX_CONTENT) },
+    heading2 = { model -> LodyCachedMarkdownHeading(model, model.typography.h2, MarkdownTokenTypes.ATX_CONTENT) },
+    heading3 = { model -> LodyCachedMarkdownHeading(model, model.typography.h3, MarkdownTokenTypes.ATX_CONTENT) },
+    heading4 = { model -> LodyCachedMarkdownHeading(model, model.typography.h4, MarkdownTokenTypes.ATX_CONTENT) },
+    heading5 = { model -> LodyCachedMarkdownHeading(model, model.typography.h5, MarkdownTokenTypes.ATX_CONTENT) },
+    heading6 = { model -> LodyCachedMarkdownHeading(model, model.typography.h6, MarkdownTokenTypes.ATX_CONTENT) },
+    setextHeading1 = { model -> LodyCachedMarkdownHeading(model, model.typography.h1, MarkdownTokenTypes.SETEXT_CONTENT) },
+    setextHeading2 = { model -> LodyCachedMarkdownHeading(model, model.typography.h2, MarkdownTokenTypes.SETEXT_CONTENT) },
     codeFence = { model ->
-        MarkdownCodeFence(model.content, model.node, model.typography.code) { code, language, style ->
-            LodyMarkdownCodeCard(code = code, language = language, style = style)
+        val cached = ChatMarkdownStore.get(model.content)?.codeFence
+        if (cached != null) {
+            LodyMarkdownCodeCard(code = cached.code, language = cached.language, style = model.typography.code)
+        } else {
+            MarkdownCodeFence(model.content, model.node, model.typography.code) { code, language, style ->
+                LodyMarkdownCodeCard(code = code, language = language, style = style)
+            }
         }
     },
     codeBlock = { model ->
-        MarkdownCodeBlock(model.content, model.node, model.typography.code) { code, language, style ->
-            LodyMarkdownCodeCard(code = code, language = language, style = style)
+        val cached = ChatMarkdownStore.get(model.content)?.codeFence
+        if (cached != null) {
+            LodyMarkdownCodeCard(code = cached.code, language = cached.language, style = model.typography.code)
+        } else {
+            MarkdownCodeBlock(model.content, model.node, model.typography.code) { code, language, style ->
+                LodyMarkdownCodeCard(code = code, language = language, style = style)
+            }
         }
     },
     table = { model ->
@@ -566,6 +878,10 @@ internal fun computeTableColumnWidths(
     return widths
 }
 
+private class ContainerWidthRef {
+    var widthPx: Int = 0
+}
+
 @Composable
 internal fun LodyMarkdownTable(
     content: String,
@@ -574,7 +890,9 @@ internal fun LodyMarkdownTable(
     interactive: Boolean = true,
     containerWidth: Dp? = null,
 ) {
-    val parsed = remember(content, node) { extractMarkdownTable(content, node) } ?: return
+    val parsed = remember(content, node) {
+        ChatMarkdownStore.get(content)?.table ?: extractMarkdownTable(content, node)
+    } ?: return
     val rawMarkdown = remember(content, node) { content.substring(node.startOffset, node.endOffset).trim() }
     val colors = LodyTheme.colors
     val shape = RoundedCornerShape(LodyRadius.lg)
@@ -627,17 +945,25 @@ internal fun LodyMarkdownTable(
         }
 
         if (interactive) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val containerWidthPx = constraints.maxWidth
-                Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                    MarkdownTableGrid(
-                        content = content,
-                        table = parsed,
-                        style = style,
-                        containerWidthPx = containerWidthPx,
-                        maxColWidth = TableMaxColWidth,
-                    )
-                }
+            val widthRef = remember { ContainerWidthRef() }
+            Layout(
+                modifier = Modifier.fillMaxWidth(),
+                content = {
+                    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                        MarkdownTableGrid(
+                            content = content,
+                            table = parsed,
+                            style = style,
+                            containerWidthPx = null,
+                            containerWidthProvider = { widthRef.widthPx },
+                            maxColWidth = TableMaxColWidth,
+                        )
+                    }
+                },
+            ) { measurables, constraints ->
+                widthRef.widthPx = constraints.maxWidth
+                val placeable = measurables.first().measure(constraints)
+                layout(placeable.width, placeable.height) { placeable.place(0, 0) }
             }
         } else {
             MarkdownTableGrid(
@@ -674,6 +1000,7 @@ private fun MarkdownTableGrid(
     style: TextStyle,
     containerWidthPx: Int?,
     maxColWidth: Dp,
+    containerWidthProvider: (() -> Int)? = null,
 ) {
     val colors = LodyTheme.colors
     val density = LocalDensity.current
@@ -776,9 +1103,10 @@ private fun MarkdownTableGrid(
             maxIntrinsic
         }
 
-        val targetContainerWidth = containerWidthPx ?: constraints.minWidth
+        val resolvedContainerWidth = containerWidthPx ?: containerWidthProvider?.invoke()?.takeIf { it > 0 }
+        val targetContainerWidth = resolvedContainerWidth ?: constraints.minWidth
         var effectiveMaxColWidth = maxColWidthPx
-        if (containerWidthPx == null && constraints.hasBoundedWidth && cols > 0) {
+        if (resolvedContainerWidth == null && constraints.hasBoundedWidth && cols > 0) {
             val dividers = (cols - 1) * dividerWidthPx
             val availablePerCol = ((constraints.maxWidth - dividers) / cols).coerceAtLeast(minColWidthPx)
             effectiveMaxColWidth = minOf(maxColWidthPx, availablePerCol)
@@ -883,45 +1211,60 @@ private fun MarkdownTableCell(
                 )
             } else {
                 val settings = annotatorSettings()
-                val annotated = remember(
+                val themeSignature = LocalLodyMarkdownThemeSignature.current
+                val inlineContent = LocalMarkdownInlineContent.current.inlineContent
+                val prepared = remember(
                     content,
-                    cell,
+                    cell.startOffset,
+                    cell.endOffset,
                     cellStyle,
-                    settings.annotator,
-                    settings.codeSpanStyle,
-                    settings.linkTextSpanStyle,
-                    settings.highlightSpanStyle,
-                    settings.referenceLinkHandler,
+                    themeSignature,
                 ) {
-                    buildAnnotatedString {
-                        pushStyle(cellStyle.toSpanStyle())
-                        buildMarkdownAnnotatedString(content = content, node = cell, annotatorSettings = settings)
-                        pop()
+                    val cacheKey = AnnotatedBlockCache.Key(
+                        content = content,
+                        startOffset = cell.startOffset,
+                        endOffset = cell.endOffset,
+                        styleHash = cellStyle.hashCode(),
+                        themeSignature = themeSignature,
+                    )
+                    AnnotatedBlockCache.getOrBuild(cacheKey) {
+                        val raw = buildAnnotatedString {
+                            pushStyle(cellStyle.toSpanStyle())
+                            buildMarkdownAnnotatedString(content = content, node = cell, annotatorSettings = settings)
+                            pop()
+                        }
+                        prepareInlineText(raw)
                     }
                 }
-                val inlineContent = LocalMarkdownInlineContent.current.inlineContent
-                val extendedSpans = LocalMarkdownExtendedSpans.current.extendedSpans?.invoke()
-                val baseColor = LocalMarkdownColors.current.text
-                val displayText = if (extendedSpans != null) {
-                    remember(annotated, extendedSpans) { extendedSpans.extend(annotated) }
-                } else {
-                    annotated
-                }
-                val hasLinks = remember(annotated) { annotated.carriesLinkAnnotations() }
-                val textModifier = Modifier
+                val baseModifier = Modifier
                     .fillMaxWidth()
-                    .then(if (hasLinks) Modifier.semantics { isTraversalGroup = true } else Modifier)
-                    .then(if (extendedSpans != null) Modifier.drawBehind(extendedSpans) else Modifier)
-                MarkdownBasicText(
-                    text = displayText,
-                    modifier = textModifier,
-                    style = cellStyle,
-                    maxLines = Int.MAX_VALUE,
-                    softWrap = true,
-                    overflow = TextOverflow.Clip,
-                    inlineContent = inlineContent,
-                    onTextLayout = { extendedSpans?.onTextLayout(it, baseColor) },
-                )
+                    .then(if (prepared.hasLinks) Modifier.semantics { isTraversalGroup = true } else Modifier)
+                if (prepared.hasInlineCodePill) {
+                    var layoutResult by remember(prepared) { mutableStateOf<TextLayoutResult?>(null) }
+                    val pillPath = remember { Path() }
+                    MarkdownBasicText(
+                        text = prepared.displayText,
+                        modifier = baseModifier.drawBehind {
+                            layoutResult?.let { drawInlineCodePills(it, pillPath) }
+                        },
+                        style = cellStyle,
+                        maxLines = Int.MAX_VALUE,
+                        softWrap = true,
+                        overflow = TextOverflow.Clip,
+                        inlineContent = inlineContent,
+                        onTextLayout = { layoutResult = it },
+                    )
+                } else {
+                    MarkdownBasicText(
+                        text = prepared.displayText,
+                        modifier = baseModifier,
+                        style = cellStyle,
+                        maxLines = Int.MAX_VALUE,
+                        softWrap = true,
+                        overflow = TextOverflow.Clip,
+                        inlineContent = inlineContent,
+                    )
+                }
             }
         }
     }
@@ -1069,21 +1412,27 @@ private fun produceCodeHighlights(
     isDark: Boolean,
     theme: SyntaxTheme?,
 ): State<AnnotatedString> {
+    val cached = remember(code, language, isDark, theme) {
+        CodeHighlightCache.get(code, language, isDark, theme)
+    }
+    if (cached != null) {
+        return remember(cached) { mutableStateOf(cached) }
+    }
     if (LocalInspectionMode.current) {
         val highlighted = remember(code, language, isDark, theme) {
-            buildCodeHighlights(code, language, isDark, theme)
+            CodeHighlightCache.getOrCompute(code, language, isDark, theme)
         }
         return remember(highlighted) { mutableStateOf(highlighted) }
     }
     return produceState(AnnotatedString(code), code, language, isDark, theme) {
         val job = launch(Dispatchers.Default) {
-            value = buildCodeHighlights(code, language, isDark, theme)
+            value = CodeHighlightCache.getOrCompute(code, language, isDark, theme)
         }
         awaitDispose { job.cancel() }
     }
 }
 
-private fun buildCodeHighlights(
+internal fun buildCodeHighlights(
     code: String,
     language: String?,
     isDark: Boolean,

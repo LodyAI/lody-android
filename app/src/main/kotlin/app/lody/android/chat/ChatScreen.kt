@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -207,14 +208,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val workedFormat = stringResource(R.string.chat_worked_for)
     val durationSeconds = stringResource(R.string.message_seconds)
     val durationMinutes = stringResource(R.string.message_minutes_seconds)
+    val isDarkTheme by rememberUpdatedState(LodyTheme.colors.bgBase.luminance() < 0.5f)
     val deferObserve = isDraftTab || creation?.state in setOf("sending", "rejected")
     LaunchedEffect(scope, id, retry, deferObserve) {
         if (deferObserve) return@LaunchedEffect
         val repair = QuickJsMarkdownRepair.fromAssets(appContext)
         val rendered = mutableMapOf<String, Pair<SessionMessage, ChatEntry>>()
-        // Prose items keep their Markdown while their text is unchanged, so a streaming turn
-        // re-renders only the item that grows.
-        val proseCache = mutableMapOf<String, Pair<String, MarkdownBlocks>>()
+        // Prose items keep their Markdown while `(text, streaming)` is unchanged, so streaming turns
+        // re-parse only the item that actually grew (ignoring unrelated tool/usage/status updates).
+        val proseCache = mutableMapOf<String, Triple<String, Boolean, MarkdownBlocks>>()
         // Web shows thoughts only for builtin DSH.
         val showThoughts = context.session?.cliType == "builtin" && context.session.agentType == "deepseek"
         try {
@@ -226,6 +228,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             ).conflate().collect { received ->
                 val snapshot = received.shown(readableSnapshot)
                 if (received.readable) readableSnapshot = received
+                val prewarmDark = isDarkTheme
                 entries = withContext(Dispatchers.Default) {
                     val transcriptMessages = snapshot.messages.filterNot { it.role == "user" && it.status == "queued" }
                     val next = transcriptMessages.map { message ->
@@ -253,9 +256,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     }
                                     val streaming = message.streaming && item.id == growing
                                     val cacheKey = "${message.id}:${item.id}"
-                                    val cached = proseCache[cacheKey]?.takeIf { it.first == text && !streaming }?.second
-                                    item.id to (cached ?: flowOf(MessageText(text, streaming)).renderMarkdown(repair).first()
-                                        .also { proseCache[cacheKey] = text to it })
+                                    val cached = proseCache[cacheKey]?.takeIf { it.first == text && it.second == streaming }?.third
+                                    item.id to (cached ?: prepareMarkdown(text, streaming, repair, prewarmCodeDark = prewarmDark)
+                                        .also { proseCache[cacheKey] = Triple(text, streaming, it) })
                                 }.toMap()
                                 ChatEntry.Assistant(
                                     message.id,
@@ -300,7 +303,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 sendReady = snapshot.sendReady
                 controlReady = snapshot.controlReady
                 historySync = snapshot.historySync
-                if (snapshot.messages.any { it.streaming }) delay(33)
+                val streamingTail = snapshot.messages.lastOrNull { it.streaming }
+                if (streamingTail != null) {
+                    val tailLength = streamingTail.items.lastOrNull { it is TurnItem.Text || it is TurnItem.Thought }?.let {
+                        when (it) {
+                            is TurnItem.Text -> it.text.length
+                            is TurnItem.Thought -> it.text.length
+                            else -> 0
+                        }
+                    } ?: streamingTail.text.length
+                    delay(TranscriptScrollMotion.commitIntervalMs(tailLength))
+                }
             }
         } finally { repair.close() }
     }
@@ -1996,7 +2009,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             }
         }
     }
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = Int.MAX_VALUE)
+    val listState = rememberTranscriptListState(initialFirstVisibleItemIndex = Int.MAX_VALUE)
     var scrollToLatest by remember { mutableIntStateOf(0) }
     val atLatest by remember { derivedStateOf { !listState.canScrollForward } }
     val headerHeight = LodySize.controlLg + LodySpacing.md

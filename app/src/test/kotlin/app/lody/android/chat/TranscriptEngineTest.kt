@@ -1,0 +1,244 @@
+package app.lody.android.chat
+
+import app.lody.android.runtime.PermissionOption
+import app.lody.android.runtime.ToolPermission
+import app.lody.android.runtime.TurnItem
+import kotlin.math.abs
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class TranscriptEngineTest {
+
+    @Before
+    fun clearCaches() {
+        ChatMarkdownStore.clearForTests()
+    }
+
+    @Test
+    fun followStateDistinguishesGesturePauseFromPassiveUnfollowAndResumesAtBottom() {
+        val state = TranscriptFollowState()
+        assertTrue(state.follows)
+        assertFalse(state.pausedByGesture)
+
+        state.handle(TranscriptFollowState.Event.Pause)
+        assertFalse(state.follows)
+        assertTrue(state.pausedByGesture)
+
+        // A new live turn must not hijack a user who explicitly dragged up.
+        state.handle(TranscriptFollowState.Event.LiveTurnStarted(distanceFromTailPx = 10f, resumeDistancePx = 80f))
+        assertFalse(state.follows)
+
+        // Settling away from bottom stays paused; settling within 1 px resumes.
+        state.handle(TranscriptFollowState.Event.ScrollEnded(distanceFromBottomPx = 12f))
+        assertFalse(state.follows)
+        state.handle(TranscriptFollowState.Event.ScrollEnded(distanceFromBottomPx = 0.5f))
+        assertTrue(state.follows)
+        assertFalse(state.pausedByGesture)
+
+        // Passive unfollow allows live-turn auto-resume when near tail.
+        state.handle(TranscriptFollowState.Event.Unfollow)
+        assertFalse(state.follows)
+        assertFalse(state.pausedByGesture)
+        state.handle(TranscriptFollowState.Event.LiveTurnStarted(distanceFromTailPx = 40f, resumeDistancePx = 80f))
+        assertTrue(state.follows)
+    }
+
+    @Test
+    fun followStateHandlesSendAnchoringAndQueuedSends() {
+        val state = TranscriptFollowState()
+        state.handle(TranscriptFollowState.Event.Pause)
+
+        // Queued sends never hijack reading position.
+        state.handle(TranscriptFollowState.Event.Send(queued = true))
+        assertFalse(state.follows)
+        assertFalse(state.awaitingAnchor)
+
+        // Direct sends resume following and arm anchor capture for the landed user row.
+        state.handle(TranscriptFollowState.Event.Send(queued = false))
+        assertTrue(state.follows)
+        assertTrue(state.awaitingAnchor)
+        state.handle(TranscriptFollowState.Event.AnchorableRowArrived("turn-1"))
+        assertFalse(state.awaitingAnchor)
+        assertEquals("turn-1", state.anchoredRowId)
+        state.handle(TranscriptFollowState.Event.ClearAnchor)
+        assertNull(state.anchoredRowId)
+    }
+
+    @Test
+    fun scrollMotionIsFrameRateIndependentAndSnapsSubPixelRemainders() {
+        // Two 120 Hz frames must match one 60 Hz frame for exponential convergence.
+        val one60Hz = TranscriptScrollMotion.advance(0.0, 200.0, elapsedSeconds = 1.0 / 60.0)
+        val first120Hz = TranscriptScrollMotion.advance(0.0, 200.0, elapsedSeconds = 1.0 / 120.0)
+        val two120Hz = TranscriptScrollMotion.advance(first120Hz, 200.0, elapsedSeconds = 1.0 / 120.0)
+        assertTrue("Expected 60Hz ($one60Hz) and 2x120Hz ($two120Hz) to match", abs(one60Hz - two120Hz) < 1e-6)
+
+        // Sub-pixel remainder snaps cleanly to target instead of stalling.
+        assertEquals(100.0, TranscriptScrollMotion.advance(99.6, 100.0, elapsedSeconds = 1.0 / 120.0, minimumStepPx = 1.0), 0.0)
+
+        // Adaptive commit cadence scales smoothly from 48 ms to 96 ms.
+        assertEquals(48L, TranscriptScrollMotion.commitIntervalMs(0))
+        assertEquals(72L, TranscriptScrollMotion.commitIntervalMs(128))
+        assertEquals(96L, TranscriptScrollMotion.commitIntervalMs(5_000))
+    }
+
+    @Test
+    fun streamDeferralAppliesHysteresisAndNeverHidesPendingPermissions() {
+        val deferral = TranscriptStreamDeferral()
+        val streaming = setOf("turn-1")
+
+        // Visible row stays active even when not following.
+        val visible = listOf(TranscriptStreamDeferral.RowBounds("turn-1", topPx = 400, bottomPx = 600, deferrable = true))
+        val u1 = deferral.update(streaming, visible, viewportTopPx = 0, viewportBottomPx = 1000, freezeMarginPx = 80, resumeMarginPx = 160, following = false)
+        assertTrue(u1.deferred.isEmpty())
+
+        // Moving beyond 80px freeze margin freezes the streaming group.
+        val far = listOf(TranscriptStreamDeferral.RowBounds("turn-1", topPx = 1100, bottomPx = 1300, deferrable = true))
+        val u2 = deferral.update(streaming, far, viewportTopPx = 0, viewportBottomPx = 1000, freezeMarginPx = 80, resumeMarginPx = 160, following = false)
+        assertEquals(setOf("turn-1"), u2.deferred)
+        assertEquals(setOf("turn-1"), u2.newlyFrozen)
+
+        // Returning into the 80..160px resume band unfreezes proactively before reaching the screen.
+        val approaching = listOf(TranscriptStreamDeferral.RowBounds("turn-1", topPx = 1120, bottomPx = 1320, deferrable = true))
+        val u3 = deferral.update(streaming, approaching, viewportTopPx = 0, viewportBottomPx = 1000, freezeMarginPx = 80, resumeMarginPx = 160, following = false)
+        assertTrue(u3.deferred.isEmpty())
+        assertEquals(setOf("turn-1"), u3.newlyResumed)
+
+        // applyDeferral freezes prose updates but immediately lets pending permission attention through.
+        val frozen = ChatEntry.Assistant.prose("turn-1", MarkdownBlocks(listOf("old"), streaming = true), TurnIdentity("Agent"), working = true)
+        val liveProse = ChatEntry.Assistant.prose("turn-1", MarkdownBlocks(listOf("old + lots of new text"), streaming = true), TurnIdentity("Agent"), working = true)
+        val deferredResult = TranscriptStreamDeferral.applyDeferral(listOf(liveProse), setOf("turn-1"), mapOf("turn-1" to frozen))
+        assertSame(frozen, deferredResult.single())
+
+        val permTool = TurnItem.Tool(
+            id = "tool-1",
+            kind = "execute",
+            title = "Run command",
+            status = "in_progress",
+            permission = ToolPermission(
+                requestId = "req-1",
+                pending = true,
+                options = listOf(PermissionOption("allow", "Allow", "allow_once")),
+            ),
+        )
+        val liveWithPermission = ChatEntry.Assistant(
+            id = "turn-1",
+            layout = TurnLayout.build("turn-1", listOf(permTool), finished = false, showThoughts = false),
+            prose = emptyMap(),
+            who = TurnIdentity("Agent"),
+            working = true,
+        )
+        val attentionResult = TranscriptStreamDeferral.applyDeferral(listOf(liveWithPermission), setOf("turn-1"), mapOf("turn-1" to frozen))
+        assertSame(liveWithPermission, attentionResult.single())
+    }
+
+    @Test
+    fun heightCacheTracksWidthAndVersionAndPrunesStaleIds() {
+        val cache = TranscriptHeightCache()
+        val k1 = TranscriptHeightKey(id = "row-1", version = 1, widthPx = 1080)
+        cache.put(k1, 140)
+        assertEquals(140, cache.get(k1))
+        assertNull(cache.get(k1.copy(widthPx = 720)))
+        assertNull(cache.get(k1.copy(version = 2)))
+
+        cache.put(TranscriptHeightKey(id = "row-2", version = 1, widthPx = 1080), 88)
+        cache.prune(setOf("row-1"))
+        assertEquals(1, cache.size)
+        assertEquals(140, cache.get(k1))
+    }
+
+    @Test
+    fun rowDiffDetectsInsertsDeletesAndNeighbourKeyChanges() {
+        data class Row(override val id: Any, override val neighbourKey: String, val version: Int) : DiffableTranscriptRow
+        val prev = listOf(Row("a", "user", 1), Row("b", "md", 1), Row("c", "md", 1))
+        val next = listOf(Row("a", "user", 1), Row("x", "tool", 1), Row("c", "md", 1))
+        val diff = TranscriptRowDiff.compute(prev, next)
+        assertEquals(listOf("x"), diff.inserted)
+        assertEquals(listOf("b"), diff.deleted)
+        // `c` kept its own content, but its preceding row changed from "md" to "tool".
+        assertEquals(listOf("c"), diff.reconfigured)
+    }
+
+    @Test
+    fun historyPrependDetectorIdentifiesPrependsWithoutConfusingAppends() {
+        val a = ChatEntry.User("a", "first", TurnIdentity("Me"))
+        val b = ChatEntry.User("b", "second", TurnIdentity("Me"))
+        val old1 = ChatEntry.User("old-1", "earlier", TurnIdentity("Me"))
+        val c = ChatEntry.User("c", "newest", TurnIdentity("Me"))
+
+        assertTrue(HistoryPrependDetector.isPrepend(listOf(a, b), listOf(old1, a, b)))
+        assertFalse(HistoryPrependDetector.isPrepend(listOf(a, b), listOf(a, b, c)))
+        assertFalse(HistoryPrependDetector.isPrepend(emptyList(), listOf(a, b)))
+    }
+
+    @Test
+    fun textRevealPacesStreamingAndNeverSplitsSurrogatePairs() {
+        val reveal = TranscriptTextReveal()
+        val emoji = "\uD83D\uDE80" // rocket emoji (2 UTF-16 code units)
+        reveal.receive("Hello $emoji world", animate = true, atSeconds = 1.0)
+        assertEquals("", reveal.shown)
+        assertTrue(reveal.hasPending)
+
+        reveal.advance(atSeconds = 1.016)
+        assertTrue(reveal.shown.isNotEmpty())
+        assertFalse("Shown text must never end on an unpaired high surrogate", Character.isHighSurrogate(reveal.shown.last()))
+
+        // Non-prefix correction snaps immediately.
+        reveal.receive("Corrected text", animate = true, atSeconds = 1.05)
+        assertEquals("Corrected text", reveal.shown)
+        assertFalse(reveal.hasPending)
+    }
+
+    @Test
+    fun markdownStoreCachesParsedBlocksClassifiesContentTypesAndPreExtractsTablesAndCode() {
+        val paragraph = "A plain paragraph with `inline` code."
+        val heading = "## Architecture"
+        val code = "```kotlin\nval answer = 42\n```"
+        val table = "| A | B |\n| - | - |\n| 1 | 2 |"
+        val mermaid = "```mermaid\ngraph TD\n  A --> B\n```"
+
+        val p1 = ChatMarkdownStore.getOrParse(paragraph)
+        val p2 = ChatMarkdownStore.getOrParse(paragraph)
+        assertSame("Expected O(1) cache hit returning identical ParsedMarkdownBlock", p1, p2)
+        assertEquals("md-paragraph", p1.contentType)
+        assertNull(p1.table)
+        assertNull(p1.codeFence)
+        assertNull(p1.mermaidSource)
+
+        assertEquals("md-heading", ChatMarkdownStore.getOrParse(heading).contentType)
+
+        val parsedCode = ChatMarkdownStore.getOrParse(code)
+        assertEquals("md-code", parsedCode.contentType)
+        val fence = parsedCode.codeFence
+        assertNotNull(fence)
+        assertEquals("kotlin", fence!!.language)
+        assertEquals("val answer = 42", fence.code)
+
+        val parsedTable = ChatMarkdownStore.getOrParse(table)
+        assertEquals("md-table", parsedTable.contentType)
+        assertNotNull(parsedTable.table)
+        assertEquals(2, parsedTable.table!!.columnCount)
+
+        val parsedMermaid = ChatMarkdownStore.getOrParse(mermaid)
+        assertEquals("md-mermaid", parsedMermaid.contentType)
+        assertNotNull(parsedMermaid.mermaidSource)
+    }
+
+    @Test
+    fun boundedLruCacheEvictsByCountAndWeight() {
+        val cache = BoundedLruCache<String, String>(maxEntries = 3, maxWeight = 10) { _, v -> v.length }
+        cache.put("a", "1234")
+        cache.put("b", "5678")
+        // Touch "a" so "b" becomes least-recently-used.
+        assertEquals("1234", cache.get("a"))
+        cache.put("c", "9012") // total would be 12 > 10 -> evicts LRU ("b")
+        assertNull(cache.get("b"))
+        assertEquals("1234", cache.get("a"))
+        assertEquals("9012", cache.get("c"))
+    }
+}

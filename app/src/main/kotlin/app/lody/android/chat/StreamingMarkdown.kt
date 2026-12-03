@@ -1,5 +1,6 @@
 package app.lody.android.chat
 
+import androidx.compose.runtime.Immutable
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineDispatcher
@@ -21,6 +22,7 @@ data class MessageText(val text: String, val streaming: Boolean)
  * items, so while a reply streams only the growing tail block re-renders (iOS
  * `ChatMarkdownStore` reuses unchanged blocks the same way).
  */
+@Immutable
 data class MarkdownBlocks(
     val blocks: List<String>,
     val streaming: Boolean,
@@ -47,30 +49,51 @@ object MarkdownBlockSplitter {
 }
 
 /**
+ * Direct off-main preparation for one message prose item: repairs while streaming, splits into
+ * top-level blocks, and warms [ChatMarkdownStore] (plus [CodeHighlightCache] when [prewarmCodeDark]
+ * is provided) before the blocks reach Compose so scrolling and streaming never hit `State.Loading`.
+ */
+suspend fun prepareMarkdown(
+    text: String,
+    streaming: Boolean,
+    repair: MarkdownRepair,
+    prewarmCodeDark: Boolean? = null,
+): MarkdownBlocks {
+    val repairStart = System.nanoTime()
+    val source = if (streaming) repair.repair(text) else text
+    val splitStart = System.nanoTime()
+    val blocks = MarkdownBlockSplitter.split(source)
+    ChatMarkdownStore.prewarm(blocks, prewarmCodeDark = prewarmCodeDark)
+    val end = System.nanoTime()
+    return MarkdownBlocks(
+        blocks = blocks,
+        streaming = streaming,
+        repairMicros = (splitStart - repairStart) / 1_000,
+        splitMicros = (end - splitStart) / 1_000,
+    )
+}
+
+/**
  * The streaming pipeline: coalesce chunks to at most one render per [frame] (the latest
  * text always renders, including the final one), repair only while streaming, then split
- * into blocks off the main thread.
+ * into blocks and warm [ChatMarkdownStore] off the main thread.
  */
 fun Flow<MessageText>.renderMarkdown(
     repair: MarkdownRepair,
     frame: Duration = 33.milliseconds,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    prewarmCodeDark: Boolean? = null,
 ): Flow<MarkdownBlocks> = conflate()
     .transform { value ->
         emit(value)
         if (value.streaming) delay(frame)
     }
     .map { message ->
-        val repairStart = System.nanoTime()
-        val source = if (message.streaming) repair.repair(message.text) else message.text
-        val splitStart = System.nanoTime()
-        val blocks = MarkdownBlockSplitter.split(source)
-        val end = System.nanoTime()
-        MarkdownBlocks(
-            blocks = blocks,
+        prepareMarkdown(
+            text = message.text,
             streaming = message.streaming,
-            repairMicros = (splitStart - repairStart) / 1_000,
-            splitMicros = (end - splitStart) / 1_000,
+            repair = repair,
+            prewarmCodeDark = prewarmCodeDark,
         )
     }
     .flowOn(dispatcher)
