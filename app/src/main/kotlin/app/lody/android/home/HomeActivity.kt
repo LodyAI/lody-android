@@ -414,6 +414,14 @@ class HomeActivity : ComponentActivity() {
                                     val write: suspend (String, Boolean) -> Unit = { id, archived -> repository.setArchived(RuntimeScope(user.id, selected.id), id, archived) }
                                     write
                                 },
+                                onRenameSession = workspace?.let { selected ->
+                                    val write: suspend (String, String) -> Unit = { id, title -> repository.rename(RuntimeScope(user.id, selected.id), id, title) }
+                                    write
+                                },
+                                onGenerateSessionTitle = workspace?.let { selected ->
+                                    val generate: suspend (String) -> app.lody.android.runtime.GeneratedSessionTitleResult = { id -> repository.generateSessionTitle(RuntimeScope(user.id, selected.id), id) }
+                                    generate
+                                },
                                 todayService = app.today,
                                 onToggleSessionRead = workspace?.let { selected ->
                                     val toggleScope = RuntimeScope(user.id, selected.id)

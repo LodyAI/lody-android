@@ -1450,4 +1450,15 @@
     <string name="chat_live_status_generating_image">이미지 생성 중…</string>
     <string name="session_link_no_workspace">이 계정에서는 해당 워크스페이스를 열 수 없습니다</string>
     <string name="session_link_unavailable">이 대화는 더 이상 사용할 수 없습니다</string>
+    <string name="session_action_rename">이름 변경</string>
+    <string name="session_rename_placeholder">대화 제목</string>
+    <string name="session_rename_ai_generate">AI로 제목 다시 생성</string>
+    <string name="session_rename_ai_generating">제목 생성 중…</string>
+    <string name="session_rename_ai_offline">컴퓨터가 오프라인입니다</string>
+    <string name="session_rename_ai_unsupported">AI로 제목을 다시 생성하려면 이 컴퓨터의 Lody를 업데이트하세요</string>
+    <string name="session_rename_ai_archived">보관된 대화는 제목을 다시 생성할 수 없습니다</string>
+    <string name="session_rename_ai_empty_history">제목을 생성할 대화 기록이 충분하지 않습니다</string>
+    <string name="session_rename_ai_failed">제목 생성에 실패했습니다</string>
+    <string name="session_rename_ai_timeout">제목 생성 시간이 초과되었습니다</string>
+    <string name="session_rename_ai_unavailable">이 대화에서는 AI 제목 생성을 사용할 수 없습니다</string>
 </resources>

@@ -2470,7 +2470,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             // Share, archive and delete, plus the workspace-changes entry. Draft Tabs and read-only
             // members get only the rows the conversation allows.
             var renameOpen by remember(scope, id) { mutableStateOf(false) }
-            var renameDraft by remember(scope, id) { mutableStateOf("") }
             var deleteOpen by remember(scope, id) { mutableStateOf(false) }
             val resources = LocalContext.current.resources
             val markdownCopyStrings = remember(resources) { object : MarkdownCopyStrings {
@@ -2579,7 +2578,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             val moreActions = MoreActions(
                 archived = context.session?.archived == true,
                 onWorkspaceChanges = if (reviewable) ({ workspaceChangesScope = DiffScope.Branch }) else null,
-                onRename = if (canManageMore && context.session?.archived != true) ({ renameDraft = context.title.take(200); renameOpen = true }) else null,
+                onRename = if (canManageMore && context.session?.archived != true) ({ renameOpen = true }) else null,
                 owners = owners,
                 onChangeOwner = if (canManageMore && context.session?.archived != true) ({ userId ->
                     coroutines.launch {
@@ -2637,38 +2636,25 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = top).padding(horizontal = TranscriptMargin),
                     style = LodyTheme.typography.footnote, color = colors.textSecondary)
             }
-            if (renameOpen) {
-                AlertDialog(
-                    onDismissRequest = { renameOpen = false },
-                    title = { Text(stringResource(R.string.session_rename_title)) },
-                    text = {
-                        OutlinedTextField(
-                            value = renameDraft,
-                            onValueChange = { renameDraft = it.take(200) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+            if (renameOpen && context.session != null) {
+                val targetSession = context.session
+                RenameSessionDialog(
+                    target = RenameSessionTarget(
+                        id = targetSession.id,
+                        title = context.title,
+                        machineId = targetSession.machineId,
+                        archived = targetSession.archived,
+                    ),
+                    machineOnline = machineOnline,
+                    machineCapabilities = context.machineCapabilities,
+                    onGenerateTitle = { sessionId -> repository.generateSessionTitle(scope, sessionId) },
+                    onDismiss = { renameOpen = false },
+                    onSave = { nextTitle ->
+                        renameOpen = false
+                        coroutines.launchSessionRename(snackbar, resources.getString(R.string.session_rename_failed)) {
+                            repository.rename(scope, targetSession.id, nextTitle)
+                        }
                     },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                val next = renameDraft.trim()
-                                if (next.isEmpty()) return@TextButton
-                                renameOpen = false
-                                coroutines.launch {
-                                    try {
-                                        repository.rename(scope, id, next)
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (_: Exception) {
-                                        snackbar.showSnackbar(resources.getString(R.string.session_rename_failed))
-                                    }
-                                }
-                            },
-                            enabled = renameDraft.isNotBlank(),
-                        ) { Text(stringResource(R.string.session_rename_title)) }
-                    },
-                    dismissButton = { TextButton(onClick = { renameOpen = false }) { Text(stringResource(android.R.string.cancel)) } },
                 )
             }
             if (deleteOpen) {

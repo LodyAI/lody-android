@@ -65,6 +65,10 @@ class ChatRepository(
         owner.use(scope) { it.execute(RuntimeCommand.RenameSession(id, title)) }
     }
 
+    /** Generates a draft title from recent conversation history without writing SessionMeta. */
+    suspend fun generateSessionTitle(scope: RuntimeScope, id: String): GeneratedSessionTitleResult =
+        owner.use(scope) { (it.execute(RuntimeCommand.GenerateSessionTitle(id)) as RuntimeResult.GeneratedTitle).value }
+
     /** Changes the conversation owner; a write, never retried. */
     suspend fun setOwner(scope: RuntimeScope, id: String, userId: String) {
         owner.use(scope) { it.execute(RuntimeCommand.SetSessionOwner(id, userId)) }

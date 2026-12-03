@@ -1450,4 +1450,15 @@
     <string name="chat_live_status_generating_image">画像を生成中…</string>
     <string name="session_link_no_workspace">このアカウントではそのワークスペースを開けません</string>
     <string name="session_link_unavailable">この会話は利用できません</string>
+    <string name="session_action_rename">名前を変更</string>
+    <string name="session_rename_placeholder">会話のタイトル</string>
+    <string name="session_rename_ai_generate">AI でタイトルを再生成</string>
+    <string name="session_rename_ai_generating">タイトルを生成中…</string>
+    <string name="session_rename_ai_offline">コンピューターがオフラインです</string>
+    <string name="session_rename_ai_unsupported">AI でタイトルを再生成するにはこのコンピューターの Lody を更新してください</string>
+    <string name="session_rename_ai_archived">アーカイブ済みの会話ではタイトルを再生成できません</string>
+    <string name="session_rename_ai_empty_history">タイトルを生成するための会話履歴が不足しています</string>
+    <string name="session_rename_ai_failed">タイトルの生成に失敗しました</string>
+    <string name="session_rename_ai_timeout">タイトルの生成がタイムアウトしました</string>
+    <string name="session_rename_ai_unavailable">この会話では AI タイトル生成を利用できません</string>
 </resources>

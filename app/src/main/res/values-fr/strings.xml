@@ -1518,4 +1518,15 @@
     <string name="chat_live_status_generating_image">Génération de l’image…</string>
     <string name="session_link_no_workspace">Ce compte ne peut pas ouvrir cet espace de travail</string>
     <string name="session_link_unavailable">Cette conversation n\'est plus disponible</string>
+    <string name="session_action_rename">Renommer</string>
+    <string name="session_rename_placeholder">Titre de la conversation</string>
+    <string name="session_rename_ai_generate">Générer un titre avec l’IA</string>
+    <string name="session_rename_ai_generating">Génération du titre…</string>
+    <string name="session_rename_ai_offline">L’ordinateur est hors ligne</string>
+    <string name="session_rename_ai_unsupported">Mettez à jour Lody sur cet ordinateur pour régénérer les titres avec l’IA</string>
+    <string name="session_rename_ai_archived">Les conversations archivées ne peuvent pas régénérer de titre</string>
+    <string name="session_rename_ai_empty_history">Historique de conversation insuffisant pour générer un titre</string>
+    <string name="session_rename_ai_failed">Échec de la génération du titre</string>
+    <string name="session_rename_ai_timeout">Délai dépassé lors de la génération du titre</string>
+    <string name="session_rename_ai_unavailable">La génération de titre par IA n’est pas disponible pour cette conversation</string>
 </resources>

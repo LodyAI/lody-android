@@ -1552,4 +1552,15 @@
     <string name="chat_live_status_generating_image">Генерация изображения…</string>
     <string name="session_link_no_workspace">Этот аккаунт не может открыть данное рабочее пространство</string>
     <string name="session_link_unavailable">Этот диалог больше недоступен</string>
+    <string name="session_action_rename">Переименовать</string>
+    <string name="session_rename_placeholder">Название диалога</string>
+    <string name="session_rename_ai_generate">Сгенерировать название с ИИ</string>
+    <string name="session_rename_ai_generating">Генерация названия…</string>
+    <string name="session_rename_ai_offline">Компьютер не в сети</string>
+    <string name="session_rename_ai_unsupported">Обновите Lody на этом компьютере, чтобы перегенерировать названия с ИИ</string>
+    <string name="session_rename_ai_archived">Для архивных диалогов нельзя перегенерировать название</string>
+    <string name="session_rename_ai_empty_history">Недостаточно истории диалога для генерации названия</string>
+    <string name="session_rename_ai_failed">Не удалось сгенерировать название</string>
+    <string name="session_rename_ai_timeout">Превышено время ожидания генерации названия</string>
+    <string name="session_rename_ai_unavailable">Генерация названия с ИИ недоступна для этого диалога</string>
 </resources>

@@ -854,5 +854,18 @@
     "pullRequest": "https://github.com/LodyAI/lody-ios/pull/272",
     "export": "git -C apps/mobile/ios archive 88cd399d2ecabced7e70bb3c953655e051a1765f packages/cloud-runtime",
     "note": "Complete verbatim snapshot of packages/cloud-runtime from LodyAI/lody-ios@88cd399d (168 files, excluding Roost authoring source/generator). Tracks per-room storage vs transport failures in WorkspaceRepoSession (workspace-repo-errors.ts, workspace-repo.ts, index.ts, session.ts) so local persistence failures degrade cleanly to StreamsClient without emitting false-offline network_or_auth loops or invalidating grants; fixes auth/local-storage error classification; races initial waitFor(caught-up) against terminal room disconnect/error and tears down subscriptions before retry backoff; eliminates redundant startup RTTs (probe: false in live-read.ts and workspace-repo.ts, probeSnapshotBeforeLoad: !wsEnabled); overlaps getGrant() with local LoroRepo hydration in openWorkspaceRepo; and adds optional DiagnosticEvent.code with structured repo_* diagnostics. Android leaves StartParams.nativeRepoStorage unset/false so WebView continues using Chromium LevelDB IndexedDB. Dependencies and licenses are unchanged."
+  },
+  "sessionTitleRegeneration": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "1718df9aec883db30e191233d7003f423656869a",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/278",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/methods.ts",
+      "src/contract/sessions.ts",
+      "src/runtime/generate-session-title.ts",
+      "src/runtime/handlers/sessions.ts"
+    ],
+    "note": "Adds generateSessionTitle contract and isolated machine RPC handler (`session/generate-title`, gated on protocolCapabilities.sessionTitleRegeneration >= 1, supporting cooperative requestId cancellation and returning candidate draft titles without writing SessionMeta). Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
   }
 }

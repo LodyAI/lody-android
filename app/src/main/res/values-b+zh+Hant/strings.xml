@@ -1450,4 +1450,15 @@
     <string name="chat_live_status_generating_image">正在生成圖片…</string>
     <string name="session_link_no_workspace">此帳號無法開啟該工作區</string>
     <string name="session_link_unavailable">此對話已無法使用</string>
+    <string name="session_action_rename">重新命名</string>
+    <string name="session_rename_placeholder">對話標題</string>
+    <string name="session_rename_ai_generate">用 AI 重新產生標題</string>
+    <string name="session_rename_ai_generating">正在產生標題…</string>
+    <string name="session_rename_ai_offline">目標電腦已離線</string>
+    <string name="session_rename_ai_unsupported">請更新此電腦上的 Lody 以使用 AI 重新產生標題</string>
+    <string name="session_rename_ai_archived">已封存的對話無法重新產生標題</string>
+    <string name="session_rename_ai_empty_history">目前對話歷史不足，無法產生標題</string>
+    <string name="session_rename_ai_failed">AI 產生標題失敗</string>
+    <string name="session_rename_ai_timeout">產生標題逾時</string>
+    <string name="session_rename_ai_unavailable">目前對話暫不可用 AI 產生標題</string>
 </resources>

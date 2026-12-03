@@ -46,6 +46,8 @@ sealed interface RuntimeCommand {
     data class ArchiveSession(val id: String, val archived: Boolean) : RuntimeCommand
     /** Renames a conversation (upstream `renameSession`, iOS `SessionWrite.rename`); a write, never replayed. */
     data class RenameSession(val id: String, val title: String) : RuntimeCommand
+    /** Generates a candidate title draft from recent conversation history (upstream `generateSessionTitle`). Read-only against SessionMeta. */
+    data class GenerateSessionTitle(val id: String) : RuntimeCommand
     /** Changes the conversation owner (upstream `setSessionOwner`, web Change owner); a write, never replayed. */
     data class SetSessionOwner(val id: String, val userId: String) : RuntimeCommand
     /** Deletes a conversation and its contained Tabs (upstream `deleteSession`); a write, never replayed. */
@@ -216,6 +218,7 @@ sealed interface RuntimeResult {
     /** Authoritative pending-input reconciliation outcome (`pending` / `accepted` / `queued` / `settled` / `not_saved` / `terminal`). */
     data class PendingInputRetried(val state: String) : RuntimeResult
     data object Accepted : RuntimeResult
+    data class GeneratedTitle(val value: GeneratedSessionTitleResult) : RuntimeResult
     data class SnoozePresets(val value: List<SnoozePreset>) : RuntimeResult
     /** Session metadata patches and pin-section rows a Status view command wrote; 0 is refused or a no-op. */
     data class StatusViewWrites(val writes: Int) : RuntimeResult
@@ -244,6 +247,32 @@ sealed interface RuntimeResult {
 }
 enum class RuntimeErrorCategory { AUTH, NETWORK, PROTOCOL, RUNTIME, BUSINESS, CANCELLED, UNSUPPORTED }
 data class RuntimeFault(val code: String, val category: RuntimeErrorCategory)
+
+/** Structured failure code returned by `generateSessionTitle`. */
+enum class GenerateSessionTitleErrorCode(val wire: String) {
+    EmptyHistory("empty_history"),
+    SessionArchived("session_archived"),
+    SessionNotFound("session_not_found"),
+    MachineAccessDenied("machine_access_denied"),
+    ProviderUnavailable("provider_unavailable"),
+    GenerationFailed("generation_failed"),
+    Timeout("timeout"),
+    Cancelled("cancelled"),
+    Unsupported("unsupported"),
+    InternalError("internal_error"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String): GenerateSessionTitleErrorCode =
+            entries.firstOrNull { it.wire == raw } ?: GenerationFailed
+    }
+}
+
+/** Outcome of `generateSessionTitle`: either a draft candidate title or a structured failure code. */
+sealed interface GeneratedSessionTitleResult {
+    data class Ready(val title: String) : GeneratedSessionTitleResult
+    data class Failed(val code: GenerateSessionTitleErrorCode, val message: String? = null) : GeneratedSessionTitleResult
+}
 class RuntimeException(val fault: RuntimeFault) : Exception(fault.code)
 
 /** [repositories]: a multi-repository project's GitHub members (`projectRun`), in member order. */

@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import app.lody.android.auth.WorkspaceMember
+import app.lody.android.chat.launchSessionRename
 
 import app.lody.android.designsystem.LodyFilledIconButton
 
@@ -253,6 +254,10 @@ fun ChatListScreen(
     onOpenChat: (ChatItem) -> Unit,
     /** Archives or unarchives a conversation (runtime `archiveSession`); null while no workspace is selected. */
     onSetArchived: (suspend (String, Boolean) -> Unit)? = null,
+    /** Renames a conversation (runtime `renameSession`); null while no workspace is selected. */
+    onRenameSession: (suspend (String, String) -> Unit)? = null,
+    /** Regenerates a candidate title draft from recent history (runtime `generateSessionTitle`). */
+    onGenerateSessionTitle: (suspend (String) -> app.lody.android.runtime.GeneratedSessionTitleResult)? = null,
     /** Status view and pin-section writes (runtime `statusViewCommand`); null while no workspace is selected. */
     statusView: StatusViewService? = null,
     onNewChat: () -> Unit,
@@ -375,6 +380,50 @@ fun ChatListScreen(
     // A section name prompt: (section id or null for a new one, its name, the row to move into a new one).
     var sectionDialog by remember { mutableStateOf<Triple<String?, String, String?>?>(null) }
     var deleting by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var renameTarget by remember(scope) { mutableStateOf<app.lody.android.chat.RenameSessionTarget?>(null) }
+    var renameOnlineMachines by remember(scope) { mutableStateOf<Set<String>?>(null) }
+    LaunchedEffect(renameTarget?.id, scope, creation) {
+        if (renameTarget == null || scope == null || creation == null) {
+            renameOnlineMachines = null
+            return@LaunchedEffect
+        }
+        launch {
+            try {
+                creation.observeOptions(scope).collect { options ->
+                    if (options != null) {
+                        renameOnlineMachines = options.onlineMachineIds
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Keep the last known presence or null (unknown) on transient observation failure.
+            }
+        }
+        try {
+            val loaded = creation.options(scope, null)
+            renameOnlineMachines = loaded.onlineMachineIds
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Keep null (unknown) so a transient read error never falsely disables as offline.
+        }
+    }
+    LaunchedEffect(readOnly) {
+        if (readOnly) renameTarget = null
+    }
+    val renameFailedText = stringResource(R.string.session_rename_failed)
+    val openRenameDialog: ((ChatItem) -> Unit)? = onRenameSession?.takeUnless { readOnly }?.let {
+        { chat: ChatItem ->
+            val session = snapshotNow?.sessions?.firstOrNull { it.id == chat.id }
+            renameTarget = app.lody.android.chat.RenameSessionTarget(
+                id = chat.id,
+                title = session?.title?.ifBlank { null } ?: chat.title,
+                machineId = session?.machineId.orEmpty(),
+                archived = session?.archived ?: false,
+            )
+        }
+    }
     // Section management follows the layout's grant, and waits until the section rows were read.
     val manageSections = state.snapshot?.statusView?.let { it.sectionsLoaded && it.team.canManageSections } == true
     val pinSections = remember(state.snapshot?.pinSections) { listOf<Pair<String?, String?>>(null to null) + state.snapshot?.pinSections.orEmpty().map { it.id to it.name } }
@@ -514,6 +563,28 @@ fun ChatListScreen(
         }
     } else null
     val todayActive = tab == HomeTab.Today && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT && todayService != null && scope != null
+    val activeRename = renameTarget
+    if (activeRename != null && onRenameSession != null && !readOnly) {
+        val latestSession = state.snapshot?.sessions?.firstOrNull { it.id == activeRename.id }
+        val effectiveTarget = if (latestSession != null) {
+            activeRename.copy(machineId = latestSession.machineId, archived = latestSession.archived)
+        } else activeRename
+        val capabilities = state.snapshot?.machineCapabilities?.get(effectiveTarget.machineId).orEmpty()
+        val machineOnline = renameOnlineMachines?.let { effectiveTarget.machineId in it }
+        app.lody.android.chat.RenameSessionDialog(
+            target = effectiveTarget,
+            machineOnline = machineOnline,
+            machineCapabilities = capabilities,
+            onGenerateTitle = onGenerateSessionTitle,
+            onDismiss = { renameTarget = null },
+            onSave = { nextTitle ->
+                renameTarget = null
+                notices.launchSessionRename(snackbar, renameFailedText) {
+                    onRenameSession(effectiveTarget.id, nextTitle)
+                }
+            },
+        )
+    }
     CompositionLocalProvider(LocalArchivedPage provides archivedPage, LocalLodyBackdrop provides backdrop, LocalLodyGlassPage provides pageColor) {
     Box(Modifier.fillMaxSize()) {
     Scaffold(
@@ -621,6 +692,7 @@ fun ChatListScreen(
                 details, padding, empty = stringResource(R.string.home_search_empty, query.trim()).takeIf { query.isNotBlank() },
                 pinsLabels = false, onOpenChat = onOpenChat,
                 onSetArchived = setArchived,
+                onRename = openRenameDialog.takeIf { !(archived && tab == HomeTab.Chats) },
                 onAddToToday = addToTodayAction.takeIf { !(archived && tab == HomeTab.Chats) },
                 archivedList = archived && tab == HomeTab.Chats,
                 owners = state.members.takeIf { it.isNotEmpty() },
@@ -639,6 +711,7 @@ fun ChatListScreen(
                 onToggleSettled = { settledExpanded = !settledExpanded },
                 onOpenChat = onOpenChat,
                 onSetArchived = setArchived,
+                onRename = openRenameDialog.takeIf { !archived },
                 onAddToToday = addToTodayAction.takeIf { !archived },
                 archivedList = archived,
                 status = statusControls.takeIf { !archived },
@@ -1271,6 +1344,8 @@ internal fun HomeList(
     projectIndex: Boolean = false,
     /** A long press offers Archive, or in an [archivedList] Unarchive only (iOS row actions). */
     onSetArchived: ((ChatItem, Boolean) -> Unit)? = null,
+    /** Opens the rename dialog for an open conversation from its row action menu. */
+    onRename: ((ChatItem) -> Unit)? = null,
     /** Appends a conversation to Today from its row action menu. */
     onAddToToday: ((ChatItem) -> Unit)? = null,
     archivedList: Boolean = false,
@@ -1423,7 +1498,7 @@ internal fun HomeList(
                         item(key = slot.key) {
                             val family = @Composable { press: (() -> Modifier)?, dragging: Boolean ->
                                 FamilyRows(
-                                    section, root, kids, details, now, owners, folded, toggleOpener, archivedList, onSetArchived, onAddToToday,
+                                    section, root, kids, details, now, owners, folded, toggleOpener, archivedList, onSetArchived, onRename, onAddToToday,
                                     status.takeIf { pinsLabels }, shown, menuFor == root.id,
                                     { open ->
                                         if (open) openSwipeId = null
@@ -1571,6 +1646,7 @@ private fun FamilyRows(
     toggleOpener: (String) -> Unit,
     archivedList: Boolean,
     onSetArchived: ((ChatItem, Boolean) -> Unit)?,
+    onRename: ((ChatItem) -> Unit)?,
     onAddToToday: ((ChatItem) -> Unit)?,
     status: StatusListControls?,
     sections: List<HomeSection>,
@@ -1590,7 +1666,7 @@ private fun FamilyRows(
     val owner = { chat: ChatItem -> owners?.get(chat.ownerId) }
     val labels = RowLabels.current()
     val move = { command: app.lody.android.runtime.StatusViewCommand? -> command?.let { status?.run?.invoke(it) {} }; Unit }
-    val rootActions = rowActions(root, section, sections, status, onSetArchived, onAddToToday, archivedList, labels)
+    val rootActions = rowActions(root, section, sections, status, onSetArchived, onRename, onAddToToday, archivedList, labels)
     val up = status?.let { StatusMoves.by(section, root, -1) }
     val down = status?.let { StatusMoves.by(section, root, 1) }
     val expanded = root.treeParent && root.id !in folded
@@ -1627,7 +1703,7 @@ private fun FamilyRows(
             Column {
                 kids.forEach { kid ->
                     var kidMenu by remember { mutableStateOf(false) }
-                    val kidActions = rowActions(kid, section, sections, status, onSetArchived, onAddToToday, archivedList, labels)
+                    val kidActions = rowActions(kid, section, sections, status, onSetArchived, onRename, onAddToToday, archivedList, labels)
                     val kidSemantics = buildList {
                         if (kidActions.hasMenu) add(CustomAccessibilityAction(labels.actions) { kidMenu = true; true })
                     }
@@ -1663,12 +1739,13 @@ private class RowActions(
     val settle: Boolean,
     val focus: Boolean,
     val pin: (() -> Unit)?,
+    val rename: (() -> Unit)?,
     val archive: (() -> Unit)?,
     val addToToday: (() -> Unit)?,
     val leading: SwipeAction?,
     val trailing: List<SwipeAction>,
 ) {
-    val hasMenu get() = status || pin != null || archive != null || addToToday != null
+    val hasMenu get() = status || pin != null || rename != null || archive != null || addToToday != null
 }
 
 @Composable
@@ -1678,10 +1755,12 @@ private fun rowActions(
     sections: List<HomeSection>,
     controls: StatusListControls?,
     onSetArchived: ((ChatItem, Boolean) -> Unit)?,
+    onRename: ((ChatItem) -> Unit)?,
     onAddToToday: ((ChatItem) -> Unit)?,
     archivedList: Boolean,
     labels: RowLabels,
 ): RowActions {
+    val rename = if (!archivedList) onRename?.let { action -> { action(chat) } } else null
     val archive = onSetArchived?.let { action -> { action(chat, !archivedList) } }
     val addToToday = if (!archivedList) onAddToToday?.let { action -> { action(chat) } } else null
     val actions = controls?.actions
@@ -1713,7 +1792,7 @@ private fun rowActions(
             onClick = it,
         )
     }
-    return RowActions(target, status, settle = status && !settled, focus = status && (settled || later), pin, archive, addToToday, leading, trailing)
+    return RowActions(target, status, settle = status && !settled, focus = status && (settled || later), pin, rename, archive, addToToday, leading, trailing)
 }
 
 @Composable
@@ -1762,6 +1841,7 @@ private fun RowMenu(
         }
     }
     StatusMoves.toTop(section, chat)?.takeIf { status != null && chat.nestedUnder == null }?.let { command -> entry(stringResource(R.string.status_action_move_top), LodyMenuIcons.MoveToTop) { status!!.run(command) {} } }
+    row.rename?.let { rename -> entry(stringResource(R.string.session_action_rename), LodyMenuIcons.Pencil, rename) }
     row.addToToday?.let { add -> entry(stringResource(R.string.today_action_add_to_today), LodyMenuIcons.CalendarPlus, add) }
     row.archive?.let { archive -> ArchiveItem(archivedList) { close(); archive() } }
 }

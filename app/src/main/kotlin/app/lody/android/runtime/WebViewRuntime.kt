@@ -100,6 +100,20 @@ open class WebViewRuntime internal constructor(
             ) else ConversationMarkdownResult.Empty
             RuntimeResult.ConversationMarkdown(result)
         }
+        is RuntimeCommand.GenerateSessionTitle -> {
+            val value = call("generateSessionTitle", JSONArray().put(command.id), CommandDeadline.TITLE_REGENERATION) as JSONObject
+            val outcome = if (value.optString("state") == "ready") {
+                val title = value.optString("title").trim()
+                if (title.isNotEmpty()) GeneratedSessionTitleResult.Ready(title)
+                else GeneratedSessionTitleResult.Failed(GenerateSessionTitleErrorCode.GenerationFailed)
+            } else {
+                GeneratedSessionTitleResult.Failed(
+                    code = GenerateSessionTitleErrorCode.fromWire(value.optString("code", "generation_failed")),
+                    message = value.optString("message").ifBlank { null },
+                )
+            }
+            RuntimeResult.GeneratedTitle(outcome)
+        }
         is RuntimeCommand.StatusView -> {
             val value = call("statusViewCommand", JSONArray().put(StatusViewJson.command(command.command)).put(command.scope?.key ?: JSONObject.NULL), CommandDeadline.WRITE) as JSONObject
             RuntimeResult.StatusViewWrites((value.opt("writes") as? Number)?.toInt()?.coerceAtLeast(0) ?: 0)

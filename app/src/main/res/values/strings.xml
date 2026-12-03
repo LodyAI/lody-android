@@ -1505,4 +1505,15 @@
     <string name="chat_live_status_generating_image">Generating image…</string>
     <string name="session_link_no_workspace">This account can\'t open that workspace</string>
     <string name="session_link_unavailable">This conversation is no longer available</string>
+    <string name="session_action_rename">Rename</string>
+    <string name="session_rename_placeholder">Conversation title</string>
+    <string name="session_rename_ai_generate">Generate title with AI</string>
+    <string name="session_rename_ai_generating">Generating title…</string>
+    <string name="session_rename_ai_offline">Computer is offline</string>
+    <string name="session_rename_ai_unsupported">Update Lody on this computer to regenerate titles with AI</string>
+    <string name="session_rename_ai_archived">Archived conversations cannot regenerate titles</string>
+    <string name="session_rename_ai_empty_history">Not enough conversation history to generate a title</string>
+    <string name="session_rename_ai_failed">Failed to generate title</string>
+    <string name="session_rename_ai_timeout">Title generation timed out</string>
+    <string name="session_rename_ai_unavailable">AI title generation is unavailable for this conversation</string>
 </resources>

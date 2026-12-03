@@ -10,7 +10,7 @@ export function contractBridge(runtime, emit) {
  function call(method,payload={}) {
   const id=`android-${++serial}`;
   return new Promise((resolve,reject)=>{
-   const timer=setTimeout(()=>{pending.delete(id);reject(contractError('runtime_timeout'));},method==='agentProviderOperation' ? 355000 : method==='agentProviderAuth' ? 65000 : method==='agentProviderProbe' ? 1225000 : method==='agentProviders' ? 140000 : method==='editSession' || method==='forkSession' || method==='promptShortcuts' || method==='decideProposal' ? 130000 : method==='manageMessageQueue' ? 95000 : method==='scheduleCommand' ? 75000 : method==='retryPendingInput' ? 65000 : method==='sessionPreview' ? 335000 : method==='iosSimulatorControl' || method==='androidEmulatorControl' ? 105000 : 45000);
+   const timer=setTimeout(()=>{pending.delete(id);reject(contractError('runtime_timeout'));},method==='agentProviderOperation' ? 355000 : method==='agentProviderAuth' ? 65000 : method==='agentProviderProbe' ? 1225000 : method==='agentProviders' ? 140000 : method==='editSession' || method==='forkSession' || method==='promptShortcuts' || method==='decideProposal' ? 130000 : method==='manageMessageQueue' ? 95000 : method==='scheduleCommand' || method==='generateSessionTitle' ? 75000 : method==='retryPendingInput' ? 65000 : method==='sessionPreview' ? 335000 : method==='iosSimulatorControl' || method==='androidEmulatorControl' ? 105000 : 45000);
    pending.set(id,{resolve,reject,timer,method});
    receive({v:1,gen:1,kind:'request',id,method,payload});
   });
@@ -103,6 +103,7 @@ export function contractBridge(runtime, emit) {
   // The conversation More menu's session actions (iOS `SessionWrite`): rename, owner, delete,
   // the workspace path and the Markdown transcript; all writes except the last two reads.
   renameSession:args=>invoke('renameSession',args),
+  generateSessionTitle:args=>invoke('generateSessionTitle',args),
   setSessionOwner:args=>invoke('setSessionOwner',args),
   deleteSession:args=>invoke('deleteSession',args),
   sessionWorkspacePath:args=>invoke('sessionWorkspacePath',args),

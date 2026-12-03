@@ -51,6 +51,18 @@ const detail={
  // The conversation More menu's session actions (iOS `SessionWrite`): rename, owner, delete,
  // the workspace path and the Markdown transcript; all writes except the last two reads.
  ...sessionCommands(runtime,()=>identity),
+ // Regenerate a candidate title draft from recent conversation history without writing SessionMeta.
+ generateSessionTitle:async(sessionId,signal)=>{
+  const scope=identity;
+  if(!scope)throw Error("not_connected");
+  if(typeof sessionId!=='string'||!sessionId)throw Error('invalid_action');
+  const requestId=crypto.randomUUID();
+  const onAbort=()=>{runtime.generateSessionTitle({workspaceId:scope.workspaceId,sessionId,requestId,action:'cancel'}).catch(()=>{});};
+  if(signal?.aborted)return {state:'failed',code:'cancelled'};
+  signal?.addEventListener('abort',onAbort,{once:true});
+  try{return await runtime.generateSessionTitle({workspaceId:scope.workspaceId,sessionId,requestId,action:'generate'});}
+  finally{signal?.removeEventListener('abort',onAbort);}
+ },
  // One Status view / pin-section command, planned against the runtime's replica by the shared planner; a write, never retried.
  // `scope` names the list the gesture happened in (`move.beforeId` resolves against it); `{writes}` 0 is refused or no-op.
  statusViewCommand:(command,scope)=>{if(!identity)throw Error('not_connected');if(!command||typeof command!=='object'||typeof command.type!=='string'||(scope!=null&&scope!=='mine'&&scope!=='team'))throw Error('invalid_action');return runtime.statusViewCommand({workspaceId:identity.workspaceId,command,...(scope?{scope}:{})});},
@@ -153,4 +165,4 @@ persisted => {
  );
 }, signal);
 globalThis.androidDispatch=createDispatcher(core,emit,{...cloud,...createCommands(runtime,sendWithReferences,()=>identity),...scheduleCommands(runtime,()=>identity),...proposalCommands(runtime,()=>identity),...providerCommands(runtime,()=>identity),...roleCommands(runtime,()=>identity),...shortcutCommands(runtime,()=>identity),...todayCommands(runtime,()=>identity),...detail});
-emit({type:'hostReady',protocol:HOST_PROTOCOL,capabilities:[...CORE_CAPABILITIES,'connect','grant','watchSession','closeSession','loadOlderSession','forgetPendingInput','retryPendingInput','creationOptions','createAndSend','sendText','turnQuota','itemDetail','createTab','turnDiff','workspaceChanges','fileDiff','listDir','readFile','conversationShareMessages','controlTurn','manageMessageQueue','respondPermission','agentRoles','mcpCatalog','mentionCatalog','localProjects','shortcutBody','projectGroups','messageAction','setTabClosed','unlinkPullRequest','archiveSession','renameSession','setSessionOwner','deleteSession','sessionWorkspacePath','conversationMarkdown','statusViewCommand','snoozePresets','markSessionRead','markSessionUnread','schedules','scheduleDetail','scheduleCommand','sessionLiveStatus','decideProposal','inspectProposal','agentProviders','agentProviderDetail','agentProviderProbe','agentProviderAuth','agentProviderOperation','agentRoleSettings','shortcutSettings','sessionPreview','iosSimulatorControl','androidEmulatorControl','machineTokenReply','todayListDates','todayOpenPage','todayClosePage','todayCloseAll','todayGetSubtree','todayCommand','todayExtract','todayAppendSession']});
+emit({type:'hostReady',protocol:HOST_PROTOCOL,capabilities:[...CORE_CAPABILITIES,'connect','grant','watchSession','closeSession','loadOlderSession','forgetPendingInput','retryPendingInput','creationOptions','createAndSend','sendText','turnQuota','itemDetail','createTab','turnDiff','workspaceChanges','fileDiff','listDir','readFile','conversationShareMessages','controlTurn','manageMessageQueue','respondPermission','agentRoles','mcpCatalog','mentionCatalog','localProjects','shortcutBody','projectGroups','messageAction','setTabClosed','unlinkPullRequest','archiveSession','renameSession','generateSessionTitle','setSessionOwner','deleteSession','sessionWorkspacePath','conversationMarkdown','statusViewCommand','snoozePresets','markSessionRead','markSessionUnread','schedules','scheduleDetail','scheduleCommand','sessionLiveStatus','decideProposal','inspectProposal','agentProviders','agentProviderDetail','agentProviderProbe','agentProviderAuth','agentProviderOperation','agentRoleSettings','shortcutSettings','sessionPreview','iosSimulatorControl','androidEmulatorControl','machineTokenReply','todayListDates','todayOpenPage','todayClosePage','todayCloseAll','todayGetSubtree','todayCommand','todayExtract','todayAppendSession']});
