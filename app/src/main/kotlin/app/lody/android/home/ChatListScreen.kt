@@ -1198,7 +1198,7 @@ private fun SearchTopBar(query: String, onQueryChange: (String) -> Unit, onClose
 
 // MARK: - Bottom bar
 
-/** Labelled tabs in a floating capsule plus a separate new-chat button. */
+/** Icon-only tabs in a floating capsule plus a separate new-chat button. */
 @Composable
 internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (HomeTab) -> Unit, adds: Boolean = false, onCreate: () -> Unit) {
     val colors = LodyTheme.colors
@@ -1210,7 +1210,6 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
     )
     val shrink = (progress * 2).coerceAtMost(1f)
     val height = BarHeight + (LodySize.controlLg - BarHeight) * shrink
-    val labelHeight = with(LocalDensity.current) { LodyTheme.typography.micro.lineHeight.toDp() }
     BoxWithConstraints(
         Modifier.fillMaxWidth().windowInsetsPadding(
             WindowInsets.systemBars.union(WindowInsets.displayCutout)
@@ -1301,7 +1300,7 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
                 if (!isSelected && progress >= 1f) return@forEachIndexed
                 val tint = if (isSelected) colors.accentFg else colors.iconSecondary
                 val label = stringResource(tab.label)
-                Column(
+                Box(
                     modifier = Modifier.weight(if (isSelected) 1f else (1 - progress).coerceAtLeast(0.001f))
                         .fillMaxHeight().clip(CircleShape)
                         .graphicsLayer { alpha = if (isSelected) 1f else 1 - shrink }
@@ -1324,14 +1323,9 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
                             scaleX = zoom
                             scaleY = zoom
                         },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                    contentAlignment = Alignment.Center,
                 ) {
                     Glyph(tab.icon, tint)
-                    Box(Modifier.height(labelHeight * (1 - shrink)).clip(CircleShape)) {
-                        Text(label, style = LodyTheme.typography.micro, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.graphicsLayer { alpha = 1 - shrink }.clearAndSetSemantics {})
-                    }
                 }
             }
         }

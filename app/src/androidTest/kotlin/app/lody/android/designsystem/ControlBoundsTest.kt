@@ -144,6 +144,86 @@ class ControlBoundsTest {
         }
     }
 
+    /** Bottom navigation tabs show icons only while preserving TalkBack names, order, selection and collapse behavior. */
+    @Test fun homeBottomBarShowsOnlyIconsWithAccessibleLabelsAndSelection() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val ui = instrumentation.uiAutomation
+        val context = instrumentation.targetContext
+        val labels = HomeTab.entries.associateWith { context.getString(it.label) }
+        val newChatLabel = context.getString(R.string.home_new_chat)
+        val newScheduleLabel = context.getString(R.string.schedules_new)
+        val ready = CountDownLatch(1)
+        var selected by mutableStateOf(HomeTab.Chats)
+        var collapsed by mutableStateOf(false)
+        ActivityScenario.launch(ComposerMotionProbeActivity::class.java).use { scenario ->
+            scenario.onActivity { activity -> activity.setContent {
+                LodyTheme {
+                    SideEffect { ready.countDown() }
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                        HomeBottomBar(
+                            selected = selected,
+                            collapsed = collapsed,
+                            onSelect = { selected = it },
+                            adds = selected == HomeTab.Schedules,
+                            onCreate = {},
+                        )
+                    }
+                }
+            } }
+            assertTrue("HomeBottomBar composed", ready.await(5, TimeUnit.SECONDS))
+            instrumentation.waitForIdleSync()
+
+            val allTabNodes = HomeTab.entries.map { tab -> waitForNode(instrumentation, ui, labels.getValue(tab)) }
+            val allTexts = collectAccessibilityNodes(ui).mapNotNull { it.text?.toString()?.takeIf(String::isNotBlank) }
+            assertTrue("Bottom bar must not render visible text labels, found: $allTexts", allTexts.isEmpty())
+
+            val bounds = allTabNodes.map { Rect().also(it::getBoundsInScreen) }
+            for (i in 0 until bounds.lastIndex) {
+                assertTrue("Tab $i sits left of tab ${i + 1}", bounds[i].centerX() < bounds[i + 1].centerX())
+                assertTrue("Tab $i aligns vertically with tab ${i + 1}", abs(bounds[i].top - bounds[i + 1].top) <= 1)
+                assertTrue("Tab $i matches tab ${i + 1} height", abs(bounds[i].height() - bounds[i + 1].height()) <= 1)
+            }
+
+            assertTrue("Chats starts selected", waitForNode(instrumentation, ui, labels.getValue(HomeTab.Chats)).isSelected)
+            assertFalse("Today starts unselected", waitForNode(instrumentation, ui, labels.getValue(HomeTab.Today)).isSelected)
+            waitForNode(instrumentation, ui, newChatLabel)
+
+            for (target in listOf(HomeTab.Today, HomeTab.Schedules, HomeTab.Settings, HomeTab.Chats)) {
+                assertTrue(waitForClickableNode(instrumentation, ui, labels.getValue(target)).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                val selectDeadline = SystemClock.uptimeMillis() + 5000
+                while (SystemClock.uptimeMillis() < selectDeadline) {
+                    if (selected == target && waitForNode(instrumentation, ui, labels.getValue(target)).isSelected) break
+                    instrumentation.waitForIdleSync()
+                    SystemClock.sleep(50)
+                }
+                assertEquals(target, selected)
+                assertTrue("$target becomes selected", waitForNode(instrumentation, ui, labels.getValue(target)).isSelected)
+                for (other in HomeTab.entries.filter { it != target }) {
+                    assertFalse("$other is unselected when $target is active", waitForNode(instrumentation, ui, labels.getValue(other)).isSelected)
+                }
+                waitForNode(instrumentation, ui, if (target == HomeTab.Schedules) newScheduleLabel else newChatLabel)
+            }
+
+            scenario.onActivity { collapsed = true }
+            instrumentation.waitForIdleSync()
+            val deadline = SystemClock.uptimeMillis() + 5000
+            while (SystemClock.uptimeMillis() < deadline) {
+                val present = collectAccessibilityNodes(ui).mapNotNull { it.contentDescription?.toString() }.toSet()
+                if (labels.getValue(HomeTab.Chats) in present && labels.getValue(HomeTab.Settings) !in present) break
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(50)
+            }
+            val collapsedChats = waitForNode(instrumentation, ui, labels.getValue(HomeTab.Chats))
+            assertTrue("Collapsed bar keeps active Chats selected", collapsedChats.isSelected)
+            val collapsedDescriptions = collectAccessibilityNodes(ui).mapNotNull { it.contentDescription?.toString() }.toSet()
+            for (inactive in listOf(HomeTab.Today, HomeTab.Schedules, HomeTab.Settings)) {
+                assertFalse("Collapsed bar hides $inactive from accessibility", labels.getValue(inactive) in collapsedDescriptions)
+            }
+            val collapsedTexts = collectAccessibilityNodes(ui).mapNotNull { it.text?.toString()?.takeIf(String::isNotBlank) }
+            assertTrue("Collapsed bottom bar must not render visible text, found: $collapsedTexts", collapsedTexts.isEmpty())
+        }
+    }
+
     /** A pin section's ⋯ menu must not make its label taller than a status tier's label. */
     @Test fun sectionMenuKeepsGroupLabelHeightAndOpens() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
