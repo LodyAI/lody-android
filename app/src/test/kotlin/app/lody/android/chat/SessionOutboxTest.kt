@@ -283,4 +283,48 @@ class SessionOutboxTest {
         // A process restart restores the pending bubble with the picked bytes still addressable.
         assertEquals(listOf(preview), outbox().record(testScope, "s1")?.previews)
     }
+
+    @Test fun anAcceptedTurnOutsideTheWindowSettlesOnceTheTranscriptLoads() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val outbox = SessionOutbox(
+            storage = MemoryStorage(),
+            tasks = CoroutineScope(dispatcher),
+            catalog = MutableStateFlow(CatalogState(workspace = Workspace("workspace", "Workspace"), phase = ConnectionPhase.LIVE)),
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> RuntimeResult.Sent("accepted") },
+            sleep = { },
+        )
+        outbox.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+        outbox.submit(record("waiting", "old-turn"))
+        assertEquals("sent", outbox.record(testScope, "s1")!!.phase)
+
+        // The bounded window no longer carries the turn; loading this conversation still settles
+        // the accepted echo instead of leaving it at the transcript's tail forever.
+        outbox.acknowledge(testScope, "s1", emptySet(), emptySet(), transcriptLoaded = false)
+        assertNotNull(outbox.record(testScope, "s1"))
+        outbox.acknowledge(testScope, "s1", emptySet(), emptySet(), transcriptLoaded = true)
+        assertNull(outbox.record(testScope, "s1"))
+    }
+
+    @Test fun anUncertainTurnStaysActionableAfterTheTranscriptLoads() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val outbox = SessionOutbox(
+            storage = MemoryStorage(),
+            tasks = CoroutineScope(dispatcher),
+            catalog = MutableStateFlow(CatalogState(workspace = Workspace("workspace", "Workspace"), phase = ConnectionPhase.LIVE)),
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> RuntimeResult.Sent("unknown") },
+            sleep = { },
+        )
+        outbox.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+        outbox.submit(record("waiting", "uncertain-turn"))
+        assertEquals("unknown", outbox.record(testScope, "s1")!!.phase)
+
+        outbox.acknowledge(testScope, "s1", emptySet(), emptySet(), transcriptLoaded = true)
+        assertNotNull(outbox.record(testScope, "s1"))
+        outbox.acknowledge(testScope, "s1", emptySet(), setOf("uncertain-turn"), transcriptLoaded = true)
+        assertNull(outbox.record(testScope, "s1"))
+    }
 }

@@ -383,11 +383,10 @@ class SessionOutbox internal constructor(
     ) {
         val k = key(scope, sessionId)
         val existing = mutable.value[k] ?: return
-        // A created session's accepted or queued first turn is settled by the conversation's own
-        // transcript having loaded, even when its bounded window already excludes the first turn.
-        val created = existing.creation == null && existing.session != null
+        // An accepted or queued turn can predate the transcript's bounded window; once this
+        // conversation's transcript has loaded, the optimistic echo is settled either way.
         val written = shouldAcknowledgeOutbox(existing, landedTurnIds, settledTurnIds) ||
-            (created && transcriptLoaded && existing.phase in setOf("sent", "queued"))
+            (transcriptLoaded && existing.phase in setOf("sent", "queued"))
         if ((k !in inflight || k in reconcilingKeys) && written) {
             if (k in reconcilingKeys) {
                 reconcilingKeys.remove(k)
