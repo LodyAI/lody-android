@@ -1014,6 +1014,7 @@ private fun UserTurn(
                                     MessageQuotes.preview(segment.snapshot),
                                     gap.clip(RoundedCornerShape(LodyRadius.sm)).combinedClickable(onClick = { selecting = segment.snapshot }, onLongClick = { menu = true }),
                                     maxLines = cap,
+                                    linked = true,
                                     onOverflow = { if (!expanded && it) overflowing = true },
                                 )
                             }
