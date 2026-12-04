@@ -69,8 +69,9 @@ export function createCommands(runtime, sendTurn, identity) {
      const target=role?.targets.find(t=>t.machineId===agent.machineId);
      if(!target || target.agentConfigId!==agent.id || target.state!=='configured')throw Error('role_unavailable');
     }
-   } catch {
-    return null;
+   } catch(error) {
+    const reason=['metadata_not_ready','not_connected','workspace_changed'].includes(error?.message) ? 'metadata_not_ready' : undefined;
+    return {rejected:true,reason};
    }
    return {scope, agent, capability, role, title, parentSessionId, group};
   }
@@ -80,10 +81,10 @@ export function createCommands(runtime, sendTurn, identity) {
   // and project until the catalog lists it.
   async function createSession(input, signal) {
    signal?.throwIfAborted();
-   // Malformed input throws; a refused selection returns null before anything was written.
+   // Malformed input throws; a refused selection returns `{rejected:true}` before anything was written.
    const plan=await creationPlan(input);
    signal?.throwIfAborted();
-   if(!plan)return {state:'rejected',sessionId:input.sessionId};
+   if(plan.rejected)return {state:'rejected',sessionId:input.sessionId,...(plan.reason?{reason:plan.reason}:{})};
    const {scope, agent, role, title, parentSessionId, group}=plan;
    const billing=billingEntitlement(input.billingEntitlement);
    try {

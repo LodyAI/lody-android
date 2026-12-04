@@ -2858,10 +2858,11 @@ internal fun quotaFailure(reason: String?): Int? = when (reason) {
     else -> null
 }
 
-/** Copy for a new chat's first turn refused for an MCP reason that names its cause. */
+/** Copy for a new chat's first turn or creation refused for an explicit reason that names its cause. */
 internal fun creationFailure(reason: String?): Int? = when (reason) {
     "mcp_catalog_unavailable" -> R.string.chat_error_mcp_catalog
     "mcp_connection_missing" -> R.string.chat_error_mcp_connection
+    "metadata_not_ready", "machine_not_ready", "connection_switched" -> R.string.files_error_not_ready
     else -> null
 }
 

@@ -197,7 +197,11 @@ test('a failed read of the creation options is rejected before any write',async(
  const c=createCommands(runtime,async()=>calls.push('send'),()=>({workspaceId:'w',userId:'u'}));
  assert.equal((await c.createSession(input)).state,'rejected');assert.deepEqual(calls,[]);
  const disconnected=createCommands(runtime,async()=>calls.push('send'),()=>undefined);
- assert.equal((await disconnected.createSession(input)).state,'rejected');assert.deepEqual(calls,[]);
+ assert.deepEqual(await disconnected.createSession(input),{state:'rejected',sessionId:input.sessionId,reason:'metadata_not_ready'});assert.deepEqual(calls,[]);
+ const unsynced=createCommands({creationOptions:async()=>{throw Error('metadata_not_ready')},createSession:async()=>calls.push('create')},async()=>calls.push('send'),()=>({workspaceId:'w',userId:'u'}));
+ assert.deepEqual(await unsynced.createSession(input),{state:'rejected',sessionId:input.sessionId,reason:'metadata_not_ready'});assert.deepEqual(calls,[]);
+ const machinePending=createCommands({creationOptions:()=>({agents:[{id:'a',machineId:'m',cliType:'builtin',agentType:'codex'}],capabilities:[]}),createSession:async()=>({state:'rejected',reason:'machine_not_ready'})},async()=>calls.push('send'),()=>({workspaceId:'w',userId:'u'}));
+ assert.deepEqual(await machinePending.createSession(input),{state:'rejected',sessionId:input.sessionId,reason:'machine_not_ready'});
 });
 test('schedule targets ask for offline computers; new chats and the trailing signal never do',async()=>{
  const seen=[];const runtime={creationOptions:a=>{seen.push(a);return {agents:[],capabilities:[]}}};
