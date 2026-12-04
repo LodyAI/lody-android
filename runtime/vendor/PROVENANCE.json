@@ -878,5 +878,15 @@
       "src/runtime/session.ts"
     ],
     "note": "Tracks bounded per-session transient rpcDeliveredTurns on machine RPC acceptance (session/dispatch-turn, session/steer, session/edit-and-resend) with immediate foreground re-emit, and projects a display-only delivered overlay on pending / pending_apply user entries when RPC-acked, steer-accepted, or already replied to by an assistant turn without mutating durable CRDT status. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
+  },
+  "transcriptDuplicateIdHardening": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "32c2234fe12eff6b0fea5058cb27595df30deeac",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/286",
+    "files": [
+      "src/runtime/project.ts",
+      "src/runtime/operation-presentation.ts"
+    ],
+    "note": "Deduplicates projected entry IDs across history and activeQueued, deduplicates itemIds within entries and subagent runs (guarding empty/duplicate toolCallId), coerces scalar fields and permission options in project.ts, and guards missing/duplicate deliveryId, status, and item.error in operation-presentation.ts. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
   }
 }

@@ -42,16 +42,27 @@ internal object RuntimeProtocol {
                     }
                 }
             }
-            val entries = rawEntries.mapNotNull { entry ->
+            val seenEntryIds = mutableSetOf<String>()
+            val entries = rawEntries.mapIndexedNotNull { entryIndex, entry ->
                 val role = entry.text("role")
-                if (role !in setOf("user", "assistant", "system")) return@mapNotNull null
-                val rawItems = entry.getJSONArray("items").objects()
+                if (role !in setOf("user", "assistant", "system")) return@mapIndexedNotNull null
+                val rawEntryId = (entry.opt("id") as? String)?.takeIf { it.isNotBlank() } ?: "idx:$entryIndex"
+                var entryId = rawEntryId
+                if (!seenEntryIds.add(entryId)) {
+                    var seq = entryIndex
+                    entryId = "$rawEntryId#$seq"
+                    while (!seenEntryIds.add(entryId)) {
+                        seq += 1
+                        entryId = "$rawEntryId#$seq"
+                    }
+                }
+                val rawItems = entry.optJSONArray("items")?.objects().orEmpty()
                 if (role == "system") {
                     val operations = rawItems.flatMap(OperationEvents::parse)
-                    val proposals = rawItems.mapNotNull { ProposalEvents.parse(entry.text("id"), it) }
+                    val proposals = rawItems.mapNotNull { ProposalEvents.parse(entryId, it) }
                     val notices = rawItems.mapNotNull(SystemNoticeEvents::parse)
-                    return@mapNotNull if (operations.isEmpty() && proposals.isEmpty() && notices.isEmpty()) null else SessionMessage(
-                        id = entry.text("id"), role = role, text = "", streaming = false, operations = operations, proposals = proposals,
+                    return@mapIndexedNotNull if (operations.isEmpty() && proposals.isEmpty() && notices.isEmpty()) null else SessionMessage(
+                        id = entryId, role = role, text = "", streaming = false, operations = operations, proposals = proposals,
                         notices = notices,
                     )
                 }
@@ -111,15 +122,14 @@ internal object RuntimeProtocol {
                 val files = entry.optJSONArray("fileDiffs")?.objects()?.mapNotNull { file ->
                     val path = file.optString("path").takeIf { it.isNotBlank() } ?: return@mapNotNull null
                     FileChange(path, file.optInt("add"), file.optInt("del"))
-                }.orEmpty()
+                }.orEmpty().distinctBy { it.path }
                 val attachments = if (role != "user") emptyList() else attachments(rawItems)
-                val entryId = entry.text("id")
                 val entryStatus = entry.optString("status")
                 val delivered = role == "user" && (
                     entry.optBoolean("delivered", false) ||
                     entry.optString("delivery") == "accepted" ||
-                    (entryStatus == "pending" && entryId in repliedIds) ||
-                    (entryStatus == "pending_apply" && entryId in explicitRepliedIds)
+                    (entryStatus == "pending" && rawEntryId in repliedIds) ||
+                    (entryStatus == "pending_apply" && rawEntryId in explicitRepliedIds)
                 )
                 // An assistant turn may so far be only steps; a user turn needs its text or attachments.
                 if (text.isBlank() && (if (role == "user") attachments.isEmpty() else items.isEmpty() && files.isEmpty())) null else SessionMessage(

@@ -487,4 +487,18 @@ class RuntimeProtocolTest {
   assertTrue(byId.getValue("u-steer").delivered)
   assertFalse(byId.getValue("u-offline").delivered)
  }
+ @Test fun sessionEntriesTolerateDuplicateIdsMissingItemsAndDuplicateFileDiffPaths() {
+  val event = RuntimeProtocol.event(JSONObject().put("type", "session").put("sessionId", "s")
+   .put("session", """{"v":1,"status":"live","entries":[
+    {"id":"system-notice-1700000000000","role":"system","items":[{"itemId":"n1","type":"system_notice","name":"chat_failed","meta":{"reason":"agent_disconnected"}}]},
+    {"id":"system-notice-1700000000000","role":"system","items":[{"itemId":"n2","type":"system_notice","name":"chat_failed","meta":{"reason":"acp_internal_error"}}]},
+    {"id":"no-items","role":"assistant"},
+    {"id":"a1","role":"assistant","finished":true,"items":[{"itemId":"t1","type":"text","text":"done"}],"fileDiffs":[{"path":"title","add":2,"del":1},{"path":"title","add":3,"del":0}]}
+   ]}""")) as RuntimeEvent.SessionUpdated
+  val ids = event.snapshot.messages.map { it.id }
+  assertEquals(ids.size, ids.toSet().size)
+  assertEquals(3, event.snapshot.messages.size)
+  val assistant = event.snapshot.messages.first { it.id == "a1" }
+  assertEquals(listOf("title"), assistant.files.map { it.path })
+ }
 }
