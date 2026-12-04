@@ -48,7 +48,7 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
         if (state != null && service != null && scope != null) service.refreshProgress(scope).collect { state.onRefreshProgress(it) }
     }
     val canManage = state?.canManage(machine) == true
-    BackHandler { if (editor != null) editor = null else onBack() }
+    BackHandler(enabled = editor != null) { editor = null }
     val editing = editor
     if (editing != null && machine != null && state != null) {
         ProviderEditorScreen(editing, data?.catalog.orEmpty().filter { it.cliType != "builtin" || it.agentType == "deepseek" || machine.supportsSetup }, canManage,

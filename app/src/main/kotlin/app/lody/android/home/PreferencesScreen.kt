@@ -9,7 +9,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
@@ -43,7 +42,6 @@ internal fun PreferencesScreen(accountId: String?, onBack: () -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     var behavior by remember { mutableStateOf(AppPreferences.queuedMessageBehavior(context)) }
     var menu by remember { mutableStateOf(false) }
-    BackHandler(onBack = onBack)
     val open = { intent: Intent ->
         runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure {
             context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))

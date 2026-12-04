@@ -166,7 +166,7 @@ internal fun ShortcutsScreen(home: ChatListUiState, service: ShortcutSettingsSer
         // Fill the body cache in the background while the page is open; opening never waits on it.
         state.prefetch()
     }
-    BackHandler { if (draft != null) draft = null else onBack() }
+    BackHandler(enabled = draft != null) { draft = null }
     val editing = draft
     if (editing != null && state != null) {
         ShortcutEditor(state, editing, home.userId.orEmpty(), onClose = { draft = null })

@@ -97,7 +97,6 @@ internal fun ProjectGroupsScreen(home: ChatListUiState, service: CreationService
         ProjectGroupPage(open, home, machineNames) { openId = null }
         return
     }
-    BackHandler(onBack = onBack)
     Scaffold(containerColor = colors.bgBase, topBar = {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = LodySpacing.sm), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(LodyIcons.Back, stringResource(R.string.settings_agent_back)) }

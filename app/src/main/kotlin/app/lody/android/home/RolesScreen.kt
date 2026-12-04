@@ -183,11 +183,7 @@ internal fun RolesScreen(
     LaunchedEffect(state, service, scope) {
         if (state != null && service != null && scope != null) service.changes(scope).collect { state.refresh() }
     }
-    BackHandler {
-        if (draft != null) {
-            if (state?.busy != true) draft = null
-        } else onBack()
-    }
+    BackHandler(enabled = draft != null) { if (state?.busy != true) draft = null }
     val editing = draft
     if (editing != null && state != null) {
         RoleEditor(

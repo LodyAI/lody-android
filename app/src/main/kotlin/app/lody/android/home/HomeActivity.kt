@@ -49,9 +49,9 @@ import app.lody.android.runtime.StatusClock
 import app.lody.android.chat.ChatRepository
 import app.lody.android.chat.ChatScreen
 import app.lody.android.create.CreateSessionScreen
-import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
-import androidx.activity.compose.BackHandler
+import app.lody.android.navigation.BackGestureContent
+import app.lody.android.navigation.pushTransition
+import app.lody.android.navigation.rememberBackGesture
 import app.lody.android.runtime.CatalogSession
 import app.lody.android.runtime.RuntimeScope
 import androidx.compose.runtime.getValue
@@ -67,7 +67,6 @@ import app.lody.android.auth.NativeSignInScreen
 import app.lody.android.auth.AuthState
 import app.lody.android.catalog.CatalogState
 import app.lody.android.catalog.ConnectionPhase
-import app.lody.android.designsystem.LodyMotion
 import app.lody.android.designsystem.LodyLayout
 import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySize
@@ -119,6 +118,12 @@ class HomeActivity : ComponentActivity() {
         if (browserPackage != null) {
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(browserPackage)) }
         }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        // Some systems (ColorOS) send no back progress until the window attributes are set once more.
+        window.attributes = window.attributes
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -332,18 +337,23 @@ class HomeActivity : ComponentActivity() {
                     } else {
                     val workspace = catalog.workspace
                     val route = selectedId ?: if (creating) "create" else "home"
-                    AnimatedContent(
-                        targetState = route, modifier = Modifier.fillMaxSize(),
-                        transitionSpec = {
-                            val motion = tween<androidx.compose.ui.unit.IntOffset>(LodyMotion.slowMillis)
-                            if (targetState == "home") {
-                                (slideInHorizontally(motion) { -it / 4 } + fadeIn(tween(LodyMotion.baseMillis))) togetherWith
-                                    slideOutHorizontally(motion) { it }
-                            } else {
-                                slideInHorizontally(motion) { it } togetherWith
-                                    (slideOutHorizontally(motion) { -it / 4 } + fadeOut(tween(LodyMotion.baseMillis)))
-                            }.using(null) // Full-screen pages; IME resizing must not animate the route's size again.
-                        }, label = "session-navigation",
+                    // Telegram's back: the system gesture shrinks the page into a card, a swipe anywhere on
+                    // the page drags it; Home stays composed underneath until the page is off screen.
+                    val back = rememberBackGesture(
+                        enabled = route != "home",
+                        pages = { route.takeIf { it != "home" }?.let { it to "home" } },
+                        onBack = {
+                            val open = selectedId
+                            if (open != null) {
+                                if (draftTab?.id == open) draftTab = null
+                                selectedId = null
+                            } else creating = false
+                        },
+                    )
+                    BackGestureContent(
+                        route, back, isRoot = { it == "home" }, modifier = Modifier.fillMaxSize(),
+                        transitionSpec = { pushTransition(popping = targetState == "home") },
+                        label = "session-navigation",
                     ) { destination ->
                         val id = destination.takeUnless { it == "create" || it == "home" }
                         if (id != null && workspace != null) {
@@ -389,7 +399,6 @@ class HomeActivity : ComponentActivity() {
                             }
                         } else if (destination == "create" && workspace != null) {
                             // Like web, new session is its own full screen over Home; back returns.
-                            BackHandler { creating = false }
                             CreateSessionScreen(catalog.snapshot, creator, RuntimeScope(user.id, workspace.id), onSubmit = { request -> app.sessionOutbox.submitCreation(RuntimeScope(user.id, workspace.id), request); selectedId = request.sessionId; selectedTitle = request.optimisticTitle.take(200); creating = false }, onBack = { creating = false }, persistDraft = workspace.contentMode == WorkspaceContentMode.PLAINTEXT)
                         } else screens.SaveableStateProvider("list/${user.id}/${workspace?.id}") {
                             ChatListScreen(

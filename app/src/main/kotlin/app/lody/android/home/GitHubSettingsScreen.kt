@@ -1,6 +1,5 @@
 package app.lody.android.home
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -69,7 +68,6 @@ internal fun GitHubSettingsScreen(service: GitHubSettingsService?, scope: Runtim
             dismissButton = { TextButton(onClick = { authorizationRequired = false }) { Text(stringResource(R.string.settings_agent_cancel)) } },
         )
     }
-    BackHandler(onBack = onBack)
     Scaffold(containerColor = colors.bgBase, snackbarHost = { SnackbarHost(snackbar) }, topBar = {
         Column(Modifier.fillMaxWidth().statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = LodySpacing.sm), verticalAlignment = Alignment.CenterVertically) {

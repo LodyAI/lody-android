@@ -14,6 +14,8 @@ Read before any change under `apps/mobile/android`. These rules bind every calle
 
 - Follow native Android navigation, lifecycle, accessibility, and background execution rules.
 
+- Pushed full-screen pages (a conversation and new chat over Home, the Settings pages over Settings) go back with Telegram's motion through `navigation/BackGesture` (`rememberBackGesture` before the pages, `BackGestureContent` for the route): the system gesture shrinks the page into a card and slides it off after release, a swipe anywhere on the page follows the finger, and the route changes only once the page is off screen. Such a page has no unconditional `BackHandler(onBack)`; its own handlers only close what it has open, so they still come first. Keep the swipe measured outside the page's moving layer and the hold until frames settle; the reasons are in the code. Keep `BackMotion` covered by `BackMotionTest`.
+
 - Verify scaffold changes with `./gradlew :app:assembleDebug :app:lintDebug`. Add behavioral tests when implementing behavior; do not report NO-SOURCE tasks as passing tests.
 
 - Keep one app module and manual construction while these boundaries remain small. JSON belongs in adapters; do not introduce a second Streams client in native code or a dependency-injection framework for this probe.

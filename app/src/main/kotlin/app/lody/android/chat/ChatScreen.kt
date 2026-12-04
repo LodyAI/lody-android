@@ -219,7 +219,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     /** Routes in-app `https://lody.ai/<ws>/sessions/<id>` and `lody://session/...` links natively. */
     onOpenSessionLink: ((app.lody.android.home.SessionAppLink) -> Unit)? = null,
 ) {
-    BackHandler(onBack = onBack)
     var retry by remember(id, scope) { mutableIntStateOf(0) }
     var status by remember(id, scope) { mutableStateOf("syncing") }
     var liveStatus by remember(id, scope) { mutableStateOf<app.lody.android.runtime.LiveSessionStatus?>(null) }

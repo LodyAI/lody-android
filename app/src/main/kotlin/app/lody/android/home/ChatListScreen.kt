@@ -34,6 +34,9 @@ import app.lody.android.designsystem.LodyFilledIconButton
 import app.lody.android.designsystem.LodyIconButton as IconButton
 
 import androidx.activity.compose.BackHandler
+import app.lody.android.navigation.BackGestureContent
+import app.lody.android.navigation.pushTransition
+import app.lody.android.navigation.rememberBackGesture
 import androidx.annotation.StringRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -345,13 +348,8 @@ fun ChatListScreen(
     val notice = { text: String -> notices.launch { snackbar.showSnackbar(text) }; Unit }
     // Schedules: the list for this workspace and the open editor (a schedule id or [NEW_SCHEDULE]).
     val scheduleList = app.lody.android.schedules.rememberSchedulesState(schedules, scope)
-    var agentsOpen by rememberSaveable(scope) { mutableStateOf(false) }
-    var preferencesOpen by rememberSaveable { mutableStateOf(false) }
-    var rolesOpen by rememberSaveable(scope) { mutableStateOf(false) }
-    var shortcutsOpen by rememberSaveable(scope) { mutableStateOf(false) }
-    var githubOpen by rememberSaveable(scope) { mutableStateOf(false) }
-    var membersOpen by rememberSaveable(scope) { mutableStateOf(false) }
-    var projectsOpen by rememberSaveable(scope) { mutableStateOf(false) }
+    // The Settings page pushed over Home; Root is Home itself.
+    var settingsPage by rememberSaveable(scope) { mutableStateOf(SettingsPage.Root) }
     val deferredMessage = stringResource(R.string.settings_deferred)
     // The screen owns the pill's shown state so the workspace capsule can collapse with it.
     val syncShown = rememberHomeSyncShown(state.sync)
@@ -362,8 +360,7 @@ fun ChatListScreen(
     LaunchedEffect(externalTodayTarget) {
         if (externalTodayTarget != null) {
             searching = false; query = ""
-            preferencesOpen = false; shortcutsOpen = false; githubOpen = false
-            projectsOpen = false; rolesOpen = false; agentsOpen = false
+            settingsPage = SettingsPage.Root
             scheduleEditor = null
             tab = HomeTab.Today
         }
@@ -524,34 +521,29 @@ fun ChatListScreen(
 
     BackHandler(enabled = searching) { closeSearch() }
 
-    if (preferencesOpen) {
-        PreferencesScreen(accountId = scope?.accountId, onBack = { preferencesOpen = false })
-        return
+    // Settings pages take the same back gesture as a conversation, with Home held underneath.
+    val settingsBack = rememberBackGesture(
+        enabled = settingsPage != SettingsPage.Root,
+        pages = { settingsPage.takeIf { it != SettingsPage.Root }?.let { it to SettingsPage.Root } },
+        onBack = { settingsPage = SettingsPage.Root },
+    )
+    val closeSettingsPage = { settingsPage = SettingsPage.Root }
+    BackGestureContent(
+        settingsPage, settingsBack, isRoot = { it == SettingsPage.Root },
+        transitionSpec = { pushTransition(popping = targetState == SettingsPage.Root) },
+        label = "settings-navigation",
+    ) { page ->
+    when (page) {
+        SettingsPage.Root -> Unit
+        SettingsPage.Preferences -> PreferencesScreen(accountId = scope?.accountId, onBack = closeSettingsPage)
+        SettingsPage.Shortcuts -> ShortcutsScreen(state, shortcutSettings, scope, settingsCache, onBack = closeSettingsPage)
+        SettingsPage.GitHub -> GitHubSettingsScreen(githubSettings, scope, onBack = closeSettingsPage)
+        SettingsPage.Members -> WorkspaceMembersScreen(workspaceMembers, scope, state.workspaces.firstOrNull { it.id == scope?.workspaceId }, onBack = closeSettingsPage)
+        SettingsPage.Projects -> ProjectGroupsScreen(state, creation, scope, projectVisibility, settingsCache, onBack = closeSettingsPage)
+        SettingsPage.Roles -> RolesScreen(state, roleSettings, scope, settingsCache, onBack = closeSettingsPage)
+        SettingsPage.Agents -> AgentSettingsScreen(state, agentProviders, scope, onBack = closeSettingsPage)
     }
-    if (shortcutsOpen) {
-        ShortcutsScreen(state, shortcutSettings, scope, settingsCache, onBack = { shortcutsOpen = false })
-        return
-    }
-    if (githubOpen) {
-        GitHubSettingsScreen(githubSettings, scope, onBack = { githubOpen = false })
-        return
-    }
-    if (membersOpen) {
-        WorkspaceMembersScreen(workspaceMembers, scope, state.workspaces.firstOrNull { it.id == scope?.workspaceId }, onBack = { membersOpen = false })
-        return
-    }
-    if (projectsOpen) {
-        ProjectGroupsScreen(state, creation, scope, projectVisibility, settingsCache, onBack = { projectsOpen = false })
-        return
-    }
-    if (rolesOpen) {
-        RolesScreen(state, roleSettings, scope, settingsCache, onBack = { rolesOpen = false })
-        return
-    }
-    if (agentsOpen) {
-        AgentSettingsScreen(state, agentProviders, scope, onBack = { agentsOpen = false })
-        return
-    }
+    if (page != SettingsPage.Root) return@BackGestureContent
 
     val editing = scheduleEditor
     if (editing != null && scheduleList != null) {
@@ -561,7 +553,7 @@ fun ChatListScreen(
             onClose = { scheduleEditor = null }, onNotice = notice,
             onOpenSession = { scheduleEditor = null; onOpenSession(it) },
         )
-        return
+        return@BackGestureContent
     }
 
     val archivedPage = archived && tab == HomeTab.Chats
@@ -757,13 +749,16 @@ fun ChatListScreen(
                 status = statusControls.takeIf { !archived },
             )
             else -> Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
-                SettingsHome(state, padding, onSelectWorkspace, onSignOut, onAgents = { agentsOpen = true }, onPreferences = { preferencesOpen = true }, onRoles = { rolesOpen = true }, onShortcuts = { shortcutsOpen = true }, onGitHub = { githubOpen = true }, onProjects = { projectsOpen = true }, onMembers = { membersOpen = true }, onDeferred = { notice(deferredMessage) })
+                SettingsHome(state, padding, onSelectWorkspace, onSignOut, onAgents = { settingsPage = SettingsPage.Agents }, onPreferences = { settingsPage = SettingsPage.Preferences }, onRoles = { settingsPage = SettingsPage.Roles }, onShortcuts = { settingsPage = SettingsPage.Shortcuts }, onGitHub = { settingsPage = SettingsPage.GitHub }, onProjects = { settingsPage = SettingsPage.Projects }, onMembers = { settingsPage = SettingsPage.Members }, onDeferred = { notice(deferredMessage) })
             }
         }
     }
     }
     }
+    }
 }
+
+private enum class SettingsPage { Root, Preferences, Shortcuts, GitHub, Members, Projects, Roles, Agents }
 
 // MARK: - Top bars
 

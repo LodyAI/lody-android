@@ -1,7 +1,6 @@
 package app.lody.android.home
 
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
@@ -69,7 +68,6 @@ internal fun WorkspaceMembersScreen(service: WorkspaceMembersService?, scope: Ru
             else snackbar.showSnackbar(failures.getValue(failure))
         }
     }
-    BackHandler(onBack = onBack)
     Scaffold(containerColor = colors.bgBase, snackbarHost = { SnackbarHost(snackbar) }, topBar = {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = LodySpacing.sm), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(LodyIcons.Back, stringResource(R.string.settings_agent_back)) }
