@@ -37,34 +37,58 @@ internal object RuntimeProtocol {
                         notices = notices,
                     )
                 }
-                val text = rawItems.mapNotNull { item ->
-                    when (item.optString("type")) {
+                // A user turn's quotes arrive two ways: the runtime's Android adaptation adds
+                // `quotes` when it can read the local replica, and upstream's `presentMessageText`
+                // keeps the already-presented snapshot in the text with a `message_quote`
+                // reference (start/end plus the snapshot as `quote`). Both become quote blocks so
+                // the transcript never paints a snapshot as a reference chip.
+                // Text and span offsets come from the same pass: a text item that follows a
+                // proposed plan starts after the plan's markdown and the blank-line separator.
+                val parts = ArrayList<String>()
+                val references = ArrayList<MessageReference>()
+                val quoteBlocks = ArrayList<MessageQuoteBlock>()
+                var textOffset = 0
+                for (item in rawItems) {
+                    val type = item.optString("type")
+                    val value = when (type) {
                         "text" -> item.optString("text")
                         "proposed_plan" -> item.optString("markdown").takeUnless { item.optString("status") == "cleared" }
                         else -> null
+                    } ?: continue
+                    if (parts.isNotEmpty()) textOffset += 2
+                    if (type == "text") {
+                        for (span in item.optJSONArray("references")?.objects().orEmpty()) {
+                            val start = span.optInt("start", -1)
+                            val end = span.optInt("end", -1)
+                            if (start < 0 || end <= start || end > value.length) continue
+                            // Upstream's presented text replaces a quote block with its snapshot
+                            // and normally carries that snapshot as `quote`. Older projections
+                            // drop the field: the span then covers either the incoming wire block
+                            // or the presented snapshot itself.
+                            val quote = when (span.optString("kind")) {
+                                "message_quote" -> (span.opt("quote") as? String)?.takeIf { it.isNotBlank() }
+                                    ?: if (span.optInt("quoteVersion", 0) == 1) {
+                                        val range = value.substring(start, end)
+                                        app.lody.android.chat.MessageQuotes.snapshotFromBlock(range) ?: range.takeIf { it.isNotBlank() }
+                                    } else null
+                                else -> null
+                            }
+                            if (quote != null) quoteBlocks += MessageQuoteBlock(start + textOffset, end + textOffset, quote)
+                            else references += MessageReference(start + textOffset, end + textOffset)
+                        }
+                        for (quote in item.optJSONArray("quotes")?.objects().orEmpty()) {
+                            val start = quote.optInt("start", -1)
+                            val end = quote.optInt("end", -1)
+                            val snapshot = quote.opt("snapshot") as? String
+                            if (start >= 0 && end > start && end <= value.length && snapshot != null)
+                                quoteBlocks += MessageQuoteBlock(start + textOffset, end + textOffset, snapshot)
+                        }
                     }
-                }.joinToString("\n\n")
-                var referenceOffset = 0
-                val references = rawItems.filter { it.optString("type") == "text" }.flatMap { item ->
-                    val value = item.optString("text")
-                    val ranges = item.optJSONArray("references")?.objects().orEmpty().mapNotNull { span ->
-                        val start = span.optInt("start", -1); val end = span.optInt("end", -1)
-                        if (start < 0 || end <= start || end > value.length) null else MessageReference(start + referenceOffset, end + referenceOffset)
-                    }
-                    referenceOffset += value.length + 2
-                    ranges
+                    parts += value
+                    textOffset += value.length
                 }
-                var quoteOffset = 0
-                val quotes = if (role != "user") emptyList() else rawItems.filter { it.optString("type") == "text" }.flatMap { item ->
-                    val value = item.optString("text")
-                    val blocks = item.optJSONArray("quotes")?.objects().orEmpty().mapNotNull { quote ->
-                        val start = quote.optInt("start", -1); val end = quote.optInt("end", -1)
-                        val snapshot = quote.opt("snapshot") as? String
-                        if (start < 0 || end <= start || end > value.length || snapshot == null) null else MessageQuoteBlock(start + quoteOffset, end + quoteOffset, snapshot)
-                    }
-                    quoteOffset += value.length + 2
-                    blocks
-                }
+                val text = parts.joinToString("\n\n")
+                val quotes = if (role != "user") emptyList() else quoteBlocks.distinctBy { it.start to it.end }.sortedBy { it.start }
                 val items = rawItems.mapNotNull(::turnItem)
                 val files = entry.optJSONArray("fileDiffs")?.objects()?.mapNotNull { file ->
                     val path = file.optString("path").takeIf { it.isNotBlank() } ?: return@mapNotNull null

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -53,15 +54,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import java.text.BreakIterator
 import app.lody.android.R
 import app.lody.android.designsystem.LodyButton
 import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
+import app.lody.android.designsystem.LodyLayout
 import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
@@ -88,6 +93,68 @@ internal object MessageQuotes {
 
     fun format(snapshot: String): String =
         HEADER + snapshot.replace("\r\n", "\n").replace('\r', '\n').split('\n').joinToString("\n") { "> $it" } + FOOTER
+
+    /**
+     * The snapshot inside a wire-format quote block ([format]'s text), or null when [text] is not
+     * such a block. Presented text from older clients keeps only the block, without the span's
+     * `quote` field; the block itself then carries the snapshot.
+     */
+    fun snapshotFromBlock(text: String): String? {
+        if (!text.startsWith(HEADER) || !text.endsWith(FOOTER) || text.length <= HEADER.length + FOOTER.length) return null
+        val lines = text.substring(HEADER.length, text.length - FOOTER.length).split('\n')
+        if (lines.any { !it.startsWith("> ") }) return null
+        return lines.joinToString("\n") { it.removePrefix("> ") }.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * The bubble's preview, as iOS `ChatUserMentions.quoteBlock`: at most [maxLines] source lines
+     * and [maxChars] characters (grapheme clusters, as Swift's `String.prefix`), ending in "…"
+     * when either cut. A wrapped paragraph is one source line and may run on, so a quote is never
+     * clipped to a fixed number of visual lines.
+     */
+    fun preview(snapshot: String, maxLines: Int = 3, maxChars: Int = 240): String {
+        val lines = snapshot.split('\n').take(maxLines).joinToString("\n")
+        val shown = lines.takeGraphemes(maxChars)
+        // iOS trims `.whitespaces` only — tab and Unicode space separators, not line breaks — so a
+        // cut landing on a line break keeps it and "…" starts the next line.
+        return if (shown.length < snapshot.length) {
+            shown.trimEnd { it == '\t' || it.category == CharCategory.SPACE_SEPARATOR } + "…"
+        } else shown
+    }
+
+    /** The first [max] grapheme clusters, so an emoji pair or a base character with its accents is never split. */
+    private fun String.takeGraphemes(max: Int): String {
+        if (length <= max) return this
+        val boundary = BreakIterator.getCharacterInstance()
+        boundary.setText(this)
+        var end = 0
+        repeat(max) {
+            val next = boundary.next()
+            if (next == BreakIterator.DONE) return this
+            end = next
+        }
+        return substring(0, end)
+    }
+
+    /**
+     * The width left for a quote's text beside its bar and gap. A window narrower than the bar
+     * still measures with a valid constraint instead of a negative one.
+     */
+    fun quoteTextWidth(textWidth: Int, barWidth: Int): Int = (textWidth - barWidth).coerceAtLeast(0)
+
+    /**
+     * Line caps for the segments of a collapsed user bubble, in order; null hides a segment past
+     * the budget. iOS clips the whole user label to [limit] lines, quote blocks included, so the
+     * text, quotes and comments share one budget instead of each keeping six lines.
+     */
+    fun collapsedLineCaps(lines: List<Int>, limit: Int = 6): List<Int?> {
+        var left = limit
+        return lines.map { count ->
+            val shown = if (left <= 0) null else minOf(count, left)
+            left = maxOf(0, left - count)
+            shown
+        }
+    }
 
     /** The turn as the runtime composes it: the main text, then each card's block and comment, joined by blank lines. */
     fun compose(text: String, cards: List<MessageQuoteCard>): Pair<String, List<MessageQuoteBlock>> {
@@ -225,9 +292,17 @@ internal fun QuotableSelection(modifier: Modifier = Modifier, content: @Composab
 
 private val QuoteMenuKey = Any()
 
-/** A quoted snapshot: a leading bar and secondary text, clipped to [maxLines] when given. */
+/**
+ * A quoted snapshot: a leading bar and secondary text, clipped to [maxLines] when given. Assistive
+ * tech reads the shown text, as iOS's truncated label; the full snapshot lives behind a tap.
+ */
 @Composable
-internal fun QuoteSnapshot(snapshot: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, onOverflow: (Boolean) -> Unit = {}) {
+internal fun QuoteSnapshot(
+    snapshot: String,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+    onOverflow: (Boolean) -> Unit = {},
+) {
     val colors = LodyTheme.colors
     Row(modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
         Box(Modifier.width(QuoteBarWidth).fillMaxHeight().background(colors.borderStrong, RoundedCornerShape(LodyRadius.full)))
@@ -240,7 +315,7 @@ internal fun QuoteSnapshot(snapshot: String, modifier: Modifier = Modifier, maxL
     }
 }
 
-private val QuoteBarWidth = LodyStroke.focus + LodyStroke.default
+internal val QuoteBarWidth = LodyStroke.focus + LodyStroke.default
 
 /**
  * Writes or edits a quote card's comment. The snapshot above it is read only (collapsed to a few
@@ -296,15 +371,30 @@ internal fun QuoteSheet(snapshot: String, comment: String, editing: Boolean, onD
 
 private val QuoteSheetSnapshotMax = LodySize.controlLg * 6
 
-/** A quote block's full snapshot in a sheet, selectable and copyable; user messages are not quotable. */
+/**
+ * A quote block's full snapshot in a sheet, selectable and copyable; user messages are not quotable.
+ * The content runs beneath the navigation bar and a trailing inset lets it scroll clear of it,
+ * the same way the files and diff sheets do.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun QuoteSnapshotSheet(snapshot: String, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(), containerColor = LodyTheme.colors.bgBase) {
-        SelectionContainer(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = LodySpacing.lg).padding(bottom = LodySpacing.xl).navigationBarsPadding(),
-        ) { QuoteSnapshot(snapshot) }
+    // iOS presents its quote viewer at the medium detent: about half the screen, the snapshot at
+    // the top and blank space below until the text needs more room (then it scrolls). The scroll
+    // sits outside the selection container so its minimum height never reaches the snapshot's
+    // bar; the bar stays as tall as the text.
+    val medium = (LocalConfiguration.current.screenHeightDp * LodyLayout.sheetMediumFraction).dp
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(),
+        containerColor = LodyTheme.colors.bgBase,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(min = medium).verticalScroll(rememberScrollState())
+                .padding(horizontal = LodySpacing.lg).padding(top = LodySpacing.lg, bottom = LodySpacing.xl)
+                .navigationBarsPadding(),
+        ) { SelectionContainer { QuoteSnapshot(snapshot) } }
     }
 }
 
