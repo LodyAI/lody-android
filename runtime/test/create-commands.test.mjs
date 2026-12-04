@@ -257,3 +257,13 @@ test('sendText and createAndSend release session reserves on completion and fail
   assert.deepEqual(log,['create']);
  }
 });
+test('sendText and createAndSend forward rpcAccepted when reported by sendTurn',async()=>{
+ const runtime={creationOptions:()=>({agents:[{id:'a',machineId:'m',cliType:'builtin',agentType:'codex'}],capabilities:[]}),createSession:async()=>({state:'created'}),ensureSession:async()=>{}};
+ const offlineCommands=createCommands(runtime,async()=>({state:'accepted',rpcAccepted:false}),()=>({workspaceId:'w',userId:'u'}));
+ const turn={sessionId:'s1',turnId:input.turnId,text:'hi',machineId:'m',cliType:'builtin',agentType:'codex'};
+ assert.deepEqual(await offlineCommands.sendText(turn),{state:'accepted',reason:undefined,rpcAccepted:false});
+ assert.deepEqual(await offlineCommands.createAndSend(input),{state:'accepted',sessionId:input.sessionId,rpcAccepted:false});
+ const onlineCommands=createCommands(runtime,async()=>({state:'accepted'}),()=>({workspaceId:'w',userId:'u'}));
+ assert.equal('rpcAccepted' in (await onlineCommands.sendText(turn)),false);
+ assert.equal('rpcAccepted' in (await onlineCommands.createAndSend({...input,sessionId:'55555555-5555-4555-8555-555555555555'})),false);
+});

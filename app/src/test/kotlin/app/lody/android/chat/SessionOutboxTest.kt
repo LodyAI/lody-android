@@ -208,4 +208,38 @@ class SessionOutboxTest {
         outbox.forget(testScope, "s1", "read-only-turn")
         assertNull(outbox.record(testScope, "s1"))
     }
+
+    @Test fun acceptedOutboxReflectsRpcDeliveryAndReconciledHandoffStaysSent() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val storage = MemoryStorage()
+        val catalog = MutableStateFlow(CatalogState(workspace = Workspace("workspace", "Workspace"), phase = ConnectionPhase.LIVE))
+        var nextResult = RuntimeResult.Sent("accepted")
+        val outbox = SessionOutbox(
+            storage = storage,
+            tasks = CoroutineScope(dispatcher),
+            catalog = catalog,
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> nextResult },
+            sleep = { },
+        )
+        outbox.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+        outbox.submit(record("waiting", "rpc-acked"))
+        val acked = outbox.record(testScope, "s1")!!
+        assertEquals("sent", acked.phase)
+        assertEquals(true, acked.rpcAccepted)
+        assertEquals(Delivery.Seen, acked.delivery(sessionLive = true))
+        outbox.forget(testScope, "s1", "rpc-acked")
+
+        nextResult = RuntimeResult.Sent("accepted", rpcAccepted = false)
+        outbox.submit(record("waiting", "offline-handoff"))
+        val offline = outbox.record(testScope, "s1")!!
+        assertEquals("sent", offline.phase)
+        assertEquals(false, offline.rpcAccepted)
+        assertEquals(Delivery.Sent, offline.delivery(sessionLive = true))
+
+        val reconciled = reconcileOutboxRecord(record("unknown", "reconciled-turn"), "accepted")!!
+        assertEquals(false, reconciled.rpcAccepted)
+        assertEquals(Delivery.Sent, reconciled.delivery(sessionLive = true))
+    }
 }

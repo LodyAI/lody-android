@@ -212,7 +212,7 @@ sealed interface RuntimeResult {
     data class Created(val value: CreationReceipt) : RuntimeResult
     data class Plan(val tier: String?) : RuntimeResult
     /** Upstream send state (`sent` / `queued` / `not_sent` / `unknown`); a machine ACK is delivery only. */
-    data class Sent(val state: String, val reason: String? = null) : RuntimeResult
+    data class Sent(val state: String, val reason: String? = null, val rpcAccepted: Boolean? = null) : RuntimeResult
     data class TurnControlled(val state: String, val reason: String? = null) : RuntimeResult
     data class QueueManaged(val state: String, val reason: String? = null) : RuntimeResult
     /** Authoritative pending-input reconciliation outcome (`pending` / `accepted` / `queued` / `settled` / `not_saved` / `terminal`). */
@@ -435,6 +435,7 @@ data class SessionMessage(
     val quotes: List<MessageQuoteBlock> = emptyList(),
     val timestamp: String? = null,
     val status: String = "",
+    val delivered: Boolean = false,
     val userId: String? = null,
     val author: MessageAuthor? = null,
     val startedAt: Long? = null,

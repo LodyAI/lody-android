@@ -19,4 +19,12 @@ class DeliveryTest {
         assertEquals(Delivery.Queued, delivery("queued"))
         assertEquals(Delivery.Failed, delivery("not_sent"))
     }
+
+    @Test fun deliveredOverlayMarksPendingAndSteerAcceptedWithoutOverridingUnknownOrQueued() {
+        assertEquals(Delivery.Seen, delivery("pending", delivered = true))
+        assertEquals(Delivery.Seen, delivery("pending_apply", delivered = true))
+        assertEquals(Delivery.Unknown, delivery("delivery_unknown", delivered = true))
+        assertEquals(Delivery.Queued, delivery("queued", delivered = true))
+        assertEquals(Delivery.Failed, delivery("not_sent", delivered = true))
+    }
 }

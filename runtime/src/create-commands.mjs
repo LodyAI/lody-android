@@ -138,7 +138,7 @@ export function createCommands(runtime, sendTurn, identity) {
      const budget=AbortSignal.timeout(105000);
      const sendSignal=signal ? AbortSignal.any([signal, budget]) : budget;
      const sent=await sendTurn({billingEntitlement:billingEntitlement(input.billingEntitlement),id:input.turnId,sessionId:input.sessionId,machineId:input.machineId,userId:scope.userId,text,...(quotes.length?{quotes,quoteMain:input.text.trim()}:{}),cliType:input.cliType,agentType:input.agentType,...choice,...(attachments.length?{attachmentBlocks:attachments}:{}),...(input.resume?{resume:input.resume}:{}),...(input.guide===true?{guide:true}:input.queue?{queue:true}:{})}, sendSignal);
-     return {state:sent.state,reason:sent.reason};
+     return {state:sent.state,reason:sent.reason,...(sent.rpcAccepted!==undefined?{rpcAccepted:sent.rpcAccepted}:{})};
     } catch {return {state:'unknown'};}
    } finally {
     release(input.sessionId);
@@ -215,7 +215,7 @@ export function createCommands(runtime, sendTurn, identity) {
       projectMcpKey=input.projectId.startsWith('github:') ? `github:${input.projectId.slice(7).trim().toLowerCase()}` : input.projectId;
      }
      const sent=await sendTurn({billingEntitlement:billing,id:input.turnId,sessionId:input.sessionId,machineId:agent.machineId,userId:scope.userId,text:input.text,...(attachments.length?{attachmentBlocks:attachments}:{}),cliType:agent.cliType,agentType:agent.agentType,modelId:input.modelId,modeId:input.modeId,reasoningEffort:input.effort,reasoningEffortConfigId:capability?.reasoningEffortConfigId,...(pinned?{configOptionValues:pinned}:{}),...(role?{agentRoleId:role.id,agentConfigId:agent.id}:{}),...(input.mcpServerIds!==undefined?{mcpServerIds:input.mcpServerIds}:{}),...(projectMcpKey?{projectMcpKey}:{})}, sendSignal);
-     return {state:sent.state,sessionId:input.sessionId,...(sent.state==='not_sent'&&sent.reason?{reason:sent.reason}:{})};
+     return {state:sent.state,sessionId:input.sessionId,...(sent.rpcAccepted!==undefined?{rpcAccepted:sent.rpcAccepted}:{}),...(sent.state==='not_sent'&&sent.reason?{reason:sent.reason}:{})};
     } finally {
      release(input.sessionId);
     }

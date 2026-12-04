@@ -24,7 +24,25 @@ internal object RuntimeProtocol {
         "session" -> {
             val envelope = JSONObject(message.getString("session"))
             require(envelope.getInt("v") == 1)
-            val entries = envelope.getJSONArray("entries").objects().mapNotNull { entry ->
+            val rawEntries = envelope.getJSONArray("entries").objects()
+            val explicitRepliedIds = mutableSetOf<String>()
+            val repliedIds = mutableSetOf<String>()
+            var precedingUserId: String? = null
+            for (rawEntry in rawEntries) {
+                when (rawEntry.text("role")) {
+                    "user" -> precedingUserId = rawEntry.text("id").takeIf { it.isNotBlank() }
+                    "assistant" -> {
+                        val explicit = (rawEntry.opt("userTurnId") as? String)?.takeIf { it.isNotBlank() }
+                        if (explicit != null) {
+                            explicitRepliedIds += explicit
+                            repliedIds += explicit
+                        } else if (precedingUserId != null) {
+                            repliedIds += precedingUserId
+                        }
+                    }
+                }
+            }
+            val entries = rawEntries.mapNotNull { entry ->
                 val role = entry.text("role")
                 if (role !in setOf("user", "assistant", "system")) return@mapNotNull null
                 val rawItems = entry.getJSONArray("items").objects()
@@ -71,16 +89,25 @@ internal object RuntimeProtocol {
                     FileChange(path, file.optInt("add"), file.optInt("del"))
                 }.orEmpty()
                 val attachments = if (role != "user") emptyList() else attachments(rawItems)
+                val entryId = entry.text("id")
+                val entryStatus = entry.optString("status")
+                val delivered = role == "user" && (
+                    entry.optBoolean("delivered", false) ||
+                    entry.optString("delivery") == "accepted" ||
+                    (entryStatus == "pending" && entryId in repliedIds) ||
+                    (entryStatus == "pending_apply" && entryId in explicitRepliedIds)
+                )
                 // An assistant turn may so far be only steps; a user turn needs its text or attachments.
                 if (text.isBlank() && (if (role == "user") attachments.isEmpty() else items.isEmpty() && files.isEmpty())) null else SessionMessage(
-                    id = entry.text("id"),
+                    id = entryId,
                     role = role,
                     text = text,
                     references = references,
                     quotes = quotes,
                     streaming = role == "assistant" && !entry.optBoolean("finished", true),
                     timestamp = (entry.opt("timestamp") as? String)?.takeIf { it.isNotBlank() },
-                    status = entry.optString("status"),
+                    status = entryStatus,
+                    delivered = delivered,
                     userId = (entry.opt("userId") as? String)?.takeIf { it.isNotBlank() },
                     author = entry.optJSONObject("author")?.let(::parseMessageAuthor),
                     startedAt = (entry.opt("startedAt") as? Number)?.toLong(),

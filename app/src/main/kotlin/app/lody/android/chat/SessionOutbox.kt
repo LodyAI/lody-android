@@ -111,6 +111,7 @@ class SessionOutbox internal constructor(
         val phase: String = "waiting",
         val reason: String? = null,
         val reasoningEffortConfigId: String? = null,
+        val rpcAccepted: Boolean? = null,
     ) {
         val blocksInput: Boolean
             get() = phase == "waiting" || phase == "sending" || phase == "unknown" || phase == "uploaded"
@@ -121,6 +122,7 @@ class SessionOutbox internal constructor(
             "queued" -> Delivery.Queued
             "failed" -> Delivery.Failed
             "unknown", "uploaded" -> Delivery.Unknown
+            "sent" -> if (rpcAccepted == true) Delivery.Seen else Delivery.Sent
             else -> Delivery.Sent
         }
     }
@@ -447,9 +449,11 @@ class SessionOutbox internal constructor(
             mcpServerIds = record.mcpServerIds,
         )
         var reason: String? = null
+        var rpcAccepted: Boolean? = null
         val state = try {
             val sent = send(scope, request)
             reason = sent.reason
+            rpcAccepted = sent.rpcAccepted
             sent.state
         } catch (cancelled: CancellationException) {
             if (mutable.value[k]?.turnId == record.turnId) put(k, record.copy(phase = "unknown"))
@@ -459,12 +463,12 @@ class SessionOutbox internal constructor(
         }
         if (mutable.value[k]?.turnId != record.turnId) return
         if (state == "not_sent" && (reason == "session_not_ready" || reason == "metadata_not_ready")) {
-            put(k, record.copy(phase = "waiting", reason = null))
+            put(k, record.copy(phase = "waiting", reason = null, rpcAccepted = null))
             sleep(1_000L)
             return
         }
         if (state == "not_sent") {
-            val failed = record.copy(phase = "failed", reason = reason)
+            val failed = record.copy(phase = "failed", reason = reason, rpcAccepted = null)
             put(k, failed)
             failureEvents.tryEmit(Failure(scope, sessionId, record.turnId, reason, uploadFailed = false, record = failed))
             return
@@ -475,7 +479,8 @@ class SessionOutbox internal constructor(
             "unknown" -> "unknown"
             else -> "sent"
         }
-        put(k, record.copy(phase = nextPhase, reason = null))
+        val nextRpcAccepted = if (state == "accepted") rpcAccepted != false else null
+        put(k, record.copy(phase = nextPhase, reason = null, rpcAccepted = nextRpcAccepted))
     }
 
     private fun loadInitial(): Map<String, Record> {
@@ -531,6 +536,7 @@ class SessionOutbox internal constructor(
         record.mcpServerIds?.let { put("mcpServerIds", JSONArray(it)) }
         put("phase", record.phase)
         if (record.reason != null) put("reason", record.reason)
+        if (record.rpcAccepted != null) put("rpcAccepted", record.rpcAccepted)
     }
 
     private fun decode(json: JSONObject): Record? {
@@ -605,6 +611,7 @@ class SessionOutbox internal constructor(
             phase = json.optString("phase", "waiting"),
             reason = json.opt("reason") as? String,
             reasoningEffortConfigId = (json.opt("reasoningEffortConfigId") as? String)?.takeIf { it.isNotBlank() },
+            rpcAccepted = if (json.has("rpcAccepted") && !json.isNull("rpcAccepted")) json.optBoolean("rpcAccepted") else null,
         )
     }
 
@@ -665,10 +672,10 @@ internal fun reconcileOutboxRecord(
     if (record.phase !in setOf("unknown", "uploaded")) return record
     return when (state) {
         "settled" -> null
-        "accepted" -> record.copy(phase = "sent", reason = null)
-        "queued" -> record.copy(phase = "queued", reason = null)
-        "not_saved" -> record.copy(phase = "failed", reason = "not_saved")
-        "terminal" -> record.copy(turnId = replacementId(), phase = "failed", reason = "input_already_terminal")
+        "accepted" -> record.copy(phase = "sent", reason = null, rpcAccepted = false)
+        "queued" -> record.copy(phase = "queued", reason = null, rpcAccepted = null)
+        "not_saved" -> record.copy(phase = "failed", reason = "not_saved", rpcAccepted = null)
+        "terminal" -> record.copy(turnId = replacementId(), phase = "failed", reason = "input_already_terminal", rpcAccepted = null)
         else -> record
     }
 }

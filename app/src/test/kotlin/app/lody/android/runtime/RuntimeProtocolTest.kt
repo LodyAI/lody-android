@@ -471,4 +471,20 @@ class RuntimeProtocolTest {
   )
   assertNull(app.lody.android.chat.resolveLiveStatusCopy(LiveSessionStatus("running")))
  }
+ @Test fun sessionEntriesPropagateDeliveredOverlayAcceptedSteerAndReplyFallback() {
+  val event = RuntimeProtocol.event(JSONObject().put("type", "session").put("sessionId", "s")
+   .put("session", """{"v":1,"status":"live","entries":[
+    {"id":"u-rpc","role":"user","status":"pending","delivered":true,"finished":true,"items":[{"itemId":"i1","type":"text","text":"RPC"}]},
+    {"id":"u-replied","role":"user","status":"pending","finished":true,"items":[{"itemId":"i2","type":"text","text":"Replied"}]},
+    {"id":"a-replied","role":"assistant","userTurnId":"u-replied","status":"streaming","finished":false,"items":[{"itemId":"i3","type":"text","text":"Working"}]},
+    {"id":"u-steer","role":"user","status":"pending_apply","delivery":"accepted","finished":true,"items":[{"itemId":"i4","type":"text","text":"Steered"}]},
+    {"id":"u-offline","role":"user","status":"pending","finished":true,"items":[{"itemId":"i5","type":"text","text":"Offline"}]}
+   ]}""")) as RuntimeEvent.SessionUpdated
+  val byId = event.snapshot.messages.associateBy { it.id }
+  assertTrue(byId.getValue("u-rpc").delivered)
+  assertEquals("pending", byId.getValue("u-rpc").status)
+  assertTrue(byId.getValue("u-replied").delivered)
+  assertTrue(byId.getValue("u-steer").delivered)
+  assertFalse(byId.getValue("u-offline").delivered)
+ }
 }

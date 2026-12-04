@@ -11,7 +11,7 @@ class CreationSubmissions(
     private val tasks: CoroutineScope,
     private val create: suspend (RuntimeScope, CreateRequest) -> CreationReceipt,
 ) {
-    data class Submission(val scope: RuntimeScope, val request: CreateRequest, val at: String, val state: String = "sending", val reason: String? = null) {
+    data class Submission(val scope: RuntimeScope, val request: CreateRequest, val at: String, val state: String = "sending", val reason: String? = null, val rpcAccepted: Boolean? = null) {
         val session get() = CatalogSession(
             request.sessionId, request.machineId, request.projectId ?: "${request.machineId}:unassigned",
             request.optimisticTitle.take(200), "idle", false, false, at,
@@ -40,7 +40,7 @@ class CreationSubmissions(
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { CreationReceipt(request.sessionId, "unknown") }
             if (mutable.value[request.sessionId] === entry) {
-                mutable.value = mutable.value + (request.sessionId to entry.copy(state = result.state, reason = result.reason))
+                mutable.value = mutable.value + (request.sessionId to entry.copy(state = result.state, reason = result.reason, rpcAccepted = result.rpcAccepted))
             }
             jobs.remove(request.sessionId)
         }
@@ -49,6 +49,6 @@ class CreationSubmissions(
     fun resolve(sessionId: String, state: String) {
         val current = mutable.value[sessionId] ?: return
         if (current.state == "sending") return
-        mutable.value = mutable.value + (sessionId to current.copy(state = state, reason = null))
+        mutable.value = mutable.value + (sessionId to current.copy(state = state, reason = null, rpcAccepted = if (state == "accepted") false else null))
     }
 }

@@ -326,7 +326,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             "user" -> ChatEntry.User(
                                 message.id, message.text,
                                 TurnIdentity(message.author?.displayName.orEmpty(), time = turnTime(message.timestamp), agent = message.author),
-                                delivery(message.status),
+                                delivery(message.status, delivered = message.delivered),
                                 message.attachments,
                                 message.references,
                                 message.quotes,
@@ -428,7 +428,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val firstTurn = creation?.takeUnless { it.request.turnId in forgotten }?.let {
         Outgoing(it.request.turnId, it.request.text, it.at, when (it.state) {
             "sending" -> Delivery.Sending
-            "accepted" -> Delivery.Sent
+            "accepted" -> if (it.rpcAccepted != false) Delivery.Seen else Delivery.Sent
             "queued" -> Delivery.Queued
             "unknown", "uploaded" -> Delivery.Unknown
             else -> Delivery.Failed
@@ -3260,15 +3260,18 @@ private data class Outgoing(
 /** The quote comment sheet's subject: a new passage ([cardId] null) or a card being edited. */
 private data class QuoteEditing(val cardId: String?, val snapshot: String, val comment: String)
 
-internal fun delivery(status: String) = when (status) {
-    // Execution failure/cancellation still acknowledges receipt, as on desktop.
-    // Only a send failure means the turn was not delivered.
-    "seen", "processing", "handled", "failed", "canceled", "completed", "done" -> Delivery.Seen
-    "queued" -> Delivery.Queued
-    "not_sent" -> Delivery.Failed
-    "delivery_unknown" -> Delivery.Unknown
-    "sending" -> Delivery.Sending
-    else -> Delivery.Sent
+internal fun delivery(status: String, delivered: Boolean = false) = when {
+    delivered && status !in setOf("queued", "not_sent", "delivery_unknown", "sending") -> Delivery.Seen
+    else -> when (status) {
+        // Execution failure/cancellation still acknowledges receipt, as on desktop.
+        // Only a send failure means the turn was not delivered.
+        "seen", "processing", "handled", "failed", "canceled", "completed", "done" -> Delivery.Seen
+        "queued" -> Delivery.Queued
+        "not_sent" -> Delivery.Failed
+        "delivery_unknown" -> Delivery.Unknown
+        "sending" -> Delivery.Sending
+        else -> Delivery.Sent
+    }
 }
 
 /** Resolve once at display time so member refreshes do not rebuild Markdown. */

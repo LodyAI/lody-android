@@ -267,7 +267,8 @@ open class WebViewRuntime internal constructor(
             val request = CreationJson.request(command.request).put("preferRoost", backend.preferRoost)
             command.billing?.let { request.put("billingEntitlement", it) }
             val value = call("createAndSend", JSONArray().put(request), CommandDeadline.WRITE) as JSONObject
-            RuntimeResult.Created(CreationReceipt(value.getString("sessionId"), value.getString("state"), value.optString("reason").ifBlank { null }))
+            val rpcAccepted = if (value.has("rpcAccepted") && !value.isNull("rpcAccepted")) value.optBoolean("rpcAccepted") else null
+            RuntimeResult.Created(CreationReceipt(value.getString("sessionId"), value.getString("state"), value.optString("reason").ifBlank { null }, rpcAccepted))
         }
         is RuntimeCommand.SendText -> {
             val request = command.request
@@ -294,7 +295,8 @@ open class WebViewRuntime internal constructor(
             request.mcpServerIds?.let { payload.put("mcpServerIds", JSONArray(it)) }
             command.billing?.let { payload.put("billingEntitlement", it) }
             val value = call("sendText", JSONArray().put(payload), CommandDeadline.WRITE) as JSONObject
-            RuntimeResult.Sent(value.optString("state", "unknown"), value.optString("reason").ifBlank { null })
+            val rpcAccepted = if (value.has("rpcAccepted") && !value.isNull("rpcAccepted")) value.optBoolean("rpcAccepted") else null
+            RuntimeResult.Sent(value.optString("state", "unknown"), value.optString("reason").ifBlank { null }, rpcAccepted)
         }
         is RuntimeCommand.WatchSession -> {
             val args = JSONArray().put(command.id)

@@ -867,5 +867,16 @@
       "src/runtime/handlers/sessions.ts"
     ],
     "note": "Adds generateSessionTitle contract and isolated machine RPC handler (`session/generate-title`, gated on protocolCapabilities.sessionTitleRegeneration >= 1, supporting cooperative requestId cancellation and returning candidate draft titles without writing SessionMeta). Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
+  },
+  "rpcDeliveredReadState": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "4dc74e5613e084cd0ed94e7d5e6e7da88983a8c2",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/281",
+    "files": [
+      "src/models/session.ts",
+      "src/runtime/project.ts",
+      "src/runtime/session.ts"
+    ],
+    "note": "Tracks bounded per-session transient rpcDeliveredTurns on machine RPC acceptance (session/dispatch-turn, session/steer, session/edit-and-resend) with immediate foreground re-emit, and projects a display-only delivered overlay on pending / pending_apply user entries when RPC-acked, steer-accepted, or already replied to by an assistant turn without mutating durable CRDT status. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
   }
 }
