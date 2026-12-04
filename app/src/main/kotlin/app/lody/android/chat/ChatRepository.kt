@@ -96,9 +96,14 @@ class ChatRepository(
     suspend fun snoozePresets(scope: RuntimeScope): List<SnoozePreset> =
         owner.use(scope) { (it.execute(RuntimeCommand.SnoozePresets) as RuntimeResult.SnoozePresets).value }
 
-    /** Read receipt up to [lastReadAt]; the runtime ignores one that does not advance. */
-    suspend fun markRead(scope: RuntimeScope, id: String, lastReadAt: Long) {
-        owner.use(scope) { it.execute(RuntimeCommand.MarkRead(id, lastReadAt)) }
+    /** Read receipt up to [lastReadAt] and/or seen-failure acknowledgement [seenFailedUserMsgId]. */
+    suspend fun markRead(
+        scope: RuntimeScope,
+        id: String,
+        lastReadAt: Long? = null,
+        seenFailedUserMsgId: String? = null,
+    ) {
+        owner.use(scope) { it.execute(RuntimeCommand.MarkRead(id, lastReadAt, seenFailedUserMsgId)) }
     }
 
     /** Marks a conversation unread by moving its read cursor behind the latest message. */

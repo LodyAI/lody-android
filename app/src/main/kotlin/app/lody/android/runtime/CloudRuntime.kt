@@ -64,8 +64,8 @@ sealed interface RuntimeCommand {
     data class StatusView(val command: StatusViewCommand, val scope: StatusViewScope? = null) : RuntimeCommand
     /** The four Later presets resolved on the runtime's synced clock (`snoozePresets`). Read only. */
     data object SnoozePresets : RuntimeCommand
-    /** Records that the conversation was read up to [lastReadAt] (upstream `markSessionRead`; monotonic). */
-    data class MarkRead(val id: String, val lastReadAt: Long) : RuntimeCommand
+    /** Records that the conversation was read up to [lastReadAt] and/or acknowledged [seenFailedUserMsgId] (upstream `markSessionRead`). */
+    data class MarkRead(val id: String, val lastReadAt: Long? = null, val seenFailedUserMsgId: String? = null) : RuntimeCommand
     /** Marks a conversation unread (upstream `markSessionUnread`). */
     data class MarkUnread(val id: String) : RuntimeCommand
     /** Lists registered Today dates (`YYYY-MM-DD`, newest first) for [userId]. */
@@ -326,6 +326,7 @@ data class CatalogSession(
      */
     val lastHandledUserMsgId: String? = null,
     val lastFailedUserMsgId: String? = null,
+    val lastSeenFailedUserMsgId: String? = null,
     /** The agent asked to show an iOS Simulator / Android Emulator preview (live catalog only, never cached). */
     val iosSimulatorPreviewRequestId: String? = null,
     val androidEmulatorPreviewRequestId: String? = null,

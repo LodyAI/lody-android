@@ -310,8 +310,8 @@ class HomeActivity : ComponentActivity() {
                 LaunchedEffect(receipts, activeScope, resumed, live) {
                     val scope = activeScope ?: return@LaunchedEffect
                     if (!resumed || !live) return@LaunchedEffect
-                    for ((sessionId, at) in receipts) {
-                        try { repository.markRead(scope, sessionId, at) }
+                    for (receipt in receipts) {
+                        try { repository.markRead(scope, receipt.sessionId, receipt.lastReadAt, receipt.seenFailedUserMsgId) }
                         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                         catch (_: Exception) { /* Retried when the catalog is live again or the receipt changes. */ }
                     }
@@ -435,8 +435,11 @@ class HomeActivity : ComponentActivity() {
                                     val toggle: (String, Boolean) -> Unit = { sessionId, markAsRead ->
                                         activityScope.launch {
                                             try {
-                                                if (markAsRead) repository.markRead(toggleScope, sessionId, StatusClock.now())
-                                                else repository.markUnread(toggleScope, sessionId)
+                                                if (markAsRead) {
+                                                    val target = remoteCatalog.snapshot?.sessions?.firstOrNull { it.id == sessionId }
+                                                    val seenFailed = target?.takeIf(ChatListModel::latestTurnFailed)?.lastFailedUserMsgId
+                                                    repository.markRead(toggleScope, sessionId, StatusClock.now(), seenFailed)
+                                                } else repository.markUnread(toggleScope, sessionId)
                                             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                                 throw cancelled
                                             } catch (_: Exception) { }

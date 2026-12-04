@@ -120,9 +120,9 @@ data class HomeSection(
 data class ChatGroup(val id: String, val name: String, val kind: Kind, val chats: List<ChatItem>) {
     enum class Kind { Pinned, Chats, Project }
 
-    /** Failed and waiting need a decision, so they outrank work in progress and unread. */
+    /** Live work (waiting, running) outranks terminal outcomes (unseen failed, unread). */
     val mostUrgent: ChatAttention?
-        get() = listOf(ChatAttention.Failed, ChatAttention.Waiting, ChatAttention.Running, ChatAttention.Unread)
+        get() = listOf(ChatAttention.Waiting, ChatAttention.Running, ChatAttention.Failed, ChatAttention.Unread)
             .firstOrNull { wanted -> chats.any { it.attention == wanted } }
 }
 
@@ -148,23 +148,29 @@ object ChatListModel {
     }
 
     /**
-     * The latest finished turn failed (web `hasFailedLatestTurn`): the failure marker still names
-     * the turn handled last. A later handled or canceled turn moves that pointer on.
+     * The latest finished turn failed and has not been closed, archived, or viewed yet
+     * (web `hasUnseenFailedLatestTurn`): the failure marker still names the turn handled last
+     * and does not match `lastSeenFailedUserMsgId`.
      */
     fun latestTurnFailed(session: CatalogSession): Boolean =
-        session.lastFailedUserMsgId != null && session.lastFailedUserMsgId == session.lastHandledUserMsgId
+        !session.isTabClosed &&
+            !session.archived &&
+            session.lastFailedUserMsgId != null &&
+            session.lastFailedUserMsgId == session.lastHandledUserMsgId &&
+            session.lastSeenFailedUserMsgId != session.lastFailedUserMsgId
 
     /**
-     * Status first; a failed latest turn shows unless the agent is running again, and an idle chat
-     * still flags an open question (`awaitingUserSince`) or an unread reply.
+     * Live execution states (`waiting`, `running`) outrank terminal outcomes (`failed`, `unread`),
+     * so an active or approval-blocked chat is never masked by a historical turn failure.
      */
     fun attention(session: CatalogSession): ChatAttention? {
         val status = attention(session.status)
         return when {
+            status == ChatAttention.Waiting -> status
+            status == ChatAttention.Running -> status
+            session.awaitingUserSince != null -> ChatAttention.Waiting
             status == ChatAttention.Failed -> status
-            status != ChatAttention.Running && latestTurnFailed(session) -> ChatAttention.Failed
-            session.awaitingUserSince != null && status != ChatAttention.Running -> ChatAttention.Waiting
-            status != null -> status
+            latestTurnFailed(session) -> ChatAttention.Failed
             isUnread(session) -> ChatAttention.Unread
             else -> null
         }
@@ -318,20 +324,29 @@ object ChatListModel {
         return flatten(layout.pinned.flatMap { it.rows } + layout.focus + layout.later + layout.settled).firstOrNull { it.id == conversation }
     }
 
+    data class ReadReceipt(
+        val sessionId: String,
+        val lastReadAt: Long? = null,
+        val seenFailedUserMsgId: String? = null,
+    )
+
     /**
-     * The read receipts opening [id] owes, as the shared unread rule reads them: the opened session
-     * up to its last message or its expired snooze ([now] on the server clock), whichever is later;
-     * and when [id] is a Tab, its conversation up to that conversation's expired snooze (the wake-up
-     * was seen, its own messages were not). A session without messages or wake-up owes none.
+     * The read receipts and seen-failure acknowledgements opening [id] owes: the opened session
+     * up to its last message or its expired snooze ([now] on the server clock), plus its unseen
+     * `lastFailedUserMsgId` when its latest turn failed; and when [id] is a Tab, its conversation
+     * up to that conversation's expired snooze (the wake-up was seen, its own messages were not).
      */
-    fun readReceipts(snapshot: CatalogSnapshot, id: String?, now: Long): List<Pair<String, Long>> {
+    fun readReceipts(snapshot: CatalogSnapshot, id: String?, now: Long): List<ReadReceipt> {
         val all = all(snapshot)
         val session = all[id] ?: return emptyList()
         fun woke(target: CatalogSession) = target.snoozedUntil?.takeIf { it <= now }
-        fun owed(target: CatalogSession, at: Long?) = at?.takeIf { it > (target.lastReadAt ?: Long.MIN_VALUE) }?.let { target.id to it }
-        val own = owed(session, listOfNotNull(session.lastMessageAt, woke(session)).maxOrNull())
+        fun owedAt(target: CatalogSession, at: Long?) = at?.takeIf { it > (target.lastReadAt ?: Long.MIN_VALUE) }
+        val ownReadAt = owedAt(session, listOfNotNull(session.lastMessageAt, woke(session)).maxOrNull())
+        val ownSeenFailed = if (latestTurnFailed(session)) session.lastFailedUserMsgId else null
+        val own = if (ownReadAt != null || ownSeenFailed != null) ReadReceipt(session.id, ownReadAt, ownSeenFailed) else null
         val root = all[conversation(session.id, all)]?.takeIf { it.id != session.id }
-        return listOfNotNull(own, root?.let { owed(it, woke(it)) })
+        val rootReceipt = root?.let { owedAt(it, woke(it))?.let { at -> ReadReceipt(it.id, at) } }
+        return listOfNotNull(own, rootReceipt)
     }
 
     /** One group per project, most recently active first; unassigned chats form the "Chats" group. */
@@ -379,10 +394,10 @@ object ChatListModel {
      */
     fun isTab(session: CatalogSession): Boolean = !session.parentSessionId.isNullOrEmpty()
 
-    /** Display-only aggregation; closing a Tab suppresses unread, not ongoing work. */
+    /** Display-only aggregation; closing a Tab suppresses unread and failure alerts, not ongoing work. */
     private fun conversationAttention(sessions: List<CatalogSession>): Map<String, ChatAttention?> {
         val all = sessions.associateBy { it.id }
-        val priority = listOf(ChatAttention.Failed, ChatAttention.Waiting, ChatAttention.Running, ChatAttention.Unread)
+        val priority = listOf(ChatAttention.Waiting, ChatAttention.Running, ChatAttention.Failed, ChatAttention.Unread)
         val result = sessions.filterNot(::isTab).associate { it.id to attention(it) }.toMutableMap()
         for (tab in sessions) {
             if (!isTab(tab) || tab.archived || tab.childSessionPlacement == "side-panel") continue

@@ -120,7 +120,14 @@ open class WebViewRuntime internal constructor(
         }
         RuntimeCommand.SnoozePresets -> RuntimeResult.SnoozePresets(StatusViewJson.presets(call("snoozePresets", deadline = CommandDeadline.QUERY) as JSONObject))
         is RuntimeCommand.MarkRead -> {
-            call("markSessionRead", JSONArray().put(command.id).put(command.lastReadAt), CommandDeadline.WRITE)
+            call(
+                "markSessionRead",
+                JSONArray()
+                    .put(command.id)
+                    .put(command.lastReadAt ?: JSONObject.NULL)
+                    .put(command.seenFailedUserMsgId ?: JSONObject.NULL),
+                CommandDeadline.WRITE,
+            )
             RuntimeResult.Accepted
         }
         is RuntimeCommand.MarkUnread -> {

@@ -68,8 +68,8 @@ const detail={
  statusViewCommand:(command,scope)=>{if(!identity)throw Error('not_connected');if(!command||typeof command!=='object'||typeof command.type!=='string'||(scope!=null&&scope!=='mine'&&scope!=='team'))throw Error('invalid_action');return runtime.statusViewCommand({workspaceId:identity.workspaceId,command,...(scope?{scope}:{})});},
  // The Later presets resolved on the runtime's synced clock.
  snoozePresets:()=>{if(!identity)throw Error('not_connected');return runtime.snoozePresets({});},
- // Read receipt for an opened conversation (iOS marks read on view); monotonic in the runtime.
- markSessionRead:(sessionId,lastReadAt)=>{if(!identity)throw Error('not_connected');if(typeof sessionId!=='string'||!Number.isFinite(lastReadAt))throw Error('invalid_action');return runtime.markSessionRead({workspaceId:identity.workspaceId,sessionId,lastReadAt});},
+ // Read receipt and/or seen-failure acknowledgement for an opened conversation; monotonic in the runtime.
+ markSessionRead:(sessionId,lastReadAt,seenFailedUserMsgId)=>{if(!identity)throw Error('not_connected');const hasRead=typeof lastReadAt==='number'&&Number.isFinite(lastReadAt);const seenFailed=typeof seenFailedUserMsgId==='string'&&seenFailedUserMsgId.length>0?seenFailedUserMsgId:undefined;if(typeof sessionId!=='string'||!sessionId||(!hasRead&&!seenFailed))throw Error('invalid_action');return runtime.markSessionRead({workspaceId:identity.workspaceId,sessionId,...(hasRead?{lastReadAt}:{}),...(seenFailed?{seenFailedUserMsgId:seenFailed}:{})});},
  markSessionUnread:(sessionId)=>{if(!identity)throw Error('not_connected');if(typeof sessionId!=='string'||!sessionId)throw Error('invalid_action');return runtime.markSessionUnread({workspaceId:identity.workspaceId,sessionId});},
  messageAction: (kind, input) => {
   if (!identity || !input || !['edit','fork'].includes(kind) || !['read','send'].includes(input.action)) throw Error('invalid_action');
