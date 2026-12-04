@@ -298,8 +298,8 @@ private val QuoteMenuKey = Any()
 
 /**
  * A quoted snapshot: a leading bar and secondary text, clipped to [maxLines] when given. With
- * [linked] the text reads as the Web quote link (accent ink, underlined a little under the
- * glyphs); the sheets and composer keep the secondary ink. Assistive tech reads the shown text,
+ * [linked] the text reads as the Web quote link (iOS system link ink, underlined a little under
+ * the glyphs); the sheets and composer keep the secondary ink. Assistive tech reads the shown text,
  * as iOS's truncated label; the full snapshot lives behind a tap.
  */
 @Composable
@@ -318,7 +318,7 @@ internal fun QuoteSnapshot(
         for (line in 0 until result.lineCount) {
             val baseline = result.getLineBaseline(line)
             drawLine(
-                colors.textLink,
+                colors.textQuoteLink,
                 Offset(result.getLineLeft(line), baseline + QuoteUnderlineOffset.toPx()),
                 Offset(result.getLineRight(line), baseline + QuoteUnderlineOffset.toPx()),
                 strokeWidth = stroke,
@@ -329,7 +329,7 @@ internal fun QuoteSnapshot(
         Box(Modifier.width(QuoteBarWidth).fillMaxHeight().background(colors.borderStrong, RoundedCornerShape(LodyRadius.full)))
         Text(
             snapshot, style = LodyTheme.typography.reading,
-            color = if (linked) colors.textLink else colors.textSecondary,
+            color = if (linked) colors.textQuoteLink else colors.textSecondary,
             maxLines = maxLines, overflow = TextOverflow.Ellipsis,
             onTextLayout = {
                 layout = it

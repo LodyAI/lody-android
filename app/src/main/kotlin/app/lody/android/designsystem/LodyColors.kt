@@ -51,6 +51,8 @@ class LodyColors(
     /** Text and icons on danger.solid. */
     val textOnDanger: Color,
     val textLink: Color,
+    /** A sent quote's link ink: iOS draws its `.link` text with UIKit's system link colour. */
+    val textQuoteLink: Color,
     val iconPrimary: Color,
     val iconSecondary: Color,
     /** Decorative only, e.g. the section header plus. */
@@ -195,6 +197,7 @@ class LodyColors(
         "text.onAccentDefault" to textOnAccentDefault,
         "text.onDanger" to textOnDanger,
         "text.link" to textLink,
+        "text.quoteLink" to textQuoteLink,
         "icon.primary" to iconPrimary,
         "icon.secondary" to iconSecondary,
         "icon.tertiary" to iconTertiary,
@@ -310,6 +313,7 @@ val LodyLightColors = LodyColors(
     textOnAccentDefault = Color(0xFFFFFFFF),
     textOnDanger = Color(0xFFFFFFFF),
     textLink = Color(0xFF186B95),
+    textQuoteLink = Color(0xFF007AFF),
     iconPrimary = Color(0xFF1C1C1C),
     iconSecondary = Color(0xFF898989),
     iconTertiary = Color(0xFFAFAFAF),
@@ -426,6 +430,7 @@ val LodyDarkColors = LodyColors(
     textOnAccentDefault = Color(0xFF000000),
     textOnDanger = Color(0xFFFFFFFF),
     textLink = Color(0xFF7EC4E7),
+    textQuoteLink = Color(0xFF0A84FF),
     iconPrimary = Color(0xFFFFFFFF),
     iconSecondary = Color(0xFF8C8C8C),
     iconTertiary = Color(0xFF6C6C6C),
