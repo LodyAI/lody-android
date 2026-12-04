@@ -92,6 +92,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import app.lody.android.designsystem.LodyLayout
 import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySpacing
+import app.lody.android.designsystem.LodyTextButton
 import app.lody.android.designsystem.LodyTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -1163,22 +1164,22 @@ private fun AgentAuthorAvatar(
 
 /**
  * iOS's in-bubble disclosure for a folded user message: small secondary "Show more" / "Show less"
- * at the bubble's trailing edge, within a 44 dp touch row, 8 dp under the text and flush with the
- * gray background's bottom edge.
+ * at the bubble's trailing edge, flush with the gray background's bottom edge. The text button
+ * keeps the ripple on the label instead of across the whole row.
  */
 @Composable
 private fun UserMessageDisclosure(expanded: Boolean, onToggle: () -> Unit) {
-    Box(
-        Modifier.fillMaxWidth().padding(top = LodySpacing.sm)
-            .heightIn(min = LodySize.touchTarget).clickable(role = Role.Button, onClick = onToggle)
-            .padding(horizontal = LodySpacing.lg),
-        contentAlignment = Alignment.CenterEnd,
+    Row(
+        Modifier.fillMaxWidth().padding(top = LodySpacing.sm).padding(horizontal = LodySpacing.lg),
+        horizontalArrangement = Arrangement.End,
     ) {
-        Text(
-            stringResource(if (expanded) R.string.message_show_less else R.string.message_show_more),
-            style = LodyTheme.typography.captionRegular,
-            color = LodyTheme.colors.textSecondary,
-        )
+        LodyTextButton(onClick = onToggle) {
+            Text(
+                stringResource(if (expanded) R.string.message_show_less else R.string.message_show_more),
+                style = LodyTheme.typography.captionRegular,
+                color = LodyTheme.colors.textSecondary,
+            )
+        }
     }
 }
 
