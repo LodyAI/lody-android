@@ -7,9 +7,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 
 /**
@@ -42,11 +44,13 @@ fun Modifier.lodyFloatingSurface(
     outline: Boolean = true,
     surfaceAlpha: Float = 1f,
     press: Float = 0f,
+    bounds: (() -> Rect)? = null,
 ): Modifier {
     val colors = LodyTheme.colors
     if (lodyGlassSupported) {
         val page = LocalLodyGlassPage.current ?: colors.bgBase
-        return lodyGlass(LocalLodyBackdrop.current, shape, page, lodyNight(), press).clip(shape)
+        val glass = lodyGlass(LocalLodyBackdrop.current, shape, page, lodyNight(), press, bounds)
+        return if (bounds == null) glass.clip(shape) else glass
     }
     val surface = dropShadow(shape, elevation.shadow())
         .clip(shape)
@@ -61,12 +65,16 @@ fun Modifier.lodyFloatingCapsule(
     outline: Boolean = true,
     surfaceAlpha: Float = 1f,
     press: Float = 0f,
-): Modifier = lodyFloatingSurface(CircleShape, elevation, outline, surfaceAlpha, press)
+    bounds: (() -> Rect)? = null,
+): Modifier = lodyFloatingSurface(CircleShape, elevation, outline, surfaceAlpha, press, bounds)
 
 /**
  * The selection inside a floating surface (a selected tab): drawn from the glass around it on
  * API 33+, otherwise a `fillSelected` fill. Apply before the selection's own clip and content.
  */
 @Composable
-fun Modifier.lodyFloatingSelection(shape: Shape = CircleShape, alpha: () -> Float = { 1f }): Modifier =
-    lodyGlassMark(shape, LodyTheme.colors.fillSelected, lodyNight(), alpha)
+fun Modifier.lodyFloatingSelection(
+    shape: Shape = CircleShape,
+    layerSize: IntSize? = null,
+    alpha: () -> Float = { 1f },
+): Modifier = lodyGlassMark(shape, LodyTheme.colors.fillSelected, lodyNight(), alpha, layerSize)

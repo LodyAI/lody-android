@@ -380,6 +380,52 @@ class LodyGlassTest {
         }
     }
 
+    /** Animated glass bounds tone the page inside the active rect without leaking past it. */
+    @Test fun animatedBoundsGlassTonesOnlyInsideItsActiveRect() {
+        var host = Rect.Zero
+        var compact by mutableStateOf(false)
+        ActivityScenario.launch(ComposerMotionProbeActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    LodyTheme(darkTheme = false) {
+                        val backdrop = rememberLodyBackdrop(Color.Black)
+                        CompositionLocalProvider(LocalLodyBackdrop provides backdrop) {
+                            Box(Modifier.fillMaxSize()) {
+                                Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop).background(Color.Black))
+                                val density = androidx.compose.ui.platform.LocalDensity.current
+                                val compactPx = with(density) { 48.dp.toPx() }
+                                val expandedPx = with(density) { 220.dp.toPx() }
+                                Box(
+                                    Modifier.align(Alignment.Center).size(220.dp, 56.dp)
+                                        .onGloballyPositioned { host = it.boundsInWindow() }
+                                        .lodyFloatingCapsule(
+                                            bounds = {
+                                                val w = if (compact) compactPx else expandedPx
+                                                Rect(0f, 0f, w, with(density) { 56.dp.toPx() })
+                                            },
+                                        ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            val expanded = capture(scenario)
+            val y = host.center.y.toInt()
+            val leftX = (host.left + 32f).toInt()
+            val rightX = (host.right - 32f).toInt()
+            val expandedRight = luma(expanded.getPixel(rightX, y))
+            assertTrue("Expanded bounds tone the trailing end ($expandedRight)", expandedRight in 0.45f..0.6f)
+
+            scenario.onActivity { compact = true }
+            val shrunk = awaitPage(scenario, rightX, y) { it < 0.1f }
+            val shrunkLeft = luma(shrunk.getPixel(leftX, y))
+            val shrunkRight = luma(shrunk.getPixel(rightX, y))
+            assertTrue("Contracted bounds keep live glass on the leading end ($shrunkLeft)", shrunkLeft in 0.45f..0.6f)
+            assertTrue("Contracted bounds leave the trailing area as the bare page ($shrunkRight)", shrunkRight < 0.1f)
+        }
+    }
+
     /** Captures until the page at [x], [y] matches [drawn]; a stale window frame is not the page. */
     private fun awaitPage(
         scenario: ActivityScenario<ComposerMotionProbeActivity>, x: Int, y: Int, drawn: (Float) -> Boolean,

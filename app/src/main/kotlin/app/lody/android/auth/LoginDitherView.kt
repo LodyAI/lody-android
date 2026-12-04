@@ -27,27 +27,47 @@ import kotlin.math.min
 @SuppressLint("ViewConstructor")
 internal class LoginDitherView(context: Context) : GLSurfaceView(context) {
     private val renderer = DitherRenderer(context.resources.displayMetrics.density)
+    private val systemAnimates = animationsEnabled(context)
+    private var hasColors = false
+    private var lastPaper = 0
+    private var lastInk = 0
+    private var lastPage = 0
+    private var interactive = true
 
     init {
         setEGLContextClientVersion(2)
         setRenderer(renderer)
-        renderMode = if (animationsEnabled(context)) RENDERMODE_CONTINUOUSLY else RENDERMODE_WHEN_DIRTY
+        renderer.animates = systemAnimates
+        renderMode = RENDERMODE_WHEN_DIRTY
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
 
     /** ARGB colours: the surface's paper and ink, and the page around its rounded corners. */
     fun setColors(paper: Int, ink: Int, page: Int) {
+        if (hasColors && paper == lastPaper && ink == lastInk && page == lastPage) return
+        hasColors = true
+        lastPaper = paper
+        lastInk = ink
+        lastPage = page
         renderer.paper = rgb(paper); renderer.ink = rgb(ink); renderer.page = rgb(page)
-        requestRender()
+        if (renderMode == RENDERMODE_WHEN_DIRTY) requestRender()
     }
 
-    fun setVisibleFraction(value: Float) {
-        renderer.alpha = value.coerceIn(0f, 1f)
-        requestRender()
+    /**
+     * Pauses continuous GL rendering during fold/unfold transitions so GLThread never competes
+     * with RenderThread for buffer swaps while Compose animates the fold mask and sliding panel.
+     */
+    fun setAnimating(active: Boolean) {
+        interactive = active
+        val next = if (active && systemAnimates) RENDERMODE_CONTINUOUSLY else RENDERMODE_WHEN_DIRTY
+        if (renderMode == next) return
+        renderMode = next
+        if (next == RENDERMODE_CONTINUOUSLY) requestRender()
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!interactive) return false
         renderer.targetX = event.x / max(width, 1)
         renderer.targetY = 1f - event.y / max(height, 1)
         return true
@@ -61,13 +81,27 @@ internal class LoginDitherView(context: Context) : GLSurfaceView(context) {
         @Volatile var paper = floatArrayOf(0.95f, 0.95f, 0.95f)
         @Volatile var ink = floatArrayOf(0f, 0f, 0f)
         @Volatile var page = floatArrayOf(1f, 1f, 1f)
-        @Volatile var alpha = 1f
         @Volatile var targetX = 0.5f
         @Volatile var targetY = 0.5f
         private var pointerX = 0.5f
         private var pointerY = 0.5f
         private var dither = 0
         private var blit = 0
+        private var ditherPos = -1
+        private var ditherT = -1
+        private var ditherR = -1
+        private var ditherM = -1
+        private var ditherPaper = -1
+        private var ditherInk = -1
+        private var ditherReveal = -1
+        private var ditherClearTo = -1
+        private var blitPos = -1
+        private var blitImage = -1
+        private var blitSize = -1
+        private var blitCovered = -1
+        private var blitRadius = -1
+        private var blitPaper = -1
+        private var blitPage = -1
         private var framebuffer = 0
         private var texture = 0
         private var columns = 1
@@ -83,6 +117,25 @@ internal class LoginDitherView(context: Context) : GLSurfaceView(context) {
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
             dither = program(VERTEX_SHADER, FRAGMENT_SHADER)
             blit = program(VERTEX_SHADER, BLIT_SHADER)
+            if (dither != 0) {
+                ditherPos = GLES20.glGetAttribLocation(dither, "p")
+                ditherT = GLES20.glGetUniformLocation(dither, "t")
+                ditherR = GLES20.glGetUniformLocation(dither, "r")
+                ditherM = GLES20.glGetUniformLocation(dither, "m")
+                ditherPaper = GLES20.glGetUniformLocation(dither, "paper")
+                ditherInk = GLES20.glGetUniformLocation(dither, "ink")
+                ditherReveal = GLES20.glGetUniformLocation(dither, "reveal")
+                ditherClearTo = GLES20.glGetUniformLocation(dither, "clearTo")
+            }
+            if (blit != 0) {
+                blitPos = GLES20.glGetAttribLocation(blit, "p")
+                blitImage = GLES20.glGetUniformLocation(blit, "image")
+                blitSize = GLES20.glGetUniformLocation(blit, "size")
+                blitCovered = GLES20.glGetUniformLocation(blit, "covered")
+                blitRadius = GLES20.glGetUniformLocation(blit, "radius")
+                blitPaper = GLES20.glGetUniformLocation(blit, "paper")
+                blitPage = GLES20.glGetUniformLocation(blit, "page")
+            }
             val ids = IntArray(1)
             GLES20.glGenFramebuffers(1, ids, 0); framebuffer = ids[0]
             GLES20.glGenTextures(1, ids, 0); texture = ids[0]
@@ -126,41 +179,38 @@ internal class LoginDitherView(context: Context) : GLSurfaceView(context) {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer)
             GLES20.glViewport(0, 0, columns, rows)
             GLES20.glUseProgram(dither)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(dither, "t"), (elapsed + 3).toFloat())
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(dither, "r"), columns.toFloat(), rows.toFloat())
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(dither, "m"), pointerX, pointerY)
-            GLES20.glUniform3f(GLES20.glGetUniformLocation(dither, "paper"), paper[0], paper[1], paper[2])
-            GLES20.glUniform3f(GLES20.glGetUniformLocation(dither, "ink"), ink[0], ink[1], ink[2])
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(dither, "reveal"), if (animates) reveal else 1f)
+            GLES20.glUniform1f(ditherT, (elapsed + 3).toFloat())
+            GLES20.glUniform2f(ditherR, columns.toFloat(), rows.toFloat())
+            GLES20.glUniform2f(ditherM, pointerX, pointerY)
+            GLES20.glUniform3f(ditherPaper, paper[0], paper[1], paper[2])
+            GLES20.glUniform3f(ditherInk, ink[0], ink[1], ink[2])
+            GLES20.glUniform1f(ditherReveal, if (animates) reveal else 1f)
             // Nothing to keep clear: the page has no tagline over the visual.
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(dither, "clearTo"), -1f, -1f)
-            drawTriangle(dither)
+            GLES20.glUniform2f(ditherClearTo, -1f, -1f)
+            drawTriangle(ditherPos)
             // Pass 2: whole cells from the top-left, the sliver left over is paper, the
-            // rounded corners are page.
+            // rounded corners and folded-away region are page.
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-            // During the fold, the surface buffer can resize before the renderer receives
-            // its new viewport. Clear the whole buffer (not just that viewport) to page.
             GLES20.glClearColor(page[0], page[1], page[2], 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             GLES20.glViewport(0, 0, width, height)
             GLES20.glUseProgram(blit)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
-            GLES20.glUniform1i(GLES20.glGetUniformLocation(blit, "image"), 0)
+            GLES20.glUniform1i(blitImage, 0)
             val cell = CELL_DP * density
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(blit, "size"), width.toFloat(), height.toFloat())
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(blit, "covered"), columns * cell, rows * cell)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(blit, "radius"), RADIUS_DP * density)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(blit, "alpha"), alpha)
-            GLES20.glUniform3f(GLES20.glGetUniformLocation(blit, "paper"), paper[0], paper[1], paper[2])
-            GLES20.glUniform3f(GLES20.glGetUniformLocation(blit, "page"), page[0], page[1], page[2])
-            drawTriangle(blit)
+            GLES20.glUniform2f(blitSize, width.toFloat(), height.toFloat())
+            GLES20.glUniform2f(blitCovered, columns * cell, rows * cell)
+            GLES20.glUniform1f(blitRadius, RADIUS_DP * density)
+            GLES20.glUniform3f(blitPaper, paper[0], paper[1], paper[2])
+            GLES20.glUniform3f(blitPage, page[0], page[1], page[2])
+            drawTriangle(blitPos)
         }
 
         var animates = true
 
-        private fun drawTriangle(program: Int) {
-            val position = GLES20.glGetAttribLocation(program, "p")
+        private fun drawTriangle(position: Int) {
+            if (position < 0) return
             GLES20.glEnableVertexAttribArray(position)
             GLES20.glVertexAttribPointer(position, 2, GLES20.GL_FLOAT, false, 0, triangle)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
@@ -188,10 +238,6 @@ internal class LoginDitherView(context: Context) : GLSurfaceView(context) {
         }
     }
 
-    init {
-        renderer.animates = animationsEnabled(context)
-    }
-
     companion object {
         /** dp per dither cell, as web's CSS pixels per cell. */
         const val CELL_DP = 3f
@@ -210,7 +256,6 @@ uniform sampler2D image;
 uniform vec2 size;
 uniform vec2 covered;
 uniform float radius;
-uniform float alpha;
 uniform vec3 paper;
 uniform vec3 page;
 void main(){
@@ -223,7 +268,7 @@ void main(){
   vec2 q=abs(px-.5*size)-(.5*size-radius);
   float outside=length(max(q,0.))+min(max(q.x,q.y),0.)-radius;
   float inside=1.-smoothstep(-.5,.5,outside);
-  gl_FragColor=vec4(mix(page,color,inside*alpha),1.);
+  gl_FragColor=vec4(mix(page,color,inside),1.);
 }
 """
 
