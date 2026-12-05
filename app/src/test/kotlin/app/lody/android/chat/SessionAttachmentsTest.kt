@@ -1,9 +1,20 @@
 package app.lody.android.chat
 
+import kotlinx.coroutines.test.runTest
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Timeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.nio.file.Files
 
 class SessionAttachmentsTest {
     @Test fun textPreviewAcceptsUtf8EvenWhenTheProbeCutsACharacter() {
@@ -79,5 +90,79 @@ class SessionAttachmentsTest {
         assertEquals(null, SessionAttachmentUploads.directImageMime("image/heic", "photo.heic"))
         assertEquals(null, SessionAttachmentUploads.directImageMime("image/bmp", "photo.bmp"))
         assertEquals(null, SessionAttachmentUploads.directImageMime("", "photo.heic"))
+    }
+
+    @Test fun sessionFileHttpClassifiesPermanentAndTransientDownloadFailures() = runTest {
+        fun fakeHttp(respond: (Request) -> Result<Response>): SessionFileHttp = SessionFileHttp(
+            callFactory = Call.Factory { request ->
+                object : Call {
+                    override fun request(): Request = request
+                    override fun execute(): Response = respond(request).getOrThrow()
+                    override fun enqueue(responseCallback: Callback) {
+                        respond(request).fold(
+                            onSuccess = { responseCallback.onResponse(this, it) },
+                            onFailure = { responseCallback.onFailure(this, it as? IOException ?: IOException(it)) },
+                        )
+                    }
+                    override fun cancel() {}
+                    override fun isExecuted(): Boolean = false
+                    override fun isCanceled(): Boolean = false
+                    override fun timeout(): Timeout = Timeout.NONE
+                    override fun clone(): Call = this
+                }
+            },
+        )
+        fun response(request: Request, code: Int): Response = Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(code)
+            .message("status-$code")
+            .body("".toResponseBody("text/plain".toMediaType()))
+            .build()
+
+        val dir = Files.createTempDirectory("session-file-http").toFile()
+        try {
+            val file = SessionFileRef("f1", "notes.md", transport = "r2")
+
+            // 401/403 -> Permission (permanent, non-retryable).
+            for (status in listOf(401, 403)) {
+                val err = runCatching {
+                    fakeHttp { Result.success(response(it, status)) }.download("tok", "ws", "s", file, dir)
+                }.exceptionOrNull() as SessionFileFailure
+                assertEquals(SessionFileError.Permission, err.error)
+                assertFalse("status=$status must not retry", err.readRetryable)
+            }
+
+            // 404/410 -> Unavailable (permanent, non-retryable).
+            for (status in listOf(404, 410)) {
+                val err = runCatching {
+                    fakeHttp { Result.success(response(it, status)) }.download("tok", "ws", "s", file, dir)
+                }.exceptionOrNull() as SessionFileFailure
+                assertEquals(SessionFileError.Unavailable, err.error)
+                assertFalse("status=$status must not retry", err.readRetryable)
+            }
+
+            // Non-uploaded file -> Pending (permanent, non-retryable).
+            val pendingErr = runCatching {
+                fakeHttp { error("must not call HTTP") }.download("tok", "ws", "s", file.copy(transport = "local"), dir)
+            }.exceptionOrNull() as SessionFileFailure
+            assertEquals(SessionFileError.Pending, pendingErr.error)
+            assertFalse(pendingErr.readRetryable)
+
+            // 503 and IOException -> Download (transient, retryable).
+            val err503 = runCatching {
+                fakeHttp { Result.success(response(it, 503)) }.download("tok", "ws", "s", file, dir)
+            }.exceptionOrNull() as SessionFileFailure
+            assertEquals(SessionFileError.Download, err503.error)
+            assertTrue(err503.readRetryable)
+
+            val errIo = runCatching {
+                fakeHttp { Result.failure(IOException("reset")) }.download("tok", "ws", "s", file, dir)
+            }.exceptionOrNull() as SessionFileFailure
+            assertEquals(SessionFileError.Download, errIo.error)
+            assertTrue(errIo.readRetryable)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

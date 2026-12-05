@@ -1,6 +1,7 @@
 package app.lody.android.chat
 
 import app.lody.android.R
+import app.lody.android.auth.AuthFailure
 import app.lody.android.runtime.CatalogSession
 import app.lody.android.runtime.FileContent
 import app.lody.android.runtime.RuntimeErrorCategory
@@ -55,28 +56,36 @@ class ProjectFilesTest {
         assertNull(ProjectFiles.linkedFile("README.md", "#section"))
     }
 
-    @Test fun everyFilePreviewV3ErrorCodeMapsToASpecificString() {
+    @Test fun everyFilePreviewV3ErrorCodeMapsToASpecificStringAndRetryability() {
         val expected = mapOf(
-            "too_large" to R.string.files_error_too_large,
-            "file_not_found" to R.string.files_error_not_found,
-            "permission_denied" to R.string.files_error_permission,
-            "path_not_allowed" to R.string.files_error_path,
-            "decode_error" to R.string.files_error_decode,
-            "machine_offline" to R.string.files_error_machine_offline,
-            "workspace_root_unavailable" to R.string.files_error_workspace_root_unavailable,
-            "session_not_found" to R.string.files_error_session_not_found,
-            "not_a_file" to R.string.files_error_not_a_file,
-            "invalid_path" to R.string.files_error_invalid_path,
-            "unsupported_protocol" to R.string.files_error_unsupported_protocol,
-            "transient_io" to R.string.files_error_transient_io,
+            "too_large" to (R.string.files_error_too_large to false),
+            "file_not_found" to (R.string.files_error_not_found to false),
+            "permission_denied" to (R.string.files_error_permission to false),
+            "path_not_allowed" to (R.string.files_error_path to false),
+            "decode_error" to (R.string.files_error_decode to false),
+            "machine_offline" to (R.string.files_error_machine_offline to true),
+            "workspace_root_unavailable" to (R.string.files_error_workspace_root_unavailable to true),
+            "session_not_found" to (R.string.files_error_session_not_found to false),
+            "not_a_file" to (R.string.files_error_not_a_file to false),
+            "invalid_path" to (R.string.files_error_invalid_path to false),
+            "unsupported_protocol" to (R.string.files_error_unsupported_protocol to false),
+            "transient_io" to (R.string.files_error_transient_io to true),
         )
-        for ((code, resource) in expected) {
+        for ((code, spec) in expected) {
+            val (resource, retryable) = spec
             val failed = FileContent.Failed("docs/a.md", code)
             assertEquals("code=$code", resource, ProjectFiles.errorMessage(failed.code))
+            assertEquals("retryable code=$code", retryable, ProjectFiles.isRetryableCode(failed.code))
+            val runtimeError = CloudRuntimeException(RuntimeFault("runtime_command_failed:$code", RuntimeErrorCategory.RUNTIME))
+            assertEquals("retryable error=$code", retryable, ProjectFiles.isRetryable(runtimeError))
         }
         assertEquals(R.string.files_error_read, ProjectFiles.errorMessage("unknown_code"))
         assertEquals(R.string.files_error_read, ProjectFiles.errorMessage(null as String?))
         assertEquals(R.string.files_error_read, ProjectFiles.errorMessage("   "))
+        assertTrue(ProjectFiles.isRetryableCode("unknown_code"))
+        assertTrue(ProjectFiles.isRetryable(AuthFailure("network_unavailable")))
+        assertFalse(ProjectFiles.isRetryable(AuthFailure("auth_expired")))
+        assertTrue(ProjectFiles.isRetryable(SocketTimeoutException()))
     }
 
     @Test fun thrownExceptionsClassifyOfflineTimeoutSyncingAndEmbeddedPreviewCodes() {

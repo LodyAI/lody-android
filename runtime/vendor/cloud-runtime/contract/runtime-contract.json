@@ -1560,7 +1560,8 @@
           "propertyNames": { "type": "string" },
           "additionalProperties": { "type": "string" }
         },
-        "incompleteNotice": { "type": "string" }
+        "incompleteNotice": { "type": "string" },
+        "throughMessageId": { "type": "string", "minLength": 1 }
       },
       "required": [
         "workspaceId",
@@ -1736,6 +1737,17 @@
         "billingEntitlement"
       ]
     },
+    "CreateSessionRejectReason": {
+      "type": "string",
+      "enum": [
+        "workspace_payment_required",
+        "free_session_limit_reached",
+        "free_session_turn_limit_reached",
+        "metadata_not_ready",
+        "machine_not_ready",
+        "connection_switched"
+      ]
+    },
     "CreateSessionResult": {
       "oneOf": [
         {
@@ -1758,7 +1770,7 @@
           "type": "object",
           "properties": {
             "state": { "type": "string", "const": "rejected" },
-            "reason": { "$ref": "QuotaReason" }
+            "reason": { "$ref": "CreateSessionRejectReason" }
           },
           "required": ["state"]
         }
@@ -2164,15 +2176,42 @@
       },
       "required": ["workspaceId", "sourceSessionId", "sourceTurnId", "action"]
     },
+    "ForkSessionRejectReason": {
+      "type": "string",
+      "enum": [
+        "unsupported_provider",
+        "archived",
+        "read_only",
+        "turn_unavailable",
+        "not_ready"
+      ]
+    },
     "ForkSessionResult": {
-      "type": "object",
-      "properties": {
-        "state": {
-          "type": "string",
-          "enum": ["ready", "created", "rejected", "unknown"]
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": { "state": { "type": "string", "const": "ready" } },
+          "required": ["state"]
+        },
+        {
+          "type": "object",
+          "properties": { "state": { "type": "string", "const": "created" } },
+          "required": ["state"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": { "type": "string", "const": "rejected" },
+            "reason": { "$ref": "ForkSessionRejectReason" }
+          },
+          "required": ["state"]
+        },
+        {
+          "type": "object",
+          "properties": { "state": { "type": "string", "const": "unknown" } },
+          "required": ["state"]
         }
-      },
-      "required": ["state"]
+      ]
     },
     "GenerateSessionTitleErrorCode": {
       "type": "string",
@@ -2797,9 +2836,10 @@
       "properties": {
         "workspaceId": { "type": "string", "minLength": 1 },
         "sessionId": { "type": "string", "minLength": 1 },
-        "lastReadAt": { "type": "number" }
+        "lastReadAt": { "type": "number" },
+        "seenFailedUserMsgId": { "type": "string", "minLength": 1 }
       },
-      "required": ["workspaceId", "sessionId", "lastReadAt"]
+      "required": ["workspaceId", "sessionId"]
     },
     "MarkSessionUnreadParams": {
       "type": "object",

@@ -82,10 +82,17 @@ class CreateSessionRepository(private val owner: RuntimeOwner, private val store
                         .takeUnless { it.availability == "unknown" }
                 }
                 catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { null }
+                catch (error: Exception) {
+                    if (!error.isRetryableRead()) {
+                        emit(null)
+                        return@transformLatest
+                    }
+                    null
+                }
                 emit(loaded)
-                if (loaded != null || attempt >= OPTION_RETRY_DELAYS_MS.size) return@transformLatest
-                delay(OPTION_RETRY_DELAYS_MS[attempt++])
+                val wait = if (loaded == null) ReadBackoffPolicy.TransientRead.delayMs(attempt++) else null
+                if (wait == null) return@transformLatest
+                delay(wait)
             }
         }.distinctUntilChanged().onEach { value ->
             if (value != null) {
@@ -142,8 +149,6 @@ class CreateSessionRepository(private val owner: RuntimeOwner, private val store
         (it.execute(RuntimeCommand.GetCreationOptions(null, includeOffline = true)) as RuntimeResult.Options).value
     }
 }
-
-private val OPTION_RETRY_DELAYS_MS = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L)
 
 @OptIn(FlowPreview::class)
 internal fun RuntimeOwner.observeAgentRoles(scope: RuntimeScope): Flow<List<AgentRole>?> {

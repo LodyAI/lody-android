@@ -95,6 +95,7 @@ export function registerLifecycle(ctx: RuntimeContext) {
     return resolve;
   };
   channel.handle('ensureSession', async ({ sessionId }) => {
+    ctx.cancelSessionPrefetch?.(sessionId);
     const result = ensureSession(
       sessionId,
       state.workspace,
@@ -127,6 +128,7 @@ export function registerLifecycle(ctx: RuntimeContext) {
       ) {
         forgetSettings();
         forgetShortcuts();
+        ctx.stopSessionPrefetch?.();
         await suspendAllMobileRoostReplicas();
         await ctx.disposeProviderOperations?.();
         await ctx.resetWorkspaceRepo?.();
@@ -177,7 +179,11 @@ export function registerLifecycle(ctx: RuntimeContext) {
       resumeTailReaders();
       resumeSessions();
       traceSessionResume();
-    } else ctx.stopPresence();
+    } else {
+      ctx.stopPresence();
+      void suspendAllMobileRoostReplicas();
+    }
+    ctx.refreshSessionPrefetch?.();
     return {};
   });
   channel.handle('ping', () => {
@@ -186,6 +192,7 @@ export function registerLifecycle(ctx: RuntimeContext) {
   });
   ctx.warmSession = (sessionId: string) => {
     if (!state.workspace) return;
+    ctx.cancelSessionPrefetch?.(sessionId);
     void openSession(
       sessionId,
       state.workspace,
@@ -200,6 +207,7 @@ export function registerLifecycle(ctx: RuntimeContext) {
   channel.handle(
     'openSession',
     async ({ sessionId, historyStart, historyAnchorId }) => {
+      ctx.cancelSessionPrefetch?.(sessionId);
       const result = openSession(
         sessionId,
         state.workspace,
@@ -223,11 +231,13 @@ export function registerLifecycle(ctx: RuntimeContext) {
   channel.handle('closeSession', () => {
     closeSession();
     ctx.publishSubscriptions();
+    ctx.refreshSessionPrefetch?.();
     return {};
   });
   channel.handle('releaseReserve', ({ sessionId }) => {
     releaseReserve(sessionId);
     ctx.publishSubscriptions();
+    ctx.refreshSessionPrefetch?.();
     return {};
   });
   channel.handle(
@@ -236,6 +246,7 @@ export function registerLifecycle(ctx: RuntimeContext) {
       const { workspace } = state;
       for (const id of ids) {
         if (id === current || reserved.includes(id)) continue;
+        ctx.cancelSessionPrefetch?.(id);
         void openSession(
           id,
           workspace,
@@ -246,7 +257,8 @@ export function registerLifecycle(ctx: RuntimeContext) {
           resolveTarget(id),
         );
       }
-      for (const id of reserved)
+      for (const id of reserved) {
+        ctx.cancelSessionPrefetch?.(id);
         void ensureSession(
           id,
           workspace,
@@ -255,7 +267,9 @@ export function registerLifecycle(ctx: RuntimeContext) {
           markDispatch,
           resolveTarget(id),
         ).catch(() => {});
-      if (current)
+      }
+      if (current) {
+        ctx.cancelSessionPrefetch?.(current);
         void openSession(
           current,
           workspace,
@@ -267,8 +281,9 @@ export function registerLifecycle(ctx: RuntimeContext) {
           historyStart,
           historyAnchorId,
         );
-      else closeSession();
+      } else closeSession();
       ctx.publishSubscriptions();
+      ctx.refreshSessionPrefetch?.();
       return {};
     },
   );

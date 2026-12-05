@@ -32,4 +32,18 @@ class RuntimeHealthTest {
         assertTrue(health.allowRestart(60_000))
         assertFalse(health.allowRestart(60_000))
     }
+    @Test fun needsPingSkipsRecentTrafficAndResumesAfterInterval() {
+        val health = RuntimeHealth()
+        health.started(0)
+        assertFalse(health.needsPing(5_000))
+        health.acknowledged(1_000)
+        assertFalse(health.needsPing(4_999))
+        assertTrue(health.needsPing(5_000))
+        // Any incoming traffic resets the ping window.
+        health.acknowledged(4_500)
+        assertFalse(health.needsPing(8_499))
+        assertTrue(health.needsPing(8_500))
+        health.suspend()
+        assertFalse(health.needsPing(100_000))
+    }
 }

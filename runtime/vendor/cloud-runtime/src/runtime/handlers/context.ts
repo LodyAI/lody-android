@@ -39,6 +39,10 @@ export type RuntimeState = {
   pinSections: { sections: PinSection[]; loaded: boolean };
 };
 
+export type MetaObserverBatch = {
+  readonly events?: readonly { readonly key: readonly unknown[] }[];
+};
+
 export type RuntimeContext = {
   channel: RuntimeChannel;
   state: RuntimeState;
@@ -75,7 +79,10 @@ export type RuntimeContext = {
     flock: Flock,
   ) => void;
   /** Observes the current meta replica, following it across reconnects. */
-  observeMeta: (wake: () => void) => () => void;
+  observeMeta: (
+    wake: (batch?: MetaObserverBatch) => void,
+    filter?: (batch: MetaObserverBatch) => boolean,
+  ) => () => void;
   /** Restarts the live workspace settings read, keeping the current replica. */
   refreshWorkspace: () => void;
   /** Reinitializes the workspace LoroRepo when account or workspace changes. */
@@ -89,6 +96,12 @@ export type RuntimeContext = {
   closeTodayPages?: () => void;
   /** Starts syncing a newly created session stream while its metadata write completes. */
   warmSession?: (sessionId: string) => void;
+  /** Cancels any queued or in-flight background prefetch for a session entering foreground. */
+  cancelSessionPrefetch?: (sessionId: string) => void;
+  /** Re-evaluates background prefetch eligibility after foreground or session transitions. */
+  refreshSessionPrefetch?: () => void;
+  /** Stops and clears the workspace background prefetch coordinator on scope change. */
+  stopSessionPrefetch?: () => void;
 };
 
 export function scopedWorkspaceGrant(

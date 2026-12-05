@@ -20,6 +20,17 @@ export const QuotaReason = z
   ])
   .meta({ id: 'QuotaReason' });
 
+export const CreateSessionRejectReason = z
+  .enum([
+    'workspace_payment_required',
+    'free_session_limit_reached',
+    'free_session_turn_limit_reached',
+    'metadata_not_ready',
+    'machine_not_ready',
+    'connection_switched',
+  ])
+  .meta({ id: 'CreateSessionRejectReason' });
+
 // Absent keeps the session's previous value; a boxed null clears it. The host
 // folds a bare JSON null into absent, so the null travels inside the box.
 export const ClearableString = z
@@ -88,7 +99,10 @@ export const CreateSessionResult = z
       state: z.literal('unknown'),
       session: CreatedSession.optional(),
     }),
-    z.object({ state: z.literal('rejected'), reason: QuotaReason.optional() }),
+    z.object({
+      state: z.literal('rejected'),
+      reason: CreateSessionRejectReason.optional(),
+    }),
   ])
   .meta({ id: 'CreateSessionResult' });
 
@@ -117,7 +131,17 @@ export const PinSessionParams = z
   .meta({ id: 'PinSessionParams' });
 
 export const MarkSessionReadParams = z
-  .object({ workspaceId, sessionId, lastReadAt: z.number() })
+  .object({
+    workspaceId,
+    sessionId,
+    lastReadAt: z.number().optional(),
+    seenFailedUserMsgId: z.string().min(1).optional(),
+  })
+  .refine(
+    (value) =>
+      value.lastReadAt !== undefined || value.seenFailedUserMsgId !== undefined,
+    { message: 'markSessionRead requires lastReadAt or seenFailedUserMsgId' },
+  )
   .meta({ id: 'MarkSessionReadParams' });
 
 export const MarkSessionUnreadParams = z
@@ -191,6 +215,8 @@ export const ConversationMarkdownParams = z
     participants: z.record(z.string(), z.string()),
     /** Localized header line used only when the final assistant turn is unfinished. */
     incompleteNotice: z.string(),
+    /** Optional turn ID boundary; copies turn 0 through this turn inclusive, failing if absent. */
+    throughMessageId: z.string().min(1).optional(),
   })
   .meta({ id: 'ConversationMarkdownParams' });
 
@@ -597,6 +623,15 @@ export type EditSessionResult = z.input<typeof EditSessionResult>;
 export type ControlTurnResult = z.input<typeof ControlTurnResult>;
 export type ManageMessageQueueResult = z.input<typeof ManageMessageQueueResult>;
 
+export const ForkSessionRejectReason = z
+  .enum([
+    'unsupported_provider',
+    'archived',
+    'read_only',
+    'turn_unavailable',
+    'not_ready',
+  ])
+  .meta({ id: 'ForkSessionRejectReason' });
 export const ForkSessionParams = z
   .object({
     workspaceId,
@@ -607,7 +642,13 @@ export const ForkSessionParams = z
   })
   .meta({ id: 'ForkSessionParams' });
 export const ForkSessionResult = z
-  .object({
-    state: z.enum(['ready', 'created', 'rejected', 'unknown']),
-  })
+  .discriminatedUnion('state', [
+    z.object({ state: z.literal('ready') }),
+    z.object({ state: z.literal('created') }),
+    z.object({
+      state: z.literal('rejected'),
+      reason: ForkSessionRejectReason.optional(),
+    }),
+    z.object({ state: z.literal('unknown') }),
+  ])
   .meta({ id: 'ForkSessionResult' });

@@ -31,11 +31,14 @@ export function sessionCommands(runtime, identity) {
    if (typeof sessionId !== 'string' || !sessionId) throw Error('invalid_action');
    return runtime.sessionWorkspacePath({workspaceId: current.workspaceId, sessionId});
   },
-  // A read: the transcript as Markdown (Copy as Markdown). [participants] maps userId to display name.
-  conversationMarkdown: (sessionId, participants, incompleteNotice) => {
+  // A read: the transcript as Markdown (Copy as Markdown / Copy context through a message). [participants] maps userId to display name.
+  conversationMarkdown: (sessionId, participants, incompleteNotice, throughMessageId) => {
    const current = scope();
    if (typeof sessionId !== 'string' || !sessionId || !participants || typeof participants !== 'object' || Array.isArray(participants)) throw Error('invalid_action');
-   return runtime.conversationMarkdown({workspaceId: current.workspaceId, sessionId, participants, incompleteNotice: typeof incompleteNotice === 'string' ? incompleteNotice : ''});
+   if (throughMessageId !== undefined && throughMessageId !== null && (typeof throughMessageId !== 'string' || !throughMessageId)) throw Error('invalid_action');
+   const params = {workspaceId: current.workspaceId, sessionId, participants, incompleteNotice: typeof incompleteNotice === 'string' ? incompleteNotice : ''};
+   if (typeof throughMessageId === 'string') params.throughMessageId = throughMessageId;
+   return runtime.conversationMarkdown(params);
   },
  };
 }

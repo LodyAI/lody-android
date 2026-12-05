@@ -63,6 +63,8 @@ open class LodyApplication : Application() {
         private set
     lateinit var notifications: app.lody.android.notifications.PushNotifications
         private set
+    lateinit var telemetry: app.lody.android.cloud.MobileTelemetry
+        private set
     /** Pending external or in-app conversation link waiting for auth/workspace/catalog readiness. */
     val pendingSessionLinks = MutableStateFlow<app.lody.android.home.SessionAppLink?>(null)
     /** The Schedules tab's reads and owner writes through the shared runtime. */
@@ -141,6 +143,7 @@ open class LodyApplication : Application() {
         }
         account = AccountController(CloudAuthHttp(WorkspaceModePins(java.io.File(noBackupFilesDir, "workspace-modes" + BackendEnvironment.storageSuffix + ".json")), OkHttpAuthTransport()), KeystoreCredentialStore(this), applicationScope, cache) {
             if (::notifications.isInitialized) notifications.clear()
+            if (::telemetry.isInitialized) telemetry.clear()
             pendingSessionLinks.value = null
             app.lody.android.chat.ComposerDrafts.clear(this)
             app.lody.android.chat.SessionAttachmentUploads.clearImports(this)
@@ -170,7 +173,9 @@ open class LodyApplication : Application() {
         // Keep the copies a restored pending turn still needs; only unreferenced ones expire.
         app.lody.android.chat.SessionAttachmentUploads.pruneStaleImports(this, sessionOutbox.referencedImports())
         notifications = app.lody.android.notifications.PushNotifications(this, account, applicationScope)
+        telemetry = app.lody.android.cloud.MobileTelemetry(this, account, applicationScope)
         ProcessLifecycleOwner.get().lifecycle.addObserver(notifications)
+        ProcessLifecycleOwner.get().lifecycle.addObserver(telemetry)
         ProcessLifecycleOwner.get().lifecycle.addObserver(RuntimeLifecycle(runtimeOwner, applicationScope, NetworkAvailability(this).available) {
             ConnectionTrace.mark("network_validated")
             cloud.networkAvailable()

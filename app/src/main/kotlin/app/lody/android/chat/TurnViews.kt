@@ -94,7 +94,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.pluralStringResource
@@ -110,6 +110,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lody.android.runtime.isRetryableRead
 import app.lody.android.R
 import app.lody.android.designsystem.LodyElevations
 import app.lody.android.designsystem.LodyIconSize
@@ -571,13 +572,13 @@ private fun Notice(item: TurnItem.Notice, modifier: Modifier = Modifier) {
 @Composable
 private fun Modifier.shimmer(): Modifier {
     val transition = rememberInfiniteTransition(label = "shimmer")
-    val alpha by transition.animateFloat(
+    val alpha = transition.animateFloat(
         initialValue = 1f,
         targetValue = 0.45f,
         animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse),
         label = "shimmer-alpha",
     )
-    return alpha(alpha)
+    return graphicsLayer { this.alpha = alpha.value }
 }
 
 /**
@@ -601,14 +602,17 @@ private fun StepDetailCard(entryId: String, tool: TurnItem.Tool, details: StepDe
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
     val key = "${tool.id}:${tool.status}"
-    var failed by androidx.compose.runtime.remember(key) { androidx.compose.runtime.mutableStateOf(false) }
-    val detail = details.cache[key]
-    androidx.compose.runtime.LaunchedEffect(key) {
-        if (detail != null) return@LaunchedEffect
-        try { details.cache[key] = details.fetch(entryId, tool.id) }
-        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-        catch (_: Exception) { failed = true }
+    val loaded = rememberAutoRefresh(
+        key,
+        initial = details.cache[key],
+        onError = { AutoRefreshOutcome.Failed(Unit, retryable = it.isRetryableRead()) },
+    ) {
+        val fetched = details.fetch(entryId, tool.id)
+        details.cache[key] = fetched
+        AutoRefreshOutcome.Ready(fetched)
     }
+    val detail = details.cache[key] ?: (loaded.state as? AutoRefreshState.Ready)?.value
+    val failed = loaded.state is AutoRefreshState.Failed && detail == null
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(LodySpacing.md)
     androidx.compose.foundation.layout.Column(
         modifier
@@ -839,27 +843,17 @@ internal fun WorkspaceChangesSheet(
 ) {
     val colors = LodyTheme.colors
     val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var attempt by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    var state by androidx.compose.runtime.remember {
-        androidx.compose.runtime.mutableStateOf<WorkspaceFiles>(
-            initial?.let { changes ->
-                WorkspaceFiles.Ready(changes.files.map { ChangedFile(it.path, it.added, it.removed) })
-            } ?: WorkspaceFiles.Loading,
-        )
-    }
     var diffOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(attempt) {
-        if (attempt == 0 && initial != null) return@LaunchedEffect
-        diffOpen = false
-        state = WorkspaceFiles.Loading
-        state = try {
-            when (val changes = loadChanges()) {
-                is app.lody.android.runtime.WorkspaceChanges.Ready ->
-                    WorkspaceFiles.Ready(changes.files.map { ChangedFile(it.path, it.added, it.removed) })
-                is app.lody.android.runtime.WorkspaceChanges.Unavailable -> WorkspaceFiles.Unavailable(changes.reason)
-            }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-        catch (_: Exception) { WorkspaceFiles.Unavailable(null) }
+    val loaded = rememberAutoRefresh<List<ChangedFile>, String?>(
+        initial = initial?.let { changes -> changes.files.map { ChangedFile(it.path, it.added, it.removed) } },
+        onError = { AutoRefreshOutcome.Failed(null, retryable = it.isRetryableRead()) },
+    ) {
+        when (val changes = loadChanges()) {
+            is app.lody.android.runtime.WorkspaceChanges.Ready ->
+                AutoRefreshOutcome.Ready(changes.files.map { ChangedFile(it.path, it.added, it.removed) })
+            is app.lody.android.runtime.WorkspaceChanges.Unavailable ->
+                AutoRefreshOutcome.Failed(changes.reason, retryable = workspaceUnavailableRetryable(changes.reason))
+        }
     }
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -873,22 +867,22 @@ internal fun WorkspaceChangesSheet(
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
     ) {
         Box(Modifier.fillMaxWidth().fillMaxHeight(sheetHeightFraction())) {
-            when (val current = state) {
-                WorkspaceFiles.Loading -> Box(
+            when (val current = loaded.state) {
+                AutoRefreshState.Loading -> Box(
                     Modifier.fillMaxSize().padding(top = SheetHeaderRowHeight),
                     contentAlignment = Alignment.Center,
                 ) { app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodySize.controlLg)) }
-                is WorkspaceFiles.Unavailable -> Column(
+                is AutoRefreshState.Failed -> Column(
                     Modifier.fillMaxSize().padding(top = SheetHeaderRowHeight)
                         .padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg),
                     verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
                 ) {
                     Text(
-                        stringResource(workspaceUnavailableMessage(current.reason)),
+                        stringResource(workspaceUnavailableMessage(current.error)),
                         style = LodyTheme.typography.subhead, color = colors.textSecondary,
                     )
                 }
-                is WorkspaceFiles.Ready -> if (uncommitted && current.files.isEmpty()) {
+                is AutoRefreshState.Ready -> if (uncommitted && current.value.isEmpty()) {
                     Text(
                         stringResource(R.string.chat_diff_no_uncommitted_changes),
                         style = LodyTheme.typography.subhead, color = colors.textSecondary,
@@ -896,7 +890,7 @@ internal fun WorkspaceChangesSheet(
                             .padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg),
                     )
                 } else ChangedFilesContent(
-                    current.files,
+                    current.value,
                     loadDiff,
                     Modifier.fillMaxSize(),
                     listTopPadding = SheetHeaderRowHeight,
@@ -904,8 +898,8 @@ internal fun WorkspaceChangesSheet(
             }
             if (!diffOpen) WorkspaceSheetHeader(
                 title = stringResource(if (uncommitted) R.string.workspace_changes_title_uncommitted else R.string.workspace_changes_title),
-                refreshEnabled = state !is WorkspaceFiles.Loading,
-                onRefresh = { attempt++ },
+                refreshEnabled = loaded.state !is AutoRefreshState.Loading,
+                onRefresh = { diffOpen = false; loaded.refresh() },
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         }
@@ -981,12 +975,6 @@ private fun WorkspaceRefreshButton(enabled: Boolean, onClick: () -> Unit) {
     }
 }
 
-private sealed interface WorkspaceFiles {
-    data object Loading : WorkspaceFiles
-    data class Unavailable(val reason: String?) : WorkspaceFiles
-    data class Ready(val files: List<ChangedFile>) : WorkspaceFiles
-}
-
 /** The file list and the slide to one file's diff, shared by the turn and working-tree sheets. */
 @Composable
 private fun ChangedFilesContent(
@@ -1038,7 +1026,7 @@ private fun ChangedFilesContent(
                 }
             }
             files.forEachIndexed { index, file ->
-                item(key = file.path) {
+                item(key = "file:$index:${file.path}") {
                     val segment = when {
                         files.size == 1 -> Segment.Only
                         index == 0 -> Segment.First
@@ -1098,35 +1086,33 @@ private fun DiffPage(
     val code = type.footnote.copy(fontFamily = type.code.fontFamily)
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    var attempt by remember(path) { mutableStateOf(0) }
-    var state by remember(path) { mutableStateOf<DiffState>(DiffState.Loading) }
-    var loadedCounts by remember(path) { mutableStateOf<Pair<Int, Int>?>(null) }
+    val loaded = rememberAutoRefresh<DiffContent, String?>(
+        path,
+        onError = { AutoRefreshOutcome.Failed(null, retryable = it.isRetryableRead()) },
+    ) {
+        val diff = loadDiff(path)
+        val counts = if (diff.added != null && diff.removed != null) diff.added to diff.removed else null
+        val before = diff.oldText
+        val after = diff.newText
+        when {
+            diff.unavailable != null ->
+                AutoRefreshOutcome.Failed(diff.unavailable, retryable = diffUnavailableRetryable(diff.unavailable))
+            diff.tooLarge -> AutoRefreshOutcome.Ready(DiffContent.TooLarge(counts))
+            before == null || after == null -> AutoRefreshOutcome.Ready(DiffContent.Binary(counts))
+            else -> {
+                val result = withContext(Dispatchers.Default) { LineDiff.compute(before, after) }
+                AutoRefreshOutcome.Ready(if (result.tooLarge) DiffContent.TooLarge(counts) else DiffContent.Ready(diff, result, counts))
+            }
+        }
+    }
     var style by remember { mutableStateOf(DiffPreferences.style(context)) }
     var wrap by remember { mutableStateOf(DiffPreferences.wrap(context)) }
     var menuOpen by remember { mutableStateOf(false) }
     var previewing by rememberSaveable(path) { mutableStateOf(false) }
-    LaunchedEffect(path, attempt) {
-        loadedCounts = null
-        state = DiffState.Loading
-        state = try {
-            val diff = loadDiff(path)
-            val before = diff.oldText
-            val after = diff.newText
-            if (diff.added != null && diff.removed != null) loadedCounts = diff.added to diff.removed
-            when {
-                diff.unavailable != null -> DiffState.Unavailable(diff.unavailable)
-                diff.tooLarge -> DiffState.TooLarge
-                before == null || after == null -> DiffState.Binary
-                else -> {
-                    val result = withContext(Dispatchers.Default) { LineDiff.compute(before, after) }
-                    if (result.tooLarge) DiffState.TooLarge else DiffState.Ready(diff, result)
-                }
-            }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-        catch (_: Exception) { DiffState.Unavailable(null) }
-    }
     BackHandler(enabled = previewing) { previewing = false }
-    val ready = state as? DiffState.Ready
+    val loadedContent = (loaded.state as? AutoRefreshState.Ready)?.value
+    val ready = loadedContent as? DiffContent.Ready
+    val loadedCounts = loadedContent?.counts
     val previewText = ready?.diff?.newText
     if (previewing && previewText != null) {
         FilePreviewPage(path, previewText) { previewing = false }
@@ -1146,34 +1132,31 @@ private fun DiffPage(
         else -> null
     }
     Box(Modifier.fillMaxSize()) {
-        androidx.compose.animation.Crossfade(state, label = "diff-state", modifier = Modifier.fillMaxSize()) { current ->
+        androidx.compose.animation.Crossfade(loaded.state, label = "diff-state", modifier = Modifier.fillMaxSize()) { current ->
             when (current) {
-                DiffState.Loading -> Box(
+                AutoRefreshState.Loading -> Box(
                     Modifier.fillMaxWidth().padding(top = SheetHeaderRowHeight).padding(LodySpacing.xl),
                     contentAlignment = Alignment.Center,
                 ) {
                     app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodySize.controlLg))
                 }
-                DiffState.Binary, DiffState.TooLarge -> Text(
-                    stringResource(if (current == DiffState.Binary) R.string.chat_diff_binary else R.string.chat_diff_too_large),
-                    style = type.subhead, color = colors.textSecondary,
-                    modifier = Modifier.padding(top = SheetHeaderRowHeight).padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg),
-                )
-                is DiffState.Unavailable -> Column(
+                is AutoRefreshState.Failed -> Column(
                     Modifier.padding(top = SheetHeaderRowHeight).padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg),
                     verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
                 ) {
                     Text(
-                        stringResource(diffUnavailableMessage(current.reason)),
+                        stringResource(diffUnavailableMessage(current.error)),
                         style = type.subhead, color = colors.textSecondary,
                     )
-                    if (diffUnavailableRetryable(current.reason)) {
-                        app.lody.android.designsystem.LodyTextButton(onClick = { attempt++ }) {
-                            Text(stringResource(R.string.chat_retry))
-                        }
-                    }
                 }
-                is DiffState.Ready -> ReadyDiff(current.result, style, wrap, code, SheetHeaderRowHeight)
+                is AutoRefreshState.Ready -> when (val content = current.value) {
+                    is DiffContent.Binary, is DiffContent.TooLarge -> Text(
+                        stringResource(if (content is DiffContent.Binary) R.string.chat_diff_binary else R.string.chat_diff_too_large),
+                        style = type.subhead, color = colors.textSecondary,
+                        modifier = Modifier.padding(top = SheetHeaderRowHeight).padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg),
+                    )
+                    is DiffContent.Ready -> ReadyDiff(content.result, style, wrap, code, SheetHeaderRowHeight)
+                }
             }
         }
         if (ready != null) {
@@ -1540,12 +1523,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.diffRows(
 /** Split source-width text: both panes read one offset, so they stay aligned while dragged. */
 private data class SplitScroll(val offset: State<Float>)
 
-private sealed interface DiffState {
-    data object Loading : DiffState
-    data class Unavailable(val reason: String?) : DiffState
-    data object Binary : DiffState
-    data object TooLarge : DiffState
-    data class Ready(val diff: app.lody.android.runtime.FileDiff, val result: LineDiff.Result) : DiffState
+private sealed interface DiffContent {
+    val counts: Pair<Int, Int>?
+    data class Binary(override val counts: Pair<Int, Int>?) : DiffContent
+    data class TooLarge(override val counts: Pair<Int, Int>?) : DiffContent
+    data class Ready(
+        val diff: app.lody.android.runtime.FileDiff,
+        val result: LineDiff.Result,
+        override val counts: Pair<Int, Int>?,
+    ) : DiffContent
 }
 
 @Composable
@@ -1992,7 +1978,7 @@ internal fun TasksSheet(tasks: List<TurnItem.Task>, onDismiss: () -> Unit) {
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(top = LodySpacing.xs, bottom = LodySpacing.xl),
                 ) {
                     visible.forEachIndexed { index, task ->
-                        item(key = task.id) {
+                        item(key = "task:$index:${task.id}") {
                             TaskRow(
                                 task,
                                 Modifier.animateItem().cardSegment(
@@ -2045,8 +2031,8 @@ private fun TaskRun(task: TurnItem.Task, onBack: () -> Unit) {
                 )
             }
         }
-        for (step in task.steps) {
-            item(key = step.id) {
+        task.steps.forEachIndexed { index, step ->
+            item(key = "step:$index:${step.id}") {
                 when (step) {
                     is TurnItem.Tool -> ToolStep(step, task.running && step == task.steps.last(), Modifier.animateItem())
                     is TurnItem.Text -> Text(step.text, style = type.subhead, color = colors.textPrimary, modifier = Modifier.animateItem().padding(horizontal = TranscriptMargin, vertical = LodySpacing.xs))

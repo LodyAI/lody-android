@@ -354,6 +354,97 @@ class CatalogRepositoryTest {
   repo.disconnect()
  }
 
+ @Test fun recoverConnectionWakesUnusableAndCatalogLimitLeasesPreservesHealthyAndSkipsE2ee()=runTest {
+  val e2ee=Workspace("secret","Secret",contentMode=WorkspaceContentMode.E2EE)
+  user=user.copy(workspaces=user.workspaces+e2ee)
+  val store=Store(AccountContext(user))
+  val account=account(backgroundScope,store){ShortLivedGrant("short","https://streams.example.org",60)}
+  account.restore().join()
+  val runtimes=mutableListOf<Runtime>()
+  val owner=RuntimeOwner({Runtime(it).also(runtimes::add)},StandardTestDispatcher(testScheduler))
+  val repo=CatalogRepository(account,owner,backgroundScope,store){_,_->};runCurrent()
+
+  // Healthy READY / STARTING / SUSPENDED leases are preserved.
+  repo.select(user.workspaces[0]).join();runCurrent()
+  val first=runtimes.last()
+  for (phase in listOf(RuntimePhase.READY,RuntimePhase.STARTING,RuntimePhase.SUSPENDED)) {
+   first.status.value=RuntimeStatus(phase,1);runCurrent()
+   repo.recoverConnection();runCurrent()
+   assertEquals("phase=$phase must keep lease",1,runtimes.size)
+  }
+
+  // STOPPED lease wakes even when CatalogRepository phase is DISCONNECTED (not UNAVAILABLE).
+  first.status.value=RuntimeStatus(RuntimePhase.STOPPED,1);runCurrent()
+  assertEquals(ConnectionPhase.DISCONNECTED,repo.state.value.phase)
+  repo.recoverConnection();runCurrent()
+  assertEquals(2,runtimes.size)
+
+  // FAILED lease wakes.
+  val second=runtimes.last()
+  second.status.value=RuntimeStatus(RuntimePhase.FAILED,1);runCurrent()
+  repo.recoverConnection();runCurrent()
+  assertEquals(3,runtimes.size)
+
+  // Terminal catalog_limit wakes even while runtime stays READY.
+  val third=runtimes.last()
+  third.source.emit(RuntimeEvent.SyncFailed("catalog_limit"));runCurrent()
+  assertEquals(RuntimePhase.READY,owner.state.value.status.phase)
+  repo.recoverConnection();runCurrent()
+  assertEquals(4,runtimes.size)
+
+  // Blocked E2EE workspace has no lease, and recoverConnection must never re-select it.
+  repo.select(e2ee).join();runCurrent()
+  assertNull(owner.state.value.scope)
+  assertEquals("workspace_e2ee_unsupported",repo.state.value.failure)
+  repo.recoverConnection();runCurrent()
+  assertEquals(4,runtimes.size)
+  assertNull(owner.state.value.scope)
+  assertEquals("workspace_e2ee_unsupported",repo.state.value.failure)
+  repo.disconnect()
+ }
+
+ @Test fun foregroundCacheWritesThrottleBurstsAndFlushOnSuspendOrInterval()=runTest {
+  var writeCount=0
+  val backing=Store(AccountContext(user))
+  val countingStore=object:CatalogStore by backing {
+   override suspend fun write(scope:RuntimeScope,catalog:SavedCatalog) {
+    writeCount++
+    backing.write(scope,catalog)
+   }
+  }
+  val account=account(backgroundScope,backing){ShortLivedGrant("short","https://streams.example.org",60)}
+  account.restore().join()
+  val runtimes=mutableListOf<Runtime>()
+  val owner=RuntimeOwner({Runtime(it).also(runtimes::add)},StandardTestDispatcher(testScheduler))
+  val repo=CatalogRepository(account,owner,backgroundScope,countingStore,persistIntervalMs=15_000L){_,_->};runCurrent()
+  repo.select(user.workspaces[0]).join();runCurrent()
+  val runtime=runtimes.last()
+
+  // First confirmed sync persists immediately.
+  runtime.source.emit(RuntimeEvent.CatalogUpdated(snapshot));runtime.source.emit(RuntimeEvent.Synced(50,1));runCurrent()
+  assertEquals(1,writeCount);assertEquals(50L,backing.values[key]!!.snapshot.revision)
+
+  // Rapid burst of updates coalesces without immediate extra disk writes.
+  for (rev in 51L..55L) {
+   runtime.source.emit(RuntimeEvent.CatalogUpdated(snapshot.copy(revision=rev,projects=listOf(CatalogProject("p$rev","m","P$rev","/p$rev")))))
+   runtime.source.emit(RuntimeEvent.Synced(rev,1));runCurrent()
+  }
+  assertEquals(1,writeCount)
+  assertEquals(55L,repo.state.value.revision)
+
+  // Advancing past persistIntervalMs flushes only the latest revision once.
+  advanceTimeBy(15_000L);runCurrent()
+  assertEquals(2,writeCount);assertEquals(55L,backing.values[key]!!.snapshot.revision)
+
+  // Entering SUSPENDED flushes any pending foreground update immediately without waiting 15s.
+  runtime.source.emit(RuntimeEvent.CatalogUpdated(snapshot.copy(revision=56,projects=emptyList())))
+  runtime.source.emit(RuntimeEvent.Synced(56,1));runCurrent()
+  assertEquals(2,writeCount)
+  runtime.status.value=RuntimeStatus(RuntimePhase.SUSPENDED,1);runCurrent()
+  assertEquals(3,writeCount);assertEquals(56L,backing.values[key]!!.snapshot.revision)
+  repo.disconnect()
+ }
+
  private suspend fun MutableSharedFlow<RuntimeEmission>.emit(event: RuntimeEvent) { emit(RuntimeEmission(1, event)) }
 
 }

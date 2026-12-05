@@ -52,15 +52,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.text.BreakIterator
 import app.lody.android.R
 import app.lody.android.designsystem.LodyButton
@@ -293,27 +298,57 @@ internal fun QuotableSelection(modifier: Modifier = Modifier, content: @Composab
 private val QuoteMenuKey = Any()
 
 /**
- * A quoted snapshot: a leading bar and secondary text, clipped to [maxLines] when given. Assistive
- * tech reads the shown text, as iOS's truncated label; the full snapshot lives behind a tap.
+ * A quoted snapshot: a leading bar and secondary text, clipped to [maxLines] when given. With
+ * [linked] the text reads as the Web quote link (iOS system link ink, underlined a little under
+ * the glyphs); the sheets and composer keep the secondary ink. Assistive tech reads the shown text,
+ * as iOS's truncated label; the full snapshot lives behind a tap.
  */
 @Composable
 internal fun QuoteSnapshot(
     snapshot: String,
     modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
+    linked: Boolean = false,
     onOverflow: (Boolean) -> Unit = {},
 ) {
     val colors = LodyTheme.colors
+    // The bubble clips this row to a rounded rect, and the last line's underline sits just below
+    // the text bounds; reserve that strip so the final line keeps its underline too.
+    val underlineReserve = with(LocalDensity.current) { QuoteUnderlineOffset.toDp() + QuoteUnderlineStroke.toDp() }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val underline = if (linked) Modifier.drawBehind {
+        val result = layout ?: return@drawBehind
+        val stroke = QuoteUnderlineStroke.toPx()
+        for (line in 0 until result.lineCount) {
+            val baseline = result.getLineBaseline(line)
+            drawLine(
+                colors.textQuoteLink,
+                Offset(result.getLineLeft(line), baseline + QuoteUnderlineOffset.toPx()),
+                Offset(result.getLineRight(line), baseline + QuoteUnderlineOffset.toPx()),
+                strokeWidth = stroke,
+            )
+        }
+    } else Modifier
     Row(modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
         Box(Modifier.width(QuoteBarWidth).fillMaxHeight().background(colors.borderStrong, RoundedCornerShape(LodyRadius.full)))
         Text(
-            snapshot, style = LodyTheme.typography.reading, color = colors.textSecondary,
+            snapshot, style = LodyTheme.typography.reading,
+            color = if (linked) colors.textQuoteLink else colors.textSecondary,
             maxLines = maxLines, overflow = TextOverflow.Ellipsis,
-            onTextLayout = { onOverflow(it.hasVisualOverflow) },
-            modifier = Modifier.weight(1f, fill = false),
+            onTextLayout = {
+                layout = it
+                onOverflow(it.hasVisualOverflow)
+            },
+            modifier = Modifier.weight(1f, fill = false)
+                .then(if (linked) Modifier.padding(bottom = underlineReserve) else Modifier)
+                .then(underline),
         )
     }
 }
+
+/** Room under the baseline before a quote link's underline, so the line does not touch the glyphs. */
+private val QuoteUnderlineOffset = 6.sp
+private val QuoteUnderlineStroke = 1.sp
 
 internal val QuoteBarWidth = LodyStroke.focus + LodyStroke.default
 

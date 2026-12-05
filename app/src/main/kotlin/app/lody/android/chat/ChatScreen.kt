@@ -210,6 +210,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     proposalRefresh: Int = 0,
     /** Local unsent Tab (Web draftTabs): skips remote observation and creates the Tab on first send. */
     isDraftTab: Boolean = false,
+    /** True when the conversation was unread at entry so the transcript opens at the last user bubble. */
+    enteredUnread: Boolean = false,
     onNewTab: ((CatalogSession) -> Unit)? = null,
     onSubmitDraftTab: ((CreateRequest) -> Unit)? = null,
     /** Appends this conversation as a Today note mention; null hides the action. */
@@ -219,18 +221,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     /** Routes in-app `https://lody.ai/<ws>/sessions/<id>` and `lody://session/...` links natively. */
     onOpenSessionLink: ((app.lody.android.home.SessionAppLink) -> Unit)? = null,
 ) {
-    var retry by remember(id, scope) { mutableIntStateOf(0) }
     var status by remember(id, scope) { mutableStateOf("syncing") }
     var liveStatus by remember(id, scope) { mutableStateOf<app.lody.android.runtime.LiveSessionStatus?>(null) }
     var sendReady by remember(id, scope) { mutableStateOf(false) }
     var controlReady by remember(id, scope) { mutableStateOf(false) }
-    var manualReconnect by remember(id, scope) { mutableStateOf(false) }
     var connectingShown by remember(id, scope) { mutableStateOf(false) }
     LaunchedEffect(scope, id, status) {
-        if (status == "live" || status in ChatPausedStatuses) {
+        if (status == "live") {
             connectingShown = false
-            manualReconnect = false
-        } else if (manualReconnect) {
+        } else if (status in ChatDisconnectedStatuses) {
             connectingShown = true
         } else {
             connectingShown = false
@@ -265,6 +264,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var forgetId by remember(id, scope) { mutableStateOf<String?>(null) }
     var forgotten by remember(id, scope) { mutableStateOf(emptySet<String>()) }
     val draftContext = LocalContext.current.applicationContext
+    var scrollToLatest by remember(id, scope) { mutableIntStateOf(0) }
     var prompt by rememberSaveable(id) { mutableStateOf(if (persistDraft) ComposerDrafts.read(draftContext, scope, ComposerDrafts.session(id)) else "") }
     // Kept on the device until sent, so leaving the page or the app dying keeps the typed text.
     LaunchedEffect(scope, id, prompt, queueEdit) { if (persistDraft && queueEdit == null) ComposerDrafts.write(draftContext, scope, ComposerDrafts.session(id), prompt) }
@@ -304,7 +304,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // record's creation is dropped (iOS `dropCreation`), so the conversation is observable.
     val deferObserve = isDraftTab || (creation != null &&
         creation.phase in setOf("creating", "waiting", "sending", "failed"))
-    LaunchedEffect(scope, id, retry, deferObserve) {
+    val connectionClosedOrDraft = context.session?.isTabClosed == true || isDraftTab
+    LaunchedEffect(scope, id, deferObserve, connectionClosedOrDraft) {
         if (deferObserve) return@LaunchedEffect
         val repair = QuickJsMarkdownRepair.fromAssets(appContext)
         val rendered = mutableMapOf<String, Pair<SessionMessage, ChatEntry>>()
@@ -319,6 +320,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 id,
                 historyStart = { readableSnapshot?.historyStart },
                 historyAnchorId = { readableSnapshot?.historyAnchorId },
+                autoReconnect = !connectionClosedOrDraft,
             ).conflate().collect { received ->
                 val snapshot = received.shown(readableSnapshot)
                 if (received.readable) readableSnapshot = received
@@ -854,7 +856,57 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             }
         }
     }
-    val messageActions = rememberMessageActions(repository, scope, id, messages, status == "live" && canSend && session?.status !in RunningStatuses, onSelectTab)
+    val resources = LocalContext.current.resources
+    val markdownCopyStrings = remember(resources) { object : MarkdownCopyStrings {
+        override val copied = resources.getString(R.string.session_copy_markdown_copied)
+        override fun overBudget(thousands: Int) = resources.getString(R.string.session_copy_markdown_over_budget, thousands)
+        override fun trimmed(joinedParts: String) = resources.getString(R.string.session_copy_markdown_trimmed, joinedParts)
+        override val toolCalls = resources.getString(R.string.session_copy_trim_tool_calls)
+        override val thinking = resources.getString(R.string.session_copy_trim_thinking)
+        override val terminal = resources.getString(R.string.session_copy_trim_terminal)
+        override fun toolResults(count: Int) = resources.getQuantityString(R.plurals.session_copy_trim_tool_results, count, count)
+    } }
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT
+    val listJoiner = remember(locale) { android.icu.text.ListFormatter.getInstance(locale) }
+    fun copyToClipboard(value: String) {
+        (appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(null, value))
+    }
+    suspend fun copyConversationMarkdown(throughMessageId: String? = null): Boolean {
+        return try {
+            val participants = members.mapValues { it.value.name }.toMutableMap()
+            context.me?.let { participants[it.id] = it.name }
+            when (val result = repository.conversationMarkdown(scope, id, participants, resources.getString(R.string.session_copy_markdown_incomplete), throughMessageId)) {
+                ConversationMarkdownResult.Empty -> {
+                    coroutines.launch { snackbar.showSnackbar(resources.getString(R.string.session_copy_markdown_empty)) }
+                    false
+                }
+                is ConversationMarkdownResult.Ready -> {
+                    // The runtime ships the whole transcript when the text alone is over
+                    // budget; a clip that size can exceed the binder transaction limit.
+                    if (clipboardTextTooLarge(result.markdown)) {
+                        coroutines.launch { snackbar.showSnackbar(resources.getString(R.string.chat_diff_copy_too_large)) }
+                        false
+                    } else {
+                        copyToClipboard(result.markdown)
+                        val notice = describeMarkdown(result, markdownCopyStrings) { parts -> listJoiner.format(*parts.toTypedArray()) }
+                        coroutines.launch { snackbar.showSnackbar(notice) }
+                        true
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            coroutines.launch { snackbar.showSnackbar(resources.getString(R.string.session_copy_markdown_failed)) }
+            false
+        }
+    }
+    val messageActions = rememberMessageActions(
+        repository, scope, id, messages,
+        status == "live" && canSend && session?.status !in RunningStatuses,
+        onSelectTab,
+        onCopyContextMarkdown = { turnId -> copyConversationMarkdown(throughMessageId = turnId) },
+    )
     val running = session?.status in RunningStatuses || pending.any { it.delivery == Delivery.Sending || it.delivery == Delivery.Waiting }
     val hasStreamingAssistant = messages.lastOrNull { it.role != "user" }?.streaming == true
     val queuedBehavior = AppPreferences.queuedMessageBehavior(appContext)
@@ -993,6 +1045,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         )
         chosen = false
         pickedMcpIds = null
+        if (!running) scrollToLatest++
         Unit
     }
     // Failure rows (iOS `ChatErrorCell`): Retry continues the latest recoverable failure with
@@ -1086,7 +1139,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // @ references (iOS `ChatMentionPanel`, Notion-style): every category is read once the
     // conversation is live (or from its parent session for a local draft Tab).
     val mentionSession = if (isDraftTab) context.relatedSessions.firstOrNull { it.id == session?.parentSessionId } ?: session else session
-    LaunchedEffect(scope, id, status == "live" || isDraftTab, mentionSession?.id, mentionSession?.cliType, mentionSession?.agentType) {
+    var mentionReload by remember(scope, id) { mutableIntStateOf(0) }
+    OnForegroundReturn {
+        if (!mentions.allComplete) mentionReload += 1
+    }
+    LaunchedEffect(scope, id, status == "live" || isDraftTab, mentionSession?.id, mentionSession?.cliType, mentionSession?.agentType, mentionReload) {
         if (mentionSession == null || (status != "live" && !isDraftTab)) return@LaunchedEffect
         mentions.load(scope) { category -> repository.mentions(scope, category, mentionSession) }
     }
@@ -2125,8 +2182,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             }
         }
     }
-    val listState = rememberTranscriptListState(initialFirstVisibleItemIndex = Int.MAX_VALUE)
-    var scrollToLatest by remember { mutableIntStateOf(0) }
+    val listState = rememberTranscriptListState(
+        initialFirstVisibleItemIndex = if (enteredUnread) 0 else Int.MAX_VALUE,
+    )
     val atLatest by remember { derivedStateOf { !listState.canScrollForward } }
     val headerHeight = LodySize.controlLg + LodySpacing.md
     var containerHeightPx by remember { mutableIntStateOf(0) }
@@ -2243,6 +2301,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             }) else null,
                             shareSelection = transcriptShareSelection,
                             liveStatusLabel = liveStatusLabel,
+                            initialUnreadAnchor = enteredUnread,
+                            entriesSynchronized = status == "live",
                         ) }
                 }
                 }
@@ -2254,9 +2314,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     ScopedOverlayVisibility({ overlayCrowded.value }) {
                         Box(Modifier.zIndex(1f).fillMaxWidth().padding(bottom = LodySpacing.sm)) {
                             if (connectionSlot != null) {
-                                val paused = connectionSlot == "paused"
                                 val statusLabel = when (connectionSlot) {
-                                    "paused" -> stringResource(R.string.chat_connection_paused)
                                     "connecting" -> liveStatusLabel ?: stringResource(R.string.chat_connection_connecting)
                                     else -> ""
                                 }
@@ -2265,11 +2323,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                         .align(Alignment.BottomCenter)
                                         .padding(horizontal = TranscriptMargin)
                                         .lodyFloatingCapsule(surfaceAlpha = LodyOpacity.floatingSurface)
-                                        .then(if (paused) Modifier.clickable(role = Role.Button) {
-                                            manualReconnect = true
-                                            connectingShown = true
-                                            retry++
-                                        } else Modifier)
                                         .padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs + LodySpacing.xxs)
                                         .semantics { contentDescription = statusLabel },
                                 ) {
@@ -2494,21 +2547,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             // members get only the rows the conversation allows.
             var renameOpen by remember(scope, id) { mutableStateOf(false) }
             var deleteOpen by remember(scope, id) { mutableStateOf(false) }
-            val resources = LocalContext.current.resources
-            val markdownCopyStrings = remember(resources) { object : MarkdownCopyStrings {
-                override val copied = resources.getString(R.string.session_copy_markdown_copied)
-                override fun overBudget(thousands: Int) = resources.getString(R.string.session_copy_markdown_over_budget, thousands)
-                override fun trimmed(joinedParts: String) = resources.getString(R.string.session_copy_markdown_trimmed, joinedParts)
-                override val toolCalls = resources.getString(R.string.session_copy_trim_tool_calls)
-                override val thinking = resources.getString(R.string.session_copy_trim_thinking)
-                override val terminal = resources.getString(R.string.session_copy_trim_terminal)
-                override fun toolResults(count: Int) = resources.getQuantityString(R.plurals.session_copy_trim_tool_results, count, count)
-            } }
-            val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT
-            val listJoiner = remember(locale) { android.icu.text.ListFormatter.getInstance(locale) }
-            fun copyToClipboard(value: String) {
-                (appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(null, value))
-            }
             val workspaceSlug = accountState.account?.workspaces?.firstOrNull { it.id == scope.workspaceId }?.slug
             val canManageMore = !isDraftTab && !creationUnconfirmed && context.session != null && !context.readOnly
             // The runtime deletes the conversation and its direct Tabs (not separately opened sessions)
@@ -2553,29 +2591,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     }
                 },
                 onMarkdown = {
-                    coroutines.launch {
-                        try {
-                            val participants = members.mapValues { it.value.name }.toMutableMap()
-                            context.me?.let { participants[it.id] = it.name }
-                            when (val result = repository.conversationMarkdown(scope, id, participants, resources.getString(R.string.session_copy_markdown_incomplete))) {
-                                ConversationMarkdownResult.Empty -> snackbar.showSnackbar(resources.getString(R.string.session_copy_markdown_empty))
-                                is ConversationMarkdownResult.Ready -> {
-                                    // The runtime ships the whole transcript when the text alone is over
-                                    // budget; a clip that size can exceed the binder transaction limit.
-                                    if (clipboardTextTooLarge(result.markdown)) {
-                                        snackbar.showSnackbar(resources.getString(R.string.chat_diff_copy_too_large))
-                                    } else {
-                                        copyToClipboard(result.markdown)
-                                        snackbar.showSnackbar(describeMarkdown(result, markdownCopyStrings) { parts -> listJoiner.format(*parts.toTypedArray()) })
-                                    }
-                                }
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            snackbar.showSnackbar(resources.getString(R.string.session_copy_markdown_failed))
-                        }
-                    }
+                    coroutines.launch { copyConversationMarkdown(throughMessageId = null) }
                 },
                 onUrl = {
                     coroutines.launch {
@@ -2857,10 +2873,11 @@ internal fun quotaFailure(reason: String?): Int? = when (reason) {
     else -> null
 }
 
-/** Copy for a new chat's first turn refused for an MCP reason that names its cause. */
+/** Copy for a new chat's first turn or creation refused for an explicit reason that names its cause. */
 internal fun creationFailure(reason: String?): Int? = when (reason) {
     "mcp_catalog_unavailable" -> R.string.chat_error_mcp_catalog
     "mcp_connection_missing" -> R.string.chat_error_mcp_connection
+    "metadata_not_ready", "machine_not_ready", "connection_switched" -> R.string.files_error_not_ready
     else -> null
 }
 
@@ -2889,12 +2906,10 @@ private const val UncommittedCacheTtlMs = 5_000L
 /** The conversation page's Status view actions; [tier] decides which apply. */
 internal class StatusMenu(val settle: Boolean, val focus: Boolean, val onLater: () -> Unit, val onSettle: () -> Unit, val onFocus: () -> Unit)
 
-private val ChatPausedStatuses = setOf("offline", "failed", "stopped")
-
 /**
  * Matches iOS `SessionController+Send.connection(_:)` and `ChatOverlay.slot(connection:liveStatus:)`:
- * hidden while live or inside the 4 s grace window, `"paused"` on terminal/offline feed status, and
- * `"connecting"` once the grace window elapses (or after manual reconnect).
+ * hidden while live or inside the 4 s grace window, and `"connecting"` while auto-reconnecting
+ * from a disconnected status or once the grace window elapses (never a tap-to-resync state).
  */
 internal fun chatConnectionOverlaySlot(
     closedOrDraft: Boolean,
@@ -2903,7 +2918,7 @@ internal fun chatConnectionOverlaySlot(
 ): String? = when {
     closedOrDraft -> null
     status == "live" -> null
-    status in ChatPausedStatuses -> "paused"
+    status in ChatDisconnectedStatuses -> "connecting"
     connectingShown -> "connecting"
     else -> null
 }
@@ -4418,14 +4433,14 @@ private fun LinkedPullRequestSheet(
     onDismiss: () -> Unit,
 ) {
     val reference = remember(link, known) { link.reference(known) }
-    var details by remember(link) { mutableStateOf<PullRequestDetails?>(null) }
-    var failed by remember(link) { mutableStateOf(false) }
-    LaunchedEffect(link) {
-        try { details = load() }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { failed = true }
+    val loaded = rememberAutoRefresh(
+        link,
+        onError = { AutoRefreshOutcome.Failed(Unit, retryable = it.isRetryableRead()) },
+    ) {
+        AutoRefreshOutcome.Ready(load())
     }
-    val current = details
+    val current = (loaded.state as? AutoRefreshState.Ready)?.value
+    val failed = loaded.state is AutoRefreshState.Failed
     // Until GitHub answers, the catalog's entry (status empty when the session never reported it).
     val pr = current?.let { reference.copy(status = it.status, merge = it.merge) } ?: reference
     val note = when {

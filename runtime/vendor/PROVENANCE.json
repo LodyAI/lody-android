@@ -878,5 +878,87 @@
       "src/runtime/session.ts"
     ],
     "note": "Tracks bounded per-session transient rpcDeliveredTurns on machine RPC acceptance (session/dispatch-turn, session/steer, session/edit-and-resend) with immediate foreground re-emit, and projects a display-only delivered overlay on pending / pending_apply user entries when RPC-acked, steer-accepted, or already replied to by an assistant turn without mutating durable CRDT status. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
+  },
+  "transcriptDuplicateIdHardening": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "32c2234fe12eff6b0fea5058cb27595df30deeac",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/286",
+    "files": [
+      "src/runtime/project.ts",
+      "src/runtime/operation-presentation.ts"
+    ],
+    "note": "Deduplicates projected entry IDs across history and activeQueued, deduplicates itemIds within entries and subagent runs (guarding empty/duplicate toolCallId), coerces scalar fields and permission options in project.ts, and guards missing/duplicate deliveryId, status, and item.error in operation-presentation.ts. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
+  },
+  "createSessionReadinessWait": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "66130de87245f27368c3d322f623febb035a27df",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/285",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/sessions.ts",
+      "src/runtime/handlers/sessions.ts",
+      "src/runtime/index.ts"
+    ],
+    "note": "Tracks active LoroRepo reconnecting transitions in state.catchingUp (clearing immediately on error while down or disconnected), adds bounded waitCatchUp for meta and target machineId in createSession and createTab, and introduces CreateSessionRejectReason (metadata_not_ready, machine_not_ready, connection_switched) so transient wake/bootstrap timing is distinguished from permanent selection rejection. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
+  },
+  "unseenFailedTabAttention": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "bd502f72dbd5dd5b4c9fb105900b2a1c5a6dc720",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/287",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/sessions.ts",
+      "src/models/catalog.ts",
+      "src/protocol/catalog.ts",
+      "src/runtime/archive-session.ts",
+      "src/runtime/handlers/sessions.ts"
+    ],
+    "note": "Projects `lastSeenFailedUserMsgId` from `:meta` onto `SessionCatalogItem` and extends `markSessionRead` with optional `seenFailedUserMsgId` (validating that at least one of `lastReadAt` or `seenFailedUserMsgId` is supplied) so clients can retire viewed failed turns without requiring a new turn in the failed tab. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
+  },
+  "unreadSessionPrefetch": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "d61db51f8cc7ed89054201aadf70c8ec5c5167f8",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/284",
+    "files": [
+      "src/runtime/session-prefetch.ts",
+      "src/runtime/workspace-repo.ts",
+      "src/runtime/session.ts",
+      "src/runtime/handlers/context.ts",
+      "src/runtime/handlers/lifecycle.ts",
+      "src/runtime/index.ts"
+    ],
+    "note": "Adds serial, unread-first background session prefetch (concurrency 1, 20-session window, 3s batch cooldown, 20s timeout, 60s failure backoff, bounded scoped localStorage high-water deduplication) and one-shot WorkspaceRepoSession.syncSessionDocOnce with per-doc unload serialization. Warms Loro sessions into persistent LoroRepo storage (then unloads memory cleanly unless foreground opens the session mid-flight) and Roost sessions via acquireMobileRoostReplica + prepareLatestWindow, pausing on background/offline/syncing foreground sessions and cancelling immediately on foreground open. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
+  },
+  "forkContextMarkdownFallback": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "d8262c505c2ad8ca4ea7982753cc2bf0f93d6094",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/293",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/sessions.ts",
+      "src/protocol/conversation-markdown.ts",
+      "src/runtime/fork-session.ts",
+      "src/runtime/handlers/sessions.ts"
+    ],
+    "note": "Adds typed `ForkSessionRejectReason` (`unsupported_provider`, `archived`, `read_only`, `turn_unavailable`, `not_ready`) to `forkSession`, scopes fork readiness checks to `meta` and the session's own `machineId` with bounded `read` catch-up wait, and extends `conversationMarkdown` with optional `throughMessageId` sliced through `conversationCopyRange` (matching Web, failing closed on missing boundaries). Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
+  },
+  "batteryAndSyncPerf": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "eb4c5e12d96b033fa86e4be28560babd28df3a4a",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/297",
+    "files": [
+      "src/runtime/handlers/context.ts",
+      "src/runtime/handlers/lifecycle.ts",
+      "src/runtime/handlers/today.ts",
+      "src/runtime/index.ts",
+      "src/runtime/machine-presence.ts",
+      "src/runtime/native-sqlite-repo-store.ts",
+      "src/runtime/session-prefetch.ts",
+      "src/runtime/session.ts",
+      "src/runtime/today.ts",
+      "src/runtime/upstream-roost-history.ts",
+      "src/runtime/workspace-repo.ts"
+    ],
+    "note": "Mirrors iOS cloud-runtime battery/thermal/storage optimizations (#288 LoroRepo persist coalescing & compaction leak fixes, #290 Roost read amplification & background suspension, #292 Today meta scan filtering, catalog burst reduction & cached O(1) presence reads, plus mobile LoroRepo compaction/retain tuning, running-session prefetch cooldown, 500ms burst publish throttling, 15s idle presence tick, and SIMD Base64). Mirrored verbatim from apps/mobile/ios/packages/cloud-runtime; contract, dependencies and licenses are unchanged."
   }
 }

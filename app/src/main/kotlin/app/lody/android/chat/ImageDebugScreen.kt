@@ -57,7 +57,7 @@ internal fun debugImageState(id: String): DebugImageState = when {
 /**
  * Settings → developer mode → Image states: the transcript's picture controls in every state,
  * backed by a fake [SessionImageReader] so no account, network or session is involved. Loaded
- * pictures open the ordinary full-screen viewer; a failed tile's caption retries.
+ * pictures open the ordinary full-screen viewer; failed states fail immediately without retry.
  */
 @Composable
 internal fun ImageDebugScreen(onBack: () -> Unit) {
@@ -175,7 +175,7 @@ private fun DebugStateRow(label: String, content: @Composable () -> Unit) {
 private suspend fun debugImageBytes(image: TurnImage, accent: Int, sunken: Int, overlay: Int): ByteArray =
     when (debugImageState(image.id)) {
         DebugImageState.Loading -> awaitCancellation()
-        DebugImageState.Failed -> throw SessionImageFailure("debug")
+        DebugImageState.Failed -> throw SessionImageFailure.debug()
         DebugImageState.Loaded -> withContext(Dispatchers.Default) { sampleImage(image.id, accent, sunken, overlay) }
     }
 

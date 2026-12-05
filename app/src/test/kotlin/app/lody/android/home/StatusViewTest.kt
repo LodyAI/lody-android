@@ -135,21 +135,26 @@ class StatusViewTest {
     @Test fun openingAConversationOwesReceiptsAsTheSharedUnreadRuleReadsThem() {
         val data = snapshot()
         val now = 10_000L
-        assertEquals(listOf("new" to 8L), ChatListModel.readReceipts(data, "new", now))
+        assertEquals(listOf(ChatListModel.ReadReceipt("new", 8L)), ChatListModel.readReceipts(data, "new", now))
         // A woken conversation is read up to its wake-up time (its expired snooze, on the server clock).
-        assertEquals(listOf("woke" to 9_000L), ChatListModel.readReceipts(data, "woke", now))
+        assertEquals(listOf(ChatListModel.ReadReceipt("woke", 9_000L)), ChatListModel.readReceipts(data, "woke", now))
         // Before the wake-up the snooze is not unread yet: only the last message counts.
-        assertEquals(emptyList<Pair<String, Long>>(), ChatListModel.readReceipts(data, "woke", 8_999))
+        assertEquals(emptyList<ChatListModel.ReadReceipt>(), ChatListModel.readReceipts(data, "woke", 8_999))
         val read = data.copy(sessions = data.sessions.map { if (it.id == "new") it.copy(lastReadAt = 8) else it })
-        assertEquals(emptyList<Pair<String, Long>>(), ChatListModel.readReceipts(read, "new", now))
-        assertEquals(emptyList<Pair<String, Long>>(), ChatListModel.readReceipts(data, null, now))
+        assertEquals(emptyList<ChatListModel.ReadReceipt>(), ChatListModel.readReceipts(read, "new", now))
+        assertEquals(emptyList<ChatListModel.ReadReceipt>(), ChatListModel.readReceipts(data, null, now))
         // A chat without messages owes nothing: its creation time is no read receipt.
         val fresh = data.copy(sessions = data.sessions + session("fresh", 0).copy(lastMessageAt = null))
-        assertEquals(emptyList<Pair<String, Long>>(), ChatListModel.readReceipts(fresh, "fresh", now))
+        assertEquals(emptyList<ChatListModel.ReadReceipt>(), ChatListModel.readReceipts(fresh, "fresh", now))
         // Viewing a Tab of a woken conversation also clears the conversation's wake-up, not its messages.
         val wokenRoot = data.copy(sessions = data.sessions.map { if (it.id == "old") it.copy(snoozedUntil = 9_500, lastReadAt = 2) else it })
-        assertEquals(listOf("tab" to 9L, "old" to 9_500L), ChatListModel.readReceipts(wokenRoot, "tab", now))
-        assertEquals(listOf("tab" to 9L), ChatListModel.readReceipts(data, "tab", now))
+        assertEquals(listOf(ChatListModel.ReadReceipt("tab", 9L), ChatListModel.ReadReceipt("old", 9_500L)), ChatListModel.readReceipts(wokenRoot, "tab", now))
+        assertEquals(listOf(ChatListModel.ReadReceipt("tab", 9L)), ChatListModel.readReceipts(data, "tab", now))
+        // Opening a read conversation with an unseen failed latest turn still acknowledges the failure.
+        val readFailed = read.copy(sessions = read.sessions.map {
+            if (it.id == "new") it.copy(lastHandledUserMsgId = "fail-1", lastFailedUserMsgId = "fail-1") else it
+        })
+        assertEquals(listOf(ChatListModel.ReadReceipt("new", null, "fail-1")), ChatListModel.readReceipts(readFailed, "new", now))
     }
 
     @Test fun anOpenTabsUnreadOutputIsNotClearedByTheRootsLayoutRow() {

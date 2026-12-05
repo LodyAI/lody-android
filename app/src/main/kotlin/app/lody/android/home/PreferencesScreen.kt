@@ -110,7 +110,9 @@ private fun UsageSharingPreference(accountId: String) {
         busy = true
         failed = false
         try {
-            enabled = app.account.withVerifiedIdentity(accountId) { credential -> service.update(credential, next) }
+            val value = app.account.withVerifiedIdentity(accountId) { credential -> service.update(credential, next) }
+            enabled = value
+            app.telemetry.applyPreference(accountId, value)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { failed = true; enabled = null }
         finally { busy = false }

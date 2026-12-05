@@ -14,6 +14,8 @@ class LodyColors(
     val bgGrouped: Color,
     /** Cards and cells on bg.grouped, sheets, the composer (iOS secondarySystemGroupedBackground). */
     val bgRaised: Color,
+    /** A user message's bubble (iOS lodyUserBubble / lodyInset: neutral-100 in light, #1C1C1E in dark). */
+    val bgUserBubble: Color,
     /** Text fields and search bars: a flat translucent fill (iOS search field), no inset. */
     val bgSunken: Color,
     /** The Chats page while it lists archived chats: darker and greyer than bg.base (iOS bgArchived). */
@@ -51,6 +53,8 @@ class LodyColors(
     /** Text and icons on danger.solid. */
     val textOnDanger: Color,
     val textLink: Color,
+    /** A sent quote's link ink: iOS draws its `.link` text with UIKit's system link colour. */
+    val textQuoteLink: Color,
     val iconPrimary: Color,
     val iconSecondary: Color,
     /** Decorative only, e.g. the section header plus. */
@@ -176,6 +180,7 @@ class LodyColors(
         "bg.base" to bgBase,
         "bg.grouped" to bgGrouped,
         "bg.raised" to bgRaised,
+        "bg.userBubble" to bgUserBubble,
         "bg.sunken" to bgSunken,
         "bg.archived" to bgArchived,
         "bg.overlay" to bgOverlay,
@@ -195,6 +200,7 @@ class LodyColors(
         "text.onAccentDefault" to textOnAccentDefault,
         "text.onDanger" to textOnDanger,
         "text.link" to textLink,
+        "text.quoteLink" to textQuoteLink,
         "icon.primary" to iconPrimary,
         "icon.secondary" to iconSecondary,
         "icon.tertiary" to iconTertiary,
@@ -291,6 +297,7 @@ val LodyLightColors = LodyColors(
     bgBase = Color(0xFFFFFFFF),
     bgGrouped = Color(0xFFF2F2F2),
     bgRaised = Color(0xFFFFFFFF),
+    bgUserBubble = Color(0xFFF5F5F5),
     bgSunken = Color(0x0D000000),
     bgArchived = Color(0xFFE4E4E7),
     bgOverlay = Color(0xFFFFFFFF),
@@ -310,6 +317,7 @@ val LodyLightColors = LodyColors(
     textOnAccentDefault = Color(0xFFFFFFFF),
     textOnDanger = Color(0xFFFFFFFF),
     textLink = Color(0xFF186B95),
+    textQuoteLink = Color(0xFF007AFF),
     iconPrimary = Color(0xFF1C1C1C),
     iconSecondary = Color(0xFF898989),
     iconTertiary = Color(0xFFAFAFAF),
@@ -407,6 +415,7 @@ val LodyDarkColors = LodyColors(
     bgBase = Color(0xFF111113),
     bgGrouped = Color(0xFF111113),
     bgRaised = Color(0xFF1C1C1C),
+    bgUserBubble = Color(0xFF1C1C1E),
     bgSunken = Color(0x1AFFFFFF),
     bgArchived = Color(0xFF0A0A0B),
     bgOverlay = Color(0xFF2B2B2B),
@@ -426,6 +435,7 @@ val LodyDarkColors = LodyColors(
     textOnAccentDefault = Color(0xFF000000),
     textOnDanger = Color(0xFFFFFFFF),
     textLink = Color(0xFF7EC4E7),
+    textQuoteLink = Color(0xFF0A84FF),
     iconPrimary = Color(0xFFFFFFFF),
     iconSecondary = Color(0xFF8C8C8C),
     iconTertiary = Color(0xFF6C6C6C),

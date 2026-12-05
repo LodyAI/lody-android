@@ -19,6 +19,10 @@ class TabBrowsing(private val read: (String) -> String?, private val write: (Str
     fun visit(scope: RuntimeScope, session: CatalogSession, all: List<CatalogSession>) {
         if (DirectoryTabs.sessions(session, all).none { it.id == session.id }) return
         save(key("tab-v1", scope, DirectoryTabs.root(session, all)), session.id)
+        val failedId = session.lastFailedUserMsgId
+        if (failedId != null && failedId == session.lastHandledUserMsgId) {
+            save(key("seen-fail-v1", scope, session.id), failedId)
+        }
         val message = session.lastMessageAt ?: return
         val key = key("view-v1", scope, session.id)
         if (message > (read(key)?.toLongOrNull() ?: Long.MIN_VALUE)) save(key, message.toString())
@@ -30,7 +34,12 @@ class TabBrowsing(private val read: (String) -> String?, private val write: (Str
         return open.firstOrNull { it.id == saved }?.id ?: open.firstOrNull()?.id ?: session.id
     }
     fun viewed(scope: RuntimeScope, session: CatalogSession): CatalogSession {
-        val viewed = read(key("view-v1", scope, session.id))?.toLongOrNull() ?: return session
-        return session.copy(lastReadAt = maxOf(session.lastReadAt ?: Long.MIN_VALUE, viewed))
+        val viewed = read(key("view-v1", scope, session.id))?.toLongOrNull()
+        val seenFail = read(key("seen-fail-v1", scope, session.id))?.takeIf { it == session.lastFailedUserMsgId }
+        if (viewed == null && seenFail == null) return session
+        return session.copy(
+            lastReadAt = viewed?.let { maxOf(session.lastReadAt ?: Long.MIN_VALUE, it) } ?: session.lastReadAt,
+            lastSeenFailedUserMsgId = seenFail ?: session.lastSeenFailedUserMsgId,
+        )
     }
 }

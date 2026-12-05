@@ -56,13 +56,17 @@ test('the Copy reads require a session id and a participant map', () => {
  assert.throws(() => commands.conversationMarkdown('', {}), /invalid_action/);
  assert.throws(() => commands.conversationMarkdown('s', null), /invalid_action/);
  assert.throws(() => commands.conversationMarkdown('s', ['u']), /invalid_action/);
+ assert.throws(() => commands.conversationMarkdown('s', {}, '', ''), /invalid_action/);
+ assert.throws(() => commands.conversationMarkdown('s', {}, '', 42), /invalid_action/);
  assert.deepEqual(calls, []);
  commands.sessionWorkspacePath('s');
  commands.conversationMarkdown('s', {u: 'U'}, 'incomplete');
  commands.conversationMarkdown('s', {u: 'U'}, 7);
+ commands.conversationMarkdown('s', {u: 'U'}, 'incomplete', 'turn-3');
  assert.deepEqual(calls, [
   ['sessionWorkspacePath', {workspaceId: 'w', sessionId: 's'}],
   ['conversationMarkdown', {workspaceId: 'w', sessionId: 's', participants: {u: 'U'}, incompleteNotice: 'incomplete'}],
   ['conversationMarkdown', {workspaceId: 'w', sessionId: 's', participants: {u: 'U'}, incompleteNotice: ''}],
+  ['conversationMarkdown', {workspaceId: 'w', sessionId: 's', participants: {u: 'U'}, incompleteNotice: 'incomplete', throughMessageId: 'turn-3'}],
  ]);
 });

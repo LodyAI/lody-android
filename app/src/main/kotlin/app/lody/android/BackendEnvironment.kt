@@ -8,4 +8,6 @@ internal object BackendEnvironment {
     const val storageSuffix = BuildConfig.BACKEND_STORAGE_SUFFIX
     /** `LODY_LORO_STREAMS_WS_ENABLED` from the shared mobile backend config; off by default. */
     const val streamsWebSocket = BuildConfig.STREAMS_WEBSOCKET
+    const val postHogKey = BuildConfig.POSTHOG_KEY
+    const val postHogHost = BuildConfig.POSTHOG_HOST
 }

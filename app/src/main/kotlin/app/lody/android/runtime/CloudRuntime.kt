@@ -55,7 +55,12 @@ sealed interface RuntimeCommand {
     /** The conversation's working directory on its computer (upstream `sessionWorkspacePath`). Read only. */
     data class SessionWorkspacePath(val id: String) : RuntimeCommand
     /** The transcript as Markdown (upstream `conversationMarkdown`). Read only. */
-    data class ConversationMarkdown(val sessionId: String, val participants: Map<String, String>, val incompleteNotice: String) : RuntimeCommand
+    data class ConversationMarkdown(
+        val sessionId: String,
+        val participants: Map<String, String>,
+        val incompleteNotice: String,
+        val throughMessageId: String? = null,
+    ) : RuntimeCommand
     /**
      * One Status view or pin-section change (runtime `statusViewCommand`): the runtime plans it
      * against its replica with the shared planner and writes. [scope] is the list the gesture
@@ -64,8 +69,8 @@ sealed interface RuntimeCommand {
     data class StatusView(val command: StatusViewCommand, val scope: StatusViewScope? = null) : RuntimeCommand
     /** The four Later presets resolved on the runtime's synced clock (`snoozePresets`). Read only. */
     data object SnoozePresets : RuntimeCommand
-    /** Records that the conversation was read up to [lastReadAt] (upstream `markSessionRead`; monotonic). */
-    data class MarkRead(val id: String, val lastReadAt: Long) : RuntimeCommand
+    /** Records that the conversation was read up to [lastReadAt] and/or acknowledged [seenFailedUserMsgId] (upstream `markSessionRead`). */
+    data class MarkRead(val id: String, val lastReadAt: Long? = null, val seenFailedUserMsgId: String? = null) : RuntimeCommand
     /** Marks a conversation unread (upstream `markSessionUnread`). */
     data class MarkUnread(val id: String) : RuntimeCommand
     /** Lists registered Today dates (`YYYY-MM-DD`, newest first) for [userId]. */
@@ -145,6 +150,12 @@ sealed interface RuntimeCommand {
     /** Queue mutations on the watched session (remove, reorder, lock, unlock, save, send). */
     data class ManageMessageQueue(val payload: org.json.JSONObject) : RuntimeCommand
     data class MessageAction(val kind: String, val payload: org.json.JSONObject, val billing: org.json.JSONObject? = null) : RuntimeCommand
+    /** Checks or executes a native session fork (`forkSession`). `targetSessionId == null` reads eligibility; non-null sends once. */
+    data class ForkSession(
+        val sourceSessionId: String,
+        val sourceTurnId: String,
+        val targetSessionId: String? = null,
+    ) : RuntimeCommand
     /** The workspace's schedules and the zones their rules are authored in. Read only. */
     data object ListSchedules : RuntimeCommand
     /** One schedule with its prompt, model, mode and project. Read only. */
@@ -191,6 +202,7 @@ sealed interface RuntimeResult {
     data class RoleSettings(val value: RoleSettingsSnapshot) : RuntimeResult
     data class ShortcutSettings(val value: ShortcutSettingsResult) : RuntimeResult
     data class MessageAction(val value: org.json.JSONObject) : RuntimeResult
+    data class ForkSession(val value: ForkSessionResult) : RuntimeResult
     data class Options(val value: CreationOptions) : RuntimeResult
     data class Roles(val value: List<AgentRole>) : RuntimeResult
     data class McpCatalog(val value: app.lody.android.runtime.McpCatalog) : RuntimeResult
@@ -245,8 +257,44 @@ sealed interface RuntimeResult {
     data class Device(val value: DeviceControlReply) : RuntimeResult
     data class Schema(val machineIds: Set<String>, val creationTrials: Map<String, String>) : RuntimeResult
 }
-enum class RuntimeErrorCategory { AUTH, NETWORK, PROTOCOL, RUNTIME, BUSINESS, CANCELLED, UNSUPPORTED }
-data class RuntimeFault(val code: String, val category: RuntimeErrorCategory)
+enum class RuntimeErrorCategory(val readRetryable: Boolean) {
+    AUTH(false),
+    NETWORK(true),
+    PROTOCOL(false),
+    RUNTIME(true),
+    BUSINESS(false),
+    CANCELLED(false),
+    UNSUPPORTED(false),
+}
+
+data class RuntimeFault(val code: String, val category: RuntimeErrorCategory) {
+    /**
+     * Whether a read-only runtime command that failed with this fault may auto-retry or re-arm on
+     * foreground return. Lifecycle interruptions (`runtime_suspended`, `runtime_replaced`,
+     * `runtime_stopped`) stay re-armable; `scope_changed` and permanent permission/not-found/protocol
+     * failures do not.
+     */
+    val readRetryable: Boolean
+        get() {
+            val normalized = code.trim().lowercase()
+            if (normalized in LIFECYCLE_RETRYABLE_CODES) return true
+            if (!category.readRetryable) return false
+            val detail = normalized.removePrefix("runtime_command_failed:")
+            return detail !in PERMANENT_READ_CODES
+        }
+
+    private companion object {
+        val LIFECYCLE_RETRYABLE_CODES = setOf("runtime_suspended", "runtime_replaced", "runtime_stopped")
+        val PERMANENT_READ_CODES = setOf(
+            "permission_denied",
+            "unauthorized",
+            "forbidden",
+            "not_found",
+            "session_not_found",
+            "unsupported_protocol",
+        )
+    }
+}
 
 /** Structured failure code returned by `generateSessionTitle`. */
 enum class GenerateSessionTitleErrorCode(val wire: String) {
@@ -273,7 +321,31 @@ sealed interface GeneratedSessionTitleResult {
     data class Ready(val title: String) : GeneratedSessionTitleResult
     data class Failed(val code: GenerateSessionTitleErrorCode, val message: String? = null) : GeneratedSessionTitleResult
 }
-class RuntimeException(val fault: RuntimeFault) : Exception(fault.code)
+/** Structured rejection reason returned by `forkSession`. */
+enum class ForkRejectReason(val wire: String) {
+    UnsupportedProvider("unsupported_provider"),
+    Archived("archived"),
+    ReadOnly("read_only"),
+    TurnUnavailable("turn_unavailable"),
+    NotReady("not_ready"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): ForkRejectReason =
+            entries.firstOrNull { it.wire == raw } ?: TurnUnavailable
+    }
+}
+
+/** Outcome of `forkSession` read or send. */
+sealed interface ForkSessionResult {
+    data object Ready : ForkSessionResult
+    data object Created : ForkSessionResult
+    data class Rejected(val reason: ForkRejectReason) : ForkSessionResult
+    data object Unknown : ForkSessionResult
+}
+class RuntimeException(val fault: RuntimeFault) : Exception(fault.code), RetryableReadFailure {
+    override val readRetryable: Boolean get() = fault.readRetryable
+}
 
 /** [repositories]: a multi-repository project's GitHub members (`projectRun`), in member order. */
 data class CatalogProject(val id: String, val machineId: String, val name: String, val rootPath: String, val repoFullName: String? = null, val repositories: List<String> = emptyList())
@@ -326,6 +398,7 @@ data class CatalogSession(
      */
     val lastHandledUserMsgId: String? = null,
     val lastFailedUserMsgId: String? = null,
+    val lastSeenFailedUserMsgId: String? = null,
     /** The agent asked to show an iOS Simulator / Android Emulator preview (live catalog only, never cached). */
     val iosSimulatorPreviewRequestId: String? = null,
     val androidEmulatorPreviewRequestId: String? = null,
@@ -744,7 +817,11 @@ sealed interface RuntimeEvent {
 /** Stamped at source receipt, before any coroutine buffering. */
 data class RuntimeEmission(val generation: Long, val event: RuntimeEvent)
 data class ScopedRuntimeEvent(val scope: RuntimeScope, val event: RuntimeEvent, val generation: Long)
-data class OwnedRuntimeState(val scope: RuntimeScope? = null, val status: RuntimeStatus = RuntimeStatus())
+data class OwnedRuntimeState(
+    val scope: RuntimeScope? = null,
+    val status: RuntimeStatus = RuntimeStatus(),
+    val active: Boolean = true,
+)
 
 /** Stage-2 port. Phase 1 has no credential provider implementation or cloud capability. */
 fun interface GrantProvider { suspend fun request(scope: RuntimeScope): ShortLivedGrant }

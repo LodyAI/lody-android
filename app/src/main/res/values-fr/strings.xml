@@ -100,7 +100,7 @@
     <string name="chat_image_open">Ouvrir l’image</string>
     <string name="chat_image_next">Image suivante</string>
     <string name="chat_image_previous">Image précédente</string>
-    <string name="chat_image_failed">Impossible de charger l’image. Touchez pour réessayer.</string>
+    <string name="chat_image_failed">Impossible d’afficher cette image</string>
     <string name="chat_image_retry">Réessayer le chargement de l’image</string>
     <string name="chat_image_close">Fermer l’image</string>
     <string name="chat_mermaid_open">Afficher en plein écran</string>
@@ -181,7 +181,6 @@
     <string name="chat_composer_placeholder">Répondre…</string>
     <string name="chat_composer_unavailable">En attente de connexion à la conversation…</string>
     <string name="chat_connection_connecting">Connexion</string>
-    <string name="chat_connection_paused">Connexion en pause, touchez pour resynchroniser</string>
     <string name="chat_delivery_waiting_connection">En attente de connexion…</string>
     <string name="chat_stop">Arrêter</string>
     <string name="chat_stop_failed">Impossible d’arrêter le tour. Réessayez.</string>
@@ -401,7 +400,6 @@
     <string name="chat_file_error_too_large">La pièce jointe dépasse la limite de 100 Mo.</string>
     <string name="chat_file_error_pending">Cette pièce jointe n\'a pas encore été téléversée.</string>
     <string name="files_title">Fichiers du projet</string>
-    <string name="files_retry">Réessayer</string>
     <string name="files_error_folder">Impossible de lire ce dossier. L\'ordinateur est peut-être hors ligne.</string>
     <string name="files_empty_folder">Ce dossier est vide.</string>
     <string name="files_truncated">Seuls les 2 000 premiers éléments sont affichés.</string>
@@ -544,7 +542,15 @@
     <string name="message_info">Informations sur la conversation</string>
     <string name="message_fork">Dupliquer la conversation</string>
     <string name="message_fork_explanation">Poursuivre à partir de cette réponse dans un nouvel onglet, avec le même projet et le même répertoire de travail.</string>
-    <string name="message_unavailable">Cette action n\'est pas disponible pour ce message. Actualisez la conversation et réessayez.</string>
+    <string name="message_fork_new_tab">Forker dans un nouvel onglet</string>
+    <string name="message_fork_copy_context">Copier le contexte en Markdown</string>
+    <string name="message_fork_copy_context_hint">Copier la conversation jusqu\'à ce message</string>
+    <string name="message_fork_unsupported_provider">Ce fournisseur d\'agent ne prend pas en charge le fork natif. Copiez le contexte en Markdown pour continuer dans une nouvelle conversation.</string>
+    <string name="message_fork_archived">Les conversations archivées ne peuvent pas être forkées directement. Copiez le contexte en Markdown pour continuer dans une nouvelle conversation.</string>
+    <string name="message_fork_read_only">Cet espace de travail est en lecture seule, le fork n\'est donc pas disponible ici. Vous pouvez toujours copier le contexte en Markdown.</string>
+    <string name="message_fork_turn_unavailable">Cette réponse ne peut pas être forkée directement. Copiez le contexte en Markdown pour continuer dans une nouvelle conversation.</string>
+    <string name="message_fork_syncing">L\'état de la conversation est en cours de synchronisation. Patientez un instant pour forker ou copiez le contexte en Markdown maintenant.</string>
+    <string name="message_unavailable">Cette action n\'est pas disponible pour ce message.</string>
     <string name="message_unknown">Le résultat n\'est pas encore confirmé. Vérifiez la conversation avant de réessayer.</string>
     <string name="message_close">Fermer</string>
     <string name="message_save_resend">Enregistrer et renvoyer</string>

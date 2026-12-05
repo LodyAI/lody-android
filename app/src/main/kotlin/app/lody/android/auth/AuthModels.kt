@@ -1,5 +1,6 @@
 package app.lody.android.auth
 
+import app.lody.android.runtime.RetryableReadFailure
 import app.lody.android.runtime.ShortLivedGrant
 
 class Credential(val token: String) {
@@ -25,7 +26,9 @@ data class Account(val id: String, val name: String, val workspaces: List<Worksp
 /** Avatar URLs are display data: keep only HTTPS, as iOS `AuthAPI.optionalHTTPS`. */
 internal fun httpsImage(value: String?): String? =
     value?.trim()?.takeIf { it.length <= 2048 && it.startsWith("https://", ignoreCase = true) }
-class AuthFailure(val code: String) : Exception(code)
+class AuthFailure(val code: String) : Exception(code), RetryableReadFailure {
+    override val readRetryable: Boolean get() = code == "network_unavailable"
+}
 interface CloudAuthApi {
     suspend fun exchange(code: String, verifier: String): Credential = throw AuthFailure("not_configured")
     suspend fun email(email: String, password: String): Credential = throw AuthFailure("not_configured")

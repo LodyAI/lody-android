@@ -177,6 +177,8 @@ class SessionOutbox internal constructor(
     private val reconcilingKeys = mutableSetOf<String>()
     private val reconcileStates = mutableMapOf<String, ReconcileState>()
     private val reconcileTimers = mutableMapOf<String, Job>()
+    private val creationRetryStates = mutableMapOf<String, ReconcileState>()
+    private val creationRetryTimers = mutableMapOf<String, Job>()
     private var lastLiveWorkspace: String? = null
     private var scheduled = false
 
@@ -188,6 +190,9 @@ class SessionOutbox internal constructor(
                     val prefix = "\u0000$nowLive\u0000"
                     for (k in reconcileStates.keys.toList()) {
                         if (k !in foregrounds && k.contains(prefix)) clearReconcileState(k)
+                    }
+                    for (k in creationRetryStates.keys.toList()) {
+                        if (k.contains(prefix)) clearCreationRetryState(k)
                     }
                 }
                 lastLiveWorkspace = nowLive
@@ -292,6 +297,7 @@ class SessionOutbox internal constructor(
             projectMcpKey = firstTurnProjectMcpKey(request.projectId, request.parentSessionId),
         )
         clearReconcileState(k)
+        clearCreationRetryState(k)
         put(k, record)
         // The chat is already on screen and the foreground epoch may be live; start at once.
         schedule()
@@ -303,6 +309,7 @@ class SessionOutbox internal constructor(
         val existing = mutable.value[k] ?: return
         if (existing.turnId != turnId || existing.creation == null || k in inflight) return
         clearReconcileState(k)
+        clearCreationRetryState(k)
         // The catalog already shows the session: it was created, so only its first turn is left.
         val listed = catalog.value.snapshot?.sessions?.firstOrNull { it.id == sessionId }
         put(k, if (listed != null) existing.copy(phase = "waiting", creation = null, session = listed, cataloged = true, reason = null)
@@ -328,7 +335,11 @@ class SessionOutbox internal constructor(
         if (sessionIds.isEmpty()) return
         // A deleted session cannot receive its pending turn, and keeping the record would retry a
         // dead session forever; drop it so Home and the transcript leave no ghost behind.
-        for (sessionId in sessionIds) remove(key(scope, sessionId))
+        for (sessionId in sessionIds) {
+            val k = key(scope, sessionId)
+            clearCreationRetryState(k)
+            remove(k)
+        }
     }
 
     fun retry(scope: RuntimeScope, sessionId: String, turnId: String) {
@@ -336,6 +347,7 @@ class SessionOutbox internal constructor(
         val existing = mutable.value[k] ?: return
         if (existing.turnId != turnId || existing.phase != "failed" || k in inflight) return
         clearReconcileState(k)
+        clearCreationRetryState(k)
         put(k, existing.copy(phase = "waiting", reason = null))
         schedule()
     }
@@ -350,6 +362,7 @@ class SessionOutbox internal constructor(
             inflight.remove(k)?.cancel()
         }
         clearReconcileState(k)
+        clearCreationRetryState(k)
         if (existing.phase in setOf("unknown", "uploaded", "failed", "waiting", "queued", "sent")) remove(k)
     }
 
@@ -405,6 +418,9 @@ class SessionOutbox internal constructor(
         reconcileTimers.values.forEach { it.cancel() }
         reconcileTimers.clear()
         reconcileStates.clear()
+        creationRetryTimers.values.forEach { it.cancel() }
+        creationRetryTimers.clear()
+        creationRetryStates.clear()
         foregrounds.clear()
         mutable.value = emptyMap()
         storage.clear()
@@ -432,6 +448,20 @@ class SessionOutbox internal constructor(
     private fun clearReconcileState(k: String) {
         reconcileTimers.remove(k)?.cancel()
         reconcileStates.remove(k)
+    }
+
+    private fun clearCreationRetryState(k: String) {
+        creationRetryTimers.remove(k)?.cancel()
+        creationRetryStates.remove(k)
+    }
+
+    private fun isWaitingCreationRetry(k: String, turnId: String): Boolean {
+        val current = creationRetryStates[k] ?: return false
+        if (current.turnId != turnId) {
+            clearCreationRetryState(k)
+            return false
+        }
+        return current.waiting
     }
 
     private fun canReconcileNow(k: String, turnId: String): Boolean {
@@ -485,6 +515,12 @@ class SessionOutbox internal constructor(
                 clearReconcileState(k)
             }
         }
+        for (k in creationRetryStates.keys.toList()) {
+            val current = records[k]
+            if (current == null || current.creation == null) {
+                clearCreationRetryState(k)
+            }
+        }
         var backgroundActive = inflight.keys.count { it !in foregrounds }
         for ((k, record) in records) {
             if (k in inflight) continue
@@ -498,6 +534,7 @@ class SessionOutbox internal constructor(
                 continue
             }
             if (record.phase != "waiting") continue
+            if (record.creation != null && isWaitingCreationRetry(k, record.turnId)) continue
             if (fg != null) {
                 // A creation write needs no live transcript stream, and a draft Tab defers
                 // observation; otherwise its first turn would wait until the page is left.
@@ -573,7 +610,7 @@ class SessionOutbox internal constructor(
                 schedule()
             }
         }
-        inflight[k] = job
+        if (job.isActive) inflight[k] = job
     }
 
     private suspend fun dispatch(k: String, record: Record, fg: Foreground?) {
@@ -599,6 +636,7 @@ class SessionOutbox internal constructor(
             if (mutable.value[k]?.turnId != record.turnId) return
             when (receipt.state) {
                 "created" -> {
+                    clearCreationRetryState(k)
                     // The session exists (iOS `dropCreation`): the runtime's session replaces the
                     // draft snapshot and this record is now an ordinary first turn.
                     val sending = record.copy(
@@ -611,12 +649,33 @@ class SessionOutbox internal constructor(
                     return
                 }
                 "rejected" -> {
+                    if (receipt.reason in RETRYABLE_CREATION_REASONS) {
+                        val attempt = (creationRetryStates[k]?.takeIf { it.turnId == record.turnId }?.count ?: 0) + 1
+                        if (attempt <= MAX_CREATION_RETRIES) {
+                            creationRetryTimers.remove(k)?.cancel()
+                            creationRetryStates[k] = ReconcileState(record.turnId, attempt, waiting = true)
+                            put(k, record.copy(phase = "waiting", reason = null))
+                            val backoff = CREATION_RETRY_BACKOFF_MS[minOf(attempt - 1, CREATION_RETRY_BACKOFF_MS.lastIndex)]
+                            val timer = tasks.launch {
+                                sleep(backoff)
+                                if (creationRetryStates[k]?.turnId == record.turnId) {
+                                    creationRetryTimers.remove(k)
+                                    creationRetryStates[k] = ReconcileState(record.turnId, attempt, waiting = false)
+                                    schedule()
+                                }
+                            }
+                            if (timer.isActive) creationRetryTimers[k] = timer
+                            return
+                        }
+                    }
+                    clearCreationRetryState(k)
                     val failed = record.copy(phase = "failed", reason = receipt.reason)
                     put(k, failed)
                     failureEvents.tryEmit(Failure(scope, sessionId, record.turnId, receipt.reason, uploadFailed = false, record = failed))
                     return
                 }
                 else -> {
+                    clearCreationRetryState(k)
                     // The write may or may not have happened; never replay it automatically.
                     put(k, record.copy(phase = "unknown"))
                     return
@@ -969,6 +1028,9 @@ class SessionOutbox internal constructor(
         private const val MAX_BACKGROUND_SENDS = 8
         internal const val MAX_RECONCILE_ATTEMPTS = 3
         internal val RECONCILE_BACKOFF_MS = longArrayOf(1_000L, 2_000L)
+        internal const val MAX_CREATION_RETRIES = 3
+        internal val CREATION_RETRY_BACKOFF_MS = longArrayOf(500L, 1_500L, 3_000L)
+        private val RETRYABLE_CREATION_REASONS = setOf("metadata_not_ready", "machine_not_ready", "connection_switched")
     }
 }
 

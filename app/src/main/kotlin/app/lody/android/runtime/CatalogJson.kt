@@ -40,6 +40,7 @@ object CatalogJson {
         focusRestoredAt = json.optMillis("focusRestoredAt"),
         lastHandledUserMsgId = json.optText("lastHandledUserMsgId"),
         lastFailedUserMsgId = json.optText("lastFailedUserMsgId"),
+        lastSeenFailedUserMsgId = json.optText("lastSeenFailedUserMsgId"),
         pullRequests = json.optJSONArray("pullRequests")?.let { array ->
             (0 until array.length()).mapNotNull { index -> array.optJSONObject(index)?.let(::pullRequest) }
         }.orEmpty(),
@@ -179,6 +180,7 @@ object CatalogJson {
         session.focusRestoredAt?.let { put("focusRestoredAt", it) }
         session.lastHandledUserMsgId?.let { put("lastHandledUserMsgId", it) }
         session.lastFailedUserMsgId?.let { put("lastFailedUserMsgId", it) }
+        session.lastSeenFailedUserMsgId?.let { put("lastSeenFailedUserMsgId", it) }
         if (session.pullRequests.isNotEmpty()) {
             put("pullRequests", JSONArray(session.pullRequests.map(::putPullRequest)))
         }

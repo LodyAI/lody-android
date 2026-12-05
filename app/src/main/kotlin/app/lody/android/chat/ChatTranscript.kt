@@ -92,6 +92,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import app.lody.android.designsystem.LodyLayout
 import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySpacing
+import app.lody.android.designsystem.LodyTextButton
 import app.lody.android.designsystem.LodyTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -252,14 +253,23 @@ fun ChatTranscript(
     shareSelection: TranscriptShareSelection? = null,
     /** Fine-grained remote execution phase (cloning, resuming, starting agent, finalizing). */
     liveStatusLabel: String? = null,
+    /** True when the reader opened an unread conversation and should land at the last user bubble. */
+    initialUnreadAnchor: Boolean = false,
+    /** True once the transcript entries came from a live-synchronized feed snapshot. */
+    entriesSynchronized: Boolean = true,
 ) {
     val density = LocalDensity.current
     val freezeMarginPx = with(density) { TranscriptStreamDeferral.FREEZE_MARGIN_DP.dp.roundToPx() }
     val resumeMarginPx = with(density) { TranscriptStreamDeferral.RESUME_MARGIN_DP.dp.roundToPx() }
 
-    // ChatKitCore follow state machine: only an explicit drag, toggle, or permission jump
+    // ChatKitCore follow state machine: only an explicit drag, toggle, unread open, or permission jump
     // leaves follow mode; settling back at bottom (<= 1 px) or Jump-to-Latest resumes it.
-    val followState = remember(state) { TranscriptFollowState() }
+    val followState = remember(state, initialUnreadAnchor) {
+        TranscriptFollowState(initialFollows = !initialUnreadAnchor)
+    }
+    val unreadAnchor = remember(state, initialUnreadAnchor) {
+        UnreadEntryAnchorTracker(initiallyUnread = initialUnreadAnchor)
+    }
     var following by remember(state) { mutableStateOf(followState.follows) }
     val canLoadEarlier by rememberUpdatedState(historyHasMore && !historyLoading)
     val requestEarlier by rememberUpdatedState(loadEarlier)
@@ -339,6 +349,7 @@ fun ChatTranscript(
     LaunchedEffect(state) {
         state.interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Start) {
+                unreadAnchor.cancel()
                 followState.handle(TranscriptFollowState.Event.Pause)
                 following = followState.follows
             }
@@ -357,6 +368,7 @@ fun ChatTranscript(
 
     LaunchedEffect(state, scrollToLatest) {
         if (scrollToLatest == 0) return@LaunchedEffect
+        unreadAnchor.cancel()
         followState.handle(TranscriptFollowState.Event.JumpToBottom)
         following = followState.follows
         streamDeferral.clear()
@@ -435,6 +447,29 @@ fun ChatTranscript(
 
     val displayedEntries = remember(gatedEntries, deferredEntryIds, frozenVersion) {
         TranscriptStreamDeferral.applyDeferral(gatedEntries, deferredEntryIds, frozenStreamingSnapshots)
+    }
+
+    // Unread entry positioning: align the last non-queued user bubble to contentPadding.top
+    // (below the floating header). Retargets once if a cached snapshot upgrades to live with
+    // a newer user turn before the reader interacts.
+    LaunchedEffect(state, displayedEntries, entriesSynchronized) {
+        when (val action = unreadAnchor.resolve(displayedEntries, entriesSynchronized)) {
+            UnreadEntryAnchorTracker.Action.None -> Unit
+            UnreadEntryAnchorTracker.Action.FallbackToBottom -> {
+                followState.handle(TranscriptFollowState.Event.JumpToBottom)
+                following = followState.follows
+            }
+            is UnreadEntryAnchorTracker.Action.AnchorToUser -> {
+                var index = keys.indexOf(action.entryId)
+                if (index < 0) {
+                    withFrameNanos { }
+                    index = keys.indexOf(action.entryId)
+                }
+                if (index >= 0 && !unreadAnchor.cancelled) {
+                    state.scrollToItem(index, 0)
+                }
+            }
+        }
     }
 
     // Tail follower: snaps immediately on initial open, large jumps, and viewport/IME/padding
@@ -518,6 +553,7 @@ fun ChatTranscript(
     // A toggled disclosure keeps its place on screen: content opens and closes below it.
     var anchor by remember { mutableStateOf<Anchor?>(null) }
     val toggle: (String, Boolean) -> Unit = { key, value ->
+        unreadAnchor.cancel()
         followState.handle(TranscriptFollowState.Event.Pause)
         following = followState.follows
         haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
@@ -570,6 +606,7 @@ fun ChatTranscript(
         withFrameNanos { }
         val fresh = keys.pending.firstOrNull { it !in announced } ?: return@LaunchedEffect
         announced.addAll(keys.pending)
+        if (unreadAnchor.consumeInitialPermissionSuppression()) return@LaunchedEffect
         val index = keys.indexOf(fresh)
         if (index < 0) return@LaunchedEffect
         val layout = state.layoutInfo
@@ -953,7 +990,7 @@ private fun UserTurn(
                 val bubble = Modifier
                     .widthIn(max = LodyLayout.readableMaxWidth)
                     .clip(RoundedCornerShape(UserBubbleRadius))
-                    .background(colors.fillSecondary, RoundedCornerShape(UserBubbleRadius))
+                    .background(colors.bgUserBubble, RoundedCornerShape(UserBubbleRadius))
                 val lines = if (expanded) Int.MAX_VALUE else 6
                 // A quoted turn is measured as one label, as iOS clips the whole user label: the quote
                 // preview, the text and each comment share one six-line budget, so a long quote cannot
@@ -1013,6 +1050,7 @@ private fun UserTurn(
                                     MessageQuotes.preview(segment.snapshot),
                                     gap.clip(RoundedCornerShape(LodyRadius.sm)).combinedClickable(onClick = { selecting = segment.snapshot }, onLongClick = { menu = true }),
                                     maxLines = cap,
+                                    linked = true,
                                     onOverflow = { if (!expanded && it) overflowing = true },
                                 )
                             }
@@ -1163,22 +1201,22 @@ private fun AgentAuthorAvatar(
 
 /**
  * iOS's in-bubble disclosure for a folded user message: small secondary "Show more" / "Show less"
- * at the bubble's trailing edge, within a 44 dp touch row, 8 dp under the text and flush with the
- * gray background's bottom edge.
+ * at the bubble's trailing edge, flush with the gray background's bottom edge. The text button
+ * keeps the ripple on the label instead of across the whole row.
  */
 @Composable
 private fun UserMessageDisclosure(expanded: Boolean, onToggle: () -> Unit) {
-    Box(
-        Modifier.fillMaxWidth().padding(top = LodySpacing.sm)
-            .heightIn(min = LodySize.touchTarget).clickable(role = Role.Button, onClick = onToggle)
-            .padding(horizontal = LodySpacing.lg),
-        contentAlignment = Alignment.CenterEnd,
+    Row(
+        Modifier.fillMaxWidth().padding(top = LodySpacing.sm).padding(horizontal = LodySpacing.lg),
+        horizontalArrangement = Arrangement.End,
     ) {
-        Text(
-            stringResource(if (expanded) R.string.message_show_less else R.string.message_show_more),
-            style = LodyTheme.typography.captionRegular,
-            color = LodyTheme.colors.textSecondary,
-        )
+        LodyTextButton(onClick = onToggle) {
+            Text(
+                stringResource(if (expanded) R.string.message_show_less else R.string.message_show_more),
+                style = LodyTheme.typography.captionRegular,
+                color = LodyTheme.colors.textSecondary,
+            )
+        }
     }
 }
 

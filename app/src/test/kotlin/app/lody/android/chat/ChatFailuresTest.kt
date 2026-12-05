@@ -36,6 +36,9 @@ class ChatFailuresTest {
     @Test fun aFirstTurnRefusedForMcpSettingsNamesTheCause() {
         assertEquals(R.string.chat_error_mcp_catalog, creationFailure("mcp_catalog_unavailable"))
         assertEquals(R.string.chat_error_mcp_connection, creationFailure("mcp_connection_missing"))
+        assertEquals(R.string.files_error_not_ready, creationFailure("metadata_not_ready"))
+        assertEquals(R.string.files_error_not_ready, creationFailure("machine_not_ready"))
+        assertEquals(R.string.files_error_not_ready, creationFailure("connection_switched"))
         assertNull(creationFailure("session_not_ready"))
         assertNull(creationFailure(null))
     }

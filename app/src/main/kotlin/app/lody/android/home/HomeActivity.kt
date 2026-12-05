@@ -298,7 +298,17 @@ class HomeActivity : ComponentActivity() {
                         showSessionRouteFailure(SessionRouteFailure.SESSION_MISSING, link.fallbackUrl)
                     }
                 }
-                val repository = remember { ChatRepository(app.runtimeOwner, app.pullRequests, app.attachments, app.mergeStates, app.branches, app.pullRequestDetails) }
+                val repository = remember {
+                    ChatRepository(
+                        app.runtimeOwner,
+                        app.pullRequests,
+                        app.attachments,
+                        app.mergeStates,
+                        app.branches,
+                        app.pullRequestDetails,
+                        recoverConnection = { app.cloud.recoverConnection() },
+                    )
+                }
                 val selectedSession = catalog.snapshot?.sessions?.firstOrNull { it.id == selectedId }
                 LaunchedEffect(selectedSession, activeScope, resumed) {
                     if (resumed && activeScope != null && selectedSession != null) {
@@ -315,8 +325,8 @@ class HomeActivity : ComponentActivity() {
                 LaunchedEffect(receipts, activeScope, resumed, live) {
                     val scope = activeScope ?: return@LaunchedEffect
                     if (!resumed || !live) return@LaunchedEffect
-                    for ((sessionId, at) in receipts) {
-                        try { repository.markRead(scope, sessionId, at) }
+                    for (receipt in receipts) {
+                        try { repository.markRead(scope, receipt.sessionId, receipt.lastReadAt, receipt.seenFailedUserMsgId) }
                         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                         catch (_: Exception) { /* Retried when the catalog is live again or the receipt changes. */ }
                     }
@@ -362,6 +372,15 @@ class HomeActivity : ComponentActivity() {
                             var openSchedule by rememberSaveable(id) { mutableStateOf<String?>(null) }
                             var scheduleClosed by remember(id) { mutableIntStateOf(0) }
                             val activeDraft = draftTab?.takeIf { it.id == id }
+                            val enteredUnread = remember(chatScope, id) {
+                                if (activeDraft != null) return@remember false
+                                val snapshot = catalog.snapshot ?: return@remember false
+                                val session = snapshot.sessions.firstOrNull { it.id == id } ?: return@remember false
+                                val effective = browsing.viewed(chatScope, session)
+                                val rowUnread = !effective.isTabClosed && !effective.archived &&
+                                    ChatListModel.layoutRow(snapshot, id)?.unread == true
+                                ChatListModel.isUnread(effective) || rowUnread
+                            }
                             Box(Modifier.fillMaxSize()) {
                                 ChatScreen(
                                     repository, chatScope, id,
@@ -373,6 +392,7 @@ class HomeActivity : ComponentActivity() {
                                     onOpenSchedule = { openSchedule = it },
                                     proposalRefresh = scheduleClosed,
                                     isDraftTab = activeDraft != null,
+                                    enteredUnread = enteredUnread,
                                     onNewTab = { draft -> draftTab = draft; selectedId = draft.id; selectedTitle = draft.title },
                                     onSubmitDraftTab = { request -> draftTab = null; app.sessionOutbox.submitCreation(chatScope, request); selectedTitle = request.optimisticTitle.take(200) },
                                     onAddToToday = if (workspace.contentMode == WorkspaceContentMode.PLAINTEXT && activeDraft == null) {
@@ -444,8 +464,11 @@ class HomeActivity : ComponentActivity() {
                                     val toggle: (String, Boolean) -> Unit = { sessionId, markAsRead ->
                                         activityScope.launch {
                                             try {
-                                                if (markAsRead) repository.markRead(toggleScope, sessionId, StatusClock.now())
-                                                else repository.markUnread(toggleScope, sessionId)
+                                                if (markAsRead) {
+                                                    val target = remoteCatalog.snapshot?.sessions?.firstOrNull { it.id == sessionId }
+                                                    val seenFailed = target?.takeIf(ChatListModel::latestTurnFailed)?.lastFailedUserMsgId
+                                                    repository.markRead(toggleScope, sessionId, StatusClock.now(), seenFailed)
+                                                } else repository.markUnread(toggleScope, sessionId)
                                             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                                 throw cancelled
                                             } catch (_: Exception) { }

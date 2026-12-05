@@ -258,7 +258,9 @@ class ChatListModelTest {
         val mixed = ChatGroup("x", "x", ChatGroup.Kind.Project, listOf(ChatItem("u", "u", ChatAttention.Unread), ChatItem("a", "a", ChatAttention.Running), ChatItem("b", "b", ChatAttention.Waiting)))
         assertEquals(ChatAttention.Waiting, mixed.mostUrgent)
         val failed = mixed.copy(chats = mixed.chats + ChatItem("c", "c", ChatAttention.Failed))
-        assertEquals(ChatAttention.Failed, failed.mostUrgent)
+        assertEquals(ChatAttention.Waiting, failed.mostUrgent)
+        val terminalOnly = ChatGroup("x", "x", ChatGroup.Kind.Project, listOf(ChatItem("u", "u", ChatAttention.Unread), ChatItem("c", "c", ChatAttention.Failed)))
+        assertEquals(ChatAttention.Failed, terminalOnly.mostUrgent)
     }
 
     @Test
@@ -309,10 +311,11 @@ class ChatListModelTest {
         assertEquals(ChatAttention.Unread, ChatListModel.attention(base.copy(lastMessageAt = 20, lastReadAt = 10)))
         assertEquals(ChatAttention.Unread, ChatListModel.attention(base.copy(lastMessageAt = 20)))
         assertNull(ChatListModel.attention(base.copy(lastMessageAt = 20, lastReadAt = 20)))
-        // An open question outranks unread, but a running turn still shows as working.
+        // An open question outranks unread and failure, while a running turn still shows as working.
         assertEquals(ChatAttention.Waiting, ChatListModel.attention(base.copy(lastMessageAt = 20, awaitingUserSince = 15)))
         assertEquals(ChatAttention.Running, ChatListModel.attention(base.copy(status = "running", awaitingUserSince = 15)))
-        assertEquals(ChatAttention.Failed, ChatListModel.attention(base.copy(status = "error", awaitingUserSince = 15)))
+        assertEquals(ChatAttention.Waiting, ChatListModel.attention(base.copy(status = "error", awaitingUserSince = 15)))
+        assertEquals(ChatAttention.Failed, ChatListModel.attention(base.copy(status = "error", lastMessageAt = 20)))
     }
 
     @Test
@@ -389,6 +392,19 @@ class ChatListModelTest {
         // The cached catalog keeps the failure across a restart.
         val restored = CatalogJson.session(base, JSONObject(CatalogJson.putSession(JSONObject(), failed).toString()))
         assertEquals(ChatAttention.Failed, ChatListModel.attention(restored))
+        // Viewing or closing the failed Tab retires the list failure mark and persists across cache reloads.
+        val seen = failed.copy(lastSeenFailedUserMsgId = "turn-2")
+        assertNull(ChatListModel.attention(seen))
+        val restoredSeen = CatalogJson.session(base, JSONObject(CatalogJson.putSession(JSONObject(), seen).toString()))
+        assertNull(ChatListModel.attention(restoredSeen))
+        assertNull(ChatListModel.attention(failed.copy(isTabClosed = true)))
+        // Waiting and running sibling Tabs outrank an unseen failed main Tab.
+        val runningTab = base.copy(id = "tab-run", parentSessionId = failed.id, status = "running")
+        val waitingTab = base.copy(id = "tab-wait", parentSessionId = failed.id, status = "requestPermission")
+        val withRunning = snapshot.copy(sessions = listOf(failed, runningTab))
+        assertEquals(ChatAttention.Running, ChatListModel.home(withRunning, HomeGrouping.Time).flatMap { it.chats }.first { it.id == failed.id }.attention)
+        val withWaiting = snapshot.copy(sessions = listOf(failed, waitingTab))
+        assertEquals(ChatAttention.Waiting, ChatListModel.home(withWaiting, HomeGrouping.Time).flatMap { it.chats }.first { it.id == failed.id }.attention)
     }
 
     @Test
