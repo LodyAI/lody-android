@@ -88,6 +88,7 @@ import com.mikepenz.markdown.compose.MarkdownSuccess
 import com.mikepenz.markdown.model.ReferenceLinkHandlerImpl
 import com.mikepenz.markdown.model.State as MarkdownRenderState
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import app.lody.android.designsystem.LodyLayout
 import app.lody.android.designsystem.LodyRadius
@@ -279,8 +280,9 @@ fun ChatTranscript(
 
     // Scroll-idle history prepend gate: holds older-page prepends until active scrolling settles,
     // then restores the first visible content row's exact offset (CKHistoryWindow + CKScrollAnchor).
-    var gatedEntries by remember(state) { mutableStateOf(entries) }
-    var pendingPrepend by remember(state) { mutableStateOf<List<ChatEntry>?>(null) }
+    // Resolved synchronously during composition so normal streaming appends commit in ONE pass
+    // instead of triggering a second LaunchedEffect recomposition on every tick.
+    val prependGate = remember(state) { PrependGate() }
     var prependAnchor by remember(state) { mutableStateOf<Anchor?>(null) }
 
     // Offscreen streaming deferral (CKStreamDeferral): freezes prose rows of offscreen streaming
@@ -294,23 +296,36 @@ fun ChatTranscript(
     // prepended history anchors, and offscreen streaming bounds resolve accurately.
     val keys = remember { KeyOrder() }
 
-    // Apply incoming entries, gating older-history prepends while scrolling.
-    LaunchedEffect(entries) {
-        val current = gatedEntries
+    val gatedEntries: List<ChatEntry> = run {
+        // Subscribe to scroll-idle prepend release without triggering extra recompositions otherwise.
+        @Suppress("UNUSED_EXPRESSION")
+        prependGate.releaseSerial
+        val current = prependGate.shown
         if (HistoryPrependDetector.isPrepend(current, entries)) {
             if (state.isScrollInProgress) {
-                pendingPrepend = entries
+                prependGate.held = entries
+                current
             } else {
                 val anchorRow = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-earlier" }
                 if (anchorRow != null) {
-                    prependAnchor = Anchor(anchorRow.key, anchorRow.offset, (prependAnchor?.serial ?: 0) + 1)
+                    prependGate.pendingAnchor = Anchor(anchorRow.key, anchorRow.offset, (prependAnchor?.serial ?: 0) + 1)
                 }
-                pendingPrepend = null
-                gatedEntries = entries
+                prependGate.held = null
+                prependGate.shown = entries
+                entries
             }
         } else {
-            pendingPrepend = null
-            gatedEntries = entries
+            prependGate.held = null
+            prependGate.shown = entries
+            entries
+        }
+    }
+
+    LaunchedEffect(gatedEntries) {
+        val captured = prependGate.pendingAnchor
+        if (captured != null) {
+            prependGate.pendingAnchor = null
+            prependAnchor = captured
         }
     }
 
@@ -320,14 +335,15 @@ fun ChatTranscript(
             .distinctUntilChanged()
             .collect { scrolling ->
                 if (!scrolling) {
-                    val queued = pendingPrepend
+                    val queued = prependGate.held
                     if (queued != null) {
                         val anchorRow = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-earlier" }
                         if (anchorRow != null) {
                             prependAnchor = Anchor(anchorRow.key, anchorRow.offset, (prependAnchor?.serial ?: 0) + 1)
                         }
-                        pendingPrepend = null
-                        gatedEntries = queued
+                        prependGate.held = null
+                        prependGate.shown = queued
+                        prependGate.releaseSerial++
                     }
                     val layout = state.layoutInfo
                     val distanceFromBottom = if (!state.canScrollForward) {
@@ -401,6 +417,11 @@ fun ChatTranscript(
     val latestGated by rememberUpdatedState(gatedEntries)
     LaunchedEffect(state) {
         snapshotFlow {
+            // While following at the tail nothing can be deferred: skip reading `state.layoutInfo`
+            // so smooth streaming auto-scroll does not wake this collector 60–120 times per second.
+            if (following) {
+                return@snapshotFlow null
+            }
             val layout = state.layoutInfo
             val streamingIds = latestGated.mapNotNullTo(LinkedHashSet()) { entry ->
                 (entry as? ChatEntry.Assistant)?.takeIf { it.working }?.id
@@ -422,10 +443,10 @@ fun ChatTranscript(
                     visibleRows = visibleDeferrable,
                     viewportTop = layout.viewportStartOffset,
                     viewportBottom = layout.viewportEndOffset - layout.afterContentPadding,
-                    following = following,
+                    following = false,
                 )
             }
-        }.collect { snap ->
+        }.conflate().collect { snap ->
             if (snap == null) {
                 if (deferredEntryIds.isNotEmpty()) {
                     streamDeferral.clear()
@@ -495,11 +516,12 @@ fun ChatTranscript(
         var lastViewportEnd = -1
         var lastAfterPadding = -1
         snapshotFlow {
+            if (!following || state.isScrollInProgress) return@snapshotFlow null
             val layout = state.layoutInfo
             val tail = layout.visibleItemsInfo.lastOrNull()
             FollowLayout(
-                follow = following,
-                scrolling = state.isScrollInProgress,
+                follow = true,
+                scrolling = false,
                 more = state.canScrollForward,
                 count = layout.totalItemsCount,
                 viewportEnd = layout.viewportEndOffset,
@@ -508,12 +530,13 @@ fun ChatTranscript(
                 tailOffset = tail?.offset,
                 tailSize = tail?.size,
             )
-        }.collect { layout ->
+        }.conflate().collect { layout ->
+            if (layout == null) return@collect
             val viewportChanged = lastViewportEnd != -1 &&
                 (layout.viewportEnd != lastViewportEnd || layout.afterContentPadding != lastAfterPadding)
             lastViewportEnd = layout.viewportEnd
             lastAfterPadding = layout.afterContentPadding
-            if (!layout.follow || layout.scrolling || !layout.more || layout.count <= 0) return@collect
+            if (!layout.more || layout.count <= 0) return@collect
 
             val lastIndex = layout.count - 1
             val visibleBottom = layout.viewportEnd - layout.afterContentPadding
@@ -550,7 +573,8 @@ fun ChatTranscript(
                         minimumStepPx = 1.0,
                     )
                     if (next >= remaining) {
-                        state.scrollToItem(curLast)
+                        state.dispatchRawDelta(remaining.toFloat())
+                        if (state.canScrollForward) state.scrollToItem(curLast)
                         break
                     }
                     val consumed = state.dispatchRawDelta(next.toFloat())
@@ -656,6 +680,7 @@ fun ChatTranscript(
     // blocks never allocate styles or CompositionLocalProviders during fast scrolling.
     val primaryMarkdown = rememberLodyMarkdownStyleBundle(secondary = false)
     val secondaryMarkdown = rememberLodyMarkdownStyleBundle(secondary = true)
+    val quotableEnabled = LocalMessageQuoter.current != null
     CompositionLocalProvider(
         LocalLodyMarkdownBundlePrimary provides primaryMarkdown,
         LocalLodyMarkdownBundleSecondary provides secondaryMarkdown,
@@ -683,6 +708,7 @@ fun ChatTranscript(
                         displayedEntries, open, toggle, details, openTasks, openFiles, actions, currentSessionId,
                         relatedSessions, navigateSession, onForgetPending, onRetryPending, retryablePendingIds, meId, decideProposal,
                         inspectProposal, openSchedule, proposalReads, failureActions, respondPermission, shareSelection, liveStatusLabel,
+                        quotableEnabled,
                     )
                     if (liveStatusLabel != null && displayedEntries.isNotEmpty() && displayedEntries.none { it is ChatEntry.Assistant && it.working }) {
                         item(key = "session#live-status", contentType = "live") {
@@ -714,6 +740,14 @@ private data class DeferralSnapshot(
 
 /** A toggled or anchored row and its offset from the list's top; [serial] re-runs equal toggles. */
 private data class Anchor(val key: Any, val offset: Int, val serial: Int)
+
+/** Synchronous scroll-idle prepend gate; avoids a second recomposition on ordinary streaming ticks. */
+private class PrependGate {
+    var shown: List<ChatEntry> = emptyList()
+    var held: List<ChatEntry>? = null
+    var pendingAnchor: Anchor? = null
+    var releaseSerial by mutableIntStateOf(0)
+}
 
 /** Row keys in list order; rebuilt whenever the list content is. */
 private class KeyOrder {
@@ -793,6 +827,7 @@ private fun KeyRecorder.transcriptRows(
     respondPermission: PermissionResponder?,
     shareSelection: TranscriptShareSelection?,
     liveStatusLabel: String?,
+    quotableEnabled: Boolean,
 ) {
         entries.forEach { entry ->
             activeStreamingEntryId = (entry as? ChatEntry.Assistant)?.takeIf { it.working }?.id
@@ -838,9 +873,9 @@ private fun KeyRecorder.transcriptRows(
                                     Modifier.padding(top = LodySpacing.md),
                                 ) { toggle(key, it) }
                             }
-                            if (expanded) turnBlocks(entry, layout.folding, open, toggle, details, respondPermission)
+                            if (expanded) turnBlocks(entry, layout.folding, open, toggle, details, respondPermission, quotableEnabled)
                         }
-                        turnBlocks(entry, layout.visible, open, toggle, details, respondPermission)
+                        turnBlocks(entry, layout.visible, open, toggle, details, respondPermission, quotableEnabled)
                         if (entry.working) {
                             val last = layout.blocks.lastOrNull()
                             val thinking = last is TurnLayout.Activity && last.items.lastOrNull() is TurnItem.Thought
@@ -1389,9 +1424,18 @@ private fun ParsedMarkdownBlock.toRenderState(): MarkdownRenderState.Success {
 private fun MarkdownText(parsed: ParsedMarkdownBlock, modifier: Modifier, secondary: Boolean) {
     val renderState = parsed.toRenderState()
     val hoisted = if (secondary) LocalLodyMarkdownBundleSecondary.current else LocalLodyMarkdownBundlePrimary.current
-    if (hoisted != null) {
-        if (secondary) {
-            ProvideLodyMarkdownLocals(hoisted) {
+    val body: @Composable () -> Unit = {
+        if (hoisted != null) {
+            if (secondary) {
+                ProvideLodyMarkdownLocals(hoisted) {
+                    MarkdownSuccess(
+                        state = renderState,
+                        components = hoisted.components,
+                        modifier = modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                // Primary transcript locals are already provided once at ChatTranscript root.
                 MarkdownSuccess(
                     state = renderState,
                     components = hoisted.components,
@@ -1399,22 +1443,20 @@ private fun MarkdownText(parsed: ParsedMarkdownBlock, modifier: Modifier, second
                 )
             }
         } else {
-            // Primary transcript locals are already provided once at ChatTranscript root.
-            MarkdownSuccess(
-                state = renderState,
-                components = hoisted.components,
-                modifier = modifier.fillMaxWidth(),
-            )
+            // Standalone callers (plans, file previews, operation reply sheets, probes).
+            val bundle = rememberLodyMarkdownStyleBundle(secondary)
+            ProvideLodyMarkdownLocals(bundle) {
+                MarkdownSuccess(
+                    state = renderState,
+                    components = bundle.components,
+                    modifier = modifier.fillMaxWidth(),
+                )
+            }
         }
+    }
+    if (parsed.isStreamingTail) {
+        CompositionLocalProvider(LocalLodyActiveParsedBlock provides parsed, content = body)
     } else {
-        // Standalone callers (plans, file previews, operation reply sheets, probes).
-        val bundle = rememberLodyMarkdownStyleBundle(secondary)
-        ProvideLodyMarkdownLocals(bundle) {
-            MarkdownSuccess(
-                state = renderState,
-                components = bundle.components,
-                modifier = modifier.fillMaxWidth(),
-            )
-        }
+        body()
     }
 }

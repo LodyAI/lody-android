@@ -93,6 +93,7 @@ internal class ParsedMarkdownBlock(
     val mermaidSource: String?,
     val table: ParsedMarkdownTable?,
     val codeFence: ParsedCodeFence?,
+    val isStreamingTail: Boolean = false,
 ) {
     /**
      * Opaque cached slot for the synchronous mikepenz `State.Success` wrapper. Typed as `Any?`
@@ -100,6 +101,13 @@ internal class ParsedMarkdownBlock(
      */
     @Volatile
     internal var cachedRenderState: Any? = null
+
+    /**
+     * Ephemeral syntax highlight attached to a streaming tail code fence so it renders highlighted
+     * without polluting [CodeHighlightCache] with dead intermediate streaming prefixes.
+     */
+    @Volatile
+    internal var streamingCodeHighlight: AnnotatedString? = null
 }
 
 /**
@@ -144,9 +152,17 @@ internal object ChatMarkdownStore {
         AnnotatedBlockCache.clear()
     }
 
-    internal fun parseBlock(text: String): ParsedMarkdownBlock {
+    internal fun parseBlock(text: String, isStreamingTail: Boolean = false): ParsedMarkdownBlock {
         val tree = MarkdownParser(flavour = TranscriptGfmFlavour, cancellationToken = CancellationToken.NonCancellable)
             .buildMarkdownTreeFromString(text as CharSequence)
+        return parseBlockFromTree(text, tree, isStreamingTail = isStreamingTail)
+    }
+
+    internal fun parseBlockFromTree(
+        text: String,
+        tree: ASTNode,
+        isStreamingTail: Boolean = false,
+    ): ParsedMarkdownBlock {
         val kind = markdownBlockKind(text)
         val mermaid = if (kind == MarkdownBlockKind.CodeFence) mermaidSource(text) else null
         val tableNode = if (kind == MarkdownBlockKind.Table) findFirstNode(tree, GFMElementTypes.TABLE) else null
@@ -161,6 +177,7 @@ internal object ChatMarkdownStore {
             mermaidSource = mermaid,
             table = table,
             codeFence = codeFence,
+            isStreamingTail = isStreamingTail,
         )
     }
 
@@ -258,6 +275,11 @@ internal object CodeHighlightCache {
         if (cache.get(key) == null) {
             cache.put(key, buildCodeHighlights(code, language, isDark, null))
         }
+    }
+
+    fun seed(code: String, language: String?, isDark: Boolean, highlighted: AnnotatedString) {
+        if (code.isEmpty() || code.length > MAX_PREWARM_CODE_CHARS) return
+        cache.put(Key(code, language, isDark, 0), highlighted)
     }
 
     fun clear() = cache.clear()

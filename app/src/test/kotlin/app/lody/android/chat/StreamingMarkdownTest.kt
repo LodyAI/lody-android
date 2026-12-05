@@ -1,17 +1,27 @@
 package app.lody.android.chat
 
+import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StreamingMarkdownTest {
+    @Before
+    fun clearCaches() {
+        ChatMarkdownStore.clearForTests()
+    }
     private val reply = """
         |## Title
         |
@@ -77,5 +87,80 @@ class StreamingMarkdownTest {
         val results = source.renderMarkdown(MarkdownRepair.None, dispatcher = dispatcher).toList()
         assertTrue("expected coalescing, got ${results.size} renders", results.size < 10)
         assertEquals("x".repeat(100), results.last().blocks.single())
+    }
+
+    @Test
+    fun incrementalSessionMatchesFullDocumentRepairAndNeverEvictsFrozenBlocks() = runBlocking {
+        val bundle = File(checkNotNull(System.getProperty("markdown.repair")) { "markdown.repair not set" })
+        val document = """
+            |## Root cause
+            |
+            |Refreshing fails when **token expiry** hits `AuthSession.refresh()` with `401` and `snake_case_name` stays *Syncing…*.
+            |
+            |```kotlin
+            |suspend fun refresh(user_id: String): Int {
+            |    val x = 2 * 3
+            |    return x
+            |}
+            |```
+            |
+            || File | Change |
+            || --- | --- |
+            || `AuthSession.kt` | Handle `401` |
+            |
+            |- [x] Unit test for `401`
+            |- [ ] Device check with [design](https://example.com/design)
+            |
+            |Final paragraph after all blocks.
+        """.trimMargin()
+
+        QuickJsMarkdownRepair { bundle.readText() }.use { repair ->
+            val session = StreamingMarkdownSession()
+            val repairedInputs = mutableListOf<String>()
+            val countingRepair = MarkdownRepair { input ->
+                repairedInputs += input
+                repair.repair(input)
+            }
+
+            var pos = 0
+            while (pos < document.length) {
+                pos = minOf(document.length, pos + 19)
+                val prefix = document.substring(0, pos)
+                val incremental = session.update(prefix, streaming = true, repair = countingRepair)
+                val full = prepareMarkdown(prefix, streaming = true, repair = repair)
+                assertEquals("Mismatch at prefix length $pos", full.blocks, incremental.blocks)
+                assertEquals(incremental.blocks.size, incremental.parsedBlocks.size)
+                assertTrue(incremental.parsedBlocks.last().isStreamingTail)
+            }
+
+            // Once earlier blocks freeze, QuickJS repair only sees the bounded tail, never the whole prefix.
+            assertTrue(
+                "Expected tail repair input (${repairedInputs.last().length}) to stay much shorter than full doc (${document.length})",
+                repairedInputs.last().length < document.length / 3,
+            )
+
+            // Ephemeral streaming tail prefixes must not pollute ChatMarkdownStore, while frozen blocks stay cached.
+            assertNotNull(ChatMarkdownStore.get("## Root cause"))
+            assertNull(ChatMarkdownStore.get("Final paragraph afte"))
+
+            val finalBlocks = session.update(document, streaming = false, repair = countingRepair)
+            val expectedFinal = prepareMarkdown(document, streaming = false, repair = repair)
+            assertEquals(expectedFinal.blocks, finalBlocks.blocks)
+            assertFalse(finalBlocks.streaming)
+            assertSame(ChatMarkdownStore.get("## Root cause"), finalBlocks.parsedBlocks.first())
+            assertFalse(finalBlocks.parsedBlocks.last().isStreamingTail)
+        }
+    }
+
+    @Test
+    fun incrementalSessionResetsCleanlyOnNonPrefixCorrection() = runBlocking {
+        val session = StreamingMarkdownSession()
+        val first = "## Draft\n\nFirst paragraph.\n\nSecond paragraph."
+        val s1 = session.update(first, streaming = true, repair = MarkdownRepair.None)
+        assertEquals(3, s1.blocks.size)
+
+        val corrected = "## Revised\n\nReplaced body."
+        val s2 = session.update(corrected, streaming = true, repair = MarkdownRepair.None)
+        assertEquals(listOf("## Revised", "Replaced body."), s2.blocks)
     }
 }

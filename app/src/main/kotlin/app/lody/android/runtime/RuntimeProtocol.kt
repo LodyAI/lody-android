@@ -5,6 +5,10 @@ import org.json.JSONObject
 
 /** Decode the shared runtime's projection, never carry org.json into feature code. */
 internal object RuntimeProtocol {
+    private val ValidEntryRoles = setOf("user", "assistant", "system")
+    private val ModelInfoMetadataKeys = arrayOf("modelId", "name", "thoughtLevel")
+    private val TokenUsageMetadataKeys = arrayOf("inputTokens", "outputTokens", "reasoningOutputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
+
     fun capabilities(message: JSONObject): Set<String> {
         require(message.get("protocol") == 2)
         val result = strings(message.getJSONArray("capabilities")).toSet()
@@ -45,7 +49,7 @@ internal object RuntimeProtocol {
             val seenEntryIds = mutableSetOf<String>()
             val entries = rawEntries.mapIndexedNotNull { entryIndex, entry ->
                 val role = entry.text("role")
-                if (role !in setOf("user", "assistant", "system")) return@mapIndexedNotNull null
+                if (role !in ValidEntryRoles) return@mapIndexedNotNull null
                 val rawEntryId = (entry.opt("id") as? String)?.takeIf { it.isNotBlank() } ?: "idx:$entryIndex"
                 var entryId = rawEntryId
                 if (!seenEntryIds.add(entryId)) {
@@ -147,14 +151,25 @@ internal object RuntimeProtocol {
                     startedAt = (entry.opt("startedAt") as? Number)?.toLong(),
                     endedAt = (entry.opt("endedAt") as? Number)?.toLong(),
                     permissionWaitMs = (entry.opt("permissionWaitMs") as? Number)?.toLong()?.coerceAtLeast(0) ?: 0,
-                    metadata = buildMap {
-                        entry.optJSONObject("modelInfo")?.let { info ->
-                            listOf("modelId", "name", "thoughtLevel").forEach { key -> (info.opt(key) as? String)?.takeIf { it.isNotBlank() }?.let { put(key, it) } }
-                        }
-                        entry.optJSONObject("inputConfig")?.let { info -> (info.opt("modeId") as? String)?.let { put("modeId", it) } }
-                        entry.optJSONObject("tokenUsage")?.let { usage ->
-                            listOf("inputTokens", "outputTokens", "reasoningOutputTokens", "cacheReadInputTokens", "cacheCreationInputTokens").forEach { key ->
-                                (usage.opt(key) as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0 && it % 1 == 0.0 }?.let { put(key, it.toLong().toString()) }
+                    metadata = run {
+                        val modelInfo = entry.optJSONObject("modelInfo")
+                        val inputConfig = entry.optJSONObject("inputConfig")
+                        val tokenUsage = entry.optJSONObject("tokenUsage")
+                        if (modelInfo == null && inputConfig == null && tokenUsage == null) {
+                            emptyMap()
+                        } else {
+                            buildMap {
+                                modelInfo?.let { info ->
+                                    for (key in ModelInfoMetadataKeys) {
+                                        (info.opt(key) as? String)?.takeIf { it.isNotBlank() }?.let { put(key, it) }
+                                    }
+                                }
+                                inputConfig?.let { info -> (info.opt("modeId") as? String)?.let { put("modeId", it) } }
+                                tokenUsage?.let { usage ->
+                                    for (key in TokenUsageMetadataKeys) {
+                                        (usage.opt(key) as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0 && it % 1 == 0.0 }?.let { put(key, it.toLong().toString()) }
+                                    }
+                                }
                             }
                         }
                     },

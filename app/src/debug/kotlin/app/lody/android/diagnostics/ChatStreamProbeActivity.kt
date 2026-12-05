@@ -167,6 +167,13 @@ private fun ProbeScreen(fixture: String, quickJs: MarkdownRepair) {
         onDispose { active = false; choreographer.removeFrameCallback(callback) }
     }
 
+    val entries = remember(run, markdown) {
+        listOf(
+            ChatEntry.User("user", "为什么移动端刷新一直停在 Syncing？给出修复方案。", TurnIdentity("User")),
+            ChatEntry.Assistant.prose("reply-$run", markdown, TurnIdentity("Assistant")),
+        )
+    }
+
     Column(Modifier.fillMaxSize().background(colors.bgBase)) {
         Column(
             Modifier
@@ -178,17 +185,7 @@ private fun ProbeScreen(fixture: String, quickJs: MarkdownRepair) {
         ) {
             val type = LodyTheme.typography
             Text("Chat stream probe", style = type.headline, color = colors.textPrimary)
-            Text(
-                "${if (markdown.streaming) "streaming" else "done"} · ${markdown.blocks.size} blocks · ${metrics.renders} renders · ${text.length} chars",
-                style = type.footnote,
-                color = colors.textSecondary,
-            )
-            Text("repair ${metrics.summary(metrics.repair)}   split ${metrics.summary(metrics.split)}", style = type.codeSmall, color = colors.textSecondary)
-            Text(
-                "frames ${metrics.frames} · >${Metrics.LONG_FRAME_MS}ms ${metrics.longFrames} · worst ${metrics.worstFrameMs}ms",
-                style = type.codeSmall,
-                color = if (metrics.longFrames > 0) colors.warningDefault else colors.textSecondary,
-            )
+            ProbeStats(markdown, text.length, metrics)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs), verticalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
                 Chip("replay", selected = false) { run++ }
                 Speed.entries.forEach { Chip(it.label, speed == it) { speed = it } }
@@ -198,14 +195,28 @@ private fun ProbeScreen(fixture: String, quickJs: MarkdownRepair) {
             }
         }
         ChatTranscript(
-            entries = listOf(
-                ChatEntry.User("user", "为什么移动端刷新一直停在 Syncing？给出修复方案。", TurnIdentity("User")),
-                ChatEntry.Assistant.prose("reply-$run", markdown, TurnIdentity("Assistant")),
-            ),
+            entries = entries,
             modifier = Modifier.weight(1f).navigationBarsPadding(),
             contentPadding = PaddingValues(vertical = LodySpacing.md),
         )
     }
+}
+
+@Composable
+private fun ProbeStats(markdown: MarkdownBlocks, totalChars: Int, metrics: Metrics) {
+    val colors = LodyTheme.colors
+    val type = LodyTheme.typography
+    Text(
+        "${if (markdown.streaming) "streaming" else "done"} · ${markdown.blocks.size} blocks · ${metrics.renders} renders · $totalChars chars",
+        style = type.footnote,
+        color = colors.textSecondary,
+    )
+    Text("repair ${metrics.summary(metrics.repair)}   split ${metrics.summary(metrics.split)}", style = type.codeSmall, color = colors.textSecondary)
+    Text(
+        "frames ${metrics.frames} · >${Metrics.LONG_FRAME_MS}ms ${metrics.longFrames} · worst ${metrics.worstFrameMs}ms",
+        style = type.codeSmall,
+        color = if (metrics.longFrames > 0) colors.warningDefault else colors.textSecondary,
+    )
 }
 
 @Composable

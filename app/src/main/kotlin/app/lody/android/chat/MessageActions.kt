@@ -99,18 +99,23 @@ internal fun MessageCopyButton(text: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun rememberMessageActions(
-    repository: ChatRepository, scope: RuntimeScope, sessionId: String, messages: List<SessionMessage>,
-    enabled: Boolean, onOpen: (String) -> Unit,
+    repository: ChatRepository,
+    scope: RuntimeScope,
+    sessionId: String,
+    latestUserTurnId: String?,
+    lastMessageStreaming: Boolean?,
+    findMessage: (String) -> SessionMessage?,
+    enabled: Boolean,
+    onOpen: (String) -> Unit,
     onCopyContextMarkdown: suspend (String) -> Boolean = { false },
 ): MessageActionState {
     val tasks = rememberCoroutineScope()
-    val latest = messages.lastOrNull { it.role == "user" }
     var editable by remember(sessionId) { mutableStateOf<String?>(null) }
     fun editPayload(id: String) = JSONObject().put("action", "read").put("sessionId", sessionId).put("expectedUserTurnId", id)
-    LaunchedEffect(sessionId, latest, enabled, messages.lastOrNull()?.streaming) {
+    LaunchedEffect(sessionId, latestUserTurnId, enabled, lastMessageStreaming) {
         editable = null
-        if (enabled && latest != null) {
-            try { if (repository.messageAction(scope, "edit", editPayload(latest.id)).optString("state") == "ready") editable = latest.id }
+        if (enabled && latestUserTurnId != null) {
+            try { if (repository.messageAction(scope, "edit", editPayload(latestUserTurnId)).optString("state") == "ready") editable = latestUserTurnId }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { }
         }
@@ -166,7 +171,7 @@ internal fun rememberMessageActions(
     }
 
     info?.let { id ->
-        val message = messages.firstOrNull { it.id == id }
+        val message = findMessage(id)
         ModalBottomSheet(onDismissRequest = { info = null }, containerColor = LodyTheme.colors.bgBase) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(LodySpacing.lg), verticalArrangement = Arrangement.spacedBy(LodySpacing.md)) {
                 Text(stringResource(R.string.message_info), style = LodyTheme.typography.headline)

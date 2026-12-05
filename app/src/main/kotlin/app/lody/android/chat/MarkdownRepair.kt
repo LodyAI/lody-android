@@ -34,6 +34,7 @@ class QuickJsMarkdownRepair(private val loadScript: () -> String) : MarkdownRepa
     private var unavailable = false
 
     override suspend fun repair(text: String): String {
+        if (!mayNeedRemend(text)) return text
         val js = engine() ?: return text
         return try {
             // A JSON string is a valid JS string literal, so the text needs no other escaping.
@@ -78,6 +79,23 @@ class QuickJsMarkdownRepair(private val loadScript: () -> String) : MarkdownRepa
         fun fromAssets(context: Context): QuickJsMarkdownRepair {
             val app = context.applicationContext
             return QuickJsMarkdownRepair { app.assets.open(ASSET).bufferedReader().use { it.readText() } }
+        }
+
+        /**
+         * Fast pre-filter matching `shared/markdown-repair/entry.js`'s active remend handlers
+         * (`links`, `boldItalic`, `bold`, `italic`, `inlineCode`, `strikethrough`, plus remend's
+         * single trailing-space trim). When none of those triggers appear, remend is guaranteed
+         * to return [text] unchanged and QuickJS evaluation is skipped completely.
+         */
+        internal fun mayNeedRemend(text: String): Boolean {
+            if (text.isEmpty()) return false
+            if (text.endsWith(' ') && !text.endsWith("  ")) return true
+            for (i in text.indices) {
+                when (text[i]) {
+                    '*', '_', '`', '~', '[' -> return true
+                }
+            }
+            return false
         }
     }
 }

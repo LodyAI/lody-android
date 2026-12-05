@@ -136,11 +136,12 @@ internal fun LazyListScope.turnBlocks(
     toggle: (String, Boolean) -> Unit,
     details: StepDetails,
     respond: PermissionResponder? = null,
+    quotableEnabled: Boolean = true,
 ) {
     val active = entry.layout.activeActivityKey(entry.working)
     for (block in blocks) {
         when (block) {
-            is TurnLayout.Content -> content(entry, block, open, toggle, details, respond)
+            is TurnLayout.Content -> content(entry, block, open, toggle, details, respond, quotableEnabled)
             is TurnLayout.Activity -> {
                 // A step waiting on the reader's answer is never hidden inside a closed group (web).
                 val expanded = block.attention || (open[block.key] ?: false)
@@ -170,9 +171,10 @@ private fun LazyListScope.content(
     toggle: (String, Boolean) -> Unit,
     details: StepDetails,
     respond: PermissionResponder?,
+    quotableEnabled: Boolean,
 ) {
     when (val value = block.item) {
-        is TurnItem.Text -> prose(block.key, entry.prose[value.id], secondary = false, quotable = true)
+        is TurnItem.Text -> prose(block.key, entry.prose[value.id], secondary = false, quotable = quotableEnabled)
         is TurnItem.ProposedPlan -> proposedPlan(entry, value, block.key, open, toggle)
         is TurnItem.Checklist -> item(key = block.key, contentType = "checklist") { Checklist(value) }
         is TurnItem.Notice -> item(key = block.key, contentType = "notice") { Notice(value) }
@@ -255,16 +257,16 @@ private fun LazyListScope.step(
  * answer keeps one row per block so only its growing tail re-renders.
  */
 private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondary: Boolean, quotable: Boolean = false) {
-    val blocks = markdown?.blocks ?: return
-    if (quotable && !markdown.streaming && blocks.size > 1) {
+    if (markdown == null || markdown.blocks.isEmpty()) return
+    val parsedBlocks = markdown.resolvedParsedBlocks()
+    if (quotable && !markdown.streaming && parsedBlocks.size > 1) {
         item(key = "$key#0", contentType = "markdown-run") {
-            val parsed = blocks.map { ChatMarkdownStore.getOrParse(it) }
             QuotableSelection(Modifier.padding(horizontal = TranscriptMargin)) {
                 Column {
-                    blocks.forEachIndexed { index, _ ->
-                        val spacing = markdownBlockSpacing(blocks, index, trailingBottomDp = 12)
+                    parsedBlocks.forEachIndexed { index, parsed ->
+                        val spacing = markdownBlockSpacing(parsedBlocks, index, trailingBottomDp = 12)
                         MarkdownBlock(
-                            parsed[index],
+                            parsed,
                             Modifier.fillMaxWidth().padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp),
                             secondary = secondary,
                         )
@@ -274,9 +276,8 @@ private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondar
         }
         return
     }
-    blocks.forEachIndexed { index, text ->
-        val spacing = markdownBlockSpacing(blocks, index, trailingBottomDp = 12)
-        val parsed = ChatMarkdownStore.getOrParse(text)
+    parsedBlocks.forEachIndexed { index, parsed ->
+        val spacing = markdownBlockSpacing(parsedBlocks, index, trailingBottomDp = 12)
         val type = if (secondary) "${parsed.contentType}-sec" else parsed.contentType
         item(key = "$key#$index", contentType = type) {
             val modifier = Modifier

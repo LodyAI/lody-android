@@ -398,6 +398,7 @@ internal class LodyMarkdownStyleBundle(
 internal val LocalLodyMarkdownBundlePrimary = staticCompositionLocalOf<LodyMarkdownStyleBundle?> { null }
 internal val LocalLodyMarkdownBundleSecondary = staticCompositionLocalOf<LodyMarkdownStyleBundle?> { null }
 internal val LocalLodyMarkdownThemeSignature = staticCompositionLocalOf<Long> { 0L }
+internal val LocalLodyActiveParsedBlock = staticCompositionLocalOf<ParsedMarkdownBlock?> { null }
 
 @Composable
 internal fun rememberLodyMarkdownStyleBundle(secondary: Boolean): LodyMarkdownStyleBundle {
@@ -588,15 +589,9 @@ private fun LodyCachedMarkdownText(
     val settings = annotatorSettings()
     val themeSignature = LocalLodyMarkdownThemeSignature.current
     val inlineContent = LocalMarkdownInlineContent.current.inlineContent
-    val prepared = remember(content, node.startOffset, node.endOffset, style, themeSignature, trimLeadingSpace) {
-        val cacheKey = AnnotatedBlockCache.Key(
-            content = content,
-            startOffset = node.startOffset,
-            endOffset = node.endOffset,
-            styleHash = style.hashCode() * 31 + if (trimLeadingSpace) 1 else 0,
-            themeSignature = themeSignature,
-        )
-        AnnotatedBlockCache.getOrBuild(cacheKey) {
+    val streamingTail = LocalLodyActiveParsedBlock.current?.isStreamingTail == true
+    val prepared = remember(content, node.startOffset, node.endOffset, style, themeSignature, trimLeadingSpace, streamingTail) {
+        fun build(): PreparedInlineText {
             val raw = buildAnnotatedString {
                 pushStyle(style.toSpanStyle())
                 buildMarkdownAnnotatedString(content = content, node = node, annotatorSettings = settings)
@@ -607,7 +602,20 @@ private fun LodyCachedMarkdownText(
             } else {
                 raw
             }
-            prepareInlineText(normalized)
+            return prepareInlineText(normalized)
+        }
+        if (streamingTail) {
+            // Ephemeral streaming prefixes must not evict finalized historical blocks from the LRU.
+            build()
+        } else {
+            val cacheKey = AnnotatedBlockCache.Key(
+                content = content,
+                startOffset = node.startOffset,
+                endOffset = node.endOffset,
+                styleHash = style.hashCode() * 31 + if (trimLeadingSpace) 1 else 0,
+                themeSignature = themeSignature,
+            )
+            AnnotatedBlockCache.getOrBuild(cacheKey, ::build)
         }
     }
     val semanticsModifier = when {
@@ -649,9 +657,15 @@ internal fun lodyMarkdownComponents(secondary: Boolean): MarkdownComponents = ma
     setextHeading1 = { model -> LodyCachedMarkdownHeading(model, model.typography.h1, MarkdownTokenTypes.SETEXT_CONTENT) },
     setextHeading2 = { model -> LodyCachedMarkdownHeading(model, model.typography.h2, MarkdownTokenTypes.SETEXT_CONTENT) },
     codeFence = { model ->
-        val cached = ChatMarkdownStore.get(model.content)?.codeFence
+        val active = LocalLodyActiveParsedBlock.current?.takeIf { it.text == model.content }
+        val cached = active?.codeFence ?: ChatMarkdownStore.get(model.content)?.codeFence
         if (cached != null) {
-            LodyMarkdownCodeCard(code = cached.code, language = cached.language, style = model.typography.code)
+            LodyMarkdownCodeCard(
+                code = cached.code,
+                language = cached.language,
+                style = model.typography.code,
+                precomputedHighlight = active?.streamingCodeHighlight,
+            )
         } else {
             MarkdownCodeFence(model.content, model.node, model.typography.code) { code, language, style ->
                 LodyMarkdownCodeCard(code = code, language = language, style = style)
@@ -659,9 +673,15 @@ internal fun lodyMarkdownComponents(secondary: Boolean): MarkdownComponents = ma
         }
     },
     codeBlock = { model ->
-        val cached = ChatMarkdownStore.get(model.content)?.codeFence
+        val active = LocalLodyActiveParsedBlock.current?.takeIf { it.text == model.content }
+        val cached = active?.codeFence ?: ChatMarkdownStore.get(model.content)?.codeFence
         if (cached != null) {
-            LodyMarkdownCodeCard(code = cached.code, language = cached.language, style = model.typography.code)
+            LodyMarkdownCodeCard(
+                code = cached.code,
+                language = cached.language,
+                style = model.typography.code,
+                precomputedHighlight = active?.streamingCodeHighlight,
+            )
         } else {
             MarkdownCodeBlock(model.content, model.node, model.typography.code) { code, language, style ->
                 LodyMarkdownCodeCard(code = code, language = language, style = style)
@@ -727,10 +747,32 @@ internal fun markdownBlockSpacing(
     blocks: List<String>,
     index: Int,
     trailingBottomDp: Int = 12,
+): MarkdownBlockSpacing = markdownBlockSpacingForKind(
+    kind = markdownBlockKind(blocks[index]),
+    isFirst = index == 0,
+    isLast = index == blocks.lastIndex,
+    trailingBottomDp = trailingBottomDp,
+)
+
+/** O(1) spacing using pre-classified [ParsedMarkdownBlock.kind] without re-scanning text on the UI thread. */
+@JvmName("markdownParsedBlockSpacing")
+internal fun markdownBlockSpacing(
+    blocks: List<ParsedMarkdownBlock>,
+    index: Int,
+    trailingBottomDp: Int = 12,
+): MarkdownBlockSpacing = markdownBlockSpacingForKind(
+    kind = blocks[index].kind,
+    isFirst = index == 0,
+    isLast = index == blocks.lastIndex,
+    trailingBottomDp = trailingBottomDp,
+)
+
+private fun markdownBlockSpacingForKind(
+    kind: MarkdownBlockKind,
+    isFirst: Boolean,
+    isLast: Boolean,
+    trailingBottomDp: Int,
 ): MarkdownBlockSpacing {
-    val kind = markdownBlockKind(blocks[index])
-    val isFirst = index == 0
-    val isLast = index == blocks.lastIndex
     val topDp = when {
         !isFirst && kind == MarkdownBlockKind.Heading -> 8
         !isFirst && (kind == MarkdownBlockKind.Table || kind == MarkdownBlockKind.CodeFence) -> 4
@@ -890,8 +932,9 @@ internal fun LodyMarkdownTable(
     interactive: Boolean = true,
     containerWidth: Dp? = null,
 ) {
-    val parsed = remember(content, node) {
-        ChatMarkdownStore.get(content)?.table ?: extractMarkdownTable(content, node)
+    val activeBlock = LocalLodyActiveParsedBlock.current?.takeIf { it.text == content }
+    val parsed = remember(content, node, activeBlock) {
+        activeBlock?.table ?: ChatMarkdownStore.get(content)?.table ?: extractMarkdownTable(content, node)
     } ?: return
     val rawMarkdown = remember(content, node) { content.substring(node.startOffset, node.endOffset).trim() }
     val colors = LodyTheme.colors
@@ -1213,27 +1256,34 @@ private fun MarkdownTableCell(
                 val settings = annotatorSettings()
                 val themeSignature = LocalLodyMarkdownThemeSignature.current
                 val inlineContent = LocalMarkdownInlineContent.current.inlineContent
+                val streamingTail = LocalLodyActiveParsedBlock.current?.isStreamingTail == true
                 val prepared = remember(
                     content,
                     cell.startOffset,
                     cell.endOffset,
                     cellStyle,
                     themeSignature,
+                    streamingTail,
                 ) {
-                    val cacheKey = AnnotatedBlockCache.Key(
-                        content = content,
-                        startOffset = cell.startOffset,
-                        endOffset = cell.endOffset,
-                        styleHash = cellStyle.hashCode(),
-                        themeSignature = themeSignature,
-                    )
-                    AnnotatedBlockCache.getOrBuild(cacheKey) {
+                    fun build(): PreparedInlineText {
                         val raw = buildAnnotatedString {
                             pushStyle(cellStyle.toSpanStyle())
                             buildMarkdownAnnotatedString(content = content, node = cell, annotatorSettings = settings)
                             pop()
                         }
-                        prepareInlineText(raw)
+                        return prepareInlineText(raw)
+                    }
+                    if (streamingTail) {
+                        build()
+                    } else {
+                        val cacheKey = AnnotatedBlockCache.Key(
+                            content = content,
+                            startOffset = cell.startOffset,
+                            endOffset = cell.endOffset,
+                            styleHash = cellStyle.hashCode(),
+                            themeSignature = themeSignature,
+                        )
+                        AnnotatedBlockCache.getOrBuild(cacheKey, ::build)
                     }
                 }
                 val baseModifier = Modifier
@@ -1355,11 +1405,12 @@ internal fun LodyMarkdownCodeCard(
     language: String?,
     style: TextStyle,
     theme: SyntaxTheme? = null,
+    precomputedHighlight: AnnotatedString? = null,
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
     val isDark = colors.bgBase.luminance() < 0.5f
-    val highlighted by produceCodeHighlights(code = code, language = language, isDark = isDark, theme = theme)
+    val highlighted = precomputedHighlight ?: produceCodeHighlights(code = code, language = language, isDark = isDark, theme = theme).value
     val shape = RoundedCornerShape(LodyRadius.lg)
     val label = language?.trim()?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.chat_markdown_code)
 

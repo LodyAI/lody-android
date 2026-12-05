@@ -247,7 +247,20 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var historyLoading by remember(id, scope) { mutableStateOf(false) }
     // User turns plus queued inputs, as the free-plan quota counts them (runtime `billableTurnCount`).
     var billableTurns by remember(id, scope) { mutableStateOf<Int?>(null) }
-    var messages by remember(id, scope) { mutableStateOf(emptyList<SessionMessage>()) }
+    // Keep raw message and entry lists out of top-level ChatScreen reads so streaming text ticks
+    // only recompose the isolated transcript slot, never the 2,700-line screen, header, or glass chrome.
+    val latestMessages = remember(id, scope) { java.util.concurrent.atomic.AtomicReference<List<SessionMessage>>(emptyList()) }
+    var authorsByMessage by remember(id, scope) { mutableStateOf<Map<String, String?>>(emptyMap()) }
+    var nonQueuedMessageIds by remember(id, scope) { mutableStateOf<Set<String>>(emptySet()) }
+    var messageQueuedTurnIds by remember(id, scope) { mutableStateOf<Set<String>>(emptySet()) }
+    var settledMessages by remember(id, scope) { mutableStateOf<Set<String>>(emptySet()) }
+    var transcriptLoaded by remember(id, scope) { mutableStateOf(false) }
+    var hasStreamingAssistant by remember(id, scope) { mutableStateOf(false) }
+    var runningTurn by remember(id, scope) { mutableStateOf<String?>(null) }
+    var latestUserTurnId by remember(id, scope) { mutableStateOf<String?>(null) }
+    var lastMessageStreaming by remember(id, scope) { mutableStateOf<Boolean?>(null) }
+    var retryFailure by remember(id, scope) { mutableStateOf<SystemNotice.Failure?>(null) }
+    var loadedShareEntryIds by remember(id, scope) { mutableStateOf<Set<String>>(emptySet()) }
     var queuedMessages by remember(id, scope) { mutableStateOf(emptyList<QueuedMessage>()) }
     var queueEdit by remember(id, scope) { mutableStateOf<QueueEditState?>(null) }
     var queueBusy by remember(id, scope) { mutableStateOf(false) }
@@ -259,12 +272,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var inspectingQueued by remember(id, scope) { mutableStateOf<QueuedMessage?>(null) }
     var readableSnapshot by remember(id, scope) { mutableStateOf<SessionSnapshot?>(null) }
     // The latest user turn's run config, from the session snapshot (iOS `composerJSON`).
-    var usage by remember(id, scope) { mutableStateOf<app.lody.android.runtime.SessionUsage?>(null) }
+    val usageState = remember(id, scope) { mutableStateOf<app.lody.android.runtime.SessionUsage?>(null) }
     var snapshotChoice by remember(id, scope) { mutableStateOf<RunChoice?>(null) }
     var snapshotTurnKey by remember(id, scope) { mutableStateOf<String?>(null) }
     // The session's managed web preview candidate (runtime session `preview`).
     var browserCandidate by remember(id, scope) { mutableStateOf<BrowserPreview?>(null) }
-    var entries by remember(id, scope) { mutableStateOf(emptyList<ChatEntry>()) }
+    val entriesState = remember(id, scope) { mutableStateOf(emptyList<ChatEntry>()) }
     // Turns this page sent that the transcript has not shown yet (optimistic, never resent).
     var outgoing by remember(id, scope) { mutableStateOf(emptyList<Outgoing>()) }
     var forgetId by remember(id, scope) { mutableStateOf<String?>(null) }
@@ -315,9 +328,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         if (deferObserve) return@LaunchedEffect
         val repair = QuickJsMarkdownRepair.fromAssets(appContext)
         val rendered = mutableMapOf<String, Pair<SessionMessage, ChatEntry>>()
-        // Prose items keep their Markdown while `(text, streaming)` is unchanged, so streaming turns
-        // re-parse only the item that actually grew (ignoring unrelated tool/usage/status updates).
+        // Prose items keep their Markdown while `(text, streaming)` is unchanged, and reuse an
+        // incremental `StreamingMarkdownSession` so only the growing tail block is repaired/parsed.
         val proseCache = mutableMapOf<String, Triple<String, Boolean, MarkdownBlocks>>()
+        val proseSessions = mutableMapOf<String, StreamingMarkdownSession>()
         // Web shows thoughts only for builtin DSH.
         val showThoughts = context.session?.cliType == "builtin" && context.session.agentType == "deepseek"
         try {
@@ -329,23 +343,27 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 autoReconnect = !connectionClosedOrDraft,
             ).conflate().produceIn(this)
             // Network snapshots stay authoritative; the pacer only reveals the streaming tail
-            // between them (iOS `ChatStream`), ticking at the adaptive commit cadence.
+            // between them (iOS `ChatStream`), draining smoothly at ~30 fps with O(1) tail updates.
             val pacer = TranscriptStreamPacer()
             val animate = android.animation.ValueAnimator.areAnimatorsEnabled()
             var latest: SessionSnapshot? = null
             while (true) {
                 val received = if (pacer.hasPending) updates.tryReceive().getOrNull()
                 else updates.receiveCatching().getOrNull() ?: break
+                val tickStartMs = android.os.SystemClock.uptimeMillis()
                 val now = System.nanoTime() / 1_000_000_000.0
+                val wasIdle = !pacer.hasPending
                 if (received != null) {
                     latest = received.shown(readableSnapshot).also { pacer.receive(it.messages, animate, now) }
                     if (received.readable) readableSnapshot = received
                 }
                 val snapshot = latest ?: continue
-                pacer.advance(now)
+                // When a fresh burst arrives from idle, advance one frame immediately instead of
+                // wasting a full cadence interval with elapsed == 0.
+                pacer.advance(if (wasIdle && pacer.hasPending) now + 0.032 else now)
                 val paced = pacer.presentation()
                 val prewarmDark = isDarkTheme
-                entries = withContext(Dispatchers.Default) {
+                val nextEntries = withContext(Dispatchers.Default) {
                     val transcriptMessages = paced.filterNot { it.role == "user" && it.status == "queued" }
                     val next = transcriptMessages.map { message ->
                         rendered[message.id]?.takeIf { it.first == message }?.second ?: when (message.role) {
@@ -373,8 +391,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     val streaming = message.streaming && item.id == growing
                                     val cacheKey = "${message.id}:${item.id}"
                                     val cached = proseCache[cacheKey]?.takeIf { it.first == text && it.second == streaming }?.third
-                                    item.id to (cached ?: prepareMarkdown(text, streaming, repair, prewarmCodeDark = prewarmDark)
-                                        .also { proseCache[cacheKey] = Triple(text, streaming, it) })
+                                    val blocks = cached ?: proseSessions.getOrPut(cacheKey) { StreamingMarkdownSession() }
+                                        .update(text, streaming, repair, prewarmCodeDark = prewarmDark)
+                                        .also { proseCache[cacheKey] = Triple(text, streaming, it) }
+                                    item.id to blocks
                                 }.toMap()
                                 ChatEntry.Assistant(
                                     message.id,
@@ -390,15 +410,54 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             }
                         }.also { rendered[message.id] = message to it }
                     }
-                    rendered.keys.retainAll(transcriptMessages.map { it.id }.toSet())
-                    proseCache.keys.retainAll { key -> transcriptMessages.any { key.startsWith(it.id + ":") } }
+                    val activeIds = transcriptMessages.mapTo(HashSet(transcriptMessages.size)) { it.id }
+                    rendered.keys.retainAll(activeIds)
+                    proseCache.keys.retainAll { key -> key.substringBefore(':') in activeIds }
+                    proseSessions.keys.retainAll { key -> key.substringBefore(':') in activeIds }
                     next
                 }
+                entriesState.value = nextEntries
+                val nextEntryIds = nextEntries.mapTo(HashSet(nextEntries.size)) { it.id }
+                if (nextEntryIds != loadedShareEntryIds) loadedShareEntryIds = nextEntryIds
                 if (received == null) {
-                    delay(TranscriptScrollMotion.commitIntervalMs(pacer.tailLength))
+                    val elapsedMs = android.os.SystemClock.uptimeMillis() - tickStartMs
+                    val waitMs = (32L - elapsedMs).coerceAtLeast(0L)
+                    if (waitMs > 0L) delay(waitMs)
                     continue
                 }
-                messages = snapshot.messages
+                val snapMessages = snapshot.messages
+                latestMessages.set(snapMessages)
+                val nextAuthors = HashMap<String, String?>(snapMessages.size)
+                val nextNonQueued = HashSet<String>(snapMessages.size)
+                val nextMsgQueued = HashSet<String>()
+                var nextLatestUser: String? = null
+                var nextRunningTurn: String? = null
+                var nextHasStreamingAssistant = false
+                for (m in snapMessages) {
+                    nextAuthors[m.id] = m.userId
+                    if (m.role == "user" && m.status == "queued") {
+                        nextMsgQueued += m.id
+                    } else {
+                        nextNonQueued += m.id
+                    }
+                    if (m.role == "user") {
+                        nextLatestUser = m.id
+                    } else {
+                        nextHasStreamingAssistant = m.streaming
+                        if (m.streaming) nextRunningTurn = m.id
+                    }
+                }
+                if (nextAuthors != authorsByMessage) authorsByMessage = nextAuthors
+                if (nextNonQueued != nonQueuedMessageIds) nonQueuedMessageIds = nextNonQueued
+                if (nextMsgQueued != messageQueuedTurnIds) messageQueuedTurnIds = nextMsgQueued
+                val nextSettled = settledTurnIds(snapMessages)
+                if (nextSettled != settledMessages) settledMessages = nextSettled
+                transcriptLoaded = snapMessages.isNotEmpty()
+                hasStreamingAssistant = nextHasStreamingAssistant
+                runningTurn = nextRunningTurn
+                latestUserTurnId = nextLatestUser
+                lastMessageStreaming = snapMessages.lastOrNull()?.streaming
+                retryFailure = ChatFailures.retryable(snapMessages)
                 queuedMessages = snapshot.queuedMessages
                 if (optimisticQueueRemovals.isNotEmpty()) {
                     val presentCids = snapshot.queuedMessages.mapTo(mutableSetOf()) { it.cid }
@@ -414,7 +473,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 snapshotChoice = snapshot.composer
                 snapshotTurnKey = snapshot.composerTurnKey
                 browserCandidate = snapshot.preview
-                usage = snapshot.usage
+                usageState.value = snapshot.usage
                 historyHasMore = snapshot.historyHasMore
                 historyLoading = snapshot.historyLoading
                 billableTurns = snapshot.billableTurnCount
@@ -422,38 +481,32 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 liveStatus = snapshot.liveStatus
                 sendReady = snapshot.sendReady
                 controlReady = snapshot.controlReady
-                val streamingTail = paced.lastOrNull { it.streaming }
-                if (streamingTail != null) {
-                    val tailLength = streamingTail.items.lastOrNull { it is TurnItem.Text || it is TurnItem.Thought }?.let {
-                        when (it) {
-                            is TurnItem.Text -> it.text.length
-                            is TurnItem.Thought -> it.text.length
-                            else -> 0
-                        }
-                    } ?: streamingTail.text.length
-                    delay(TranscriptScrollMotion.commitIntervalMs(tailLength))
+                if (pacer.hasPending) {
+                    val elapsedMs = android.os.SystemClock.uptimeMillis() - tickStartMs
+                    val waitMs = (32L - elapsedMs).coerceAtLeast(0L)
+                    if (waitMs > 0L) delay(waitMs)
+                } else {
+                    val streamingTail = paced.lastOrNull { it.streaming }
+                    if (streamingTail != null) {
+                        val tailBlockLen = (nextEntries.lastOrNull { it.id == streamingTail.id } as? ChatEntry.Assistant)
+                            ?.prose?.values?.lastOrNull()?.blocks?.lastOrNull()?.length ?: 0
+                        val elapsedMs = android.os.SystemClock.uptimeMillis() - tickStartMs
+                        val waitMs = (TranscriptScrollMotion.commitIntervalMs(tailBlockLen) - elapsedMs).coerceAtLeast(0L)
+                        if (waitMs > 0L) delay(waitMs)
+                    }
                 }
             }
         } finally { repair.close() }
     }
     // A sent turn leaves the optimistic list once the transcript carries its id; unconfirmed
     // (`unknown`/`uploaded`) records stay actionable until settled or taken over by Roost.
-    val authorsByMessage = remember(messages) { messages.associate { it.id to it.userId } }
-    val nonQueuedMessageIds = remember(messages) {
-        messages.asSequence().filterNot { it.role == "user" && it.status == "queued" }.map { it.id }.toSet()
-    }
-    val queuedTurnIds = remember(messages, queuedMessages) {
-        queuedMessages.mapTo(mutableSetOf()) { it.id }.also { ids ->
-            for (message in messages) {
-                if (message.role == "user" && message.status == "queued") ids += message.id
-            }
+    val queuedTurnIds = remember(messageQueuedTurnIds, queuedMessages) {
+        if (queuedMessages.isEmpty()) messageQueuedTurnIds
+        else queuedMessages.mapTo(HashSet(queuedMessages.size + messageQueuedTurnIds.size)) { it.id }.apply {
+            addAll(messageQueuedTurnIds)
         }
     }
     val landedTurnIds = remember(nonQueuedMessageIds, queuedTurnIds) { nonQueuedMessageIds + queuedTurnIds }
-    val settledMessages = remember(messages) { settledTurnIds(messages) }
-    // A created session's accepted or queued first turn is settled by this conversation's
-    // transcript having loaded, even when its bounded window already excludes that turn.
-    val transcriptLoaded = messages.isNotEmpty()
     LaunchedEffect(scope, id, landedTurnIds, settledMessages, transcriptLoaded) {
         if (landedTurnIds.isNotEmpty() || transcriptLoaded) {
             application.sessionOutbox.acknowledge(scope, id, landedTurnIds, settledMessages, transcriptLoaded)
@@ -527,19 +580,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             outboxRecord?.takeIf { it.phase in setOf("unknown", "uploaded") && it.turnId !in forgotten }?.turnId?.let(::add)
         }
     }
-    val all = remember(entries, authorsByMessage, members, context.me, memberLabel, pendingTranscript, mentions.catalogs, forgotten, unconfirmedTurnIds) {
-        entries.filterNot { it is ChatEntry.User && it.delivery == Delivery.Unknown && it.id in forgotten }.map { entry ->
-            if (entry is ChatEntry.User) {
-                val delivery = if (entry.id in unconfirmedTurnIds && entry.delivery == Delivery.Sent) Delivery.Unknown else entry.delivery
-                val who = if (entry.who.agent != null) {
-                    entry.who
-                } else {
-                    val userId = authorsByMessage[entry.id]
-                    senderIdentity(userId, context.me, members[userId ?: context.me?.id], memberLabel, entry.who.time)
-                }
-                entry.copy(who = who, delivery = delivery)
-            } else entry
-        } + pendingTranscript.map {
+    val pendingEntries = remember(pendingTranscript, members, context.me, memberLabel, mentions.catalogs) {
+        pendingTranscript.map {
             // The composer's own labels and chips (the new chat's first turn carries them, as this
             // conversation's catalog may not list its references yet); else this composer's.
             val (shown, references) = it.shown ?: mentions.shown(it.text)
@@ -926,13 +968,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
     }
     val messageActions = rememberMessageActions(
-        repository, scope, id, messages,
-        status == "live" && canSend && session?.status !in RunningStatuses,
-        onSelectTab,
+        repository = repository,
+        scope = scope,
+        sessionId = id,
+        latestUserTurnId = latestUserTurnId,
+        lastMessageStreaming = lastMessageStreaming,
+        findMessage = { mid -> latestMessages.get().firstOrNull { it.id == mid } },
+        enabled = status == "live" && canSend && session?.status !in RunningStatuses,
+        onOpen = onSelectTab,
         onCopyContextMarkdown = { turnId -> copyConversationMarkdown(throughMessageId = turnId) },
     )
     val running = session?.status in RunningStatuses || pending.any { it.delivery == Delivery.Sending || it.delivery == Delivery.Waiting }
-    val hasStreamingAssistant = messages.lastOrNull { it.role != "user" }?.streaming == true
     val queuedBehavior = AppPreferences.queuedMessageBehavior(appContext)
     LaunchedEffect(scope, id, sendReady, session?.status, hasStreamingAssistant, visibleQueuedMessages.isNotEmpty(), capability?.steer, queuedBehavior) {
         application.sessionOutbox.setForeground(
@@ -1074,18 +1120,18 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     // Failure rows (iOS `ChatErrorCell`): Retry continues the latest recoverable failure with
     // one new turn through the ordinary send path; Sign in opens the machine's sign-in flow.
-    val retryFailure = ChatFailures.retryable(messages)
     val retryReady = canSend && !running && session != null
     val signInSession = session?.takeIf { machineOnline == true && !it.archived && ChatFailures.canAuthenticate(it.cliType, it.agentType, it.agentConfigId, context.machineCapabilities) }
     var signingIn by remember(scope, id) { mutableStateOf<app.lody.android.runtime.ProviderDetail?>(null) }
     val providerService = remember(application) { app.lody.android.home.RuntimeAgentProviderService(application.runtimeOwner) }
     val signInFailed = stringResource(R.string.settings_agent_auth_failed)
+    val currentRetryFailure = retryFailure
     val failureActions = FailureActions(
-        retryItemId = retryFailure?.itemId,
+        retryItemId = currentRetryFailure?.itemId,
         retryEnabled = retryReady,
-        retrying = retryFailure != null && retriedFailure == retryFailure.itemId,
+        retrying = currentRetryFailure != null && retriedFailure == currentRetryFailure.itemId,
         retry = {
-            val failure = retryFailure
+            val failure = currentRetryFailure
             if (failure != null && retryReady && retriedFailure != failure.itemId) {
                 retriedFailure = failure.itemId
                 sendText(if (failure.reason == "acp_provider_overloaded") ChatFailures.CapacityContinuation else ChatFailures.ErrorContinuation, emptyList(), emptyList())
@@ -1198,16 +1244,16 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris -> pickAttachments(uris, false) }
     // Stop the running turn (web's composer stop button); one request at a time, never retried.
-    val runningTurn = messages.lastOrNull { it.role != "user" && it.streaming }?.id
     var stopping by remember(id) { mutableStateOf(false) }
     val stopFailed = stringResource(R.string.chat_stop_failed)
     val stopHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val stop = {
-        if (runningTurn != null && session != null && controlReady && !stopping) {
+        val activeTurn = runningTurn
+        if (activeTurn != null && session != null && controlReady && !stopping) {
             stopping = true
             stopHaptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick)
             coroutines.launch {
-                try { repository.stop(scope, id, session.machineId, runningTurn) }
+                try { repository.stop(scope, id, session.machineId, activeTurn) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { snackbar.showSnackbar(stopFailed) }
                 finally { stopping = false }
@@ -2168,7 +2214,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         shareSelectionData = null
         shareSelectedIds = emptySet()
     }
-    val loadedShareEntryIds = remember(entries) { entries.map { it.id }.toSet() }
     val selectableShareIds = remember(shareSelectionData, loadedShareEntryIds) {
         shareSelectionData?.let { ChatMessageSelection.selectableIds(it, loadedShareEntryIds) }.orEmpty()
     }
@@ -2266,74 +2311,85 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             ScopedBottomInset({ with(density) { bottomDockHeightPx.toDp() } + LodySpacing.md }) { bottomInset ->
                 // The header, overlays and bottom dock float over this content; their glass samples it.
                 Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
-                if (context.session?.isTabClosed == true || all.isEmpty()) {
-                    Box(Modifier.fillMaxSize().padding(top = top, bottom = bottomInset), contentAlignment = Alignment.Center) {
-                        Text(stringResource(if (context.session?.isTabClosed == true) R.string.chat_tabs_all_closed else if (isDraftTab || status == "live") R.string.chat_empty else if (status == "offline") R.string.chat_offline else R.string.chat_loading), style = LodyTheme.typography.body, color = colors.textSecondary)
-                    }
-                } else {
-                    // The transcript scrolls under the floating header and behind the translucent bottom chrome.
-                    val transcriptSelection = remember { TranscriptSelection() }
-                    LaunchedEffect(selectingForShare) { if (selectingForShare) transcriptSelection.clear() }
-                    val transcriptShareSelection = remember(selectingForShare, selectableShareIds, shareSelectedIds) {
-                        if (!selectingForShare) null
-                        else TranscriptShareSelection(
-                            selectableIds = selectableShareIds.toSet(),
-                            selectedIds = shareSelectedIds,
-                            onToggle = { entryId -> shareSelectedIds = ChatMessageSelection.toggle(shareSelectedIds, entryId) },
-                        )
-                    }
-                    CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides transcriptLinks, LocalSessionImages provides sessionImages, LocalSessionFiles provides sessionFiles, LocalMessageQuoter provides quoter.takeIf { context.session?.isTabClosed != true && !selectingForShare }, LocalTranscriptSelection provides transcriptSelection) { ChatTranscript(
-                        all, Modifier.fillMaxSize().clearsTranscriptSelection(transcriptSelection), contentPadding = PaddingValues(top = top + if (creationNotice != null) LodySize.controlLg else LodySpacing.none, bottom = bottomInset), state = listState, scrollToLatest = scrollToLatest,
-                            historyHasMore = historyHasMore, historyLoading = historyLoading,
-                            loadEarlier = { repository.loadOlder(scope, id) },
-                            onForgetPending = if (selectingForShare) null else ({ forgetId = it }),
-                            retryablePendingIds = if (selectingForShare) emptySet() else retryablePendingIds,
-                            onRetryPending = if (selectingForShare) null else ({ inputId ->
-                                val record = outboxRecord
-                                if (record?.turnId == inputId && record.creation != null) {
-                                    // The session write is still in doubt; retry that, not a pending input.
-                                    application.sessionOutbox.retryCreation(scope, id, inputId)
-                                } else if (record?.turnId == inputId && record.phase == "failed") {
-                                    application.sessionOutbox.retry(scope, id, inputId)
-                                } else coroutines.launch {
-                                    try {
-                                        val outcome = repository.retryPendingInput(scope, id, inputId)
-                                        val reconciled = application.sessionOutbox.reconcile(scope, id, inputId, outcome)
-                                        if (reconciled && (outcome == "not_saved" || outcome == "terminal")) {
-                                            snackbar.showSnackbar(failedText)
+                    ScopedTranscriptSlot(
+                        entriesProvider = { entriesState.value },
+                        authorsByMessage = authorsByMessage,
+                        members = members,
+                        me = context.me,
+                        memberLabel = memberLabel,
+                        pendingEntries = pendingEntries,
+                        forgotten = forgotten,
+                        unconfirmedTurnIds = unconfirmedTurnIds,
+                    ) { all ->
+                        if (context.session?.isTabClosed == true || all.isEmpty()) {
+                            Box(Modifier.fillMaxSize().padding(top = top, bottom = bottomInset), contentAlignment = Alignment.Center) {
+                                Text(stringResource(if (context.session?.isTabClosed == true) R.string.chat_tabs_all_closed else if (isDraftTab || status == "live") R.string.chat_empty else if (status == "offline") R.string.chat_offline else R.string.chat_loading), style = LodyTheme.typography.body, color = colors.textSecondary)
+                            }
+                        } else {
+                            // The transcript scrolls under the floating header and behind the translucent bottom chrome.
+                            val transcriptSelection = remember { TranscriptSelection() }
+                            LaunchedEffect(selectingForShare) { if (selectingForShare) transcriptSelection.clear() }
+                            val transcriptShareSelection = remember(selectingForShare, selectableShareIds, shareSelectedIds) {
+                                if (!selectingForShare) null
+                                else TranscriptShareSelection(
+                                    selectableIds = selectableShareIds.toSet(),
+                                    selectedIds = shareSelectedIds,
+                                    onToggle = { entryId -> shareSelectedIds = ChatMessageSelection.toggle(shareSelectedIds, entryId) },
+                                )
+                            }
+                            CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides transcriptLinks, LocalSessionImages provides sessionImages, LocalSessionFiles provides sessionFiles, LocalMessageQuoter provides quoter.takeIf { context.session?.isTabClosed != true && !selectingForShare }, LocalTranscriptSelection provides transcriptSelection) { ChatTranscript(
+                                all, Modifier.fillMaxSize().clearsTranscriptSelection(transcriptSelection), contentPadding = PaddingValues(top = top + if (creationNotice != null) LodySize.controlLg else LodySpacing.none, bottom = bottomInset), state = listState, scrollToLatest = scrollToLatest,
+                                    historyHasMore = historyHasMore, historyLoading = historyLoading,
+                                    loadEarlier = { repository.loadOlder(scope, id) },
+                                    onForgetPending = if (selectingForShare) null else ({ forgetId = it }),
+                                    retryablePendingIds = if (selectingForShare) emptySet() else retryablePendingIds,
+                                    onRetryPending = if (selectingForShare) null else ({ inputId ->
+                                        val record = outboxRecord
+                                        if (record?.turnId == inputId && record.creation != null) {
+                                            // The session write is still in doubt; retry that, not a pending input.
+                                            application.sessionOutbox.retryCreation(scope, id, inputId)
+                                        } else if (record?.turnId == inputId && record.phase == "failed") {
+                                            application.sessionOutbox.retry(scope, id, inputId)
+                                        } else coroutines.launch {
+                                            try {
+                                                val outcome = repository.retryPendingInput(scope, id, inputId)
+                                                val reconciled = application.sessionOutbox.reconcile(scope, id, inputId, outcome)
+                                                if (reconciled && (outcome == "not_saved" || outcome == "terminal")) {
+                                                    snackbar.showSnackbar(failedText)
+                                                }
+                                            }
+                                            catch (cancelled: CancellationException) { throw cancelled }
+                                            catch (_: Exception) { snackbar.showSnackbar(recoverFailure) }
                                         }
-                                    }
-                                    catch (cancelled: CancellationException) { throw cancelled }
-                                    catch (_: Exception) { snackbar.showSnackbar(recoverFailure) }
-                                }
-                            }),
-                            actions = if (selectingForShare) MessageActionState() else messageActions,
-                            currentSessionId = id,
-                            relatedSessions = context.relatedSessions,
-                            navigateSession = { target -> if (!selectingForShare && SessionRelations.target(target, context.relatedSessions) != null) onSelectTab(target) },
-                            loadDetail = { entryId, itemId -> repository.detail(scope, id, entryId, itemId) },
-                            loadDiff = { entryId, path -> repository.turnDiff(scope, id, entryId, path) },
-                            meId = context.me?.id,
-                            decideProposal = if (selectingForShare) null else ({ card, accept -> repository.decideProposal(scope, id, card.entryId, card.itemId, accept) }),
-                            inspectProposal = { card -> repository.inspectProposal(scope, id, card.entryId, card.itemId) },
-                            openSchedule = if (selectingForShare) null else onOpenSchedule,
-                            proposalReads = proposalReads + proposalRefresh,
-                            failureActions = failureActions.takeIf { context.session?.isTabClosed != true && !context.readOnly && !selectingForShare },
-                            // An open conversation takes an answer once commands are ready, including during a Roost history reconnect; otherwise the approval just waits.
-                            respondPermission = if (controlReady && context.session?.isTabClosed != true && !selectingForShare) ({ entryId, itemId, requestId, optionId, answers ->
-                                repository.respondPermission(scope, id, entryId, itemId, requestId, optionId, answers)
-                            }) else null,
-                            shareSelection = transcriptShareSelection,
-                            liveStatusLabel = liveStatusLabel,
-                            initialUnreadAnchor = enteredUnread,
-                            entriesSynchronized = status == "live",
-                            onAwayFromLatest = { awayFromLatest = it },
-                        ) }
-                }
+                                    }),
+                                    actions = if (selectingForShare) MessageActionState() else messageActions,
+                                    currentSessionId = id,
+                                    relatedSessions = context.relatedSessions,
+                                    navigateSession = { target -> if (!selectingForShare && SessionRelations.target(target, context.relatedSessions) != null) onSelectTab(target) },
+                                    loadDetail = { entryId, itemId -> repository.detail(scope, id, entryId, itemId) },
+                                    loadDiff = { entryId, path -> repository.turnDiff(scope, id, entryId, path) },
+                                    meId = context.me?.id,
+                                    decideProposal = if (selectingForShare) null else ({ card, accept -> repository.decideProposal(scope, id, card.entryId, card.itemId, accept) }),
+                                    inspectProposal = { card -> repository.inspectProposal(scope, id, card.entryId, card.itemId) },
+                                    openSchedule = if (selectingForShare) null else onOpenSchedule,
+                                    proposalReads = proposalReads + proposalRefresh,
+                                    failureActions = failureActions.takeIf { context.session?.isTabClosed != true && !context.readOnly && !selectingForShare },
+                                    // An open conversation takes an answer once commands are ready, including during a Roost history reconnect; otherwise the approval just waits.
+                                    respondPermission = if (controlReady && context.session?.isTabClosed != true && !selectingForShare) ({ entryId, itemId, requestId, optionId, answers ->
+                                        repository.respondPermission(scope, id, entryId, itemId, requestId, optionId, answers)
+                                    }) else null,
+                                    shareSelection = transcriptShareSelection,
+                                    liveStatusLabel = liveStatusLabel,
+                                    initialUnreadAnchor = enteredUnread,
+                                    entriesSynchronized = status == "live",
+                                    onAwayFromLatest = { awayFromLatest = it },
+                                ) }
+                        }
+                    }
                 }
             }
             val connectionSlot = chatConnectionOverlaySlot(closedOrDraft, status, connectingShown)
-            val showScrollToLatest = context.session?.isTabClosed != true && awayFromLatest && all.isNotEmpty()
+            val showScrollToLatest = context.session?.isTabClosed != true && awayFromLatest && (loadedShareEntryIds.isNotEmpty() || pendingEntries.isNotEmpty())
             val scrollButton = remember { MutableTransitionState(false) }
             scrollButton.targetState = showScrollToLatest
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
@@ -2493,7 +2549,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 }
                                 ChatComposer(
                                     field,
-                                    usage = if (chosen && modelId != usage?.modelId) usage?.copy(quota = null) else usage,
+                                    usageProvider = {
+                                        val currentUsage = usageState.value
+                                        if (chosen && modelId != currentUsage?.modelId) currentUsage?.copy(quota = null) else currentUsage
+                                    },
                                     onPromptChange = { if (it.text.length <= 32000) { field = app.lody.android.chat.MentionPresentation.edit(field, it); prompt = field.text } },
                                     onFocusChange = { composerFocused = it },
                                     focusRequester = composerFocusRequester,
@@ -2955,6 +3014,52 @@ internal fun chatConnectionOverlaySlot(
     status in ChatDisconnectedStatuses -> "connecting"
     connectingShown -> "connecting"
     else -> null
+}
+
+/** Isolates live token/quota usage reads so streaming usage updates never recompose `ChatScreen` or `ChatComposer`. */
+@Composable
+private fun ScopedSessionUsageButton(
+    usage: app.lody.android.runtime.SessionUsage?,
+    usageProvider: (() -> app.lody.android.runtime.SessionUsage?)?,
+) {
+    SessionUsageButton(usageProvider?.invoke() ?: usage)
+}
+
+/** Isolates `entriesState` reads and sender projection to the transcript slot so streaming ticks never recompose `ChatScreen`. */
+@Composable
+private fun ScopedTranscriptSlot(
+    entriesProvider: () -> List<ChatEntry>,
+    authorsByMessage: Map<String, String?>,
+    members: Map<String, app.lody.android.auth.WorkspaceMember>,
+    me: Account?,
+    memberLabel: String,
+    pendingEntries: List<ChatEntry.User>,
+    forgotten: Set<String>,
+    unconfirmedTurnIds: Set<String>,
+    content: @Composable (List<ChatEntry>) -> Unit,
+) {
+    val entries = entriesProvider()
+    val all = remember(entries, authorsByMessage, members, me, memberLabel, pendingEntries, forgotten, unconfirmedTurnIds) {
+        val base = ArrayList<ChatEntry>(entries.size + pendingEntries.size)
+        for (entry in entries) {
+            if (entry is ChatEntry.User) {
+                if (entry.delivery == Delivery.Unknown && entry.id in forgotten) continue
+                val delivery = if (entry.id in unconfirmedTurnIds && entry.delivery == Delivery.Sent) Delivery.Unknown else entry.delivery
+                val who = if (entry.who.agent != null) {
+                    entry.who
+                } else {
+                    val userId = authorsByMessage[entry.id]
+                    senderIdentity(userId, me, members[userId ?: me?.id], memberLabel, entry.who.time)
+                }
+                base += if (who == entry.who && delivery == entry.delivery) entry else entry.copy(who = who, delivery = delivery)
+            } else {
+                base += entry
+            }
+        }
+        base.addAll(pendingEntries)
+        base
+    }
+    content(all)
 }
 
 /** Isolates `bottomDockHeightPx` reads to the transcript/empty-state slot during bottom animations. */
@@ -3434,6 +3539,7 @@ internal fun ChatComposer(
     onOpenQuote: (MessageQuoteCard) -> Unit = {},
     onRemoveQuote: (String) -> Unit = {},
     usage: app.lody.android.runtime.SessionUsage? = null,
+    usageProvider: (() -> app.lody.android.runtime.SessionUsage?)? = null,
     /** The Free session reached its turn limit, so the closed composer says so instead of "connecting". */
     quotaLocked: Boolean = false,
     sending: Boolean = false,
@@ -3636,7 +3742,7 @@ internal fun ChatComposer(
                                 else AgentMark(agentCliType, agentType, colors.iconPrimary, Modifier.size(LodyIconSize.md))
                             }
                         }
-                        SessionUsageButton(usage)
+                        ScopedSessionUsageButton(usage, usageProvider)
                         Send()
                     }
                 }
@@ -3690,7 +3796,7 @@ internal fun ChatComposer(
                         if (plan) Icon(LodyIcons.PermissionPlan, contentDescription = stringResource(R.string.run_config_plan), tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
                         if (fast) Text(fastLabel, style = type.caption, color = colors.accentFg)
                     }
-                    SessionUsageButton(usage)
+                    ScopedSessionUsageButton(usage, usageProvider)
                     Send()
                 }
             }

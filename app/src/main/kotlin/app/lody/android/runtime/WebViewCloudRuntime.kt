@@ -12,6 +12,7 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.util.concurrent.Executors
 
 /** Owns an offscreen WebView; screens never own it or receive its reference. */
 class WebViewCloudRuntime internal constructor(
@@ -23,6 +24,14 @@ class WebViewCloudRuntime internal constructor(
     private val context = context.applicationContext
     internal val preferRoost: Boolean get() = RoostPreferences.enabled(context)
     private val handler = Handler(Looper.getMainLooper())
+    // Serial off-main decoder so large session/catalog JSON envelopes and chunk reassembly never
+    // stall UI frames while preserving exact FIFO bridge ordering.
+    private val decoder = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "lody-runtime-decode").apply { isDaemon = true }
+    }
+    private val chunkLock = Any()
+    @Volatile
+    private var chunksGeneration = 0L
     private val health = RuntimeHealth()
     private var view: WebView? = null
     private var active = true
@@ -32,6 +41,16 @@ class WebViewCloudRuntime internal constructor(
     private var requestId = 0L
     private val listeners = linkedSetOf<(RuntimeStatus) -> Unit>()
     private data class Pending(val deadline: Long, val control: Boolean, val complete: (Result<Any?>) -> Unit)
+    private sealed interface DecodedMessage {
+        data class HostReady(val capabilities: Set<String>) : DecodedMessage
+        data object CapabilityMismatch : DecodedMessage
+        data class Reply(val id: String, val error: String?, val value: Any?) : DecodedMessage
+        data object BridgeError : DecodedMessage
+        data object Ready : DecodedMessage
+        data class Diagnostic(val stage: String, val stream: String?, val code: String?) : DecodedMessage
+        data class Event(val synced: Boolean, val event: RuntimeEvent?) : DecodedMessage
+        data object Invalid : DecodedMessage
+    }
     private val chunks = ChunkAssembler()
     private val eventListeners = linkedSetOf<(RuntimeEmission) -> Unit>()
     private val pending = linkedMapOf<String, Pending>()
@@ -60,7 +79,7 @@ class WebViewCloudRuntime internal constructor(
                 cancelJavascript(id)
                 call?.complete?.invoke(Result.failure(RuntimeFailure("command_timeout")))
             }
-            if (chunks.expire(now)) { recover("bridge_chunk_timeout"); return }
+            if (synchronized(chunkLock) { chunks.expire(now) }) { recover("bridge_chunk_timeout"); return }
             if (!started || !active || tickGeneration != status.generation) return
             if (health.timedOut(now)) {
                 recover("watchdog_timeout")
@@ -155,13 +174,8 @@ class WebViewCloudRuntime internal constructor(
                 if (sender !== view || generation != status.generation || !isMainFrame || sourceOrigin.toString().trimEnd('/') != origin) return@addWebMessageListener
                 val data = message.data ?: return@addWebMessageListener
                 if (data.length > 192 * 1024) { recover("bridge_message_too_large"); return@addWebMessageListener }
-                try {
-                    val frame = JSONObject(data)
-                    if (frame.optString("type") == "bridgeChunk") {
-                        val text = chunks.add(frame.getString("id"), frame.getInt("index"), frame.getInt("total"), frame.getString("data"), SystemClock.elapsedRealtime())
-                        if (text != null) receive(JSONObject(text))
-                    } else receive(frame)
-                } catch (_: Exception) { recover("invalid_bridge_message") }
+                val receivedAt = SystemClock.elapsedRealtime()
+                decoder.execute { decodeFrame(generation, data, receivedAt) }
             }
             owned.loadUrl(url)
             handler.removeCallbacks(tick)
@@ -169,35 +183,84 @@ class WebViewCloudRuntime internal constructor(
         } catch (_: Exception) { fail("webview_unavailable") }
     }
     private fun denied() = WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(byteArrayOf()))
-    private fun receive(message: JSONObject) {
-        if (ready) health.acknowledged(SystemClock.elapsedRealtime())
-        if (message.optString("type") == "diagnostic") {
-            ConnectionTrace.diagnostic(
-                stage = message.optString("stage"),
-                stream = (message.opt("stream") as? String)?.ifBlank { null },
-                code = (message.opt("code") as? String)?.ifBlank { null },
-            )
+    private fun decodeFrame(generation: Long, data: String, receivedAt: Long) {
+        if (generation != chunksGeneration) return
+        val decoded = try {
+            val frame = JSONObject(data)
+            val message = if (frame.optString("type") == "bridgeChunk") {
+                val text = synchronized(chunkLock) {
+                    if (generation != chunksGeneration) return
+                    chunks.add(frame.getString("id"), frame.getInt("index"), frame.getInt("total"), frame.getString("data"), receivedAt)
+                } ?: return
+                JSONObject(text)
+            } else {
+                frame
+            }
+            decodeMessage(message)
+        } catch (_: Exception) {
+            DecodedMessage.Invalid
         }
-        if (message.optString("type") == "synced") ConnectionTrace.mark("synced")
-        when (message.optString("type")) {
-            "hostReady" -> {
-                val capabilities = try { RuntimeProtocol.capabilities(message) }
-                catch (_: Exception) { fail("capability_protocol_mismatch"); return }
+        if (generation != chunksGeneration) return
+        handler.post {
+            if (generation != status.generation) return@post
+            deliverDecoded(decoded)
+        }
+    }
+    private fun decodeMessage(message: JSONObject): DecodedMessage = when (val type = message.optString("type")) {
+        "hostReady" -> try {
+            DecodedMessage.HostReady(RuntimeProtocol.capabilities(message))
+        } catch (_: Exception) {
+            DecodedMessage.CapabilityMismatch
+        }
+        "reply" -> DecodedMessage.Reply(
+            id = message.optString("id"),
+            error = if (message.has("error")) message.getString("error") else null,
+            value = if (message.has("error")) null else message.opt("value"),
+        )
+        "bridgeError" -> DecodedMessage.BridgeError
+        "ready" -> DecodedMessage.Ready
+        "diagnostic" -> DecodedMessage.Diagnostic(
+            stage = message.optString("stage"),
+            stream = (message.opt("stream") as? String)?.ifBlank { null },
+            code = (message.opt("code") as? String)?.ifBlank { null },
+        )
+        else -> DecodedMessage.Event(
+            synced = type == "synced",
+            event = RuntimeProtocol.event(message),
+        )
+    }
+    private fun deliverDecoded(decoded: DecodedMessage) {
+        if (decoded is DecodedMessage.Invalid) {
+            recover("invalid_bridge_message")
+            return
+        }
+        if (ready) health.acknowledged(SystemClock.elapsedRealtime())
+        when (decoded) {
+            is DecodedMessage.HostReady -> {
                 if (ready) { fail("duplicate_host_ready"); return }
                 ready = true
                 health.acknowledged(SystemClock.elapsedRealtime())
                 val phase = if (active) RuntimePhase.READY else RuntimePhase.SUSPENDED
-                publish(status.copy(phase = phase, capabilities = capabilities))
+                publish(status.copy(phase = phase, capabilities = decoded.capabilities))
             }
-            "reply" -> {
-                val callback = pending.remove(message.optString("id"))?.complete ?: return
-                if (message.has("error")) callback(Result.failure(RuntimeFailure(message.getString("error"))))
-                else callback(Result.success(message.opt("value")))
+            DecodedMessage.CapabilityMismatch -> fail("capability_protocol_mismatch")
+            is DecodedMessage.Reply -> {
+                val callback = pending.remove(decoded.id)?.complete ?: return
+                if (decoded.error != null) callback(Result.failure(RuntimeFailure(decoded.error)))
+                else callback(Result.success(decoded.value))
             }
-            "bridgeError" -> recover("bridge_transport_error")
-            "ready" -> Unit
-            else -> {
-                val event = RuntimeProtocol.event(message) ?: return
+            DecodedMessage.BridgeError -> recover("bridge_transport_error")
+            DecodedMessage.Ready -> Unit
+            is DecodedMessage.Diagnostic -> {
+                ConnectionTrace.diagnostic(
+                    stage = decoded.stage,
+                    stream = decoded.stream,
+                    code = decoded.code,
+                )
+            }
+            is DecodedMessage.Event -> {
+                if (decoded.synced) ConnectionTrace.mark("synced")
+                val event = decoded.event ?: return
                 if (!ready) return
                 // A catalog already posted by JS may arrive after native suspension. Keep
                 // its revision pair: unchanged recovery can emit only `synced` later.
@@ -205,6 +268,7 @@ class WebViewCloudRuntime internal constructor(
                 if (!active && event !is RuntimeEvent.CatalogUpdated && event !is RuntimeEvent.Synced && event !is RuntimeEvent.SyncFailed) return
                 eventListeners.toList().forEach { it(RuntimeEmission(status.generation, event)) }
             }
+            DecodedMessage.Invalid -> Unit
         }
     }
     internal fun observeEvents(listener: (RuntimeEmission) -> Unit): AutoCloseable {
@@ -244,7 +308,8 @@ class WebViewCloudRuntime internal constructor(
             if (ready) request("setActive", JSONArray().put(false)) {}
             this.active = false
             health.suspend()
-            chunks.suspend(SystemClock.elapsedRealtime())
+            val now = SystemClock.elapsedRealtime()
+            synchronized(chunkLock) { chunks.suspend(now) }
             handler.removeCallbacks(tick)
             cancelPending("runtime_suspended")
             view?.onPause()
@@ -252,7 +317,8 @@ class WebViewCloudRuntime internal constructor(
         } else {
             this.active = true
             health.resume(SystemClock.elapsedRealtime())
-            chunks.resume(SystemClock.elapsedRealtime())
+            val now = SystemClock.elapsedRealtime()
+            synchronized(chunkLock) { chunks.resume(now) }
             if (!started) return
             if (view == null) { create(); return }
             view?.onResume()
@@ -284,8 +350,12 @@ class WebViewCloudRuntime internal constructor(
     private fun dispose(reason: String) {
         handler.removeCallbacks(tick)
         ready = false
-        chunks.clear()
-        status = status.copy(generation = status.generation + 1, capabilities = emptySet())
+        val nextGeneration = status.generation + 1
+        synchronized(chunkLock) {
+            chunksGeneration = nextGeneration
+            chunks.clear()
+        }
+        status = status.copy(generation = nextGeneration, capabilities = emptySet())
         val old = view
         view = null
         cancelPending(reason)

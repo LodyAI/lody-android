@@ -39,4 +39,32 @@ class QuickJsMarkdownRepairTest {
             assertEquals("**raw", repair.repair("**raw"))
         }
     }
+
+    @Test
+    fun fastPreFilterMatchesBundledRemend() = runBlocking {
+        val plain = listOf(
+            "",
+            "Plain prose without markers.",
+            "中文和数字 12345，没有任何标记。",
+            "Two trailing spaces keep hard break  ",
+        )
+        val triggered = listOf(
+            "Single trailing space ",
+            "Unclosed **bold",
+            "Unclosed `code",
+            "Unclosed _italic",
+            "Unclosed ~~strike",
+            "Unclosed [link",
+        )
+        QuickJsMarkdownRepair { bundle.readText() }.use { repair ->
+            for (sample in plain) {
+                org.junit.Assert.assertFalse("Expected fast-path skip for: $sample", QuickJsMarkdownRepair.mayNeedRemend(sample))
+                assertEquals(sample, repair.repair(sample))
+            }
+            for (sample in triggered) {
+                org.junit.Assert.assertTrue("Expected remend invocation for: $sample", QuickJsMarkdownRepair.mayNeedRemend(sample))
+            }
+            assertEquals("Single trailing space", repair.repair("Single trailing space "))
+        }
+    }
 }
