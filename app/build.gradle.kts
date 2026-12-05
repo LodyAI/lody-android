@@ -34,9 +34,9 @@ android {
             .orElse("853929047386-vd1k5ashcs4i5pa66pa4iqbouk9ra57a.apps.googleusercontent.com").get()
         require(googleClient.matches(Regex("[A-Za-z0-9._-]*")))
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleClient\"")
-        for (key in listOf("CONVEX_URL", "CONVEX_SITE_URL", "CF_WORKER_URL", "STORAGE_SUFFIX")) {
+        for (key in listOf("CONVEX_URL", "CONVEX_SITE_URL", "CF_WORKER_URL", "STORAGE_SUFFIX", "POSTHOG_KEY", "POSTHOG_HOST")) {
             val name = if (key == "STORAGE_SUFFIX") "BACKEND_STORAGE_SUFFIX" else key
-            buildConfigField("String", name, groovy.json.JsonOutput.toJson(backends[key]))
+            buildConfigField("String", name, groovy.json.JsonOutput.toJson(backends[key] ?: ""))
         }
         buildConfigField("boolean", "STREAMS_WEBSOCKET", (backends["LORO_STREAMS_WS_ENABLED"] == "1").toString())
         minSdk = 26
