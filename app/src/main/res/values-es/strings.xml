@@ -100,7 +100,7 @@
     <string name="chat_image_open">Abrir imagen</string>
     <string name="chat_image_next">Imagen siguiente</string>
     <string name="chat_image_previous">Imagen anterior</string>
-    <string name="chat_image_failed">No se pudo cargar la imagen. Toca para reintentar.</string>
+    <string name="chat_image_failed">No se puede mostrar esta imagen</string>
     <string name="chat_image_retry">Reintentar la carga de la imagen</string>
     <string name="chat_image_close">Cerrar imagen</string>
     <string name="chat_mermaid_open">Ver en pantalla completa</string>
@@ -181,7 +181,6 @@
     <string name="chat_composer_placeholder">Responder…</string>
     <string name="chat_composer_unavailable">Esperando a que la conversación se conecte…</string>
     <string name="chat_connection_connecting">Conectando</string>
-    <string name="chat_connection_paused">Conexión en pausa, toca para resincronizar</string>
     <string name="chat_delivery_waiting_connection">Esperando conexión…</string>
     <string name="chat_stop">Detener</string>
     <string name="chat_stop_failed">No se pudo detener el turno. Inténtalo de nuevo.</string>
@@ -401,7 +400,6 @@
     <string name="chat_file_error_too_large">El archivo adjunto supera el límite de 100 MB.</string>
     <string name="chat_file_error_pending">Este archivo adjunto aún no se ha subido.</string>
     <string name="files_title">Archivos del proyecto</string>
-    <string name="files_retry">Reintentar</string>
     <string name="files_error_folder">No se pudo leer esta carpeta. Es posible que el equipo esté sin conexión.</string>
     <string name="files_empty_folder">Esta carpeta está vacía.</string>
     <string name="files_truncated">Solo se muestran los primeros 2000 elementos.</string>

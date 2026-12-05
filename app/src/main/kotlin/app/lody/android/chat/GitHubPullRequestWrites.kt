@@ -1,6 +1,7 @@
 package app.lody.android.chat
 
 import app.lody.android.auth.Credential
+import app.lody.android.runtime.RetryableReadFailure
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -11,8 +12,15 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** A failed GitHub write; [code] maps to copy (`not_mergeable`, `head_changed`, `merge_unknown`, …). */
-class GitHubWriteFailure(val code: String) : Exception(code)
+/**
+ * A failed GitHub request; [code] maps to copy (`not_mergeable`, `head_changed`, `merge_unknown`, …).
+ * [readRetryable] applies strictly to read-only GitHub queries (e.g. linked PR details); writes
+ * (`merge`, `markReady`, `deleteBranch`) are never retried.
+ */
+class GitHubWriteFailure(val code: String) : Exception(code), RetryableReadFailure {
+    override val readRetryable: Boolean
+        get() = code == "unavailable" || code == "server_error"
+}
 
 /** A PR as GitHub reports it, in the catalog's terms (`status` open / draft / merged / closed, `merge` codes). */
 data class PullRequestDetails(val status: String, val merge: String?, val branch: String, val added: Int, val removed: Int) {
@@ -185,6 +193,7 @@ internal class GitHubPullRequestWrites(private val http: GitHubHttp = GitHubHttp
                 status == 409 -> "head_changed"
                 status == 429 -> "rate_limited"
                 status >= 500 && unknown != null -> unknown
+                status >= 500 -> "server_error"
                 else -> "request_failed"
             },
         )

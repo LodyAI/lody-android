@@ -10,6 +10,7 @@ import app.lody.android.auth.Credential
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -292,5 +293,55 @@ class SessionInfoBarTest {
         // A malformed member is skipped, never the session.
         saved.getJSONObject("projectRun").getJSONArray("members").put(JSONObject().put("id", "broken"))
         assertEquals(3, CatalogJson.session(session(), saved).projectRun?.members?.size)
+    }
+
+    @Test fun githubPullRequestFailureRetryabilitySeparatesTransientReadsFromPermanentAndWriteFailures() = runTest {
+        val credential = Credential("synthetic-session")
+        fun brokerOk(githubReply: () -> Pair<Int, String>): GitHubPullRequestWrites = GitHubPullRequestWrites { _, url, _, _ ->
+            when {
+                url.endsWith("/api/auth/convex/token") -> 200 to JSONObject().put("token", "jwt").toString()
+                url.endsWith("/api/action") -> 200 to JSONObject().put("status", "success")
+                    .put("value", JSONObject().put("success", true).put("token", "grant")).toString()
+                else -> githubReply()
+            }
+        }
+
+        // Broker refusal -> authorization_required (non-retryable).
+        val unlinked = GitHubPullRequestWrites { _, url, _, _ ->
+            if (url.endsWith("/api/auth/convex/token")) 200 to JSONObject().put("token", "jwt").toString()
+            else 200 to JSONObject().put("status", "success").put("value", JSONObject().put("success", false)).toString()
+        }
+        val authErr = runCatching { unlinked.details(credential, "w", "lody/zed", 7) }.exceptionOrNull() as GitHubWriteFailure
+        assertEquals("authorization_required", authErr.code)
+        assertFalse(authErr.readRetryable)
+
+        // Malformed request -> invalid_request (non-retryable).
+        val invalidErr = runCatching { unlinked.details(credential, "w", "../bad", 0) }.exceptionOrNull() as GitHubWriteFailure
+        assertEquals("invalid_request", invalidErr.code)
+        assertFalse(invalidErr.readRetryable)
+
+        // Permanent GitHub HTTP failures (404, 403, 429) -> non-retryable.
+        for ((status, code) in listOf(404 to "not_found", 403 to "forbidden", 429 to "rate_limited")) {
+            val err = runCatching { brokerOk { status to "{}" }.details(credential, "w", "lody/zed", 7) }.exceptionOrNull() as GitHubWriteFailure
+            assertEquals(code, err.code)
+            assertFalse("status=$status must not retry", err.readRetryable)
+        }
+
+        // Transient read failures: IOException -> unavailable, 503 -> server_error (both retryable).
+        val ioErr = runCatching {
+            brokerOk { throw java.io.IOException("offline") }.details(credential, "w", "lody/zed", 7)
+        }.exceptionOrNull() as GitHubWriteFailure
+        assertEquals("unavailable", ioErr.code)
+        assertTrue(ioErr.readRetryable)
+
+        val err503 = runCatching { brokerOk { 503 to "{}" }.details(credential, "w", "lody/zed", 7) }.exceptionOrNull() as GitHubWriteFailure
+        assertEquals("server_error", err503.code)
+        assertTrue(err503.readRetryable)
+
+        // Uncertain write outcomes are NEVER retryable.
+        assertFalse(GitHubWriteFailure("merge_unknown").readRetryable)
+        assertFalse(GitHubWriteFailure("ready_unknown").readRetryable)
+        assertFalse(GitHubWriteFailure("delete_unknown").readRetryable)
+        assertFalse(GitHubWriteFailure("response_limit").readRetryable)
     }
 }

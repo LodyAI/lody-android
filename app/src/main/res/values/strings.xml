@@ -115,7 +115,7 @@
     <string name="chat_image_open">Open image</string>
     <string name="chat_image_next">Next image</string>
     <string name="chat_image_previous">Previous image</string>
-    <string name="chat_image_failed">Couldn\'t load the image. Tap to retry.</string>
+    <string name="chat_image_failed">This image cannot be shown</string>
     <string name="chat_image_retry">Retry loading the image</string>
     <string name="chat_image_close">Close image</string>
     <string name="chat_mermaid_open">View full screen</string>
@@ -200,7 +200,6 @@
     <string name="chat_composer_placeholder">Reply…</string>
     <string name="chat_composer_unavailable">Waiting for the conversation to connect…</string>
     <string name="chat_connection_connecting">Connecting</string>
-    <string name="chat_connection_paused">Connection paused, tap to resync</string>
     <string name="chat_delivery_waiting_connection">Waiting for connection…</string>
     <string name="chat_stop">Stop</string>
     <string name="chat_stop_failed">Couldn’t stop the turn. Try again.</string>
@@ -404,7 +403,6 @@
     <string name="chat_file_error_too_large">The attachment exceeds the 100 MB limit.</string>
     <string name="chat_file_error_pending">This attachment has not been uploaded yet.</string>
     <string name="files_title">Project files</string>
-    <string name="files_retry">Retry</string>
     <string name="files_error_folder">Could not read this folder. The computer may be offline.</string>
     <string name="files_empty_folder">This folder is empty.</string>
     <string name="files_truncated">Only the first 2,000 items are shown.</string>

@@ -2,13 +2,18 @@ package app.lody.android.chat
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.util.LruCache
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import app.lody.android.runtime.ReadBackoffPolicy
+import app.lody.android.runtime.RetryableReadFailure
 import app.lody.android.runtime.RuntimeScope
 import app.lody.android.runtime.TurnImage
+import app.lody.android.runtime.isRetryableRead
+import app.lody.android.runtime.retryRead
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -26,8 +31,22 @@ fun interface SessionImageReader {
     suspend fun read(scope: RuntimeScope, sessionId: String, image: TurnImage, width: Int?): ByteArray
 }
 
-/** An image that could not be read; the card shows its failure state and can retry. */
-class SessionImageFailure(code: String) : Exception(code)
+/** An image that could not be read; transient failures auto-retry with bounded Media backoff. */
+class SessionImageFailure(
+    val code: String,
+    override val readRetryable: Boolean,
+) : Exception(code), RetryableReadFailure {
+    companion object {
+        fun http(status: Int): SessionImageFailure =
+            SessionImageFailure("http_$status", readRetryable = status == 408 || status == 429 || status in 500..599)
+
+        fun network(): SessionImageFailure = SessionImageFailure("network", readRetryable = true)
+        fun tooLarge(): SessionImageFailure = SessionImageFailure("too_large", readRetryable = false)
+        fun decode(): SessionImageFailure = SessionImageFailure("decode", readRetryable = false)
+        fun debug(): SessionImageFailure = SessionImageFailure("debug", readRetryable = false)
+        fun unavailable(): SessionImageFailure = SessionImageFailure("unavailable", readRetryable = false)
+    }
+}
 
 /**
  * iOS `ChatImageCell` / `ChatImagePreviewPage` reads, natively: a GET to the fixed Worker
@@ -50,17 +69,17 @@ internal class SessionImageHttp {
         val response = suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(SessionImageFailure("network"))
+                override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(SessionImageFailure.network())
                 override fun onResponse(call: Call, response: Response) = continuation.resume(response)
             })
         }
         return withContext(Dispatchers.IO) {
             response.use {
-                if (!it.isSuccessful) throw SessionImageFailure("http_${it.code}")
+                if (!it.isSuccessful) throw SessionImageFailure.http(it.code)
                 val body = it.body
-                if (body.contentLength() > LIMIT) throw SessionImageFailure("too_large")
+                if (body.contentLength() > LIMIT) throw SessionImageFailure.tooLarge()
                 val bytes = body.byteStream().use { input -> input.readNBytesCompat(LIMIT + 1) }
-                if (bytes.size > LIMIT) throw SessionImageFailure("too_large")
+                if (bytes.size > LIMIT) throw SessionImageFailure.tooLarge()
                 bytes
             }
         }
@@ -86,8 +105,24 @@ internal class SessionImageHttp {
 /**
  * One conversation's images: thumbnails decode once into a process-wide memory cache shared by
  * the stack and the viewer, so swiping cards and opening the viewer never reload them.
+ * Owns bounded [ReadBackoffPolicy.Media] retries internally so thumbnail fallback to original
+ * happens immediately on attempt 0 without 2× request amplification on subsequent retries.
  */
-class SessionImageSource(private val reader: SessionImageReader, private val scope: RuntimeScope, private val sessionId: String) {
+class SessionImageSource internal constructor(
+    private val reader: SessionImageReader,
+    private val scope: RuntimeScope,
+    private val sessionId: String,
+    private val sleep: suspend (Long) -> Unit = { delay(it) },
+    private val decodeImage: (ByteArray, Int) -> ImageBitmap? = ::decodeBitmap,
+) {
+    constructor(reader: SessionImageReader, scope: RuntimeScope, sessionId: String) : this(
+        reader = reader,
+        scope = scope,
+        sessionId = sessionId,
+        sleep = { delay(it) },
+        decodeImage = ::decodeBitmap,
+    )
+
     private fun key(image: TurnImage, width: Int?) =
         "${scope.accountId}/${scope.workspaceId}/${image.storageSessionId ?: sessionId}/${image.id}@${width ?: "full"}"
 
@@ -100,16 +135,27 @@ class SessionImageSource(private val reader: SessionImageReader, private val sco
         val width = if (full) null else THUMBNAIL_WIDTH
         val key = key(image, width)
         cache.get(key)?.let { return it }
-        val bytes = if (full) original(image) else try {
-            reader.read(scope, sessionId, image, width)
-        } catch (error: kotlinx.coroutines.CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            // As iOS `ChatImageCell`: the original still shows when the thumbnail does not.
-            // Errors propagate: an OutOfMemoryError must not start a second, larger download.
-            original(image)
+        var tryThumbnail = !full
+        val bytes = retryRead(policy = ReadBackoffPolicy.Media, sleep = sleep) {
+            if (tryThumbnail) {
+                tryThumbnail = false
+                try {
+                    reader.read(scope, sessionId, image, width)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    // As iOS `ChatImageCell`: the original still shows when the thumbnail resize fails
+                    // (e.g. Worker 502), without waiting for backoff. Permanent 401/403/404/debug
+                    // failures stop immediately without a second request; subsequent retries hit
+                    // original only so an outage never amplifies 2×. Errors (e.g. OOM) propagate.
+                    if (!shouldFallbackThumbnailToOriginal(error)) throw error
+                    readOriginalOnce(image)
+                }
+            } else {
+                readOriginalOnce(image)
+            }
         }
-        val bitmap = withContext(Dispatchers.Default) { decode(bytes, maxSide) } ?: throw SessionImageFailure("decode")
+        val bitmap = withContext(Dispatchers.Default) { decodeImage(bytes, maxSide) } ?: throw SessionImageFailure.decode()
         cache.put(key, bitmap)
         return bitmap
     }
@@ -118,29 +164,50 @@ class SessionImageSource(private val reader: SessionImageReader, private val sco
     suspend fun original(image: TurnImage): ByteArray {
         val key = key(image, null)
         originals.get(key)?.let { return it }
+        return retryRead(policy = ReadBackoffPolicy.Media, sleep = sleep) {
+            readOriginalOnce(image)
+        }
+    }
+
+    private suspend fun readOriginalOnce(image: TurnImage): ByteArray {
+        val key = key(image, null)
+        originals.get(key)?.let { return it }
         // Cached so a thumbnail fallback, the viewer and Save share one download.
         return reader.read(scope, sessionId, image, null).also { originals.put(key, it) }
     }
 
-    private fun decode(bytes: ByteArray, maxSide: Int): ImageBitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
-        val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+    private fun shouldFallbackThumbnailToOriginal(error: Exception): Boolean = when {
+        error.isRetryableRead() -> true
+        error is SessionImageFailure && error.code.startsWith("http_") -> {
+            val status = error.code.removePrefix("http_").toIntOrNull()
+            status != null && status !in setOf(401, 403, 404, 410)
+        }
+        else -> false
     }
 
     private companion object {
         const val THUMBNAIL_WIDTH = 768
+
         /** About 48 MiB of decoded bitmaps across conversations. */
-        private val cache = object : LruCache<String, ImageBitmap>(48 * 1024 * 1024) {
-            override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
-        }
+        private val cache = BoundedLruCache<String, ImageBitmap>(
+            maxEntries = 512,
+            maxWeight = 48 * 1024 * 1024,
+        ) { _, value -> value.width * value.height * 4 }
+
         /** Originals already downloaded, so the fallback and the viewer never fetch twice. */
-        private val originals = object : LruCache<String, ByteArray>(16 * 1024 * 1024) {
-            override fun sizeOf(key: String, value: ByteArray) = value.size
+        private val originals = BoundedLruCache<String, ByteArray>(
+            maxEntries = 256,
+            maxWeight = 16 * 1024 * 1024,
+        ) { _, value -> value.size }
+
+        private fun decodeBitmap(bytes: ByteArray, maxSide: Int): ImageBitmap? {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
         }
     }
 }

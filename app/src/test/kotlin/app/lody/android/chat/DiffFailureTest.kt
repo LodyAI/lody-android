@@ -22,10 +22,13 @@ class DiffFailureTest {
         assertEquals(R.string.chat_diff_unavailable, diffUnavailableMessage("something_new"))
     }
 
-    @Test fun binaryAndUntrackedFilesOfferNoRetry() {
-        assertTrue(diffUnavailableRetryable("not_changed"))
+    @Test fun permanentDiffReasonsDoNotAutoRetryWhileTransientOnesDo() {
         assertTrue(diffUnavailableRetryable("transient_io"))
+        assertTrue(diffUnavailableRetryable("turn_unavailable"))
         assertTrue(diffUnavailableRetryable(null))
+        assertTrue(diffUnavailableRetryable("unknown_reason"))
+        assertFalse(diffUnavailableRetryable("not_changed"))
+        assertFalse(diffUnavailableRetryable("base_unavailable"))
         assertFalse(diffUnavailableRetryable("unsupported_binary"))
         assertFalse(diffUnavailableRetryable("not_tracked"))
     }
@@ -36,6 +39,11 @@ class DiffFailureTest {
         assertEquals(R.string.chat_diff_scope_no_commits, workspaceUnavailableMessage("no_commits"))
         assertEquals(R.string.chat_diff_workspace_unavailable, workspaceUnavailableMessage("transient_io"))
         assertEquals(R.string.chat_diff_workspace_unavailable, workspaceUnavailableMessage(null))
+        assertFalse(workspaceUnavailableRetryable("base_unavailable"))
+        assertFalse(workspaceUnavailableRetryable("not_a_git_worktree"))
+        assertFalse(workspaceUnavailableRetryable("no_commits"))
+        assertTrue(workspaceUnavailableRetryable("transient_io"))
+        assertTrue(workspaceUnavailableRetryable(null))
     }
 
     @Test fun failureLogNamesTheSessionPathReasonAndError() {

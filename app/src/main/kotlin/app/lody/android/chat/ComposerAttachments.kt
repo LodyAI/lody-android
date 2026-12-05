@@ -123,7 +123,7 @@ internal object LocalAttachmentImages {
         val maxSide = if (full) FULL_MAX_SIDE else THUMBNAIL_MAX_SIDE
         val decoded = withContext(Dispatchers.IO) {
             decodeBitmap(resolver, uri, maxSide)?.asImageBitmap()
-        } ?: throw SessionImageFailure("decode")
+        } ?: throw SessionImageFailure.decode()
         if (shouldCacheBitmap(decoded.width, decoded.height, cache.maxSize())) {
             cache.put(cacheKey, decoded)
         }

@@ -10,6 +10,7 @@ import android.media.ExifInterface
 import android.os.Build
 import android.util.Base64
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -43,9 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,6 +69,7 @@ import app.lody.android.designsystem.LodyTheme
 import app.lody.android.runtime.CatalogSession
 import app.lody.android.runtime.DirectoryListing
 import app.lody.android.runtime.FileContent
+import app.lody.android.runtime.isRetryableRead
 import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CancellationException
@@ -157,27 +157,35 @@ internal object ProjectFiles {
         return resolved.takeIf { parts.isNotEmpty() && isPreviewable(it) }
     }
 
+    private data class FileErrorSpec(@StringRes val message: Int, val retryable: Boolean)
+
     private val filePreviewErrors = mapOf(
-        "too_large" to R.string.files_error_too_large,
-        "file_not_found" to R.string.files_error_not_found,
-        "permission_denied" to R.string.files_error_permission,
-        "path_not_allowed" to R.string.files_error_path,
-        "decode_error" to R.string.files_error_decode,
-        "machine_offline" to R.string.files_error_machine_offline,
-        "workspace_root_unavailable" to R.string.files_error_workspace_root_unavailable,
-        "session_not_found" to R.string.files_error_session_not_found,
-        "not_a_file" to R.string.files_error_not_a_file,
-        "invalid_path" to R.string.files_error_invalid_path,
-        "unsupported_protocol" to R.string.files_error_unsupported_protocol,
-        "transient_io" to R.string.files_error_transient_io,
+        "too_large" to FileErrorSpec(R.string.files_error_too_large, retryable = false),
+        "file_not_found" to FileErrorSpec(R.string.files_error_not_found, retryable = false),
+        "permission_denied" to FileErrorSpec(R.string.files_error_permission, retryable = false),
+        "path_not_allowed" to FileErrorSpec(R.string.files_error_path, retryable = false),
+        "decode_error" to FileErrorSpec(R.string.files_error_decode, retryable = false),
+        "machine_offline" to FileErrorSpec(R.string.files_error_machine_offline, retryable = true),
+        "workspace_root_unavailable" to FileErrorSpec(R.string.files_error_workspace_root_unavailable, retryable = true),
+        "session_not_found" to FileErrorSpec(R.string.files_error_session_not_found, retryable = false),
+        "not_a_file" to FileErrorSpec(R.string.files_error_not_a_file, retryable = false),
+        "invalid_path" to FileErrorSpec(R.string.files_error_invalid_path, retryable = false),
+        "unsupported_protocol" to FileErrorSpec(R.string.files_error_unsupported_protocol, retryable = false),
+        "transient_io" to FileErrorSpec(R.string.files_error_transient_io, retryable = true),
     )
+
+    private fun specFor(codeOrMessage: String?): FileErrorSpec? {
+        val raw = codeOrMessage?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+        val normalized = raw.removePrefix("runtime_command_failed:")
+        return filePreviewErrors[normalized]
+            ?: filePreviewErrors.entries.firstOrNull { (code, _) -> code in normalized }?.value
+    }
 
     /** Maps a `FilePreviewV3ErrorCode` or runtime/transport error string to its localized copy. */
     fun errorMessage(codeOrMessage: String?, fallback: Int = R.string.files_error_read): Int {
         val raw = codeOrMessage?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return fallback
         val normalized = raw.removePrefix("runtime_command_failed:")
-        filePreviewErrors[normalized]?.let { return it }
-        filePreviewErrors.entries.firstOrNull { (code, _) -> code in normalized }?.let { return it.value }
+        specFor(normalized)?.let { return it.message }
         return when {
             "machine_offline" in normalized ||
                 "machine_unavailable" in normalized ||
@@ -192,13 +200,7 @@ internal object ProjectFiles {
 
     /** Classifies a thrown read/list exception (including [app.lody.android.runtime.RuntimeException]). */
     fun errorMessage(error: Throwable, fallback: Int = R.string.files_error_read): Int {
-        val candidates = sequenceOf(
-            (error as? app.lody.android.runtime.RuntimeException)?.fault?.code,
-            error.message,
-            error.cause?.message,
-        )
-        for (candidate in candidates) {
-            if (candidate.isNullOrBlank()) continue
+        for (candidate in errorCandidates(error)) {
             val mapped = errorMessage(candidate, fallback = 0)
             if (mapped != 0) return mapped
         }
@@ -207,6 +209,24 @@ internal object ProjectFiles {
         }
         return fallback
     }
+
+    /** Whether a `FilePreviewV3ErrorCode` may recover on bounded retry / foreground return. */
+    fun isRetryableCode(code: String?): Boolean = specFor(code)?.retryable ?: true
+
+    /** Whether a thrown project-file read/list failure should auto-retry. */
+    fun isRetryable(error: Throwable): Boolean {
+        if (!error.isRetryableRead()) return false
+        for (candidate in errorCandidates(error)) {
+            specFor(candidate)?.let { return it.retryable }
+        }
+        return true
+    }
+
+    private fun errorCandidates(error: Throwable): Sequence<String> = sequenceOf(
+        (error as? app.lody.android.runtime.RuntimeException)?.fault?.code,
+        error.message,
+        error.cause?.message,
+    ).filterNotNull().filter { it.isNotBlank() }
 
     // Web `linkify-file-paths.ts`: one greedy run of path-ish characters, plus an optional
     // GitHub/VSCode/colon line suffix. Whitespace and CJK are excluded, so a candidate stops
@@ -328,12 +348,6 @@ internal fun ProjectFilesSheet(
     }
 }
 
-private sealed interface Loaded<out T> {
-    data object Loading : Loaded<Nothing>
-    data object Failed : Loaded<Nothing>
-    data class Ready<T>(val value: T) : Loaded<T>
-}
-
 @Composable
 private fun PageHeader(title: String, subtitle: String, back: (() -> Unit)?, trailing: @Composable () -> Unit = {}) {
     val colors = LodyTheme.colors
@@ -359,10 +373,9 @@ private fun Centered(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Notice(text: String, retry: (() -> Unit)?) {
+private fun Notice(text: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg), verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
         Text(text, style = LodyTheme.typography.subhead, color = LodyTheme.colors.textSecondary)
-        if (retry != null) TextButton(onClick = retry) { Text(stringResource(R.string.files_retry)) }
     }
 }
 
@@ -370,27 +383,25 @@ private fun Notice(text: String, retry: (() -> Unit)?) {
 private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListing, back: (() -> Unit)?, open: (FilesPage) -> Unit) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    var attempt by remember(path) { mutableIntStateOf(0) }
-    var state by remember(path) { mutableStateOf<Loaded<DirectoryListing>>(Loaded.Loading) }
-    var error by remember(path) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(path, attempt) {
-        state = Loaded.Loading
-        error = null
-        state = try { Loaded.Ready(listDir(path)) }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) {
-            error = ProjectFiles.errorMessage(failure, fallback = R.string.files_error_folder)
-            Loaded.Failed
-        }
+    val loaded = rememberAutoRefresh(
+        path,
+        onError = { failure ->
+            AutoRefreshOutcome.Failed(
+                ProjectFiles.errorMessage(failure, fallback = R.string.files_error_folder),
+                retryable = ProjectFiles.isRetryable(failure),
+            )
+        },
+    ) {
+        AutoRefreshOutcome.Ready(listDir(path))
     }
     val title = if (path.isEmpty()) stringResource(R.string.files_title) else path.substringAfterLast('/')
     PageHeader(title, path.substringBeforeLast('/', ""), back)
-    when (val current = state) {
-        Loaded.Loading -> Centered { LodyLoadingIndicator(Modifier.size(LodySize.controlLg)) }
-        Loaded.Failed -> Notice(stringResource(error ?: R.string.files_error_folder)) { attempt++ }
-        is Loaded.Ready -> {
+    when (val current = loaded.state) {
+        AutoRefreshState.Loading -> Centered { LodyLoadingIndicator(Modifier.size(LodySize.controlLg)) }
+        is AutoRefreshState.Failed -> Notice(stringResource(current.error))
+        is AutoRefreshState.Ready -> {
             val entries = current.value.entries
-            if (entries.isEmpty()) { Notice(stringResource(R.string.files_empty_folder), null); return }
+            if (entries.isEmpty()) { Notice(stringResource(R.string.files_empty_folder)); return }
             LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = LodySpacing.xl)) {
                 itemsIndexed(entries, key = { _, entry -> (if (entry.directory) "d:" else "f:") + entry.name }) { index, entry ->
                     val segment = when {
@@ -509,35 +520,32 @@ private fun upright(bitmap: Bitmap, bytes: ByteArray): Bitmap {
 private fun FilePage(path: String, readFile: suspend (String) -> FileContent, back: (() -> Unit)?, openExternal: (String) -> Unit, openFile: (String) -> Unit) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    var attempt by remember(path) { mutableIntStateOf(0) }
     var source by remember(path) { mutableStateOf(false) }
-    var state by remember(path) { mutableStateOf<Loaded<FileBody>>(Loaded.Loading) }
-    var error by remember(path) { mutableStateOf<Int?>(null) }
     val html = remember(path) { ProjectFiles.isHtml(path) }
-    LaunchedEffect(path, attempt) {
-        state = Loaded.Loading
-        error = null
-        state = try {
-            when (val file = readFile(path)) {
-                is FileContent.Text -> Loaded.Ready(withContext(Dispatchers.Default) {
-                    FileBody(if (html) emptyList() else MarkdownBlockSplitter.split(file.text), file.text.lines(), file.text)
-                })
-                is FileContent.Binary -> {
-                    val image = if (ProjectFiles.isImage(path)) withContext(Dispatchers.Default) { decodeImage(file) } else null
-                    if (image != null) Loaded.Ready(FileBody(emptyList(), emptyList(), "", image))
-                    else {
-                        // An image that will not decode is not a "not text" binary.
-                        error = if (ProjectFiles.isImage(path)) R.string.files_error_decode else R.string.files_error_binary
-                        Loaded.Failed
-                    }
-                }
-                is FileContent.Failed -> { error = ProjectFiles.errorMessage(file.code); Loaded.Failed }
+    val loaded = rememberAutoRefresh(
+        path,
+        onError = { failure ->
+            AutoRefreshOutcome.Failed(ProjectFiles.errorMessage(failure), retryable = ProjectFiles.isRetryable(failure))
+        },
+    ) {
+        when (val file = readFile(path)) {
+            is FileContent.Text -> AutoRefreshOutcome.Ready(withContext(Dispatchers.Default) {
+                FileBody(if (html) emptyList() else MarkdownBlockSplitter.split(file.text), file.text.lines(), file.text)
+            })
+            is FileContent.Binary -> {
+                val image = if (ProjectFiles.isImage(path)) withContext(Dispatchers.Default) { decodeImage(file) } else null
+                if (image != null) AutoRefreshOutcome.Ready(FileBody(emptyList(), emptyList(), "", image))
+                // An image that will not decode is not a "not text" binary.
+                else AutoRefreshOutcome.Failed(if (ProjectFiles.isImage(path)) R.string.files_error_decode else R.string.files_error_binary, retryable = false)
             }
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { error = ProjectFiles.errorMessage(failure); Loaded.Failed }
+            is FileContent.Failed -> AutoRefreshOutcome.Failed(
+                ProjectFiles.errorMessage(file.code),
+                retryable = ProjectFiles.isRetryableCode(file.code),
+            )
+        }
     }
     PageHeader(path.substringAfterLast('/'), path.substringBeforeLast('/', ""), back) {
-        val ready = state as? Loaded.Ready<FileBody>
+        val ready = loaded.state as? AutoRefreshState.Ready<FileBody>
         if (ready != null && ready.value.image == null) TextButton(onClick = { source = !source }) {
             Text(stringResource(if (source) R.string.files_preview else R.string.files_source))
         }
@@ -553,10 +561,10 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
             }
         }
     }
-    when (val current = state) {
-        Loaded.Loading -> Centered { LodyLoadingIndicator(Modifier.size(LodySize.controlLg)) }
-        Loaded.Failed -> Notice(stringResource(error ?: R.string.files_error_read)) { attempt++ }
-        is Loaded.Ready -> {
+    when (val current = loaded.state) {
+        AutoRefreshState.Loading -> Centered { LodyLoadingIndicator(Modifier.size(LodySize.controlLg)) }
+        is AutoRefreshState.Failed -> Notice(stringResource(current.error))
+        is AutoRefreshState.Ready -> {
             val body = current.value
             when {
                 body.image != null -> Column(
@@ -581,7 +589,7 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
                     }
                 }
                 html -> HtmlFilePreview(path, body.text, readFile, Modifier.fillMaxSize())
-                body.blocks.isEmpty() -> Notice(stringResource(R.string.files_empty_file), null)
+                body.blocks.isEmpty() -> Notice(stringResource(R.string.files_empty_file))
                 else -> CompositionLocalProvider(LocalUriHandler provides links) {
                     SelectionContainer {
                         LazyColumn(

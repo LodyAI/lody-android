@@ -175,4 +175,179 @@ class ChatRepositoryTest {
         assertEquals(RuntimeCommand.WatchSession("s", historyStart = null, historyAnchorId = "u1"), fake.commands.last())
         job.cancelAndJoin(); owner.clear()
     }
+
+    @Test fun leaseLossBackoffEscalatesAcrossFailedStartingFailedPausesInBackgroundAndRecoversImmediatelyOnForeground() = runTest {
+        val scope = RuntimeScope("account", "workspace")
+        val fake = Fake(scope)
+        val owner = RuntimeOwner({ fake }, StandardTestDispatcher(testScheduler))
+        owner.activate(scope); runCurrent()
+        val recoveryTimes = mutableListOf<Long>()
+        val repository = ChatRepository(
+            owner,
+            recoverConnection = {
+                recoveryTimes += testScheduler.currentTime
+                // Simulate FAILED -> STARTING -> FAILED on each recovery attempt.
+                val nextGen = fake.mutable.value.generation + 1
+                fake.mutable.value = RuntimeStatus(phase = RuntimePhase.STARTING, generation = nextGen)
+                fake.mutable.value = RuntimeStatus(phase = RuntimePhase.FAILED, generation = nextGen)
+            },
+        )
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.observe(scope, "s").collect {}
+        }
+        runCurrent()
+
+        fake.mutable.value = RuntimeStatus(phase = RuntimePhase.FAILED, generation = 1)
+        runCurrent()
+        assertEquals(emptyList<Long>(), recoveryTimes)
+
+        // Attempt 0: 1s backoff -> FAILED -> STARTING -> FAILED.
+        advanceTimeBy(999); runCurrent()
+        assertEquals(emptyList<Long>(), recoveryTimes)
+        advanceTimeBy(1); runCurrent()
+        assertEquals(listOf(1_000L), recoveryTimes)
+
+        // Attempt 1 must escalate to 2s (t = 3_000ms, not reset to 1s across STARTING).
+        advanceTimeBy(1_999); runCurrent()
+        assertEquals(listOf(1_000L), recoveryTimes)
+        advanceTimeBy(1); runCurrent()
+        assertEquals(listOf(1_000L, 3_000L), recoveryTimes)
+
+        // Attempt 2 escalates to 4s (t = 7_000ms).
+        advanceTimeBy(3_999); runCurrent()
+        assertEquals(listOf(1_000L, 3_000L), recoveryTimes)
+        advanceTimeBy(1); runCurrent()
+        assertEquals(listOf(1_000L, 3_000L, 7_000L), recoveryTimes)
+
+        // Backgrounding pauses all retries completely.
+        owner.setActive(false); runCurrent()
+        advanceTimeBy(120_000); runCurrent()
+        assertEquals(listOf(1_000L, 3_000L, 7_000L), recoveryTimes)
+
+        // Returning to foreground triggers recoverConnection immediately (0 ms delay) and resets backoff.
+        owner.setActive(true); runCurrent()
+        assertEquals(listOf(1_000L, 3_000L, 7_000L, 127_000L), recoveryTimes)
+
+        // Subsequent failure after foreground recovery restarts backoff at 1s (t = 128_000ms).
+        advanceTimeBy(999); runCurrent()
+        assertEquals(listOf(1_000L, 3_000L, 7_000L, 127_000L), recoveryTimes)
+        advanceTimeBy(1); runCurrent()
+        assertEquals(listOf(1_000L, 3_000L, 7_000L, 127_000L, 128_000L), recoveryTimes)
+
+        job.cancelAndJoin(); owner.clear()
+    }
+
+    @Test fun disconnectedSessionUpdatedRewatchesInPlaceWithBackoffWithoutClosingSession() = runTest {
+        val scope = RuntimeScope("account", "workspace")
+        val fake = Fake(scope)
+        val owner = RuntimeOwner({ fake }, StandardTestDispatcher(testScheduler))
+        owner.activate(scope); runCurrent()
+        val delays = mutableListOf<Long>()
+        val repository = ChatRepository(owner, sleep = { ms -> delays += ms; delay(ms) })
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.observe(scope, "s").collect {}
+        }
+        runCurrent()
+        assertEquals(1, fake.commands.count { it is RuntimeCommand.WatchSession })
+        assertEquals(0, fake.commands.count { it is RuntimeCommand.CloseSession })
+
+        // Establish live session, then drop to offline in JS while WebView stays READY.
+        fake.emitted.emit(RuntimeEmission(1, RuntimeEvent.SessionUpdated(SessionSnapshot("s", "live", emptyList()))))
+        runCurrent()
+        fake.emitted.emit(RuntimeEmission(1, RuntimeEvent.SessionUpdated(SessionSnapshot("s", "offline", emptyList()))))
+        runCurrent()
+
+        advanceTimeBy(1_000); runCurrent()
+        assertEquals(2, fake.commands.count { it is RuntimeCommand.WatchSession })
+        assertEquals(0, fake.commands.count { it is RuntimeCommand.CloseSession })
+        assertEquals(listOf(1_000L), delays)
+
+        // Second offline escalates to 2s without closing the session.
+        fake.emitted.emit(RuntimeEmission(1, RuntimeEvent.SessionUpdated(SessionSnapshot("s", "offline", emptyList()))))
+        runCurrent()
+        advanceTimeBy(2_000); runCurrent()
+        assertEquals(3, fake.commands.count { it is RuntimeCommand.WatchSession })
+        assertEquals(0, fake.commands.count { it is RuntimeCommand.CloseSession })
+        assertEquals(listOf(1_000L, 2_000L), delays)
+
+        // Reaching live resets backoff to 1s on the next drop.
+        fake.emitted.emit(RuntimeEmission(1, RuntimeEvent.SessionUpdated(SessionSnapshot("s", "live", emptyList()))))
+        runCurrent()
+        fake.emitted.emit(RuntimeEmission(1, RuntimeEvent.SessionUpdated(SessionSnapshot("s", "failed", emptyList()))))
+        runCurrent()
+        advanceTimeBy(1_000); runCurrent()
+        assertEquals(4, fake.commands.count { it is RuntimeCommand.WatchSession })
+        assertEquals(0, fake.commands.count { it is RuntimeCommand.CloseSession })
+        assertEquals(listOf(1_000L, 2_000L, 1_000L), delays)
+
+        job.cancelAndJoin(); runCurrent()
+        assertEquals(1, fake.commands.count { it is RuntimeCommand.CloseSession })
+        owner.clear()
+    }
+
+    @Test fun autoReconnectFalseNeverTriggersRecoveryOrRewatch() = runTest {
+        val scope = RuntimeScope("account", "workspace")
+        val fake = Fake(scope)
+        val owner = RuntimeOwner({ fake }, StandardTestDispatcher(testScheduler))
+        owner.activate(scope); runCurrent()
+        var recoveries = 0
+        val repository = ChatRepository(owner, recoverConnection = { recoveries++ })
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.observe(scope, "s", autoReconnect = false).collect {}
+        }
+        runCurrent()
+        assertEquals(1, fake.commands.count { it is RuntimeCommand.WatchSession })
+
+        fake.emitted.emit(RuntimeEmission(1, RuntimeEvent.SessionUpdated(SessionSnapshot("s", "offline", emptyList()))))
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(1, fake.commands.count { it is RuntimeCommand.WatchSession })
+
+        fake.mutable.value = RuntimeStatus(phase = RuntimePhase.FAILED, generation = 1)
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(0, recoveries)
+
+        job.cancelAndJoin(); owner.clear()
+    }
+
+    @Test fun retryReadPropagatesCancellationExhaustsBoundedRetriesAndClassifiesRuntimeFaults() = runTest {
+        // Cancellation propagates immediately without sleeping.
+        val cancelDelays = mutableListOf<Long>()
+        var cancelled = false
+        try {
+            retryRead(policy = ReadBackoffPolicy.TransientRead, sleep = { cancelDelays += it }) {
+                throw CancellationException("caller_cancelled")
+            }
+        } catch (_: CancellationException) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
+        assertTrue(cancelDelays.isEmpty())
+
+        // Exhausting bounded retries throws the final transient failure.
+        val exhaustDelays = mutableListOf<Long>()
+        var attempts = 0
+        val finalError = runCatching {
+            retryRead(policy = ReadBackoffPolicy.TransientRead, sleep = { exhaustDelays += it }) {
+                attempts++
+                throw RuntimeException(RuntimeFault("timeout_$attempts", RuntimeErrorCategory.NETWORK))
+            }
+        }.exceptionOrNull()
+        assertEquals("timeout_5", finalError?.message)
+        assertEquals(5, attempts)
+        assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L), exhaustDelays)
+
+        // RuntimeErrorCategory + RuntimeFault classification.
+        assertFalse(RuntimeException(RuntimeFault("unsupported_command", RuntimeErrorCategory.UNSUPPORTED)).readRetryable)
+        assertFalse(RuntimeException(RuntimeFault("auth_expired", RuntimeErrorCategory.AUTH)).readRetryable)
+        assertFalse(RuntimeException(RuntimeFault("invalid_reply", RuntimeErrorCategory.PROTOCOL)).readRetryable)
+        assertFalse(RuntimeException(RuntimeFault("already_exists", RuntimeErrorCategory.BUSINESS)).readRetryable)
+        assertFalse(RuntimeException(RuntimeFault("scope_changed", RuntimeErrorCategory.CANCELLED)).readRetryable)
+        assertFalse(RuntimeException(RuntimeFault("runtime_command_failed:permission_denied", RuntimeErrorCategory.RUNTIME)).readRetryable)
+        assertFalse(RuntimeException(RuntimeFault("runtime_command_failed:session_not_found", RuntimeErrorCategory.RUNTIME)).readRetryable)
+        assertTrue(RuntimeException(RuntimeFault("runtime_suspended", RuntimeErrorCategory.CANCELLED)).readRetryable)
+        assertTrue(RuntimeException(RuntimeFault("runtime_replaced", RuntimeErrorCategory.CANCELLED)).readRetryable)
+        assertTrue(RuntimeException(RuntimeFault("runtime_stopped", RuntimeErrorCategory.CANCELLED)).readRetryable)
+        assertTrue(RuntimeException(RuntimeFault("timeout", RuntimeErrorCategory.NETWORK)).readRetryable)
+        assertTrue(RuntimeException(RuntimeFault("runtime_command_failed:transient_io", RuntimeErrorCategory.RUNTIME)).readRetryable)
+    }
 }

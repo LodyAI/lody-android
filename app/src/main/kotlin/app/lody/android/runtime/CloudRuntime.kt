@@ -245,8 +245,44 @@ sealed interface RuntimeResult {
     data class Device(val value: DeviceControlReply) : RuntimeResult
     data class Schema(val machineIds: Set<String>, val creationTrials: Map<String, String>) : RuntimeResult
 }
-enum class RuntimeErrorCategory { AUTH, NETWORK, PROTOCOL, RUNTIME, BUSINESS, CANCELLED, UNSUPPORTED }
-data class RuntimeFault(val code: String, val category: RuntimeErrorCategory)
+enum class RuntimeErrorCategory(val readRetryable: Boolean) {
+    AUTH(false),
+    NETWORK(true),
+    PROTOCOL(false),
+    RUNTIME(true),
+    BUSINESS(false),
+    CANCELLED(false),
+    UNSUPPORTED(false),
+}
+
+data class RuntimeFault(val code: String, val category: RuntimeErrorCategory) {
+    /**
+     * Whether a read-only runtime command that failed with this fault may auto-retry or re-arm on
+     * foreground return. Lifecycle interruptions (`runtime_suspended`, `runtime_replaced`,
+     * `runtime_stopped`) stay re-armable; `scope_changed` and permanent permission/not-found/protocol
+     * failures do not.
+     */
+    val readRetryable: Boolean
+        get() {
+            val normalized = code.trim().lowercase()
+            if (normalized in LIFECYCLE_RETRYABLE_CODES) return true
+            if (!category.readRetryable) return false
+            val detail = normalized.removePrefix("runtime_command_failed:")
+            return detail !in PERMANENT_READ_CODES
+        }
+
+    private companion object {
+        val LIFECYCLE_RETRYABLE_CODES = setOf("runtime_suspended", "runtime_replaced", "runtime_stopped")
+        val PERMANENT_READ_CODES = setOf(
+            "permission_denied",
+            "unauthorized",
+            "forbidden",
+            "not_found",
+            "session_not_found",
+            "unsupported_protocol",
+        )
+    }
+}
 
 /** Structured failure code returned by `generateSessionTitle`. */
 enum class GenerateSessionTitleErrorCode(val wire: String) {
@@ -273,7 +309,9 @@ sealed interface GeneratedSessionTitleResult {
     data class Ready(val title: String) : GeneratedSessionTitleResult
     data class Failed(val code: GenerateSessionTitleErrorCode, val message: String? = null) : GeneratedSessionTitleResult
 }
-class RuntimeException(val fault: RuntimeFault) : Exception(fault.code)
+class RuntimeException(val fault: RuntimeFault) : Exception(fault.code), RetryableReadFailure {
+    override val readRetryable: Boolean get() = fault.readRetryable
+}
 
 /** [repositories]: a multi-repository project's GitHub members (`projectRun`), in member order. */
 data class CatalogProject(val id: String, val machineId: String, val name: String, val rootPath: String, val repoFullName: String? = null, val repositories: List<String> = emptyList())
@@ -745,7 +783,11 @@ sealed interface RuntimeEvent {
 /** Stamped at source receipt, before any coroutine buffering. */
 data class RuntimeEmission(val generation: Long, val event: RuntimeEvent)
 data class ScopedRuntimeEvent(val scope: RuntimeScope, val event: RuntimeEvent, val generation: Long)
-data class OwnedRuntimeState(val scope: RuntimeScope? = null, val status: RuntimeStatus = RuntimeStatus())
+data class OwnedRuntimeState(
+    val scope: RuntimeScope? = null,
+    val status: RuntimeStatus = RuntimeStatus(),
+    val active: Boolean = true,
+)
 
 /** Stage-2 port. Phase 1 has no credential provider implementation or cloud capability. */
 fun interface GrantProvider { suspend fun request(scope: RuntimeScope): ShortLivedGrant }

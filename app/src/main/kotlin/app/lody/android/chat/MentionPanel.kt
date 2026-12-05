@@ -50,8 +50,11 @@ import app.lody.android.R
 import app.lody.android.designsystem.*
 import app.lody.android.runtime.MentionCandidate
 import app.lody.android.runtime.MentionCatalogPage
+import app.lody.android.runtime.ReadBackoffPolicy
+import app.lody.android.runtime.retryRead
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** One level of the mention panel: the categories (or typed matches), one category, or a folder. */
@@ -415,23 +418,47 @@ class MentionState {
         return shown.text to shown.spanStyles.map { app.lody.android.runtime.MessageReference(it.start, it.end) }
     }
 
+    /** True once every mention category has a non-incomplete catalog page. */
+    val allComplete: Boolean
+        get() = Mentions.categories.all { category ->
+            val page = catalogs[category]
+            page != null && !page.incomplete
+        }
+
     /**
      * Reads every category in parallel; a category that fails stays empty. Agent Roles and prompt
      * shortcuts are workspace-wide, so the last accepted lists for [workspace] show at once
      * (display only) until this composer's own read replaces them (iOS `MentionWorkspaceCache`).
      */
-    suspend fun load(workspace: Any? = null, fetch: suspend (String) -> MentionCatalogPage) = coroutineScope {
+    suspend fun load(
+        workspace: Any? = null,
+        sleep: suspend (Long) -> Unit = { delay(it) },
+        fetch: suspend (String) -> MentionCatalogPage,
+    ) = coroutineScope {
         pending = Mentions.categories.toSet()
         if (workspace != null) workspaceCache[workspace]?.let { cached -> catalogs = cached + catalogs }
         Mentions.categories.forEach { category ->
             launch {
                 try {
-                    val page = fetch(category)
-                    // A Role read made before presence is live comes back empty and incomplete; it
-                    // never replaces cached Roles.
-                    val keep = category == "role" && page.incomplete && page.items.isEmpty() && catalogs["role"]?.items?.isNotEmpty() == true
-                    if (!keep) catalogs = catalogs + (category to page)
-                    if (workspace != null && !keep) cacheWorkspace(workspace, category, page)
+                    fun apply(page: MentionCatalogPage) {
+                        // A Role read made before presence is live comes back empty and incomplete; it
+                        // never replaces cached Roles.
+                        val keep = category == "role" && page.incomplete && page.items.isEmpty() && catalogs["role"]?.items?.isNotEmpty() == true
+                        if (!keep) catalogs = catalogs + (category to page)
+                        if (workspace != null && !keep) cacheWorkspace(workspace, category, page)
+                    }
+                    val page = retryRead(
+                        policy = ReadBackoffPolicy.TransientRead,
+                        shouldRetryResult = { it.incomplete },
+                        onIntermediateResult = { intermediate ->
+                            apply(intermediate)
+                            pending = pending - category
+                        },
+                        sleep = sleep,
+                    ) {
+                        fetch(category)
+                    }
+                    apply(page)
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { /* The other categories still work. */ }
                 finally { pending = pending - category }

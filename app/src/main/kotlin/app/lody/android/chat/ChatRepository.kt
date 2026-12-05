@@ -5,7 +5,17 @@ import app.lody.android.create.observeAgentRoles
 import app.lody.android.create.observeMcpCatalog
 import app.lody.android.runtime.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
+
+internal val ChatDisconnectedStatuses = setOf("offline", "failed", "stopped")
+
+private data class ObserveLease(
+    val scope: RuntimeScope?,
+    val generation: Long,
+    val phase: RuntimePhase,
+    val active: Boolean,
+)
 
 /** Merge (`method`) or mark ready (`method` null) one PR with the scope's verified account. */
 fun interface PullRequestWriter {
@@ -47,6 +57,8 @@ class ChatRepository(
     private val mergeStates: PullRequestMergeReader = PullRequestMergeReader { _, _, _ -> throw GitHubWriteFailure("unavailable") },
     private val branches: PullRequestBranches = UnavailableBranches,
     private val details: PullRequestDetailsReader = PullRequestDetailsReader { _, _, _ -> throw GitHubWriteFailure("unavailable") },
+    private val recoverConnection: () -> Unit = {},
+    private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) {
     /** Uploads a turn's attachments natively; only the returned references reach the runtime. */
     suspend fun upload(scope: RuntimeScope, sessionId: String, items: List<PendingAttachment>): List<org.json.JSONObject> =
@@ -294,57 +306,131 @@ class ChatRepository(
     suspend fun send(scope: RuntimeScope, request: SendTextRequest): RuntimeResult.Sent =
         owner.use(scope) { it.execute(RuntimeCommand.SendText(request)) as RuntimeResult.Sent }
 
+    /**
+     * Observes one conversation over the app's workspace lease and owns all foreground reconnection:
+     * lease recovery via [recoverConnection], `WatchSession` startup/backoff retries, and in-place
+     * re-watch when JS emits a disconnected status while `READY` (preserving the observer,
+     * `QuickJsMarkdownRepair`, and transcript caches without sending `CloseSession`).
+     * Pauses completely while `!RuntimeOwner.state.active` or `SUSPENDED`, and resets backoff on
+     * foreground return or `"live"` sync.
+     */
     fun observe(
         scope: RuntimeScope,
         id: String,
         historyStart: () -> Int? = { null },
         historyAnchorId: () -> String? = { null },
+        autoReconnect: Boolean = true,
     ): Flow<SessionSnapshot> = channelFlow {
         var latest = SessionSnapshot(id, "syncing", emptyList())
+        // Persists across lease phase transitions (e.g. FAILED -> STARTING -> FAILED) so backoff
+        // escalates properly and only resets on `"live"` or foreground return (`active: false -> true`).
+        var reconnectAttempt = 0
+        var immediateReconnectOnForeground = false
+        var wasActive = owner.state.value.active
+        val rewatchRequests = Channel<Unit>(Channel.CONFLATED)
+
         suspend fun status(value: String) {
             latest = latest.copy(status = value, sendReady = false, controlReady = false, historySync = null)
             send(latest)
         }
+
+        suspend fun watchWithBackoff() {
+            var startupRetries = 0
+            while (currentCoroutineContext().isActive) {
+                try {
+                    status("syncing")
+                    owner.use(scope) { it.execute(RuntimeCommand.WatchSession(id, historyStart(), historyAnchorId())) }
+                    return
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    val transientStartup = (error as? RuntimeException)?.fault?.code in setOf(
+                        "runtime_not_ready",
+                        "runtime_command_failed:not_connected",
+                    )
+                    if (transientStartup && startupRetries < 10) {
+                        startupRetries++
+                        sleep(200)
+                    } else if (!autoReconnect) {
+                        status("offline")
+                        return
+                    } else {
+                        status("syncing")
+                        val wait = ReadBackoffPolicy.Connection.delayMs(reconnectAttempt) ?: 30_000L
+                        sleep(wait)
+                        reconnectAttempt++
+                    }
+                }
+            }
+        }
+
         val events = launch(start = CoroutineStart.UNDISPATCHED) {
             owner.events.collect { emission ->
                 val event = emission.event as? RuntimeEvent.SessionUpdated ?: return@collect
                 if (emission.scope == scope && emission.generation == owner.state.value.status.generation && event.snapshot.id == id) {
                     latest = event.snapshot
+                    if (event.snapshot.status == "live") {
+                        reconnectAttempt = 0
+                        immediateReconnectOnForeground = false
+                    } else if (autoReconnect && event.snapshot.status in ChatDisconnectedStatuses) {
+                        rewatchRequests.trySend(Unit)
+                    }
                     send(latest)
                 }
             }
         }
         try {
-            owner.state.map { Triple(it.scope, it.status.generation, it.status.phase) }.distinctUntilChanged().collectLatest { (current, _, phase) ->
-                if (current != scope || phase != RuntimePhase.READY) {
-                    status(if (phase == RuntimePhase.STARTING) "syncing" else "offline")
-                    return@collectLatest
-                }
-                // READY precedes the grant/connect handshake. Retry the read, never a write.
-                var startupRetries = 0
-                while (currentCoroutineContext().isActive) {
-                    try {
+            owner.state.map { ObserveLease(it.scope, it.status.generation, it.status.phase, it.active) }
+                .distinctUntilChanged()
+                .collectLatest { lease ->
+                    val returnedToForeground = !wasActive && lease.active
+                    wasActive = lease.active
+                    if (returnedToForeground) {
+                        reconnectAttempt = 0
+                        immediateReconnectOnForeground = true
+                    }
+                    // Background or suspended: emit offline and suspend with zero background retries.
+                    if (!lease.active || lease.phase == RuntimePhase.SUSPENDED) {
+                        status("offline")
+                        return@collectLatest
+                    }
+                    // Lease starting for this scope: wait in syncing without resetting reconnectAttempt.
+                    if (lease.scope == scope && lease.phase == RuntimePhase.STARTING) {
                         status("syncing")
-                        owner.use(scope) { it.execute(RuntimeCommand.WatchSession(id, historyStart(), historyAnchorId())) }
-                        break
-                    } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (error: Exception) {
-                        val transientStartup = (error as? RuntimeException)?.fault?.code in setOf(
-                            "runtime_not_ready",
-                            "runtime_command_failed:not_connected",
-                        )
-                        if (transientStartup && startupRetries < 10) {
-                            startupRetries++
-                            delay(200)
-                        } else {
-                            status("offline")
-                            delay(2_000)
+                        return@collectLatest
+                    }
+                    // Unusable or absent lease while foreground: recover via CatalogRepository with capped backoff.
+                    if (lease.scope != scope || lease.phase != RuntimePhase.READY) {
+                        status("offline")
+                        if (!autoReconnect) return@collectLatest
+                        while (currentCoroutineContext().isActive) {
+                            if (immediateReconnectOnForeground) {
+                                immediateReconnectOnForeground = false
+                            } else {
+                                val wait = ReadBackoffPolicy.Connection.delayMs(reconnectAttempt) ?: 30_000L
+                                sleep(wait)
+                                reconnectAttempt++
+                            }
+                            recoverConnection()
                         }
+                        return@collectLatest
+                    }
+                    // Foreground + READY: watch immediately, then handle in-place re-watch requests without CloseSession.
+                    immediateReconnectOnForeground = false
+                    while (rewatchRequests.tryReceive().isSuccess) { /* Drain stale tokens from prior generations. */ }
+                    watchWithBackoff()
+                    if (!autoReconnect) awaitCancellation()
+                    for (request in rewatchRequests) {
+                        if (latest.status !in ChatDisconnectedStatuses) continue
+                        val wait = ReadBackoffPolicy.Connection.delayMs(reconnectAttempt) ?: 30_000L
+                        sleep(wait)
+                        if (latest.status !in ChatDisconnectedStatuses) continue
+                        reconnectAttempt++
+                        watchWithBackoff()
                     }
                 }
-                awaitCancellation()
-            }
         } finally {
+            rewatchRequests.close()
             events.cancel()
             withContext(NonCancellable) {
                 try { owner.use(scope) { it.execute(RuntimeCommand.CloseSession(id)) } }

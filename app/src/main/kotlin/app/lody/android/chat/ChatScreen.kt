@@ -222,18 +222,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     onOpenSessionLink: ((app.lody.android.home.SessionAppLink) -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
-    var retry by remember(id, scope) { mutableIntStateOf(0) }
     var status by remember(id, scope) { mutableStateOf("syncing") }
     var liveStatus by remember(id, scope) { mutableStateOf<app.lody.android.runtime.LiveSessionStatus?>(null) }
     var sendReady by remember(id, scope) { mutableStateOf(false) }
     var controlReady by remember(id, scope) { mutableStateOf(false) }
-    var manualReconnect by remember(id, scope) { mutableStateOf(false) }
     var connectingShown by remember(id, scope) { mutableStateOf(false) }
     LaunchedEffect(scope, id, status) {
-        if (status == "live" || status in ChatPausedStatuses) {
+        if (status == "live") {
             connectingShown = false
-            manualReconnect = false
-        } else if (manualReconnect) {
+        } else if (status in ChatDisconnectedStatuses) {
             connectingShown = true
         } else {
             connectingShown = false
@@ -308,7 +305,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // record's creation is dropped (iOS `dropCreation`), so the conversation is observable.
     val deferObserve = isDraftTab || (creation != null &&
         creation.phase in setOf("creating", "waiting", "sending", "failed"))
-    LaunchedEffect(scope, id, retry, deferObserve) {
+    val connectionClosedOrDraft = context.session?.isTabClosed == true || isDraftTab
+    LaunchedEffect(scope, id, deferObserve, connectionClosedOrDraft) {
         if (deferObserve) return@LaunchedEffect
         val repair = QuickJsMarkdownRepair.fromAssets(appContext)
         val rendered = mutableMapOf<String, Pair<SessionMessage, ChatEntry>>()
@@ -323,6 +321,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 id,
                 historyStart = { readableSnapshot?.historyStart },
                 historyAnchorId = { readableSnapshot?.historyAnchorId },
+                autoReconnect = !connectionClosedOrDraft,
             ).conflate().collect { received ->
                 val snapshot = received.shown(readableSnapshot)
                 if (received.readable) readableSnapshot = received
@@ -1091,7 +1090,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // @ references (iOS `ChatMentionPanel`, Notion-style): every category is read once the
     // conversation is live (or from its parent session for a local draft Tab).
     val mentionSession = if (isDraftTab) context.relatedSessions.firstOrNull { it.id == session?.parentSessionId } ?: session else session
-    LaunchedEffect(scope, id, status == "live" || isDraftTab, mentionSession?.id, mentionSession?.cliType, mentionSession?.agentType) {
+    var mentionReload by remember(scope, id) { mutableIntStateOf(0) }
+    OnForegroundReturn {
+        if (!mentions.allComplete) mentionReload += 1
+    }
+    LaunchedEffect(scope, id, status == "live" || isDraftTab, mentionSession?.id, mentionSession?.cliType, mentionSession?.agentType, mentionReload) {
         if (mentionSession == null || (status != "live" && !isDraftTab)) return@LaunchedEffect
         mentions.load(scope) { category -> repository.mentions(scope, category, mentionSession) }
     }
@@ -2262,9 +2265,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     ScopedOverlayVisibility({ overlayCrowded.value }) {
                         Box(Modifier.zIndex(1f).fillMaxWidth().padding(bottom = LodySpacing.sm)) {
                             if (connectionSlot != null) {
-                                val paused = connectionSlot == "paused"
                                 val statusLabel = when (connectionSlot) {
-                                    "paused" -> stringResource(R.string.chat_connection_paused)
                                     "connecting" -> liveStatusLabel ?: stringResource(R.string.chat_connection_connecting)
                                     else -> ""
                                 }
@@ -2273,11 +2274,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                         .align(Alignment.BottomCenter)
                                         .padding(horizontal = TranscriptMargin)
                                         .lodyFloatingCapsule(surfaceAlpha = LodyOpacity.floatingSurface)
-                                        .then(if (paused) Modifier.clickable(role = Role.Button) {
-                                            manualReconnect = true
-                                            connectingShown = true
-                                            retry++
-                                        } else Modifier)
                                         .padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs + LodySpacing.xxs)
                                         .semantics { contentDescription = statusLabel },
                                 ) {
@@ -2898,12 +2894,10 @@ private const val UncommittedCacheTtlMs = 5_000L
 /** The conversation page's Status view actions; [tier] decides which apply. */
 internal class StatusMenu(val settle: Boolean, val focus: Boolean, val onLater: () -> Unit, val onSettle: () -> Unit, val onFocus: () -> Unit)
 
-private val ChatPausedStatuses = setOf("offline", "failed", "stopped")
-
 /**
  * Matches iOS `SessionController+Send.connection(_:)` and `ChatOverlay.slot(connection:liveStatus:)`:
- * hidden while live or inside the 4 s grace window, `"paused"` on terminal/offline feed status, and
- * `"connecting"` once the grace window elapses (or after manual reconnect).
+ * hidden while live or inside the 4 s grace window, and `"connecting"` while auto-reconnecting
+ * from a disconnected status or once the grace window elapses (never a tap-to-resync state).
  */
 internal fun chatConnectionOverlaySlot(
     closedOrDraft: Boolean,
@@ -2912,7 +2906,7 @@ internal fun chatConnectionOverlaySlot(
 ): String? = when {
     closedOrDraft -> null
     status == "live" -> null
-    status in ChatPausedStatuses -> "paused"
+    status in ChatDisconnectedStatuses -> "connecting"
     connectingShown -> "connecting"
     else -> null
 }
@@ -4427,14 +4421,14 @@ private fun LinkedPullRequestSheet(
     onDismiss: () -> Unit,
 ) {
     val reference = remember(link, known) { link.reference(known) }
-    var details by remember(link) { mutableStateOf<PullRequestDetails?>(null) }
-    var failed by remember(link) { mutableStateOf(false) }
-    LaunchedEffect(link) {
-        try { details = load() }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { failed = true }
+    val loaded = rememberAutoRefresh(
+        link,
+        onError = { AutoRefreshOutcome.Failed(Unit, retryable = it.isRetryableRead()) },
+    ) {
+        AutoRefreshOutcome.Ready(load())
     }
-    val current = details
+    val current = (loaded.state as? AutoRefreshState.Ready)?.value
+    val failed = loaded.state is AutoRefreshState.Failed
     // Until GitHub answers, the catalog's entry (status empty when the session never reported it).
     val pr = current?.let { reference.copy(status = it.status, merge = it.merge) } ?: reference
     val note = when {

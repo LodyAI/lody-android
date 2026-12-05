@@ -120,14 +120,14 @@ class RuntimeProtocolTest {
   assertEquals(RoostHistorySync(RoostHistorySync.Source.Streams, RoostHistorySync.Phase.Retrying, 503, true), event.snapshot.historySync)
   assertEquals("turn-42", event.snapshot.historyAnchorId)
  }
- @Test fun conversationOverlayMatchesIosConnectingAndPausedSemantics() {
+ @Test fun conversationOverlayMatchesIosConnectingAndAutoReconnectSemantics() {
   assertNull(app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = false, status = "live", connectingShown = false))
   assertNull(app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = false, status = "live", connectingShown = true))
   assertNull(app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = false, status = "syncing", connectingShown = false))
   assertEquals("connecting", app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = false, status = "syncing", connectingShown = true))
-  assertEquals("paused", app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = false, status = "offline", connectingShown = false))
-  assertEquals("paused", app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = false, status = "failed", connectingShown = true))
-  assertEquals("paused", app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = false, status = "stopped", connectingShown = false))
+  assertEquals("connecting", app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = false, status = "offline", connectingShown = false))
+  assertEquals("connecting", app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = false, status = "failed", connectingShown = true))
+  assertEquals("connecting", app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = false, status = "stopped", connectingShown = false))
   assertNull(app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = true, status = "offline", connectingShown = true))
  }
  @Test fun usageProjectionPrefersContextThenFiveHours() {

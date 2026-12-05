@@ -114,7 +114,7 @@
     <string name="chat_image_open">查看图片</string>
     <string name="chat_image_next">下一张</string>
     <string name="chat_image_previous">上一张</string>
-    <string name="chat_image_failed">图片加载失败，轻点重试</string>
+    <string name="chat_image_failed">图片暂时无法显示</string>
     <string name="chat_image_retry">重新加载图片</string>
     <string name="chat_image_close">关闭图片</string>
     <string name="chat_mermaid_open">全屏查看</string>
@@ -199,7 +199,6 @@
     <string name="chat_composer_placeholder">回复…</string>
     <string name="chat_composer_unavailable">正在连接对话…</string>
     <string name="chat_connection_connecting">正在连接</string>
-    <string name="chat_connection_paused">连接已暂停，点击重新同步</string>
     <string name="chat_delivery_waiting_connection">等待连接…</string>
     <string name="chat_stop">停止</string>
     <string name="chat_stop_failed">未能停止本轮，请重试。</string>
@@ -391,7 +390,6 @@
     <string name="chat_file_error_too_large">附件超过 100 MB 的大小限制</string>
     <string name="chat_file_error_pending">附件尚未上传</string>
     <string name="files_title">项目文件</string>
-    <string name="files_retry">重试</string>
     <string name="files_error_folder">无法读取此文件夹，电脑可能已离线。</string>
     <string name="files_empty_folder">此文件夹为空。</string>
     <string name="files_truncated">仅显示前 2000 项。</string>

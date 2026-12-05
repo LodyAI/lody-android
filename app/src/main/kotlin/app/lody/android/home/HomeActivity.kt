@@ -293,7 +293,17 @@ class HomeActivity : ComponentActivity() {
                         showSessionRouteFailure(SessionRouteFailure.SESSION_MISSING, link.fallbackUrl)
                     }
                 }
-                val repository = remember { ChatRepository(app.runtimeOwner, app.pullRequests, app.attachments, app.mergeStates, app.branches, app.pullRequestDetails) }
+                val repository = remember {
+                    ChatRepository(
+                        app.runtimeOwner,
+                        app.pullRequests,
+                        app.attachments,
+                        app.mergeStates,
+                        app.branches,
+                        app.pullRequestDetails,
+                        recoverConnection = { app.cloud.recoverConnection() },
+                    )
+                }
                 val selectedSession = catalog.snapshot?.sessions?.firstOrNull { it.id == selectedId }
                 LaunchedEffect(selectedSession, activeScope, resumed) {
                     if (resumed && activeScope != null && selectedSession != null) {
