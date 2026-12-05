@@ -1,5 +1,7 @@
 package app.lody.android.chat
 
+import app.lody.android.runtime.SessionMessage
+import app.lody.android.runtime.TurnItem
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
@@ -475,5 +477,72 @@ internal class TranscriptTextReveal {
 
     private companion object {
         const val MIN_RATE_CHARS_PER_SEC = 38.0
+    }
+}
+
+/**
+ * Presentation-only pacing for a transcript's streaming prose (iOS `ChatStream`).
+ *
+ * Only the assistant turn's prose tail (its last item, when that is text or a thought) reveals
+ * through [TranscriptTextReveal]; everything else, the first snapshot and non-animated updates
+ * show as received. While a reveal drains, the turn still reads as streaming, so completion
+ * folding waits for the visible tail rather than the network update.
+ */
+internal class TranscriptStreamPacer {
+    private val reveals = HashMap<Pair<String, String>, TranscriptTextReveal>()
+    private var targets: List<SessionMessage> = emptyList()
+    private var initialized = false
+
+    val hasPending: Boolean get() = reveals.values.any { it.hasPending }
+
+    fun receive(messages: List<SessionMessage>, animate: Boolean, atSeconds: Double) {
+        val wasStreaming = targets.asSequence().filter { it.streaming }.map { it.id }.toSet()
+        val retained = HashSet<Pair<String, String>>()
+        for (message in messages) {
+            if (message.role != "assistant") continue
+            val tail = message.items.lastOrNull()?.takeIf { it is TurnItem.Text || it is TurnItem.Thought }?.id
+            for (item in message.items) {
+                val text = when (item) {
+                    is TurnItem.Text -> item.text
+                    is TurnItem.Thought -> item.text
+                    else -> continue
+                }
+                val key = message.id to item.id
+                retained += key
+                val reveal = reveals.getOrPut(key) { TranscriptTextReveal() }
+                val live = message.streaming || message.id in wasStreaming || reveal.hasPending
+                reveal.receive(text, animate = initialized && animate && item.id == tail && live, atSeconds = atSeconds)
+            }
+        }
+        reveals.keys.retainAll(retained)
+        targets = messages
+        initialized = initialized || messages.isNotEmpty() || !animate
+    }
+
+    fun advance(atSeconds: Double) {
+        for (reveal in reveals.values) reveal.advance(atSeconds)
+    }
+
+    fun finish() {
+        for (reveal in reveals.values) reveal.finish()
+    }
+
+    /** The tail's revealed text length, for [TranscriptScrollMotion.commitIntervalMs]. */
+    val tailLength: Int get() = reveals.values.filter { it.hasPending }.maxOfOrNull { it.shown.length } ?: 0
+
+    fun presentation(): List<SessionMessage> = targets.map { message ->
+        if (message.role != "assistant") return@map message
+        var pending = false
+        val items = message.items.map { item ->
+            val reveal = reveals[message.id to item.id] ?: return@map item
+            if (reveal.hasPending) pending = true
+            if (reveal.shown == reveal.source) return@map item
+            when (item) {
+                is TurnItem.Text -> item.copy(text = reveal.shown)
+                is TurnItem.Thought -> item.copy(text = reveal.shown)
+                else -> item
+            }
+        }
+        if (!pending) message else message.copy(items = items, streaming = true)
     }
 }

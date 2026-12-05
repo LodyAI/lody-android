@@ -257,6 +257,8 @@ fun ChatTranscript(
     initialUnreadAnchor: Boolean = false,
     /** True once the transcript entries came from a live-synchronized feed snapshot. */
     entriesSynchronized: Boolean = true,
+    /** Whether the reader left the tail: not following and more than the resume distance above it (iOS `scrollVisible`). */
+    onAwayFromLatest: (Boolean) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val freezeMarginPx = with(density) { TranscriptStreamDeferral.FREEZE_MARGIN_DP.dp.roundToPx() }
@@ -344,6 +346,20 @@ fun ChatTranscript(
                     following = followState.follows
                 }
             }
+    }
+
+    // Streaming growth and follow convergence never count as leaving the tail; only a reader who
+    // stopped following and sits beyond the resume distance does.
+    val resumeDistancePx = with(density) { TranscriptScrollMotion.RESUME_DISTANCE_DP.dp.toPx() }
+    val reportAway by rememberUpdatedState(onAwayFromLatest)
+    LaunchedEffect(state, resumeDistancePx) {
+        snapshotFlow {
+            if (following || !state.canScrollForward) return@snapshotFlow false
+            val layout = state.layoutInfo
+            val tail = layout.visibleItemsInfo.lastOrNull()
+            if (tail == null || tail.index != layout.totalItemsCount - 1) return@snapshotFlow true
+            tail.offset + tail.size - (layout.viewportEndOffset - layout.afterContentPadding) > resumeDistancePx
+        }.distinctUntilChanged().collect { reportAway(it) }
     }
 
     LaunchedEffect(state) {

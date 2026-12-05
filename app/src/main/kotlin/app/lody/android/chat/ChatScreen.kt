@@ -19,6 +19,12 @@ import android.content.Intent
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -315,18 +321,32 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         // Web shows thoughts only for builtin DSH.
         val showThoughts = context.session?.cliType == "builtin" && context.session.agentType == "deepseek"
         try {
-            repository.observe(
+            val updates = repository.observe(
                 scope,
                 id,
                 historyStart = { readableSnapshot?.historyStart },
                 historyAnchorId = { readableSnapshot?.historyAnchorId },
                 autoReconnect = !connectionClosedOrDraft,
-            ).conflate().collect { received ->
-                val snapshot = received.shown(readableSnapshot)
-                if (received.readable) readableSnapshot = received
+            ).conflate().produceIn(this)
+            // Network snapshots stay authoritative; the pacer only reveals the streaming tail
+            // between them (iOS `ChatStream`), ticking at the adaptive commit cadence.
+            val pacer = TranscriptStreamPacer()
+            val animate = android.animation.ValueAnimator.areAnimatorsEnabled()
+            var latest: SessionSnapshot? = null
+            while (true) {
+                val received = if (pacer.hasPending) updates.tryReceive().getOrNull()
+                else updates.receiveCatching().getOrNull() ?: break
+                val now = System.nanoTime() / 1_000_000_000.0
+                if (received != null) {
+                    latest = received.shown(readableSnapshot).also { pacer.receive(it.messages, animate, now) }
+                    if (received.readable) readableSnapshot = received
+                }
+                val snapshot = latest ?: continue
+                pacer.advance(now)
+                val paced = pacer.presentation()
                 val prewarmDark = isDarkTheme
                 entries = withContext(Dispatchers.Default) {
-                    val transcriptMessages = snapshot.messages.filterNot { it.role == "user" && it.status == "queued" }
+                    val transcriptMessages = paced.filterNot { it.role == "user" && it.status == "queued" }
                     val next = transcriptMessages.map { message ->
                         rendered[message.id]?.takeIf { it.first == message }?.second ?: when (message.role) {
                             "system" -> ChatEntry.Operations(message.id, message.operations, message.proposals, message.notices)
@@ -374,6 +394,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     proseCache.keys.retainAll { key -> transcriptMessages.any { key.startsWith(it.id + ":") } }
                     next
                 }
+                if (received == null) {
+                    delay(TranscriptScrollMotion.commitIntervalMs(pacer.tailLength))
+                    continue
+                }
                 messages = snapshot.messages
                 queuedMessages = snapshot.queuedMessages
                 if (optimisticQueueRemovals.isNotEmpty()) {
@@ -398,7 +422,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 liveStatus = snapshot.liveStatus
                 sendReady = snapshot.sendReady
                 controlReady = snapshot.controlReady
-                val streamingTail = snapshot.messages.lastOrNull { it.streaming }
+                val streamingTail = paced.lastOrNull { it.streaming }
                 if (streamingTail != null) {
                     val tailLength = streamingTail.items.lastOrNull { it is TurnItem.Text || it is TurnItem.Thought }?.let {
                         when (it) {
@@ -2185,7 +2209,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val listState = rememberTranscriptListState(
         initialFirstVisibleItemIndex = if (enteredUnread) 0 else Int.MAX_VALUE,
     )
-    val atLatest by remember { derivedStateOf { !listState.canScrollForward } }
+    var awayFromLatest by remember(listState) { mutableStateOf(false) }
     val headerHeight = LodySize.controlLg + LodySpacing.md
     var containerHeightPx by remember { mutableIntStateOf(0) }
     var columnHeightPx by remember { mutableIntStateOf(0) }
@@ -2303,14 +2327,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             liveStatusLabel = liveStatusLabel,
                             initialUnreadAnchor = enteredUnread,
                             entriesSynchronized = status == "live",
+                            onAwayFromLatest = { awayFromLatest = it },
                         ) }
                 }
                 }
             }
             val connectionSlot = chatConnectionOverlaySlot(closedOrDraft, status, connectingShown)
-            val showScrollToLatest = context.session?.isTabClosed != true && !atLatest && all.isNotEmpty()
+            val showScrollToLatest = context.session?.isTabClosed != true && awayFromLatest && all.isNotEmpty()
+            val scrollButton = remember { MutableTransitionState(false) }
+            scrollButton.targetState = showScrollToLatest
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                if (connectionSlot != null || showScrollToLatest) {
+                if (connectionSlot != null || scrollButton.currentState || scrollButton.targetState) {
                     ScopedOverlayVisibility({ overlayCrowded.value }) {
                         Box(Modifier.zIndex(1f).fillMaxWidth().padding(bottom = LodySpacing.sm)) {
                             if (connectionSlot != null) {
@@ -2330,12 +2357,19 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
-                            // Web's round "scroll to latest" button, shown once the reader has scrolled up.
-                            if (showScrollToLatest) {
-                                val label = stringResource(R.string.chat_scroll_latest)
+                            // Web's round "scroll to latest" button, shown once the reader has scrolled up;
+                            // it slides in from the trailing edge like the Chats project index.
+                            androidx.compose.animation.AnimatedVisibility(
+                                visibleState = scrollButton,
+                                modifier = Modifier.align(Alignment.BottomEnd),
+                                enter = slideInHorizontally(tween(LodyMotion.baseMillis, easing = LodyMotion.emphasized)) { it } +
+                                    fadeIn(tween(LodyMotion.fastMillis)),
+                                exit = slideOutHorizontally(tween(LodyMotion.fastMillis, easing = LodyMotion.accelerate)) { it } +
+                                    fadeOut(tween(LodyMotion.fastMillis)),
+                            ) {
                                 RoundButton(
-                                    LodyIcons.Expand, label,
-                                    Modifier.align(Alignment.BottomEnd).padding(end = TranscriptMargin),
+                                    LodyIcons.Expand, stringResource(R.string.chat_scroll_latest),
+                                    Modifier.padding(end = TranscriptMargin),
                                     surfaceAlpha = LodyOpacity.floatingSurface,
                                 ) { scrollToLatest++ }
                             }

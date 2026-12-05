@@ -1,6 +1,7 @@
 package app.lody.android.chat
 
 import app.lody.android.runtime.PermissionOption
+import app.lody.android.runtime.SessionMessage
 import app.lody.android.runtime.ToolPermission
 import app.lody.android.runtime.TurnItem
 import kotlin.math.abs
@@ -240,6 +241,53 @@ class TranscriptEngineTest {
         reveal.receive("Corrected text", animate = true, atSeconds = 1.05)
         assertEquals("Corrected text", reveal.shown)
         assertFalse(reveal.hasPending)
+    }
+
+    @Test
+    fun streamPacerRevealsOnlyTheLiveTailAndHoldsCompletionUntilItDrains() {
+        fun turn(text: String, streaming: Boolean, tool: Boolean = false) = SessionMessage(
+            id = "a", role = "assistant", text = text, streaming = streaming,
+            items = listOfNotNull(
+                TurnItem.Text("early", "Earlier prose"),
+                TurnItem.Text("tail", text),
+                TurnItem.Tool("t", "read", "Read", "completed").takeIf { tool },
+            ),
+        )
+        fun SessionMessage.text(id: String) = (items.first { it.id == id } as TurnItem.Text).text
+        val pacer = TranscriptStreamPacer()
+
+        // The opening snapshot shows as received.
+        pacer.receive(listOf(turn("Hel", streaming = true)), animate = true, atSeconds = 0.0)
+        assertEquals("Hel", pacer.presentation().single().text("tail"))
+        assertFalse(pacer.hasPending)
+
+        // A live burst is revealed gradually; the finished snapshot keeps reading as streaming.
+        pacer.receive(listOf(turn("Hello, streaming world", streaming = false)), animate = true, atSeconds = 0.1)
+        assertEquals("Hel", pacer.presentation().single().text("tail"))
+        assertTrue(pacer.presentation().single().streaming)
+        pacer.advance(atSeconds = 0.148)
+        val partial = pacer.presentation().single()
+        assertTrue(partial.text("tail").length in 4 until "Hello, streaming world".length)
+        assertEquals("Earlier prose", partial.text("early"))
+        assertTrue("Completion folding waits for the visible tail", partial.streaming)
+
+        var at = 0.148
+        while (pacer.hasPending) { at += 0.048; pacer.advance(atSeconds = at) }
+        val done = pacer.presentation().single()
+        assertEquals("Hello, streaming world", done.text("tail"))
+        assertFalse(done.streaming)
+
+        // Prose that stops being the tail (a tool step arrived) snaps instead of pacing.
+        pacer.receive(listOf(turn("Hello, streaming world", streaming = true)), animate = true, atSeconds = at)
+        pacer.receive(listOf(turn("Hello, streaming world and more", streaming = true, tool = true)), animate = true, atSeconds = at + 0.05)
+        assertEquals("Hello, streaming world and more", pacer.presentation().single().text("tail"))
+        assertFalse(pacer.hasPending)
+
+        // Disabled animations show every update immediately.
+        val still = TranscriptStreamPacer()
+        still.receive(listOf(turn("A", streaming = true)), animate = false, atSeconds = 0.0)
+        still.receive(listOf(turn("A longer reply", streaming = true)), animate = false, atSeconds = 0.05)
+        assertEquals("A longer reply", still.presentation().single().text("tail"))
     }
 
     @Test
