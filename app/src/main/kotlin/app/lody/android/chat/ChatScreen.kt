@@ -221,6 +221,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     /** True when the conversation was unread at entry so the transcript opens at the last user bubble. */
     enteredUnread: Boolean = false,
     onNewTab: ((CatalogSession) -> Unit)? = null,
+    onUpdateDraftTab: ((CatalogSession) -> Unit)? = null,
     onSubmitDraftTab: ((CreateRequest) -> Unit)? = null,
     /** Appends this conversation as a Today note mention; null hides the action. */
     onAddToToday: (suspend () -> Unit)? = null,
@@ -627,12 +628,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         options?.agents?.firstOrNull { it.machineId == s.machineId && it.cliType == s.cliType && it.agentType == s.agentType }?.id
     }
     val canSend = canEdit && !outboxSending && !submittingDraft && (!isDraftTab || resolvedAgentConfigId != null)
-    LaunchedEffect(scope, id, session?.projectId, status == "live" || isDraftTab) {
+    LaunchedEffect(scope, id, session?.projectId, session?.agentConfigId, session?.cliType, session?.agentType, status == "live" || isDraftTab) {
         if (session == null || (status != "live" && !isDraftTab)) return@LaunchedEffect
-        // A plain chat's `<machine>:unassigned` project is not a real project (the runtime
-        // rejects it): read the workspace-wide options, as the new-chat page does for chats.
-        // A multi-repository project's session reads them workspace-wide, as a plain chat.
-        val project = session.projectId.takeUnless { app.lody.android.create.CreateSessionModel.isChat(it) || app.lody.android.create.CreateSessionModel.isGroup(it) }
+        // Draft Tabs and plain/multi-repo chats read workspace-wide options, as `createSession`.
+        val project = if (isDraftTab) null else session.projectId.takeUnless { app.lody.android.create.CreateSessionModel.isChat(it) || app.lody.android.create.CreateSessionModel.isGroup(it) }
         var probed = false
         // The runtime answers before a computer's stream has caught up and leaves its capability
         // out, so a read that failed or did not list this conversation's capability or agent is
@@ -658,8 +657,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             }
             return found != null && (listed || config == null)
         }
-        if (read()) return@LaunchedEffect
-        application.creation.observeOptions(scope).first { read() }
+        val ready = read()
+        if (isDraftTab) {
+            application.creation.observeOptions(scope).collect { read() }
+        } else if (!ready) {
+            application.creation.observeOptions(scope).first { read() }
+        }
     }
     var machineOnline by remember(scope, session?.machineId) { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(scope, session?.machineId) {
@@ -759,12 +762,37 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     LaunchedEffect(durableRole, queueEdit) { if (queueEdit == null && !chosen) pickedRole = null }
     LaunchedEffect(durableMcpIds) { pickedMcpIds = null }
-    val roleItems = session?.let { SessionRoles.items(roles.orEmpty(), it.machineId, it.agentConfigId, options?.agents.orEmpty()) }.orEmpty()
+    val machineAgents = remember(options, session?.machineId) {
+        options?.agents?.filter { it.machineId == session?.machineId }.orEmpty()
+    }
+    val roleItems = session?.let {
+        if (isDraftTab) SessionRoles.machineItems(roles.orEmpty(), it.machineId, options?.agents.orEmpty())
+        else SessionRoles.items(roles.orEmpty(), it.machineId, it.agentConfigId, options?.agents.orEmpty())
+    }.orEmpty()
     val runChoice = SessionRoles.Choice(modelId, effort, modeId, optionValues)
-    val activeRole = SessionRoles.active(roleItems, pickedRole, durableRole, session?.agentConfigId, runChoice, capability?.reasoningEffortConfigId)
+    val activeRole = SessionRoles.active(roleItems, pickedRole, durableRole, resolvedAgentConfigId, runChoice, capability?.reasoningEffortConfigId)
+    val pickAgent: (String) -> Unit = pick@{ agentId ->
+        if (!isDraftTab || session == null || onUpdateDraftTab == null) return@pick
+        val next = machineAgents.firstOrNull { it.id == agentId } ?: return@pick
+        if (next.id == resolvedAgentConfigId && next.cliType == session.cliType && next.agentType == session.agentType) return@pick
+        onUpdateDraftTab(session.copy(agentConfigId = next.id, cliType = next.cliType, agentType = next.agentType))
+        chosenModel = null; chosenEffort = null; chosenMode = null; chosenOptions = emptyMap(); chosen = false
+        pickedRole = null
+    }
     val pickRole: (String?) -> Unit = pick@{ roleId ->
         if (roleId == null) { pickedRole = SessionRoles.Pick.None; return@pick }
         val item = roleItems.firstOrNull { it.role.id == roleId && it.unavailable == null } ?: return@pick
+        if (isDraftTab && session != null && onUpdateDraftTab != null) {
+            val targetAgent = machineAgents.firstOrNull { it.id == item.target.agentConfigId } ?: return@pick
+            if (targetAgent.id != session.agentConfigId || targetAgent.cliType != session.cliType || targetAgent.agentType != session.agentType) {
+                onUpdateDraftTab(session.copy(agentConfigId = targetAgent.id, cliType = targetAgent.cliType, agentType = targetAgent.agentType))
+            }
+            val targetCap = options?.capability(targetAgent)
+            val next = app.lody.android.create.CreateSessionModel.roleChoice(item.target, targetCap?.reasoningEffortConfigId)
+            chosenModel = next.modelId; chosenEffort = next.effort; chosenMode = next.modeId; chosenOptions = next.options; chosen = true
+            pickedRole = SessionRoles.Pick.Role(roleId)
+            return@pick
+        }
         val next = SessionRoles.apply(item, runChoice, capability)
         chosenModel = next.modelId; chosenEffort = next.effort; chosenMode = next.modeId; chosenOptions = next.options; chosen = true
         pickedRole = SessionRoles.Pick.Role(roleId)
@@ -905,6 +933,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             val rootId = DirectoryTabs.root(current, context.relatedSessions)
             val owner = context.relatedSessions.firstOrNull { it.id == rootId } ?: current
             if (!owner.archived) {
+                val seed = if (!current.cliType.isNullOrBlank() && !current.agentType.isNullOrBlank()) current else owner
                 onNewTab(CatalogSession(
                     id = UUID.randomUUID().toString(),
                     machineId = owner.machineId,
@@ -917,9 +946,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     branchName = owner.branchName,
                     userId = context.me?.id ?: owner.userId,
                     parentSessionId = rootId,
-                    cliType = owner.cliType,
-                    agentType = owner.agentType,
-                    agentConfigId = owner.agentConfigId,
+                    cliType = seed.cliType,
+                    agentType = seed.agentType,
+                    agentConfigId = seed.agentConfigId,
                 ))
             }
         }
@@ -1209,8 +1238,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         else if (unreadable) coroutines.launch { snackbar.showSnackbar(attachUnreadable) }
     }
     // @ references (iOS `ChatMentionPanel`, Notion-style): every category is read once the
-    // conversation is live (or from its parent session for a local draft Tab).
-    val mentionSession = if (isDraftTab) context.relatedSessions.firstOrNull { it.id == session?.parentSessionId } ?: session else session
+    // conversation is live (or from its parent session for a local draft Tab, keeping the
+    // draft's selected provider so `/` commands match the chosen agent).
+    val mentionSession = if (isDraftTab && session != null) {
+        val parent = context.relatedSessions.firstOrNull { it.id == session.parentSessionId }
+        parent?.copy(cliType = session.cliType, agentType = session.agentType, agentConfigId = session.agentConfigId) ?: session
+    } else session
     var mentionReload by remember(scope, id) { mutableIntStateOf(0) }
     OnForegroundReturn {
         if (!mentions.allComplete) mentionReload += 1
@@ -2905,7 +2938,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 app.lody.android.create.CreateSessionModel.RoleUnavailable.Agent to stringResource(R.string.create_role_unavailable_agent),
                 app.lody.android.create.CreateSessionModel.RoleUnavailable.Offline to stringResource(R.string.create_role_unavailable_offline),
             )
-            val agent = options?.agents?.firstOrNull { it.id == session.agentConfigId }
+            val agent = options?.agents?.firstOrNull { it.id == resolvedAgentConfigId }
+            val agentOptions = sessionAgentPickerOptions(
+                isDraftTab = isDraftTab,
+                machineAgents = machineAgents,
+                currentAgentId = resolvedAgentConfigId,
+                fallbackName = agent?.name ?: agentName,
+                fallbackCliType = session.cliType.orEmpty(),
+                fallbackAgentType = session.agentType.orEmpty(),
+            )
             app.lody.android.create.RunConfigSheet(
                 rows = buildList {
                     if (roles != null) {
@@ -2918,10 +2959,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                         disabled = item.unavailable != null, emoji = item.role.emoji)
                                 }))
                     }
-                    add(app.lody.android.create.RunConfigRow(RUN_AGENT, stringResource(R.string.create_agent), listOf(
-                        app.lody.android.create.PickerOption(session.agentConfigId ?: "", agent?.name ?: agentName, true,
-                            agent = (session.cliType ?: "") to (session.agentType ?: "")),
-                    ), locked = true))
+                    add(app.lody.android.create.RunConfigRow(
+                        RUN_AGENT,
+                        stringResource(R.string.create_agent),
+                        agentOptions,
+                        locked = !(isDraftTab && machineAgents.isNotEmpty()),
+                    ))
                     val selectedModelOptionId = capability?.selectedModelOptionId(rawModelId, optionValues) ?: modelId
                     capability?.models?.takeIf { it.isNotEmpty() }?.let { models ->
                         add(app.lody.android.create.RunConfigRow(RUN_MODEL, stringResource(R.string.create_model), models.map { app.lody.android.create.PickerOption(it.id, it.name, it.id == selectedModelOptionId) }))
@@ -2945,6 +2988,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 val on = value == app.lody.android.create.RUN_CONFIG_ON
                 when (row) {
                     RUN_ROLE -> pickRole(value.takeIf { it != RUN_ROLE_NONE })
+                    RUN_AGENT -> pickAgent(value)
                     RUN_MODEL -> choose(value, null, modeId)
                     RUN_EFFORT -> choose(modelId, value, modeId)
                     RUN_MODE -> if (permission?.configId != null) chooseOption(permission.configId, value) else choose(modelId, effort, value)
@@ -2954,6 +2998,49 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             }
         }
     }
+}
+
+/**
+ * Agent options for the conversation run-config sheet: locked to the session's own agent once a
+ * chat exists, or listing every online agent on the computer for an unsent draft Tab (preserving
+ * the inherited agent as a disabled selected entry if it is currently offline while others are up).
+ */
+internal fun sessionAgentPickerOptions(
+    isDraftTab: Boolean,
+    machineAgents: List<app.lody.android.runtime.CreationAgent>,
+    currentAgentId: String?,
+    fallbackName: String,
+    fallbackCliType: String,
+    fallbackAgentType: String,
+): List<app.lody.android.create.PickerOption> {
+    if (!isDraftTab || machineAgents.isEmpty()) {
+        return listOf(
+            app.lody.android.create.PickerOption(
+                currentAgentId ?: "",
+                fallbackName,
+                selected = true,
+                agent = fallbackCliType to fallbackAgentType,
+            ),
+        )
+    }
+    val onlineOptions = machineAgents.map {
+        app.lody.android.create.PickerOption(
+            it.id,
+            it.name,
+            selected = it.id == currentAgentId,
+            agent = it.cliType to it.agentType,
+        )
+    }
+    if (onlineOptions.any { it.selected }) return onlineOptions
+    return listOf(
+        app.lody.android.create.PickerOption(
+            currentAgentId ?: "",
+            fallbackName,
+            selected = true,
+            disabled = true,
+            agent = fallbackCliType to fallbackAgentType,
+        ),
+    ) + onlineOptions
 }
 
 /** Web's free-plan limits (`@lody/shared` billing): 30 user turns per session, noticed from 5 left. */

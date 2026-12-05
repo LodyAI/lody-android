@@ -394,6 +394,7 @@ class HomeActivity : ComponentActivity() {
                                     isDraftTab = activeDraft != null,
                                     enteredUnread = enteredUnread,
                                     onNewTab = { draft -> draftTab = draft; selectedId = draft.id; selectedTitle = draft.title },
+                                    onUpdateDraftTab = { updated -> if (draftTab?.id == updated.id) draftTab = updated },
                                     onSubmitDraftTab = { request -> draftTab = null; app.sessionOutbox.submitCreation(chatScope, request); selectedTitle = request.optimisticTitle.take(200) },
                                     onAddToToday = if (workspace.contentMode == WorkspaceContentMode.PLAINTEXT && activeDraft == null) {
                                         { app.today.appendSessionToLocalToday(chatScope, id) }

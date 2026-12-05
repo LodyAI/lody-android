@@ -24,10 +24,19 @@ object SessionRoles {
     /** The composer's run config: model, effort, mode and other agent options. */
     data class Choice(val modelId: String?, val effort: String?, val modeId: String?, val options: Map<String, Any>)
 
+    /**
+     * Roles bound to the conversation's computer across any Agent Config (for unsent draft Tabs,
+     * matching web `DraftSessionChatInterface` and iOS `SessionRoles.machineItems`), by name.
+     */
+    fun machineItems(roles: List<AgentRole>, machineId: String, onlineAgents: List<CreationAgent>): List<CreateSessionModel.RoleItem> {
+        if (machineId.isEmpty()) return emptyList()
+        return CreateSessionModel.roleItems(roles, machineId, onlineAgents)
+    }
+
     /** Roles bound to the conversation's computer and Agent Config, by name; unavailable ones keep their reason. */
     fun items(roles: List<AgentRole>, machineId: String, agentConfigId: String?, onlineAgents: List<CreationAgent>): List<CreateSessionModel.RoleItem> {
         if (agentConfigId.isNullOrEmpty() || machineId.isEmpty()) return emptyList()
-        return CreateSessionModel.roleItems(roles, machineId, onlineAgents).filter { it.target.agentConfigId == agentConfigId }
+        return machineItems(roles, machineId, onlineAgents).filter { it.target.agentConfigId == agentConfigId }
     }
 
     /** The latest turn's Role from the runtime composer projection; null when it says nothing. */

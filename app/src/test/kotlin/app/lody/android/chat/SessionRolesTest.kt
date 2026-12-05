@@ -119,4 +119,52 @@ class SessionRolesTest {
         val wrongCustom = snapshotChoice.copy(options = mapOf("thought_level" to "high"))
         assertNull(SessionRoles.active(customItems, null, durable, "a1", wrongCustom, "thought_level"))
     }
+
+    @Test fun draftTabOffersEveryRoleOnTheComputerAndUnlocksMachineAgents() {
+        val claude = CreationAgent("a2", "Claude Code", "m1", "builtin", "claude")
+        val machineAgents = listOf(online[0], claude)
+        val draftRoles = SessionRoles.machineItems(roles, "m1", machineAgents)
+        assertEquals(listOf("b", "x", "r", "w"), draftRoles.map { it.role.id })
+        assertNull(draftRoles.first { it.role.id == "x" }.unavailable)
+
+        // Cross-agent Role only activates once the draft Tab switches to that Role's Agent Config.
+        assertNull(SessionRoles.active(draftRoles, SessionRoles.Pick.Role("x"), null, "a1", SessionRoles.Choice(null, null, null, emptyMap())))
+        assertEquals("x", SessionRoles.active(draftRoles, SessionRoles.Pick.Role("x"), null, "a2", SessionRoles.Choice(null, null, null, emptyMap()))?.role?.id)
+
+        // Unsent draft Tab lists every online agent on the computer; existing conversations stay locked to one.
+        val draftOptions = sessionAgentPickerOptions(
+            isDraftTab = true,
+            machineAgents = machineAgents,
+            currentAgentId = "a1",
+            fallbackName = "Codex",
+            fallbackCliType = "builtin",
+            fallbackAgentType = "codex",
+        )
+        assertEquals(listOf("a1", "a2"), draftOptions.map { it.id })
+        assertEquals("a1", draftOptions.first { it.selected }.id)
+        assertTrue(draftOptions.none { it.disabled })
+
+        // If the inherited parent agent is offline while other agents on the machine are online, keep it shown as disabled selected alongside switchable online agents.
+        val offlineParentOptions = sessionAgentPickerOptions(
+            isDraftTab = true,
+            machineAgents = listOf(claude),
+            currentAgentId = "a1",
+            fallbackName = "Codex",
+            fallbackCliType = "builtin",
+            fallbackAgentType = "codex",
+        )
+        assertEquals(listOf("a1", "a2"), offlineParentOptions.map { it.id })
+        assertTrue(offlineParentOptions[0].selected && offlineParentOptions[0].disabled)
+        assertTrue(!offlineParentOptions[1].selected && !offlineParentOptions[1].disabled)
+
+        val lockedOptions = sessionAgentPickerOptions(
+            isDraftTab = false,
+            machineAgents = machineAgents,
+            currentAgentId = "a1",
+            fallbackName = "Codex",
+            fallbackCliType = "builtin",
+            fallbackAgentType = "codex",
+        )
+        assertEquals(listOf("a1"), lockedOptions.map { it.id })
+    }
 }
