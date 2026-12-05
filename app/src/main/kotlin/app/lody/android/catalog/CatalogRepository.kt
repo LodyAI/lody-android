@@ -18,7 +18,9 @@ data class CatalogState(
 }
 /** One owner of the selected display projection; storage and runtime are replaceable ports. */
 class CatalogRepository(private val account: AccountController, private val owner: RuntimeOwner,
- private val tasks: CoroutineScope, private val store: CatalogStore, private val prepare: (RuntimeScope, ShortLivedGrant) -> Unit) {
+ private val tasks: CoroutineScope, private val store: CatalogStore,
+ private val persistIntervalMs: Long = 15_000L,
+ private val prepare: (RuntimeScope, ShortLivedGrant) -> Unit) {
  private val mutable = MutableStateFlow(CatalogState())
  val state: StateFlow<CatalogState> = mutable.asStateFlow()
  private var selection: Job? = null
@@ -88,6 +90,28 @@ class CatalogRepository(private val account: AccountController, private val owne
  private fun observe(scope: RuntimeScope, identity: Long) {
   subscription = tasks.launch(start = CoroutineStart.UNDISPATCHED) {
    val writes = Channel<SavedCatalog>(Channel.CONFLATED)
+   var pendingWrite: SavedCatalog? = null
+   var writeDelayJob: Job? = null
+   var persistedOnce = false
+   fun flushPendingWrite() {
+    writeDelayJob?.cancel(); writeDelayJob = null
+    val next = pendingWrite ?: return
+    pendingWrite = null
+    persistedOnce = true
+    writes.trySend(next)
+   }
+   fun scheduleWrite(saved: SavedCatalog, immediate: Boolean) {
+    pendingWrite = saved
+    if (immediate || !persistedOnce || persistIntervalMs <= 0L) {
+     flushPendingWrite()
+     return
+    }
+    if (writeDelayJob?.isActive == true) return
+    writeDelayJob = launch {
+     delay(persistIntervalMs)
+     flushPendingWrite()
+    }
+   }
    launch {
     try {
      for (saved in writes) {
@@ -136,9 +160,12 @@ class CatalogRepository(private val account: AccountController, private val owne
        confirmed = saved
        syncPhase = ConnectionPhase.LIVE
        mutable.value = mutable.value.copy(snapshot = snapshot, syncedAt = saved.syncedAt, cached = false, phase = projectedPhase(owner.state.value.status.phase), streams = event.streams, failure = null)
-       if (!unchanged || mutable.value.cacheFailure) writes.trySend(saved)
+       if (!unchanged || mutable.value.cacheFailure) {
+        scheduleWrite(saved, immediate = mutable.value.cacheFailure || owner.state.value.status.phase == RuntimePhase.SUSPENDED)
+       }
       }
       is RuntimeEvent.SyncFailed -> {
+       flushPendingWrite()
        if (event.reason == "grant_endpoint_changed") mutable.value.workspace?.let { select(it, allowCachedGrant = false) }
        else {
         syncPhase = ConnectionPhase.UNAVAILABLE
@@ -162,6 +189,7 @@ class CatalogRepository(private val account: AccountController, private val owne
    launch {
     owner.state.map { Triple(it.scope, it.status.phase, it.status.generation) }.distinctUntilChanged().collect { (current, phase, currentGeneration) ->
      if (identity != epoch || current != scope) return@collect
+     if (phase == RuntimePhase.SUSPENDED) flushPendingWrite()
      enterGeneration(currentGeneration)
      mutable.value = mutable.value.copy(phase = projectedPhase(phase))
     }

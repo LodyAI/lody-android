@@ -10,6 +10,7 @@ internal class RuntimeHealth {
     fun acknowledged(now: Long) { lastAck = now; ready = true }
     fun suspend() { suspended = true }
     fun resume(now: Long) { suspended = false; lastAck = now }
+    fun needsPing(now: Long, intervalMs: Long = 4_000L): Boolean = ready && !suspended && now - lastAck >= intervalMs
     fun timedOut(now: Long): Boolean {
         val deadline = if (ready) 8000 else 20000
         return !suspended && now - lastAck >= deadline

@@ -66,7 +66,7 @@ class WebViewCloudRuntime internal constructor(
                 recover("watchdog_timeout")
                 return
             }
-            if (ready && !pingPending) {
+            if (ready && !pingPending && health.needsPing(now)) {
                 pingPending = true
                 val generation = status.generation
                 ping { result ->
@@ -78,7 +78,7 @@ class WebViewCloudRuntime internal constructor(
                     }
                 }
             }
-            handler.postDelayed(this, 1000)
+            handler.postDelayed(this, if (pending.isEmpty()) 2_000L else 1_000L)
         }
     }
     private fun assertOwner() = check(Looper.myLooper() == Looper.getMainLooper()) { "Runtime requires its UI executor" }
@@ -170,6 +170,7 @@ class WebViewCloudRuntime internal constructor(
     }
     private fun denied() = WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(byteArrayOf()))
     private fun receive(message: JSONObject) {
+        if (ready) health.acknowledged(SystemClock.elapsedRealtime())
         if (message.optString("type") == "diagnostic") {
             ConnectionTrace.diagnostic(
                 stage = message.optString("stage"),

@@ -403,6 +403,48 @@ class CatalogRepositoryTest {
   repo.disconnect()
  }
 
+ @Test fun foregroundCacheWritesThrottleBurstsAndFlushOnSuspendOrInterval()=runTest {
+  var writeCount=0
+  val backing=Store(AccountContext(user))
+  val countingStore=object:CatalogStore by backing {
+   override suspend fun write(scope:RuntimeScope,catalog:SavedCatalog) {
+    writeCount++
+    backing.write(scope,catalog)
+   }
+  }
+  val account=account(backgroundScope,backing){ShortLivedGrant("short","https://streams.example.org",60)}
+  account.restore().join()
+  val runtimes=mutableListOf<Runtime>()
+  val owner=RuntimeOwner({Runtime(it).also(runtimes::add)},StandardTestDispatcher(testScheduler))
+  val repo=CatalogRepository(account,owner,backgroundScope,countingStore,persistIntervalMs=15_000L){_,_->};runCurrent()
+  repo.select(user.workspaces[0]).join();runCurrent()
+  val runtime=runtimes.last()
+
+  // First confirmed sync persists immediately.
+  runtime.source.emit(RuntimeEvent.CatalogUpdated(snapshot));runtime.source.emit(RuntimeEvent.Synced(50,1));runCurrent()
+  assertEquals(1,writeCount);assertEquals(50L,backing.values[key]!!.snapshot.revision)
+
+  // Rapid burst of updates coalesces without immediate extra disk writes.
+  for (rev in 51L..55L) {
+   runtime.source.emit(RuntimeEvent.CatalogUpdated(snapshot.copy(revision=rev,projects=listOf(CatalogProject("p$rev","m","P$rev","/p$rev")))))
+   runtime.source.emit(RuntimeEvent.Synced(rev,1));runCurrent()
+  }
+  assertEquals(1,writeCount)
+  assertEquals(55L,repo.state.value.revision)
+
+  // Advancing past persistIntervalMs flushes only the latest revision once.
+  advanceTimeBy(15_000L);runCurrent()
+  assertEquals(2,writeCount);assertEquals(55L,backing.values[key]!!.snapshot.revision)
+
+  // Entering SUSPENDED flushes any pending foreground update immediately without waiting 15s.
+  runtime.source.emit(RuntimeEvent.CatalogUpdated(snapshot.copy(revision=56,projects=emptyList())))
+  runtime.source.emit(RuntimeEvent.Synced(56,1));runCurrent()
+  assertEquals(2,writeCount)
+  runtime.status.value=RuntimeStatus(RuntimePhase.SUSPENDED,1);runCurrent()
+  assertEquals(3,writeCount);assertEquals(56L,backing.values[key]!!.snapshot.revision)
+  repo.disconnect()
+ }
+
  private suspend fun MutableSharedFlow<RuntimeEmission>.emit(event: RuntimeEvent) { emit(RuntimeEmission(1, event)) }
 
 }

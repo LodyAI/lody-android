@@ -77,7 +77,11 @@ import type {
   ShareRequestParams,
 } from '../contract/methods.ts';
 import { ContractError, createChannel } from './channel.ts';
-import type { RuntimeContext, RuntimeState } from './handlers/context.ts';
+import type {
+  MetaObserverBatch,
+  RuntimeContext,
+  RuntimeState,
+} from './handlers/context.ts';
 import { registerContent } from './handlers/content.ts';
 import { registerDebug } from './handlers/debug.ts';
 import { registerLifecycle } from './handlers/lifecycle.ts';
@@ -623,6 +627,7 @@ setSessionUsageReader((sessionId, modelId) => {
 const acquireCatalogBootstrap = catalogBootstrapSlots(2);
 let revision = 0;
 let lastPublished = '';
+let lastPublishedAt = 0;
 let lastCreationOptionsSignature = '';
 let lastMetaProjectedFlock: Flock | undefined;
 let lastMetaProjectedVersion = '';
@@ -850,10 +855,17 @@ function scheduleStatusRefresh(at: number | null) {
  * Metadata observers follow the current meta replica. A reconnect replaces
  * that replica, so callers never subscribe to a Flock captured earlier.
  */
-const metaObservers = new Set<() => void>();
+const metaObservers = new Set<{
+  wake: (batch?: MetaObserverBatch) => void;
+  filter?: (batch: MetaObserverBatch) => boolean;
+}>();
 let metaObserved: { flock: Flock; unsubscribe: () => void } | undefined;
-function notifyMetaObservers() {
-  for (const wake of [...metaObservers]) wake();
+function notifyMetaObservers(batch?: MetaObserverBatch) {
+  for (const observer of [...metaObservers]) {
+    if (!batch || !observer.filter || observer.filter(batch)) {
+      observer.wake(batch);
+    }
+  }
 }
 function followMetaReplica(notify: boolean) {
   const flock = metaObservers.size ? state.metaReplica?.flock : undefined;
@@ -861,15 +873,19 @@ function followMetaReplica(notify: boolean) {
   metaObserved?.unsubscribe();
   metaObserved = flock && {
     flock,
-    unsubscribe: flock.subscribe(notifyMetaObservers),
+    unsubscribe: flock.subscribe((batch) => notifyMetaObservers(batch)),
   };
   if (flock && notify) notifyMetaObservers();
 }
-function observeMeta(wake: () => void) {
-  metaObservers.add(wake);
+function observeMeta(
+  wake: (batch?: MetaObserverBatch) => void,
+  filter?: (batch: MetaObserverBatch) => boolean,
+) {
+  const entry = { wake, filter };
+  metaObservers.add(entry);
   followMetaReplica(false);
   return () => {
-    metaObservers.delete(wake);
+    metaObservers.delete(entry);
     followMetaReplica(false);
   };
 }
@@ -877,11 +893,18 @@ function publish() {
   // Every installed or caught-up catalog publishes; follow a replaced replica.
   followMetaReplica(true);
   if (publishTimer !== undefined) return;
-  // Read the current scope at flush time; never retain an old catalog payload.
+  // Keep initial startup crisp (16ms) and isolated updates responsive (50ms),
+  // while spacing bursty steady-state updates to >=500ms so multi-MB catalog
+  // serialization and native bridge decoding do not thrash under live traffic.
+  let delayMs = 16;
+  if (lastPublished) {
+    const elapsed = Date.now() - lastPublishedAt;
+    delayMs = elapsed >= 500 ? 50 : Math.max(50, 500 - elapsed);
+  }
   publishTimer = setTimeout(() => {
     publishTimer = undefined;
     publishNow();
-  }, 16);
+  }, delayMs);
 }
 function publishNow() {
   const meta = catalogs.get('meta');
@@ -966,27 +989,39 @@ function publishNow() {
   const sources = statusSources();
   const statusView = sources && catalogStatusView(sources);
   scheduleStatusRefresh(statusView ? statusViewNextChangeAt(statusView) : null);
-  const published = {
+  const baseJson = JSON.stringify({
     ...merged,
     pinSections: state.pinSections.sections,
-    ...(statusView ? { statusView } : {}),
-  };
+  });
   // The computation instant alone is not a change worth a new revision, but a
   // new server-clock calibration is: hosts learn the offset from `nowMs`.
-  const signature = JSON.stringify({
-    ...published,
-    ...(statusView ? { statusView: { ...statusView, nowMs: 0 } } : {}),
-    clockOffset: serverClock.offset(),
-  });
-  if (signature !== lastPublished) {
+  let statusViewSig = '';
+  let catalogJson = baseJson;
+  if (statusView) {
+    const mineJson = JSON.stringify(statusView.mine);
+    const teamJson = JSON.stringify(statusView.team);
+    const loadedJson = JSON.stringify(statusView.sectionsLoaded);
+    statusViewSig = `${mineJson}|${teamJson}|${loadedJson}`;
+    const statusViewField = `"statusView":{"mine":${mineJson},"team":${teamJson},"nowMs":${JSON.stringify(statusView.nowMs)},"sectionsLoaded":${loadedJson}}`;
+    catalogJson =
+      baseJson === '{}'
+        ? `{${statusViewField}}`
+        : `${baseJson.slice(0, -1)},${statusViewField}}`;
+  }
+  const signature = `${baseJson}|${statusViewSig}|${serverClock.offset()}`;
+  const catalogChanged = signature !== lastPublished;
+  if (catalogChanged) {
     lastPublished = signature;
+    lastPublishedAt = Date.now();
     channel.emit('catalog', {
-      catalog: JSON.stringify(published),
+      catalog: catalogJson,
       revision: ++revision,
     });
   }
   channel.emit('synced', { revision, streams: watchers.size });
-  onCatalogSessionsPublished?.(merged.sessions);
+  if (catalogChanged) {
+    onCatalogSessionsPublished?.(merged.sessions);
+  }
 }
 function watch(mode: string) {
   // The workspace settings stream only feeds pin sections: its health never
@@ -1064,12 +1099,14 @@ function watch(mode: string) {
         state.workspaceReplica.synced = true;
       }
       state.pinSections = {
-        sections: pinSectionRows(flock.scan({ prefix: ['pinSection'] })),
+        sections: pinSectionRows(
+          flock.scan({ prefix: ['pinSection'], includeRaw: false }),
+        ),
         loaded: true,
       };
       const nextRoleSignature = JSON.stringify(
         flock
-          .scan({ prefix: ['agentRole'] })
+          .scan({ prefix: ['agentRole'], includeRaw: false })
           .filter((row) => row.key.length === 2 && row.key[0] === 'agentRole')
           .map((row) => [String(row.key[1]), row.value] as const)
           .sort(([a], [b]) => a.localeCompare(b)),
@@ -1080,12 +1117,12 @@ function watch(mode: string) {
       }
       const nextMcpSignature = JSON.stringify([
         flock
-          .scan({ prefix: ['mcpServer'] })
+          .scan({ prefix: ['mcpServer'], includeRaw: false })
           .filter((row) => row.key.length === 2 && row.key[0] === 'mcpServer')
           .map((row) => [String(row.key[1]), row.value] as const)
           .sort(([a], [b]) => a.localeCompare(b)),
         flock
-          .scan({ prefix: ['projectMcpDefault'] })
+          .scan({ prefix: ['projectMcpDefault'], includeRaw: false })
           .filter(
             (row) => row.key.length === 2 && row.key[0] === 'projectMcpDefault',
           )
@@ -1139,6 +1176,59 @@ function watch(mode: string) {
       publish();
     };
 
+    const handleMissingWorkspace = (
+      createClient: () => StreamsClient | undefined,
+    ) => {
+      let changed = false;
+      if (!state.workspaceReplica) {
+        const missingClient = createClient();
+        if (missingClient) {
+          state.workspaceReplica = {
+            flock: new Flock(`lody-ios-${crypto.randomUUID()}`),
+            client: missingClient,
+            missing: true,
+            synced: false,
+          };
+          state.pinSections = { sections: [], loaded: true };
+          changed = true;
+        }
+      } else if (
+        state.workspaceReplica.missing &&
+        (state.workspaceReplica.synced || !state.pinSections.loaded)
+      ) {
+        state.workspaceReplica.synced = false;
+        state.pinSections = { sections: [], loaded: true };
+        changed = true;
+      }
+      if (roleSignature !== '[]') {
+        roleSignature = '[]';
+        channel.emit('agentRolesChanged', {});
+        changed = true;
+      }
+      if (mcpSignature !== '[]') {
+        mcpSignature = '[]';
+        channel.emit('mcpCatalogChanged', {});
+        changed = true;
+      }
+      if (changed) publish();
+    };
+    const handleMissingMachine = () => {
+      const existing = catalogs.get(mode);
+      const hadEmpty =
+        existing !== undefined &&
+        existing.projects.length === 0 &&
+        existing.sessions.length === 0 &&
+        existing.machineIds.length === 0 &&
+        !existing.agentUsage;
+      const wasUnhealthy = unhealthy.delete(mode);
+      endCatchUp();
+      if (!hadEmpty) {
+        catalogs.set(mode, { projects: [], sessions: [], machineIds: [] });
+        publish();
+      } else if (wasUnhealthy) {
+        publish();
+      }
+    };
     if (canUseWorkspaceRepo()) {
       let degradedToHttp = false;
       while (!signal.aborted && !degradedToHttp) {
@@ -1237,21 +1327,15 @@ function watch(mode: string) {
               publishCatalogFlock(flock, client, incremental);
             }
           };
+          const applyDelayMs = mode === 'meta' || workspaceStream ? 100 : 600;
           const scheduleApply = () => {
             if (pendingApply || signal.aborted) return;
             pendingApply = true;
-            if (mode === 'meta') {
-              applyTimer = setTimeout(() => {
-                applyTimer = undefined;
-                pendingApply = false;
-                if (!signal.aborted && syncedOnce) applyCurrent(true);
-              }, 100);
-              return;
-            }
-            queueMicrotask(() => {
+            applyTimer = setTimeout(() => {
+              applyTimer = undefined;
               pendingApply = false;
               if (!signal.aborted && syncedOnce) applyCurrent(true);
-            });
+            }, applyDelayMs);
           };
           unsubStatus = subscription.onStatusChange((status) => {
             if (signal.aborted) return;
@@ -1411,11 +1495,9 @@ function watch(mode: string) {
             const authorization = await getGrant().catch(() => undefined);
             if (signal.aborted) return;
             const stream = `${state.workspace}:wf:workspace`;
-            if (
-              authorization &&
-              (!state.workspaceReplica || state.workspaceReplica.missing)
-            ) {
-              const missingClient = new StreamsClient({
+            handleMissingWorkspace(() => {
+              if (!authorization) return undefined;
+              return new StreamsClient({
                 url: `${authorization.gatewayBaseUrl.replace(/\/$/, '')}/ds/lody/${encodeURIComponent(stream)}`,
                 auth: async () => (await getGrant()).token,
                 ...streamsWebSocketFor(
@@ -1430,23 +1512,7 @@ function watch(mode: string) {
                   pollTimeoutMs: 35000,
                 },
               });
-              state.workspaceReplica = {
-                flock: new Flock(`lody-ios-${crypto.randomUUID()}`),
-                client: missingClient,
-                missing: true,
-                synced: false,
-              };
-              state.pinSections = { sections: [], loaded: true };
-            }
-            if (roleSignature !== '[]') {
-              roleSignature = '[]';
-              channel.emit('agentRolesChanged', {});
-            }
-            if (mcpSignature !== '[]') {
-              mcpSignature = '[]';
-              channel.emit('mcpCatalogChanged', {});
-            }
-            publish();
+            });
             try {
               await delay(30000, signal);
             } catch {
@@ -1455,10 +1521,7 @@ function watch(mode: string) {
             continue;
           }
           if (isStreamNotFoundError(error) && mode !== 'meta') {
-            unhealthy.delete(mode);
-            endCatchUp();
-            catalogs.set(mode, { projects: [], sessions: [], machineIds: [] });
-            publish();
+            handleMissingMachine();
             try {
               await delay(30000, signal);
             } catch {
@@ -1545,32 +1608,12 @@ function watch(mode: string) {
             // No settings stream yet: sections are known to be empty, and the
             // first section write creates the stream (`missing`). A replica
             // that has just created it keeps its rows until a read returns them.
-            if (!state.workspaceReplica || state.workspaceReplica.missing) {
-              state.workspaceReplica = {
-                flock: new Flock(`lody-ios-${crypto.randomUUID()}`),
-                client,
-                missing: true,
-                synced: false,
-              };
-              state.pinSections = { sections: [], loaded: true };
-            }
-            if (roleSignature !== '[]') {
-              roleSignature = '[]';
-              channel.emit('agentRolesChanged', {});
-            }
-            if (mcpSignature !== '[]') {
-              mcpSignature = '[]';
-              channel.emit('mcpCatalogChanged', {});
-            }
-            publish();
+            handleMissingWorkspace(() => client);
             await delay(30000, signal);
             continue;
           }
           if (initial.result.code === 'not_found' && mode !== 'meta') {
-            unhealthy.delete(mode);
-            endCatchUp();
-            catalogs.set(mode, { projects: [], sessions: [], machineIds: [] });
-            publish();
+            handleMissingMachine();
             releaseBootstrap();
             await delay(30000, signal);
             continue;

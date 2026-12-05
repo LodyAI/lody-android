@@ -941,5 +941,24 @@
       "src/runtime/handlers/sessions.ts"
     ],
     "note": "Adds typed `ForkSessionRejectReason` (`unsupported_provider`, `archived`, `read_only`, `turn_unavailable`, `not_ready`) to `forkSession`, scopes fork readiness checks to `meta` and the session's own `machineId` with bounded `read` catch-up wait, and extends `conversationMarkdown` with optional `throughMessageId` sliced through `conversationCopyRange` (matching Web, failing closed on missing boundaries). Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
+  },
+  "batteryAndSyncPerf": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "eb4c5e12d96b033fa86e4be28560babd28df3a4a",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/297",
+    "files": [
+      "src/runtime/handlers/context.ts",
+      "src/runtime/handlers/lifecycle.ts",
+      "src/runtime/handlers/today.ts",
+      "src/runtime/index.ts",
+      "src/runtime/machine-presence.ts",
+      "src/runtime/native-sqlite-repo-store.ts",
+      "src/runtime/session-prefetch.ts",
+      "src/runtime/session.ts",
+      "src/runtime/today.ts",
+      "src/runtime/upstream-roost-history.ts",
+      "src/runtime/workspace-repo.ts"
+    ],
+    "note": "Mirrors iOS cloud-runtime battery/thermal/storage optimizations (#288 LoroRepo persist coalescing & compaction leak fixes, #290 Roost read amplification & background suspension, #292 Today meta scan filtering, catalog burst reduction & cached O(1) presence reads, plus mobile LoroRepo compaction/retain tuning, running-session prefetch cooldown, 500ms burst publish throttling, 15s idle presence tick, and SIMD Base64). Mirrored verbatim from apps/mobile/ios/packages/cloud-runtime; contract, dependencies and licenses are unchanged."
   }
 }
