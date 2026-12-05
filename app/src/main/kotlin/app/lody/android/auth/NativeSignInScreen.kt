@@ -54,7 +54,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -687,7 +686,7 @@ private fun LoginButton(
     val width = if (wrap) Modifier else Modifier.fillMaxWidth()
     Row(
         width.heightIn(min = M.control).clip(shape).then(surface)
-            .clickable(interaction, ripple(), enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = M.controlInset),
         horizontalArrangement = if (centered) Arrangement.spacedBy(LodySpacing.sm, Alignment.CenterHorizontally) else Arrangement.spacedBy(M.markGap),
         verticalAlignment = Alignment.CenterVertically,

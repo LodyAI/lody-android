@@ -1,6 +1,7 @@
 package app.lody.android.chat
 
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
+import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically

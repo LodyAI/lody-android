@@ -1,6 +1,7 @@
 package app.lody.android.chat
 
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
+import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
@@ -46,7 +47,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable

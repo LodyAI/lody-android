@@ -1,9 +1,9 @@
 package app.lody.android.chat
 
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
+import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.background

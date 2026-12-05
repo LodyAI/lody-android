@@ -2,23 +2,33 @@
 
 package app.lody.android.designsystem
 
+import android.animation.ValueAnimator
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -36,8 +46,96 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlin.math.max
+import kotlin.math.min
 
-/** Expressive controls with the existing Lody geometry. No page-level spacing belongs here. */
+/** Whether system animator duration scale is enabled (respects Remove Animations accessibility setting). */
+internal fun lodyAnimationsEnabled(): Boolean = runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
+
+/**
+ * Tactile spring press scale matching `afk-surf/comma`'s `tactile()` / `ButtonScale`:
+ * shrinks subtly on press with `LodySpring.scale()` and springs back on release, without
+ * recomposing while animating.
+ */
+@Composable
+fun Modifier.lodyTactilePress(
+    interactionSource: InteractionSource,
+    pressedScale: Float = 0.96f,
+    enabled: Boolean = true,
+): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale = remember { Animatable(1f) }
+    LaunchedEffect(pressed, pressedScale, enabled) {
+        val target = if (pressed && enabled && lodyAnimationsEnabled()) pressedScale else 1f
+        if (!lodyAnimationsEnabled()) {
+            scale.snapTo(target)
+        } else {
+            scale.animateTo(target, LodySpring.scale())
+        }
+    }
+    return graphicsLayer {
+        val s = scale.value
+        scaleX = s
+        scaleY = s
+    }
+}
+
+/**
+ * Target scale for an interactive glass control under full press, synced from `afk-surf/comma`'s
+ * `glassPressScale`: circular buttons swell most, wide capsules far less so they stay balanced.
+ */
+internal fun lodyGlassPressScale(width: Float, height: Float, growth: Float = LodyGlassPressGrowth): Float {
+    if (width <= 0f || height <= 0f) return 1f
+    return 1f + growth * min(1f, min(width, height) / max(width, height))
+}
+
+internal const val LodyGlassPressGrowth = 0.22f
+
+@Stable
+class LodyGlassPressState internal constructor(private val amount: Animatable<Float, *>) {
+    /** Raw spring progress (may rebound slightly below 0 on release). */
+    val raw: Float get() = amount.value
+    /** Clamped 0..1 glass whitening amount for [lodyFloatingSurface] / [lodyFloatingCapsule]. */
+    val press: Float get() = amount.value.coerceIn(0f, 1f)
+}
+
+/**
+ * Drives interactive Liquid Glass press physics synced from `afk-surf/comma`'s `GlassPress`:
+ * rises on `LodySpring.glassPressRise()` and rebounds with `LodySpring.glassPressRebound()`.
+ */
+@Composable
+fun rememberLodyGlassPress(
+    interactionSource: InteractionSource,
+    enabled: Boolean = true,
+): LodyGlassPressState {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val amount = remember { Animatable(0f) }
+    LaunchedEffect(pressed, enabled) {
+        if (!lodyAnimationsEnabled()) {
+            amount.snapTo(0f)
+            return@LaunchedEffect
+        }
+        if (pressed && enabled) {
+            amount.animateTo(1f, LodySpring.glassPressRise())
+        } else if (amount.value != 0f || amount.targetValue != 0f) {
+            amount.animateTo(0f, LodySpring.glassPressRebound())
+        }
+    }
+    return remember(amount) { LodyGlassPressState(amount) }
+}
+
+/** Applies the glass swell & jelly rebound from [state] in the graphics layer (zero recompositions). */
+fun Modifier.lodyGlassPress(state: LodyGlassPressState, growth: Float = LodyGlassPressGrowth): Modifier =
+    graphicsLayer {
+        val a = state.raw
+        if (a != 0f) {
+            val s = 1f + (lodyGlassPressScale(size.width, size.height, growth) - 1f) * a
+            scaleX = s
+            scaleY = s
+        }
+    }
+
+/** Expressive controls with the existing Lody geometry and comma-aligned spring press physics. */
 @Composable
 fun LodyButton(
     onClick: () -> Unit,
@@ -50,12 +148,21 @@ fun LodyButton(
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     interactionSource: MutableInteractionSource? = null,
     content: @Composable RowScope.() -> Unit,
-) = Button(
-    onClick = onClick, modifier = modifier, enabled = enabled,
-    shapes = ButtonDefaults.shapes(shape = shape), colors = colors,
-    elevation = elevation, border = border, contentPadding = contentPadding,
-    interactionSource = interactionSource, content = content,
-)
+) {
+    val resolvedInteraction = interactionSource ?: remember { MutableInteractionSource() }
+    Button(
+        onClick = onClick,
+        modifier = modifier.lodyTactilePress(resolvedInteraction, pressedScale = 0.96f, enabled = enabled),
+        enabled = enabled,
+        shapes = ButtonDefaults.shapes(shape = shape),
+        colors = colors,
+        elevation = elevation,
+        border = border,
+        contentPadding = contentPadding,
+        interactionSource = resolvedInteraction,
+        content = content,
+    )
+}
 
 @Composable
 fun LodyTextButton(
@@ -64,12 +171,25 @@ fun LodyTextButton(
     enabled: Boolean = true,
     colors: ButtonColors = ButtonDefaults.textButtonColors(),
     contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
+    interactionSource: MutableInteractionSource? = null,
     content: @Composable RowScope.() -> Unit,
-) = TextButton(
-    onClick = onClick, modifier = modifier, enabled = enabled,
-    shapes = ButtonDefaults.shapes(shape = ButtonDefaults.textShape),
-    colors = colors, contentPadding = contentPadding, content = content,
-)
+) {
+    val resolvedInteraction = interactionSource ?: remember { MutableInteractionSource() }
+    val shape = ButtonDefaults.textShape
+    TextButton(
+        onClick = onClick,
+        modifier = modifier
+            .lodyTactilePress(resolvedInteraction, pressedScale = 0.96f, enabled = enabled)
+            .clip(shape)
+            .indication(resolvedInteraction, LocalIndication.current),
+        enabled = enabled,
+        shapes = ButtonDefaults.shapes(shape = shape),
+        colors = colors,
+        contentPadding = contentPadding,
+        interactionSource = resolvedInteraction,
+        content = content,
+    )
+}
 
 @Composable
 fun LodyIconButton(
@@ -77,28 +197,48 @@ fun LodyIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     colors: IconButtonColors = IconButtonDefaults.iconButtonColors(),
+    interactionSource: MutableInteractionSource? = null,
     content: @Composable () -> Unit,
-) = IconButton(
-    onClick = onClick, modifier = modifier.size(LodySize.controlLg), enabled = enabled,
-    shapes = IconButtonDefaults.shapes(), colors = colors, content = content,
-)
+) {
+    val resolvedInteraction = interactionSource ?: remember { MutableInteractionSource() }
+    IconButton(
+        onClick = onClick,
+        modifier = modifier
+            .size(LodySize.controlLg)
+            .lodyTactilePress(resolvedInteraction, pressedScale = 0.90f, enabled = enabled)
+            .clip(CircleShape)
+            .indication(resolvedInteraction, LocalIndication.current),
+        enabled = enabled,
+        shapes = IconButtonDefaults.shapes(),
+        colors = colors,
+        interactionSource = resolvedInteraction,
+        content = content,
+    )
+}
 
-/** Icon button sized to a 44 dp floating bar capsule so its ripple stays unclipped. */
+/** Icon button sized to a 44 dp floating bar capsule so its press highlight stays inside the capsule. */
 @Composable
 fun LodyBarIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     colors: IconButtonColors = IconButtonDefaults.iconButtonColors(),
+    interactionSource: MutableInteractionSource? = null,
     content: @Composable () -> Unit,
 ) {
+    val resolvedInteraction = interactionSource ?: remember { MutableInteractionSource() }
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
         IconButton(
             onClick = onClick,
-            modifier = modifier.size(LodySize.touchTarget),
+            modifier = modifier
+                .size(LodySize.touchTarget)
+                .lodyTactilePress(resolvedInteraction, pressedScale = 0.90f, enabled = enabled)
+                .clip(CircleShape)
+                .indication(resolvedInteraction, LocalIndication.current),
             enabled = enabled,
             shapes = IconButtonDefaults.shapes(),
             colors = colors,
+            interactionSource = resolvedInteraction,
             content = content,
         )
     }
@@ -111,12 +251,19 @@ fun LodyFilledIconButton(
     modifier: Modifier,
     enabled: Boolean = true,
     colors: IconButtonColors = IconButtonDefaults.filledIconButtonColors(),
+    interactionSource: MutableInteractionSource? = null,
     content: @Composable () -> Unit,
 ) {
+    val resolvedInteraction = interactionSource ?: remember { MutableInteractionSource() }
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
         FilledIconButton(
-            onClick = onClick, modifier = modifier, enabled = enabled,
-            shapes = IconButtonDefaults.shapes(), colors = colors, content = content,
+            onClick = onClick,
+            modifier = modifier.lodyTactilePress(resolvedInteraction, pressedScale = 0.94f, enabled = enabled),
+            enabled = enabled,
+            shapes = IconButtonDefaults.shapes(),
+            colors = colors,
+            interactionSource = resolvedInteraction,
+            content = content,
         )
     }
 }

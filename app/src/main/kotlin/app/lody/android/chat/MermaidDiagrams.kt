@@ -1,6 +1,7 @@
 package app.lody.android.chat
 
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
+import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import android.content.Context
 import android.graphics.Picture
 import android.util.LruCache
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable

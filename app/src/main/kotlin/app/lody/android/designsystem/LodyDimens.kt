@@ -244,14 +244,20 @@ object LodyMotion {
     const val slowMillis = 320
     /** Full-screen transitions of custom views. */
     const val slowerMillis = 480
+    /** Menu opacity enter / exit timings synced from `afk-surf/comma` `DesignMotion`. */
+    const val menuEnterMillis = 120
+    const val menuExitMillis = 80
 
     val standard: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
     val emphasized: Easing = CubicBezierEasing(0.3f, 0f, 0f, 1f)
     val decelerate: Easing = CubicBezierEasing(0f, 0f, 0f, 1f)
     val accelerate: Easing = CubicBezierEasing(0.3f, 0f, 1f, 1f)
+    /** Opacity / fade curves synced from `afk-surf/comma` `DesignMotion`. */
+    val smoothOut: Easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+    val softInOut: Easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
 }
 
-/** Springs matching iOS `LodySpring` (SwiftUI duration / bounce converted to stiffness / damping). */
+/** Springs matching iOS `LodySpring` and `afk-surf/comma` `DesignMotion` / `GlassMenuMorph` / `GlassPress`. */
 object LodySpring {
     /** Default for interactive movement. SwiftUI: duration 0.4s, bounce 0. */
     fun <T> smooth(): SpringSpec<T> = spring(dampingRatio = 1f, stiffness = 246.7f)
@@ -259,4 +265,21 @@ object LodySpring {
     fun <T> snappy(): SpringSpec<T> = spring(dampingRatio = 0.88f, stiffness = 438.6f)
     /** Playful confirmations. Use sparingly. SwiftUI: duration 0.5s, bounce 0.3. */
     fun <T> bouncy(): SpringSpec<T> = spring(dampingRatio = 0.7f, stiffness = 157.9f)
+
+    /** Spatial displacements, swipe settles, and panel slides (`comma` `springSpatial`). */
+    fun <T> spatial(): SpringSpec<T> = spring(dampingRatio = 0.90f, stiffness = 275f)
+    /** Width/height resizing such as bar collapse and capsule transitions (`comma` `springSize`). */
+    fun <T> size(): SpringSpec<T> = spring(dampingRatio = 0.96f, stiffness = 273f)
+    /** Tactile button press and non-morph menu popups (`comma` `springScale`). */
+    fun <T> scale(): SpringSpec<T> = spring(dampingRatio = 0.70f, stiffness = 600f)
+
+    /** Interactive glass press swell and jelly rebound (`comma` `GlassPress.RISE` / `REBOUND`). */
+    fun glassPressRise(): SpringSpec<Float> = spring(dampingRatio = 0.90f, stiffness = 500f, visibilityThreshold = 0.002f)
+    fun glassPressRebound(): SpringSpec<Float> = spring(dampingRatio = 0.40f, stiffness = 900f, visibilityThreshold = 0.002f)
+
+    /** Staggered dual-axis springs for small-control glass menu morph (`comma` `GlassMenuMorph`). */
+    fun menuMorphOpenTall(): SpringSpec<Float> = spring(dampingRatio = 0.92f, stiffness = 1600f, visibilityThreshold = 0.002f)
+    fun menuMorphOpenWide(): SpringSpec<Float> = spring(dampingRatio = 0.95f, stiffness = 1200f, visibilityThreshold = 0.002f)
+    fun menuMorphCloseWide(): SpringSpec<Float> = spring(dampingRatio = 1.0f, stiffness = 1500f, visibilityThreshold = 0.002f)
+    fun menuMorphCloseTall(): SpringSpec<Float> = spring(dampingRatio = 1.0f, stiffness = 1100f, visibilityThreshold = 0.002f)
 }

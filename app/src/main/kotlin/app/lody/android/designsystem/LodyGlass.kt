@@ -117,7 +117,9 @@ internal fun Modifier.lodyGlass(
     night: Boolean,
     press: Float = 0f,
     bounds: (() -> Rect)? = null,
-): Modifier = this then GlassElement(backdrop, shape, page, night, press, bounds)
+    cornerRadiusPx: (() -> Float)? = null,
+    pressAmount: (() -> Float)? = null,
+): Modifier = this then GlassElement(backdrop, shape, page, night, press, bounds, cornerRadiusPx, pressAmount)
 
 /**
  * A selection lying in the glass around it, as the system's tab bar draws one: the finished glass
@@ -251,17 +253,21 @@ private data class GlassElement(
     val night: Boolean,
     val press: Float,
     val bounds: (() -> Rect)?,
+    val cornerRadiusPx: (() -> Float)?,
+    val pressAmount: (() -> Float)?,
 ) : ModifierNodeElement<GlassNode>() {
-    override fun create() = GlassNode(backdrop, shape, page, night, press, bounds)
+    override fun create() = GlassNode(backdrop, shape, page, night, press, bounds, cornerRadiusPx, pressAmount)
     override fun update(node: GlassNode) {
         if (node.night != night) node.layoutFor = Size.Unspecified
-        if (node.shape != shape || node.night != night || node.bounds !== bounds) node.boxFor = Rect.Zero
+        if (node.shape != shape || node.night != night || node.bounds !== bounds || node.cornerRadiusPx !== cornerRadiusPx) node.boxFor = Rect.Zero
         node.backdrop = backdrop
         node.shape = shape
         node.page = page
         node.night = night
         node.press = press
         node.bounds = bounds
+        node.cornerRadiusPx = cornerRadiusPx
+        node.pressAmount = pressAmount
         node.invalidateDraw()
     }
     override fun InspectorInfo.inspectableProperties() { name = "lodyGlass" }
@@ -303,6 +309,8 @@ private class GlassNode(
     var night: Boolean,
     var press: Float,
     var bounds: (() -> Rect)?,
+    var cornerRadiusPx: (() -> Float)?,
+    var pressAmount: (() -> Float)?,
 ) : Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode, ModifierLocalModifierNode {
     override val providedValues = modifierLocalMapOf(LocalGlassNode to this)
 
@@ -321,6 +329,7 @@ private class GlassNode(
     private var shader: RuntimeShader? = null
     var layoutFor = Size.Unspecified
     var boxFor = Rect.Zero
+    private var radiusFor = -1f
     private var veilFor = -1f
     var padPx = 0
         private set
@@ -340,6 +349,7 @@ private class GlassNode(
         cells = arrayOf(fill, low, high, glow, edge)
         layoutFor = Size.Unspecified
         boxFor = Rect.Zero
+        radiusFor = -1f
         veilFor = -1f
     }
 
@@ -383,9 +393,16 @@ private class GlassNode(
             return
         }
         if (size != layoutFor) layoutCells()
-        val veil = press.coerceIn(0f, 1f) * if (night) Optics.PRESS_VEIL_NIGHT else Optics.PRESS_VEIL
-        if (activeBounds != boxFor || veil != veilFor) {
-            updateBoxUniforms(activeBounds, veil)
+        val currentPress = (pressAmount?.invoke() ?: press).coerceIn(0f, 1f)
+        val veil = currentPress * if (night) Optics.PRESS_VEIL_NIGHT else Optics.PRESS_VEIL
+        val boxSize = activeBounds.size
+        val targetRadius = (cornerRadiusPx?.invoke() ?: when (val outline = shape.createOutline(boxSize, layoutDirection, this)) {
+            is Outline.Rounded -> outline.roundRect.topLeftCornerRadius.x
+            is Outline.Rectangle -> 0f
+            is Outline.Generic -> 0f
+        }).coerceIn(0f, boxSize.minDimension / 2f)
+        if (activeBounds != boxFor || targetRadius != radiusFor || veil != veilFor) {
+            updateBoxUniforms(activeBounds, targetRadius, veil)
         }
         val offset = offsetInSource()
         lastOffset = offset
@@ -449,19 +466,15 @@ private class GlassNode(
         shader.setFloatUniform("sigmas", lowSigma, highSigma)
         layoutFor = size
         boxFor = Rect.Zero
+        radiusFor = -1f
         veilFor = -1f
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private fun DrawScope.updateBoxUniforms(activeBounds: Rect, veil: Float) {
+    private fun DrawScope.updateBoxUniforms(activeBounds: Rect, radius: Float, veil: Float) {
         val shader = checkNotNull(shader)
         val boxSize = activeBounds.size
         val sideDp = boxSize.minDimension / density
-        val radius = when (val outline = shape.createOutline(boxSize, layoutDirection, this)) {
-            is Outline.Rounded -> outline.roundRect.topLeftCornerRadius.x
-            is Outline.Rectangle -> 0f
-            is Outline.Generic -> 0f
-        }.coerceAtMost(boxSize.minDimension / 2f)
         shader.setFloatUniform(
             "box",
             padPx + activeBounds.left,
@@ -474,6 +487,7 @@ private class GlassNode(
         shader.setFloatUniform("veil", veil)
         out.renderEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
         boxFor = activeBounds
+        radiusFor = radius
         veilFor = veil
     }
 

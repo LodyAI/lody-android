@@ -5,6 +5,7 @@
 package app.lody.android.chat
 
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
+import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import app.lody.android.designsystem.LodyIconButton as IconButton
 import app.lody.android.designsystem.LodyTextButton as TextButton
 

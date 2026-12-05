@@ -279,13 +279,12 @@ fun MentionPanel(
             targetState = stack,
             transitionSpec = {
                 val forward = targetState.size >= initialState.size
-                val duration = 280
                 if (forward) {
-                    (slideInHorizontally(tween(duration)) { it } + fadeIn(tween(duration)))
-                        .togetherWith(slideOutHorizontally(tween(duration)) { -it / 4 } + fadeOut(tween(duration)))
+                    (slideInHorizontally(LodySpring.spatial()) { it } + fadeIn(tween(LodyMotion.menuEnterMillis, easing = LodyMotion.smoothOut)))
+                        .togetherWith(slideOutHorizontally(LodySpring.spatial()) { -it / 4 } + fadeOut(tween(LodyMotion.menuExitMillis, easing = LodyMotion.softInOut)))
                 } else {
-                    (slideInHorizontally(tween(duration)) { -it / 4 } + fadeIn(tween(duration)))
-                        .togetherWith(slideOutHorizontally(tween(duration)) { it } + fadeOut(tween(duration)))
+                    (slideInHorizontally(LodySpring.spatial()) { -it / 4 } + fadeIn(tween(LodyMotion.menuEnterMillis, easing = LodyMotion.smoothOut)))
+                        .togetherWith(slideOutHorizontally(LodySpring.spatial()) { it } + fadeOut(tween(LodyMotion.menuExitMillis, easing = LodyMotion.softInOut)))
                 }.using(SizeTransform(clip = true))
             },
             contentKey = { it.size to it.lastOrNull() },

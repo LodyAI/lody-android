@@ -1,8 +1,10 @@
 package app.lody.android.chat
 
+import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,8 +37,8 @@ fun ChatTabsMenu(tabs: List<CatalogSession>, closed: List<CatalogSession>, curre
     BackHandler(history) { history = false }
     AnimatedContent(history, transitionSpec = {
         val direction = if (targetState) 1 else -1
-        (slideInHorizontally(tween(220)) { direction * it } + fadeIn(tween(180))) togetherWith
-            (slideOutHorizontally(tween(220)) { -direction * it } + fadeOut(tween(180)))
+        (slideInHorizontally(LodySpring.spatial()) { direction * it } + fadeIn(tween(LodyMotion.menuEnterMillis, easing = LodyMotion.smoothOut))) togetherWith
+            (slideOutHorizontally(LodySpring.spatial()) { -direction * it } + fadeOut(tween(LodyMotion.menuExitMillis, easing = LodyMotion.softInOut)))
     }, label = "tabList") { showingClosed ->
         Column(Modifier.width(320.dp).clipToBounds()) {
             if (showingClosed) {
@@ -74,7 +76,7 @@ private fun SwipeTabRow(tab: CatalogSession, current: Boolean, busy: String?, on
     var drag by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     val target = if (dragging) drag else if (reveal) -width else 0f
-    val offset by animateFloatAsState(target, tween(if (dragging) 0 else 160), label = "tabSwipe")
+    val offset by animateFloatAsState(target, if (dragging) snap() else LodySpring.spatial(), label = "tabSwipe")
     val close = stringResource(R.string.chat_close_tab)
     val colors = LodyTheme.colors
     Box(Modifier.fillMaxWidth().clipToBounds()) {

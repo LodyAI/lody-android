@@ -8,6 +8,7 @@
 package app.lody.android.chat
 
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
+import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import app.lody.android.designsystem.LodyIconButton as IconButton
 import app.lody.android.designsystem.LodyTextButton as TextButton
 import app.lody.android.designsystem.LodyButton as Button
@@ -30,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -3067,7 +3069,7 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                     if (closedTabs.isNotEmpty()) MoreMenuItem(
                         text = { Text(stringResource(R.string.chat_closed_tabs)) },
                         leadingIcon = { LodyMenuIcon(LodyIcons.History) },
-                        trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm)) },
+                        trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary) },
                         onClick = { more = false; history = true; expanded = true },
                     )
                     if (!actions.archived && actions.onRename != null) MoreMenuItem(
@@ -3078,19 +3080,19 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                     if (!actions.archived && actions.owners.size > 1 && actions.onChangeOwner != null) MoreMenuItem(
                         text = { Text(stringResource(R.string.session_owner_change)) },
                         leadingIcon = { LodyMenuIcon(LodyMenuIcons.Owner) },
-                        trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm)) },
+                        trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary) },
                         onClick = { openSubmenu(MorePage.Owner) },
                     )
                     if (actions.copy != null) MoreMenuItem(
                         text = { Text(stringResource(R.string.session_copy_title)) },
                         leadingIcon = { LodyMenuIcon(LodyMenuIcons.Docs) },
-                        trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm)) },
+                        trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary) },
                         onClick = { openSubmenu(MorePage.Copy) },
                     )
                     if (previews != null) MoreMenuItem(
                         text = { Text(stringResource(R.string.preview_menu_title)) },
                         leadingIcon = { LodyMenuIcon(LodyMenuIcons.PlayRectangle) },
-                        trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm)) },
+                        trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary) },
                         onClick = { openSubmenu(MorePage.Preview) },
                     )
                     if (onAddToToday != null) MoreMenuItem(text = { Text(stringResource(R.string.today_action_add_to_today)) },
@@ -3098,13 +3100,13 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                     if (actions.onShareConversation != null || onShareImage != null) MoreMenuItem(
                         text = { Text(stringResource(R.string.session_share_title)) },
                         leadingIcon = { LodyMenuIcon(LodyMenuIcons.Share) },
-                        trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm)) },
+                        trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary) },
                         onClick = { openSubmenu(MorePage.Share) },
                     )
                     if (status != null) MoreMenuItem(
                         text = { Text(stringResource(R.string.status_menu_title)) },
                         leadingIcon = { LodyMenuIcon(LodyIcons.StateIdle) },
-                        trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm)) },
+                        trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary) },
                         onClick = { openSubmenu(MorePage.Status) },
                     )
                     if (actions.onArchive != null) MoreMenuItem(
@@ -3143,7 +3145,7 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                         MoreMenuItem(
                             text = { Text(stringResource(openPage.menuTitle)) },
                             leadingIcon = { LodyMenuIcon(openPage.menuIcon) },
-                            trailingIcon = { Icon(LodyMenuIcons.ChevronDown, null, modifier = Modifier.size(LodyIconSize.sm)) },
+                            trailingIcon = { Icon(LodyMenuIcons.ChevronDown, null, modifier = Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary) },
                             onClick = { page = MorePage.Main },
                         )
                         HorizontalDivider(color = colors.borderSubtle)
@@ -3202,7 +3204,7 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                                     MoreMenuItem(
                                         text = { Text(owner.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                         leadingIcon = { app.lody.android.home.Avatar(owner.image, owner.name.ifBlank { "?" }, LodySize.avatarSm) },
-                                        trailingIcon = { if (owner.current) Icon(LodyMenuIcons.Checkmark, null, modifier = Modifier.size(LodyIconSize.sm)) },
+                                        trailingIcon = { if (owner.current) Icon(LodyMenuIcons.Checkmark, null, modifier = Modifier.size(LodyIconSize.sm), tint = colors.textPrimary) },
                                         enabled = !owner.current && actions.onChangeOwner != null,
                                         onClick = { more = false; page = MorePage.Main; actions.onChangeOwner?.invoke(owner.id) },
                                     )
@@ -3289,13 +3291,20 @@ internal fun ConversationTitle(title: String, modifier: Modifier = Modifier) {
 @Composable
 private fun RoundButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, visualSize: Dp = LodySize.controlLg, surfaceAlpha: Float = 1f, onClick: () -> Unit) {
     val colors = LodyTheme.colors
-    IconButton(
-        onClick = onClick,
-        modifier = modifier.size(LodySize.controlLg).semantics { contentDescription = label },
+    val interaction = remember { MutableInteractionSource() }
+    val glassPress = rememberLodyGlassPress(interaction)
+    Box(
+        modifier = modifier
+            .size(LodySize.controlLg)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(visualSize)
-                .lodyFloatingCapsule(surfaceAlpha = surfaceAlpha),
+            Modifier
+                .size(visualSize)
+                .lodyGlassPress(glassPress)
+                .lodyFloatingCapsule(surfaceAlpha = surfaceAlpha, pressAmount = { glassPress.press }),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icon, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.md))
@@ -3988,7 +3997,7 @@ private fun ContextItem(
                             }
                         }
                     },
-                    leadingIcon = { Icon(LodyIcons.WorkspaceChanges, contentDescription = null, tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.md)) },
+                    leadingIcon = { Icon(LodyIcons.WorkspaceChanges, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
                     onClick = { open = false; onOpenWorkspaceChanges?.invoke(diffScope) },
                     enabled = onOpenWorkspaceChanges != null,
                 )
@@ -4297,7 +4306,7 @@ private fun ActionSplit(actions: List<SessionInfoBar.Action>, onAction: (Session
             for (action in actions.drop(1)) {
                 MoreMenuItem(
                     text = { Text(actionTitle(action), style = type.body, color = colors.textPrimary) },
-                    leadingIcon = { Icon(actionIcon(action), contentDescription = null, tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.md)) },
+                    leadingIcon = { Icon(actionIcon(action), contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
                     onClick = {
                         open = false
                         haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)

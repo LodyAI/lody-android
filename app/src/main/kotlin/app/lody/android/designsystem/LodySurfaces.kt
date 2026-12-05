@@ -45,11 +45,13 @@ fun Modifier.lodyFloatingSurface(
     surfaceAlpha: Float = 1f,
     press: Float = 0f,
     bounds: (() -> Rect)? = null,
+    cornerRadiusPx: (() -> Float)? = null,
+    pressAmount: (() -> Float)? = null,
 ): Modifier {
     val colors = LodyTheme.colors
     if (lodyGlassSupported) {
         val page = LocalLodyGlassPage.current ?: colors.bgBase
-        val glass = lodyGlass(LocalLodyBackdrop.current, shape, page, lodyNight(), press, bounds)
+        val glass = lodyGlass(LocalLodyBackdrop.current, shape, page, lodyNight(), press, bounds, cornerRadiusPx, pressAmount)
         return if (bounds == null) glass.clip(shape) else glass
     }
     val surface = dropShadow(shape, elevation.shadow())
@@ -66,7 +68,8 @@ fun Modifier.lodyFloatingCapsule(
     surfaceAlpha: Float = 1f,
     press: Float = 0f,
     bounds: (() -> Rect)? = null,
-): Modifier = lodyFloatingSurface(CircleShape, elevation, outline, surfaceAlpha, press, bounds)
+    pressAmount: (() -> Float)? = null,
+): Modifier = lodyFloatingSurface(CircleShape, elevation, outline, surfaceAlpha, press, bounds, pressAmount = pressAmount)
 
 /**
  * The selection inside a floating surface (a selected tab): drawn from the glass around it on

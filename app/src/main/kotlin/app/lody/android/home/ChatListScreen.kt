@@ -10,6 +10,7 @@
 package app.lody.android.home
 
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
+import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -102,7 +103,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -126,6 +126,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import app.lody.android.designsystem.LodySpring
+import app.lody.android.designsystem.lodyGlassPress
+import app.lody.android.designsystem.rememberLodyGlassPress
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.draw.rotate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.dropShadow
@@ -882,16 +885,23 @@ private fun WorkspaceCapsule(
     val capsuleInset = (LodySize.touchTarget - LodySize.avatarBar) / 2
     val endPadding by animateDpAsState(
         targetValue = if (collapsed) capsuleInset else LodySpacing.md,
-        animationSpec = tween(LodyMotion.baseMillis, easing = LodyMotion.standard),
+        animationSpec = LodySpring.size(),
         label = "workspaceCapsuleEnd",
     )
+    val capsuleInteraction = remember { MutableInteractionSource() }
+    val capsulePress = rememberLodyGlassPress(capsuleInteraction)
     Box {
         Row(
             modifier = Modifier
                 .widthIn(max = maxWidth)
                 .height(LodySize.touchTarget)
-                .lodyFloatingCapsule()
-                .clickable(role = Role.Button) { open = true }
+                .lodyGlassPress(capsulePress)
+                .lodyFloatingCapsule(pressAmount = { capsulePress.press })
+                .clickable(
+                    interactionSource = capsuleInteraction,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                ) { open = true }
                 .semantics { contentDescription = "$label, ${state.workspaceName}" }
                 .padding(start = capsuleInset, end = endPadding),
             verticalAlignment = Alignment.CenterVertically,
@@ -902,8 +912,8 @@ private fun WorkspaceCapsule(
             // the collapsed entry is a circle.
             AnimatedVisibility(
                 visible = !collapsed,
-                enter = fadeIn(tween(LodyMotion.baseMillis)) + expandHorizontally(tween(LodyMotion.baseMillis, easing = LodyMotion.standard)),
-                exit = fadeOut(tween(LodyMotion.fastMillis)) + shrinkHorizontally(tween(LodyMotion.baseMillis, easing = LodyMotion.standard)),
+                enter = fadeIn(tween(LodyMotion.menuEnterMillis, easing = LodyMotion.smoothOut)) + expandHorizontally(LodySpring.size()),
+                exit = fadeOut(tween(LodyMotion.menuExitMillis, easing = LodyMotion.softInOut)) + shrinkHorizontally(LodySpring.size()),
             ) {
                 Text(
                     state.workspaceName,
@@ -1204,10 +1214,10 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
     // 320 ms collapse/expand does not recompose the bar or reallocate glass GPU layers per frame.
     val progressState = animateFloatAsState(
         if (collapsed) 1f else 0f,
-        tween(LodyMotion.slowMillis, easing = LodyMotion.standard), label = "home-bar-collapse",
+        LodySpring.size(), label = "home-bar-collapse",
     )
-    val settledExpanded by remember { derivedStateOf { progressState.value == 0f } }
-    val settledCompact by remember { derivedStateOf { progressState.value >= 1f } }
+    val settledExpanded by remember(collapsed) { derivedStateOf { !collapsed && progressState.value <= 0.001f } }
+    val settledCompact by remember(collapsed) { derivedStateOf { collapsed && progressState.value >= 0.999f } }
     BoxWithConstraints(
         Modifier.fillMaxWidth().windowInsetsPadding(
             WindowInsets.systemBars.union(WindowInsets.displayCutout)
@@ -1239,7 +1249,7 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
         val useGlassBounds = lodyGlassSupported && !settledCompact
         val capsuleBounds: (() -> Rect)? = if (useGlassBounds && !settledExpanded) {
             {
-                val p = progressState.value
+                val p = progressState.value.coerceIn(0f, 1f)
                 val shrink = (p * 2f).coerceAtMost(1f)
                 val w = expandedWidthPx + (compactWidthPx - expandedWidthPx) * p
                 val h = barHeightPx + (compactWidthPx - barHeightPx) * shrink
@@ -1252,7 +1262,7 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
             settledCompact -> Modifier.align(Alignment.CenterStart).size(compactWidth)
             lodyGlassSupported -> Modifier.align(Alignment.CenterStart).width(expandedWidth).height(BarHeight)
             else -> Modifier.align(Alignment.CenterStart).layout { measurable, constraints ->
-                val p = progressState.value
+                val p = progressState.value.coerceIn(0f, 1f)
                 val shrink = (p * 2f).coerceAtMost(1f)
                 val w = (expandedWidthPx + (compactWidthPx - expandedWidthPx) * p).roundToInt().coerceAtLeast(0)
                 val h = (barHeightPx + (compactWidthPx - barHeightPx) * shrink).roundToInt().coerceAtLeast(0)
@@ -1409,7 +1419,7 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
         }
         val createBounds: (() -> Rect)? = if (useGlassBounds && !settledExpanded) {
             {
-                val shrink = (progressState.value * 2f).coerceAtMost(1f)
+                val shrink = (progressState.value.coerceIn(0f, 1f) * 2f).coerceAtMost(1f)
                 val s = barHeightPx + (compactWidthPx - barHeightPx) * shrink
                 val top = (barHeightPx - s) / 2f
                 val left = if (isRtl) 0f else barHeightPx - s
@@ -1420,25 +1430,36 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
             settledCompact -> Modifier.align(Alignment.CenterEnd).size(compactWidth)
             lodyGlassSupported -> Modifier.align(Alignment.CenterEnd).size(BarHeight)
             else -> Modifier.align(Alignment.CenterEnd).layout { measurable, _ ->
-                val shrink = (progressState.value * 2f).coerceAtMost(1f)
+                val shrink = (progressState.value.coerceIn(0f, 1f) * 2f).coerceAtMost(1f)
                 val s = (barHeightPx + (compactWidthPx - barHeightPx) * shrink).roundToInt().coerceAtLeast(0)
                 val placeable = measurable.measure(Constraints.fixed(s, s))
                 layout(s, s) { placeable.place(0, 0) }
             }
         }
-        LodyFilledIconButton(
-            onClick = onCreate,
+        val createInteraction = remember { MutableInteractionSource() }
+        val createGlassPress = rememberLodyGlassPress(createInteraction)
+        Box(
             modifier = createSizeModifier
-                .lodyFloatingCapsule(elevation = LodyElevations.md, outline = false, bounds = createBounds)
+                .lodyGlassPress(createGlassPress)
+                .lodyFloatingCapsule(
+                    elevation = LodyElevations.md,
+                    outline = false,
+                    bounds = createBounds,
+                    pressAmount = { createGlassPress.press },
+                )
+                .clickable(
+                    interactionSource = createInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onCreate,
+                )
                 .semantics { contentDescription = create },
-            colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
-                containerColor = Color.Transparent, contentColor = colors.iconPrimary,
-            ),
+            contentAlignment = Alignment.Center,
         ) {
             Box(
                 Modifier.graphicsLayer {
                     if (useGlassBounds && !settledExpanded) {
-                        val shrink = (progressState.value * 2f).coerceAtMost(1f)
+                        val shrink = (progressState.value.coerceIn(0f, 1f) * 2f).coerceAtMost(1f)
                         val s = barHeightPx + (compactWidthPx - barHeightPx) * shrink
                         val shift = (barHeightPx - s) / 2f
                         translationX = if (isRtl) -shift else shift
@@ -2121,7 +2142,7 @@ internal fun SwipeActions(
     }
     val offset by animateFloatAsState(
         targetValue = if (dragging) drag else reveal,
-        animationSpec = if (dragging) snap() else tween(LodyMotion.baseMillis, easing = LodyMotion.standard),
+        animationSpec = if (dragging) snap() else LodySpring.spatial(),
         label = "rowSwipe",
     )
     val offsetPx = offset.roundToInt()

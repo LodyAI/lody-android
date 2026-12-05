@@ -1,5 +1,6 @@
 package app.lody.android.designsystem
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpOffset
@@ -9,6 +10,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -222,5 +225,93 @@ class LodyMenusTest {
         val result = settle(anchor, panel, visible, offset = DpOffset(0.dp, 40.dp), topAligned = true)
 
         assertEquals(anchor.top, result.panelBounds.top)
+    }
+
+    @Test
+    fun menuItemColorsUsePrimaryInkForLeadingAndTrailingIcons() {
+        for (palette in listOf(LodyLightColors, LodyDarkColors)) {
+            val item = lodyMenuItemColors(palette)
+            assertEquals(palette.textPrimary, item.textColor)
+            assertEquals(palette.textPrimary, item.leadingIconColor)
+            assertEquals(palette.textPrimary, item.trailingIconColor)
+            assertEquals(palette.textDisabled, item.disabledTextColor)
+            assertEquals(palette.iconDisabled, item.disabledLeadingIconColor)
+            assertEquals(palette.iconDisabled, item.disabledTrailingIconColor)
+        }
+    }
+
+    @Test
+    fun pressInkUsesSixPercentOfPrimaryTextInLightAndDarkThemes() {
+        val light = lodyPressInk(LodyLightColors)
+        assertEquals(LodyLightColors.textPrimary.copy(alpha = LodyPressInkAlpha), light)
+        assertEquals(LodyPressInkAlpha, light.alpha, 0.004f)
+
+        val dark = lodyPressInk(LodyDarkColors)
+        assertEquals(LodyDarkColors.textPrimary.copy(alpha = LodyPressInkAlpha), dark)
+        assertEquals(LodyPressInkAlpha, dark.alpha, 0.004f)
+    }
+
+    @Test
+    fun menuMorphAnchorStartClampsCompactAnchorsAndSkipsLargeAnchors() {
+        // Top-aligned More button (44x44) at top-right of a 240x320 panel.
+        val topRight = glassMenuMorphAnchorStart(
+            anchorBounds = IntRect(300, 48, 344, 92),
+            panelLeft = 104,
+            panelTop = 48,
+            panelWidth = 240,
+            panelHeight = 320,
+            maxAnchorPx = 64,
+        )
+        assertEquals(Rect(196f, 0f, 240f, 44f), topRight)
+
+        // Anchor above a panel clamps flush to the panel's top edge.
+        val belowButton = glassMenuMorphAnchorStart(
+            anchorBounds = IntRect(16, 40, 60, 84),
+            panelLeft = 16,
+            panelTop = 92,
+            panelWidth = 200,
+            panelHeight = 160,
+            maxAnchorPx = 64,
+        )
+        assertEquals(Rect(0f, 0f, 44f, 44f), belowButton)
+
+        // Large anchor (e.g. a message bubble or full-width row) uses the plain spring popup instead.
+        val large = glassMenuMorphAnchorStart(
+            anchorBounds = IntRect(16, 200, 260, 260),
+            panelLeft = 16,
+            panelTop = 268,
+            panelWidth = 240,
+            panelHeight = 160,
+            maxAnchorPx = 64,
+        )
+        assertNull(large)
+    }
+
+    @Test
+    fun menuMorphRectAndCornerFollowCommaCubicProgression() {
+        val start = Rect(196f, 0f, 240f, 44f)
+        val end = Rect(0f, 0f, 240f, 320f)
+        assertEquals(start, glassMenuMorphRect(start, end, wide = 0f, tall = 0f))
+        assertEquals(end, glassMenuMorphRect(start, end, wide = 1f, tall = 1f))
+        // Tall leads wide while opening: droplet stretches vertically while staying narrow.
+        val droplet = glassMenuMorphRect(start, end, wide = 0f, tall = 1f)
+        assertEquals(Rect(196f, 0f, 240f, 320f), droplet)
+        // Corner stays capsule-round early and tightens to target at wide = 1.
+        assertEquals(22f, glassMenuMorphCorner(droplet, targetRadiusPx = 16f, wide = 0f), 1e-3f)
+        assertEquals(16f, glassMenuMorphCorner(end, targetRadiusPx = 16f, wide = 1f), 1e-3f)
+        // Closing narrow (-0.12) stays clamped inside the panel bounds.
+        val narrowed = glassMenuMorphRect(start, end, wide = -0.12f, tall = 0.5f)
+        assertTrue(narrowed.left >= start.left && narrowed.right <= end.right)
+        assertNotNull(narrowed)
+    }
+
+    @Test
+    fun glassPressScaleShrinksGrowthForWideCapsules() {
+        val circle = lodyGlassPressScale(44f, 44f)
+        val capsule = lodyGlassPressScale(176f, 44f)
+        assertEquals(1f + LodyGlassPressGrowth, circle, 1e-4f)
+        assertEquals(1f + LodyGlassPressGrowth * 0.25f, capsule, 1e-4f)
+        assertTrue(circle > capsule)
+        assertEquals(1f, lodyGlassPressScale(0f, 44f), 1e-4f)
     }
 }
