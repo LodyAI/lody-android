@@ -1038,7 +1038,7 @@ private fun ChangedFilesContent(
                 }
             }
             files.forEachIndexed { index, file ->
-                item(key = file.path) {
+                item(key = "file:$index:${file.path}") {
                     val segment = when {
                         files.size == 1 -> Segment.Only
                         index == 0 -> Segment.First
@@ -1992,7 +1992,7 @@ internal fun TasksSheet(tasks: List<TurnItem.Task>, onDismiss: () -> Unit) {
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(top = LodySpacing.xs, bottom = LodySpacing.xl),
                 ) {
                     visible.forEachIndexed { index, task ->
-                        item(key = task.id) {
+                        item(key = "task:$index:${task.id}") {
                             TaskRow(
                                 task,
                                 Modifier.animateItem().cardSegment(
@@ -2045,8 +2045,8 @@ private fun TaskRun(task: TurnItem.Task, onBack: () -> Unit) {
                 )
             }
         }
-        for (step in task.steps) {
-            item(key = step.id) {
+        task.steps.forEachIndexed { index, step ->
+            item(key = "step:$index:${step.id}") {
                 when (step) {
                     is TurnItem.Tool -> ToolStep(step, task.running && step == task.steps.last(), Modifier.animateItem())
                     is TurnItem.Text -> Text(step.text, style = type.subhead, color = colors.textPrimary, modifier = Modifier.animateItem().padding(horizontal = TranscriptMargin, vertical = LodySpacing.xs))

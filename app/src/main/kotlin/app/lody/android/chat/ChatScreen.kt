@@ -50,14 +50,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.SubcomposeLayout
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
@@ -204,7 +203,7 @@ private data class BrowserEmptyDialogState(val stoppedLabel: String? = null)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, context: ChatContext, onBack: () -> Unit, onSelectTab: (String) -> Unit = {}, creation: app.lody.android.create.CreationSubmissions.Submission? = null, persistDraft: Boolean = false, statusView: app.lody.android.home.StatusViewService? = null,
+fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, context: ChatContext, onBack: () -> Unit, onSelectTab: (String) -> Unit = {}, persistDraft: Boolean = false, statusView: app.lody.android.home.StatusViewService? = null,
     /** Opens a schedule's editor over the conversation (a proposal card's Open). */
     onOpenSchedule: ((String) -> Unit)? = null,
     /** Bumped by the host when its schedule editor closes, so edit proposals read their schedule again. */
@@ -287,6 +286,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val meName = context.me?.name.orEmpty()
     // Resolved in composition: the transcript is built off the main thread.
     val application = appContext.applicationContext as app.lody.android.LodyApplication
+    // A new chat's first turn lives in the outbox until the transcript proves it written.
+    val outboxState by application.sessionOutbox.state.collectAsState()
+    val outboxRecord = outboxState[application.sessionOutbox.key(scope, id)]
+    val creation = outboxRecord?.takeIf { it.creation != null }
     // Agent images in this conversation, read with the verified account (iOS `ChatImageCell`).
     val sessionImages = remember(scope, id) { SessionImageSource(application.sessionImages, scope, id) }
     // Files in this conversation, read with the verified account (iOS `openAttachment`).
@@ -301,7 +304,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val durationSeconds = stringResource(R.string.message_seconds)
     val durationMinutes = stringResource(R.string.message_minutes_seconds)
     val isDarkTheme by rememberUpdatedState(LodyTheme.colors.bgBase.luminance() < 0.5f)
-    val deferObserve = isDraftTab || creation?.state in setOf("sending", "rejected")
+    // The session may not exist until the outbox's creation write answers; once it has, the
+    // record's creation is dropped (iOS `dropCreation`), so the conversation is observable.
+    val deferObserve = isDraftTab || (creation != null &&
+        creation.phase in setOf("creating", "waiting", "sending", "failed"))
     LaunchedEffect(scope, id, retry, deferObserve) {
         if (deferObserve) return@LaunchedEffect
         val repair = QuickJsMarkdownRepair.fromAssets(appContext)
@@ -423,26 +429,19 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     val landedTurnIds = remember(nonQueuedMessageIds, queuedTurnIds) { nonQueuedMessageIds + queuedTurnIds }
     val settledMessages = remember(messages) { settledTurnIds(messages) }
-    val outboxState by application.sessionOutbox.state.collectAsState()
-    val outboxRecord = outboxState[application.sessionOutbox.key(scope, id)]
-    LaunchedEffect(scope, id, landedTurnIds, settledMessages) {
-        if (landedTurnIds.isNotEmpty()) application.sessionOutbox.acknowledge(scope, id, landedTurnIds, settledMessages)
-    }
-    val firstTurn = creation?.takeUnless { it.request.turnId in forgotten }?.let {
-        Outgoing(it.request.turnId, it.request.text, it.at, when (it.state) {
-            "sending" -> Delivery.Sending
-            "accepted" -> if (it.rpcAccepted != false) Delivery.Seen else Delivery.Sent
-            "queued" -> Delivery.Queued
-            "unknown", "uploaded" -> Delivery.Unknown
-            else -> Delivery.Failed
-        }, it.request.attachments.map { block -> MessageAttachment(block.optString("fileName", block.optString("name", "attachment")), block.optString("type") == "image") },
-            it.request.displayText?.let { shown -> shown to it.request.displayReferences })
+    // A created session's accepted or queued first turn is settled by this conversation's
+    // transcript having loaded, even when its bounded window already excludes that turn.
+    val transcriptLoaded = messages.isNotEmpty()
+    LaunchedEffect(scope, id, landedTurnIds, settledMessages, transcriptLoaded) {
+        if (landedTurnIds.isNotEmpty() || transcriptLoaded) {
+            application.sessionOutbox.acknowledge(scope, id, landedTurnIds, settledMessages, transcriptLoaded)
+        }
     }
     val outboxTurn = outboxRecord?.takeUnless { it.turnId in forgotten }?.let {
         Outgoing(it.turnId, it.text, it.at, it.delivery(status == "live"), it.previews, it.shownText to it.shownReferences, it.quotes)
     }
-    val pending = remember(firstTurn, outboxTurn, outgoing, nonQueuedMessageIds, queuedTurnIds) {
-        (listOfNotNull(firstTurn, outboxTurn) + outgoing.filter { o -> o.turnId != outboxTurn?.turnId }).filter { item ->
+    val pending = remember(outboxTurn, outgoing, nonQueuedMessageIds, queuedTurnIds) {
+        (listOfNotNull(outboxTurn) + outgoing.filter { o -> o.turnId != outboxTurn?.turnId }).filter { item ->
             if (item.delivery == Delivery.Unknown || item.delivery == Delivery.Failed) {
                 item.turnId !in nonQueuedMessageIds
             } else {
@@ -497,15 +496,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
     }
     // Composer focus / IME animation must not rebuild every sender row in a long chat.
-    val creationUnconfirmed = creation != null &&
-        creation.request.turnId !in forgotten &&
-        creation.state !in setOf("accepted", "queued") &&
-        creation.request.turnId !in settledMessages &&
-        (creation.state in setOf("sending", "rejected", "unknown", "uploaded") || creation.request.turnId !in authorsByMessage)
-    val unconfirmedTurnIds = remember(outboxRecord, creation, creationUnconfirmed, forgotten) {
+    // The session does not exist yet: the creation write has not answered `created`. Once it has,
+    // a refused or uncertain first turn is an ordinary outbox turn and only `blocksInput` gates
+    // fresh input (iOS `blocksInput`).
+    val creationUnconfirmed = creationPending(outboxRecord)
+    val unconfirmedTurnIds = remember(outboxRecord, forgotten) {
         buildSet {
             outboxRecord?.takeIf { it.phase in setOf("unknown", "uploaded") && it.turnId !in forgotten }?.turnId?.let(::add)
-            creation?.takeIf { creationUnconfirmed && it.state in setOf("unknown", "uploaded") }?.request?.turnId?.let(::add)
         }
     }
     val all = remember(entries, authorsByMessage, members, context.me, memberLabel, pendingTranscript, mentions.catalogs, forgotten, unconfirmedTurnIds) {
@@ -529,9 +526,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             ChatEntry.User(it.turnId, text, senderIdentity(null, context.me, members[context.me?.id], memberLabel, turnTime(it.at)), it.delivery, it.attachments, references, blocks)
         }
     }
-    val creationNotice = if (creationUnconfirmed && creation?.state != "sending") {
-        stringResource(quotaFailure(creation?.reason) ?: creationFailure(creation?.reason) ?: if (creation?.state == "rejected") R.string.create_result_rejected else R.string.create_result_unknown)
-    } else null
+    val creationNotice = creation?.takeIf {
+        creationUnconfirmed && it.phase !in setOf("creating", "waiting", "sending")
+    }?.let {
+        stringResource(quotaFailure(it.reason) ?: creationFailure(it.reason) ?: if (it.phase == "failed") R.string.create_result_rejected else R.string.create_result_unknown)
+    }
     val session = context.session
     // Web's free-plan turn quota: from turn 25 the composer says how many remain, and at 30 it
     // closes. The plan is read once the count nears the limit (iOS `watchTier`); an unknown plan
@@ -779,10 +778,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     val forgetFailure = stringResource(R.string.chat_forget_failed)
     val recoverFailure = stringResource(R.string.chat_recover_failed)
-    val retryablePendingIds = remember(outboxRecord, creation, creationUnconfirmed) {
+    val retryablePendingIds = remember(outboxRecord, creationUnconfirmed) {
         buildSet {
             outboxRecord?.takeIf { it.phase in setOf("failed", "unknown", "uploaded") }?.turnId?.let(::add)
-            creation?.takeIf { creationUnconfirmed && it.state in setOf("unknown", "uploaded") }?.request?.turnId?.let(::add)
         }
     }
     forgetId?.let { inputId ->
@@ -885,23 +883,33 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             if (failure.scope != scope || failure.sessionId != id) return@collect
             // A Retry turn that was not sent leaves its failure retryable again.
             retriedFailure = null
-            fun handBack() {
-                if (prompt.isEmpty() && attachments.isEmpty() && quotes.isEmpty()) {
-                    val rec = failure.record
-                    prompt = rec.text
-                    field = androidx.compose.ui.text.input.TextFieldValue(rec.text, androidx.compose.ui.text.TextRange(rec.text.length))
-                    attachments = rec.files
-                    quotes = rec.quotes
-                    application.sessionOutbox.forget(scope, id, rec.turnId)
+            suspend fun handBack() {
+                val empty = prompt.isEmpty() && attachments.isEmpty() && quotes.isEmpty()
+                if (!empty) return
+                val rec = failure.record
+                // A restored turn can outlive the picker's grant (only copied picks survive), so
+                // hand back the attachments whose bytes are still readable instead of dead chips.
+                val restorable = if (rec.files.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
+                    rec.files.filter { file -> SessionAttachmentUploads.readable(appContext.contentResolver, file.uri) }
                 }
+                // The check above can be stale by the time the reads return: a new draft wins.
+                if (prompt.isNotEmpty() || attachments.isNotEmpty() || quotes.isNotEmpty()) return
+                prompt = rec.text
+                field = androidx.compose.ui.text.input.TextFieldValue(rec.text, androidx.compose.ui.text.TextRange(rec.text.length))
+                attachments = restorable
+                quotes = rec.quotes
+                application.sessionOutbox.forget(scope, id, rec.turnId)
             }
             if (failure.uploadFailed) {
                 handBack()
                 snackbar.showSnackbar(uploadFailed)
                 return@collect
             }
+            // A failed creation keeps its record (and notice) so Retry can open the session again;
+            // once the session exists its refused first turn follows the ordinary failure rules.
+            val creationFailure = failure.record.creation != null
             val quota = quotaFailure(failure.reason)
-            if (quota != null || failure.record.quotes.isNotEmpty()) handBack()
+            if (!creationFailure && (quota != null || failure.record.quotes.isNotEmpty())) handBack()
             // A definite reference failure keeps the turn for Retry, which resolves the original
             // tokens again with the same input id, attachments, quotes and turn configuration.
             val reasonText = quota?.let { appContext.getString(it) } ?: when (failure.reason) {
@@ -931,6 +939,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 mcpServerIds = sendMcpServerIds,
                 // An attachment-only first turn has no text; the Tab keeps its own "New chat" title.
                 title = newTabTitle.takeIf { text.isBlank() },
+                // The outbox sends this first turn after creating the Tab's session.
+                cliType = session.cliType,
+                agentType = session.agentType,
+                reasoningEffortConfigId = capability?.reasoningEffortConfigId,
             )
             if (files.isEmpty()) {
                 onSubmitDraftTab(baseRequest)
@@ -947,12 +959,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                         return@launch
                     }
                     submittingDraft = false
-                    onSubmitDraftTab(baseRequest.copy(attachments = blocks))
+                    onSubmitDraftTab(baseRequest.copy(attachments = blocks, previews = files.map { it.preview() }))
                 }
             }
             return@sendText
         }
-        val shown = files.map { MessageAttachment(it.name, it.image) }
+        // Pictures keep their picked bytes so the waiting bubble draws them before upload ends.
+        val shown = files.map { it.preview() }
         val explicit = chosen || pendingExplicit != null
         application.sessionOutbox.submit(
             SessionOutbox.Record(
@@ -1059,10 +1072,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val currentQuotePassage by rememberUpdatedState(quotePassage)
     val quoter = remember { { passage: String -> currentQuotePassage(passage) } }
     // Web's limits: at most 8 images and 8 files per turn; extra picks are dropped with a notice.
+    // Only a plaintext composer keeps picked pictures on disk for its waiting bubble (iOS temp copy).
+    val attachmentImports = remember(appContext, persistDraft) {
+        if (persistDraft) SessionAttachmentUploads.importsDir(appContext) else null
+    }
     val addAttachments: (List<PendingAttachment>, Boolean) -> Unit = { picked, unreadable ->
         val oversized = picked.filter(SessionAttachmentUploads::oversized)
         val merged = attachments + (picked - oversized.toSet())
         val kept = merged.filter { it.image }.take(8) + merged.filter { !it.image }.take(8)
+        val keptIds = kept.mapTo(mutableSetOf()) { it.id }
+        val dropped = picked.filterNot { it.id in keptIds }
+        attachmentImports?.let { dir -> coroutines.launch(Dispatchers.IO) { SessionAttachmentUploads.discard(dropped, dir) } }
         attachments = merged.filter { it in kept }
         if (oversized.isNotEmpty()) coroutines.launch { snackbar.showSnackbar(appContext.getString(R.string.chat_attach_too_large, SessionAttachmentUploads.FILE_LIMIT_MB, oversized.first().name)) }
         else if (kept.size < merged.size) coroutines.launch { snackbar.showSnackbar(attachLimit) }
@@ -1080,11 +1100,16 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         if (uris.isNotEmpty()) {
             coroutines.launch {
                 val picked = withContext(Dispatchers.IO) {
-                    uris.mapNotNull { uri ->
-                        try { SessionAttachmentUploads.describe(resolver, uri, image = image) }
-                        catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { null }
+                    val described = mutableListOf<PendingAttachment>()
+                    for (uri in uris) {
+                        try {
+                            SessionAttachmentUploads.describe(resolver, uri, image = image, imports = attachmentImports)?.let(described::add)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                        }
                     }
+                    described
                 }
                 addAttachments(picked, picked.size < uris.size)
             }
@@ -1658,8 +1683,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     val pullRequestPanel = bar?.pullRequest?.let(panelFor)
     val unlinkFailed = stringResource(R.string.bar_pr_links_unlink_failed)
-    // Transcript links to a file on the session's computer open its preview (Markdown and HTML
-    // for now, iOS `openMessageLink`); any valid GitHub PR link opens the PR panel; other links go
+    // Transcript links to a file on the session's computer open its preview (Markdown, HTML and
+    // images, iOS `openMessageLink`); any valid GitHub PR link opens the PR panel; other links go
     // to the browser. iOS `openPullRequestLink`.
     val browser = androidx.compose.ui.platform.LocalUriHandler.current
     val repositories = context.repositories
@@ -2188,22 +2213,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             onForgetPending = if (selectingForShare) null else ({ forgetId = it }),
                             retryablePendingIds = if (selectingForShare) emptySet() else retryablePendingIds,
                             onRetryPending = if (selectingForShare) null else ({ inputId ->
-                                if (outboxRecord?.turnId == inputId && outboxRecord.phase == "failed") {
+                                val record = outboxRecord
+                                if (record?.turnId == inputId && record.creation != null) {
+                                    // The session write is still in doubt; retry that, not a pending input.
+                                    application.sessionOutbox.retryCreation(scope, id, inputId)
+                                } else if (record?.turnId == inputId && record.phase == "failed") {
                                     application.sessionOutbox.retry(scope, id, inputId)
                                 } else coroutines.launch {
                                     try {
                                         val outcome = repository.retryPendingInput(scope, id, inputId)
                                         val reconciled = application.sessionOutbox.reconcile(scope, id, inputId, outcome)
-                                        if (creation?.request?.turnId == inputId) {
-                                            when (outcome) {
-                                                "accepted", "settled" -> application.submissions.resolve(id, "accepted")
-                                                "queued" -> application.submissions.resolve(id, "queued")
-                                                "not_saved", "terminal" -> {
-                                                    application.submissions.resolve(id, "rejected")
-                                                    snackbar.showSnackbar(failedText)
-                                                }
-                                            }
-                                        } else if (reconciled && (outcome == "not_saved" || outcome == "terminal")) {
+                                        if (reconciled && (outcome == "not_saved" || outcome == "terminal")) {
                                             snackbar.showSnackbar(failedText)
                                         }
                                     }
@@ -2424,7 +2444,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     onToggleMcpServer = { serverId ->
                                         pickedMcpIds = SessionMcpSelection.toggled(selectedMcpIds, serverId)
                                     },
-                                    onRemoveAttachment = { removed -> attachments = attachments.filterNot { it.id == removed } },
+                                    onRemoveAttachment = { removed ->
+                                        val dropped = attachments.filter { it.id == removed }
+                                        attachmentImports?.let { dir -> coroutines.launch(Dispatchers.IO) { SessionAttachmentUploads.discard(dropped, dir) } }
+                                        attachments = attachments.filterNot { it.id == removed }
+                                    },
                                     quotes = quotes,
                                     onOpenQuote = { card -> quoteEditor = QuoteEditing(card.id, card.snapshot, card.comment) },
                                     onRemoveQuote = { removed -> quotes = quotes.filterNot { it.id == removed } },
@@ -2681,6 +2705,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             coroutines.launch {
                                 try {
                                     repository.delete(scope, id, deleteIds)
+                                    // A session deleted before the catalog listed it must not keep
+                                    // its optimistic Home row alive from the persisted outbox record.
+                                    application.sessionOutbox.dismiss(scope, deleteIds.toSet())
                                     // A deleted contained Tab leaves its parent conversation alive; go
                                     // back to it as iOS's navigation stack does, not all the way Home.
                                     val parent = SessionRelations.afterDelete(context.session, context.relatedSessions)
@@ -2838,12 +2865,20 @@ internal fun quotaFailure(reason: String?): Int? = when (reason) {
     else -> null
 }
 
-/** Copy for a new chat's first turn refused for an MCP reason that names its cause. */
+/** Copy for a new chat's first turn or creation refused for an explicit reason that names its cause. */
 internal fun creationFailure(reason: String?): Int? = when (reason) {
     "mcp_catalog_unavailable" -> R.string.chat_error_mcp_catalog
     "mcp_connection_missing" -> R.string.chat_error_mcp_connection
+    "metadata_not_ready", "machine_not_ready", "connection_switched" -> R.string.files_error_not_ready
     else -> null
 }
+
+/**
+ * The session does not exist yet: the runtime has not answered `created`. Once it has, the record
+ * drops its creation (iOS `dropCreation`) and `Record.blocksInput` alone gates input.
+ */
+internal fun creationPending(record: SessionOutbox.Record?): Boolean =
+    record?.creation != null
 
 /** Runtime `not_sent` reason: an earlier Roost input awaits its owner and nothing was written. */
 internal const val PREVIOUS_INPUT_PENDING = "previous_input_pending"
@@ -2897,6 +2932,9 @@ private fun ScopedOverlayVisibility(crowded: () -> Boolean, content: @Composable
 /** Visual inset on each side of the 40 dp back button circle inside its 48 dp touch target. */
 private val BackButtonVisualInset = (LodySize.controlLg - LodySize.controlMd) / 2
 
+/** How long the More menu waits for the keyboard to leave before opening despite it. */
+private const val MoreMenuKeyboardWaitMillis = 800L
+
 /** Floating header: title over the tappable machine subtitle, with conditional Tabs and More. */
 @Composable
 internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null, actions: MoreActions = MoreActions()) {
@@ -2946,40 +2984,49 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                         onRestore = { restoringId = it; onChangeTab(it, false) }, initialHistory = history, showNew = false)
                 }
             }
-            var more by remember { mutableStateOf(false) }
+            var more by remember(currentId) { mutableStateOf(false) }
             var page by remember(currentId) { mutableStateOf(MorePage.Main) }
             // The last submenu kept composed while it animates out after `page` returns to Main.
             var submenuPage by remember(currentId) { mutableStateOf(MorePage.Main) }
-            // The nested panel starts level with the row that opened it, as a native UIMenu child
-            // does. Row offsets are layout positions inside the content, which excludes the panel's
-            // scroll; `openSubmenu` subtracts the scroll captured when the row is tapped.
             val density = LocalDensity.current
             val menuScroll = rememberScrollState()
             LaunchedEffect(more) { if (more) menuScroll.scrollTo(0) }
-            val submenuOffsets = remember { mutableStateMapOf<MorePage, Int>() }
-            // The parent panel's placed top (screen pixels) and the top its provider chose; the
-            // difference is the inset the window manager added, which a nested popup's own window
-            // lacks. The nested panel uses both so it can stay level with its row and fit below it.
-            var parentMenuScreenTop by remember { mutableStateOf(0) }
-            var parentMenuProviderTop by remember { mutableStateOf(0) }
-            var submenuTopPx by remember(currentId) { mutableStateOf<Int?>(null) }
-            var submenuSlackPx by remember(currentId) { mutableStateOf(0) }
-            var submenuFallbackTop by remember(currentId) { mutableStateOf(0.dp) }
-            fun openSubmenu(target: MorePage) {
-                val row = submenuOffsets[target]
-                submenuFallbackTop = with(density) { ((row ?: 0) - menuScroll.value).toDp() }
-                if (row != null && parentMenuScreenTop > 0) {
-                    submenuTopPx = parentMenuScreenTop + row - menuScroll.value
-                    submenuSlackPx = (parentMenuScreenTop - parentMenuProviderTop).coerceAtLeast(0)
-                } else {
-                    submenuTopPx = null
-                    submenuSlackPx = 0
+            // The menu is a popup window sized to the app window; while the keyboard is up that
+            // window is short and the panel is clipped to a row or two (landscape especially). Let
+            // the keyboard go first, as iOS does, and open the menu once the window is full again.
+            // A tap is never swallowed: if the keyboard will not leave, the menu opens anyway.
+            val imeInsets = WindowInsets.ime
+            val headerFocus = LocalFocusManager.current
+            val keyboard = LocalSoftwareKeyboardController.current
+            var openWhenKeyboardGone by remember(currentId) { mutableStateOf(false) }
+            LaunchedEffect(openWhenKeyboardGone) {
+                if (!openWhenKeyboardGone) return@LaunchedEffect
+                withTimeoutOrNull(MoreMenuKeyboardWaitMillis) {
+                    snapshotFlow { imeInsets.getBottom(density) == 0 }.first { it }
                 }
+                openWhenKeyboardGone = false
+                page = MorePage.Main
+                more = true
+            }
+            fun openSubmenu(target: MorePage) {
+                // Every page covers the header: the nested panel shares the menu's top instead of
+                // dropping to the row that opened it, so switching pages never jumps the menu.
                 submenuPage = target
                 page = target
             }
             Box {
-                IconButton(onClick = { page = MorePage.Main; more = !more }, modifier = Modifier.size(LodySize.controlLg)) {
+                IconButton(onClick = {
+                    when {
+                        // A second tap while the keyboard leaves cancels the pending open.
+                        openWhenKeyboardGone -> openWhenKeyboardGone = false
+                        imeInsets.getBottom(density) > 0 -> {
+                            headerFocus.clearFocus()
+                            keyboard?.hide()
+                            openWhenKeyboardGone = true
+                        }
+                        else -> { page = MorePage.Main; more = true }
+                    }
+                }, modifier = Modifier.size(LodySize.controlLg)) {
                     Icon(LodyIcons.More, stringResource(R.string.bar_more), tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.md))
                 }
                 DropdownMenu(
@@ -2987,8 +3034,7 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                     onDismissRequest = { more = false; page = MorePage.Main },
                     modifier = Modifier.width(MenuWideWidth),
                     scrollState = menuScroll,
-                    onPanelTop = { parentMenuScreenTop = it },
-                    onProviderTop = { parentMenuProviderTop = it },
+                    topAligned = true,
                 ) {
                     // iOS dims the parent menu while one of its submenus is presented.
                     val parentAlpha by androidx.compose.animation.core.animateFloatAsState(
@@ -3000,7 +3046,7 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                     // iOS `moreMenuElements` order: workspace changes / files / (find) / new Tab /
                     // closed Tabs / rename / owner / copy / remote preview / Today / share / status /
                     // archive, with Delete alone in the last section as iOS's inline menu. A submenu
-                    // opens as a nested panel over the row that opened it, as a native `UIMenu` child does.
+                    // opens as a nested panel covering the same header top, as a native `UIMenu` child does.
                     if (actions.onWorkspaceChanges != null) MoreMenuItem(
                         text = { Text(stringResource(R.string.workspace_changes_title)) },
                         leadingIcon = { LodyMenuIcon(LodyMenuIcons.WorkspaceChanges) },
@@ -3027,21 +3073,18 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                         text = { Text(stringResource(R.string.session_owner_change)) },
                         leadingIcon = { LodyMenuIcon(LodyMenuIcons.Owner) },
                         trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm)) },
-                        modifier = Modifier.onGloballyPositioned { submenuOffsets[MorePage.Owner] = it.positionInParent().y.toInt() },
                         onClick = { openSubmenu(MorePage.Owner) },
                     )
                     if (actions.copy != null) MoreMenuItem(
                         text = { Text(stringResource(R.string.session_copy_title)) },
                         leadingIcon = { LodyMenuIcon(LodyMenuIcons.Docs) },
                         trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm)) },
-                        modifier = Modifier.onGloballyPositioned { submenuOffsets[MorePage.Copy] = it.positionInParent().y.toInt() },
                         onClick = { openSubmenu(MorePage.Copy) },
                     )
                     if (previews != null) MoreMenuItem(
                         text = { Text(stringResource(R.string.preview_menu_title)) },
                         leadingIcon = { LodyMenuIcon(LodyMenuIcons.PlayRectangle) },
                         trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm)) },
-                        modifier = Modifier.onGloballyPositioned { submenuOffsets[MorePage.Preview] = it.positionInParent().y.toInt() },
                         onClick = { openSubmenu(MorePage.Preview) },
                     )
                     if (onAddToToday != null) MoreMenuItem(text = { Text(stringResource(R.string.today_action_add_to_today)) },
@@ -3050,14 +3093,12 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                         text = { Text(stringResource(R.string.session_share_title)) },
                         leadingIcon = { LodyMenuIcon(LodyMenuIcons.Share) },
                         trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm)) },
-                        modifier = Modifier.onGloballyPositioned { submenuOffsets[MorePage.Share] = it.positionInParent().y.toInt() },
                         onClick = { openSubmenu(MorePage.Share) },
                     )
                     if (status != null) MoreMenuItem(
                         text = { Text(stringResource(R.string.status_menu_title)) },
                         leadingIcon = { LodyMenuIcon(LodyIcons.StateIdle) },
                         trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm)) },
-                        modifier = Modifier.onGloballyPositioned { submenuOffsets[MorePage.Status] = it.positionInParent().y.toInt() },
                         onClick = { openSubmenu(MorePage.Status) },
                     )
                     if (actions.onArchive != null) MoreMenuItem(
@@ -3080,15 +3121,15 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                 // The panel stays composed through its exit animation after the header collapses it.
                 val openPage = if (page != MorePage.Main) page else submenuPage
                 if (openPage != MorePage.Main) {
-                    // The nested panel starts level with the row that opened it; its own header row
-                    // collapses back to the parent menu, keeping the parent open behind it.
+                    // The nested panel keeps the parent menu's top, covering the same header area; its
+                    // own header row collapses back to the parent menu, keeping the parent open behind it.
                     DropdownMenu(
                         expanded = more && page != MorePage.Main,
                         onDismissRequest = { more = false; page = MorePage.Main },
                         modifier = Modifier.width(MenuWideWidth + MenuSubmenuOverhang),
-                        offset = DpOffset(0.dp, if (submenuTopPx == null) submenuFallbackTop else 0.dp),
-                        panelTopPx = submenuTopPx,
-                        bottomSlackPx = submenuSlackPx,
+                        // The nested panel is anchored to the same button, so it covers the same
+                        // header area instead of dropping to the row that opened it.
+                        topAligned = true,
                         enterScale = MenuSubmenuEnterScale,
                         scaleMillis = LodyMotion.slowMillis,
                         alphaMillis = LodyMotion.slowMillis,

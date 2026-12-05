@@ -191,6 +191,8 @@ object LodyLayout {
     val readableMaxWidth = 680.dp
     /** Kept clear at the trailing edge of the Home bar for the trailing capsule (`104.dp`), `16.dp` horizontal margins, and breathing gap. */
     val homeTopBarTrailingReserve = 160.dp
+    /** A medium-detent sheet's height as a fraction of the window (iOS `UISheetPresentationController.Detent.medium`). */
+    const val sheetMediumFraction = 0.5f
 
     val all: List<Pair<String, Dp>> = listOf(
         "screenPaddingX" to screenPaddingX,

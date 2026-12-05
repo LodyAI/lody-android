@@ -405,7 +405,7 @@
     <string name="files_error_folder">Impossible de lire ce dossier. L\'ordinateur est peut-être hors ligne.</string>
     <string name="files_empty_folder">Ce dossier est vide.</string>
     <string name="files_truncated">Seuls les 2 000 premiers éléments sont affichés.</string>
-    <string name="files_markdown_only">Seuls les fichiers Markdown et HTML peuvent être prévisualisés pour le moment.</string>
+    <string name="files_markdown_only">Seuls les fichiers Markdown, HTML et images peuvent être prévisualisés pour le moment.</string>
     <string name="files_error_too_large">Ce fichier est trop volumineux pour être prévisualisé.</string>
     <string name="files_error_not_found">Ce fichier n\'existe plus.</string>
     <string name="files_error_permission">L\'ordinateur n\'autorise pas la lecture de ce fichier.</string>

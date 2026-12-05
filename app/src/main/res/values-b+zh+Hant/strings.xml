@@ -377,7 +377,7 @@
     <string name="files_error_folder">無法讀取此資料夾，電腦可能已離線。</string>
     <string name="files_empty_folder">此資料夾是空的。</string>
     <string name="files_truncated">僅顯示前 2,000 個項目。</string>
-    <string name="files_markdown_only">目前僅支援預覽 Markdown 和 HTML 檔案。</string>
+    <string name="files_markdown_only">目前僅支援預覽 Markdown、HTML 和圖片檔案。</string>
     <string name="files_error_too_large">檔案過大，無法預覽。</string>
     <string name="files_error_not_found">此檔案已不存在。</string>
     <string name="files_error_permission">電腦不允許讀取此檔案。</string>

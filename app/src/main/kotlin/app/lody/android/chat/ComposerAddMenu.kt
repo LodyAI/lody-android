@@ -83,7 +83,6 @@ internal fun ComposerAddMenu(
             showingMcp = false
             onDismiss()
         },
-        containerColor = colors.bgOverlay,
     ) {
         AnimatedContent(
             targetState = showingMcp && mcp?.hasServers == true,

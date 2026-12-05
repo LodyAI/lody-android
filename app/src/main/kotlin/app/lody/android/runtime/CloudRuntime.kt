@@ -64,8 +64,8 @@ sealed interface RuntimeCommand {
     data class StatusView(val command: StatusViewCommand, val scope: StatusViewScope? = null) : RuntimeCommand
     /** The four Later presets resolved on the runtime's synced clock (`snoozePresets`). Read only. */
     data object SnoozePresets : RuntimeCommand
-    /** Records that the conversation was read up to [lastReadAt] (upstream `markSessionRead`; monotonic). */
-    data class MarkRead(val id: String, val lastReadAt: Long) : RuntimeCommand
+    /** Records that the conversation was read up to [lastReadAt] and/or acknowledged [seenFailedUserMsgId] (upstream `markSessionRead`). */
+    data class MarkRead(val id: String, val lastReadAt: Long? = null, val seenFailedUserMsgId: String? = null) : RuntimeCommand
     /** Marks a conversation unread (upstream `markSessionUnread`). */
     data class MarkUnread(val id: String) : RuntimeCommand
     /** Lists registered Today dates (`YYYY-MM-DD`, newest first) for [userId]. */
@@ -92,8 +92,8 @@ sealed interface RuntimeCommand {
     data object ListAgentRoles : RuntimeCommand
     /** The workspace's MCP servers and per-project default selections (upstream `mcpCatalog`). Read only. */
     data object ListMcpCatalog : RuntimeCommand
-    /** [billing]: the workspace plan projection the cloud runtime reads per write (null fails open). */
-    data class CreateAndSend(val request: CreateRequest, val billing: org.json.JSONObject? = null) : RuntimeCommand
+    /** A session alone, whose first turn the outbox sends as an ordinary [SendText] (iOS `createSession`). */
+    data class CreateSession(val request: CreateRequest, val billing: org.json.JSONObject? = null) : RuntimeCommand
     data class SendText(val request: SendTextRequest, val billing: org.json.JSONObject? = null) : RuntimeCommand
     /** The workspace's plan tier (`free` / `plus` / `enterprise`) for the free-turn notice; null when unknown. Read only. */
     data object WorkspacePlan : RuntimeCommand
@@ -326,6 +326,7 @@ data class CatalogSession(
      */
     val lastHandledUserMsgId: String? = null,
     val lastFailedUserMsgId: String? = null,
+    val lastSeenFailedUserMsgId: String? = null,
     /** The agent asked to show an iOS Simulator / Android Emulator preview (live catalog only, never cached). */
     val iosSimulatorPreviewRequestId: String? = null,
     val androidEmulatorPreviewRequestId: String? = null,
@@ -571,6 +572,8 @@ data class SendTextRequest(
     val quotes: List<MessageQuoteCard> = emptyList(),
     /** Explicit per-turn MCP server IDs (including empty list to disable all); null inherits the session's previous selection. */
     val mcpServerIds: List<String>? = null,
+    /** The project's MCP default key for a created session's first turn (absent on later turns). */
+    val projectMcpKey: String? = null,
 )
 /** What a turn says about its Agent Role: inherit the latest turn's, an explicit None, or a Role. */
 sealed interface RoleSend {
@@ -580,12 +583,14 @@ sealed interface RoleSend {
 }
 /**
  * A turn's attachment; [turnImage] is the addressable picture and [file] an uploaded file the
- * reader can open.
+ * reader can open. [localUri] is a picture the device still holds from the picker, drawn as its
+ * tile until the uploaded image is addressable (iOS `ChatMessageAttachment.localURI`).
  */
 data class MessageAttachment(
     val name: String, val image: Boolean,
     val turnImage: TurnImage? = null,
     val file: app.lody.android.chat.SessionFileRef? = null,
+    val localUri: String? = null,
 )
 /**
  * The latest user turn's run config (runtime session `composer`), what the next turn would use.

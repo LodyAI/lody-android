@@ -135,10 +135,20 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
         }
     }
     fun cancel(): Job = operation { beforeAccountChange(); credential = null; clearLocal(); mutable.value = AuthState() }
+    /**
+     * Re-establishes the saved account. This is not an account change, so the account-change
+     * teardown stays away: drafts, the outbox and picked-picture copies belong to the same account
+     * and must survive a process restart. A missing, unreadable or revoked credential still tears
+     * that local state down.
+     */
     fun restore(): Job = operation {
-        beforeAccountChange(); credential = null
-        val saved = try { store.read() } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { context?.clear(); clearCachedGrant(); throw error }
+        credential = null
+        val saved = try { store.read() } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
+            withContext(NonCancellable) { beforeAccountChange() }
+            context?.clear(); clearCachedGrant(); throw error
+        }
         if (saved == null) {
+            withContext(NonCancellable) { beforeAccountChange() }
             context?.clear()
             clearCachedGrant()
             val flow = browserStore?.read()
@@ -156,7 +166,10 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
             currentCoroutineContext().ensureActive()
             credential = saved; mutable.value = AuthState(account = account, verified = true)
         } catch (error: AuthFailure) {
-            if (error.code == "auth_expired") { mutable.value = AuthState(); clearLocal() }
+            if (error.code == "auth_expired") {
+                mutable.value = AuthState()
+                withContext(NonCancellable) { try { beforeAccountChange() } finally { clearLocal() } }
+            }
             throw error
         }
     }

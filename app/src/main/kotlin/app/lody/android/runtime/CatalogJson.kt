@@ -40,6 +40,7 @@ object CatalogJson {
         focusRestoredAt = json.optMillis("focusRestoredAt"),
         lastHandledUserMsgId = json.optText("lastHandledUserMsgId"),
         lastFailedUserMsgId = json.optText("lastFailedUserMsgId"),
+        lastSeenFailedUserMsgId = json.optText("lastSeenFailedUserMsgId"),
         pullRequests = json.optJSONArray("pullRequests")?.let { array ->
             (0 until array.length()).mapNotNull { index -> array.optJSONObject(index)?.let(::pullRequest) }
         }.orEmpty(),
@@ -55,6 +56,26 @@ object CatalogJson {
         iosSimulatorPreviewRequestId = json.optText("iosSimulatorPreviewRequestId"),
         androidEmulatorPreviewRequestId = json.optText("androidEmulatorPreviewRequestId"),
     )
+
+    /**
+     * The session a `createSession` answer carries (iOS `result.session`): the server's title,
+     * project and agent for the optimistic Home row. Null when the runtime sent none or it is
+     * malformed, so a creation still settles on its draft snapshot.
+     */
+    fun createdSession(json: JSONObject): CatalogSession? {
+        val id = json.optText("id") ?: return null
+        val base = CatalogSession(
+            id,
+            json.optText("machineId").orEmpty(),
+            json.optText("projectId").orEmpty(),
+            json.optText("title").orEmpty(),
+            json.optText("status") ?: "idle",
+            json.opt("archived") == true,
+            json.opt("pinned") == true,
+            json.optText("createdAt").orEmpty(),
+        )
+        return session(base, json)
+    }
 
     /** A Project group snapshot; a member without an id or path is skipped, never the session. */
     private fun projectRun(json: JSONObject): CatalogProjectRun? {
@@ -159,6 +180,7 @@ object CatalogJson {
         session.focusRestoredAt?.let { put("focusRestoredAt", it) }
         session.lastHandledUserMsgId?.let { put("lastHandledUserMsgId", it) }
         session.lastFailedUserMsgId?.let { put("lastFailedUserMsgId", it) }
+        session.lastSeenFailedUserMsgId?.let { put("lastSeenFailedUserMsgId", it) }
         if (session.pullRequests.isNotEmpty()) {
             put("pullRequests", JSONArray(session.pullRequests.map(::putPullRequest)))
         }

@@ -377,7 +377,7 @@
     <string name="files_error_folder">이 폴더를 읽을 수 없어요. 컴퓨터가 오프라인일 수 있어요.</string>
     <string name="files_empty_folder">빈 폴더예요.</string>
     <string name="files_truncated">처음 2,000개 항목만 표시돼요.</string>
-    <string name="files_markdown_only">현재는 Markdown과 HTML 파일만 미리볼 수 있어요.</string>
+    <string name="files_markdown_only">현재는 Markdown, HTML, 이미지 파일만 미리볼 수 있어요.</string>
     <string name="files_error_too_large">파일이 너무 커서 미리볼 수 없어요.</string>
     <string name="files_error_not_found">존재하지 않는 파일이에요.</string>
     <string name="files_error_permission">컴퓨터에서 이 파일 읽기를 허용하지 않아요.</string>

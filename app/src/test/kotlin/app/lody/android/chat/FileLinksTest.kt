@@ -542,4 +542,154 @@ class FileLinksTest {
             assertEquals(Triple(link, bg, font), Triple(style.color, pillBg, style.fontFamily))
         }
     }
+
+    // Bare prose paths and whole inline-code paths, as web `remarkLinkifyFilePaths`.
+
+    @Test
+    fun wholeInlineCodeIsAPathOnlyWhenItCanBePreviewed() {
+        assertEquals("/tmp/lody-crop/v2_sheet_crop.png", ChatFileLink.inlineCodePath("/tmp/lody-crop/v2_sheet_crop.png"))
+        assertEquals("docs/shot.PNG", ChatFileLink.inlineCodePath("docs/shot.PNG"))
+        assertEquals("README.md", ChatFileLink.inlineCodePath("README.md"))
+        assertEquals("index.html", ChatFileLink.inlineCodePath("index.html"))
+        // A code snippet or a source file is not a previewable file link.
+        assertNull(ChatFileLink.inlineCodePath("src/main.kt"))
+        // A command with a space is never one path.
+        assertNull(ChatFileLink.inlineCodePath("open /tmp/a.png"))
+        // An unschemed URL is not a file.
+        assertNull(ChatFileLink.inlineCodePath("example.com/readme.md"))
+    }
+
+    @Test
+    fun prosePathsBecomeLinksUpToCjkPunctuation() {
+        val text = "截图：/tmp/lody-crop/v2_sheet_crop.png（局部）、/tmp/lody-crop/v2_sheet.png（整屏）— 真实会话「排查移动端Roost会话同步与发送失败」，21:14 截取。可以看到竖条在「录。」结尾就停了，下面整片空白。"
+        assertEquals(
+            listOf(
+                TextPathSegment.Text("截图："),
+                TextPathSegment.Path("/tmp/lody-crop/v2_sheet_crop.png"),
+                TextPathSegment.Text("（局部）、"),
+                TextPathSegment.Path("/tmp/lody-crop/v2_sheet.png"),
+                TextPathSegment.Text("（整屏）— 真实会话「排查移动端Roost会话同步与发送失败」，21:14 截取。可以看到竖条在「录。」结尾就停了，下面整片空白。"),
+            ),
+            ProjectFiles.textSegments(text),
+        )
+    }
+
+    @Test
+    fun proseKeepsRelativePathsAndStripsSentencePunctuation() {
+        assertEquals(
+            listOf(
+                TextPathSegment.Text("See "),
+                TextPathSegment.Path("docs/report.md"),
+                TextPathSegment.Text("."),
+            ),
+            ProjectFiles.textSegments("See docs/report.md."),
+        )
+        assertEquals(
+            listOf(TextPathSegment.Path("./assets/logo.webp")),
+            ProjectFiles.textSegments("./assets/logo.webp"),
+        )
+    }
+
+    @Test
+    fun proseLeavesAmbiguousWordsUrlsAndUnpreviewableFilesAlone() {
+        for (text in listOf(
+            "and/or",
+            "Math.max and Node.js",
+            "https://example.com/a.png",
+            "example.com/a.png",
+            "/tmp/script.kt",
+            "12:30",
+        )) {
+            assertEquals(text, listOf(TextPathSegment.Text(text)), ProjectFiles.textSegments(text))
+        }
+    }
+
+    @Test
+    fun proseCandidatesNeedATokenBoundary() {
+        assertEquals(
+            listOf(
+                TextPathSegment.Text("see "),
+                TextPathSegment.Path("~/notes/todo.md"),
+            ),
+            ProjectFiles.textSegments("see ~/notes/todo.md"),
+        )
+        for (text in listOf(
+            "\$HOME/docs/report.md",
+            "~user/docs/a.md",
+            "open localhost:3000/index.html",
+            "ssh://user@host:22/path.png",
+            "user@example.com/x/readme.md",
+        )) {
+            assertEquals(text, listOf(TextPathSegment.Text(text)), ProjectFiles.textSegments(text))
+        }
+    }
+
+    @Test
+    fun proseKeepsNonAsciiPathSegmentsTogether() {
+        val cjkPath = "/Users/我/截图/v2.png"
+        assertEquals(cjkPath, listOf(TextPathSegment.Text(cjkPath)), ProjectFiles.textSegments(cjkPath))
+        // A CJK character that ends prose is still a boundary for an absolute path.
+        assertEquals(
+            listOf(TextPathSegment.Text("见"), TextPathSegment.Path("/tmp/a.png")),
+            ProjectFiles.textSegments("见/tmp/a.png"),
+        )
+    }
+
+    @Test
+    fun heicAndAvifPreviewWhereThePlatformCanDecodeThem() {
+        assertTrue(ProjectFiles.isImage("IMG_1.HEIC", sdkInt = 28))
+        assertTrue(ProjectFiles.isImage("IMG_1.heif", sdkInt = 33))
+        assertFalse(ProjectFiles.isImage("IMG_1.HEIC", sdkInt = 27))
+        assertTrue(ProjectFiles.isImage("shot.avif", sdkInt = 31))
+        assertFalse(ProjectFiles.isImage("shot.avif", sdkInt = 30))
+    }
+
+    @Test
+    fun imagesPreviewAlongsideMarkdownAndHtml() {
+        assertTrue(ProjectFiles.isImage("/tmp/lody-crop/v2_sheet_crop.png"))
+        assertTrue(ProjectFiles.isImage("a/b/PHOTO.JPEG"))
+        assertTrue(ProjectFiles.isPreviewable("/tmp/lody-crop/v2_sheet.png"))
+        assertTrue(ProjectFiles.isPreviewable("index.html"))
+        assertFalse(ProjectFiles.isPreviewable("src/main.kt"))
+    }
+
+    @Test
+    fun markdownLinksInsideAPreviewResolveToImagesToo() {
+        assertEquals("/tmp/lody-crop/v2_sheet.png", ProjectFiles.linkedFile("/tmp/notes/readme.md", "../lody-crop/v2_sheet.png"))
+        assertEquals("docs/shot.png", ProjectFiles.linkedFile("docs/index.md", "shot.png"))
+        assertNull(ProjectFiles.linkedFile("docs/index.md", "src/main.kt"))
+    }
+
+    @Test
+    fun annotatorLinksABareProsePathIntoItsFile() {
+        val rendered = render("截图：/tmp/lody-crop/v2_sheet_crop.png（局部）")
+        assertEquals(listOf("/tmp/lody-crop/v2_sheet_crop.png"), rendered.links().map { it.second })
+        assertTrue(rendered.text.contains("截图："))
+        assertTrue(rendered.text.contains("（局部）"))
+    }
+
+    @Test
+    fun annotatorLinksWholePreviewableInlineCodeOnly() {
+        val image = render("`/tmp/lody-crop/v2_sheet.png`")
+        assertEquals(listOf("/tmp/lody-crop/v2_sheet.png"), image.links().map { it.second })
+
+        val source = render("`src/main.kt`")
+        assertTrue(source.links().isEmpty())
+    }
+
+    @Test
+    fun annotatorLinksPathsAfterABoldLabel() {
+        val rendered = render("**截图：**/tmp/lody-crop/v2_sheet_crop.png（局部）、/tmp/lody-crop/v2_sheet.png（整屏）")
+        assertEquals(
+            listOf("/tmp/lody-crop/v2_sheet_crop.png", "/tmp/lody-crop/v2_sheet.png"),
+            rendered.links().map { it.second },
+        )
+    }
+
+    @Test
+    fun annotatorLeavesAnAuthoredLinkPathInsideTheLink() {
+        val rendered = render("[docs/readme.md](https://example.com)")
+        assertTrue(rendered.links().none { it.second == "docs/readme.md" })
+        assertTrue(rendered.text.contains("docs/readme.md"))
+    }
 }

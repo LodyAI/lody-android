@@ -32,6 +32,7 @@ class LodyMenusTest {
         visibleBounds: IntRect,
         density: Density = Density(1f),
         offset: DpOffset = DpOffset.Zero,
+        topAligned: Boolean = false,
         layoutDirection: LayoutDirection = LayoutDirection.Ltr,
     ): SettledMenu {
         val windowSize = IntSize(visibleBounds.width, visibleBounds.height)
@@ -42,6 +43,7 @@ class LodyMenusTest {
             offset = offset,
             maxRoom = MenuRoom,
             density = density,
+            topAligned = topAligned,
             visibleBounds = { visibleBounds },
             onOrigin = { origin = it },
             onRoom = {
@@ -181,36 +183,44 @@ class LodyMenusTest {
     }
 
     @Test
-    fun nestedSubmenuUsesPanelTopAndAlignsTrailingEdgeWithOverhang() {
+    fun topAlignedPanelStartsAtTheAnchorTopAndTrimsTheShadowRoom() {
+        // A top-right More button 12 px below the status bar, as the conversation header sits.
         val visible = IntRect(0, 44, 384, 820)
-        val anchor = IntRect(320, 56, 368, 104) // top-right More button, 16 px from right edge
-        val panel = IntSize(248, 160) // MenuWideWidth (240) + MenuSubmenuOverhang (8)
-        var providerTop = -1
-        var targetRoom = MenuRoomPx.Zero
-        val position = GlassMenuPosition(
-            offset = DpOffset.Zero,
-            maxRoom = MenuRoom,
-            density = Density(1f),
-            panelTopPx = 310,
-            visibleBounds = { visible },
-            onProviderTop = { providerTop = it },
-            onOrigin = {},
-            onRoom = { targetRoom = it },
-        )
-        val windowSize = IntSize(visible.width, visible.height)
-        position.calculatePosition(anchor, windowSize, LayoutDirection.Ltr, panel)
-        position.appliedRoom = targetRoom
-        val settled = position.calculatePosition(
-            anchor,
-            windowSize,
-            LayoutDirection.Ltr,
-            IntSize(panel.width + targetRoom.horizontal, panel.height + targetRoom.vertical),
-        )
+        val anchor = IntRect(320, 56, 368, 104)
+        val panel = IntSize(248, 160)
 
-        assertEquals(310, providerTop)
-        assertEquals(anchor.right, settled.x + targetRoom.left + panel.width)
-        assertEquals(310, settled.y + targetRoom.top)
-        assertEquals(16, targetRoom.right)
-        assertEquals(visible.right, settled.x + panel.width + targetRoom.horizontal)
+        val result = settle(anchor, panel, visible, topAligned = true)
+
+        assertEquals(anchor.top, result.panelBounds.top)
+        assertEquals(anchor.right, result.panelBounds.right)
+        assertEquals(12, result.room.top)
+        assertEquals(visible.top, result.windowOffset.y)
+        assertEquals(0f, result.origin.pivotFractionY)
+        assertEquals(1, result.roomUpdates)
+    }
+
+    @Test
+    fun topAlignedPanelTallerThanTheFrameMovesUpToTheFrameBottom() {
+        val visible = IntRect(0, 0, 400, 500)
+        val anchor = IntRect(100, 352, 148, 400)
+        val panel = IntSize(296, 392)
+
+        val result = settle(anchor, panel, visible, topAligned = true)
+
+        // The panel only fits with its top at 100, which is above the anchor's 400 bottom.
+        assertEquals(100, result.panelBounds.top)
+        assertEquals(visible.bottom - 8, result.panelBounds.bottom)
+        assertEquals(0f, result.origin.pivotFractionY)
+    }
+
+    @Test
+    fun topAlignedPanelIgnoresTheVerticalOffset() {
+        val visible = IntRect(0, 0, 400, 800)
+        val anchor = IntRect(100, 200, 148, 248)
+        val panel = IntSize(296, 160)
+
+        val result = settle(anchor, panel, visible, offset = DpOffset(0.dp, 40.dp), topAligned = true)
+
+        assertEquals(anchor.top, result.panelBounds.top)
     }
 }

@@ -151,8 +151,15 @@ data class CreateRequest(
     val parentSessionId: String? = null,
     /** Explicit per-turn MCP server IDs (including empty list to disable all); null lets the runtime fall back to defaults. */
     val mcpServerIds: List<String>? = null,
+    /** Display only: the picked attachments' previews, so the first bubble draws local pictures. */
+    val previews: List<MessageAttachment> = emptyList(),
     /** Draft title for an attachment-only first turn, whose text is empty; the runtime refuses an empty title (iOS `session.newTitle`). */
     val title: String? = null,
+    /** The selected agent's kind, carried so the outbox can send the first turn after creating. */
+    val cliType: String? = null,
+    val agentType: String? = null,
+    /** The capability's reasoning-config id for the first turn (iOS `send.choice.reasoningEffortConfigId`). */
+    val reasoningEffortConfigId: String? = null,
 ) {
     /** The title to show before the cloud session lands: the shown prompt, else the wire text, else the draft title. */
     val optimisticTitle: String
@@ -185,4 +192,10 @@ data class RecentRunConfig(val machineId: String, val selection: RunSelection, v
 /** Device-local, per account + workspace: the last selection on each computer and recent configurations, newest first. */
 data class RunConfigPrefs(val machines: Map<String, RunSelection> = emptyMap(), val recents: List<RecentRunConfig> = emptyList())
 /** [reason]: the runtime's refusal (`free_session_limit_reached`, …) when [state] is `rejected`. */
-data class CreationReceipt(val sessionId: String, val state: String, val reason: String? = null, val rpcAccepted: Boolean? = null)
+data class CreationReceipt(
+    val sessionId: String,
+    val state: String,
+    val reason: String? = null,
+    /** The server's session when the runtime returned it (iOS `result.session`). */
+    val session: CatalogSession? = null,
+)

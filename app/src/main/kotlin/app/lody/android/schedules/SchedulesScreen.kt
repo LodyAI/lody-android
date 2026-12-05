@@ -425,7 +425,7 @@ private fun ScheduleRow(
                 Text(status.detail, style = type.footnote, color = colors.warningDefault, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = colors.bgOverlay) {
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             for (action in actions.filter { it != "delete" }) {
                 val (label, icon) = when (action) {
                     "run" -> R.string.schedules_run to LodyIcons.Play

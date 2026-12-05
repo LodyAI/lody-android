@@ -28,7 +28,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lody.android.R
@@ -41,6 +46,7 @@ import app.lody.android.home.Avatar
 import app.lody.android.runtime.MessageAuthor
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -86,6 +92,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import app.lody.android.designsystem.LodyLayout
 import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySpacing
+import app.lody.android.designsystem.LodyTextButton
 import app.lody.android.designsystem.LodyTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -863,157 +870,227 @@ private fun UserTurn(
     // Pictures the server can address render as tiles; the viewer pages through them.
     val images = entry.attachments.mapNotNull { it.turnImage }
     var imageViewer by rememberSaveable(entry.id) { mutableStateOf<Int?>(null) }
+    // Picked pictures whose upload has not finished keep their local bytes; one viewer pages through them.
+    val localImages = remember(entry.attachments) {
+        entry.attachments.filter { it.turnImage == null && it.image && it.localUri != null }
+            .mapIndexedNotNull { index, attachment -> attachment.localPicture(index) }
+    }
+    var localViewer by rememberSaveable(entry.id) { mutableStateOf<Int?>(null) }
     // One quote block's full snapshot in a sheet, selectable and copyable.
     var selecting by remember(entry.id) { mutableStateOf<String?>(null) }
     val segments = remember(entry.text, entry.references, entry.quotes) { MessageQuotes.segments(entry.text, entry.references, entry.quotes) }
     val clipboard = LocalClipboardManager.current
     selecting?.let { snapshot -> QuoteSnapshotSheet(snapshot) { selecting = null } }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = LodySpacing.sm)
-            .padding(top = LodySpacing.lg, bottom = LodySpacing.xl),
-        horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm, Alignment.End),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Column(Modifier.weight(1f, fill = false).combinedClickable(onClick = {}, onLongClick = { menu = true }), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
-            Row(
-                Modifier.height(UserHeaderHeight).padding(end = LodySpacing.xs),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
-            ) {
-                DeliveryMark(entry.delivery)
-                if (entry.delivery == Delivery.Waiting) Text(stringResource(R.string.chat_delivery_waiting_connection), style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
-                if (entry.delivery == Delivery.Unknown) Text(stringResource(R.string.chat_delivery_unknown), style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
-                if (entry.who.time.isNotEmpty()) Text(entry.who.time, style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
-                if (sourceSession != null) {
-                    val openSourceLabel = stringResource(R.string.chat_message_author_source)
-                    val sourceTitle = sourceSession.title.trim()
-                    val displayLabel = sourceTitle.ifEmpty { openSourceLabel }
-                    val accessibleLabel = if (sourceTitle.isEmpty()) openSourceLabel else "$openSourceLabel: $sourceTitle"
-                    Row(
-                        Modifier
-                            .widthIn(max = 132.dp)
-                            .clip(RoundedCornerShape(LodyRadius.sm))
-                            .semantics { contentDescription = accessibleLabel }
-                            .clickable(role = Role.Button) { navigateSession(sourceSession.id) }
-                            .padding(horizontal = LodySpacing.xxs),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Icon(LodyIcons.CornerLeftUp, contentDescription = null, tint = colors.textTertiary, modifier = Modifier.size(12.dp))
-                        Text(displayLabel, style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BoxWithConstraints {
+        // iOS measures the whole user label at the width the bubble actually gets; the row's
+        // horizontal insets, the avatar and one gap come off the window width first, so a phone
+        // bubble measures at roughly 320 dp rather than the tablet's 648 dp cap.
+        val columnWidth = (maxWidth - LodySpacing.sm - LodySpacing.sm - LodySpacing.sm - UserAvatarSize)
+            .coerceAtLeast(0.dp)
+        val textWidthDp = (minOf(columnWidth, LodyLayout.readableMaxWidth) - LodySpacing.lg - LodySpacing.lg)
+            .coerceAtLeast(0.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = LodySpacing.sm)
+                .padding(top = LodySpacing.lg, bottom = LodySpacing.xl),
+            horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm, Alignment.End),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(Modifier.weight(1f, fill = false).combinedClickable(onClick = {}, onLongClick = { menu = true }), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+                Row(
+                    Modifier.height(UserHeaderHeight).padding(end = LodySpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+                ) {
+                    DeliveryMark(entry.delivery)
+                    if (entry.delivery == Delivery.Waiting) Text(stringResource(R.string.chat_delivery_waiting_connection), style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
+                    if (entry.delivery == Delivery.Unknown) Text(stringResource(R.string.chat_delivery_unknown), style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
+                    if (entry.who.time.isNotEmpty()) Text(entry.who.time, style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
+                    if (sourceSession != null) {
+                        val openSourceLabel = stringResource(R.string.chat_message_author_source)
+                        val sourceTitle = sourceSession.title.trim()
+                        val displayLabel = sourceTitle.ifEmpty { openSourceLabel }
+                        val accessibleLabel = if (sourceTitle.isEmpty()) openSourceLabel else "$openSourceLabel: $sourceTitle"
+                        Row(
+                            Modifier
+                                .widthIn(max = 132.dp)
+                                .clip(RoundedCornerShape(LodyRadius.sm))
+                                .semantics { contentDescription = accessibleLabel }
+                                .clickable(role = Role.Button) { navigateSession(sourceSession.id) }
+                                .padding(horizontal = LodySpacing.xxs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(LodyIcons.CornerLeftUp, contentDescription = null, tint = colors.textTertiary, modifier = Modifier.size(12.dp))
+                            Text(displayLabel, style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("\u00B7", style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
                     }
-                    Text("\u00B7", style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
-                }
-                Text(
-                    entry.who.name,
-                    style = LodyTheme.typography.footnote,
-                    color = colors.textTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = if (sourceSession != null) Modifier.widthIn(max = 120.dp) else Modifier,
-                )
-            }
-            if (onRetryPending != null) {
-                androidx.compose.material3.TextButton(onClick = { onRetryPending(entry.id) }) {
                     Text(
-                        stringResource(if (entry.delivery == Delivery.Unknown) R.string.chat_recover_action else R.string.chat_retry),
+                        entry.who.name,
                         style = LodyTheme.typography.footnote,
+                        color = colors.textTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (sourceSession != null) Modifier.widthIn(max = 120.dp) else Modifier,
                     )
                 }
-            }
-            if (entry.delivery == Delivery.Unknown && onForgetPending != null) {
-                androidx.compose.material3.TextButton(onClick = { onForgetPending(entry.id) }) {
-                    Text(stringResource(R.string.chat_forget_action), style = LodyTheme.typography.footnote)
-                }
-            }
-            // Attachments sit above the bubble, trailing-aligned: a picture tile when its bytes
-            // are addressable, otherwise a name + kind chip.
-            if (entry.attachments.isNotEmpty()) {
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
-                    Modifier.widthIn(max = LodyLayout.readableMaxWidth),
-                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
-                ) {
-                    val files = LocalSessionFiles.current
-                    var picture = 0
-                    entry.attachments.forEach { attachment ->
-                        val image = attachment.turnImage
-                        if (image != null) {
-                            // Open by position: structurally equal images must not all page to the first.
-                            val index = picture++
-                            AttachmentImageTile(image, onClick = { imageViewer = index })
-                        } else {
-                            val file = attachment.file
-                            val opens = files != null && file != null
-                            AttachmentChip(
-                                attachment.name, attachment.image,
-                                if (opens) Modifier.clip(RoundedCornerShape(LodyRadius.md)).clickable(role = Role.Button) { files!!.open(file!!) } else Modifier,
-                                trailing = if (opens && file!!.id in files!!.busy) ({ app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodyIconSize.sm)) }) else null,
-                            )
-                        }
-                    }
-                }
-            }
-            val bubble = Modifier
-                .widthIn(max = LodyLayout.readableMaxWidth)
-                .background(colors.fillSecondary, RoundedCornerShape(UserBubbleRadius))
-                .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.lg)
-            val lines = if (expanded) Int.MAX_VALUE else 6
-            if (entry.quotes.isEmpty()) {
-                if (entry.text.isNotBlank()) ReferenceText(entry.text, entry.references, lines, { if (!expanded) overflowing = it }, bubble)
-            } else Column(bubble) {
-                // Quote blocks read as their snapshot (bar, secondary ink, three lines); a tap opens it whole.
-                segments.forEachIndexed { index, segment ->
-                    val gap = Modifier.padding(top = when {
-                        index == 0 -> 0.dp
-                        segment is MessageQuotes.Segment.Plain && segment.comment -> LodySpacing.xs
-                        else -> LodySpacing.md
-                    })
-                    when (segment) {
-                        is MessageQuotes.Segment.Plain -> ReferenceText(segment.text, segment.references, lines, { if (!expanded && it) overflowing = true }, gap)
-                        is MessageQuotes.Segment.Quote -> QuoteSnapshot(
-                            segment.snapshot,
-                            gap.clip(RoundedCornerShape(LodyRadius.sm)).combinedClickable(onClick = { selecting = segment.snapshot }, onLongClick = { menu = true }),
-                            maxLines = 3,
+                if (onRetryPending != null) {
+                    androidx.compose.material3.TextButton(onClick = { onRetryPending(entry.id) }) {
+                        Text(
+                            stringResource(if (entry.delivery == Delivery.Unknown) R.string.chat_recover_action else R.string.chat_retry),
+                            style = LodyTheme.typography.footnote,
                         )
                     }
                 }
-            }
-            if (overflowing || expanded) app.lody.android.designsystem.LodyTextButton(onClick = { expanded = !expanded }) {
-                Text(stringResource(if (expanded) R.string.message_show_less else R.string.message_show_more), color = colors.textSecondary)
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.message_copy)) },
-                    leadingIcon = { Icon(LodyIcons.Copy, contentDescription = null) },
-                    enabled = entry.text.isNotBlank(),
-                    onClick = { clipboard.setText(AnnotatedString(entry.text)); menu = false },
+                if (entry.delivery == Delivery.Unknown && onForgetPending != null) {
+                    androidx.compose.material3.TextButton(onClick = { onForgetPending(entry.id) }) {
+                        Text(stringResource(R.string.chat_forget_action), style = LodyTheme.typography.footnote)
+                    }
+                }
+                // Attachments sit above the bubble, trailing-aligned: a picture tile when its bytes
+                // are addressable — or still held locally from the picker — otherwise a name + kind chip.
+                if (entry.attachments.isNotEmpty()) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        Modifier.widthIn(max = LodyLayout.readableMaxWidth),
+                        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+                    ) {
+                        val files = LocalSessionFiles.current
+                        var picture = 0
+                        var localTile = 0
+                        entry.attachments.forEach { attachment ->
+                            val image = attachment.turnImage
+                            val local = attachment.localUri
+                            if (image != null) {
+                                // Open by position: structurally equal images must not all page to the first.
+                                val index = picture++
+                                AttachmentImageTile(image, onClick = { imageViewer = index })
+                            } else if (local != null && attachment.image) {
+                                val index = localTile++
+                                LocalAttachmentImageTile(
+                                    local, attachment.name,
+                                    fallback = { AttachmentChip(attachment.name, attachment.image) },
+                                    onClick = { localViewer = index },
+                                )
+                            } else {
+                                val file = attachment.file
+                                val opens = files != null && file != null
+                                AttachmentChip(
+                                    attachment.name, attachment.image,
+                                    if (opens) Modifier.clip(RoundedCornerShape(LodyRadius.md)).clickable(role = Role.Button) { files!!.open(file!!) } else Modifier,
+                                    trailing = if (opens && file!!.id in files!!.busy) ({ app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodyIconSize.sm)) }) else null,
+                                )
+                            }
+                        }
+                    }
+                }
+                val bubble = Modifier
+                    .widthIn(max = LodyLayout.readableMaxWidth)
+                    .clip(RoundedCornerShape(UserBubbleRadius))
+                    .background(colors.fillSecondary, RoundedCornerShape(UserBubbleRadius))
+                val lines = if (expanded) Int.MAX_VALUE else 6
+                // A quoted turn is measured as one label, as iOS clips the whole user label: the quote
+                // preview, the text and each comment share one six-line budget, so a long quote cannot
+                // push the collapsed bubble past six lines without Show more.
+                val density = LocalDensity.current
+                val measurer = rememberTextMeasurer()
+                val textWidth = with(density) { textWidthDp.roundToPx() }
+                val quoteWidth = MessageQuotes.quoteTextWidth(textWidth, with(density) { (QuoteBarWidth + LodySpacing.sm).roundToPx() })
+                val readingStyle = LodyTheme.typography.reading
+                val lineCounts = if (entry.quotes.isEmpty() || expanded) emptyList() else remember(segments, textWidth, quoteWidth, density.fontScale, readingStyle) {
+                    segments.map { segment ->
+                        val (shown, width) = when (segment) {
+                            // References render in Medium, which is wider; measure the same spans the
+                            // label draws so the six-line split lands on the rendered line count.
+                            is MessageQuotes.Segment.Plain -> referencedText(segment.text, segment.references) to textWidth
+                            is MessageQuotes.Segment.Quote -> AnnotatedString(MessageQuotes.preview(segment.snapshot)) to quoteWidth
+                        }
+                        measurer.measure(shown, style = readingStyle, constraints = Constraints(maxWidth = width)).lineCount
+                    }
+                }
+                val plainLines = if (expanded || entry.quotes.isNotEmpty() || entry.text.isBlank()) 0 else remember(entry.text, entry.references, textWidth, density.fontScale, readingStyle) {
+                    measurer.measure(referencedText(entry.text, entry.references), style = readingStyle, constraints = Constraints(maxWidth = textWidth)).lineCount
+                }
+                val caps = if (lineCounts.isEmpty()) emptyList() else MessageQuotes.collapsedLineCaps(lineCounts)
+                // Measured before layout, so the disclosure and the bubble's width are settled on the
+                // first frame instead of snapping wider when `onTextLayout` reports overflow.
+                val cut = if (entry.quotes.isEmpty()) !expanded && plainLines > lines else lineCounts.indices.any { (caps.getOrNull(it) ?: 0) < lineCounts[it] }
+                val disclosureShown = overflowing || cut || expanded
+                // iOS insets the text 10 pt from the bubble and lets the 44 pt disclosure row reach
+                // the bubble's bottom edge, so the control hugs the gray background.
+                val body = Modifier.padding(
+                    start = LodySpacing.lg, end = LodySpacing.lg, top = LodySpacing.lg,
+                    bottom = if (disclosureShown) 0.dp else LodySpacing.lg,
                 )
-                // Editing resends text alone, so a turn with quotes is not offered for it.
-                if (entry.id == actions.editable && entry.quotes.isEmpty()) DropdownMenuItem(
-                    text = { Text(stringResource(R.string.message_edit)) },
-                    leadingIcon = { Icon(LodyIcons.Edit, contentDescription = null) },
-                    onClick = { menu = false; actions.edit(entry.id) },
-                )
+                val disclosure: @Composable () -> Unit = {
+                    if (disclosureShown) UserMessageDisclosure(expanded) { expanded = !expanded }
+                }
+                if (entry.quotes.isEmpty()) {
+                    if (entry.text.isNotBlank()) Column(bubble) {
+                        ReferenceText(entry.text, entry.references, lines, { if (!expanded) overflowing = it }, body)
+                        disclosure()
+                    }
+                } else Column(bubble) {
+                    // Quote blocks read as their snapshot (bar, secondary ink, iOS's preview), and a
+                    // tap opens the whole snapshot in a sheet.
+                    Column(body) {
+                        segments.forEachIndexed { index, segment ->
+                            val cap = if (expanded) Int.MAX_VALUE else caps.getOrNull(index) ?: return@forEachIndexed
+                            val gap = Modifier.padding(top = when {
+                                index == 0 -> 0.dp
+                                segment is MessageQuotes.Segment.Plain && segment.comment -> LodySpacing.xs
+                                else -> LodySpacing.md
+                            })
+                            when (segment) {
+                                is MessageQuotes.Segment.Plain -> ReferenceText(segment.text, segment.references, cap, { if (!expanded && it) overflowing = true }, gap)
+                                is MessageQuotes.Segment.Quote -> QuoteSnapshot(
+                                    MessageQuotes.preview(segment.snapshot),
+                                    gap.clip(RoundedCornerShape(LodyRadius.sm)).combinedClickable(onClick = { selecting = segment.snapshot }, onLongClick = { menu = true }),
+                                    maxLines = cap,
+                                    linked = true,
+                                    onOverflow = { if (!expanded && it) overflowing = true },
+                                )
+                            }
+                        }
+                    }
+                    disclosure()
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.message_copy)) },
+                        leadingIcon = { Icon(LodyIcons.Copy, contentDescription = null) },
+                        enabled = entry.text.isNotBlank(),
+                        onClick = { clipboard.setText(AnnotatedString(entry.text)); menu = false },
+                    )
+                    // Editing resends text alone, so a turn with quotes is not offered for it.
+                    if (entry.id == actions.editable && entry.quotes.isEmpty()) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.message_edit)) },
+                        leadingIcon = { Icon(LodyIcons.Edit, contentDescription = null) },
+                        onClick = { menu = false; actions.edit(entry.id) },
+                    )
+                }
             }
-        }
-        // Beside the bubble's top: past the header line and the gap under it.
-        if (agentAuthor != null) {
-            AgentAuthorAvatar(
-                author = agentAuthor,
-                sourceSession = sourceSession,
-                onNavigateSession = navigateSession,
-                modifier = Modifier.padding(top = UserHeaderHeight + LodySpacing.xs),
-            )
-        } else {
-            Avatar(entry.who.image, entry.who.name, UserAvatarSize, Modifier.padding(top = UserHeaderHeight + LodySpacing.xs))
+            // Beside the bubble's top: past the header line and the gap under it.
+            if (agentAuthor != null) {
+                AgentAuthorAvatar(
+                    author = agentAuthor,
+                    sourceSession = sourceSession,
+                    onNavigateSession = navigateSession,
+                    modifier = Modifier.padding(top = UserHeaderHeight + LodySpacing.xs),
+                )
+            } else {
+                Avatar(entry.who.image, entry.who.name, UserAvatarSize, Modifier.padding(top = UserHeaderHeight + LodySpacing.xs))
+            }
         }
     }
     imageViewer?.takeIf { it in images.indices }?.let { start ->
         ImageViewer(images, start) { imageViewer = null }
+    }
+    localViewer?.takeIf { it in localImages.indices }?.let { start ->
+        PendingImageViewer(localImages, start) { localViewer = null }
     }
 }
 
@@ -1122,19 +1199,47 @@ private fun AgentAuthorAvatar(
     }
 }
 
+/**
+ * iOS's in-bubble disclosure for a folded user message: small secondary "Show more" / "Show less"
+ * at the bubble's trailing edge, flush with the gray background's bottom edge. The text button
+ * keeps the ripple on the label instead of across the whole row.
+ */
+@Composable
+private fun UserMessageDisclosure(expanded: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = LodySpacing.sm).padding(horizontal = LodySpacing.lg),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        LodyTextButton(onClick = onToggle) {
+            Text(
+                stringResource(if (expanded) R.string.message_show_less else R.string.message_show_more),
+                style = LodyTheme.typography.captionRegular,
+                color = LodyTheme.colors.textSecondary,
+            )
+        }
+    }
+}
+
+/** [text] with its references in Medium (and [color], when given), as the label draws it. */
+private fun referencedText(
+    text: String,
+    references: List<app.lody.android.runtime.MessageReference>,
+    color: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
+) = buildAnnotatedString {
+    append(text)
+    references.forEach { reference ->
+        if (reference.start >= 0 && reference.end <= length && reference.end > reference.start)
+            addStyle(SpanStyle(color = color, fontWeight = FontWeight.Medium), reference.start, reference.end)
+    }
+}
+
 /** User text with its references read as the composer's chips: accent text on a rounded capsule behind each line's run. */
 @Composable
 private fun ReferenceText(text: String, references: List<app.lody.android.runtime.MessageReference>, maxLines: Int, onOverflow: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val colors = LodyTheme.colors
     var layout by remember(text) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     Text(
-        androidx.compose.ui.text.buildAnnotatedString {
-            append(text)
-            references.forEach { reference ->
-                if (reference.start >= 0 && reference.end <= length && reference.end > reference.start)
-                    addStyle(androidx.compose.ui.text.SpanStyle(color = colors.accentOnSubtle, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), reference.start, reference.end)
-            }
-        },
+        referencedText(text, references, colors.accentOnSubtle),
         style = LodyTheme.typography.reading,
         color = colors.textPrimary,
         maxLines = maxLines,

@@ -419,7 +419,7 @@
     <string name="files_error_folder">Не удалось прочитать эту папку. Возможно, компьютер не в сети.</string>
     <string name="files_empty_folder">Эта папка пуста.</string>
     <string name="files_truncated">Показаны только первые 2 000 элементов.</string>
-    <string name="files_markdown_only">Предпросмотр пока доступен только для файлов Markdown и HTML.</string>
+    <string name="files_markdown_only">Предпросмотр пока доступен только для файлов Markdown, HTML и изображений.</string>
     <string name="files_error_too_large">Файл слишком большой для предпросмотра.</string>
     <string name="files_error_not_found">Этот файл больше не существует.</string>
     <string name="files_error_permission">Компьютер не разрешает чтение этого файла.</string>

@@ -22,7 +22,6 @@ open class LodyApplication : Application() {
     lateinit var cloud: CatalogRepository
         private set
     lateinit var creation: app.lody.android.create.CreationService
-    val submissions by lazy { app.lody.android.create.CreationSubmissions(applicationScope) { scope, request -> creation.create(scope, request) } }
     val sessionOutbox by lazy {
         app.lody.android.chat.SessionOutbox(
             this, applicationScope, cloud.state,
@@ -34,6 +33,9 @@ open class LodyApplication : Application() {
             },
             send = { scope, request ->
                 runtimeOwner.use(scope) { it.execute(RuntimeCommand.SendText(request)) as RuntimeResult.Sent }
+            },
+            create = { scope, request ->
+                runtimeOwner.use(scope) { (it.execute(RuntimeCommand.CreateSession(request)) as RuntimeResult.Created).value }
             },
             retryPending = { scope, sessionId, inputId ->
                 runtimeOwner.use(scope) {
@@ -141,6 +143,7 @@ open class LodyApplication : Application() {
             if (::notifications.isInitialized) notifications.clear()
             pendingSessionLinks.value = null
             app.lody.android.chat.ComposerDrafts.clear(this)
+            app.lody.android.chat.SessionAttachmentUploads.clearImports(this)
             app.lody.android.chat.ChatShareImageExporter.clearCache(this)
             app.lody.android.chat.LocalAttachmentImages.clear()
             sessionOutbox.clear()
@@ -148,7 +151,6 @@ open class LodyApplication : Application() {
             if (::todaySnapshots.isInitialized) applicationScope.launch { todaySnapshots.clear() }
             previewCache.clearAll()
             prepared = null
-            submissions.activate(null)
             cloud.disconnect()
         }
         account.onClearLocal = {
@@ -165,6 +167,8 @@ open class LodyApplication : Application() {
         }
         today = app.lody.android.today.RuntimeTodayService(runtimeOwner, account, todaySnapshots)
         cloud = CatalogRepository(account, runtimeOwner, applicationScope, cache) { scope, grant -> prepared = scope to grant }
+        // Keep the copies a restored pending turn still needs; only unreferenced ones expire.
+        app.lody.android.chat.SessionAttachmentUploads.pruneStaleImports(this, sessionOutbox.referencedImports())
         notifications = app.lody.android.notifications.PushNotifications(this, account, applicationScope)
         ProcessLifecycleOwner.get().lifecycle.addObserver(notifications)
         ProcessLifecycleOwner.get().lifecycle.addObserver(RuntimeLifecycle(runtimeOwner, applicationScope, NetworkAvailability(this).available) {

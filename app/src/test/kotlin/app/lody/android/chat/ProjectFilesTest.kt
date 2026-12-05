@@ -39,20 +39,20 @@ class ProjectFilesTest {
     }
 
     @Test fun markdownLinksResolveComputerPathsAndLeaveWebAndSourceLinksAlone() {
-        assertEquals("docs/setup.md", ProjectFiles.linkedMarkdown("docs/index.md", "setup.md#install"))
-        assertEquals("README.md", ProjectFiles.linkedMarkdown("docs/index.md", "../README.md"))
-        assertEquals("docs/guides/My Guide.md", ProjectFiles.linkedMarkdown("docs/index.md", "./guides/My%20Guide.md?plain=1"))
-        assertEquals("../outside.md", ProjectFiles.linkedMarkdown("README.md", "../outside.md"))
-        assertEquals("/tmp/notes.md", ProjectFiles.linkedMarkdown("README.md", "/tmp/notes.md"))
-        assertEquals("/tmp/report.md", ProjectFiles.linkedMarkdown("README.md", "/tmp/report.md:12"))
-        assertEquals("docs/guide.md", ProjectFiles.linkedMarkdown("docs/index.md", "guide.md:L20C4"))
-        assertEquals("/tmp/detail.html", ProjectFiles.linkedMarkdown("/tmp/reports/summary.md", "../detail.html"))
-        assertEquals("/tmp/page.html", ProjectFiles.linkedMarkdown("README.md", "file:///tmp/page.html"))
-        assertEquals("~/notes/todo.md", ProjectFiles.linkedMarkdown("README.md", "~/notes/todo.md"))
-        assertNull(ProjectFiles.linkedMarkdown("README.md", "https://example.com/a.md"))
-        assertNull(ProjectFiles.linkedMarkdown("README.md", "mailto:someone@example.com"))
-        assertNull(ProjectFiles.linkedMarkdown("README.md", "src/main.kt"))
-        assertNull(ProjectFiles.linkedMarkdown("README.md", "#section"))
+        assertEquals("docs/setup.md", ProjectFiles.linkedFile("docs/index.md", "setup.md#install"))
+        assertEquals("README.md", ProjectFiles.linkedFile("docs/index.md", "../README.md"))
+        assertEquals("docs/guides/My Guide.md", ProjectFiles.linkedFile("docs/index.md", "./guides/My%20Guide.md?plain=1"))
+        assertEquals("../outside.md", ProjectFiles.linkedFile("README.md", "../outside.md"))
+        assertEquals("/tmp/notes.md", ProjectFiles.linkedFile("README.md", "/tmp/notes.md"))
+        assertEquals("/tmp/report.md", ProjectFiles.linkedFile("README.md", "/tmp/report.md:12"))
+        assertEquals("docs/guide.md", ProjectFiles.linkedFile("docs/index.md", "guide.md:L20C4"))
+        assertEquals("/tmp/detail.html", ProjectFiles.linkedFile("/tmp/reports/summary.md", "../detail.html"))
+        assertEquals("/tmp/page.html", ProjectFiles.linkedFile("README.md", "file:///tmp/page.html"))
+        assertEquals("~/notes/todo.md", ProjectFiles.linkedFile("README.md", "~/notes/todo.md"))
+        assertNull(ProjectFiles.linkedFile("README.md", "https://example.com/a.md"))
+        assertNull(ProjectFiles.linkedFile("README.md", "mailto:someone@example.com"))
+        assertNull(ProjectFiles.linkedFile("README.md", "src/main.kt"))
+        assertNull(ProjectFiles.linkedFile("README.md", "#section"))
     }
 
     @Test fun everyFilePreviewV3ErrorCodeMapsToASpecificString() {

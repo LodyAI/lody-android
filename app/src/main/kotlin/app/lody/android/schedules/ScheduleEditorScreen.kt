@@ -533,7 +533,7 @@ private fun <T> Choice(label: String, value: String, options: List<Pair<T, Strin
                 Text(value, style = LodyTheme.typography.body, color = if (enabled) colors.textSecondary else colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = LodyLayout.readableMaxWidth / 3))
                 if (active) Glyph(LodyIcons.Expand, colors.iconTertiary, LodyIconSize.sm)
             }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = colors.bgOverlay) {
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 options.forEach { (option, name) ->
                     DropdownMenuItem(
                         text = { Text(name, style = LodyTheme.typography.body, color = colors.textPrimary) },

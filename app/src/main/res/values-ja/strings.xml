@@ -377,7 +377,7 @@
     <string name="files_error_folder">このフォルダを読み込めませんでした。コンピューターがオフラインの可能性があります。</string>
     <string name="files_empty_folder">このフォルダは空です。</string>
     <string name="files_truncated">最初の 2,000 件のみ表示しています。</string>
-    <string name="files_markdown_only">現在プレビューできるのは Markdown と HTML ファイルのみです。</string>
+    <string name="files_markdown_only">現在プレビューできるのは Markdown、HTML、画像ファイルのみです。</string>
     <string name="files_error_too_large">ファイルが大きすぎるためプレビューできません。</string>
     <string name="files_error_not_found">このファイルは存在しません。</string>
     <string name="files_error_permission">コンピューターでこのファイルの読み取りが許可されていません。</string>

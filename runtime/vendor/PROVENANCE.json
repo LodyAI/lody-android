@@ -879,6 +879,42 @@
     ],
     "note": "Tracks bounded per-session transient rpcDeliveredTurns on machine RPC acceptance (session/dispatch-turn, session/steer, session/edit-and-resend) with immediate foreground re-emit, and projects a display-only delivered overlay on pending / pending_apply user entries when RPC-acked, steer-accepted, or already replied to by an assistant turn without mutating durable CRDT status. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
   },
+  "transcriptDuplicateIdHardening": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "32c2234fe12eff6b0fea5058cb27595df30deeac",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/286",
+    "files": [
+      "src/runtime/project.ts",
+      "src/runtime/operation-presentation.ts"
+    ],
+    "note": "Deduplicates projected entry IDs across history and activeQueued, deduplicates itemIds within entries and subagent runs (guarding empty/duplicate toolCallId), coerces scalar fields and permission options in project.ts, and guards missing/duplicate deliveryId, status, and item.error in operation-presentation.ts. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
+  },
+  "createSessionReadinessWait": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "66130de87245f27368c3d322f623febb035a27df",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/285",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/sessions.ts",
+      "src/runtime/handlers/sessions.ts",
+      "src/runtime/index.ts"
+    ],
+    "note": "Tracks active LoroRepo reconnecting transitions in state.catchingUp (clearing immediately on error while down or disconnected), adds bounded waitCatchUp for meta and target machineId in createSession and createTab, and introduces CreateSessionRejectReason (metadata_not_ready, machine_not_ready, connection_switched) so transient wake/bootstrap timing is distinguished from permanent selection rejection. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
+  },
+  "unseenFailedTabAttention": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "bd502f72dbd5dd5b4c9fb105900b2a1c5a6dc720",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/287",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/sessions.ts",
+      "src/models/catalog.ts",
+      "src/protocol/catalog.ts",
+      "src/runtime/archive-session.ts",
+      "src/runtime/handlers/sessions.ts"
+    ],
+    "note": "Projects `lastSeenFailedUserMsgId` from `:meta` onto `SessionCatalogItem` and extends `markSessionRead` with optional `seenFailedUserMsgId` (validating that at least one of `lastReadAt` or `seenFailedUserMsgId` is supplied) so clients can retire viewed failed turns without requiring a new turn in the failed tab. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
+  },
   "unreadSessionPrefetch": {
     "repository": "LodyAI/lody-ios",
     "commit": "d61db51f8cc7ed89054201aadf70c8ec5c5167f8",

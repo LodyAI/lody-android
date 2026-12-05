@@ -320,7 +320,6 @@ internal fun ChatQueueSheet(
                                         DropdownMenu(
                                             expanded = menuExpanded,
                                             onDismissRequest = { menuExpanded = false },
-                                            containerColor = colors.bgOverlay,
                                         ) {
                                             val canSteerRow = running && canSteerNow && row.canSteer &&
                                                 (nativeSteerAvailable || row.id == firstSteerableId || row.paused)

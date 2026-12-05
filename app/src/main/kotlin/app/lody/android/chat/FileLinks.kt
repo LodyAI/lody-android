@@ -1,12 +1,12 @@
 package app.lody.android.chat
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -45,7 +45,6 @@ import org.intellij.markdown.lexer.MarkdownLexer
  * links, fragments and queries are not file links.
  */
 internal data class ChatFileLink(val path: String, val line: Int?) {
-    val isMarkdown: Boolean get() = ProjectFiles.isMarkdown(path)
     val isPreviewable: Boolean get() = ProjectFiles.isPreviewable(path)
     val name: String get() = path.trimEnd('/').substringAfterLast('/')
 
@@ -56,20 +55,19 @@ internal data class ChatFileLink(val path: String, val line: Int?) {
         private val scheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
         private val fileUrl = Regex("^file://(?:localhost)?/", RegexOption.IGNORE_CASE)
 
-        private val bareDomainTlds = setOf("com", "org", "net", "io", "dev", "app", "co", "ai", "gov", "edu", "info")
-
         /**
-         * Web `matchWholeFilePath` for inline code, narrowed to Markdown, the only type the native
-         * preview opens: the whole span must be one file path. Native clients have no session file
-         * index to confirm relative paths, so a missing file shows the preview's not-found state.
+         * Web `matchWholeFilePath` for inline code: the whole span must be one file path the
+         * native preview can open (Markdown, HTML, an image). Native clients have no session
+         * file index to confirm relative paths, so a missing file shows the preview's
+         * not-found state.
          */
-        fun markdownCode(code: String): String? {
+        fun inlineCodePath(code: String): String? {
             val value = code.trim()
             if (value.isEmpty() || value.any { it.isWhitespace() }) return null
-            val link = parse(value)?.takeIf { it.isMarkdown } ?: return null
+            val link = parse(value) ?: return null
+            if (!link.isPreviewable) return null
             // `example.com/readme.md` is an unschemed URL, not a file.
-            val first = link.path.substringBefore('/')
-            if ('/' in link.path && '.' in first && first.substringAfterLast('.').lowercase() in bareDomainTlds) return null
+            if (ProjectFiles.looksLikeBareDomain(link.path)) return null
             return value
         }
 
@@ -501,6 +499,11 @@ private fun ASTNode.insideLink(): Boolean {
 private fun ASTNode.insideCodeSpan(): Boolean =
     generateSequence(parent) { it.parent }.any { it.type == MarkdownElementTypes.CODE_SPAN }
 
+private fun ASTNode.insideCodeBlock(): Boolean =
+    generateSequence(parent) { it.parent }.any {
+        it.type == MarkdownElementTypes.CODE_BLOCK || it.type == MarkdownElementTypes.CODE_FENCE
+    }
+
 private fun ASTNode.unescapedText(content: String): String =
     EntityConverter.replaceEntities(getTextInNode(content), processEntities = false, processEscapes = true)
 
@@ -532,7 +535,7 @@ internal class TranscriptMarkdownNodeAnnotator(
                 val insideLink = child.insideLink()
                 val code = extractInlineCodeText(content, child)
                 if (!insideLink) {
-                    val path = ChatFileLink.markdownCode(code)
+                    val path = ChatFileLink.inlineCodePath(code)
                     if (path != null) {
                         withLink(LinkAnnotation.Url(path, linkStyle)) {
                             appendInlineContent(FILE_ICON, "\uD83D\uDCC4")
@@ -606,6 +609,25 @@ internal class TranscriptMarkdownNodeAnnotator(
                 false
             }
 
+            // A bare path in prose ("截图：/tmp/a.png（局部）") links like web's
+            // `splitTextIntoFilePathSegments`; URLs are already the renderer's own links.
+            MarkdownTokenTypes.TEXT -> {
+                if (child.insideLink() || child.insideCodeSpan() || child.insideCodeBlock()) return false
+                val segments = ProjectFiles.textSegments(child.unescapedText(content))
+                if (segments.none { it is TextPathSegment.Path }) return false
+                segments.forEach { segment ->
+                    when (segment) {
+                        is TextPathSegment.Text -> append(segment.value)
+                        is TextPathSegment.Path -> withLink(LinkAnnotation.Url(segment.path, linkStyle)) {
+                            appendInlineContent(FILE_ICON, "📄")
+                            append(" ")
+                            append(segment.path)
+                        }
+                    }
+                }
+                true
+            }
+
             MarkdownElementTypes.INLINE_LINK -> {
                 val destination = child.findChildOfType(MarkdownElementTypes.LINK_DESTINATION)?.getTextInNode(content)?.toString()
                     ?.removePrefix("<")?.removeSuffix(">") ?: return false
@@ -641,12 +663,7 @@ internal fun transcriptMarkdownAnnotator(
     }
 }
 
-/**
- * Transcript Markdown draws a file link like web `AgentFileLink`: a file glyph and the link
- * text as plain link-coloured prose (an inline-code label loses its code chrome), both inside
- * one link whose URL is the authored destination, so the surrounding `UriHandler` opens it.
- * Whole-span inline-code public URLs keep monospace and inline-code pill styling with link colour.
- */
+/** Transcript Markdown draws file links like web `AgentFileLink`; see [transcriptMarkdownAnnotator]. */
 @Composable
 internal fun rememberFileLinkMarkdown(
     inlineCodeStyle: SpanStyle? = null,

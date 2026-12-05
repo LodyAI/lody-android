@@ -53,6 +53,8 @@ android {
 
     buildFeatures { compose = true; buildConfig = true }
 
+    testOptions { unitTests.isIncludeAndroidResources = true }
+
     buildTypes {
         create("m3e") {
             initWith(getByName("debug"))
@@ -107,6 +109,8 @@ dependencies {
     implementation(libs.markdown.renderer.code)
     implementation(libs.androidsvg)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.test.core)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)
 }

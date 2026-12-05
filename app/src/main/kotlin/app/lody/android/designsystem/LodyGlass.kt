@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -43,6 +44,7 @@ import androidx.compose.ui.node.requireGraphicsContext
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -103,17 +105,32 @@ internal fun LayoutCoordinates.isInside(ancestor: LayoutCoordinates): Boolean {
     return false
 }
 
-/** Glass behind this element's bounds in [shape]; the shadow and outer line reach past them. */
-internal fun Modifier.lodyGlass(backdrop: LodyBackdrop?, shape: Shape, page: Color, night: Boolean, press: Float = 0f): Modifier =
-    this then GlassElement(backdrop, shape, page, night, press)
+/**
+ * Glass behind this element's bounds (or [bounds] within the element's fixed backing container so
+ * animated shapes do not reallocate GPU layers every frame) in [shape]; the shadow and outer line
+ * reach past them.
+ */
+internal fun Modifier.lodyGlass(
+    backdrop: LodyBackdrop?,
+    shape: Shape,
+    page: Color,
+    night: Boolean,
+    press: Float = 0f,
+    bounds: (() -> Rect)? = null,
+): Modifier = this then GlassElement(backdrop, shape, page, night, press, bounds)
 
 /**
  * A selection lying in the glass around it, as the system's tab bar draws one: the finished glass
  * under it, blurred by 2 dp within its bounds and passed through the system's selection matrix,
  * a step darker by day and nearly black by night. Outside glass it is a plain [fallback] fill.
  */
-internal fun Modifier.lodyGlassMark(shape: Shape, fallback: Color, night: Boolean, alpha: () -> Float = { 1f }): Modifier =
-    this then MarkElement(shape, fallback, night, alpha)
+internal fun Modifier.lodyGlassMark(
+    shape: Shape,
+    fallback: Color,
+    night: Boolean,
+    alpha: () -> Float = { 1f },
+    layerSize: IntSize? = null,
+): Modifier = this then MarkElement(shape, fallback, night, alpha, layerSize)
 
 private val LocalGlassNode = modifierLocalOf<GlassNode?> { null }
 
@@ -233,15 +250,18 @@ private data class GlassElement(
     val page: Color,
     val night: Boolean,
     val press: Float,
+    val bounds: (() -> Rect)?,
 ) : ModifierNodeElement<GlassNode>() {
-    override fun create() = GlassNode(backdrop, shape, page, night, press)
+    override fun create() = GlassNode(backdrop, shape, page, night, press, bounds)
     override fun update(node: GlassNode) {
-        if (node.shape != shape || node.night != night) node.uniformsFor = Size.Unspecified
+        if (node.night != night) node.layoutFor = Size.Unspecified
+        if (node.shape != shape || node.night != night || node.bounds !== bounds) node.boxFor = Rect.Zero
         node.backdrop = backdrop
         node.shape = shape
         node.page = page
         node.night = night
         node.press = press
+        node.bounds = bounds
         node.invalidateDraw()
     }
     override fun InspectorInfo.inspectableProperties() { name = "lodyGlass" }
@@ -252,16 +272,25 @@ private class Cell(val layer: GraphicsLayer) {
     val box = FloatArray(4)
     var scale = Optics.CELL
     val used get() = box[2] > 0f
+    private var lastTopLeft = IntOffset(Int.MIN_VALUE, Int.MIN_VALUE)
+    private var lastBlurRadius = Float.NaN
 
     @RequiresApi(Build.VERSION_CODES.S)
     fun place(left: Int, top: Int, width: Int, height: Int, sigmaDp: Float, scale: Int, density: Float) {
         this.scale = scale
         box[0] = left.toFloat(); box[1] = top.toFloat(); box[2] = width.toFloat(); box[3] = height.toFloat()
-        layer.topLeft = IntOffset(left, top)
+        val topLeft = IntOffset(left, top)
+        if (topLeft != lastTopLeft) {
+            lastTopLeft = topLeft
+            layer.topLeft = topLeft
+        }
         val radius = Optics.radius(Optics.cellSigma(sigmaDp * density, scale))
-        layer.renderEffect = if (radius > 0.05f) {
-            android.graphics.RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP).asComposeRenderEffect()
-        } else null
+        if (radius != lastBlurRadius) {
+            lastBlurRadius = radius
+            layer.renderEffect = if (radius > 0.05f) {
+                android.graphics.RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP).asComposeRenderEffect()
+            } else null
+        }
     }
 
     fun clear() = box.fill(0f)
@@ -273,6 +302,7 @@ private class GlassNode(
     var page: Color,
     var night: Boolean,
     var press: Float,
+    var bounds: (() -> Rect)?,
 ) : Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode, ModifierLocalModifierNode {
     override val providedValues = modifierLocalMapOf(LocalGlassNode to this)
 
@@ -287,8 +317,10 @@ private class GlassNode(
     private lateinit var high: Cell
     private lateinit var glow: Cell
     private lateinit var edge: Cell
+    private lateinit var cells: Array<Cell>
     private var shader: RuntimeShader? = null
-    var uniformsFor = Size.Unspecified
+    var layoutFor = Size.Unspecified
+    var boxFor = Rect.Zero
     private var veilFor = -1f
     var padPx = 0
         private set
@@ -305,7 +337,10 @@ private class GlassNode(
         half = layer()
         out = layer()
         fill = Cell(layer()); low = Cell(layer()); high = Cell(layer()); glow = Cell(layer()); edge = Cell(layer())
-        uniformsFor = Size.Unspecified
+        cells = arrayOf(fill, low, high, glow, edge)
+        layoutFor = Size.Unspecified
+        boxFor = Rect.Zero
+        veilFor = -1f
     }
 
     override fun onDetach() {
@@ -342,24 +377,38 @@ private class GlassNode(
             drawContent()
             return
         }
-        if (size != uniformsFor) layout()
+        val activeBounds = bounds?.invoke() ?: Rect(Offset.Zero, size)
+        if (activeBounds.width <= 0f || activeBounds.height <= 0f) {
+            drawContent()
+            return
+        }
+        if (size != layoutFor) layoutCells()
         val veil = press.coerceIn(0f, 1f) * if (night) Optics.PRESS_VEIL_NIGHT else Optics.PRESS_VEIL
-        if (veil != veilFor) {
-            val shader = checkNotNull(shader)
-            shader.setFloatUniform("veil", veil)
-            out.renderEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
-            veilFor = veil
+        if (activeBounds != boxFor || veil != veilFor) {
+            updateBoxUniforms(activeBounds, veil)
         }
         val offset = offsetInSource()
         lastOffset = offset
         record(offset)
-        translate(-padPx.toFloat(), -padPx.toFloat()) { drawLayer(out) }
+        val pad = padPx.toFloat()
+        if (bounds != null) {
+            clipRect(
+                activeBounds.left - pad,
+                activeBounds.top - pad,
+                activeBounds.right + pad,
+                activeBounds.bottom + pad,
+            ) {
+                translate(-pad, -pad) { drawLayer(out) }
+            }
+        } else {
+            translate(-pad, -pad) { drawLayer(out) }
+        }
         ready = true
         drawContent()
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private fun DrawScope.layout() {
+    private fun DrawScope.layoutCells() {
         val density = density
         val sideDp = size.minDimension / density
         val panel = Optics.panel(sideDp)
@@ -388,16 +437,8 @@ private class GlassNode(
         edge.place(0, second, cellWidth, cellHeight, Optics.EDGE_SIGMA_DP, Optics.CELL, density)
         outSize = IntSize(max(alignedWidth, (cellWidth + Optics.GAP) * 4), second + cellHeight + Optics.GAP)
 
-        val radius = when (val outline = shape.createOutline(size, layoutDirection, this)) {
-            is Outline.Rounded -> outline.roundRect.topLeftCornerRadius.x
-            is Outline.Rectangle -> 0f
-            is Outline.Generic -> 0f
-        }.coerceAtMost(size.minDimension / 2f)
         val shader = shader ?: RuntimeShader(GLASS_SHADER).also { shader = it }
         shader.setFloatUniform("source", width.toFloat(), height.toFloat())
-        shader.setFloatUniform("box", padPx.toFloat(), padPx.toFloat(), padPx + size.width, padPx + size.height)
-        shader.setFloatUniform("radius", radius)
-        shader.setFloatUniform("side", sideDp)
         shader.setFloatUniform("density", density)
         shader.setFloatUniform("night", if (night) 1f else 0f)
         shader.setFloatUniform("fillCell", fill.box)
@@ -406,10 +447,34 @@ private class GlassNode(
         shader.setFloatUniform("glowCell", glow.box)
         shader.setFloatUniform("edgeCell", edge.box)
         shader.setFloatUniform("sigmas", lowSigma, highSigma)
-        shader.setFloatUniform("veil", 0f)
+        layoutFor = size
+        boxFor = Rect.Zero
         veilFor = -1f
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun DrawScope.updateBoxUniforms(activeBounds: Rect, veil: Float) {
+        val shader = checkNotNull(shader)
+        val boxSize = activeBounds.size
+        val sideDp = boxSize.minDimension / density
+        val radius = when (val outline = shape.createOutline(boxSize, layoutDirection, this)) {
+            is Outline.Rounded -> outline.roundRect.topLeftCornerRadius.x
+            is Outline.Rectangle -> 0f
+            is Outline.Generic -> 0f
+        }.coerceAtMost(boxSize.minDimension / 2f)
+        shader.setFloatUniform(
+            "box",
+            padPx + activeBounds.left,
+            padPx + activeBounds.top,
+            padPx + activeBounds.right,
+            padPx + activeBounds.bottom,
+        )
+        shader.setFloatUniform("radius", radius)
+        shader.setFloatUniform("side", sideDp)
+        shader.setFloatUniform("veil", veil)
         out.renderEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
-        uniformsFor = size
+        boxFor = activeBounds
+        veilFor = veil
     }
 
     private fun DrawScope.record(offset: Offset?) {
@@ -424,8 +489,8 @@ private class GlassNode(
                 if (offset != null && backdrop != null) translate(pad - offset.x, pad - offset.y) { drawLayer(backdrop.layer) }
             }
         }
-        listOf(fill, low, high, glow, edge).forEach { cell ->
-            if (!cell.used) return@forEach
+        for (cell in cells) {
+            if (!cell.used) continue
             cell.layer.record(IntSize(cell.box[2].toInt(), cell.box[3].toInt())) {
                 scale(2f / cell.scale, 2f / cell.scale, pivot = Offset.Zero) { drawLayer(half) }
             }
@@ -434,30 +499,48 @@ private class GlassNode(
             clipRect(0f, 0f, sourceSize.width.toFloat(), sourceSize.height.toFloat()) {
                 scale(2f, 2f, pivot = Offset.Zero) { drawLayer(half) }
             }
-            listOf(fill, low, high, glow, edge).forEach { if (it.used) drawLayer(it.layer) }
+            for (cell in cells) {
+                if (cell.used) drawLayer(cell.layer)
+            }
         }
     }
 
     private fun align(value: Int, step: Int) = (value + step - 1) / step * step
 }
 
-private data class MarkElement(val shape: Shape, val fallback: Color, val night: Boolean, val alpha: () -> Float) : ModifierNodeElement<MarkNode>() {
-    override fun create() = MarkNode(shape, fallback, night, alpha)
+private data class MarkElement(
+    val shape: Shape,
+    val fallback: Color,
+    val night: Boolean,
+    val alpha: () -> Float,
+    val layerSize: IntSize?,
+) : ModifierNodeElement<MarkNode>() {
+    override fun create() = MarkNode(shape, fallback, night, alpha, layerSize)
     override fun update(node: MarkNode) {
         if (node.night != night) node.effectReady = false
         node.alpha = alpha
         node.shape = shape
         node.fallback = fallback
         node.night = night
+        node.layerSize = layerSize
         node.invalidateDraw()
     }
     override fun InspectorInfo.inspectableProperties() { name = "lodyGlassMark" }
 }
 
-private class MarkNode(var shape: Shape, var fallback: Color, var night: Boolean, var alpha: () -> Float) :
-    Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode, ModifierLocalModifierNode {
+private class MarkNode(
+    var shape: Shape,
+    var fallback: Color,
+    var night: Boolean,
+    var alpha: () -> Float,
+    var layerSize: IntSize?,
+) : Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode, ModifierLocalModifierNode {
     private var coordinates: LayoutCoordinates? = null
     private var layer: GraphicsLayer? = null
+    private val cachedPath = Path()
+    private var cachedPathSize = Size.Unspecified
+    private var cachedPathDirection: LayoutDirection? = null
+    private var cachedPathShape: Shape? = null
     var effectReady = false
 
     override fun onAttach() {
@@ -504,12 +587,22 @@ private class MarkNode(var shape: Shape, var fallback: Color, var night: Boolean
         val offset = glassCoordinates.localPositionOf(own, Offset.Zero)
         val pad = glass.padPx.toFloat()
         val out = glass.out
-        layer.record(IntSize(ceil(size.width).toInt(), ceil(size.height).toInt())) {
+        val neededW = ceil(size.width).toInt().coerceAtLeast(1)
+        val neededH = ceil(size.height).toInt().coerceAtLeast(1)
+        val recordSize = layerSize?.let { IntSize(max(it.width, neededW), max(it.height, neededH)) }
+            ?: IntSize(neededW, neededH)
+        layer.record(recordSize) {
             translate(-offset.x - pad, -offset.y - pad) { drawLayer(out) }
         }
-        val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@draw)) }
+        if (size != cachedPathSize || layoutDirection != cachedPathDirection || shape != cachedPathShape) {
+            cachedPath.reset()
+            cachedPath.addOutline(shape.createOutline(size, layoutDirection, this@draw))
+            cachedPathSize = size
+            cachedPathDirection = layoutDirection
+            cachedPathShape = shape
+        }
         layer.alpha = shown
-        clipPath(path) { drawLayer(layer) }
+        clipPath(cachedPath) { drawLayer(layer) }
         drawContent()
     }
 }

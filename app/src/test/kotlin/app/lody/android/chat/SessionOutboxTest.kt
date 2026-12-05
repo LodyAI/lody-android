@@ -54,6 +54,27 @@ class SessionOutboxTest {
         phase = phase,
     )
 
+    @Test fun dismissingADeletedSessionDropsItsPendingRecord() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val storage = MemoryStorage()
+        val outbox = SessionOutbox(
+            storage = storage,
+            tasks = CoroutineScope(dispatcher),
+            catalog = MutableStateFlow(CatalogState()),
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> RuntimeResult.Sent("unknown", null) },
+        )
+        outbox.submit(record("unknown"))
+        assertNotNull(outbox.record(testScope, "s1"))
+
+        outbox.dismiss(testScope, setOf("s1"))
+
+        assertNull(outbox.record(testScope, "s1"))
+        assertTrue(storage.entries.isEmpty())
+        dispatcher.scheduler.advanceUntilIdle()
+    }
+
     @Test fun reconcileCoversEveryAuthoritativePendingInputState() {
         val unknown = record("unknown", "orig-id")
         assertTrue(unknown.blocksInput)
@@ -241,5 +262,105 @@ class SessionOutboxTest {
         val reconciled = reconcileOutboxRecord(record("unknown", "reconciled-turn"), "accepted")!!
         assertEquals(false, reconciled.rpcAccepted)
         assertEquals(Delivery.Sent, reconciled.delivery(sessionLive = true))
+    }
+
+    @Test fun restoredPreviewsKeepTheLocalPickImageForTheWaitingBubble() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val storage = MemoryStorage()
+        val preview = app.lody.android.runtime.MessageAttachment(
+            "7502.jpg", image = true, localUri = "content://media/picker/0/7502",
+        )
+        fun outbox() = SessionOutbox(
+            storage = storage,
+            tasks = CoroutineScope(dispatcher),
+            catalog = MutableStateFlow(CatalogState()),
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> RuntimeResult.Sent("not_sent", null) },
+        )
+        outbox().submit(record("waiting", "waiting-turn").copy(previews = listOf(preview)))
+
+        // A process restart restores the pending bubble with the picked bytes still addressable.
+        assertEquals(listOf(preview), outbox().record(testScope, "s1")?.previews)
+    }
+
+    @Test fun transientCreationReadinessRejectionsRetryWithBoundedBackoffAndPermanentRejectionsFailImmediately() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val catalog = MutableStateFlow(CatalogState(workspace = Workspace("workspace", "Workspace"), phase = ConnectionPhase.LIVE))
+        val sleeps = mutableListOf<Long>()
+        var attempts = 0
+        var sends = 0
+        val outbox = SessionOutbox(
+            storage = MemoryStorage(),
+            tasks = CoroutineScope(dispatcher),
+            catalog = catalog,
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> sends++; RuntimeResult.Sent("accepted") },
+            create = { _, req ->
+                attempts++
+                when (attempts) {
+                    1 -> app.lody.android.runtime.CreationReceipt(req.sessionId, "rejected", "machine_not_ready")
+                    2 -> app.lody.android.runtime.CreationReceipt(req.sessionId, "rejected", "connection_switched")
+                    else -> app.lody.android.runtime.CreationReceipt(req.sessionId, "created")
+                }
+            },
+            sleep = { ms -> sleeps += ms },
+        )
+        val request = app.lody.android.runtime.CreateRequest(
+            sessionId = "s-retry", turnId = "t-retry", projectId = null, machineId = "m1",
+            agentConfigId = "a1", text = "hello", branch = null, worktree = false,
+            modelId = null, modeId = null, effort = null, cliType = "builtin", agentType = "codex",
+        )
+        outbox.submitCreation(testScope, request)
+        assertEquals(3, attempts)
+        assertEquals(listOf(500L, 1_500L), sleeps)
+        assertEquals(1, sends)
+        assertEquals("sent", outbox.record(testScope, "s-retry")?.phase)
+        assertNull(outbox.record(testScope, "s-retry")?.creation)
+
+        // Persistent metadata_not_ready exhausts the bounded retry budget and fails cleanly.
+        val exhaustedSleeps = mutableListOf<Long>()
+        var exhaustedAttempts = 0
+        val failingOutbox = SessionOutbox(
+            storage = MemoryStorage(),
+            tasks = CoroutineScope(dispatcher),
+            catalog = catalog,
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> RuntimeResult.Sent("accepted") },
+            create = { _, req ->
+                exhaustedAttempts++
+                app.lody.android.runtime.CreationReceipt(req.sessionId, "rejected", "metadata_not_ready")
+            },
+            sleep = { ms -> exhaustedSleeps += ms },
+        )
+        failingOutbox.submitCreation(testScope, request.copy(sessionId = "s-exhaust", turnId = "t-exhaust"))
+        assertEquals(1 + SessionOutbox.MAX_CREATION_RETRIES, exhaustedAttempts)
+        assertEquals(SessionOutbox.CREATION_RETRY_BACKOFF_MS.toList(), exhaustedSleeps)
+        assertEquals("failed", failingOutbox.record(testScope, "s-exhaust")?.phase)
+        assertEquals("metadata_not_ready", failingOutbox.record(testScope, "s-exhaust")?.reason)
+        assertNotNull(failingOutbox.record(testScope, "s-exhaust")?.creation)
+
+        // A permanent reason-less rejection fails immediately without automatic retry.
+        val permanentSleeps = mutableListOf<Long>()
+        var permanentAttempts = 0
+        val permanentOutbox = SessionOutbox(
+            storage = MemoryStorage(),
+            tasks = CoroutineScope(dispatcher),
+            catalog = catalog,
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> RuntimeResult.Sent("accepted") },
+            create = { _, req ->
+                permanentAttempts++
+                app.lody.android.runtime.CreationReceipt(req.sessionId, "rejected", null)
+            },
+            sleep = { ms -> permanentSleeps += ms },
+        )
+        permanentOutbox.submitCreation(testScope, request.copy(sessionId = "s-perm", turnId = "t-perm"))
+        assertEquals(1, permanentAttempts)
+        assertTrue(permanentSleeps.isEmpty())
+        assertEquals("failed", permanentOutbox.record(testScope, "s-perm")?.phase)
     }
 }

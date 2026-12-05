@@ -278,9 +278,7 @@ private fun openPendingFile(context: Context, item: PendingAttachment, scope: Co
             Toast.makeText(context, R.string.chat_file_no_app, Toast.LENGTH_SHORT).show()
         }
     }
-    try {
-        launchUri(item.uri)
-    } catch (_: SecurityException) {
+    fun copyAndLaunch() {
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
@@ -323,6 +321,14 @@ private fun openPendingFile(context: Context, item: PendingAttachment, scope: Co
                 LocalCopyOutcome.Unavailable -> Toast.makeText(context, R.string.chat_file_error_unavailable, Toast.LENGTH_SHORT).show()
             }
         }
+    }
+    // A copied pick is a private cache file the chooser cannot read (and a bare `file://` would
+    // trip StrictMode), so hand out the FileProvider copy instead. Picker URIs carry their grant.
+    if (item.uri.scheme == "file") copyAndLaunch()
+    else try {
+        launchUri(item.uri)
+    } catch (_: SecurityException) {
+        copyAndLaunch()
     }
 }
 

@@ -162,6 +162,49 @@ internal fun AttachmentImageTile(image: TurnImage, onClick: () -> Unit, modifier
 private val AttachmentTileWidth = 112.dp
 private val AttachmentTileHeight = 76.dp
 
+/**
+ * A picture the device still holds from the picker: the same compact tile as [AttachmentImageTile],
+ * drawn through [LocalAttachmentImages] while the upload is on its way (iOS `ChatImageCell`'s
+ * `localImageURI`). Bytes that cannot be read hand the slot to [fallback], the name + kind chip.
+ */
+@Composable
+internal fun LocalAttachmentImageTile(
+    uri: String, name: String, modifier: Modifier = Modifier, fallback: @Composable () -> Unit, onClick: () -> Unit,
+) {
+    val resolver = LocalContext.current.contentResolver
+    val parsed = remember(uri) { Uri.parse(uri) }
+    var bitmap by remember(uri) { mutableStateOf(LocalAttachmentImages.cached(parsed, full = false)) }
+    var failed by remember(uri) { mutableStateOf(false) }
+    LaunchedEffect(uri) {
+        if (bitmap != null) return@LaunchedEffect
+        failed = false
+        bitmap = try {
+            LocalAttachmentImages.bitmap(resolver, parsed, full = false)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+            null
+        }
+    }
+    if (failed) { fallback(); return }
+    val label = stringResource(R.string.chat_image_label, name)
+    val open = stringResource(R.string.chat_image_open)
+    Box(
+        modifier
+            .size(AttachmentTileWidth, AttachmentTileHeight)
+            .clip(CardShape)
+            .background(imageCardSurfaceColor(LodyTheme.colors))
+            .border(0.5.dp, LodyTheme.colors.borderSubtle, CardShape)
+            .semantics { contentDescription = label }
+            .clickable(enabled = bitmap != null, onClickLabel = open, role = Role.Image, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        if (bitmap == null) CircularProgressIndicator(Modifier.size(LodyIconSize.md), strokeWidth = 2.dp, color = LodyTheme.colors.iconSecondary)
+    }
+}
+
 /** How many cards of a stack are drawn; the rest wait behind, loaded as they come up. */
 private const val VisibleDepth = 3
 

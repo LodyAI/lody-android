@@ -51,7 +51,6 @@ class CreationLoadingTest {
                 check(!fail) { "offline fixture" }
                 return options("Refreshed assistant")
             }
-            override suspend fun create(scope: RuntimeScope, request: CreateRequest): CreationReceipt = error("No send expected")
         }
         ActivityScenario.launch(CreateSessionProbeActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->

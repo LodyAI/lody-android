@@ -1,6 +1,14 @@
 package app.lody.android.chat
 
 import app.lody.android.designsystem.LodyIconButton as IconButton
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.os.Build
+import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -8,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,9 +29,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -39,6 +51,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
@@ -55,40 +70,69 @@ import app.lody.android.designsystem.LodyTheme
 import app.lody.android.runtime.CatalogSession
 import app.lody.android.runtime.DirectoryListing
 import app.lody.android.runtime.FileContent
+import java.io.ByteArrayInputStream
+import java.nio.ByteBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
  * Browse files (conversation More, iOS `FilesController` / `FileContentController`): the
- * session's local project folder by folder, and a Markdown file rendered (with a Source toggle).
- * Other files are listed but not opened yet. Pure path rules live here and are unit tested.
+ * session's local project folder by folder, a Markdown file rendered (with a Source toggle),
+ * an HTML file sandboxed, and an image decoded. Other files are listed but not opened yet.
+ * Pure path rules live here and are unit tested.
  */
 internal object ProjectFiles {
     private val markdownExtensions = setOf("md", "markdown", "mdx")
+    private val htmlExtensions = setOf("html", "htm")
+    private val imageExtensions = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
+    // BitmapFactory gained HEIF in API 28 and AVIF in API 31, as `SessionAttachments.isImage`.
+    private val api28ImageExtensions = setOf("heic", "heif")
+    private val api31ImageExtensions = setOf("avif")
+    private val bareDomainTlds = setOf("com", "org", "net", "io", "dev", "app", "co", "ai", "gov", "edu", "info")
 
     /** Only a live local-project conversation can be browsed: `listDir` lists the local project. */
     fun browsable(session: CatalogSession?, creating: Boolean): Boolean =
         session != null && !creating && !session.archived && session.projectId.substringAfter(":local:", "").isNotEmpty() &&
             session.projectId.substringBefore(":local:").isNotEmpty()
 
-    fun isMarkdown(path: String): Boolean = path.substringAfterLast('/').substringAfterLast('.', "").lowercase() in markdownExtensions
+    fun isMarkdown(path: String): Boolean = extension(path) in markdownExtensions
 
-    fun isHtml(path: String): Boolean = path.substringAfterLast('/').substringAfterLast('.', "").lowercase() in setOf("html", "htm")
+    fun isHtml(path: String): Boolean = extension(path) in htmlExtensions
 
-    /** Files the sheet renders: Markdown natively, HTML in the sandboxed [HtmlFilePreview]. */
-    fun isPreviewable(path: String): Boolean = isMarkdown(path) || isHtml(path)
+    /** Raster images the sheet decodes from the binary body the runtime returns. */
+    fun isImage(path: String, sdkInt: Int = Build.VERSION.SDK_INT): Boolean {
+        val ext = extension(path)
+        return ext in imageExtensions ||
+            (sdkInt >= Build.VERSION_CODES.P && ext in api28ImageExtensions) ||
+            (sdkInt >= Build.VERSION_CODES.S && ext in api31ImageExtensions)
+    }
+
+    /** Files the sheet renders: Markdown natively, HTML in the sandboxed [HtmlFilePreview], images decoded. */
+    fun isPreviewable(path: String): Boolean = isMarkdown(path) || isHtml(path) || isImage(path)
+
+    /**
+     * `example.com/readme.md` is an unschemed URL: a dotted first segment with a known TLD is
+     * never a file path, as web `looksLikeBareDomain`.
+     */
+    fun looksLikeBareDomain(path: String): Boolean {
+        if ('/' !in path) return false
+        val first = path.substringBefore('/')
+        return '.' in first && first.substringAfterLast('.').lowercase() in bareDomainTlds
+    }
+
+    private fun extension(path: String): String = path.substringAfterLast('/').substringAfterLast('.', "").lowercase()
 
     fun join(folder: String, name: String): String = if (folder.isEmpty()) name else "$folder/$name"
 
     /**
-     * A link in [from] resolved to a computer Markdown or HTML path, as iOS `openLink`: query,
-     * fragment and `:line` / `:Lline` anchors dropped via [ChatFileLink.parse], `file://`
+     * A link in [from] resolved to a computer Markdown, HTML or image path, as iOS `openLink`:
+     * query, fragment and `:line` / `:Lline` anchors dropped via [ChatFileLink.parse], `file://`
      * rewritten to its computer path, absolute and `~/` paths preserved, and relative links
      * resolved against [from]'s folder while retaining leading `..` segments for computer-side
      * authorization; web schemes and non-previewable files return null.
      */
-    fun linkedMarkdown(from: String, href: String): String? {
+    fun linkedFile(from: String, href: String): String? {
         val withoutQueryOrFragment = href.trim().substringBefore('#').substringBefore('?')
         val decoded = ChatFileLink.parse(withoutQueryOrFragment)?.path ?: return null
         val raw = when {
@@ -163,6 +207,77 @@ internal object ProjectFiles {
         }
         return fallback
     }
+
+    // Web `linkify-file-paths.ts`: one greedy run of path-ish characters, plus an optional
+    // GitHub/VSCode/colon line suffix. Whitespace and CJK are excluded, so a candidate stops
+    // at word and sentence boundaries.
+    private val textCandidate = Regex(
+        """(?:[A-Za-z]:[\\/]|~/|[\\/]{1,2}|\.{1,2}[\\/])?[A-Za-z0-9._-]+(?:[\\/][A-Za-z0-9._-]+)*(?:#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:L?\d+(?:C\d+)?(?::\d+)?)?""",
+    )
+    private val trailingPunctuation = Regex("""[.,;:!?'")\]}>，。！？；：、）】」』》“”‘’]+$""")
+
+    /**
+     * Split prose into text and file-path segments, as web `splitTextIntoFilePathSegments`.
+     * Only paths the native preview can open become links. Deliberately conservative: prose
+     * needs a separator AND an extension, so `and/or`, `Math.max`, `Node.js`, URLs and
+     * unpreviewable source paths stay text.
+     */
+    fun textSegments(text: String): List<TextPathSegment> {
+        val segments = mutableListOf<TextPathSegment>()
+        var cursor = 0
+        for (match in textCandidate.findAll(text)) {
+            val start = match.range.first
+            // A candidate must start at a token boundary. Web only drops the tail after `@`, but
+            // a wrong link opens the wrong file, so Android also rejects the tail of an unschemed
+            // URL or port (`localhost:3000/a.png`), an email, `$HOME/a.md` or `~user/a.md`.
+            // `~/` is part of the candidate, so a home-rooted path still links whole.
+            if (start > 0 && continuesToken(text, start)) continue
+            val path = stripTrailingPunctuation(match.value)
+            if (path.isEmpty() || !isProsePath(path)) continue
+            if (start > cursor) segments += TextPathSegment.Text(text.substring(cursor, start))
+            segments += TextPathSegment.Path(path)
+            cursor = start + path.length
+        }
+        if (cursor < text.length) segments += TextPathSegment.Text(text.substring(cursor))
+        return segments
+    }
+
+    /** A character that can continue the token a candidate starts in; CJK stays a boundary. */
+    private fun continuesToken(text: String, start: Int): Boolean {
+        val previous = text[start - 1]
+        if (previous == '@' || previous == '$' || previous == '~' || previous == '}' ||
+            previous == '/' || previous == '\\' || previous == '.' || previous == '_' ||
+            previous == '-' || previous in '0'..'9' || previous in 'a'..'z' || previous in 'A'..'Z'
+        ) return true
+        if (!previous.isLetterOrDigit()) return false
+        // A non-ASCII path segment is not a boundary: `/Users/我/截图/v2.png` must not link its
+        // `/v2.png` tail, while a CJK character ending prose (`见/tmp/a.png`) still is one.
+        var index = start - 1
+        while (index >= 0 && text[index].isLetterOrDigit()) index--
+        if (index < 0) return false
+        val beforeSegment = text[index]
+        return beforeSegment == '/' || beforeSegment == '\\' || beforeSegment == '.' ||
+            beforeSegment == '_' || beforeSegment == '-' ||
+            beforeSegment in '0'..'9' || beforeSegment in 'a'..'z' || beforeSegment in 'A'..'Z'
+    }
+
+    private fun isProsePath(value: String): Boolean {
+        val link = ChatFileLink.parse(value) ?: return false
+        if (!link.isPreviewable || '/' !in link.path) return false
+        val name = link.path.substringAfterLast('/')
+        val dot = name.lastIndexOf('.')
+        val hasExtension = dot > 0 && dot < name.length - 1
+        return hasExtension && !looksLikeBareDomain(link.path)
+    }
+
+    private fun stripTrailingPunctuation(value: String): String =
+        trailingPunctuation.find(value)?.let { value.substring(0, it.range.first) } ?: value
+}
+
+/** One run of prose or a detected file path, as web `FilePathTextSegment`. */
+internal sealed interface TextPathSegment {
+    data class Text(val value: String) : TextPathSegment
+    data class Path(val path: String) : TextPathSegment
 }
 
 private sealed interface FilesPage {
@@ -285,7 +400,7 @@ private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListi
                         else -> Segment.Middle
                     }
                     val target = ProjectFiles.join(path, entry.name)
-                    val opens = entry.directory || ProjectFiles.isMarkdown(entry.name)
+                    val opens = entry.directory || ProjectFiles.isPreviewable(entry.name)
                     Row(
                         Modifier.cardSegment(segment).fillMaxWidth().heightIn(min = 48.dp)
                             .then(if (opens) Modifier.clickable(role = Role.Button) { open(if (entry.directory) FilesPage.Folder(target) else FilesPage.File(target)) } else Modifier)
@@ -303,7 +418,7 @@ private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListi
                 item(key = "footer") {
                     val notes = listOfNotNull(
                         stringResource(R.string.files_truncated).takeIf { current.value.truncated },
-                        stringResource(R.string.files_markdown_only).takeIf { entries.any { !it.directory && !ProjectFiles.isMarkdown(it.name) } },
+                        stringResource(R.string.files_markdown_only).takeIf { entries.any { !it.directory && !ProjectFiles.isPreviewable(it.name) } },
                     )
                     if (notes.isNotEmpty()) Text(notes.joinToString("\n"), style = type.caption, color = colors.textTertiary,
                         modifier = Modifier.padding(horizontal = TranscriptMargin + LodySpacing.md, vertical = LodySpacing.sm))
@@ -313,7 +428,82 @@ private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListi
     }
 }
 
-private data class MarkdownFile(val blocks: List<String>, val lines: List<String>, val text: String)
+private data class FileBody(
+    val blocks: List<String>,
+    val lines: List<String>,
+    val text: String,
+    val image: ImageBitmap? = null,
+)
+
+/** The longest side a preview decodes at; a larger screenshot is sampled down rather than OOM. */
+private const val MaxImageSide = 4096
+
+/**
+ * Decode the binary body the runtime returns for an image; a corrupt body is not a preview.
+ * `ImageDecoder` (API 28+) also decodes HEIF/AVIF and applies EXIF orientation; the
+ * `BitmapFactory` fallback turns a phone photo upright itself, as a browser or `UIImage` would.
+ */
+private fun decodeImage(file: FileContent.Binary): ImageBitmap? {
+    if (file.base64.isEmpty()) return null
+    // A huge but well-compressed image can still exceed the heap while decoding: both the base64
+    // bytes and the bitmap can throw, which is an Error, so it must be caught here or it kills
+    // the process.
+    return try {
+        val bytes = Base64.decode(file.base64, Base64.DEFAULT)
+        (decodeWithImageDecoder(bytes) ?: decodeWithBitmapFactory(bytes))?.asImageBitmap()
+    } catch (_: OutOfMemoryError) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
+
+/** Exact target sizing instead of `inSampleSize` steps, and orientation already applied. */
+private fun decodeWithImageDecoder(bytes: ByteArray): Bitmap? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+    return try {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val (width, height) = LocalAttachmentImages.scaledDimensions(info.size.width, info.size.height, MaxImageSide)
+            if (width > 0 && height > 0) decoder.setTargetSize(width, height)
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+}
+
+@SuppressLint("ExifInterface")
+private fun decodeWithBitmapFactory(bytes: ByteArray): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / sample > MaxImageSide || bounds.outHeight / sample > MaxImageSide) sample *= 2
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.let { upright(it, bytes) }
+}
+
+/** Apply the EXIF orientation [BitmapFactory] drops, reusing the composer's orientation helpers. */
+@SuppressLint("ExifInterface")
+private fun upright(bitmap: Bitmap, bytes: ByteArray): Bitmap {
+    val orientation = runCatching {
+        ByteArrayInputStream(bytes).use {
+            ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    val degrees = LocalAttachmentImages.exifRotationDegrees(orientation)
+    val flip = LocalAttachmentImages.exifFlipHorizontal(orientation)
+    if (degrees == 0f && !flip) return bitmap
+    val matrix = Matrix().apply {
+        if (degrees != 0f) postRotate(degrees)
+        if (flip) postScale(-1f, 1f)
+    }
+    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
+        if (it !== bitmap) bitmap.recycle()
+    }
+}
 
 @Composable
 private fun FilePage(path: String, readFile: suspend (String) -> FileContent, back: (() -> Unit)?, openExternal: (String) -> Unit, openFile: (String) -> Unit) {
@@ -321,7 +511,7 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
     val type = LodyTheme.typography
     var attempt by remember(path) { mutableIntStateOf(0) }
     var source by remember(path) { mutableStateOf(false) }
-    var state by remember(path) { mutableStateOf<Loaded<MarkdownFile>>(Loaded.Loading) }
+    var state by remember(path) { mutableStateOf<Loaded<FileBody>>(Loaded.Loading) }
     var error by remember(path) { mutableStateOf<Int?>(null) }
     val html = remember(path) { ProjectFiles.isHtml(path) }
     LaunchedEffect(path, attempt) {
@@ -330,23 +520,32 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
         state = try {
             when (val file = readFile(path)) {
                 is FileContent.Text -> Loaded.Ready(withContext(Dispatchers.Default) {
-                    MarkdownFile(if (html) emptyList() else MarkdownBlockSplitter.split(file.text), file.text.lines(), file.text)
+                    FileBody(if (html) emptyList() else MarkdownBlockSplitter.split(file.text), file.text.lines(), file.text)
                 })
-                is FileContent.Binary -> { error = R.string.files_error_binary; Loaded.Failed }
+                is FileContent.Binary -> {
+                    val image = if (ProjectFiles.isImage(path)) withContext(Dispatchers.Default) { decodeImage(file) } else null
+                    if (image != null) Loaded.Ready(FileBody(emptyList(), emptyList(), "", image))
+                    else {
+                        // An image that will not decode is not a "not text" binary.
+                        error = if (ProjectFiles.isImage(path)) R.string.files_error_decode else R.string.files_error_binary
+                        Loaded.Failed
+                    }
+                }
                 is FileContent.Failed -> { error = ProjectFiles.errorMessage(file.code); Loaded.Failed }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error = ProjectFiles.errorMessage(failure); Loaded.Failed }
     }
     PageHeader(path.substringAfterLast('/'), path.substringBeforeLast('/', ""), back) {
-        if (state is Loaded.Ready) TextButton(onClick = { source = !source }) {
+        val ready = state as? Loaded.Ready<FileBody>
+        if (ready != null && ready.value.image == null) TextButton(onClick = { source = !source }) {
             Text(stringResource(if (source) R.string.files_preview else R.string.files_source))
         }
     }
     val links = remember(path, openExternal, openFile) {
         object : UriHandler {
             override fun openUri(uri: String) {
-                val linked = ProjectFiles.linkedMarkdown(path, uri)
+                val linked = ProjectFiles.linkedFile(path, uri)
                 when {
                     linked != null -> openFile(linked)
                     Regex("^(https?|mailto):", RegexOption.IGNORE_CASE).containsMatchIn(uri) -> openExternal(uri)
@@ -357,27 +556,44 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
     when (val current = state) {
         Loaded.Loading -> Centered { LodyLoadingIndicator(Modifier.size(LodySize.controlLg)) }
         Loaded.Failed -> Notice(stringResource(error ?: R.string.files_error_read)) { attempt++ }
-        is Loaded.Ready -> if (source) {
-            val code = type.footnote.copy(fontFamily = type.code.fontFamily)
-            SelectionContainer {
-                LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = TranscriptMargin, end = TranscriptMargin, bottom = LodySpacing.xl)) {
-                    itemsIndexed(current.value.lines) { _, line -> Text(line, style = code, color = colors.textPrimary) }
-                }
-            }
-        } else if (html) {
-            HtmlFilePreview(path, current.value.text, readFile, Modifier.fillMaxSize())
-        } else if (current.value.blocks.isEmpty()) {
-            Notice(stringResource(R.string.files_empty_file), null)
-        } else CompositionLocalProvider(LocalUriHandler provides links) {
-            SelectionContainer {
-                LazyColumn(
-                    Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(start = TranscriptMargin, end = TranscriptMargin, bottom = LodySpacing.xl),
+        is Loaded.Ready -> {
+            val body = current.value
+            when {
+                body.image != null -> Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(TranscriptMargin),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    val blocks = current.value.blocks
-                    itemsIndexed(blocks) { index, block ->
-                        val spacing = markdownBlockSpacing(blocks, index, trailingBottomDp = 8)
-                        MarkdownBlock(block, Modifier.padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp))
+                    Image(
+                        body.image,
+                        contentDescription = path.substringAfterLast('/'),
+                        // Cap at the image's logical size, as web `maxWidth: 100%`: a small
+                        // image is not stretched to the sheet, a large one fits its width.
+                        modifier = Modifier.widthIn(max = body.image.width.dp).fillMaxWidth(),
+                        contentScale = ContentScale.FillWidth,
+                    )
+                }
+                source -> {
+                    val code = type.footnote.copy(fontFamily = type.code.fontFamily)
+                    SelectionContainer {
+                        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = TranscriptMargin, end = TranscriptMargin, bottom = LodySpacing.xl)) {
+                            itemsIndexed(body.lines) { _, line -> Text(line, style = code, color = colors.textPrimary) }
+                        }
+                    }
+                }
+                html -> HtmlFilePreview(path, body.text, readFile, Modifier.fillMaxSize())
+                body.blocks.isEmpty() -> Notice(stringResource(R.string.files_empty_file), null)
+                else -> CompositionLocalProvider(LocalUriHandler provides links) {
+                    SelectionContainer {
+                        LazyColumn(
+                            Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(start = TranscriptMargin, end = TranscriptMargin, bottom = LodySpacing.xl),
+                        ) {
+                            val blocks = body.blocks
+                            itemsIndexed(blocks) { index, block ->
+                                val spacing = markdownBlockSpacing(blocks, index, trailingBottomDp = 8)
+                                MarkdownBlock(block, Modifier.padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp))
+                            }
+                        }
                     }
                 }
             }

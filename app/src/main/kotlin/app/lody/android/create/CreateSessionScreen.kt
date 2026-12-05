@@ -23,6 +23,7 @@ import app.lody.android.chat.ComposerAddMenu
 import app.lody.android.chat.ComposerAttachmentStrip
 import app.lody.android.chat.ComposerMcpState
 import app.lody.android.chat.PendingAttachment
+import app.lody.android.chat.preview
 import app.lody.android.chat.SessionAttachmentUploads
 import app.lody.android.chat.SessionMcpSelection
 import app.lody.android.designsystem.shadow
@@ -214,17 +215,30 @@ fun CreateSessionScreen(
     val resources = androidx.compose.ui.platform.LocalResources.current
     val attachLimit = stringResource(R.string.chat_attach_limit)
     var attachMenu by remember { mutableStateOf(false) }
+    // Only a plaintext composer keeps picked pictures on disk for its waiting bubble (iOS temp copy).
+    val attachmentImports = remember(context, persistDraft) {
+        if (persistDraft) SessionAttachmentUploads.importsDir(context) else null
+    }
     val addAttachments: (List<android.net.Uri>, Boolean) -> Unit = { uris, image ->
         scope.launch {
             val picked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                uris.mapNotNull { uri ->
-                    try { SessionAttachmentUploads.describe(context.contentResolver, uri, image) }
-                    catch (_: Exception) { null }
+                val described = mutableListOf<PendingAttachment>()
+                for (uri in uris) {
+                    try {
+                        SessionAttachmentUploads.describe(context.contentResolver, uri, image, imports = attachmentImports)?.let(described::add)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                    }
                 }
+                described
             }
             val oversized = picked.filter(SessionAttachmentUploads::oversized)
             val merged = attachments + (picked - oversized.toSet())
             val kept = merged.filter { it.image }.take(8) + merged.filter { !it.image }.take(8)
+            val keptIds = kept.mapTo(mutableSetOf()) { it.id }
+            val dropped = picked.filterNot { it.id in keptIds }
+            attachmentImports?.let { dir -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { SessionAttachmentUploads.discard(dropped, dir) } }
             attachments = merged.filter { it in kept }
             if (oversized.isNotEmpty()) snackbar.showSnackbar(resources.getString(R.string.chat_attach_too_large, SessionAttachmentUploads.FILE_LIMIT_MB, oversized.first().name))
             else if (kept.size < merged.size) snackbar.showSnackbar(attachLimit)
@@ -399,6 +413,10 @@ fun CreateSessionScreen(
                 mcpServerIds = if (mcpOverride != null || mcpCatalog != null) selectedMcpIds else null,
                 // An attachment-only first turn has no text; native supplies the draft title.
                 title = draftTitle.takeIf { prompt.isBlank() },
+                // The outbox sends this first turn after creating the session; these are its send fields.
+                cliType = chosen.cliType,
+                agentType = chosen.agentType,
+                reasoningEffortConfigId = capability?.reasoningEffortConfigId,
             ).let { request ->
                 // The first bubble shows the prompt as composed, chips included, not its tokens.
                 val (shown, references) = mentions.shown(prompt)
@@ -428,7 +446,7 @@ fun CreateSessionScreen(
                 }
                 draftSubmitted = true
                 if (persistDraft) app.lody.android.chat.ComposerDrafts.write(draftContext, runtimeScope, app.lody.android.chat.ComposerDrafts.CREATE, "")
-                onSubmit(request.copy(attachments = blocks))
+                onSubmit(request.copy(attachments = blocks, previews = picked.map { it.preview() }))
             }
         }
         Unit
@@ -528,7 +546,13 @@ fun CreateSessionScreen(
                     onFocusChange = { composerFocused = it },
                 referencePresentation = mentions.presentation(LodyTheme.colors.accentOnSubtle, LodyTheme.colors.accentSubtle),
                     attachments = attachments,
-                    onRemoveAttachment = { id -> if (!busy) attachments = attachments.filterNot { it.id == id } },
+                    onRemoveAttachment = { id ->
+                        if (!busy) {
+                            val dropped = attachments.filter { it.id == id }
+                            attachmentImports?.let { dir -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { SessionAttachmentUploads.discard(dropped, dir) } }
+                            attachments = attachments.filterNot { it.id == id }
+                        }
+                    },
                     busy = busy,
                     onAttach = { if (!busy) attachMenu = true },
                     onRunConfig = { dismissKeyboard(); if (!attempted) runConfig = true },

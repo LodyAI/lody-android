@@ -44,7 +44,6 @@ import app.lody.android.designsystem.LodyRadius
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -113,6 +112,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -127,7 +127,14 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.ceil
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -915,7 +922,7 @@ private fun WorkspaceCapsule(
         }
         // A menu-width panel (iOS #2574 / #2586): 200–260 dp, each name on one line fading out at
         // its trailing edge, never wrapping.
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = colors.bgOverlay,
+        DropdownMenu(expanded = open, onDismissRequest = { open = false },
             modifier = Modifier.widthIn(min = 200.dp, max = 260.dp)) {
             if (state.workspaces.isEmpty()) {
                 DropdownMenuItem(
@@ -1002,17 +1009,11 @@ private fun ViewMenuDropdown(
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val colors = LodyTheme.colors
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         offset = DpOffset(0.dp, LodySpacing.xs),
         shape = RoundedCornerShape(LodyRadius.xl),
-        containerColor = colors.bgOverlay,
-        tonalElevation = 0.dp,
-        // Material elevation casts roughly twice its value as blur; match the md shadow.
-        shadowElevation = LodyElevations.md.blur / 2,
-        border = BorderStroke(0.5.dp, lodyFloatingOutlineColor()),
         modifier = Modifier.width(MenuWidth),
         content = content,
     )
@@ -1204,12 +1205,14 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
     val colors = LodyTheme.colors
     // On Schedules the button adds a schedule ("+"); elsewhere it starts a chat.
     val create = stringResource(if (adds) R.string.schedules_new else R.string.home_new_chat)
-    val progress by animateFloatAsState(
+    // Read animation progress only in layout/draw phases (and coarse settled flags) so the
+    // 320 ms collapse/expand does not recompose the bar or reallocate glass GPU layers per frame.
+    val progressState = animateFloatAsState(
         if (collapsed) 1f else 0f,
         tween(LodyMotion.slowMillis, easing = LodyMotion.standard), label = "home-bar-collapse",
     )
-    val shrink = (progress * 2).coerceAtMost(1f)
-    val height = BarHeight + (LodySize.controlLg - BarHeight) * shrink
+    val settledExpanded by remember { derivedStateOf { progressState.value == 0f } }
+    val settledCompact by remember { derivedStateOf { progressState.value >= 1f } }
     BoxWithConstraints(
         Modifier.fillMaxWidth().windowInsetsPadding(
             WindowInsets.systemBars.union(WindowInsets.displayCutout)
@@ -1220,128 +1223,236 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
     ) {
         val expandedWidth = maxWidth - BarHeight - LodySpacing.md
         val compactWidth = LodySize.controlLg
-        val width = expandedWidth + (compactWidth - expandedWidth) * progress
         // Holding the bar lifts the selection into a clear lens that follows the finger (iOS tab bar);
         // releasing selects the tab under it. The compact bar keeps plain taps.
-        val lensOn = lodyGlassSupported && progress == 0f
+        val lensOn = lodyGlassSupported && settledExpanded
         val lens = rememberLodyTabLens()
         val barLayer = rememberGraphicsLayer()
         val density = LocalDensity.current
+        val layoutDirection = LocalLayoutDirection.current
+        val isRtl = layoutDirection == LayoutDirection.Rtl
         val haptics = LocalHapticFeedback.current
-        var geometry by remember { mutableStateOf<LodyTabLensGeometry?>(null) }
         val tabs = HomeTab.entries
+        val expandedWidthPx = with(density) { expandedWidth.toPx() }
+        val compactWidthPx = with(density) { compactWidth.toPx() }
+        val barHeightPx = with(density) { BarHeight.toPx() }
+        val insetPx = with(density) { LodySpacing.xs.toPx() }
+        val geometry = remember(expandedWidthPx, barHeightPx, insetPx) {
+            val slot = (expandedWidthPx - insetPx * 2f) / tabs.size
+            LodyTabLensGeometry(tabs.indices.map { insetPx + slot * (it + 0.5f) }, slot, barHeightPx - insetPx * 2f)
+        }
+        val useGlassBounds = lodyGlassSupported && !settledCompact
+        val capsuleBounds: (() -> Rect)? = if (useGlassBounds && !settledExpanded) {
+            {
+                val p = progressState.value
+                val shrink = (p * 2f).coerceAtMost(1f)
+                val w = expandedWidthPx + (compactWidthPx - expandedWidthPx) * p
+                val h = barHeightPx + (compactWidthPx - barHeightPx) * shrink
+                val top = (barHeightPx - h) / 2f
+                val left = if (isRtl) expandedWidthPx - w else 0f
+                Rect(left, top, left + w, top + h)
+            }
+        } else null
+        val tabContainerModifier = when {
+            settledCompact -> Modifier.align(Alignment.CenterStart).size(compactWidth)
+            lodyGlassSupported -> Modifier.align(Alignment.CenterStart).width(expandedWidth).height(BarHeight)
+            else -> Modifier.align(Alignment.CenterStart).layout { measurable, constraints ->
+                val p = progressState.value
+                val shrink = (p * 2f).coerceAtMost(1f)
+                val w = (expandedWidthPx + (compactWidthPx - expandedWidthPx) * p).roundToInt().coerceAtLeast(0)
+                val h = (barHeightPx + (compactWidthPx - barHeightPx) * shrink).roundToInt().coerceAtLeast(0)
+                val placeable = measurable.measure(Constraints.fixed(w, h))
+                layout(w, h) { placeable.place(0, 0) }
+            }
+        }
         Box(
-            Modifier.align(Alignment.CenterStart).width(width).height(height).graphicsLayer {
+            tabContainerModifier.graphicsLayer {
                 val grown = 1f + LodyTabLensMetrics.PRESS_GROWTH * lens.liftAmount.coerceIn(0f, 1f)
                 scaleX = grown
                 scaleY = grown
             },
         ) {
-        Row(
-            modifier = Modifier.matchParentSize()
-                .onSizeChanged { bar ->
-                    geometry = with(density) {
-                        val inset = LodySpacing.xs.toPx()
-                        val slot = (bar.width - inset * 2) / tabs.size
-                        LodyTabLensGeometry(tabs.indices.map { inset + slot * (it + 0.5f) }, slot, bar.height - inset * 2)
-                    }
-                }
-                .drawWithContent {
-                    // The lens is the only reader of this recording; without it the bar draws
-                    // straight through instead of into a layer every frame.
-                    if (lensOn && geometry != null && lens.up) {
-                        barLayer.record { this@drawWithContent.drawContent() }
-                        drawLayer(barLayer)
-                    } else drawContent()
-                }
-                .lodyFloatingCapsule(elevation = LodyElevations.md, outline = false, press = if (lens.up) lens.liftAmount else 0f)
-                .then(if (lensOn) Modifier.pointerInput(geometry, selected) {
-                    val bar = geometry ?: return@pointerInput
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        lens.raise(bar.centers[selected.ordinal])
-                        lens.follow(bar.travel(down.position.x))
-                        var dragging = false
-                        var ticked = selected.ordinal
-                        var landed = false
-                        try {
-                            while (true) {
-                                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    change.consume()
-                                    val target = bar.nearest(change.position.x)
-                                    if (target != ticked) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                    lens.drop(bar.centers[target])
-                                    landed = true
-                                    onSelect(tabs[target])
-                                    break
-                                }
-                                if (!dragging && abs(change.position.x - down.position.x) > viewConfiguration.touchSlop) dragging = true
-                                if (dragging) {
-                                    change.consume()
-                                    lens.follow(bar.travel(change.position.x))
-                                    val over = bar.nearest(change.position.x)
-                                    if (over != ticked) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                        ticked = over
+            val selectedIndex = selected.ordinal
+            Layout(
+                content = {
+                    tabs.forEachIndexed { index, tab ->
+                        val isSelected = tab == selected
+                        if (!isSelected && settledCompact) return@forEachIndexed
+                        val tint = if (isSelected) colors.accentFg else colors.iconSecondary
+                        val label = stringResource(tab.label)
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .then(
+                                    if (isSelected) {
+                                        val markLayerSize = if (useGlassBounds) {
+                                            IntSize(ceil(geometry.restWidth).toInt().coerceAtLeast(1), ceil(geometry.restHeight).toInt().coerceAtLeast(1))
+                                        } else null
+                                        Modifier.lodyFloatingSelection(layerSize = markLayerSize) { if (lens.up) 1f - lens.strength else 1f }
+                                    } else Modifier,
+                                )
+                                .selectable(
+                                    selected = isSelected,
+                                    interactionSource = null,
+                                    indication = if (lensOn) null else LocalIndication.current,
+                                    enabled = !collapsed || isSelected,
+                                    role = Role.Tab,
+                                ) { onSelect(tab) }
+                                .then(if (collapsed && !isSelected) Modifier.clearAndSetSemantics {} else Modifier.semantics { contentDescription = label })
+                                .graphicsLayer {
+                                    if (lens.up) {
+                                        val zoom = LodyTabLensMetrics.glyphZoom(
+                                            geometry.centers[index] - lens.centerX,
+                                            LodyTabLensMetrics.lensWidth(geometry.restWidth, LodyTabLensMetrics.LIFT_GROW.toPx(), lens.liftAmount, 0f),
+                                            lens.liftAmount, LodyTabLensMetrics.GLYPH_HALF.toPx(),
+                                        )
+                                        scaleX = zoom
+                                        scaleY = zoom
                                     }
-                                }
-                            }
-                        } finally {
-                            if (!landed) lens.drop(bar.centers[selected.ordinal])
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Glyph(
+                                tab.icon,
+                                tint,
+                                modifier = if (!isSelected && !settledExpanded) {
+                                    Modifier.graphicsLayer { alpha = 1f - (progressState.value * 2f).coerceAtMost(1f) }
+                                } else Modifier,
+                            )
                         }
                     }
-                } else Modifier)
-                .padding(LodySpacing.xs)
-                .selectableGroup(),
-        ) {
-            tabs.forEachIndexed { index, tab ->
-                val isSelected = tab == selected
-                if (!isSelected && progress >= 1f) return@forEachIndexed
-                val tint = if (isSelected) colors.accentFg else colors.iconSecondary
-                val label = stringResource(tab.label)
-                Box(
-                    modifier = Modifier.weight(if (isSelected) 1f else (1 - progress).coerceAtLeast(0.001f))
-                        .fillMaxHeight().clip(CircleShape)
-                        .graphicsLayer { alpha = if (isSelected) 1f else 1 - shrink }
-                        .then(if (isSelected) Modifier.lodyFloatingSelection { if (lens.up) 1f - lens.strength else 1f } else Modifier)
-                        .selectable(
-                            selected = isSelected,
-                            interactionSource = null,
-                            indication = if (lensOn) null else LocalIndication.current,
-                            enabled = !collapsed || isSelected,
-                            role = Role.Tab,
-                        ) { onSelect(tab) }
-                        .then(if (collapsed && !isSelected) Modifier.clearAndSetSemantics {} else Modifier.semantics { contentDescription = label })
-                        .graphicsLayer {
-                            val bar = geometry
-                            val zoom = if (bar == null || !lens.up) 1f else LodyTabLensMetrics.glyphZoom(
-                                bar.centers[index] - lens.centerX,
-                                LodyTabLensMetrics.lensWidth(bar.restWidth, LodyTabLensMetrics.LIFT_GROW.toPx(), lens.liftAmount, 0f),
-                                lens.liftAmount, LodyTabLensMetrics.GLYPH_HALF.toPx(),
-                            )
-                            scaleX = zoom
-                            scaleY = zoom
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Glyph(tab.icon, tint)
+                },
+                modifier = Modifier.matchParentSize()
+                    .drawWithContent {
+                        // The lens is the only reader of this recording; without it the bar draws
+                        // straight through instead of into a layer every frame.
+                        if (lensOn && lens.up) {
+                            barLayer.record { this@drawWithContent.drawContent() }
+                            drawLayer(barLayer)
+                        } else drawContent()
+                    }
+                    .lodyFloatingCapsule(
+                        elevation = LodyElevations.md,
+                        outline = false,
+                        press = if (lens.up) lens.liftAmount else 0f,
+                        bounds = capsuleBounds,
+                    )
+                    .then(if (lensOn) Modifier.pointerInput(geometry, selected) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            lens.raise(geometry.centers[selected.ordinal])
+                            lens.follow(geometry.travel(down.position.x))
+                            var dragging = false
+                            var ticked = selected.ordinal
+                            var landed = false
+                            try {
+                                while (true) {
+                                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        val target = geometry.nearest(change.position.x)
+                                        if (target != ticked) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                        lens.drop(geometry.centers[target])
+                                        landed = true
+                                        onSelect(tabs[target])
+                                        break
+                                    }
+                                    if (!dragging && abs(change.position.x - down.position.x) > viewConfiguration.touchSlop) dragging = true
+                                    if (dragging) {
+                                        change.consume()
+                                        lens.follow(geometry.travel(change.position.x))
+                                        val over = geometry.nearest(change.position.x)
+                                        if (over != ticked) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                            ticked = over
+                                        }
+                                    }
+                                }
+                            } finally {
+                                if (!landed) lens.drop(geometry.centers[selected.ordinal])
+                            }
+                        }
+                    } else Modifier)
+                    .selectableGroup(),
+            ) { measurables, constraints ->
+                if (settledCompact) {
+                    val innerW = (constraints.maxWidth - (insetPx * 2f).roundToInt()).coerceAtLeast(0)
+                    val innerH = (constraints.maxHeight - (insetPx * 2f).roundToInt()).coerceAtLeast(0)
+                    val insetInt = insetPx.roundToInt()
+                    val placeables = measurables.map { it.measure(Constraints.fixed(innerW, innerH)) }
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        for (placeable in placeables) placeable.placeRelative(insetInt, insetInt)
+                    }
+                } else {
+                    val p = progressState.value
+                    val shrink = (p * 2f).coerceAtMost(1f)
+                    val capW = if (lodyGlassSupported) expandedWidthPx + (compactWidthPx - expandedWidthPx) * p else constraints.maxWidth.toFloat()
+                    val capH = if (lodyGlassSupported) barHeightPx + (compactWidthPx - barHeightPx) * shrink else constraints.maxHeight.toFloat()
+                    val capTop = if (lodyGlassSupported) ((barHeightPx - capH) / 2f).roundToInt() else 0
+                    val innerW = (capW - insetPx * 2f).coerceAtLeast(0f)
+                    val innerH = (capH - insetPx * 2f).roundToInt().coerceAtLeast(0)
+                    val inactiveWeight = (1f - p).coerceAtLeast(0.001f)
+                    val totalWeight = 1f + (measurables.size - 1) * inactiveWeight
+                    var cursorX = insetPx
+                    val placements = measurables.mapIndexed { index, measurable ->
+                        val weight = if (index == selectedIndex) 1f else inactiveWeight
+                        val nextX = if (index == measurables.lastIndex) insetPx + innerW else cursorX + innerW * (weight / totalWeight)
+                        val slotW = (nextX - cursorX).roundToInt().coerceAtLeast(0)
+                        val x = cursorX.roundToInt()
+                        cursorX = nextX
+                        x to measurable.measure(Constraints.fixed(slotW, innerH))
+                    }
+                    val y = capTop + insetPx.roundToInt()
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        for ((x, placeable) in placements) {
+                            placeable.placeRelative(x, y)
+                        }
+                    }
                 }
             }
+            LodyTabLensLayer(lens, barLayer, geometry.takeIf { lensOn }, Modifier.matchParentSize())
         }
-        LodyTabLensLayer(lens, barLayer, geometry.takeIf { lensOn }, Modifier.matchParentSize())
+        val createBounds: (() -> Rect)? = if (useGlassBounds && !settledExpanded) {
+            {
+                val shrink = (progressState.value * 2f).coerceAtMost(1f)
+                val s = barHeightPx + (compactWidthPx - barHeightPx) * shrink
+                val top = (barHeightPx - s) / 2f
+                val left = if (isRtl) 0f else barHeightPx - s
+                Rect(left, top, left + s, top + s)
+            }
+        } else null
+        val createSizeModifier = when {
+            settledCompact -> Modifier.align(Alignment.CenterEnd).size(compactWidth)
+            lodyGlassSupported -> Modifier.align(Alignment.CenterEnd).size(BarHeight)
+            else -> Modifier.align(Alignment.CenterEnd).layout { measurable, _ ->
+                val shrink = (progressState.value * 2f).coerceAtMost(1f)
+                val s = (barHeightPx + (compactWidthPx - barHeightPx) * shrink).roundToInt().coerceAtLeast(0)
+                val placeable = measurable.measure(Constraints.fixed(s, s))
+                layout(s, s) { placeable.place(0, 0) }
+            }
         }
         LodyFilledIconButton(
             onClick = onCreate,
-            modifier = Modifier.align(Alignment.CenterEnd).size(height)
-                .lodyFloatingCapsule(elevation = LodyElevations.md, outline = false)
+            modifier = createSizeModifier
+                .lodyFloatingCapsule(elevation = LodyElevations.md, outline = false, bounds = createBounds)
                 .semantics { contentDescription = create },
             colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
                 containerColor = Color.Transparent, contentColor = colors.iconPrimary,
             ),
         ) {
-            androidx.compose.animation.Crossfade(adds, label = "create-glyph") { plus ->
-                Glyph(if (plus) LodyIcons.Plus else LodyIcons.Compose, colors.iconPrimary, LodyIconSize.lg)
+            Box(
+                Modifier.graphicsLayer {
+                    if (useGlassBounds && !settledExpanded) {
+                        val shrink = (progressState.value * 2f).coerceAtMost(1f)
+                        val s = barHeightPx + (compactWidthPx - barHeightPx) * shrink
+                        val shift = (barHeightPx - s) / 2f
+                        translationX = if (isRtl) -shift else shift
+                    }
+                },
+            ) {
+                androidx.compose.animation.Crossfade(adds, label = "create-glyph") { plus ->
+                    Glyph(if (plus) LodyIcons.Plus else LodyIcons.Compose, colors.iconPrimary, LodyIconSize.lg)
+                }
             }
         }
     }
@@ -2371,7 +2482,7 @@ internal fun SectionTitle(
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(LodySize.controlMd)) {
                 Icon(LodyIcons.More, stringResource(R.string.status_section_actions), tint = LodyTheme.colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
             }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, containerColor = LodyTheme.colors.bgOverlay) { menu { menuOpen = false } }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) { menu { menuOpen = false } }
         }
     }
 }
@@ -2433,7 +2544,7 @@ private fun ChatRow(
             },
     ) {
         // A popup: it takes no space in the column and anchors to this row.
-        if (onMenu != null) DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenu(false) }, containerColor = colors.bgOverlay) {
+        if (onMenu != null) DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenu(false) }) {
             menu { onMenu(false) }
         }
         Box(if (expanded != null) Modifier.height(IntrinsicSize.Min) else Modifier) {

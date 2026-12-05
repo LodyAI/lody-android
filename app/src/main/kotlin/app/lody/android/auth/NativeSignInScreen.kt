@@ -8,7 +8,6 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -59,6 +58,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,14 +72,22 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -124,6 +132,7 @@ import app.lody.android.designsystem.LodyStroke
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.designsystem.login
 import kotlinx.coroutines.Job
+import kotlin.math.roundToInt
 
 private enum class LoginView { Providers, Email }
 
@@ -218,17 +227,88 @@ internal fun NativeSignInScreen(state: AuthState, account: AccountController, ac
             val landscape = LocalConfiguration.current.screenHeightDp < 600 &&
                 LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
             val folded = view == LoginView.Email || landscape
-            val target = if (folded) 0.dp else min(M.visualMax, max(M.visualMin, maxHeight * M.visualFraction))
-            val visualHeight by animateDpAsState(target, tween(M.transitionMillis, easing = M.transitionEasing), label = "visual")
-            val visualAlpha by animateFloatAsState(if (folded) 0f else 1f, tween(M.transitionMillis, easing = M.transitionEasing), label = "visualAlpha")
-            val panelHeight = maxHeight - visualHeight
-            Column(Modifier.fillMaxSize()) {
-                if (visualHeight > 0.dp) LoginVisual(colors, visualAlpha, activity, Modifier.padding(horizontal = M.pageInset).fillMaxWidth().height(visualHeight))
+            val targetVisualHeight = min(M.visualMax, max(M.visualMin, maxHeight * M.visualFraction))
+            // Keep the GL surface at its expanded portrait height during the fold so SurfaceView
+            // never triggers per-frame surface resize / GLThread.onWindowResize main-thread waits
+            // (including while IME insets animate during the email transition).
+            var latchedVisualHeight by remember { mutableStateOf(0.dp) }
+            if (!folded && targetVisualHeight > 0.dp) latchedVisualHeight = targetVisualHeight
+            val surfaceHeight = if (latchedVisualHeight > 0.dp) latchedVisualHeight else targetVisualHeight
+            val foldProgress = animateFloatAsState(
+                if (folded) 0f else 1f,
+                tween(M.transitionMillis, easing = M.transitionEasing),
+                label = "visualFold",
+            )
+            val visualActive by remember { derivedStateOf { foldProgress.value > 0f } }
+            val visualSettledExpanded by remember { derivedStateOf { foldProgress.value >= 1f } }
+            val showVisual = !landscape && (!folded || visualActive)
+            val animateGl = !folded && visualSettledExpanded
+            val density = LocalDensity.current
+            val surfaceHeightPx = with(density) { surfaceHeight.roundToPx() }
+            val maxHeightPx = with(density) { maxHeight.roundToPx() }
+            val cornerPath = remember { Path().apply { fillType = PathFillType.EvenOdd } }
+            Box(Modifier.fillMaxSize()) {
+                if (showVisual) {
+                    LoginVisual(
+                        colors = colors,
+                        animating = animateGl,
+                        activity = activity,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .padding(horizontal = M.pageInset)
+                            .fillMaxWidth()
+                            .height(surfaceHeight),
+                    )
+                    // Draw the fold fade and bottom rounded corners in Compose during the transition
+                    // so GLThread stays quiet (zero buffer-swap contention with RenderThread).
+                    Box(
+                        Modifier.align(Alignment.TopCenter)
+                            .padding(horizontal = M.pageInset)
+                            .fillMaxWidth()
+                            .height(surfaceHeight)
+                            .drawBehind {
+                                val f = foldProgress.value
+                                if (f >= 0.999f) return@drawBehind
+                                val visH = (size.height * f).coerceIn(0f, size.height)
+                                if (visH <= 0.5f) {
+                                    drawRect(colors.page)
+                                    return@drawBehind
+                                }
+                                drawRect(colors.page, size = Size(size.width, visH), alpha = (1f - f).coerceIn(0f, 1f))
+                                val r = kotlin.math.min(M.visualRadius.toPx(), kotlin.math.min(size.width, visH) * 0.5f)
+                                cornerPath.reset()
+                                cornerPath.addRect(Rect(0f, 0f, size.width, visH))
+                                cornerPath.addRoundRect(RoundRect(0f, 0f, size.width, visH, CornerRadius(r, r)))
+                                drawPath(cornerPath, colors.page)
+                            },
+                    )
+                }
                 Column(
-                    Modifier.fillMaxWidth().height(panelHeight).verticalScroll(rememberScrollState()),
+                    Modifier
+                        .fillMaxSize()
+                        .layout { measurable, constraints ->
+                            val topOffset = if (landscape) 0 else (surfaceHeightPx * foldProgress.value).roundToInt()
+                            val panelH = (constraints.maxHeight - topOffset).coerceAtLeast(0)
+                            val placeable = measurable.measure(
+                                constraints.copy(minHeight = panelH, maxHeight = panelH),
+                            )
+                            layout(constraints.maxWidth, constraints.maxHeight) {
+                                placeable.place(0, topOffset)
+                            }
+                        }
+                        .background(colors.page)
+                        .verticalScroll(rememberScrollState()),
                 ) {
                     Column(
-                        Modifier.fillMaxWidth().heightIn(min = panelHeight)
+                        Modifier
+                            .fillMaxWidth()
+                            .layout { measurable, constraints ->
+                                val topOffset = if (landscape) 0 else (surfaceHeightPx * foldProgress.value).roundToInt()
+                                val minH = (maxHeightPx - topOffset).coerceAtLeast(0).coerceIn(constraints.minHeight, constraints.maxHeight)
+                                val placeable = measurable.measure(constraints.copy(minHeight = minH))
+                                layout(placeable.width, placeable.height) {
+                                    placeable.place(0, 0)
+                                }
+                            }
                             .padding(start = M.pageInset + M.columnInset, end = M.pageInset + M.columnInset, top = M.columnTop, bottom = M.pageInset * 2),
                         verticalArrangement = Arrangement.spacedBy(M.sceneGap, Alignment.Bottom),
                     ) {
@@ -294,7 +374,12 @@ private fun problemText(problem: LoginForm.Problem): Int = when (problem) {
 }
 
 @Composable
-private fun LoginVisual(colors: LodyLoginColors, alpha: Float, activity: Activity, modifier: Modifier) {
+private fun LoginVisual(
+    colors: LodyLoginColors,
+    animating: Boolean,
+    activity: Activity,
+    modifier: Modifier,
+) {
     val owner = activity as? LifecycleOwner
     var surface by remember { mutableStateOf<LoginDitherView?>(null) }
     DisposableEffect(owner, surface) {
@@ -310,10 +395,16 @@ private fun LoginVisual(colors: LodyLoginColors, alpha: Float, activity: Activit
         onDispose { owner?.lifecycle?.removeObserver(observer); view.onPause() }
     }
     AndroidView(
-        factory = { LoginDitherView(it).also { view -> surface = view } },
+        factory = {
+            LoginDitherView(it).also { view ->
+                view.setColors(colors.visualPaper.toArgb(), colors.visualInk.toArgb(), colors.page.toArgb())
+                view.setAnimating(animating)
+                surface = view
+            }
+        },
         update = { view ->
             view.setColors(colors.visualPaper.toArgb(), colors.visualInk.toArgb(), colors.page.toArgb())
-            view.setVisibleFraction(alpha)
+            view.setAnimating(animating)
         },
         modifier = modifier,
     )

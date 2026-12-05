@@ -105,7 +105,7 @@ class AccountControllerTest {
   try {controller.grant(RuntimeScope("user","workspace"));fail()} catch(_:AuthFailure){}
   runCurrent()
   assertNull(store.saved);assertNull(controller.state.value.account)
-  assertEquals("auth_expired",controller.state.value.failure);assertEquals(2,disconnected)
+  assertEquals("auth_expired",controller.state.value.failure);assertEquals(1,disconnected)
  }
  @Test fun staleGrant401CannotInvalidateANewerCredential()=runTest {
   val store=Store(Credential("old"));val pending=CompletableDeferred<ShortLivedGrant>()
@@ -141,6 +141,22 @@ class AccountControllerTest {
   c.restore().join();assertNull(revoked.saved);assertNull(c.state.value.account)
  }
 
+ @Test fun restoreKeepsLocalStateOnlyWhileTheSavedCredentialStaysValid()=runTest {
+  // A cold start is not an account change: drafts, the outbox and picked-picture copies belong to
+  // the saved account and must survive the process restart.
+  var teardowns=0
+  val controller=AccountController(Api(),Store(Credential("saved")),backgroundScope){teardowns++}
+  controller.restore().join()
+  assertEquals("user",controller.state.value.account?.id);assertEquals(0,teardowns)
+
+  // Without a saved credential the previous account's local state must not linger.
+  AccountController(Api(),Store(),backgroundScope){teardowns++}.restore().join()
+  assertEquals(1,teardowns)
+
+  // A revoked credential tears the same local state down as an explicit account change.
+  AccountController(object:Api(){override suspend fun account(credential:Credential):Account=throw AuthFailure("auth_expired")},Store(Credential("expired")),backgroundScope){teardowns++}.restore().join()
+  assertEquals(2,teardowns)
+ }
  @Test fun cancellingCredentialReadDoesNotDeleteCachedContext()=runTest {
   val cache=Context();val credentials=object:CredentialStore {
    override suspend fun read():Credential?=awaitCancellation()

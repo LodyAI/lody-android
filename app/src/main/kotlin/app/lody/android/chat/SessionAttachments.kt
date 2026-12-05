@@ -1,10 +1,12 @@
 package app.lody.android.chat
 
 import android.content.ContentResolver
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import app.lody.android.runtime.MessageAttachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -15,6 +17,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.URLEncoder
@@ -28,6 +31,18 @@ import kotlin.coroutines.resumeWithException
 
 /** A picked attachment waiting in the composer; [image] ones go through the image endpoint. */
 data class PendingAttachment(val id: String, val uri: Uri, val name: String, val mime: String, val size: Long, val image: Boolean)
+
+/** The waiting bubble's attachment: a picked picture keeps its local bytes (iOS `localURI`). */
+fun PendingAttachment.preview(): MessageAttachment =
+    MessageAttachment(name, image, localUri = if (image) uri.toString() else null)
+
+/** A transcript picture still held locally, as the viewer's item; [index] keeps repeated URIs distinct. */
+fun MessageAttachment.localPicture(index: Int): PendingAttachment? {
+    val uri = localUri ?: return null
+    val mime = android.webkit.MimeTypeMap.getSingleton()
+        .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()).orEmpty()
+    return PendingAttachment("$uri#$index", Uri.parse(uri), name, mime, 0, image = true)
+}
 
 /** An attachment that could not be prepared or uploaded; [code] maps to copy (`limit`, `too_large`, …). */
 class AttachmentFailure(val code: String) : Exception(code)
@@ -203,6 +218,8 @@ internal class SessionAttachmentUploads(private val resolver: ContentResolver) {
         const val IMAGE_LIMIT = 5L * 1024 * 1024
         const val FILE_LIMIT = 100L * 1024 * 1024
         const val PART_SIZE = 16 * 1024 * 1024
+        /** How long a picked picture's cache copy may wait for a send before startup pruning drops it. */
+        const val IMPORT_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
 
         /** Web's composer limit: a file (or a video, which uploads as one) over 100 MB is refused when picked. */
         fun oversized(item: PendingAttachment): Boolean = !item.image && item.size > FILE_LIMIT
@@ -259,8 +276,38 @@ internal class SessionAttachmentUploads(private val resolver: ContentResolver) {
             }
         }
 
-        /** A picked document's display name, size and type, or null when it cannot be read. */
-        fun describe(resolver: ContentResolver, uri: Uri, image: Boolean): PendingAttachment? {
+        /** Where a plaintext composer keeps copied picks for its waiting turn, under the app cache. */
+        fun importsDir(context: Context): File = File(context.cacheDir, "chat-attachments")
+
+        /** Drops every copied pick, as logout clears the rest of the account's local data. */
+        fun clearImports(context: Context) {
+            runCatching { importsDir(context).deleteRecursively() }
+        }
+
+        /**
+         * Removes copies no send picked up for longer than [IMPORT_MAX_AGE_MS], keeping [keep]
+         * (absolute paths a persisted pending record still references) alive for Retry.
+         */
+        fun pruneStaleImports(context: Context, keep: Set<String> = emptySet(), nowMs: Long = System.currentTimeMillis()) {
+            runCatching {
+                importsDir(context).listFiles()?.forEach { file ->
+                    if (file.absolutePath !in keep && nowMs - file.lastModified() > IMPORT_MAX_AGE_MS) file.delete()
+                }
+            }
+        }
+
+        /** Whether [uri] still yields bytes; a restored pick outlives the picker's temporary grant. */
+        fun readable(resolver: ContentResolver, uri: Uri): Boolean =
+            runCatching { resolver.openInputStream(uri)?.use { it.read() >= 0 } == true }.getOrDefault(false)
+
+        /**
+         * A picked document's display name, size and type, or null when it cannot be read. With
+         * [imports], every pick is copied there first and the copy is kept, so a sent turn still
+         * has its bytes if the process dies and the picker's grant goes with it (iOS
+         * `ChatAttachment.store` writes every pick into the temporary directory). Images use the
+         * copy for their waiting thumbnail; documents and videos use it to retry the upload.
+         */
+        suspend fun describe(resolver: ContentResolver, uri: Uri, image: Boolean, imports: File? = null): PendingAttachment? {
             var name = ""
             var size = -1L
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
@@ -273,7 +320,57 @@ internal class SessionAttachmentUploads(private val resolver: ContentResolver) {
             if (name.isBlank()) name = uri.lastPathSegment?.substringAfterLast('/').orEmpty().ifBlank { if (image) "image" else "file" }
             // Images picked from Photos or Files upload as images; videos upload as files (matching iOS).
             val asImage = isImage(mime, name)
-            return PendingAttachment(java.util.UUID.randomUUID().toString(), uri, name, mime, size, asImage)
+            val stored = if (imports != null) import(resolver, uri, name, imports) else null
+            return PendingAttachment(
+                java.util.UUID.randomUUID().toString(),
+                stored?.let(Uri::fromFile) ?: uri,
+                name,
+                mime,
+                if (size <= 0) stored?.length() ?: size else size,
+                asImage,
+            )
+        }
+
+        /** Copies a pick into [directory] under a unique name; null when it is unreadable or over [limit]. */
+        suspend fun import(resolver: ContentResolver, uri: Uri, name: String, directory: File, limit: Long = FILE_LIMIT): File? {
+            if (!directory.isDirectory && !directory.mkdirs()) return null
+            val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120).ifBlank { "attachment" }
+            val target = File(directory, java.util.UUID.randomUUID().toString() + "-" + safe)
+            return try {
+                val input = resolver.openInputStream(uri) ?: return null
+                input.use { source ->
+                    target.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var total = 0L
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = source.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > limit) throw AttachmentFailure("too_large")
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                }
+                if (target.length() > 0) target else { target.delete(); null }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                target.delete()
+                throw cancelled
+            } catch (_: Exception) {
+                target.delete()
+                null
+            }
+        }
+
+        /** Removes the cache copies of pictures the composer dropped (iOS `ChatAttachment.discardImports`). */
+        fun discard(items: List<PendingAttachment>, imports: File) {
+            val root = runCatching { imports.canonicalFile }.getOrNull() ?: return
+            items.forEach { item ->
+                if (item.uri.scheme != "file") return@forEach
+                val file = item.uri.path?.let(::File) ?: return@forEach
+                val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return@forEach
+                if (canonical.parentFile == root) canonical.delete()
+            }
         }
     }
 }

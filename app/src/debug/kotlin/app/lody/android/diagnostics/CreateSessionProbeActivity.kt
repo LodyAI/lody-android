@@ -18,10 +18,8 @@ class CreateSessionProbeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val result = intent.getStringExtra("result") ?: "accepted"
         val presenceMode = intent.getStringExtra("presence")
         val branchMode = intent.getStringExtra("branches")
-        var calls = 0
         val service = object : CreationService {
             override suspend fun cachedBranches(scope: RuntimeScope, repo: String) =
                 if (branchMode == "cold") null else BranchCache(BranchPage(listOf("main", "feature/cached"), "main"), "feature/cached")
@@ -35,12 +33,6 @@ class CreateSessionProbeActivity : ComponentActivity() {
                 listOf(CreationCapability("machine", "builtin", "fixture", listOf(CreationChoice("model", "Fixture model")), listOf(CreationChoice("auto", "Automatic")), mapOf("model" to listOf("low", "high")))),
                 onlineMachineIds = if (presenceMode == "mixed") setOf("machine", "empty") else null,
             )
-            override suspend fun create(scope: RuntimeScope, request: CreateRequest): CreationReceipt {
-                check(++calls == 1) { "Duplicate creation" }
-                check(request.text.isNotBlank())
-                delay(intent.getLongExtra("sendDelay", 700))
-                return CreationReceipt(request.sessionId, result)
-            }
         }
         val baseCatalog = CatalogSnapshot(1, if (branchMode == null) emptyList() else listOf(CatalogProject("github:Fixture/Repo", "", "Fixture/Repo", "")), emptyList(), listOf("machine"), mapOf("machine" to "Fixture computer"))
         val catalog = if (presenceMode == "mixed") baseCatalog.copy(
@@ -49,17 +41,26 @@ class CreateSessionProbeActivity : ComponentActivity() {
         ) else baseCatalog
         setContent {
             LodyTheme {
-                val tasks = rememberCoroutineScope()
-                val submissions = remember { CreationSubmissions(tasks, service::create) }
-                val entries by submissions.state.collectAsState()
-                val entry = entries.values.firstOrNull()
+                val chatScope = RuntimeScope("fixture", "workspace")
                 val applicationOwner = application as app.lody.android.LodyApplication
                 val chat = remember { app.lody.android.chat.ChatRepository(applicationOwner.runtimeOwner) }
-                androidx.compose.animation.AnimatedContent(targetState = entry?.request?.sessionId, label = "create-probe") { id ->
-                    if (id == null) CreateSessionScreen(catalog, service, RuntimeScope("fixture", "workspace"), onSubmit = { submissions.submit(RuntimeScope("fixture", "workspace"), it) }, onBack = { finish() })
-                    else app.lody.android.chat.ChatScreen(chat, RuntimeScope("fixture", "workspace"), id,
-                        app.lody.android.chat.ChatContext(entry!!.session.title, session = entry.session),
-                        onBack = { finish() }, creation = entry)
+                var submitted by remember { mutableStateOf<CreateRequest?>(null) }
+                val entries by applicationOwner.sessionOutbox.state.collectAsState()
+                val request = submitted
+                if (request == null) {
+                    CreateSessionScreen(catalog, service, chatScope,
+                        onSubmit = { choice ->
+                            // The application outbox owns the write, as in the real app.
+                            applicationOwner.sessionOutbox.submitCreation(chatScope, choice)
+                            submitted = choice
+                        },
+                        onBack = { finish() })
+                } else {
+                    val session = entries[applicationOwner.sessionOutbox.key(chatScope, request.sessionId)]?.optimisticSession
+                        ?: CatalogSession(request.sessionId, request.machineId, request.projectId ?: "${request.machineId}:unassigned", request.optimisticTitle, "idle", false, false, "")
+                    app.lody.android.chat.ChatScreen(chat, chatScope, request.sessionId,
+                        app.lody.android.chat.ChatContext(session.title, session = session),
+                        onBack = { finish() })
                 }
             }
         }

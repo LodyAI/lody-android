@@ -50,7 +50,6 @@ interface CreationService {
     suspend fun options(scope: RuntimeScope, projectId: String?): CreationOptions
     /** Schedule targets: the agents of every readable computer, online or not (a schedule runs later, as on Web). */
     suspend fun scheduleOptions(scope: RuntimeScope): CreationOptions = options(scope, null)
-    suspend fun create(scope: RuntimeScope, request: CreateRequest): CreationReceipt
 }
 
 /** Uses the existing verified account/workspace lease; never retries a mutation. */
@@ -141,9 +140,6 @@ class CreateSessionRepository(private val owner: RuntimeOwner, private val store
     }
     override suspend fun scheduleOptions(scope: RuntimeScope): CreationOptions = owner.use(scope) {
         (it.execute(RuntimeCommand.GetCreationOptions(null, includeOffline = true)) as RuntimeResult.Options).value
-    }
-    override suspend fun create(scope: RuntimeScope, request: CreateRequest): CreationReceipt = owner.use(scope) {
-        (it.execute(RuntimeCommand.CreateAndSend(request)) as RuntimeResult.Created).value
     }
 }
 

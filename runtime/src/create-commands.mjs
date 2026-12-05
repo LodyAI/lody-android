@@ -17,7 +17,6 @@ function draftTitle(source, fallback) {
  return scalars.length>24 ? scalars.slice(0,24).join('')+'…' : text;
 }
 export function createCommands(runtime, sendTurn, identity) {
- const attempted=new Set();
  const uuid=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
  const release=sessionId=>{try{void Promise.resolve(runtime.releaseReserve?.({sessionId})).catch(()=>{});}catch{}};
  // `includeOffline` (schedule targets) also lists agents on offline computers; new chats omit it.
@@ -29,6 +28,73 @@ export function createCommands(runtime, sendTurn, identity) {
   const scope=identity();if(!scope?.userId)throw Error('not_connected');
   return (await runtime.agentRoles({action:'list',workspaceId:scope.workspaceId,userId:scope.userId})).roles;
  }
+  // Before the write, a selection the live options or Roles refuse (or a failed read of them) is
+  // `rejected`: nothing was written. Returns the resolved creation or null; malformed input throws.
+  async function creationPlan(input) {
+   if(!input || !uuid.test(input.sessionId) || !uuid.test(input.turnId) || typeof input.text!=='string' || input.text.length>32000)throw Error('invalid_creation');
+   const attachments=input.attachments??[];
+   if(!Array.isArray(attachments) || attachments.length>16 || attachments.some(block=>!block || typeof block!=='object' || !['image','file'].includes(block.type)) || JSON.stringify(attachments).length>64000 || (!input.text.trim() && !attachments.length))throw Error('invalid_creation');
+   // A shared-directory Tab (`parentSessionId`) copies its directory context from meta in the runtime.
+   const parentSessionId=typeof input.parentSessionId==='string' && input.parentSessionId ? input.parentSessionId : undefined;
+   // A multi-repository project (`group:<uuid>`): workspace-wide agents; the runtime reads the
+   // group fresh, checks its computer and writes its frozen run (web Project group).
+   const group=!parentSessionId && typeof input.projectId==='string' && input.projectId.startsWith('group:') ? input.projectId.slice(6) : undefined;
+   if(group!==undefined && !uuid.test(group))throw Error('invalid_creation');
+   const pinned=input.configOptionValues;
+   if(pinned!==undefined && (!pinned || typeof pinned!=='object' || Array.isArray(pinned) || Object.keys(pinned).length>64 || Object.entries(pinned).some(([k,v])=>!k || k.length>128 || !['string','boolean'].includes(typeof v) || (typeof v==='string' && v.length>128))))throw Error('invalid_creation');
+   if(input.agentRoleId!==undefined && (typeof input.agentRoleId!=='string' || !input.agentRoleId))throw Error('invalid_creation');
+   if(input.mcpServerIds!==undefined && (!Array.isArray(input.mcpServerIds) || input.mcpServerIds.length>256 || input.mcpServerIds.some(id=>typeof id!=='string' || !id.trim() || id.length>256)))throw Error('invalid_creation');
+   if(input.displayText!==undefined && (typeof input.displayText!=='string' || input.displayText.length>64000))throw Error('invalid_creation');
+   if(input.title!==undefined && (typeof input.title!=='string' || !input.title.trim() || input.title.length>200))throw Error('invalid_creation');
+   // The composer's shown text (chips as labels) titles the chat; the wire text keeps the tokens.
+   // An attachment-only creation has no text, so native supplies the localized draft title.
+   const shown=typeof input.displayText==='string' && input.displayText.length>0 ? input.displayText : input.text;
+   const title=draftTitle(shown, typeof input.title==='string' ? input.title.trim() : '');
+   // The runtime refuses an empty title; reject it here so the caller learns nothing was written.
+   if(!title)throw Error('invalid_creation');
+   let scope, agent, capability, role;
+   try {
+    scope=identity();
+    const available=await options(parentSessionId || group!==undefined?undefined:input.projectId);
+    agent=available.agents.find(a=>a.id===input.agentConfigId && a.machineId===input.machineId);
+    if(!agent)throw Error('agent_unavailable');
+    capability=available.capabilities.find(c=>c.machineId===agent.machineId && c.agentConfigId===agent.id) ?? available.capabilities.find(c=>c.machineId===agent.machineId && !c.agentConfigId && c.cliType===agent.cliType && c.agentType===agent.agentType);
+    if(input.modelId && !capability?.models.some(m=>m.id===input.modelId))throw Error('invalid_model');
+    if(input.modeId && !capability?.modes.some(m=>m.id===input.modeId) && !capability?.legacyModes?.some(m=>m.id===input.modeId))throw Error('invalid_mode');
+    if(input.effort && !effortsFor(capability, input.modelId).includes(input.effort))throw Error('invalid_effort');
+    // A Role binds this computer's agent exactly (web): re-read it to freeze its revision as
+    // provenance; the first turn's send re-reads it again and applies it or refuses.
+    if(input.agentRoleId!==undefined) {
+     role=(await roles()).find(r=>r.id===input.agentRoleId);
+     const target=role?.targets.find(t=>t.machineId===agent.machineId);
+     if(!target || target.agentConfigId!==agent.id || target.state!=='configured')throw Error('role_unavailable');
+    }
+   } catch(error) {
+    const reason=['metadata_not_ready','not_connected','workspace_changed'].includes(error?.message) ? 'metadata_not_ready' : undefined;
+    return {rejected:true,reason};
+   }
+   return {scope, agent, capability, role, title, parentSessionId, group};
+  }
+  // The session alone (`createSession`); the outbox sends its first turn as an ordinary `sendText`.
+  // Repeating it is safe: the shared runtime answers an existing id as `unknown`. The runtime's
+  // session snapshot crosses too (iOS `result.session`), so the record can show the server's title
+  // and project until the catalog lists it.
+  async function createSession(input, signal) {
+   signal?.throwIfAborted();
+   // Malformed input throws; a refused selection returns `{rejected:true}` before anything was written.
+   const plan=await creationPlan(input);
+   signal?.throwIfAborted();
+   if(plan.rejected)return {state:'rejected',sessionId:input.sessionId,...(plan.reason?{reason:plan.reason}:{})};
+   const {scope, agent, role, title, parentSessionId, group}=plan;
+   const billing=billingEntitlement(input.billingEntitlement);
+   try {
+    const result=await runtime.createSession({billingEntitlement:billing,workspaceId:scope.workspaceId,userId:scope.userId,preferRoost:input.preferRoost===true,sessionId:input.sessionId,machineId:agent.machineId,agentConfigId:agent.id,...(parentSessionId?{parentSessionId}:group===undefined?{projectId:input.projectId,branch:input.branch,useWorktree:input.worktree===true}:{projectGroupId:group}),title,...(role?{agentRoleId:role.id,agentRoleRevision:role.revision}:{})});
+    return {state:result?.state==='created'?'created':result?.state==='unknown'?'unknown':'rejected',sessionId:input.sessionId,...(result?.session&&typeof result.session==='object'?{session:result.session}:{}),...(result?.state==='rejected'&&typeof result.reason==='string'?{reason:result.reason}:{})};
+   } catch(error) {
+    if(['invalid_params','unsupported_method'].includes(error?.message))return {state:'rejected',sessionId:input.sessionId};
+    return {state:'unknown',sessionId:input.sessionId};
+   }
+  }
  return {
   creationOptions:options,
   // The workspace's Agent Roles (emoji, per-machine targets and what each pins); a read.
@@ -125,6 +191,9 @@ export function createCommands(runtime, sendTurn, identity) {
     if(!Array.isArray(input.mcpServerIds) || input.mcpServerIds.length>256 || input.mcpServerIds.some(id=>typeof id!=='string' || !id.trim() || id.length>256))throw Error('invalid_send');
     choice.mcpServerIds=input.mcpServerIds;
    }
+   // A created session's first turn resolves the project's default servers (iOS `projectMcpKey`);
+   // later turns inherit the persisted selection instead.
+   if(input.projectMcpKey!==undefined && (typeof input.projectMcpKey!=='string' || !input.projectMcpKey || input.projectMcpKey.length>256))throw Error('invalid_send');
    const scope=identity();if(!scope?.userId)throw Error('not_connected');
    try {
     try {
@@ -137,89 +206,13 @@ export function createCommands(runtime, sendTurn, identity) {
      signal?.throwIfAborted();
      const budget=AbortSignal.timeout(105000);
      const sendSignal=signal ? AbortSignal.any([signal, budget]) : budget;
-     const sent=await sendTurn({billingEntitlement:billingEntitlement(input.billingEntitlement),id:input.turnId,sessionId:input.sessionId,machineId:input.machineId,userId:scope.userId,text,...(quotes.length?{quotes,quoteMain:input.text.trim()}:{}),cliType:input.cliType,agentType:input.agentType,...choice,...(attachments.length?{attachmentBlocks:attachments}:{}),...(input.resume?{resume:input.resume}:{}),...(input.guide===true?{guide:true}:input.queue?{queue:true}:{})}, sendSignal);
+     const sent=await sendTurn({billingEntitlement:billingEntitlement(input.billingEntitlement),id:input.turnId,sessionId:input.sessionId,machineId:input.machineId,userId:scope.userId,text,...(quotes.length?{quotes,quoteMain:input.text.trim()}:{}),cliType:input.cliType,agentType:input.agentType,...choice,...(input.projectMcpKey?{projectMcpKey:input.projectMcpKey}:{}),...(attachments.length?{attachmentBlocks:attachments}:{}),...(input.resume?{resume:input.resume}:{}),...(input.guide===true?{guide:true}:input.queue?{queue:true}:{})}, sendSignal);
      return {state:sent.state,reason:sent.reason,...(sent.rpcAccepted!==undefined?{rpcAccepted:sent.rpcAccepted}:{})};
     } catch {return {state:'unknown'};}
    } finally {
     release(input.sessionId);
    }
   },
-  // Before the write, a selection the live options or Roles refuse (or a failed read of them) is
-  // `rejected`: nothing was written. After it only a refusal the runtime made unread is.
-  async createAndSend(input,signal) {
-   signal?.throwIfAborted();
-   if(!input || !uuid.test(input.sessionId) || !uuid.test(input.turnId) || typeof input.text!=='string' || input.text.length>32000)throw Error('invalid_creation');
-   const attachments=input.attachments??[];
-   if(!Array.isArray(attachments) || attachments.length>16 || attachments.some(block=>!block || typeof block!=='object' || !['image','file'].includes(block.type)) || JSON.stringify(attachments).length>64000 || (!input.text.trim() && !attachments.length))throw Error('invalid_creation');
-   if(attempted.has(input.sessionId))throw Error('already_attempted');
-   // A shared-directory Tab (`parentSessionId`) copies its directory context from meta in the runtime.
-   const parentSessionId=typeof input.parentSessionId==='string' && input.parentSessionId ? input.parentSessionId : undefined;
-   // A multi-repository project (`group:<uuid>`): workspace-wide agents; the runtime reads the
-   // group fresh, checks its computer and writes its frozen run (web Project group).
-   const group=!parentSessionId && typeof input.projectId==='string' && input.projectId.startsWith('group:') ? input.projectId.slice(6) : undefined;
-   if(group!==undefined && !uuid.test(group))throw Error('invalid_creation');
-   const pinned=input.configOptionValues;
-   if(pinned!==undefined && (!pinned || typeof pinned!=='object' || Array.isArray(pinned) || Object.keys(pinned).length>64 || Object.entries(pinned).some(([k,v])=>!k || k.length>128 || !['string','boolean'].includes(typeof v) || (typeof v==='string' && v.length>128))))throw Error('invalid_creation');
-   if(input.agentRoleId!==undefined && (typeof input.agentRoleId!=='string' || !input.agentRoleId))throw Error('invalid_creation');
-   if(input.mcpServerIds!==undefined && (!Array.isArray(input.mcpServerIds) || input.mcpServerIds.length>256 || input.mcpServerIds.some(id=>typeof id!=='string' || !id.trim() || id.length>256)))throw Error('invalid_creation');
-   if(input.displayText!==undefined && (typeof input.displayText!=='string' || input.displayText.length>64000))throw Error('invalid_creation');
-   if(input.title!==undefined && (typeof input.title!=='string' || !input.title.trim() || input.title.length>200))throw Error('invalid_creation');
-   // The composer's shown text (chips as labels) titles the chat; the wire text keeps the tokens.
-   // An attachment-only creation has no text, so native supplies the localized draft title.
-   const shown=typeof input.displayText==='string' && input.displayText.length>0 ? input.displayText : input.text;
-   const title=draftTitle(shown, typeof input.title==='string' ? input.title.trim() : '');
-   // The runtime refuses an empty title; reject it here so the caller learns nothing was written.
-   if(!title)throw Error('invalid_creation');
-   let scope, agent, capability, role;
-   try {
-    scope=identity();
-    const available=await options(parentSessionId || group!==undefined?undefined:input.projectId);
-    agent=available.agents.find(a=>a.id===input.agentConfigId && a.machineId===input.machineId);
-    if(!agent)throw Error('agent_unavailable');
-    capability=available.capabilities.find(c=>c.machineId===agent.machineId && c.agentConfigId===agent.id) ?? available.capabilities.find(c=>c.machineId===agent.machineId && !c.agentConfigId && c.cliType===agent.cliType && c.agentType===agent.agentType);
-    if(input.modelId && !capability?.models.some(m=>m.id===input.modelId))throw Error('invalid_model');
-    if(input.modeId && !capability?.modes.some(m=>m.id===input.modeId) && !capability?.legacyModes?.some(m=>m.id===input.modeId))throw Error('invalid_mode');
-    if(input.effort && !effortsFor(capability, input.modelId).includes(input.effort))throw Error('invalid_effort');
-    // A Role binds this computer's agent exactly (web): re-read it to freeze its revision as
-    // provenance; the first turn's send re-reads it again and applies it or refuses.
-    if(input.agentRoleId!==undefined) {
-     role=(await roles()).find(r=>r.id===input.agentRoleId);
-     const target=role?.targets.find(t=>t.machineId===agent.machineId);
-     if(!target || target.agentConfigId!==agent.id || target.state!=='configured')throw Error('role_unavailable');
-    }
-   } catch {
-    signal?.throwIfAborted();
-    return {state:'rejected',sessionId:input.sessionId};
-   }
-   signal?.throwIfAborted();
-   attempted.add(input.sessionId);
-   const billing=billingEntitlement(input.billingEntitlement);
-   try {
-    let result;
-    try {
-     result=await runtime.createSession({billingEntitlement:billing,workspaceId:scope.workspaceId,userId:scope.userId,preferRoost:input.preferRoost===true,sessionId:input.sessionId,machineId:agent.machineId,agentConfigId:agent.id,...(parentSessionId?{parentSessionId}:group===undefined?{projectId:input.projectId,branch:input.branch,useWorktree:input.worktree===true}:{projectGroupId:group}),title,...(role?{agentRoleId:role.id,agentRoleRevision:role.revision}:{})});
-    } catch(error) {
-     // The shared channel answers these before its handler runs, so no write was attempted.
-     if(['invalid_params','unsupported_method'].includes(error?.message))return {state:'rejected',sessionId:input.sessionId};
-     throw error;
-    }
-    if(result.state!=='created')return {state:result.state==='unknown'?'unknown':'rejected',sessionId:input.sessionId,...(result.state==='rejected'&&typeof result.reason==='string'?{reason:result.reason}:{})};
-    signal?.throwIfAborted();
-    try {
-     await runtime.ensureSession({sessionId:input.sessionId});
-     signal?.throwIfAborted();
-     const budget=AbortSignal.timeout(105000);
-     const sendSignal=signal ? AbortSignal.any([signal, budget]) : budget;
-     let projectMcpKey;
-     if(!parentSessionId && group===undefined && typeof input.projectId==='string' && input.projectId) {
-      projectMcpKey=input.projectId.startsWith('github:') ? `github:${input.projectId.slice(7).trim().toLowerCase()}` : input.projectId;
-     }
-     const sent=await sendTurn({billingEntitlement:billing,id:input.turnId,sessionId:input.sessionId,machineId:agent.machineId,userId:scope.userId,text:input.text,...(attachments.length?{attachmentBlocks:attachments}:{}),cliType:agent.cliType,agentType:agent.agentType,modelId:input.modelId,modeId:input.modeId,reasoningEffort:input.effort,reasoningEffortConfigId:capability?.reasoningEffortConfigId,...(pinned?{configOptionValues:pinned}:{}),...(role?{agentRoleId:role.id,agentConfigId:agent.id}:{}),...(input.mcpServerIds!==undefined?{mcpServerIds:input.mcpServerIds}:{}),...(projectMcpKey?{projectMcpKey}:{})}, sendSignal);
-     return {state:sent.state,sessionId:input.sessionId,...(sent.rpcAccepted!==undefined?{rpcAccepted:sent.rpcAccepted}:{}),...(sent.state==='not_sent'&&sent.reason?{reason:sent.reason}:{})};
-    } finally {
-     release(input.sessionId);
-    }
-   } catch {return {state:'unknown',sessionId:input.sessionId};}
-  },
+  createSession,
  };
 }

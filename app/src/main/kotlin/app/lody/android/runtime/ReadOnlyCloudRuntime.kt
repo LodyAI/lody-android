@@ -179,7 +179,7 @@ internal class ReadOnlyCloudRuntime(
         }
         return when (command) {
             // Writes the free-plan quotas gate carry the plan, read per write as on iOS.
-            is RuntimeCommand.CreateAndSend -> runtime.execute(command.copy(billing = entitlement()))
+            is RuntimeCommand.CreateSession -> runtime.execute(command.copy(billing = entitlement()))
             is RuntimeCommand.SendText -> runtime.execute(command.copy(billing = entitlement()))
             is RuntimeCommand.MessageAction ->
                 runtime.execute(if (command.kind == "edit" && command.payload.optString("action") == "send") command.copy(billing = entitlement()) else command)

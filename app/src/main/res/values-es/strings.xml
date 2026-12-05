@@ -405,7 +405,7 @@
     <string name="files_error_folder">No se pudo leer esta carpeta. Es posible que el equipo esté sin conexión.</string>
     <string name="files_empty_folder">Esta carpeta está vacía.</string>
     <string name="files_truncated">Solo se muestran los primeros 2000 elementos.</string>
-    <string name="files_markdown_only">Por ahora solo se pueden previsualizar archivos Markdown y HTML.</string>
+    <string name="files_markdown_only">Por ahora solo se pueden previsualizar archivos Markdown, HTML e imágenes.</string>
     <string name="files_error_too_large">Este archivo es demasiado grande para previsualizarlo.</string>
     <string name="files_error_not_found">Este archivo ya no existe.</string>
     <string name="files_error_permission">El equipo no permite leer este archivo.</string>
