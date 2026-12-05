@@ -71,6 +71,54 @@ class TranscriptEngineTest {
     }
 
     @Test
+    fun unreadEntryAnchorStartsPausedPositionsLastNonQueuedUserAndRetargetsUntilUserInteracts() {
+        val follow = TranscriptFollowState(initialFollows = false)
+        assertFalse(follow.follows)
+        assertTrue(follow.pausedByGesture)
+
+        // New live turn must not hijack an unread opening that paused follow.
+        follow.handle(TranscriptFollowState.Event.LiveTurnStarted(distanceFromTailPx = 10f, resumeDistancePx = 80f))
+        assertFalse(follow.follows)
+
+        val tracker = UnreadEntryAnchorTracker(initiallyUnread = true)
+        val cached = listOf(
+            ChatEntry.User("u1", "First", TurnIdentity("Me")),
+            ChatEntry.Assistant.prose("a1", MarkdownBlocks(listOf("Reply 1"), streaming = false), TurnIdentity("Agent")),
+            ChatEntry.User("u2", "Second", TurnIdentity("Me")),
+            ChatEntry.Assistant.prose("a2", MarkdownBlocks(listOf("Reply 2"), streaming = false), TurnIdentity("Agent")),
+            ChatEntry.User("u-queued", "Queued follow-up", TurnIdentity("Me"), delivery = Delivery.Queued),
+        )
+        assertEquals(UnreadEntryAnchorTracker.Action.AnchorToUser("u2"), tracker.resolve(cached, synchronized = false))
+        assertTrue(tracker.active)
+        // Initial pending-permission jump is suppressed once for an unread open.
+        assertTrue(tracker.consumeInitialPermissionSuppression())
+        assertFalse(tracker.consumeInitialPermissionSuppression())
+
+        // Live sync delivers a newer unread user turn -> re-targets once and completes.
+        val live = cached + listOf(
+            ChatEntry.User("u3", "Third", TurnIdentity("Me")),
+            ChatEntry.Assistant.prose("a3", MarkdownBlocks(listOf("Reply 3"), streaming = false), TurnIdentity("Agent")),
+        )
+        assertEquals(UnreadEntryAnchorTracker.Action.AnchorToUser("u3"), tracker.resolve(live, synchronized = true))
+        assertFalse(tracker.active)
+        assertEquals(UnreadEntryAnchorTracker.Action.None, tracker.resolve(live, synchronized = true))
+
+        // Cancelling after user drag prevents a later live sync from hijacking.
+        val interacted = UnreadEntryAnchorTracker(initiallyUnread = true)
+        assertEquals(UnreadEntryAnchorTracker.Action.AnchorToUser("u2"), interacted.resolve(cached, synchronized = false))
+        interacted.cancel()
+        assertEquals(UnreadEntryAnchorTracker.Action.None, interacted.resolve(live, synchronized = true))
+
+        // Unread conversation with no user turns falls back to bottom once synchronized.
+        val systemOnly = UnreadEntryAnchorTracker(initiallyUnread = true)
+        val assistantOnly = listOf(
+            ChatEntry.Assistant.prose("a1", MarkdownBlocks(listOf("Scheduled output"), streaming = false), TurnIdentity("Agent")),
+        )
+        assertEquals(UnreadEntryAnchorTracker.Action.None, systemOnly.resolve(assistantOnly, synchronized = false))
+        assertEquals(UnreadEntryAnchorTracker.Action.FallbackToBottom, systemOnly.resolve(assistantOnly, synchronized = true))
+    }
+
+    @Test
     fun scrollMotionIsFrameRateIndependentAndSnapsSubPixelRemainders() {
         // Two 120 Hz frames must match one 60 Hz frame for exponential convergence.
         val one60Hz = TranscriptScrollMotion.advance(0.0, 200.0, elapsedSeconds = 1.0 / 60.0)

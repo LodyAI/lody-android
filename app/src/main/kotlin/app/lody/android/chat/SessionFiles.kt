@@ -21,18 +21,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.annotation.StringRes
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,7 +50,9 @@ import app.lody.android.designsystem.LodyLoadingIndicator
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.runtime.RetryableReadFailure
 import app.lody.android.runtime.RuntimeScope
+import app.lody.android.runtime.isRetryableRead
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -91,8 +91,35 @@ data class SessionFileRef(
     val video: Boolean get() = SessionFiles.isVideo(this)
 }
 
-/** A session file that could not be downloaded; [code] picks its message ([SessionFiles.message]). */
-class SessionFileFailure(val code: String) : Exception(code)
+/**
+ * Every session file failure reason, pairing its localized copy with read-retryability so error
+ * text and backoff classification can never drift apart.
+ */
+enum class SessionFileError(
+    val code: String,
+    @StringRes val message: Int,
+    val readRetryable: Boolean,
+) {
+    Unavailable("unavailable", R.string.chat_file_error_unavailable, readRetryable = false),
+    Permission("permission", R.string.chat_file_error_permission, readRetryable = false),
+    TooLarge("too_large", R.string.chat_file_error_too_large, readRetryable = false),
+    Pending("pending", R.string.chat_file_error_pending, readRetryable = false),
+    Invalid("invalid", R.string.chat_file_error_download, readRetryable = false),
+    NotText("not_text", R.string.files_error_binary, readRetryable = false),
+    Download("download", R.string.chat_file_error_download, readRetryable = true),
+    ;
+
+    companion object {
+        fun fromCode(code: String?): SessionFileError =
+            entries.firstOrNull { it.code == code } ?: Download
+    }
+}
+
+/** A session file that could not be downloaded; [error] declares its copy and read-retryability. */
+class SessionFileFailure(val error: SessionFileError) : Exception(error.code), RetryableReadFailure {
+    val code: String get() = error.code
+    override val readRetryable: Boolean get() = error.readRetryable
+}
 
 /** Downloads one session file into [directory] with the verified account. */
 fun interface SessionFileReader {
@@ -103,22 +130,22 @@ fun interface SessionFileReader {
  * iOS `SessionAttachments.download`, natively: a GET to the fixed Worker session-files endpoint
  * with the account bearer, no redirects or cookies, at most 100 MiB and the listed size.
  */
-internal class SessionFileHttp {
-    private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build()
-
+internal class SessionFileHttp(
+    private val callFactory: Call.Factory = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build(),
+) {
     suspend fun download(token: String, workspace: String, session: String, file: SessionFileRef, directory: File): File {
-        if (!file.downloadable) throw SessionFileFailure(if (file.id.isEmpty()) "invalid" else "pending")
+        if (!file.downloadable) throw SessionFileFailure(if (file.id.isEmpty()) SessionFileError.Invalid else SessionFileError.Pending)
         val expected = file.sizeBytes
-        if (expected != null && (expected <= 0 || expected > LIMIT)) throw SessionFileFailure("too_large")
+        if (expected != null && (expected <= 0 || expected > LIMIT)) throw SessionFileFailure(SessionFileError.TooLarge)
         fun segment(value: String) = SessionAttachmentUploads.segment(value)
         val url = "${app.lody.android.BackendEnvironment.worker}/api/workspaces/${segment(workspace)}/session-files/${segment(session)}/${segment(file.id)}"
         val request = Request.Builder().url(url).get().header("Authorization", "Bearer $token").build()
-        val call = client.newCall(request)
+        val call = callFactory.newCall(request)
         val response = suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(SessionFileFailure("download"))
+                override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(SessionFileFailure(SessionFileError.Download))
                 override fun onResponse(call: Call, response: Response) = continuation.resume(response)
             })
         }
@@ -126,12 +153,13 @@ internal class SessionFileHttp {
             response.use {
                 when (it.code) {
                     200 -> Unit
-                    404, 410 -> throw SessionFileFailure("unavailable")
-                    401, 403 -> throw SessionFileFailure("permission")
-                    else -> throw SessionFileFailure("download")
+                    404, 410 -> throw SessionFileFailure(SessionFileError.Unavailable)
+                    401, 403 -> throw SessionFileFailure(SessionFileError.Permission)
+                    408, 429, in 500..599 -> throw SessionFileFailure(SessionFileError.Download)
+                    else -> throw SessionFileFailure(SessionFileError.Invalid)
                 }
                 val body = it.body
-                if (body.contentLength() > LIMIT) throw SessionFileFailure("too_large")
+                if (body.contentLength() > LIMIT) throw SessionFileFailure(SessionFileError.TooLarge)
                 directory.mkdirs()
                 val target = File(directory, SessionFiles.safeName(file.fileName))
                 var count = 0L
@@ -143,7 +171,7 @@ internal class SessionFileHttp {
                                 val read = input.read(buffer)
                                 if (read < 0) break
                                 count += read
-                                if (count > LIMIT) throw SessionFileFailure("too_large")
+                                if (count > LIMIT) throw SessionFileFailure(SessionFileError.TooLarge)
                                 output.write(buffer, 0, read)
                             }
                         }
@@ -151,9 +179,9 @@ internal class SessionFileHttp {
                 } catch (failure: SessionFileFailure) {
                     target.delete(); throw failure
                 } catch (_: IOException) {
-                    target.delete(); throw SessionFileFailure("download")
+                    target.delete(); throw SessionFileFailure(SessionFileError.Download)
                 }
-                if (count <= 0 || (expected != null && expected != count)) { target.delete(); throw SessionFileFailure("download") }
+                if (count <= 0 || (expected != null && expected != count)) { target.delete(); throw SessionFileFailure(SessionFileError.Download) }
                 target
             }
         }
@@ -205,14 +233,9 @@ internal object SessionFiles {
             .decode(ByteBuffer.wrap(bytes)).toString()
     } catch (_: CharacterCodingException) { null }
 
-    fun message(code: String?): Int = when (code) {
-        "unavailable" -> R.string.chat_file_error_unavailable
-        "permission" -> R.string.chat_file_error_permission
-        "too_large" -> R.string.chat_file_error_too_large
-        "pending" -> R.string.chat_file_error_pending
-        "not_text" -> R.string.files_error_binary
-        else -> R.string.chat_file_error_download
-    }
+    fun message(code: String?): Int = SessionFileError.fromCode(code).message
+
+    fun message(error: SessionFileError?): Int = (error ?: SessionFileError.Download).message
 
     /**
      * A fresh private cache directory behind `res/xml/shared_images.xml` (`session-files/`). Copies
@@ -288,11 +311,7 @@ fun rememberSessionFileOpener(reader: SessionFileReader, scope: RuntimeScope, se
 /** The conversation's file opener; null outside a conversation (previews, probes). */
 val LocalSessionFiles = staticCompositionLocalOf<SessionFileOpener?> { null }
 
-private sealed interface FileLoad {
-    data object Loading : FileLoad
-    data class Failed(val code: String?) : FileLoad
-    data class Ready(val file: File, val blocks: List<String>) : FileLoad
-}
+private data class MarkdownAttachmentBody(val file: File, val blocks: List<String>)
 
 /**
  * iOS `ChatMarkdownAttachmentSheet`: a Markdown attachment rendered natively in a sheet, with
@@ -307,20 +326,21 @@ fun MarkdownAttachmentSheet(file: SessionFileRef, opener: SessionFileOpener, onD
     val coroutines = rememberCoroutineScope()
     val directory = remember(file) { SessionFiles.directory(context) }
     DisposableEffect(directory) { onDispose { directory.deleteRecursively() } }
-    var attempt by remember(file) { mutableIntStateOf(0) }
-    var state by remember(file) { mutableStateOf<FileLoad>(FileLoad.Loading) }
-    LaunchedEffect(file, attempt) {
-        state = FileLoad.Loading
-        state = try {
-            val downloaded = opener.download(file, directory)
-            val blocks = withContext(Dispatchers.Default) {
-                SessionFiles.text(downloaded.readBytes())?.let(MarkdownBlockSplitter::split)
-            }
-            if (blocks == null) FileLoad.Failed("not_text") else FileLoad.Ready(downloaded, blocks)
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) { FileLoad.Failed((error as? SessionFileFailure)?.code) }
+    val loaded = rememberAutoRefresh(
+        file,
+        onError = { error ->
+            val fileError = (error as? SessionFileFailure)?.error ?: SessionFileError.Download
+            AutoRefreshOutcome.Failed(fileError, retryable = file.downloadable && error.isRetryableRead())
+        },
+    ) {
+        val downloaded = opener.download(file, directory)
+        val blocks = withContext(Dispatchers.Default) {
+            SessionFiles.text(downloaded.readBytes())?.let(MarkdownBlockSplitter::split)
+        }
+        if (blocks == null) AutoRefreshOutcome.Failed(SessionFileError.NotText, retryable = false)
+        else AutoRefreshOutcome.Ready(MarkdownAttachmentBody(downloaded, blocks))
     }
-    val ready = state as? FileLoad.Ready
+    val ready = (loaded.state as? AutoRefreshState.Ready)?.value
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(SessionFiles.mimeType(file))) { uri ->
         val source = ready?.file
         if (uri == null || source == null) return@rememberLauncherForActivityResult
@@ -343,23 +363,21 @@ fun MarkdownAttachmentSheet(file: SessionFileRef, opener: SessionFileOpener, onD
                     Icon(LodyIcons.Share, contentDescription = stringResource(R.string.chat_file_share), tint = if (ready != null) colors.iconPrimary else colors.iconTertiary, modifier = Modifier.size(LodyIconSize.md))
                 }
             }
-            when (val current = state) {
-                FileLoad.Loading -> Box(Modifier.fillMaxWidth().padding(LodySpacing.xl), contentAlignment = Alignment.Center) {
+            when (val current = loaded.state) {
+                AutoRefreshState.Loading -> Box(Modifier.fillMaxWidth().padding(LodySpacing.xl), contentAlignment = Alignment.Center) {
                     LodyLoadingIndicator(Modifier.size(LodySize.controlLg))
                 }
-                is FileLoad.Failed -> Column(Modifier.fillMaxWidth().padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg), verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
-                    Text(stringResource(SessionFiles.message(current.code)), style = type.subhead, color = colors.textSecondary)
-                    // A file still on the computer cannot be read by retrying.
-                    if (file.downloadable && current.code != "not_text") TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.files_retry)) }
+                is AutoRefreshState.Failed -> Column(Modifier.fillMaxWidth().padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg), verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+                    Text(stringResource(SessionFiles.message(current.error)), style = type.subhead, color = colors.textSecondary)
                 }
-                is FileLoad.Ready -> if (current.blocks.isEmpty()) {
+                is AutoRefreshState.Ready -> if (current.value.blocks.isEmpty()) {
                     Text(stringResource(R.string.files_empty_file), style = type.subhead, color = colors.textSecondary, modifier = Modifier.padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg))
                 } else SelectionContainer {
                     LazyColumn(
                         Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(start = TranscriptMargin, end = TranscriptMargin, bottom = LodySpacing.xl),
                     ) {
-                        val blocks = current.blocks
+                        val blocks = current.value.blocks
                         itemsIndexed(blocks) { index, block ->
                             val spacing = markdownBlockSpacing(blocks, index, trailingBottomDp = 8)
                             MarkdownBlock(block, Modifier.padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp))

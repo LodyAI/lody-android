@@ -4,6 +4,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import app.lody.android.runtime.MentionCandidate
+import app.lody.android.runtime.MentionCatalogPage
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -84,5 +86,61 @@ class MentionPresentationTest {
         // Very tight room clamps at MentionPanelMinimumHeight instead of collapsing further.
         assertEquals(MentionPanelMinimumHeight, fitMentionDockHeight(320.dp, headerRoom = 100.dp, chromeHeight = 160.dp))
         assertEquals(MentionPanelMinimumHeight, fitMentionDockHeight(200.dp, headerRoom = 100.dp, chromeHeight = 160.dp))
+    }
+
+    @Test fun mentionStatePublishesIntermediatePagesRetriesUntilCompleteAndKeepsCachedRoles() = runTest {
+        val workspaceKey = "ws-mentions-test-${System.nanoTime()}"
+        val cachedRole = MentionCandidate("role-1", "Reviewer", "role", insertText = "@role:role-1", emoji = "🧪")
+
+        // Seed workspace cache with a complete Role list.
+        val seeder = MentionState()
+        seeder.load(workspace = workspaceKey, sleep = {}) { category ->
+            if (category == "role") MentionCatalogPage(listOf(cachedRole), incomplete = false)
+            else MentionCatalogPage(emptyList(), incomplete = false)
+        }
+        assertTrue(seeder.allComplete)
+
+        // Second composer opens: role first returns empty+incomplete (must keep cachedRole),
+        // file first returns partial+incomplete (must publish immediately and clear pending),
+        // then both complete on retry.
+        val state = MentionState()
+        val attempts = mutableMapOf<String, Int>()
+        val sleepDelays = mutableListOf<Long>()
+        var sawIntermediateFile = false
+        var sawRoleKeptDuringIncomplete = false
+        val partialFile = MentionCandidate("a.kt", "a.kt", "file")
+        val fullFile = MentionCandidate("b.kt", "b.kt", "file")
+
+        state.load(
+            workspace = workspaceKey,
+            sleep = { ms ->
+                sleepDelays += ms
+                if (state.catalogs["file"]?.items == listOf(partialFile) && "file" !in state.pending) {
+                    sawIntermediateFile = true
+                }
+                if (state.catalogs["role"]?.items == listOf(cachedRole)) {
+                    sawRoleKeptDuringIncomplete = true
+                }
+            },
+        ) { category ->
+            val n = (attempts[category] ?: 0) + 1
+            attempts[category] = n
+            when (category) {
+                "role" -> if (n == 1) MentionCatalogPage(emptyList(), incomplete = true)
+                else MentionCatalogPage(listOf(cachedRole), incomplete = false)
+                "file" -> if (n == 1) MentionCatalogPage(listOf(partialFile), incomplete = true)
+                else MentionCatalogPage(listOf(partialFile, fullFile), incomplete = false)
+                else -> MentionCatalogPage(emptyList(), incomplete = false)
+            }
+        }
+
+        assertTrue("Intermediate file page must publish before retry sleep", sawIntermediateFile)
+        assertTrue("Empty incomplete role page must never wipe cached Roles", sawRoleKeptDuringIncomplete)
+        assertTrue(state.allComplete)
+        assertEquals(listOf(partialFile, fullFile), state.catalogs["file"]?.items)
+        assertEquals(listOf(cachedRole), state.catalogs["role"]?.items)
+        assertTrue(sleepDelays.all { it == 1_000L })
+        assertEquals(2, attempts["file"])
+        assertEquals(2, attempts["role"])
     }
 }

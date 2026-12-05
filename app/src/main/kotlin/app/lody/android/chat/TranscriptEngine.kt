@@ -23,7 +23,7 @@ import kotlin.math.pow
  * who scrolled up, while settling back at the bottom (`distance <= 1 px`) or tapping
  * Jump-to-Latest restores following cleanly.
  */
-internal class TranscriptFollowState {
+internal class TranscriptFollowState(initialFollows: Boolean = true) {
     sealed interface Event {
         data class Send(val queued: Boolean = false) : Event
         data class AnchorableRowArrived(val rowId: String) : Event
@@ -35,9 +35,9 @@ internal class TranscriptFollowState {
         data object Unfollow : Event
     }
 
-    var follows: Boolean = true
+    var follows: Boolean = initialFollows
         private set
-    var pausedByGesture: Boolean = false
+    var pausedByGesture: Boolean = !initialFollows
         private set
     var awaitingAnchor: Boolean = false
         private set
@@ -81,6 +81,70 @@ internal class TranscriptFollowState {
     private fun resume() {
         follows = true
         pausedByGesture = false
+    }
+}
+
+/**
+ * One-shot unread entry anchor state machine.
+ *
+ * When opening an unread conversation, positions the viewport at the last
+ * non-queued user turn instead of the bottom. If the first snapshot came from
+ * local cache (`synchronized == false`), allows one re-target when the first
+ * synchronized (`live`) snapshot delivers a newer user turn — unless the user
+ * has already dragged, toggled, sent, or jumped to latest.
+ */
+internal class UnreadEntryAnchorTracker(initiallyUnread: Boolean) {
+    sealed interface Action {
+        data object None : Action
+        data class AnchorToUser(val entryId: String) : Action
+        data object FallbackToBottom : Action
+    }
+
+    var active: Boolean = initiallyUnread
+        private set
+    var anchoredEntryId: String? = null
+        private set
+    var cancelled: Boolean = false
+        private set
+    private var suppressPermissionJump: Boolean = initiallyUnread
+
+    fun resolve(entries: List<ChatEntry>, synchronized: Boolean): Action {
+        if (!active || cancelled || entries.isEmpty()) return Action.None
+        val lastUserId = entries.lastOrNull {
+            it is ChatEntry.User && it.delivery != Delivery.Queued
+        }?.id
+        if (lastUserId == null) {
+            if (synchronized) {
+                active = false
+                suppressPermissionJump = false
+                return Action.FallbackToBottom
+            }
+            return Action.None
+        }
+        if (lastUserId == anchoredEntryId) {
+            if (synchronized) {
+                active = false
+            }
+            return Action.None
+        }
+        anchoredEntryId = lastUserId
+        if (synchronized) {
+            active = false
+        }
+        return Action.AnchorToUser(lastUserId)
+    }
+
+    /** Suppresses the initial pending-permission auto-jump so an unread opening stays on the last user bubble. */
+    fun consumeInitialPermissionSuppression(): Boolean {
+        if (!suppressPermissionJump) return false
+        suppressPermissionJump = false
+        return !cancelled
+    }
+
+    fun cancel() {
+        cancelled = true
+        active = false
+        suppressPermissionJump = false
     }
 }
 

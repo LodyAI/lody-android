@@ -98,7 +98,7 @@
     <string name="chat_image_open">檢視圖片</string>
     <string name="chat_image_next">下一張圖片</string>
     <string name="chat_image_previous">上一張圖片</string>
-    <string name="chat_image_failed">無法載入圖片，輕觸即可重試。</string>
+    <string name="chat_image_failed">圖片暫時無法顯示</string>
     <string name="chat_image_retry">重新載入圖片</string>
     <string name="chat_image_close">關閉圖片</string>
     <string name="chat_mermaid_open">全螢幕檢視</string>
@@ -179,7 +179,6 @@
     <string name="chat_composer_placeholder">回覆…</string>
     <string name="chat_composer_unavailable">正在等待對話連線…</string>
     <string name="chat_connection_connecting">連線中</string>
-    <string name="chat_connection_paused">連線已暫停，點一下重新同步</string>
     <string name="chat_delivery_waiting_connection">等待連線…</string>
     <string name="chat_stop">停止</string>
     <string name="chat_stop_failed">無法停止這一輪，請再試一次。</string>
@@ -373,7 +372,6 @@
     <string name="chat_file_error_too_large">附件超過 100 MB 的大小上限。</string>
     <string name="chat_file_error_pending">此附件尚未上傳。</string>
     <string name="files_title">專案檔案</string>
-    <string name="files_retry">重試</string>
     <string name="files_error_folder">無法讀取此資料夾，電腦可能已離線。</string>
     <string name="files_empty_folder">此資料夾是空的。</string>
     <string name="files_truncated">僅顯示前 2,000 個項目。</string>

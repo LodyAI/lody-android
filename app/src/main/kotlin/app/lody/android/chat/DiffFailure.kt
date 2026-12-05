@@ -3,6 +3,23 @@ package app.lody.android.chat
 import androidx.annotation.StringRes
 import app.lody.android.R
 
+private data class UnavailableSpec(@StringRes val message: Int, val retryable: Boolean)
+
+private val diffUnavailableSpecs = mapOf(
+    "not_changed" to UnavailableSpec(R.string.chat_diff_not_changed, retryable = false),
+    "base_unavailable" to UnavailableSpec(R.string.chat_diff_no_base, retryable = false),
+    "transient_io" to UnavailableSpec(R.string.chat_diff_read_failed, retryable = true),
+    "turn_unavailable" to UnavailableSpec(R.string.chat_diff_turn_unavailable, retryable = true),
+    "unsupported_binary" to UnavailableSpec(R.string.chat_diff_binary, retryable = false),
+    "not_tracked" to UnavailableSpec(R.string.chat_diff_not_tracked, retryable = false),
+)
+
+private val workspaceUnavailableSpecs = mapOf(
+    "base_unavailable" to UnavailableSpec(R.string.chat_diff_no_base, retryable = false),
+    "not_a_git_worktree" to UnavailableSpec(R.string.chat_diff_scope_not_git, retryable = false),
+    "no_commits" to UnavailableSpec(R.string.chat_diff_scope_no_commits, retryable = false),
+)
+
 /**
  * The computer sends an in-band reason for a diff it could not build, and each one means
  * something different to the reader: the file stopped differing, there is no baseline, a read
@@ -10,27 +27,21 @@ import app.lody.android.R
  * reason is a connection problem. Mirrors iOS `FileDiffController.reasons`.
  */
 @StringRes
-internal fun diffUnavailableMessage(reason: String?): Int = when (reason) {
-    "not_changed" -> R.string.chat_diff_not_changed
-    "base_unavailable" -> R.string.chat_diff_no_base
-    "transient_io" -> R.string.chat_diff_read_failed
-    "turn_unavailable" -> R.string.chat_diff_turn_unavailable
-    "unsupported_binary" -> R.string.chat_diff_binary
-    "not_tracked" -> R.string.chat_diff_not_tracked
-    else -> R.string.chat_diff_unavailable
-}
+internal fun diffUnavailableMessage(reason: String?): Int =
+    diffUnavailableSpecs[reason]?.message ?: R.string.chat_diff_unavailable
 
-/** A binary or untracked file's "diff" cannot succeed no matter how often it is retried. */
-internal fun diffUnavailableRetryable(reason: String?): Boolean = reason != "unsupported_binary" && reason != "not_tracked"
+/** Permanent diff reasons (`not_changed`, `base_unavailable`, `unsupported_binary`, `not_tracked`) never auto-retry. */
+internal fun diffUnavailableRetryable(reason: String?): Boolean =
+    diffUnavailableSpecs[reason]?.retryable ?: true
 
 /** The list has one actionable reason; everything else is a load/network failure. */
 @StringRes
-internal fun workspaceUnavailableMessage(reason: String?): Int = when (reason) {
-    "base_unavailable" -> R.string.chat_diff_no_base
-    "not_a_git_worktree" -> R.string.chat_diff_scope_not_git
-    "no_commits" -> R.string.chat_diff_scope_no_commits
-    else -> R.string.chat_diff_workspace_unavailable
-}
+internal fun workspaceUnavailableMessage(reason: String?): Int =
+    workspaceUnavailableSpecs[reason]?.message ?: R.string.chat_diff_workspace_unavailable
+
+/** Permanent workspace-list reasons (`base_unavailable`, `not_a_git_worktree`, `no_commits`) never auto-retry. */
+internal fun workspaceUnavailableRetryable(reason: String?): Boolean =
+    workspaceUnavailableSpecs[reason]?.retryable ?: true
 
 /** One debug-only log line: which session and path failed, and the reason or runtime fault. */
 internal fun diffFailureLog(sessionId: String, path: String?, reason: String?, error: Throwable? = null): String = buildString {

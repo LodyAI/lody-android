@@ -9,9 +9,9 @@ import kotlinx.coroutines.sync.withLock
 class RuntimeOwner(private val factory: (RuntimeScope) -> CloudRuntime, private val dispatcher: CoroutineDispatcher, private val admit: (RuntimeScope) -> Unit = {}) {
     private class Lease(val runtime: CloudRuntime, val job: CompletableJob, val tasks: CoroutineScope)
     private var current: Lease? = null
-    private var active = true
+    @Volatile private var active = true
     private val mutex = Mutex()
-    private val mutableState = MutableStateFlow(OwnedRuntimeState())
+    private val mutableState = MutableStateFlow(OwnedRuntimeState(active = active))
     val state: StateFlow<OwnedRuntimeState> = mutableState.asStateFlow()
     private val mutableEvents = MutableSharedFlow<ScopedRuntimeEvent>()
     val events: Flow<ScopedRuntimeEvent> = mutableEvents.asSharedFlow()
@@ -24,8 +24,8 @@ class RuntimeOwner(private val factory: (RuntimeScope) -> CloudRuntime, private 
             val job = SupervisorJob()
             val lease = Lease(runtime, job, CoroutineScope(dispatcher + job))
             current = lease
-            mutableState.value = OwnedRuntimeState(scope, runtime.state.value)
-            lease.tasks.launch { runtime.state.collect { if (current === lease) mutableState.value = OwnedRuntimeState(scope, it) } }
+            mutableState.value = OwnedRuntimeState(scope, runtime.state.value, active)
+            lease.tasks.launch { runtime.state.collect { if (current === lease) mutableState.value = OwnedRuntimeState(scope, it, active) } }
             lease.tasks.launch { runtime.events.collect { if (current === lease && it.generation == runtime.state.value.generation) mutableEvents.emit(ScopedRuntimeEvent(scope, it.event, it.generation)) } }
             try { runtime.setActive(active); runtime.start() }
             catch (error: Throwable) { withContext(NonCancellable) { release() }; throw error }
@@ -34,13 +34,17 @@ class RuntimeOwner(private val factory: (RuntimeScope) -> CloudRuntime, private 
     private suspend fun release() {
         val old = current
         current = null
-        mutableState.value = OwnedRuntimeState()
+        mutableState.value = OwnedRuntimeState(active = active)
         old?.job?.cancel()
         old?.runtime?.stop()
     }
     suspend fun clear() = withContext(dispatcher) { mutex.withLock { withContext(NonCancellable) { release() } } }
     suspend fun setActive(active: Boolean) = withContext(dispatcher) {
-        mutex.withLock { this@RuntimeOwner.active = active; current?.runtime?.setActive(active) }
+        mutex.withLock {
+            this@RuntimeOwner.active = active
+            mutableState.value = mutableState.value.copy(active = active)
+            current?.runtime?.setActive(active)
+        }
     }
     suspend fun <T> use(scope: RuntimeScope, block: suspend (CloudRuntime) -> T): T = withContext(dispatcher) {
         admit(scope)

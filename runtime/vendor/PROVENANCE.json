@@ -915,9 +915,23 @@
     ],
     "note": "Projects `lastSeenFailedUserMsgId` from `:meta` onto `SessionCatalogItem` and extends `markSessionRead` with optional `seenFailedUserMsgId` (validating that at least one of `lastReadAt` or `seenFailedUserMsgId` is supplied) so clients can retire viewed failed turns without requiring a new turn in the failed tab. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
   },
+  "unreadSessionPrefetch": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "d61db51f8cc7ed89054201aadf70c8ec5c5167f8",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/284",
+    "files": [
+      "src/runtime/session-prefetch.ts",
+      "src/runtime/workspace-repo.ts",
+      "src/runtime/session.ts",
+      "src/runtime/handlers/context.ts",
+      "src/runtime/handlers/lifecycle.ts",
+      "src/runtime/index.ts"
+    ],
+    "note": "Adds serial, unread-first background session prefetch (concurrency 1, 20-session window, 3s batch cooldown, 20s timeout, 60s failure backoff, bounded scoped localStorage high-water deduplication) and one-shot WorkspaceRepoSession.syncSessionDocOnce with per-doc unload serialization. Warms Loro sessions into persistent LoroRepo storage (then unloads memory cleanly unless foreground opens the session mid-flight) and Roost sessions via acquireMobileRoostReplica + prepareLatestWindow, pausing on background/offline/syncing foreground sessions and cancelling immediately on foreground open. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
+  },
   "forkContextMarkdownFallback": {
     "repository": "LodyAI/lody-ios",
-    "commit": "f281de48c3534f9e8631bf0516061136fc2ed044",
+    "commit": "d8262c505c2ad8ca4ea7982753cc2bf0f93d6094",
     "pullRequest": "https://github.com/LodyAI/lody-ios/pull/293",
     "files": [
       "contract/runtime-contract.json",

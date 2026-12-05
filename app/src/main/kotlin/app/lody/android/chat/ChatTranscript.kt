@@ -253,14 +253,23 @@ fun ChatTranscript(
     shareSelection: TranscriptShareSelection? = null,
     /** Fine-grained remote execution phase (cloning, resuming, starting agent, finalizing). */
     liveStatusLabel: String? = null,
+    /** True when the reader opened an unread conversation and should land at the last user bubble. */
+    initialUnreadAnchor: Boolean = false,
+    /** True once the transcript entries came from a live-synchronized feed snapshot. */
+    entriesSynchronized: Boolean = true,
 ) {
     val density = LocalDensity.current
     val freezeMarginPx = with(density) { TranscriptStreamDeferral.FREEZE_MARGIN_DP.dp.roundToPx() }
     val resumeMarginPx = with(density) { TranscriptStreamDeferral.RESUME_MARGIN_DP.dp.roundToPx() }
 
-    // ChatKitCore follow state machine: only an explicit drag, toggle, or permission jump
+    // ChatKitCore follow state machine: only an explicit drag, toggle, unread open, or permission jump
     // leaves follow mode; settling back at bottom (<= 1 px) or Jump-to-Latest resumes it.
-    val followState = remember(state) { TranscriptFollowState() }
+    val followState = remember(state, initialUnreadAnchor) {
+        TranscriptFollowState(initialFollows = !initialUnreadAnchor)
+    }
+    val unreadAnchor = remember(state, initialUnreadAnchor) {
+        UnreadEntryAnchorTracker(initiallyUnread = initialUnreadAnchor)
+    }
     var following by remember(state) { mutableStateOf(followState.follows) }
     val canLoadEarlier by rememberUpdatedState(historyHasMore && !historyLoading)
     val requestEarlier by rememberUpdatedState(loadEarlier)
@@ -340,6 +349,7 @@ fun ChatTranscript(
     LaunchedEffect(state) {
         state.interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Start) {
+                unreadAnchor.cancel()
                 followState.handle(TranscriptFollowState.Event.Pause)
                 following = followState.follows
             }
@@ -358,6 +368,7 @@ fun ChatTranscript(
 
     LaunchedEffect(state, scrollToLatest) {
         if (scrollToLatest == 0) return@LaunchedEffect
+        unreadAnchor.cancel()
         followState.handle(TranscriptFollowState.Event.JumpToBottom)
         following = followState.follows
         streamDeferral.clear()
@@ -436,6 +447,29 @@ fun ChatTranscript(
 
     val displayedEntries = remember(gatedEntries, deferredEntryIds, frozenVersion) {
         TranscriptStreamDeferral.applyDeferral(gatedEntries, deferredEntryIds, frozenStreamingSnapshots)
+    }
+
+    // Unread entry positioning: align the last non-queued user bubble to contentPadding.top
+    // (below the floating header). Retargets once if a cached snapshot upgrades to live with
+    // a newer user turn before the reader interacts.
+    LaunchedEffect(state, displayedEntries, entriesSynchronized) {
+        when (val action = unreadAnchor.resolve(displayedEntries, entriesSynchronized)) {
+            UnreadEntryAnchorTracker.Action.None -> Unit
+            UnreadEntryAnchorTracker.Action.FallbackToBottom -> {
+                followState.handle(TranscriptFollowState.Event.JumpToBottom)
+                following = followState.follows
+            }
+            is UnreadEntryAnchorTracker.Action.AnchorToUser -> {
+                var index = keys.indexOf(action.entryId)
+                if (index < 0) {
+                    withFrameNanos { }
+                    index = keys.indexOf(action.entryId)
+                }
+                if (index >= 0 && !unreadAnchor.cancelled) {
+                    state.scrollToItem(index, 0)
+                }
+            }
+        }
     }
 
     // Tail follower: snaps immediately on initial open, large jumps, and viewport/IME/padding
@@ -519,6 +553,7 @@ fun ChatTranscript(
     // A toggled disclosure keeps its place on screen: content opens and closes below it.
     var anchor by remember { mutableStateOf<Anchor?>(null) }
     val toggle: (String, Boolean) -> Unit = { key, value ->
+        unreadAnchor.cancel()
         followState.handle(TranscriptFollowState.Event.Pause)
         following = followState.follows
         haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
@@ -571,6 +606,7 @@ fun ChatTranscript(
         withFrameNanos { }
         val fresh = keys.pending.firstOrNull { it !in announced } ?: return@LaunchedEffect
         announced.addAll(keys.pending)
+        if (unreadAnchor.consumeInitialPermissionSuppression()) return@LaunchedEffect
         val index = keys.indexOf(fresh)
         if (index < 0) return@LaunchedEffect
         val layout = state.layoutInfo

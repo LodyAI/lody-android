@@ -354,6 +354,55 @@ class CatalogRepositoryTest {
   repo.disconnect()
  }
 
+ @Test fun recoverConnectionWakesUnusableAndCatalogLimitLeasesPreservesHealthyAndSkipsE2ee()=runTest {
+  val e2ee=Workspace("secret","Secret",contentMode=WorkspaceContentMode.E2EE)
+  user=user.copy(workspaces=user.workspaces+e2ee)
+  val store=Store(AccountContext(user))
+  val account=account(backgroundScope,store){ShortLivedGrant("short","https://streams.example.org",60)}
+  account.restore().join()
+  val runtimes=mutableListOf<Runtime>()
+  val owner=RuntimeOwner({Runtime(it).also(runtimes::add)},StandardTestDispatcher(testScheduler))
+  val repo=CatalogRepository(account,owner,backgroundScope,store){_,_->};runCurrent()
+
+  // Healthy READY / STARTING / SUSPENDED leases are preserved.
+  repo.select(user.workspaces[0]).join();runCurrent()
+  val first=runtimes.last()
+  for (phase in listOf(RuntimePhase.READY,RuntimePhase.STARTING,RuntimePhase.SUSPENDED)) {
+   first.status.value=RuntimeStatus(phase,1);runCurrent()
+   repo.recoverConnection();runCurrent()
+   assertEquals("phase=$phase must keep lease",1,runtimes.size)
+  }
+
+  // STOPPED lease wakes even when CatalogRepository phase is DISCONNECTED (not UNAVAILABLE).
+  first.status.value=RuntimeStatus(RuntimePhase.STOPPED,1);runCurrent()
+  assertEquals(ConnectionPhase.DISCONNECTED,repo.state.value.phase)
+  repo.recoverConnection();runCurrent()
+  assertEquals(2,runtimes.size)
+
+  // FAILED lease wakes.
+  val second=runtimes.last()
+  second.status.value=RuntimeStatus(RuntimePhase.FAILED,1);runCurrent()
+  repo.recoverConnection();runCurrent()
+  assertEquals(3,runtimes.size)
+
+  // Terminal catalog_limit wakes even while runtime stays READY.
+  val third=runtimes.last()
+  third.source.emit(RuntimeEvent.SyncFailed("catalog_limit"));runCurrent()
+  assertEquals(RuntimePhase.READY,owner.state.value.status.phase)
+  repo.recoverConnection();runCurrent()
+  assertEquals(4,runtimes.size)
+
+  // Blocked E2EE workspace has no lease, and recoverConnection must never re-select it.
+  repo.select(e2ee).join();runCurrent()
+  assertNull(owner.state.value.scope)
+  assertEquals("workspace_e2ee_unsupported",repo.state.value.failure)
+  repo.recoverConnection();runCurrent()
+  assertEquals(4,runtimes.size)
+  assertNull(owner.state.value.scope)
+  assertEquals("workspace_e2ee_unsupported",repo.state.value.failure)
+  repo.disconnect()
+ }
+
  private suspend fun MutableSharedFlow<RuntimeEmission>.emit(event: RuntimeEvent) { emit(RuntimeEmission(1, event)) }
 
 }

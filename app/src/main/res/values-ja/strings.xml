@@ -98,7 +98,7 @@
     <string name="chat_image_open">画像を開く</string>
     <string name="chat_image_next">次の画像</string>
     <string name="chat_image_previous">前の画像</string>
-    <string name="chat_image_failed">画像を読み込めませんでした。タップして再試行してください。</string>
+    <string name="chat_image_failed">この画像は表示できません</string>
     <string name="chat_image_retry">画像を再読み込み</string>
     <string name="chat_image_close">画像を閉じる</string>
     <string name="chat_mermaid_open">全画面で表示</string>
@@ -179,7 +179,6 @@
     <string name="chat_composer_placeholder">返信…</string>
     <string name="chat_composer_unavailable">会話の接続を待機中…</string>
     <string name="chat_connection_connecting">接続中</string>
-    <string name="chat_connection_paused">接続が一時停止しました。タップして再同期</string>
     <string name="chat_delivery_waiting_connection">接続を待機中…</string>
     <string name="chat_stop">停止</string>
     <string name="chat_stop_failed">ターンを停止できませんでした。もう一度お試しください。</string>
@@ -373,7 +372,6 @@
     <string name="chat_file_error_too_large">添付ファイルが上限の 100 MB を超えています。</string>
     <string name="chat_file_error_pending">この添付ファイルはまだアップロードされていません。</string>
     <string name="files_title">プロジェクトファイル</string>
-    <string name="files_retry">再試行</string>
     <string name="files_error_folder">このフォルダを読み込めませんでした。コンピューターがオフラインの可能性があります。</string>
     <string name="files_empty_folder">このフォルダは空です。</string>
     <string name="files_truncated">最初の 2,000 件のみ表示しています。</string>

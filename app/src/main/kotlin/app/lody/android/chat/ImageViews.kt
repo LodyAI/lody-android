@@ -102,8 +102,10 @@ import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.designsystem.shadow
+import app.lody.android.runtime.ReadBackoffPolicy
 import app.lody.android.runtime.TurnImage
 import app.lody.android.runtime.TurnItem
+import app.lody.android.runtime.isRetryableRead
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -330,7 +332,7 @@ private fun ImageStack(images: List<TurnImage>, top: Int, onTop: (Int) -> Unit, 
     }
 }
 
-/** A rounded card that loads one thumbnail; a failed load offers a retry. */
+/** A rounded card that loads one thumbnail with bounded exponential backoff via [SessionImageSource]. */
 @Composable
 private fun ImageCard(
     image: TurnImage, load: Boolean, scale: ContentScale, modifier: Modifier,
@@ -338,21 +340,23 @@ private fun ImageCard(
 ) {
     val source = LocalSessionImages.current
     val colors = LodyTheme.colors
-    var bitmap by remember(image.id) { mutableStateOf(source?.cached(image, full = false)) }
-    var failed by remember(image.id) { mutableStateOf(source == null) }
-    var attempt by remember(image.id) { mutableIntStateOf(0) }
-    LaunchedEffect(image.id, load, attempt, source) {
-        if (!load || bitmap != null || source == null) return@LaunchedEffect
-        failed = false
-        bitmap = try { source.bitmap(image, full = false) } catch (error: CancellationException) { throw error } catch (_: Exception) { failed = true; null }
+    val loaded = rememberAutoRefresh(
+        image.id,
+        source,
+        enabled = load && source != null,
+        initial = source?.cached(image, full = false),
+        policy = ReadBackoffPolicy.None,
+        onError = { AutoRefreshOutcome.Failed(Unit, retryable = it.isRetryableRead()) },
+    ) {
+        AutoRefreshOutcome.Ready(source!!.bitmap(image, full = false))
     }
-    val retry = stringResource(R.string.chat_image_retry)
+    val bitmap = (loaded.state as? AutoRefreshState.Ready)?.value
+    val failed = source == null || loaded.state is AutoRefreshState.Failed
     val open = stringResource(R.string.chat_image_open)
-    // A failed compact tile retries as a whole; it must not open a viewer that cannot load either.
-    val action = when {
-        failed && compact -> Modifier.clickable(enabled = source != null, onClickLabel = retry, role = Role.Button) { attempt += 1 }
-        onOpen != null -> Modifier.clickable(onClickLabel = open, role = Role.Image, onClick = onOpen)
-        else -> Modifier
+    val action = if (onOpen != null && !(failed && compact)) {
+        Modifier.clickable(onClickLabel = open, role = Role.Image, onClick = onOpen)
+    } else {
+        Modifier
     }
     Box(
         modifier.clip(CardShape).background(imageCardSurfaceColor(colors)).border(0.5.dp, colors.borderSubtle, CardShape).then(action),
@@ -361,14 +365,12 @@ private fun ImageCard(
         bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = scale) }
         if (showStatus && bitmap == null && !failed && load) CircularProgressIndicator(Modifier.size(LodyIconSize.md), strokeWidth = 2.dp, color = colors.iconSecondary)
         if (showStatus && failed) {
-            // A compact tile has no room for a caption: a circled exclamation, tapped to retry.
             if (compact) {
                 Icon(LodyIcons.Alert, contentDescription = null, modifier = Modifier.size(LodyIconSize.lg), tint = colors.dangerDefault)
             } else {
                 Text(
                     stringResource(R.string.chat_image_failed),
-                    modifier = Modifier.padding(LodySpacing.sm)
-                        .clickable(enabled = source != null, onClickLabel = retry) { attempt += 1 },
+                    modifier = Modifier.padding(LodySpacing.sm),
                     style = LodyTheme.typography.caption, color = colors.textSecondary, textAlign = TextAlign.Center,
                 )
             }
@@ -408,7 +410,7 @@ internal fun ImageViewer(images: List<TurnImage>, start: Int, onDismiss: (Int) -
                 override val declaredMime: String? = null
                 override fun cached(full: Boolean) = source?.cached(image, full = full)
                 override suspend fun bitmap(full: Boolean) =
-                    source?.bitmap(image, full = full) ?: throw SessionImageFailure("unavailable")
+                    source?.bitmap(image, full = full) ?: throw SessionImageFailure.unavailable()
                 override suspend fun original() = source?.original(image)
             }
         }
@@ -565,17 +567,23 @@ private fun ZoomablePage(image: ViewerImage, current: Boolean, onZoom: (Boolean)
     var bitmap by remember(image.id) { mutableStateOf<ImageBitmap?>(image.cached(full = true) ?: image.cached(full = false)) }
     var full by remember(image.id) { mutableStateOf(image.cached(full = true) != null) }
     var failed by remember(image.id) { mutableStateOf(!image.available) }
-    var attempt by remember(image.id) { mutableIntStateOf(0) }
-    LaunchedEffect(image.id, attempt, image.available) {
+    var retryableFailure by remember(image.id) { mutableStateOf(false) }
+    var retryToken by remember(image.id) { mutableIntStateOf(0) }
+    OnForegroundReturn {
+        if (!full && retryableFailure) retryToken += 1
+    }
+    LaunchedEffect(image.id, retryToken, image.available) {
         if (!image.available || full) return@LaunchedEffect
         failed = false
+        retryableFailure = false
         try {
             if (bitmap == null) bitmap = image.bitmap(full = false)
             bitmap = image.bitmap(full = true)
             full = true
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            retryableFailure = error.isRetryableRead()
             failed = bitmap == null
         }
     }
@@ -622,7 +630,7 @@ private fun ZoomablePage(image: ViewerImage, current: Boolean, onZoom: (Boolean)
             if (failed) {
                 Text(
                     stringResource(R.string.chat_image_failed),
-                    modifier = Modifier.clip(RoundedCornerShape(LodyRadius.lg)).clickable { attempt += 1 }.padding(LodySpacing.lg),
+                    modifier = Modifier.padding(LodySpacing.lg),
                     style = LodyTheme.typography.body, color = Color.White,
                 )
             }
