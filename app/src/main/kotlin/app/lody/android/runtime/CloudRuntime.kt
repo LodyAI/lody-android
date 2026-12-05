@@ -55,7 +55,12 @@ sealed interface RuntimeCommand {
     /** The conversation's working directory on its computer (upstream `sessionWorkspacePath`). Read only. */
     data class SessionWorkspacePath(val id: String) : RuntimeCommand
     /** The transcript as Markdown (upstream `conversationMarkdown`). Read only. */
-    data class ConversationMarkdown(val sessionId: String, val participants: Map<String, String>, val incompleteNotice: String) : RuntimeCommand
+    data class ConversationMarkdown(
+        val sessionId: String,
+        val participants: Map<String, String>,
+        val incompleteNotice: String,
+        val throughMessageId: String? = null,
+    ) : RuntimeCommand
     /**
      * One Status view or pin-section change (runtime `statusViewCommand`): the runtime plans it
      * against its replica with the shared planner and writes. [scope] is the list the gesture

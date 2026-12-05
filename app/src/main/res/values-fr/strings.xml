@@ -544,7 +544,15 @@
     <string name="message_info">Informations sur la conversation</string>
     <string name="message_fork">Dupliquer la conversation</string>
     <string name="message_fork_explanation">Poursuivre à partir de cette réponse dans un nouvel onglet, avec le même projet et le même répertoire de travail.</string>
-    <string name="message_unavailable">Cette action n\'est pas disponible pour ce message. Actualisez la conversation et réessayez.</string>
+    <string name="message_fork_new_tab">Forker dans un nouvel onglet</string>
+    <string name="message_fork_copy_context">Copier le contexte en Markdown</string>
+    <string name="message_fork_copy_context_hint">Copier la conversation jusqu\'à ce message</string>
+    <string name="message_fork_unsupported_provider">Ce fournisseur d\'agent ne prend pas en charge le fork natif. Copiez le contexte en Markdown pour continuer dans une nouvelle conversation.</string>
+    <string name="message_fork_archived">Les conversations archivées ne peuvent pas être forkées directement. Copiez le contexte en Markdown pour continuer dans une nouvelle conversation.</string>
+    <string name="message_fork_read_only">Cet espace de travail est en lecture seule, le fork n\'est donc pas disponible ici. Vous pouvez toujours copier le contexte en Markdown.</string>
+    <string name="message_fork_turn_unavailable">Cette réponse ne peut pas être forkée directement. Copiez le contexte en Markdown pour continuer dans une nouvelle conversation.</string>
+    <string name="message_fork_syncing">L\'état de la conversation est en cours de synchronisation. Patientez un instant pour forker ou copiez le contexte en Markdown maintenant.</string>
+    <string name="message_unavailable">Cette action n\'est pas disponible pour ce message.</string>
     <string name="message_unknown">Le résultat n\'est pas encore confirmé. Vérifiez la conversation avant de réessayer.</string>
     <string name="message_close">Fermer</string>
     <string name="message_save_resend">Enregistrer et renvoyer</string>

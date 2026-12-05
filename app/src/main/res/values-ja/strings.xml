@@ -502,7 +502,15 @@
     <string name="message_info">会話の情報</string>
     <string name="message_fork">会話をフォーク</string>
     <string name="message_fork_explanation">同じプロジェクトと作業ディレクトリを使って、この返信から新しいタブで続けます。</string>
-    <string name="message_unavailable">このメッセージではこの操作を利用できません。会話を更新してからもう一度お試しください。</string>
+    <string name="message_fork_new_tab">新しいタブにフォーク</string>
+    <string name="message_fork_copy_context">コンテキストを Markdown としてコピー</string>
+    <string name="message_fork_copy_context_hint">このメッセージまでの会話をコピー</string>
+    <string name="message_fork_unsupported_provider">このエージェントプロバイダーはネイティブフォークに対応していません。コンテキストを Markdown としてコピーして新しい会話で続けられます。</string>
+    <string name="message_fork_archived">アーカイブ済みの会話は直接フォークできません。コンテキストを Markdown としてコピーして新しい会話で続けられます。</string>
+    <string name="message_fork_read_only">このワークスペースは読み取り専用のためフォークできません。コンテキストを Markdown としてコピーすることはできます。</string>
+    <string name="message_fork_turn_unavailable">この返信からは直接フォークできません。コンテキストを Markdown としてコピーして新しい会話で続けられます。</string>
+    <string name="message_fork_syncing">会話の状態を同期中です。しばらくしてからフォークするか、今すぐコンテキストを Markdown としてコピーできます。</string>
+    <string name="message_unavailable">このメッセージではこの操作を利用できません。</string>
     <string name="message_unknown">結果がまだ確定していません。会話を確認してからもう一度お試しください。</string>
     <string name="message_close">閉じる</string>
     <string name="message_save_resend">保存して再送信</string>

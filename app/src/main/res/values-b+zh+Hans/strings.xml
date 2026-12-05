@@ -520,7 +520,15 @@
     <string name="message_info">对话信息</string>
     <string name="message_fork">分叉对话</string>
     <string name="message_fork_explanation">从这条回复开始，在新标签中继续对话，沿用当前项目和工作目录。</string>
-    <string name="message_unavailable">当前消息暂不支持此操作，请刷新对话后重试。</string>
+    <string name="message_fork_new_tab">分叉到新标签页</string>
+    <string name="message_fork_copy_context">复制上下文为 Markdown</string>
+    <string name="message_fork_copy_context_hint">复制截至此条的对话</string>
+    <string name="message_fork_unsupported_provider">当前 Agent Provider 暂不支持原生分叉。你可以复制上下文为 Markdown，在新对话中继续。</string>
+    <string name="message_fork_archived">已归档的对话无法直接分叉。你可以复制上下文为 Markdown，在新对话中继续。</string>
+    <string name="message_fork_read_only">当前工作区为只读权限，无法分叉对话。你仍可复制上下文为 Markdown。</string>
+    <string name="message_fork_turn_unavailable">当前回复无法直接分叉。你可以复制上下文为 Markdown，在新对话中继续。</string>
+    <string name="message_fork_syncing">对话状态仍在同步中，请稍后再试分叉，或先复制上下文为 Markdown。</string>
+    <string name="message_unavailable">当前消息暂不支持此操作。</string>
     <string name="message_unknown">操作结果尚未确认，请先检查对话，避免重复提交。</string>
     <string name="message_close">关闭</string>
     <string name="message_save_resend">保存并重新发送</string>

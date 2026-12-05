@@ -914,5 +914,18 @@
       "src/runtime/handlers/sessions.ts"
     ],
     "note": "Projects `lastSeenFailedUserMsgId` from `:meta` onto `SessionCatalogItem` and extends `markSessionRead` with optional `seenFailedUserMsgId` (validating that at least one of `lastReadAt` or `seenFailedUserMsgId` is supplied) so clients can retire viewed failed turns without requiring a new turn in the failed tab. Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
+  },
+  "forkContextMarkdownFallback": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "985bda737874a124d8fbf3834429b9135f91bc27",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/293",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/sessions.ts",
+      "src/protocol/conversation-markdown.ts",
+      "src/runtime/fork-session.ts",
+      "src/runtime/handlers/sessions.ts"
+    ],
+    "note": "Adds typed `ForkSessionRejectReason` (`unsupported_provider`, `archived`, `read_only`, `turn_unavailable`, `not_ready`) to `forkSession`, scopes fork readiness checks to `meta` and the session's own `machineId` with bounded `read` catch-up wait, and extends `conversationMarkdown` with optional `throughMessageId` sliced through `conversationCopyRange` (matching Web, failing closed on missing boundaries). Mirrored verbatim from iOS cloud-runtime; dependencies and licenses are unchanged."
   }
 }

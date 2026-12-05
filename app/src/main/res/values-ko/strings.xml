@@ -502,7 +502,15 @@
     <string name="message_info">대화 정보</string>
     <string name="message_fork">대화 분기</string>
     <string name="message_fork_explanation">같은 프로젝트와 작업 디렉터리를 사용해 이 응답부터 새 탭에서 대화를 이어가요.</string>
-    <string name="message_unavailable">이 메시지에는 해당 작업을 사용할 수 없어요. 대화를 새로고침한 후 다시 시도하세요.</string>
+    <string name="message_fork_new_tab">새 탭으로 포크</string>
+    <string name="message_fork_copy_context">컨텍스트를 Markdown으로 복사</string>
+    <string name="message_fork_copy_context_hint">이 메시지까지의 대화 내용 복사</string>
+    <string name="message_fork_unsupported_provider">이 에이전트 제공자는 기본 포크를 지원하지 않습니다. 컨텍스트를 Markdown으로 복사해 새 대화에서 이어갈 수 있습니다.</string>
+    <string name="message_fork_archived">보관된 대화는 직접 포크할 수 없습니다. 컨텍스트를 Markdown으로 복사해 새 대화에서 이어갈 수 있습니다.</string>
+    <string name="message_fork_read_only">이 워크스페이스는 읽기 전용이라 포크할 수 없습니다. 컨텍스트를 Markdown으로 복사할 수는 있습니다.</string>
+    <string name="message_fork_turn_unavailable">이 답변에서는 직접 포크할 수 없습니다. 컨텍스트를 Markdown으로 복사해 새 대화에서 이어갈 수 있습니다.</string>
+    <string name="message_fork_syncing">대화 상태를 동기화하고 있습니다. 잠시 후 포크하거나 지금 컨텍스트를 Markdown으로 복사할 수 있습니다.</string>
+    <string name="message_unavailable">이 메시지에서는 이 작업을 사용할 수 없습니다.</string>
     <string name="message_unknown">결과가 아직 확인되지 않았어요. 다시 시도하기 전에 대화를 확인하세요.</string>
     <string name="message_close">닫기</string>
     <string name="message_save_resend">저장 후 다시 보내기</string>

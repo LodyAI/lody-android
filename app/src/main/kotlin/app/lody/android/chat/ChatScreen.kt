@@ -855,7 +855,55 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             }
         }
     }
-    val messageActions = rememberMessageActions(repository, scope, id, messages, status == "live" && canSend && session?.status !in RunningStatuses, onSelectTab)
+    val chatResources = LocalContext.current.resources
+    val chatMarkdownCopyStrings = remember(chatResources) { object : MarkdownCopyStrings {
+        override val copied = chatResources.getString(R.string.session_copy_markdown_copied)
+        override fun overBudget(thousands: Int) = chatResources.getString(R.string.session_copy_markdown_over_budget, thousands)
+        override fun trimmed(joinedParts: String) = chatResources.getString(R.string.session_copy_markdown_trimmed, joinedParts)
+        override val toolCalls = chatResources.getString(R.string.session_copy_trim_tool_calls)
+        override val thinking = chatResources.getString(R.string.session_copy_trim_thinking)
+        override val terminal = chatResources.getString(R.string.session_copy_trim_terminal)
+        override fun toolResults(count: Int) = chatResources.getQuantityString(R.plurals.session_copy_trim_tool_results, count, count)
+    } }
+    val chatLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT
+    val chatListJoiner = remember(chatLocale) { android.icu.text.ListFormatter.getInstance(chatLocale) }
+    suspend fun copyConversationMarkdown(throughMessageId: String? = null): Boolean {
+        return try {
+            val participants = members.mapValues { it.value.name }.toMutableMap()
+            context.me?.let { participants[it.id] = it.name }
+            when (val result = repository.conversationMarkdown(scope, id, participants, chatResources.getString(R.string.session_copy_markdown_incomplete), throughMessageId)) {
+                ConversationMarkdownResult.Empty -> {
+                    coroutines.launch { snackbar.showSnackbar(chatResources.getString(R.string.session_copy_markdown_empty)) }
+                    false
+                }
+                is ConversationMarkdownResult.Ready -> {
+                    // The runtime ships the whole transcript when the text alone is over
+                    // budget; a clip that size can exceed the binder transaction limit.
+                    if (clipboardTextTooLarge(result.markdown)) {
+                        coroutines.launch { snackbar.showSnackbar(chatResources.getString(R.string.chat_diff_copy_too_large)) }
+                        false
+                    } else {
+                        (appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                            .setPrimaryClip(ClipData.newPlainText(null, result.markdown))
+                        val notice = describeMarkdown(result, chatMarkdownCopyStrings) { parts -> chatListJoiner.format(*parts.toTypedArray()) }
+                        coroutines.launch { snackbar.showSnackbar(notice) }
+                        true
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            coroutines.launch { snackbar.showSnackbar(chatResources.getString(R.string.session_copy_markdown_failed)) }
+            false
+        }
+    }
+    val messageActions = rememberMessageActions(
+        repository, scope, id, messages,
+        status == "live" && canSend && session?.status !in RunningStatuses,
+        onSelectTab,
+        onCopyContextMarkdown = { turnId -> copyConversationMarkdown(throughMessageId = turnId) },
+    )
     val running = session?.status in RunningStatuses || pending.any { it.delivery == Delivery.Sending || it.delivery == Delivery.Waiting }
     val hasStreamingAssistant = messages.lastOrNull { it.role != "user" }?.streaming == true
     val queuedBehavior = AppPreferences.queuedMessageBehavior(appContext)
@@ -2496,17 +2544,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             var renameOpen by remember(scope, id) { mutableStateOf(false) }
             var deleteOpen by remember(scope, id) { mutableStateOf(false) }
             val resources = LocalContext.current.resources
-            val markdownCopyStrings = remember(resources) { object : MarkdownCopyStrings {
-                override val copied = resources.getString(R.string.session_copy_markdown_copied)
-                override fun overBudget(thousands: Int) = resources.getString(R.string.session_copy_markdown_over_budget, thousands)
-                override fun trimmed(joinedParts: String) = resources.getString(R.string.session_copy_markdown_trimmed, joinedParts)
-                override val toolCalls = resources.getString(R.string.session_copy_trim_tool_calls)
-                override val thinking = resources.getString(R.string.session_copy_trim_thinking)
-                override val terminal = resources.getString(R.string.session_copy_trim_terminal)
-                override fun toolResults(count: Int) = resources.getQuantityString(R.plurals.session_copy_trim_tool_results, count, count)
-            } }
-            val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT
-            val listJoiner = remember(locale) { android.icu.text.ListFormatter.getInstance(locale) }
             fun copyToClipboard(value: String) {
                 (appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(null, value))
             }
@@ -2554,29 +2591,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     }
                 },
                 onMarkdown = {
-                    coroutines.launch {
-                        try {
-                            val participants = members.mapValues { it.value.name }.toMutableMap()
-                            context.me?.let { participants[it.id] = it.name }
-                            when (val result = repository.conversationMarkdown(scope, id, participants, resources.getString(R.string.session_copy_markdown_incomplete))) {
-                                ConversationMarkdownResult.Empty -> snackbar.showSnackbar(resources.getString(R.string.session_copy_markdown_empty))
-                                is ConversationMarkdownResult.Ready -> {
-                                    // The runtime ships the whole transcript when the text alone is over
-                                    // budget; a clip that size can exceed the binder transaction limit.
-                                    if (clipboardTextTooLarge(result.markdown)) {
-                                        snackbar.showSnackbar(resources.getString(R.string.chat_diff_copy_too_large))
-                                    } else {
-                                        copyToClipboard(result.markdown)
-                                        snackbar.showSnackbar(describeMarkdown(result, markdownCopyStrings) { parts -> listJoiner.format(*parts.toTypedArray()) })
-                                    }
-                                }
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            snackbar.showSnackbar(resources.getString(R.string.session_copy_markdown_failed))
-                        }
-                    }
+                    coroutines.launch { copyConversationMarkdown(throughMessageId = null) }
                 },
                 onUrl = {
                     coroutines.launch {

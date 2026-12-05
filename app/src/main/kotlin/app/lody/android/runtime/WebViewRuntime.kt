@@ -84,9 +84,11 @@ open class WebViewRuntime internal constructor(
             RuntimeResult.WorkspacePath(value?.optString("path")?.takeIf { it.isNotBlank() && !value.isNull("path") })
         }
         is RuntimeCommand.ConversationMarkdown -> {
+            val args = JSONArray().put(command.sessionId).put(JSONObject(command.participants)).put(command.incompleteNotice)
+            if (!command.throughMessageId.isNullOrEmpty()) args.put(command.throughMessageId)
             val value = call(
                 "conversationMarkdown",
-                JSONArray().put(command.sessionId).put(JSONObject(command.participants)).put(command.incompleteNotice),
+                args,
                 CommandDeadline.QUERY,
             ) as? JSONObject ?: JSONObject()
             val result = if (value.optString("state") == "ready") ConversationMarkdownResult.Ready(

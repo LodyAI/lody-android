@@ -540,7 +540,15 @@
     <string name="message_info">Conversation information</string>
     <string name="message_fork">Fork conversation</string>
     <string name="message_fork_explanation">Continue from this reply in a new tab, using the same project and working directory.</string>
-    <string name="message_unavailable">This action is unavailable for this message. Refresh the conversation and try again.</string>
+    <string name="message_fork_new_tab">Fork to new tab</string>
+    <string name="message_fork_copy_context">Copy context as Markdown</string>
+    <string name="message_fork_copy_context_hint">Copy the conversation through this message</string>
+    <string name="message_fork_unsupported_provider">This agent provider doesn\'t support native forking. Copy the context as Markdown to continue in a new conversation.</string>
+    <string name="message_fork_archived">Archived conversations can\'t be forked directly. Copy the context as Markdown to continue in a new conversation.</string>
+    <string name="message_fork_read_only">This workspace is read-only, so conversations can\'t be forked here. You can still copy the context as Markdown.</string>
+    <string name="message_fork_turn_unavailable">This reply can\'t be forked directly. Copy the context as Markdown to continue in a new conversation.</string>
+    <string name="message_fork_syncing">Conversation status is still syncing. Wait a moment to fork, or copy the context as Markdown now.</string>
+    <string name="message_unavailable">This action isn\'t available for this message.</string>
     <string name="message_unknown">The result is not yet confirmed. Check the conversation before trying again.</string>
     <string name="message_close">Close</string>
     <string name="message_save_resend">Save and resend</string>

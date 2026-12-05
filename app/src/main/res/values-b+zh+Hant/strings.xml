@@ -502,7 +502,15 @@
     <string name="message_info">對話資訊</string>
     <string name="message_fork">分支對話</string>
     <string name="message_fork_explanation">從這則回覆開始，在新分頁中繼續對話，並沿用目前的專案和工作目錄。</string>
-    <string name="message_unavailable">此訊息不支援這項操作。請重新整理對話後再試一次。</string>
+    <string name="message_fork_new_tab">分岔至新分頁</string>
+    <string name="message_fork_copy_context">將上下文複製為 Markdown</string>
+    <string name="message_fork_copy_context_hint">複製截至此訊息為止的對話</string>
+    <string name="message_fork_unsupported_provider">目前的 Agent Provider 暫不支援原生分岔。你可以將上下文複製為 Markdown，在新對話中繼續。</string>
+    <string name="message_fork_archived">已封存的對話無法直接分岔。你可以將上下文複製為 Markdown，在新對話中繼續。</string>
+    <string name="message_fork_read_only">目前的工作區為唯讀權限，無法分岔對話。你仍可將上下文複製為 Markdown。</string>
+    <string name="message_fork_turn_unavailable">此回覆無法直接分岔。你可以將上下文複製為 Markdown，在新對話中繼續。</string>
+    <string name="message_fork_syncing">對話狀態仍在同步中，請稍後再試分岔，或先將上下文複製為 Markdown。</string>
+    <string name="message_unavailable">此訊息目前無法執行這項操作。</string>
     <string name="message_unknown">操作結果尚未確認，請先檢查對話後再試。</string>
     <string name="message_close">關閉</string>
     <string name="message_save_resend">儲存並重新傳送</string>

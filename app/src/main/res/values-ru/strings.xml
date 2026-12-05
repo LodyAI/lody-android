@@ -565,7 +565,15 @@
     <string name="message_info">Информация о чате</string>
     <string name="message_fork">Создать ветку чата</string>
     <string name="message_fork_explanation">Продолжить с этого ответа в новой вкладке, используя тот же проект и рабочий каталог.</string>
-    <string name="message_unavailable">Это действие недоступно для данного сообщения. Обновите чат и повторите попытку.</string>
+    <string name="message_fork_new_tab">Ответвить в новую вкладку</string>
+    <string name="message_fork_copy_context">Копировать контекст как Markdown</string>
+    <string name="message_fork_copy_context_hint">Скопировать диалог до этого сообщения</string>
+    <string name="message_fork_unsupported_provider">Этот провайдер агента не поддерживает нативное ответвление. Скопируйте контекст как Markdown, чтобы продолжить в новом диалоге.</string>
+    <string name="message_fork_archived">Архивные диалоги нельзя ответвить напрямую. Скопируйте контекст как Markdown, чтобы продолжить в новом диалоге.</string>
+    <string name="message_fork_read_only">Это рабочее пространство доступно только для чтения, поэтому ответвление недоступно. Вы по-прежнему можете скопировать контекст как Markdown.</string>
+    <string name="message_fork_turn_unavailable">От этого ответа нельзя ответвить диалог напрямую. Скопируйте контекст как Markdown, чтобы продолжить в новом диалоге.</string>
+    <string name="message_fork_syncing">Состояние диалога ещё синхронизируется. Подождите немного для ответвления или скопируйте контекст как Markdown сейчас.</string>
+    <string name="message_unavailable">Это действие недоступно для данного сообщения.</string>
     <string name="message_unknown">Результат ещё не подтверждён. Проверьте чат, прежде чем повторять попытку.</string>
     <string name="message_close">Закрыть</string>
     <string name="message_save_resend">Сохранить и отправить заново</string>

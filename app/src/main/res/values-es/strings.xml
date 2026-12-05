@@ -544,7 +544,15 @@
     <string name="message_info">Información de la conversación</string>
     <string name="message_fork">Bifurcar conversación</string>
     <string name="message_fork_explanation">Continúa desde esta respuesta en una nueva pestaña, usando el mismo proyecto y directorio de trabajo.</string>
-    <string name="message_unavailable">Esta acción no está disponible para este mensaje. Actualiza la conversación e inténtalo de nuevo.</string>
+    <string name="message_fork_new_tab">Bifurcar en una nueva pestaña</string>
+    <string name="message_fork_copy_context">Copiar contexto como Markdown</string>
+    <string name="message_fork_copy_context_hint">Copiar la conversación hasta este mensaje</string>
+    <string name="message_fork_unsupported_provider">Este proveedor de agente no admite la bifurcación nativa. Copia el contexto como Markdown para continuar en una nueva conversación.</string>
+    <string name="message_fork_archived">Las conversaciones archivadas no se pueden bifurcar directamente. Copia el contexto como Markdown para continuar en una nueva conversación.</string>
+    <string name="message_fork_read_only">Este espacio de trabajo es de solo lectura, por lo que no se puede bifurcar aquí. Aún puedes copiar el contexto como Markdown.</string>
+    <string name="message_fork_turn_unavailable">Esta respuesta no se puede bifurcar directamente. Copia el contexto como Markdown para continuar en una nueva conversación.</string>
+    <string name="message_fork_syncing">El estado de la conversación se está sincronizando. Espera un momento para bifurcar o copia el contexto como Markdown ahora.</string>
+    <string name="message_unavailable">Esta acción no está disponible para este mensaje.</string>
     <string name="message_unknown">El resultado aún no está confirmado. Revisa la conversación antes de intentarlo de nuevo.</string>
     <string name="message_close">Cerrar</string>
     <string name="message_save_resend">Guardar y reenviar</string>
