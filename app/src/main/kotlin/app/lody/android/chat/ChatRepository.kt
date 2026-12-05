@@ -55,6 +55,17 @@ class ChatRepository(
     suspend fun messageAction(scope: RuntimeScope, kind: String, payload: org.json.JSONObject): org.json.JSONObject =
         owner.use(scope) { (it.execute(RuntimeCommand.MessageAction(kind, payload)) as RuntimeResult.MessageAction).value }
 
+    /** Reads fork eligibility (`targetSessionId == null`) or forks once into `targetSessionId`. */
+    suspend fun forkSession(
+        scope: RuntimeScope,
+        sourceSessionId: String,
+        sourceTurnId: String,
+        targetSessionId: String? = null,
+    ): ForkSessionResult =
+        owner.use(scope) {
+            (it.execute(RuntimeCommand.ForkSession(sourceSessionId, sourceTurnId, targetSessionId)) as RuntimeResult.ForkSession).value
+        }
+
     /** Archives or unarchives a conversation; a write, never retried. */
     suspend fun setArchived(scope: RuntimeScope, id: String, archived: Boolean) {
         owner.use(scope) { it.execute(RuntimeCommand.ArchiveSession(id, archived)) }

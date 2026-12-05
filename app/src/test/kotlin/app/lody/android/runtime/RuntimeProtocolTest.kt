@@ -501,4 +501,12 @@ class RuntimeProtocolTest {
   val assistant = event.snapshot.messages.first { it.id == "a1" }
   assertEquals(listOf("title"), assistant.files.map { it.path })
  }
+ @Test fun forkSessionDecodesStateAndTypedRejectReason() {
+  assertEquals(ForkSessionResult.Ready, RuntimeProtocol.forkSession(JSONObject("""{"state":"ready"}""")))
+  assertEquals(ForkSessionResult.Created, RuntimeProtocol.forkSession(JSONObject("""{"state":"created"}""")))
+  assertEquals(ForkSessionResult.Rejected(ForkRejectReason.UnsupportedProvider), RuntimeProtocol.forkSession(JSONObject("""{"state":"rejected","reason":"unsupported_provider"}""")))
+  assertEquals(ForkSessionResult.Rejected(ForkRejectReason.TurnUnavailable), RuntimeProtocol.forkSession(JSONObject("""{"state":"rejected"}""")))
+  assertEquals(ForkSessionResult.Unknown, RuntimeProtocol.forkSession(JSONObject("""{"state":"unknown"}""")))
+  assertEquals(ForkSessionResult.Unknown, RuntimeProtocol.forkSession(null))
+ }
 }

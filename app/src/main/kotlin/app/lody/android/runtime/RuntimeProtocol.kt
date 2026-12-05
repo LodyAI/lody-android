@@ -668,4 +668,12 @@ internal object RuntimeProtocol {
             planMode = raw.opt("planMode") as? Boolean,
         )
     }
+
+    /** Decodes upstream `forkSession` responses into the closed [ForkSessionResult] domain type. */
+    fun forkSession(json: JSONObject?): ForkSessionResult = when (json?.optString("state")) {
+        "ready" -> ForkSessionResult.Ready
+        "created" -> ForkSessionResult.Created
+        "rejected" -> ForkSessionResult.Rejected(ForkRejectReason.fromWire(json.optString("reason").takeIf { it.isNotEmpty() }))
+        else -> ForkSessionResult.Unknown
+    }
 }

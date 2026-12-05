@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -43,20 +44,31 @@ internal fun messageWorkSeconds(message: SessionMessage): Long? {
     return ((end - start - message.permissionWaitMs.coerceAtLeast(0)).coerceAtLeast(0)) / 1000
 }
 
-/** Maps a runtime `forkSession` rejection `reason` to localized fallback copy (never asking to refresh). */
-internal fun forkUnavailableMessageRes(reason: String?): Int = when (reason) {
-    "unsupported_provider" -> R.string.message_fork_unsupported_provider
-    "archived" -> R.string.message_fork_archived
-    "read_only" -> R.string.message_fork_read_only
-    "not_ready" -> R.string.message_fork_syncing
-    else -> R.string.message_fork_turn_unavailable
+/** Exhaustive mapping from [ForkRejectReason] to localized fallback copy (never asking to refresh). */
+private fun forkUnavailableMessageRes(reason: ForkRejectReason): Int = when (reason) {
+    ForkRejectReason.UnsupportedProvider -> R.string.message_fork_unsupported_provider
+    ForkRejectReason.Archived -> R.string.message_fork_archived
+    ForkRejectReason.ReadOnly -> R.string.message_fork_read_only
+    ForkRejectReason.NotReady -> R.string.message_fork_syncing
+    ForkRejectReason.TurnUnavailable -> R.string.message_fork_turn_unavailable
 }
 
-internal sealed interface ForkSheetPhase {
-    data object Loading : ForkSheetPhase
-    data object Ready : ForkSheetPhase
-    data object Forking : ForkSheetPhase
-    data class Fallback(val messageRes: Int) : ForkSheetPhase
+/**
+ * Single state machine for the Fork bottom sheet.
+ *
+ * - `Loading` and `Forking` cannot enter copy mode.
+ * - `Fallback` carries no `targetSessionId` and has no path back to `Ready`/`Forking`, structurally
+ *   preventing uncertain-fork replays.
+ * - Each open mints a fresh `targetSessionId`, so exact-instance checks (`forkSheet == expected`)
+ *   fence stale reads and copies even across rapid close/reopen of the same turn.
+ */
+private sealed interface ForkSheetState {
+    val turnId: String
+
+    data class Loading(override val turnId: String, val targetSessionId: String) : ForkSheetState
+    data class Ready(override val turnId: String, val targetSessionId: String, val copying: Boolean = false) : ForkSheetState
+    data class Forking(override val turnId: String, val targetSessionId: String) : ForkSheetState
+    data class Fallback(override val turnId: String, val messageRes: Int, val copying: Boolean = false) : ForkSheetState
 }
 
 data class MessageActionState(
@@ -131,33 +143,25 @@ internal fun rememberMessageActions(
     }
 
     // Fork state
-    var forking by remember(sessionId) { mutableStateOf<String?>(null) }
-    var forkTarget by remember(sessionId) { mutableStateOf("") }
-    var forkPhase by remember(sessionId) { mutableStateOf<ForkSheetPhase>(ForkSheetPhase.Loading) }
-    var forkAttempted by remember(sessionId) { mutableStateOf(false) }
-    var copyingContext by remember(sessionId) { mutableStateOf(false) }
+    var forkSheet by remember(sessionId) { mutableStateOf<ForkSheetState?>(null) }
 
     fun openFork(id: String) {
-        if (forkPhase == ForkSheetPhase.Forking) return
-        forking = id
-        forkTarget = UUID.randomUUID().toString()
-        forkPhase = ForkSheetPhase.Loading
-        forkAttempted = false
-        copyingContext = false
+        if (forkSheet is ForkSheetState.Forking) return
+        val loading = ForkSheetState.Loading(turnId = id, targetSessionId = UUID.randomUUID().toString())
+        forkSheet = loading
         tasks.launch {
-            try {
-                val payload = JSONObject().put("action", "read").put("sourceSessionId", sessionId).put("sourceTurnId", id)
-                val result = repository.messageAction(scope, "fork", payload)
-                if (forking != id) return@launch
-                forkPhase = if (result.optString("state") == "ready") {
-                    ForkSheetPhase.Ready
-                } else {
-                    ForkSheetPhase.Fallback(forkUnavailableMessageRes(result.optString("reason").takeIf { it.isNotEmpty() }))
+            val next = try {
+                when (val result = repository.forkSession(scope, sessionId, id)) {
+                    ForkSessionResult.Ready -> ForkSheetState.Ready(id, loading.targetSessionId)
+                    is ForkSessionResult.Rejected -> ForkSheetState.Fallback(id, forkUnavailableMessageRes(result.reason))
+                    ForkSessionResult.Created, ForkSessionResult.Unknown -> ForkSheetState.Fallback(id, R.string.message_fork_turn_unavailable)
                 }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
-                if (forking == id) forkPhase = ForkSheetPhase.Fallback(R.string.message_fork_syncing)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ForkSheetState.Fallback(id, R.string.message_fork_syncing)
             }
+            if (forkSheet == loading) forkSheet = next
         }
     }
 
@@ -224,50 +228,49 @@ internal fun rememberMessageActions(
         )
     }
 
-    forking?.let { activeTurnId ->
-        val sendingFork = forkPhase == ForkSheetPhase.Forking
+    forkSheet?.let { current ->
         ForkMessageSheet(
-            phase = forkPhase,
-            copying = copyingContext,
-            onDismiss = { if (!sendingFork) forking = null },
+            state = current,
+            onDismiss = { if (forkSheet !is ForkSheetState.Forking) forkSheet = null },
             onForkToNewTab = {
-                if (forkAttempted || copyingContext || forkPhase != ForkSheetPhase.Ready) return@ForkMessageSheet
-                forkAttempted = true
-                forkPhase = ForkSheetPhase.Forking
-                val target = forkTarget
-                val request = JSONObject()
-                    .put("action", "send")
-                    .put("sourceSessionId", sessionId)
-                    .put("sourceTurnId", activeTurnId)
-                    .put("targetSessionId", target)
+                val ready = forkSheet as? ForkSheetState.Ready ?: return@ForkMessageSheet
+                if (ready.copying) return@ForkMessageSheet
+                val sending = ForkSheetState.Forking(ready.turnId, ready.targetSessionId)
+                forkSheet = sending
                 tasks.launch {
-                    try {
-                        val response = repository.messageAction(scope, "fork", request)
-                        val state = response.optString("state")
-                        if (state == "created") {
-                            forking = null
-                            onOpen(target)
-                        } else if (state == "rejected") {
-                            forkPhase = ForkSheetPhase.Fallback(forkUnavailableMessageRes(response.optString("reason").takeIf { it.isNotEmpty() }))
-                        } else {
-                            forkPhase = ForkSheetPhase.Fallback(R.string.message_unknown)
+                    val outcome = try {
+                        repository.forkSession(scope, sessionId, sending.turnId, sending.targetSessionId)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        ForkSessionResult.Unknown
+                    }
+                    if (forkSheet != sending) return@launch
+                    when (outcome) {
+                        ForkSessionResult.Created -> {
+                            forkSheet = null
+                            onOpen(sending.targetSessionId)
                         }
-                    } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) {
-                        forkPhase = ForkSheetPhase.Fallback(R.string.message_unknown)
+                        is ForkSessionResult.Rejected -> {
+                            forkSheet = ForkSheetState.Fallback(sending.turnId, forkUnavailableMessageRes(outcome.reason))
+                        }
+                        ForkSessionResult.Ready, ForkSessionResult.Unknown -> {
+                            forkSheet = ForkSheetState.Fallback(sending.turnId, R.string.message_unknown)
+                        }
                     }
                 }
             },
             onCopyContextMarkdown = {
-                if (copyingContext || sendingFork) return@ForkMessageSheet
-                copyingContext = true
+                val previous = forkSheet
+                val copyingState = when (previous) {
+                    is ForkSheetState.Ready -> if (previous.copying) return@ForkMessageSheet else previous.copy(copying = true)
+                    is ForkSheetState.Fallback -> if (previous.copying) return@ForkMessageSheet else previous.copy(copying = true)
+                    else -> return@ForkMessageSheet
+                }
+                forkSheet = copyingState
                 tasks.launch {
-                    try {
-                        val copied = onCopyContextMarkdown(activeTurnId)
-                        if (copied && forking == activeTurnId) forking = null
-                    } finally {
-                        copyingContext = false
-                    }
+                    val copied = onCopyContextMarkdown(copyingState.turnId)
+                    if (forkSheet == copyingState) forkSheet = if (copied) null else previous
                 }
             },
         )
@@ -279,17 +282,17 @@ internal fun rememberMessageActions(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ForkMessageSheet(
-    phase: ForkSheetPhase,
-    copying: Boolean,
+    state: ForkSheetState,
     onDismiss: () -> Unit,
     onForkToNewTab: () -> Unit,
     onCopyContextMarkdown: () -> Unit,
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
+    val isForking by rememberUpdatedState(state is ForkSheetState.Forking)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { target -> phase != ForkSheetPhase.Forking || target != SheetValue.Hidden },
+        confirmValueChange = { target -> !isForking || target != SheetValue.Hidden },
     )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -305,22 +308,22 @@ private fun ForkMessageSheet(
         ) {
             Text(stringResource(R.string.message_fork), style = type.headline, color = colors.textPrimary)
 
-            when (phase) {
-                ForkSheetPhase.Loading -> {
+            when (state) {
+                is ForkSheetState.Loading -> {
                     Box(
                         Modifier.fillMaxWidth().padding(vertical = LodySpacing.xl),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            strokeWidth = 2.5.dp,
+                        LodyLoadingIndicator(
+                            modifier = Modifier.size(LodyIconSize.lg),
                             color = colors.iconSecondary,
                         )
                     }
                 }
 
-                ForkSheetPhase.Ready, ForkSheetPhase.Forking -> {
-                    val forking = phase == ForkSheetPhase.Forking
+                is ForkSheetState.Ready, is ForkSheetState.Forking -> {
+                    val forking = state is ForkSheetState.Forking
+                    val copying = (state as? ForkSheetState.Ready)?.copying == true
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -336,7 +339,7 @@ private fun ForkMessageSheet(
                             onClick = onForkToNewTab,
                         )
                         HorizontalDivider(
-                            modifier = Modifier.padding(start = 64.dp),
+                            modifier = Modifier.padding(start = LodySpacing.md + LodySize.sectionHeader + LodySpacing.md),
                             thickness = 0.5.dp,
                             color = colors.borderSubtle,
                         )
@@ -351,29 +354,28 @@ private fun ForkMessageSheet(
                     }
                 }
 
-                is ForkSheetPhase.Fallback -> {
+                is ForkSheetState.Fallback -> {
                     Text(
-                        text = stringResource(phase.messageRes),
+                        text = stringResource(state.messageRes),
                         style = type.body,
                         color = colors.textSecondary,
                     )
                     Button(
                         onClick = onCopyContextMarkdown,
-                        enabled = !copying,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                        shape = RoundedCornerShape(999.dp),
+                        enabled = !state.copying,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = LodySize.controlLg),
+                        shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = colors.accentSolid,
                             contentColor = colors.textOnAccent,
-                            disabledContainerColor = colors.accentSolid.copy(alpha = 0.55f),
-                            disabledContentColor = colors.textOnAccent.copy(alpha = 0.7f),
+                            disabledContainerColor = colors.fillDisabled,
+                            disabledContentColor = colors.textDisabled,
                         ),
                     ) {
-                        if (copying) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.textOnAccent,
+                        if (state.copying) {
+                            LodyLoadingIndicator(
+                                modifier = Modifier.size(LodyIconSize.sm),
+                                color = colors.textDisabled,
                             )
                         } else {
                             Icon(
@@ -415,35 +417,34 @@ private fun ForkSheetOptionRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 60.dp)
+            .heightIn(min = LodySize.listRowTwoLine)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .alpha(if (enabled || busy) 1f else 0.55f)
-            .padding(horizontal = LodySpacing.md, vertical = 14.dp),
+            .alpha(if (enabled || busy) 1f else LodyOpacity.muted)
+            .padding(horizontal = LodySpacing.md, vertical = LodySpacing.md),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
     ) {
         Box(
             Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(LodySize.sectionHeader)
+                .clip(RoundedCornerShape(LodyRadius.md))
                 .background(colors.fillSecondary),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(18.dp))
+            Icon(icon, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.sm))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs)) {
             Text(title, style = type.body.copy(fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
             Text(subtitle, style = type.footnote, color = colors.textSecondary)
         }
         if (busy) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
+            LodyLoadingIndicator(
+                modifier = Modifier.size(LodyIconSize.sm),
                 color = colors.iconSecondary,
             )
         } else {
             Icon(
-                LodyMenuIcons.ChevronRight,
+                LodyIcons.Forward,
                 contentDescription = null,
                 tint = colors.iconTertiary,
                 modifier = Modifier.size(LodyIconSize.sm),

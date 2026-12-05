@@ -48,6 +48,15 @@ open class WebViewRuntime internal constructor(
             val payload = JSONObject(command.payload.toString()).apply { command.billing?.let { put("billingEntitlement", it) } }
             RuntimeResult.MessageAction(call("messageAction", JSONArray().put(command.kind).put(payload), CommandDeadline.WRITE) as JSONObject)
         }
+        is RuntimeCommand.ForkSession -> {
+            val payload = JSONObject()
+                .put("action", if (command.targetSessionId == null) "read" else "send")
+                .put("sourceSessionId", command.sourceSessionId)
+                .put("sourceTurnId", command.sourceTurnId)
+                .apply { command.targetSessionId?.let { put("targetSessionId", it) } }
+            val value = call("messageAction", JSONArray().put("fork").put(payload), CommandDeadline.WRITE) as? JSONObject
+            RuntimeResult.ForkSession(RuntimeProtocol.forkSession(value))
+        }
         // Only the cloud runtime reads the plan; without it the free-turn notice stays hidden.
         RuntimeCommand.WorkspacePlan -> RuntimeResult.Plan(null)
         is RuntimeCommand.TurnQuota -> {

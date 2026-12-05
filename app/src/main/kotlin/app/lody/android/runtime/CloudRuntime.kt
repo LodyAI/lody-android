@@ -150,6 +150,12 @@ sealed interface RuntimeCommand {
     /** Queue mutations on the watched session (remove, reorder, lock, unlock, save, send). */
     data class ManageMessageQueue(val payload: org.json.JSONObject) : RuntimeCommand
     data class MessageAction(val kind: String, val payload: org.json.JSONObject, val billing: org.json.JSONObject? = null) : RuntimeCommand
+    /** Checks or executes a native session fork (`forkSession`). `targetSessionId == null` reads eligibility; non-null sends once. */
+    data class ForkSession(
+        val sourceSessionId: String,
+        val sourceTurnId: String,
+        val targetSessionId: String? = null,
+    ) : RuntimeCommand
     /** The workspace's schedules and the zones their rules are authored in. Read only. */
     data object ListSchedules : RuntimeCommand
     /** One schedule with its prompt, model, mode and project. Read only. */
@@ -196,6 +202,7 @@ sealed interface RuntimeResult {
     data class RoleSettings(val value: RoleSettingsSnapshot) : RuntimeResult
     data class ShortcutSettings(val value: ShortcutSettingsResult) : RuntimeResult
     data class MessageAction(val value: org.json.JSONObject) : RuntimeResult
+    data class ForkSession(val value: ForkSessionResult) : RuntimeResult
     data class Options(val value: CreationOptions) : RuntimeResult
     data class Roles(val value: List<AgentRole>) : RuntimeResult
     data class McpCatalog(val value: app.lody.android.runtime.McpCatalog) : RuntimeResult
@@ -277,6 +284,29 @@ enum class GenerateSessionTitleErrorCode(val wire: String) {
 sealed interface GeneratedSessionTitleResult {
     data class Ready(val title: String) : GeneratedSessionTitleResult
     data class Failed(val code: GenerateSessionTitleErrorCode, val message: String? = null) : GeneratedSessionTitleResult
+}
+
+/** Structured rejection reason returned by `forkSession`. */
+enum class ForkRejectReason(val wire: String) {
+    UnsupportedProvider("unsupported_provider"),
+    Archived("archived"),
+    ReadOnly("read_only"),
+    TurnUnavailable("turn_unavailable"),
+    NotReady("not_ready"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): ForkRejectReason =
+            entries.firstOrNull { it.wire == raw } ?: TurnUnavailable
+    }
+}
+
+/** Outcome of `forkSession` read or send. */
+sealed interface ForkSessionResult {
+    data object Ready : ForkSessionResult
+    data object Created : ForkSessionResult
+    data class Rejected(val reason: ForkRejectReason) : ForkSessionResult
+    data object Unknown : ForkSessionResult
 }
 class RuntimeException(val fault: RuntimeFault) : Exception(fault.code)
 
