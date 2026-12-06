@@ -215,6 +215,27 @@ test('preview controls forward to the shared runtime with their long deadlines',
  delete globalThis.androidRuntimeMessage;
 });
 
+test('vendored preview runtime accepts tokenless and tokenized quick tunnel URLs and rejects empty tokens',async()=>{
+ const {build}=await import('esbuild');
+ const compiled=await build({
+  entryPoints:[new URL('../vendor/cloud-runtime/src/runtime/preview.ts',import.meta.url).pathname],
+  bundle:true,platform:'browser',format:'esm',write:false,external:['loro-crdt/base64'],
+ });
+ const preview=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+ assert.equal(preview.viewerUrl('https://calm-river-demo.trycloudflare.com/','/docs?x=1'),'https://calm-river-demo.trycloudflare.com/docs?x=1');
+ assert.equal(preview.viewerUrl('https://calm-river-demo.trycloudflare.com/?__lody_preview_token=abc','/docs?x=1'),'https://calm-river-demo.trycloudflare.com/docs?x=1&__lody_preview_token=abc');
+ assert.equal(preview.viewerUrl('https://calm-river-demo.trycloudflare.com/?__lody_preview_token='),undefined);
+ assert.equal(preview.viewerUrl('https://calm-river-demo.trycloudflare.com/','//evil.example/'),undefined);
+ assert.equal(preview.viewerUrl('https://evil.example/?__lody_preview_token=abc'),undefined);
+ const expiresAt=1_800_000_060_000;
+ const rpc=async(method)=>method==='machine/preview-control'
+  ?{result:{success:true,runtimeNonce:'nonce-1'}}
+  :{result:{success:true,expiresAt,connection:{status:'active',publicUrl:'https://calm-river-demo.trycloudflare.com/'}}};
+ const base={workspaceId:'w',machineId:'m',sessionId:'s',userId:'u',target:{protocol:'http',host:'localhost',port:5173,path:'/app'},rpc,mintToken:async()=>'signed'};
+ assert.deepEqual(await preview.createPreview(base),{url:'https://calm-river-demo.trycloudflare.com/app',expiresAt,active:true});
+ assert.deepEqual(await preview.statusPreview(base),{url:'https://calm-river-demo.trycloudflare.com/app',expiresAt,active:true});
+});
+
 test('session writes satisfy the shared runtime contract, which rejects a missing billing entitlement',async()=>{
  const {build}=await import('esbuild');
  const compiled=await build({entryPoints:[new URL('../vendor/cloud-runtime/src/contract/methods.ts',import.meta.url).pathname],bundle:true,platform:'node',format:'esm',write:false});

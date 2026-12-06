@@ -138,7 +138,7 @@
   "src/runtime/native-sqlite-repo-store.ts": "6a74491168ea95faaf9bc0f3cf3a4e80027469855eee10bfdd30b05325260cbc",
   "src/runtime/operation-presentation.ts": "1b970f407d4decd766957c3658aee4e485e57004514688eb6e9e5860d9e229da",
   "src/runtime/platform-fallbacks.ts": "60dd14ff4429979f8d1ad76c6b317752b5929109af1b4ec66d8b6e5b79e54936",
-  "src/runtime/preview.ts": "5f15074a296eeae08ebb91e3f53b3ec3fcdc728858459155ce566914a2ca1759",
+  "src/runtime/preview.ts": "c6f330ca2668bf95033ddd5f7f4ab85c429f5f21b1c52a934f232d6817655546",
   "src/runtime/project-groups.ts": "c95238ae10b164f2e71b478b0af1ed61fdbd846d426d406c1b5ce92c9a829059",
   "src/runtime/project.ts": "2d48c3c750ef2dbe958e93b125ac15ba7c82613e1c8a16d70de1ac6e9fb38df9",
   "src/runtime/prompt-shortcuts.ts": "6ef310545886ea16c1ad32f1cf85dc67063dbf7e432e149ceb9cfcf2b9b2c315",

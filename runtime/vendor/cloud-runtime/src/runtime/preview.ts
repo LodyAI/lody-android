@@ -43,7 +43,14 @@ function parseTunnelUrl(value: unknown): URL | undefined {
   if (typeof value !== 'string') return undefined;
   try {
     const u = new URL(value);
-    return u.protocol === 'https:' && !u.username && !u.password && !u.port && TUNNEL_HOST.test(u.hostname) ? u : undefined;
+    return u.protocol === 'https:' &&
+      !u.username &&
+      !u.password &&
+      !u.port &&
+      TUNNEL_HOST.test(u.hostname) &&
+      (!u.searchParams.has(TOKEN_PARAM) || Boolean(u.searchParams.get(TOKEN_PARAM)))
+      ? u
+      : undefined;
   } catch {
     return undefined;
   }
@@ -51,7 +58,7 @@ function parseTunnelUrl(value: unknown): URL | undefined {
 
 export function viewerUrl(publicUrl: unknown, path = '/'): string | undefined {
   const gateway = parseTunnelUrl(publicUrl);
-  if (!gateway?.searchParams.get(TOKEN_PARAM)) return undefined;
+  if (!gateway) return undefined;
   const viewer = new URL(path, gateway.origin);
   if (viewer.origin !== gateway.origin) return undefined; // Block `//host` protocol-relative paths.
   gateway.searchParams.forEach((v, k) => viewer.searchParams.set(k, v));
