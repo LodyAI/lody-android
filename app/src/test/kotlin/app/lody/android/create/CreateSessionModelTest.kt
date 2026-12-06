@@ -4,9 +4,15 @@ import app.lody.android.runtime.CatalogProject
 import app.lody.android.runtime.CatalogSession
 import app.lody.android.runtime.CatalogSnapshot
 import app.lody.android.runtime.CreationCapability
+import app.lody.android.runtime.CreationChoice
 import app.lody.android.runtime.CreationConfigOption
+import app.lody.android.runtime.CreationSelectOption
+import app.lody.android.runtime.LastTargetPrefs
+import app.lody.android.runtime.RunConfigPrefs
+import app.lody.android.runtime.RunSelection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -137,5 +143,107 @@ class CreateSessionModelTest {
         assertFalse(CreateSessionModel.supportsLocalBranchListing(null))
         assertTrue(CreateSessionModel.supportsLocalBranchListing(mapOf("messageQuotes" to 1, "localProjectBranchListing" to 1)))
         assertFalse(CreateSessionModel.supportsLocalBranchListing(mapOf("messageQuotes" to 1)))
+    }
+
+    @Test fun restoresLastSelectedMachineProjectAndChatTargetWithCleanFallbacks() {
+        val catalog = snapshot.copy(projects = snapshot.projects + listOf(
+            CatalogProject("m2:local:b", "m2", "beta", "/b"),
+            CatalogProject("group:bound", "m1", "Bound", ""),
+            CatalogProject("group:any", "", "Anywhere", ""),
+        ))
+        // Local project on m2 wins over m1's newer session.
+        assertEquals(
+            CreateTarget(chat = false, projectId = "m2:local:b", machineId = "m2"),
+            CreateSessionModel.restoreTarget(catalog, LastTargetPrefs(chat = false, projectId = "m2:local:b", machineId = "m2")),
+        )
+        // GitHub project keeps the remembered machine m2 instead of defaulting to m1.
+        assertEquals(
+            CreateTarget(chat = false, projectId = "github:lody/web", machineId = "m2"),
+            CreateSessionModel.restoreTarget(catalog, LastTargetPrefs(chat = false, projectId = "github:lody/web", machineId = "m2")),
+        )
+        // Chat-only ("No project") keeps chat mode and the remembered machine m2.
+        assertEquals(
+            CreateTarget(chat = true, projectId = null, machineId = "m2"),
+            CreateSessionModel.restoreTarget(catalog, LastTargetPrefs(chat = true, projectId = null, machineId = "m2")),
+        )
+        // Unbound project group keeps saved machine m2; bound group uses its owning machine m1.
+        assertEquals(
+            CreateTarget(chat = false, projectId = "group:any", machineId = "m2"),
+            CreateSessionModel.restoreTarget(catalog, LastTargetPrefs(chat = false, projectId = "group:any", machineId = "m2")),
+        )
+        assertEquals(
+            CreateTarget(chat = false, projectId = "group:bound", machineId = "m1"),
+            CreateSessionModel.restoreTarget(catalog, LastTargetPrefs(chat = false, projectId = "group:bound", machineId = "m2")),
+        )
+        // Deleted project on an existing machine keeps that machine (local project fallback, else chat).
+        assertEquals(
+            CreateTarget(chat = false, projectId = "m2:local:b", machineId = "m2"),
+            CreateSessionModel.restoreTarget(catalog, LastTargetPrefs(chat = false, projectId = "m2:local:gone", machineId = "m2")),
+        )
+        assertEquals(
+            CreateTarget(chat = true, projectId = null, machineId = "m2"),
+            CreateSessionModel.restoreTarget(snapshot, LastTargetPrefs(chat = false, projectId = "m2:local:gone", machineId = "m2")),
+        )
+        // Deleted machine with an existing GitHub repo keeps the repo on the first known machine.
+        assertEquals(
+            CreateTarget(chat = false, projectId = "github:lody/web", machineId = "m1"),
+            CreateSessionModel.restoreTarget(catalog, LastTargetPrefs(chat = false, projectId = "github:lody/web", machineId = "m9")),
+        )
+        // Neither saved project nor saved machine exists: let initial() decide.
+        assertNull(CreateSessionModel.restoreTarget(catalog, LastTargetPrefs(chat = false, projectId = "m9:local:gone", machineId = "m9")))
+        assertNull(CreateSessionModel.restoreTarget(catalog, null))
+    }
+
+    @Test fun recordsSelectionsWithoutPollutingRecentsAndFiltersDroppedCapabilities() {
+        val target = CreateTarget(chat = false, projectId = "github:lody/web", machineId = "m2")
+        val selection = RunSelection(
+            agentId = "claude",
+            modelId = "opus",
+            modeId = null,
+            effort = "high",
+            permissionOptionId = "permission_mode",
+            permissionOptionValue = "auto",
+            agentRoleId = "role-1",
+        )
+        val afterTarget = CreateSessionModel.withTarget(RunConfigPrefs(), target)
+        assertEquals(LastTargetPrefs(chat = false, projectId = "github:lody/web", machineId = "m2"), afterTarget.lastTarget)
+        assertTrue(afterTarget.recents.isEmpty())
+
+        val afterSelection = CreateSessionModel.withMachineSelection(afterTarget, "m2", selection)
+        assertEquals(selection, afterSelection.machines["m2"])
+        assertEquals(afterTarget.lastTarget, afterSelection.lastTarget)
+        assertTrue(afterSelection.recents.isEmpty())
+
+        val started = CreateSessionModel.started(afterSelection, "m2", selection, "role-1", 1000L, target = target)
+        assertEquals(1, started.recents.size)
+        assertEquals("role-1", started.recents.single().agentRoleId)
+        assertNull(started.recents.single().selection.agentRoleId)
+        assertEquals("role-1", started.machines["m2"]?.agentRoleId)
+        assertEquals(LastTargetPrefs(chat = false, projectId = "github:lody/web", machineId = "m2"), started.lastTarget)
+
+        // Different permission values create distinct recent keys.
+        val yoloKey = CreateSessionModel.recentKey("m2", selection.copy(permissionOptionValue = "yolo"), "role-1")
+        val autoKey = CreateSessionModel.recentKey("m2", selection, "role-1")
+        assertTrue(yoloKey != autoKey)
+
+        // Capability filtering preserves supported values and drops removed ones.
+        val fullCapability = CreationCapability(
+            machineId = "m2", cliType = "builtin", agentType = "claude",
+            models = listOf(CreationChoice("opus", "Opus")),
+            modes = emptyList(),
+            efforts = mapOf("opus" to listOf("low", "high")),
+            permissionOption = CreationSelectOption("permission_mode", "Permission", "_permission", "default", listOf(CreationChoice("default", "Default"), CreationChoice("auto", "Auto"))),
+        )
+        assertEquals(selection, CreateSessionModel.applicable(selection, null))
+        assertEquals(selection, CreateSessionModel.applicable(selection, fullCapability))
+
+        val narrowed = fullCapability.copy(
+            efforts = mapOf("opus" to listOf("low")),
+            permissionOption = fullCapability.permissionOption?.copy(options = listOf(CreationChoice("default", "Default"))),
+        )
+        assertEquals(
+            RunSelection(agentId = "claude", modelId = "opus", modeId = null, effort = null, permissionOptionId = null, permissionOptionValue = null, agentRoleId = "role-1"),
+            CreateSessionModel.applicable(selection, narrowed),
+        )
     }
 }

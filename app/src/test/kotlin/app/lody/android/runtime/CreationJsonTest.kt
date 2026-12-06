@@ -147,4 +147,40 @@ class CreationJsonTest {
         assertEquals("read-only", dsh.permissionMode("read-only", emptyMap())?.value)
         assertEquals("mode", dsh.permissionMode("read-only", emptyMap())?.configId)
     }
+
+    @Test fun runConfigsRoundTripLastTargetPermissionsAndRolesAndDecodeLegacyPayloads() {
+        val prefs = RunConfigPrefs(
+            machines = mapOf(
+                "m2" to RunSelection(
+                    agentId = "claude",
+                    modelId = "opus",
+                    modeId = null,
+                    effort = "high",
+                    permissionOptionId = "permission_mode",
+                    permissionOptionValue = "auto",
+                    agentRoleId = "reviewer",
+                ),
+            ),
+            recents = listOf(
+                RecentRunConfig(
+                    machineId = "m2",
+                    selection = RunSelection("claude", "opus", null, "high", "permission_mode", "auto"),
+                    agentRoleId = "reviewer",
+                    usedAt = 42L,
+                ),
+            ),
+            lastTarget = LastTargetPrefs(chat = false, projectId = "github:lody/web", machineId = "m2"),
+        )
+        val roundTripped = CreationJson.runConfigs(JSONObject(CreationJson.encodeRunConfigs(prefs).toString()))
+        assertEquals(prefs, roundTripped)
+
+        val chatPrefs = prefs.copy(lastTarget = LastTargetPrefs(chat = true, projectId = null, machineId = "m2"))
+        assertEquals(chatPrefs, CreationJson.runConfigs(JSONObject(CreationJson.encodeRunConfigs(chatPrefs).toString())))
+
+        val legacy = JSONObject("""{"machines":{"m1":{"agentId":"codex","modelId":null,"modeId":"auto","effort":""}},"recents":[{"machineId":"m1","selection":{"agentId":"codex","modelId":"gpt-5"},"agentRoleId":null,"usedAt":10}]}""")
+        val decoded = CreationJson.runConfigs(legacy)
+        assertNull(decoded.lastTarget)
+        assertEquals(RunSelection("codex", null, "auto", null), decoded.machines["m1"])
+        assertEquals(RecentRunConfig("m1", RunSelection("codex", "gpt-5"), null, 10L), decoded.recents.single())
+    }
 }

@@ -185,26 +185,68 @@ internal object CreationJson {
             }))
     }))
 
+    private fun JSONObject.optNonBlankString(key: String): String? =
+        (opt(key) as? String)?.takeIf { it.isNotBlank() }
+
     private fun selection(value: JSONObject) = RunSelection(
-        value.getString("agentId"), value.optString("modelId").ifBlank { null },
-        value.optString("modeId").ifBlank { null }, value.optString("effort").ifBlank { null },
+        agentId = value.getString("agentId"),
+        modelId = value.optNonBlankString("modelId"),
+        modeId = value.optNonBlankString("modeId"),
+        effort = value.optNonBlankString("effort"),
+        permissionOptionId = value.optNonBlankString("permissionOptionId"),
+        permissionOptionValue = value.optNonBlankString("permissionOptionValue"),
+        agentRoleId = value.optNonBlankString("agentRoleId"),
     )
-    private fun encodeSelection(value: RunSelection) = JSONObject().put("agentId", value.agentId)
-        .put("modelId", value.modelId).put("modeId", value.modeId).put("effort", value.effort)
+    private fun encodeSelection(value: RunSelection) = JSONObject().apply {
+        put("agentId", value.agentId)
+        value.modelId?.let { put("modelId", it) }
+        value.modeId?.let { put("modeId", it) }
+        value.effort?.let { put("effort", it) }
+        value.permissionOptionId?.let { put("permissionOptionId", it) }
+        value.permissionOptionValue?.let { put("permissionOptionValue", it) }
+        value.agentRoleId?.let { put("agentRoleId", it) }
+    }
+
+    private fun lastTarget(value: JSONObject?): LastTargetPrefs? = value?.let {
+        LastTargetPrefs(
+            chat = it.optBoolean("chat", false),
+            projectId = it.optNonBlankString("projectId"),
+            machineId = it.optNonBlankString("machineId"),
+        )
+    }
+
+    private fun encodeLastTarget(value: LastTargetPrefs) = JSONObject().apply {
+        put("chat", value.chat)
+        value.projectId?.let { put("projectId", it) }
+        value.machineId?.let { put("machineId", it) }
+    }
 
     fun runConfigs(value: JSONObject): RunConfigPrefs {
         val machines = value.optJSONObject("machines")
         return RunConfigPrefs(
-            machines?.keys()?.asSequence()?.associateWith { selection(machines.getJSONObject(it)) }.orEmpty(),
-            value.optJSONArray("recents").objects().map {
-                RecentRunConfig(it.getString("machineId"), selection(it.getJSONObject("selection")), it.optString("agentRoleId").ifBlank { null }, it.optLong("usedAt"))
+            machines = machines?.keys()?.asSequence()?.associateWith { selection(machines.getJSONObject(it)) }.orEmpty(),
+            recents = value.optJSONArray("recents").objects().map {
+                RecentRunConfig(
+                    it.getString("machineId"),
+                    selection(it.getJSONObject("selection")).copy(agentRoleId = null),
+                    it.optNonBlankString("agentRoleId"),
+                    it.optLong("usedAt"),
+                )
             },
+            lastTarget = lastTarget(value.optJSONObject("lastTarget")),
         )
     }
 
-    fun encodeRunConfigs(value: RunConfigPrefs): JSONObject = JSONObject()
-        .put("machines", JSONObject().also { machines -> value.machines.forEach { (id, selection) -> machines.put(id, encodeSelection(selection)) } })
-        .put("recents", JSONArray(value.recents.map {
-            JSONObject().put("machineId", it.machineId).put("selection", encodeSelection(it.selection)).put("agentRoleId", it.agentRoleId).put("usedAt", it.usedAt)
+    fun encodeRunConfigs(value: RunConfigPrefs): JSONObject = JSONObject().apply {
+        put("machines", JSONObject().also { machines -> value.machines.forEach { (id, selection) -> machines.put(id, encodeSelection(selection)) } })
+        put("recents", JSONArray(value.recents.map {
+            JSONObject().apply {
+                put("machineId", it.machineId)
+                put("selection", encodeSelection(it.selection.copy(agentRoleId = null)))
+                it.agentRoleId?.let { roleId -> put("agentRoleId", roleId) }
+                put("usedAt", it.usedAt)
+            }
         }))
+        value.lastTarget?.let { put("lastTarget", encodeLastTarget(it)) }
+    }
 }

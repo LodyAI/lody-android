@@ -110,6 +110,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -138,9 +139,12 @@ import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.runtime.CatalogProject
 import app.lody.android.runtime.CatalogSnapshot
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.snapshotFlow
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -162,10 +166,16 @@ fun CreateSessionScreen(
     // Multi-repository projects (web Project groups), read once; listed as projects pinned to
     // their local members' computer or to none. One that cannot run (two computers) is left out.
     var groups by remember(runtimeScope) { mutableStateOf<List<ProjectGroup>>(emptyList()) }
+    var groupsLoaded by remember(runtimeScope) { mutableStateOf(false) }
     LaunchedEffect(runtimeScope) {
-        groups = try { repository.projectGroups(runtimeScope) }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { emptyList() }
+        groupsLoaded = false
+        try {
+            groups = try { repository.projectGroups(runtimeScope) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { emptyList() }
+        } finally {
+            groupsLoaded = true
+        }
     }
     val runnable = groups.filter { !it.conflict && it.members.size > 1 }
     val groupProjects = runnable.map { group ->
@@ -176,7 +186,7 @@ fun CreateSessionScreen(
     }
     val base = snapshot ?: CatalogSnapshot(0, emptyList(), emptyList(), emptyList())
     val catalog = base.copy(projects = base.projects.filterNot { CreateSessionModel.isGroup(it.id) } + groupProjects)
-    var target by remember(catalog.revision == 0L) { mutableStateOf(CreateSessionModel.initial(catalog)) }
+    var target by remember(runtimeScope, catalog.revision == 0L) { mutableStateOf(CreateSessionModel.initial(catalog)) }
     val draftContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var userEditedPrompt by remember { mutableStateOf(false) }
     var prompt by rememberSaveable {
@@ -287,12 +297,82 @@ fun CreateSessionScreen(
         existingSession = false,
         projectId = mcpProjectId,
     )
-    // Device-local: the last selection per computer and recently used configurations.
+    // Device-local: the last target, last selection per computer, and recently used configurations.
+    val prefsWriteMutex = remember(runtimeScope) { Mutex() }
+    val pendingPrefsTransforms = remember(runtimeScope) { mutableListOf<(RunConfigPrefs) -> RunConfigPrefs>() }
+    var prefsWriteSeq by remember(runtimeScope) { mutableIntStateOf(0) }
     var runPrefs by remember(runtimeScope) { mutableStateOf<RunConfigPrefs?>(null) }
+    fun schedulePrefsWrite(value: RunConfigPrefs) {
+        val seq = ++prefsWriteSeq
+        // Outlives the page, which closes as the chat opens or returns.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) {
+                prefsWriteMutex.withLock {
+                    if (seq == prefsWriteSeq) {
+                        try { repository.saveRunConfigs(runtimeScope, value) }
+                        catch (_: Exception) { /* A failed write only loses the default. */ }
+                    }
+                }
+            }
+        }
+    }
+    fun updatePrefs(transform: (RunConfigPrefs) -> RunConfigPrefs) {
+        val current = runPrefs
+        if (current != null) {
+            val next = transform(current)
+            runPrefs = next
+            schedulePrefsWrite(next)
+        } else {
+            pendingPrefsTransforms.add(transform)
+            val transformsSnapshot = pendingPrefsTransforms.toList()
+            val seq = ++prefsWriteSeq
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                withContext(NonCancellable) {
+                    prefsWriteMutex.withLock {
+                        if (seq == prefsWriteSeq) {
+                            val loaded = try { repository.runConfigs(runtimeScope) ?: RunConfigPrefs() }
+                            catch (_: Exception) { RunConfigPrefs() }
+                            val merged = transformsSnapshot.fold(loaded) { acc, fn -> fn(acc) }
+                            try { repository.saveRunConfigs(runtimeScope, merged) }
+                            catch (_: Exception) { /* A failed write only loses the default. */ }
+                        }
+                    }
+                }
+            }
+        }
+    }
     LaunchedEffect(runtimeScope) {
-        runPrefs = try { repository.runConfigs(runtimeScope) ?: RunConfigPrefs() }
+        val loaded = try { repository.runConfigs(runtimeScope) ?: RunConfigPrefs() }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { RunConfigPrefs() }
+        if (pendingPrefsTransforms.isNotEmpty()) {
+            val merged = pendingPrefsTransforms.fold(loaded) { acc, fn -> fn(acc) }
+            pendingPrefsTransforms.clear()
+            runPrefs = merged
+            schedulePrefsWrite(merged)
+        } else {
+            runPrefs = loaded
+        }
+    }
+    var targetRestored by remember(runtimeScope, catalog.revision == 0L) { mutableStateOf(false) }
+    LaunchedEffect(runtimeScope, catalog.revision == 0L, groupsLoaded, runPrefs != null) {
+        if (targetRestored) return@LaunchedEffect
+        val prefs = runPrefs ?: return@LaunchedEffect
+        if (targetChosen) {
+            targetRestored = true
+            return@LaunchedEffect
+        }
+        val saved = prefs.lastTarget
+        if (saved == null) {
+            targetRestored = true
+            return@LaunchedEffect
+        }
+        if (catalog.revision == 0L && catalog.projects.isEmpty() && catalog.machineIds.isEmpty()) return@LaunchedEffect
+        if (!saved.chat && CreateSessionModel.isGroup(saved.projectId) && !groupsLoaded && catalog.projects.none { it.id == saved.projectId }) {
+            return@LaunchedEffect
+        }
+        CreateSessionModel.restoreTarget(catalog, saved)?.let { target = it }
+        targetRestored = true
     }
     LaunchedEffect(runtimeScope) {
         roles = null
@@ -344,8 +424,9 @@ fun CreateSessionScreen(
     val roleItems = CreateSessionModel.roleItems(roles.orEmpty(), target.machineId, agents)
     var planPick by rememberSaveable(agent?.id) { mutableStateOf<Boolean?>(null) }
     var fastPick by rememberSaveable(agent?.id) { mutableStateOf<Boolean?>(null) }
-    var permissionOptionId by rememberSaveable(agent?.id) { mutableStateOf<String?>(null) }
-    var permissionOptionValue by rememberSaveable(agent?.id) { mutableStateOf<String?>(null) }
+    var permissionOptionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var permissionOptionValue by rememberSaveable { mutableStateOf<String?>(null) }
+    var runConfigUserEdited by remember(runtimeScope, target.machineId) { mutableStateOf(false) }
     val permissionPick = if (permissionOptionId != null && permissionOptionValue != null) permissionOptionId!! to permissionOptionValue!! else null
     val roleCandidate = roleItems.firstOrNull { it.role.id == roleId }
     val optionValues = CreateSessionModel.optionValues(
@@ -375,37 +456,53 @@ fun CreateSessionScreen(
     val waitingText = stringResource(R.string.create_agent)
     LaunchedEffect(runtimeScope, target.machineId) {
         // A Role binds one machine's agent exactly, so another computer clears it (web).
+        runConfigUserEdited = false
         agentId = null; modelId = null; modeId = null; effort = null; roleId = null; permissionOptionId = null; permissionOptionValue = null
-        // Then the computer's last selection, once its agents are listed, unless one was picked meanwhile.
+        // Then the computer's last selection, once its agents (and live capabilities) are listed, unless edited meanwhile.
         val machine = target.machineId ?: return@LaunchedEffect
-        val (prefs, loaded) = snapshotFlow { runPrefs to options }
-            .first { (prefs, loaded) -> prefs != null && loaded?.agents?.any { it.machineId == machine } == true }
-        if (agentId != null) return@LaunchedEffect
-        val saved = prefs?.machines?.get(machine) ?: return@LaunchedEffect
-        val chosen = loaded?.agents?.firstOrNull { it.machineId == machine && it.id == saved.agentId } ?: return@LaunchedEffect
-        val applied = CreateSessionModel.applicable(saved, loaded?.capability(chosen))
-        agentId = applied.agentId; modelId = applied.modelId; modeId = applied.modeId; effort = applied.effort
+        snapshotFlow { runPrefs to options }.collect { (prefs, loaded) ->
+            if (runConfigUserEdited) return@collect
+            val saved = prefs?.machines?.get(machine) ?: return@collect
+            val chosen = loaded?.agents?.firstOrNull { it.machineId == machine && it.id == saved.agentId }
+            if (chosen == null) {
+                if (loaded != null && agentId == saved.agentId && loaded.agents.any { it.machineId == machine }) {
+                    agentId = null; modelId = null; modeId = null; effort = null; roleId = null; permissionOptionId = null; permissionOptionValue = null
+                }
+                return@collect
+            }
+            val applied = CreateSessionModel.applicable(saved, loaded.capability(chosen))
+            agentId = applied.agentId
+            modelId = applied.modelId
+            modeId = applied.modeId
+            effort = applied.effort
+            permissionOptionId = applied.permissionOptionId
+            permissionOptionValue = applied.permissionOptionValue
+            roleId = applied.agentRoleId
+        }
     }
     LaunchedEffect(runtimeScope) {
         optionsFresh = false
-        options = null; agentId = null; modelId = null; modeId = null; effort = null
+        options = null
         try { options = repository.cachedOptions(runtimeScope, null) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* A missing/corrupt cache is a normal cold start. */ }
-        options?.let { target = CreateSessionModel.withInitialAvailability(target, it, explicitlySelected = targetChosen) }
         // Refresh on runtime/catalog/presence changes, never on a timer.
         try {
             repository.observeOptions(runtimeScope).collect { loaded ->
                 onlineMachines = loaded?.onlineMachineIds
                 optionsFresh = loaded != null && loaded.availability == "online"
-                if (loaded != null) {
-                    options = loaded
-                    target = CreateSessionModel.withInitialAvailability(target, loaded, explicitlySelected = targetChosen)
-                }
+                if (loaded != null) options = loaded
             }
         }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { optionsFresh = false; onlineMachines = null }
+    }
+    LaunchedEffect(runtimeScope, options, optionsFresh, runPrefs != null, targetRestored) {
+        val loaded = options ?: return@LaunchedEffect
+        if (runPrefs == null || !targetRestored || targetChosen) return@LaunchedEffect
+        // Never move a remembered target away from its computer based on stale cached options.
+        if (runPrefs?.lastTarget != null && !optionsFresh) return@LaunchedEffect
+        target = CreateSessionModel.withInitialAvailability(target, loaded, explicitlySelected = false)
     }
     // A cold start or a reconnecting machine fails the first local listing; retrying when the
     // runtime and presence settle keeps Send from staying disabled behind a collapsed picker.
@@ -464,16 +561,20 @@ fun CreateSessionScreen(
             }
             dismissKeyboard()
             val picked = attachments
-            // Recorded when a chat is started, never when a value changes (web).
-            val started = CreateSessionModel.started(
-                runPrefs ?: RunConfigPrefs(), chosen.machineId, RunSelection(chosen.id, modelId, modeId, effort),
-                activeRole?.role?.id, System.currentTimeMillis(),
+            // "Recently used" is recorded only when a chat is started; target + computer selection also update here.
+            val startedSelection = RunSelection(
+                agentId = chosen.id,
+                modelId = modelId,
+                modeId = modeId,
+                effort = effort,
+                permissionOptionId = permissionOptionId,
+                permissionOptionValue = permissionOptionValue,
+                agentRoleId = activeRole?.role?.id,
             )
-            runPrefs = started
-            // Outlives the page, which closes as the chat opens.
-            scope.launch(NonCancellable) {
-                try { repository.saveRunConfigs(runtimeScope, started) }
-                catch (_: Exception) { /* A failed write only loses the default. */ }
+            val startedAt = System.currentTimeMillis()
+            val startedTarget = target
+            updatePrefs { prefs ->
+                CreateSessionModel.started(prefs, chosen.machineId, startedSelection, activeRole?.role?.id, startedAt, target = startedTarget)
             }
             scope.launch {
                 val blocks = try {
@@ -533,7 +634,13 @@ fun CreateSessionScreen(
                     ContextPanel(catalog, target, onSearchFocus = { searchFocused = it }, open = openContext, onOpenChange = { openContext = it },
                         availableMachines = options?.agents?.map { it.machineId }?.toSet().takeIf { onlineMachines != null },
                         onlineMachines = onlineMachines,
-                        onChange = { if (!attempted) { targetChosen = true; target = it } })
+                        onChange = { next ->
+                            if (!attempted) {
+                                targetChosen = true
+                                target = next
+                                updatePrefs { prefs -> CreateSessionModel.withTarget(prefs, next) }
+                            }
+                        })
                     if (github || (branchVisible && branches.page?.git != false)) {
                         val localWord = stringResource(R.string.create_branch_local)
                         val remoteWord = stringResource(R.string.create_branch_remote)
@@ -668,15 +775,50 @@ fun CreateSessionScreen(
                     modifier = Modifier.padding(LodyLayout.screenPaddingX),
                 )
             }
+            fun saveMachineSelection(
+                nextAgentId: String?,
+                nextModelId: String?,
+                nextModeId: String?,
+                nextEffort: String?,
+                nextPermissionOptionId: String?,
+                nextPermissionOptionValue: String?,
+                nextRoleId: String?,
+            ) {
+                val machine = target.machineId ?: return
+                val resolvedAgentId = nextAgentId ?: agent?.id ?: return
+                updatePrefs { prefs ->
+                    CreateSessionModel.withMachineSelection(
+                        prefs,
+                        machine,
+                        RunSelection(
+                            agentId = resolvedAgentId,
+                            modelId = nextModelId,
+                            modeId = nextModeId,
+                            effort = nextEffort,
+                            permissionOptionId = nextPermissionOptionId,
+                            permissionOptionValue = nextPermissionOptionValue,
+                            agentRoleId = nextRoleId,
+                        ),
+                    )
+                }
+            }
             val pickRole: (String) -> Unit = { id ->
                 roleItems.firstOrNull { it.role.id == id && it.unavailable == null }?.let { item ->
                     val roleCap = options?.capability(agents.firstOrNull { it.id == item.target.agentConfigId })
                     val choice = CreateSessionModel.roleChoice(item.target, roleCap?.reasoningEffortConfigId)
+                    runConfigUserEdited = true
                     agentId = item.target.agentConfigId; modelId = choice.modelId; modeId = choice.modeId; effort = choice.effort
                     roleId = item.role.id; planPick = null; fastPick = null; permissionOptionId = null; permissionOptionValue = null
+                    saveMachineSelection(item.target.agentConfigId, choice.modelId, choice.modeId, choice.effort, null, null, item.role.id)
                 }
             }
-            val currentKey = agent?.let { CreateSessionModel.recentKey(it.machineId, RunSelection(it.id, modelId, modeId, effort), activeRole?.role?.id) }
+            val currentKey = agent?.let {
+                CreateSessionModel.recentKey(
+                    it.machineId,
+                    RunSelection(it.id, modelId, modeId, effort, permissionOptionId, permissionOptionValue),
+                    activeRole?.role?.id,
+                )
+            }
             val recents = CreateSessionModel.recentItems(runPrefs?.recents.orEmpty(), target.machineId, agents, roleItems, currentKey)
             RunConfigSheet(
                 // Web's "Recently used": whole configurations, read like the chip; a pick applies all of it.
@@ -685,12 +827,20 @@ fun CreateSessionScreen(
                     val recentCapability = options?.capability(recentAgent)
                     val role = record.agentRoleId?.let { id -> roleItems.firstOrNull { it.role.id == id } }
                     val selection = record.selection
+                    val recentModeLabel = selection.permissionOptionValue?.let { value ->
+                        val opt = when (selection.permissionOptionId) {
+                            recentCapability?.permissionOption?.id -> recentCapability?.permissionOption
+                            recentCapability?.modeOption?.id -> recentCapability?.modeOption
+                            else -> null
+                        }
+                        opt?.options?.firstOrNull { it.id == value }?.name ?: value
+                    } ?: selection.modeId?.let { id -> recentCapability?.modes?.firstOrNull { it.id == id }?.name ?: id }
                     PickerOption(
                         CreateSessionModel.recentKey(record), role?.role?.name ?: recentAgent.name, selected = false,
                         subtitle = listOfNotNull(
                             selection.modelId?.let { id -> recentCapability?.models?.firstOrNull { it.id == id }?.name ?: id },
                             selection.effort,
-                            selection.modeId?.let { id -> recentCapability?.modes?.firstOrNull { it.id == id }?.name ?: id },
+                            recentModeLabel,
                         ).joinToString(" · "),
                         agent = (recentAgent.cliType to recentAgent.agentType).takeIf { role == null },
                         emoji = role?.role?.emoji,
@@ -705,8 +855,11 @@ fun CreateSessionScreen(
                             val recentAgent = agents.firstOrNull { it.id == record.selection.agentId }
                             if (recentAgent != null) {
                                 val applied = CreateSessionModel.applicable(record.selection, options?.capability(recentAgent))
+                                runConfigUserEdited = true
                                 agentId = applied.agentId; modelId = applied.modelId; modeId = applied.modeId; effort = applied.effort
+                                permissionOptionId = applied.permissionOptionId; permissionOptionValue = applied.permissionOptionValue
                                 roleId = null; planPick = null; fastPick = null
+                                saveMachineSelection(applied.agentId, applied.modelId, applied.modeId, applied.effort, applied.permissionOptionId, applied.permissionOptionValue, null)
                             }
                         }
                     }
@@ -754,13 +907,49 @@ fun CreateSessionScreen(
                 when (row) {
                     // None clears the name, not the values it seeded; picking a Role sets its
                     // agent and exactly what it pins.
-                    ROLE -> if (id == ROLE_NONE) roleId = null else pickRole(id)
-                    AGENT -> { agentId = id; modelId = null; modeId = null; effort = null; permissionOptionId = null; permissionOptionValue = null }
-                    MODEL -> { modelId = id; effort = null }
-                    EFFORT -> effort = id
-                    MODE -> if (permission?.configId != null) { permissionOptionId = permission.configId; permissionOptionValue = id } else modeId = id
-                    PLAN -> planPick = id == RUN_CONFIG_ON
-                    FAST -> fastPick = id == RUN_CONFIG_ON
+                    ROLE -> if (id == ROLE_NONE) {
+                        runConfigUserEdited = true
+                        roleId = null
+                        saveMachineSelection(agent?.id, modelId, modeId, effort, permissionOptionId, permissionOptionValue, null)
+                    } else pickRole(id)
+                    AGENT -> {
+                        runConfigUserEdited = true
+                        agentId = id; modelId = null; modeId = null; effort = null; roleId = null; permissionOptionId = null; permissionOptionValue = null
+                        saveMachineSelection(id, null, null, null, null, null, null)
+                    }
+                    MODEL -> {
+                        runConfigUserEdited = true
+                        val effectiveAgentId = agentId ?: agent?.id
+                        agentId = effectiveAgentId; modelId = id; effort = null
+                        val nextRoleId = roleCandidate?.takeIf { CreateSessionModel.roleApplied(it, effectiveAgentId, id, modeId, null, optionValues, capability?.reasoningEffortConfigId) }?.role?.id
+                        saveMachineSelection(effectiveAgentId, id, modeId, null, permissionOptionId, permissionOptionValue, nextRoleId)
+                    }
+                    EFFORT -> {
+                        runConfigUserEdited = true
+                        val effectiveAgentId = agentId ?: agent?.id
+                        agentId = effectiveAgentId; effort = id
+                        val nextRoleId = roleCandidate?.takeIf { CreateSessionModel.roleApplied(it, effectiveAgentId, modelId, modeId, id, optionValues, capability?.reasoningEffortConfigId) }?.role?.id
+                        saveMachineSelection(effectiveAgentId, modelId, modeId, id, permissionOptionId, permissionOptionValue, nextRoleId)
+                    }
+                    MODE -> {
+                        runConfigUserEdited = true
+                        val effectiveAgentId = agentId ?: agent?.id
+                        agentId = effectiveAgentId
+                        val nextModeId = if (permission?.configId != null) modeId else id
+                        val nextPermId = if (permission?.configId != null) permission.configId else permissionOptionId
+                        val nextPermVal = if (permission?.configId != null) id else permissionOptionValue
+                        modeId = nextModeId; permissionOptionId = nextPermId; permissionOptionValue = nextPermVal
+                        val nextPermPick = if (nextPermId != null && nextPermVal != null) nextPermId to nextPermVal else null
+                        val nextOptions = CreateSessionModel.optionValues(
+                            capability,
+                            roleCandidate?.let { CreateSessionModel.roleChoice(it.target, capability?.reasoningEffortConfigId).options }.orEmpty(),
+                            modelId, planPick, fastPick, nextPermPick,
+                        )
+                        val nextRoleId = roleCandidate?.takeIf { CreateSessionModel.roleApplied(it, effectiveAgentId, modelId, nextModeId, effort, nextOptions, capability?.reasoningEffortConfigId) }?.role?.id
+                        saveMachineSelection(effectiveAgentId, modelId, nextModeId, effort, nextPermId, nextPermVal, nextRoleId)
+                    }
+                    PLAN -> { runConfigUserEdited = true; planPick = id == RUN_CONFIG_ON }
+                    FAST -> { runConfigUserEdited = true; fastPick = id == RUN_CONFIG_ON }
                 }
             }
         }

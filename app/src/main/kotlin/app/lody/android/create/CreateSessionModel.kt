@@ -6,6 +6,7 @@ import app.lody.android.runtime.AgentRole
 import app.lody.android.runtime.AgentRoleTarget
 import app.lody.android.runtime.CreationAgent
 import app.lody.android.runtime.CreationCapability
+import app.lody.android.runtime.LastTargetPrefs
 import app.lody.android.runtime.RecentRunConfig
 import app.lody.android.runtime.RunConfigPrefs
 import app.lody.android.runtime.RunSelection
@@ -97,6 +98,30 @@ object CreateSessionModel {
         else select(snapshot, CreateTarget(), project.id)
     }
 
+    /**
+     * Restores the last selected context (computer + project or chat-only) against [snapshot].
+     * Returns null when nothing was saved or nothing saved still exists in the catalog.
+     */
+    fun restoreTarget(snapshot: CatalogSnapshot, saved: LastTargetPrefs?): CreateTarget? {
+        if (saved == null) return null
+        val knownMachines = snapshot.machineIds.toSet()
+        val savedMachine = saved.machineId?.takeIf { it in knownMachines }
+        if (saved.chat) {
+            val machine = savedMachine ?: machines(snapshot).firstOrNull()?.first
+            return CreateTarget(chat = true, projectId = null, machineId = machine)
+        }
+        val savedProject = saved.projectId?.let { id -> snapshot.projects.firstOrNull { it.id == id && !isChat(it.id) } }
+        if (savedProject != null) {
+            return select(snapshot, CreateTarget(machineId = savedMachine), savedProject.id)
+        }
+        if (savedMachine != null) {
+            val fallbackLocal = projects(snapshot).firstOrNull { it.machineId == savedMachine && !isGithub(it.id) && !isGroup(it.id) }
+            return if (fallbackLocal != null) select(snapshot, CreateTarget(machineId = savedMachine), fallbackLocal.id)
+            else CreateTarget(chat = true, projectId = null, machineId = savedMachine)
+        }
+        return null
+    }
+
     /** Picks a project, keeping a chosen computer where the project allows any. */
     fun select(snapshot: CatalogSnapshot, target: CreateTarget, projectId: String): CreateTarget {
         val project = snapshot.projects.firstOrNull { it.id == projectId } ?: return target
@@ -174,18 +199,56 @@ object CreateSessionModel {
 
     /** Two runs are the same configuration only when every value matches. */
     fun recentKey(machineId: String, selection: RunSelection, agentRoleId: String?): String =
-        listOf(machineId, selection.agentId, selection.modelId.orEmpty(), selection.modeId.orEmpty(), selection.effort.orEmpty(), agentRoleId.orEmpty())
-            .joinToString("\u0000")
+        listOf(
+            machineId,
+            selection.agentId,
+            selection.modelId.orEmpty(),
+            selection.modeId.orEmpty(),
+            selection.effort.orEmpty(),
+            selection.permissionOptionId.orEmpty(),
+            selection.permissionOptionValue.orEmpty(),
+            agentRoleId.orEmpty(),
+        ).joinToString("\u0000")
 
     fun recentKey(record: RecentRunConfig) = recentKey(record.machineId, record.selection, record.agentRoleId)
 
-    /** Records a started chat: its computer's last selection, and the newest recent entry (deduplicated, capped). */
-    fun started(prefs: RunConfigPrefs, machineId: String, selection: RunSelection, agentRoleId: String?, usedAt: Long): RunConfigPrefs {
-        val record = RecentRunConfig(machineId, selection, agentRoleId, usedAt)
+    /** Updates the remembered computer and project (or chat-only) target without touching recents. */
+    fun withTarget(prefs: RunConfigPrefs, target: CreateTarget): RunConfigPrefs = prefs.copy(
+        lastTarget = LastTargetPrefs(
+            chat = target.chat,
+            projectId = target.projectId.takeUnless { target.chat },
+            machineId = target.machineId,
+        ),
+    )
+
+    /** Updates one computer's remembered agent and run configuration without touching recents. */
+    fun withMachineSelection(prefs: RunConfigPrefs, machineId: String, selection: RunSelection): RunConfigPrefs =
+        prefs.copy(machines = prefs.machines + (machineId to selection))
+
+    /** Records a started chat: its target, its computer's last selection, and the newest recent entry (deduplicated, capped). */
+    fun started(
+        prefs: RunConfigPrefs,
+        machineId: String,
+        selection: RunSelection,
+        agentRoleId: String?,
+        usedAt: Long,
+        target: CreateTarget? = null,
+    ): RunConfigPrefs {
+        val recentSelection = selection.copy(agentRoleId = null)
+        val record = RecentRunConfig(machineId, recentSelection, agentRoleId, usedAt)
         val key = recentKey(record)
+        val machineSelection = selection.copy(agentRoleId = agentRoleId)
+        val nextTarget = target?.let { t ->
+            LastTargetPrefs(
+                chat = t.chat,
+                projectId = t.projectId.takeUnless { t.chat },
+                machineId = machineId,
+            )
+        } ?: prefs.lastTarget
         return RunConfigPrefs(
-            prefs.machines + (machineId to selection),
-            (listOf(record) + prefs.recents.filter { recentKey(it) != key }).take(MAX_STORED_RECENTS),
+            machines = prefs.machines + (machineId to machineSelection),
+            recents = (listOf(record) + prefs.recents.filter { recentKey(it) != key }).take(MAX_STORED_RECENTS),
+            lastTarget = nextTarget,
         )
     }
 
@@ -206,16 +269,32 @@ object CreateSessionModel {
     }
 
     /**
-     * A remembered selection limited to what the agent offers now: a model, mode or reasoning
-     * effort it dropped is left out rather than forced back in. Without capabilities yet, kept.
+     * A remembered selection limited to what the agent offers now: a model, mode, permission or
+     * reasoning effort it dropped is left out rather than forced back in. Without capabilities yet, kept.
      */
     fun applicable(selection: RunSelection, capability: CreationCapability?): RunSelection {
         if (capability == null) return selection
         val modelId = selection.modelId?.takeIf { id -> capability.models.any { it.id == id } }
+        val legacyModes = capability.legacyModes ?: capability.modes
+        val modeId = selection.modeId?.takeIf { id ->
+            legacyModes.any { it.id == id } || capability.modeOption?.options?.any { it.id == id } == true
+        }
+        val validPermission = if (selection.permissionOptionId != null && selection.permissionOptionValue != null) {
+            val option = when (selection.permissionOptionId) {
+                capability.permissionOption?.id -> capability.permissionOption
+                capability.modeOption?.id -> capability.modeOption
+                else -> null
+            }
+            option?.options?.any { it.id == selection.permissionOptionValue } == true
+        } else false
         return RunSelection(
-            selection.agentId, modelId,
-            selection.modeId?.takeIf { id -> capability.modes.any { it.id == id } },
-            selection.effort?.takeIf { it in capability.effortsFor(modelId) },
+            agentId = selection.agentId,
+            modelId = modelId,
+            modeId = modeId,
+            effort = selection.effort?.takeIf { it in capability.effortsFor(modelId) },
+            permissionOptionId = selection.permissionOptionId.takeIf { validPermission },
+            permissionOptionValue = selection.permissionOptionValue.takeIf { validPermission },
+            agentRoleId = selection.agentRoleId,
         )
     }
 
