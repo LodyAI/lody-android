@@ -15,6 +15,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import android.os.SystemClock
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.diagnostics.CreateSessionProbeActivity
+import app.lody.android.runtime.ProposalCard
+import app.lody.android.runtime.ScheduleRule
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,7 +50,7 @@ class TranscriptScrollTest {
                 val deadline = SystemClock.uptimeMillis() + 5_000
                 var more = true
                 while (SystemClock.uptimeMillis() < deadline) {
-                    scenario.onActivity { more = list.layoutInfo.totalItemsCount == 0 || list.canScrollForward }
+                    scenario.onActivity { more = list.layoutInfo.totalItemsCount == 0 || list.canScrollBackward }
                     if (!more) break
                     SystemClock.sleep(50)
                 }
@@ -67,13 +69,13 @@ class TranscriptScrollTest {
                 "input swipe 500 220 500 540 400",
             ).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
             SystemClock.sleep(500)
-            scenario.onActivity { assertTrue("Drag must leave the tail", list.canScrollForward) }
+            scenario.onActivity { assertTrue("Drag must leave the tail", list.canScrollBackward) }
             scenario.onActivity {
                 entries.value = entries.value + ChatEntry.User("later", "Later message", TurnIdentity("Fixture"), Delivery.Sent)
                 height.value = 220
             }
             SystemClock.sleep(500)
-            scenario.onActivity { assertTrue("Reading position must survive content and viewport changes", list.canScrollForward) }
+            scenario.onActivity { assertTrue("Reading position must survive content and viewport changes", list.canScrollBackward) }
             scenario.onActivity { jump.value++ }
             SystemClock.sleep(200)
             assertAtEnd("Explicit jump resumes following")
@@ -106,7 +108,7 @@ class TranscriptScrollTest {
                 val deadline = SystemClock.uptimeMillis() + 5_000
                 var more = true
                 while (SystemClock.uptimeMillis() < deadline) {
-                    scenario.onActivity { more = list.layoutInfo.totalItemsCount == 0 || list.canScrollForward }
+                    scenario.onActivity { more = list.layoutInfo.totalItemsCount == 0 || list.canScrollBackward }
                     if (!more) break
                     SystemClock.sleep(50)
                 }
@@ -120,21 +122,22 @@ class TranscriptScrollTest {
                 "input swipe 500 220 500 540 400",
             ).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
             SystemClock.sleep(500)
-            var anchorIndex = -1
+            var anchorKey: Any? = null
             var anchorOffset = -1
             scenario.onActivity {
-                assertTrue("Drag must leave the tail", list.canScrollForward)
-                anchorIndex = list.firstVisibleItemIndex
+                assertTrue("Drag must leave the tail", list.canScrollBackward)
+                anchorKey = list.layoutInfo.visibleItemsInfo.firstOrNull()?.key
                 anchorOffset = list.firstVisibleItemScrollOffset
             }
+            assertTrue("Expected a visible anchor item after drag", anchorKey != null)
             scenario.onActivity {
                 bottomPadding.value = 240
                 entries.value = entries.value + ChatEntry.User("later", "Later message", TurnIdentity("Fixture"), Delivery.Sent)
             }
             SystemClock.sleep(500)
             scenario.onActivity {
-                assertTrue("Reading position stays away from tail when bottom padding changes", list.canScrollForward)
-                assertEquals("First visible item stays anchored", anchorIndex, list.firstVisibleItemIndex)
+                assertTrue("Reading position stays away from tail when bottom padding changes", list.canScrollBackward)
+                assertEquals("First visible item stays anchored", anchorKey, list.layoutInfo.visibleItemsInfo.firstOrNull()?.key)
                 assertEquals("Scroll offset stays anchored", anchorOffset, list.firstVisibleItemScrollOffset)
             }
             scenario.onActivity { jump.value++ }
@@ -262,6 +265,70 @@ class TranscriptScrollTest {
                 assertTrue("Anchor row $anchorKey must remain visible after history prepend", restored != null)
                 val drift = kotlin.math.abs((restored?.offset ?: Int.MAX_VALUE) - anchorOffset)
                 assertTrue("Anchor offset drifted by ${drift}px (expected <= 4px)", drift <= 4)
+            }
+        }
+    }
+
+    @Test fun streamingProseAboveTrailingProposalCardKeepsCardPinnedWithoutJitter() {
+        val proposal = ProposalCard(
+            entryId = "sys",
+            itemId = "prop-1",
+            kind = "schedule",
+            action = "create",
+            title = "Every minute hello",
+            prompt = "Reply only with hello.",
+            destination = "current",
+            rule = ScheduleRule(kind = "minutes", every = 1),
+        )
+        val systemCard = ChatEntry.Operations("sys", emptyList(), proposals = listOf(proposal))
+        fun streamingEntries(paragraphs: List<String>): List<ChatEntry> = listOf(
+            ChatEntry.User("u-0", "Create a schedule and write a long story.", TurnIdentity("User"), Delivery.Sent),
+            ChatEntry.Assistant.prose("a-0", MarkdownBlocks(paragraphs, streaming = true), TurnIdentity("Agent"), working = true),
+            systemCard,
+        )
+        val initialParagraphs = (1..12).map { "Initial paragraph $it with enough text to overflow the viewport cleanly." }
+        val entries = mutableStateOf(streamingEntries(initialParagraphs))
+        val list = LazyListState()
+        ActivityScenario.launch(CreateSessionProbeActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    LodyTheme {
+                        Box(Modifier.fillMaxWidth().height(640.dp)) {
+                            ChatTranscript(
+                                entries.value,
+                                contentPadding = PaddingValues(bottom = 84.dp),
+                                state = list,
+                                meId = "me",
+                                decideProposal = { _, _ -> },
+                            )
+                        }
+                    }
+                }
+            }
+            SystemClock.sleep(300)
+            var restingCardOffset = -1
+            scenario.onActivity {
+                assertFalse("Should start at tail", list.canScrollBackward)
+                val card = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "sys#proposals" }
+                assertTrue("Trailing proposal card must be visible", card != null)
+                restingCardOffset = card!!.offset
+            }
+            val grown = initialParagraphs.toMutableList()
+            repeat(10) { burst ->
+                grown += "Streaming burst $burst line one with dramatic dialogue."
+                grown += "Streaming burst $burst second paragraph added in the same tick."
+                scenario.onActivity { entries.value = streamingEntries(grown.toList()) }
+                SystemClock.sleep(50)
+                scenario.onActivity {
+                    assertFalse("Burst $burst must stay pinned to the bottom", list.canScrollBackward)
+                    val card = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "sys#proposals" }
+                    assertTrue("Burst $burst must keep proposal card visible", card != null)
+                    assertEquals(
+                        "Burst $burst must not shift the proposal card vertically",
+                        restingCardOffset,
+                        card!!.offset,
+                    )
+                }
             }
         }
     }

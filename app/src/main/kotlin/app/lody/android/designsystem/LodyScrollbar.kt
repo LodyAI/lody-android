@@ -54,6 +54,7 @@ internal object LodyScrollbarGeometry {
         minThumbPx: Float,
         canScrollBackward: Boolean,
         canScrollForward: Boolean,
+        reverseLayout: Boolean = false,
     ): Thumb? {
         val trackLength = trackEndPx - trackStartPx
         if ((!canScrollBackward && !canScrollForward) ||
@@ -68,7 +69,7 @@ internal object LodyScrollbarGeometry {
         val visibleSpan = (viewportPx / averageVisibleItemSizePx).coerceIn(0.5f, totalItemsCount.toFloat())
         val fraction = (visibleSpan / totalItemsCount.toFloat()).coerceIn(0f, 1f)
         val thumbLength = (trackLength * fraction).coerceIn(minThumbPx.coerceAtMost(trackLength), trackLength)
-        val progress = when {
+        val rawProgress = when {
             !canScrollBackward -> 0f
             !canScrollForward -> 1f
             else -> {
@@ -77,6 +78,7 @@ internal object LodyScrollbarGeometry {
                 (scrollItems / maxScrollItems).coerceIn(0f, 1f)
             }
         }
+        val progress = if (reverseLayout) 1f - rawProgress else rawProgress
         val offset = trackStartPx + progress * (trackLength - thumbLength)
         return Thumb(offset, thumbLength)
     }
@@ -145,6 +147,7 @@ fun Modifier.lodyVerticalScrollbar(
             minThumbPx = ScrollbarMinThumb.toPx(),
             canScrollBackward = state.canScrollBackward,
             canScrollForward = state.canScrollForward,
+            reverseLayout = layout.reverseLayout,
         ) ?: return@drawWithContent
         val thicknessPx = ScrollbarThickness.toPx()
         val insetPx = ScrollbarEdgeInset.toPx()

@@ -137,6 +137,91 @@ class TranscriptEngineTest {
     }
 
     @Test
+    fun bottomAnchoredGeometryComputesDistanceTopAlignmentAndVisibility() {
+        // At bottom (or empty), distance is 0.
+        assertEquals(
+            0f,
+            BottomAnchoredTranscriptGeometry.distanceFromBottomPx(
+                canScrollBackward = false,
+                totalItemsCount = 10,
+                firstVisibleItemIndex = 0,
+                firstVisibleItemScrollOffset = 0,
+                tailItemOffset = 0,
+            ),
+            0f,
+        )
+        // Inside index 0 (transcript-end), scroll offset is the exact pixel distance.
+        assertEquals(
+            4f,
+            BottomAnchoredTranscriptGeometry.distanceFromBottomPx(
+                canScrollBackward = true,
+                totalItemsCount = 10,
+                firstVisibleItemIndex = 0,
+                firstVisibleItemScrollOffset = 4,
+                tailItemOffset = -4,
+            ),
+            0f,
+        )
+        // Index 0 pushed into beforeContentPadding (behind composer) reports exact distance.
+        assertEquals(
+            120f,
+            BottomAnchoredTranscriptGeometry.distanceFromBottomPx(
+                canScrollBackward = true,
+                totalItemsCount = 10,
+                firstVisibleItemIndex = 1,
+                firstVisibleItemScrollOffset = 114,
+                tailItemOffset = -120,
+                endAnchorHeightPx = 6,
+            ),
+            0f,
+        )
+        // Zero-padding fallback when index 0 scrolled just off screen.
+        assertEquals(
+            36f,
+            BottomAnchoredTranscriptGeometry.distanceFromBottomPx(
+                canScrollBackward = true,
+                totalItemsCount = 10,
+                firstVisibleItemIndex = 1,
+                firstVisibleItemScrollOffset = 30,
+                tailItemOffset = null,
+                endAnchorHeightPx = 6,
+            ),
+            0f,
+        )
+        // Farther up in history reports MAX_VALUE.
+        assertEquals(
+            Float.MAX_VALUE,
+            BottomAnchoredTranscriptGeometry.distanceFromBottomPx(
+                canScrollBackward = true,
+                totalItemsCount = 10,
+                firstVisibleItemIndex = 5,
+                firstVisibleItemScrollOffset = 20,
+                tailItemOffset = null,
+                endAnchorHeightPx = 6,
+            ),
+            0f,
+        )
+
+        // Unread top-alignment: row (size 150) sitting at offset 0 in a 780px viewport moves up
+        // to offset 630 via a -630px scroll toward the tail.
+        assertEquals(-630f, BottomAnchoredTranscriptGeometry.alignTopScrollDeltaPx(rowOffsetPx = 0, rowSizePx = 150, visibleHeightPx = 780), 0f)
+        // Already aligned flush at top edge requires zero scroll.
+        assertEquals(0f, BottomAnchoredTranscriptGeometry.alignTopScrollDeltaPx(rowOffsetPx = 630, rowSizePx = 150, visibleHeightPx = 780), 0f)
+        // Oversized bubble taller than the viewport scrolls forward (+120px) so its top sits below the header.
+        assertEquals(120f, BottomAnchoredTranscriptGeometry.alignTopScrollDeltaPx(rowOffsetPx = 0, rowSizePx = 900, visibleHeightPx = 780), 0f)
+
+        // Older history edge sits at the highest indices.
+        assertFalse(BottomAnchoredTranscriptGeometry.nearOlderHistoryEdge(totalItemsCount = 20, topmostVisibleIndex = 10))
+        assertTrue(BottomAnchoredTranscriptGeometry.nearOlderHistoryEdge(totalItemsCount = 20, topmostVisibleIndex = 17))
+        assertFalse(BottomAnchoredTranscriptGeometry.nearOlderHistoryEdge(totalItemsCount = 0, topmostVisibleIndex = null))
+
+        // Full-visibility check in bottom-up coordinates [0, visibleHeightPx].
+        assertTrue(BottomAnchoredTranscriptGeometry.isFullyVisible(rowOffsetPx = 10, rowSizePx = 200, visibleHeightPx = 780))
+        assertFalse(BottomAnchoredTranscriptGeometry.isFullyVisible(rowOffsetPx = -1, rowSizePx = 200, visibleHeightPx = 780))
+        assertFalse(BottomAnchoredTranscriptGeometry.isFullyVisible(rowOffsetPx = 600, rowSizePx = 200, visibleHeightPx = 780))
+    }
+
+    @Test
     fun streamDeferralAppliesHysteresisAndNeverHidesPendingPermissions() {
         val deferral = TranscriptStreamDeferral()
         val streaming = setOf("turn-1")

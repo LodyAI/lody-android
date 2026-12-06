@@ -2295,9 +2295,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             }
         }
     }
-    val listState = rememberTranscriptListState(
-        initialFirstVisibleItemIndex = if (enteredUnread) 0 else Int.MAX_VALUE,
-    )
+    val listState = rememberTranscriptListState()
     var awayFromLatest by remember(listState) { mutableStateOf(false) }
     val headerHeight = LodySize.controlLg + LodySpacing.md
     var containerHeightPx by remember { mutableIntStateOf(0) }

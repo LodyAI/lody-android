@@ -193,6 +193,73 @@ internal object TranscriptScrollMotion {
 }
 
 /**
+ * Pure coordinate helpers for the bottom-anchored (`reverseLayout = true`) transcript `LazyColumn`.
+ *
+ * Index `0` is the tail (`transcript-end`), indices increase upward into older history, item
+ * `offset` increases upward from `0` at the bottom content edge (`contentPadding.bottom`), and
+ * `visibleHeightPx = viewportEndOffset - afterContentPadding` is the top content edge below the
+ * floating header (`contentPadding.top`).
+ */
+internal object BottomAnchoredTranscriptGeometry {
+    /**
+     * Distance in pixels between the current scroll position and the tail (index `0`).
+     * Returns `0f` when `!canScrollBackward` or the list is empty.
+     */
+    fun distanceFromBottomPx(
+        canScrollBackward: Boolean,
+        totalItemsCount: Int,
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffset: Int,
+        tailItemOffset: Int?,
+        endAnchorHeightPx: Int = 0,
+    ): Float {
+        if (!canScrollBackward || totalItemsCount <= 0) return 0f
+        if (firstVisibleItemIndex == 0) {
+            return firstVisibleItemScrollOffset.coerceAtLeast(0).toFloat()
+        }
+        if (tailItemOffset != null) {
+            return (-tailItemOffset).coerceAtLeast(0).toFloat()
+        }
+        if (firstVisibleItemIndex == 1 && endAnchorHeightPx > 0) {
+            return (endAnchorHeightPx + firstVisibleItemScrollOffset.coerceAtLeast(0)).toFloat()
+        }
+        return Float.MAX_VALUE
+    }
+
+    /**
+     * Scroll delta (`state.scrollBy(delta)`) that aligns a row's top edge (`offset + size`)
+     * flush with [visibleHeightPx] (just below the floating header). Positive delta scrolls
+     * toward older history (decreasing `offset`); negative delta scrolls toward the tail
+     * (increasing `offset`, clamping naturally at index `0` when the reply fits on screen).
+     */
+    fun alignTopScrollDeltaPx(
+        rowOffsetPx: Int,
+        rowSizePx: Int,
+        visibleHeightPx: Int,
+    ): Float {
+        val desiredOffset = visibleHeightPx - rowSizePx
+        return (rowOffsetPx - desiredOffset).toFloat()
+    }
+
+    /** True when the reader is within [thresholdItems] of the oldest (top-most) item. */
+    fun nearOlderHistoryEdge(
+        totalItemsCount: Int,
+        topmostVisibleIndex: Int?,
+        thresholdItems: Int = 3,
+    ): Boolean {
+        if (totalItemsCount <= 0 || topmostVisibleIndex == null) return false
+        return topmostVisibleIndex >= totalItemsCount - thresholdItems
+    }
+
+    /** True when a row lies completely inside the visible content area `[0, visibleHeightPx]`. */
+    fun isFullyVisible(
+        rowOffsetPx: Int,
+        rowSizePx: Int,
+        visibleHeightPx: Int,
+    ): Boolean = rowOffsetPx >= 0 && rowOffsetPx + rowSizePx <= visibleHeightPx
+}
+
+/**
  * Viewport anchor captured before a prepend or disclosure toggle (ChatKitCore `CKScrollAnchor`).
  *
  * [offsetPx] is the item's top offset relative to the LazyColumn's content start

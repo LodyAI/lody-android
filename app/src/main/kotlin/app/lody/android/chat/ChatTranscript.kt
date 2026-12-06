@@ -191,7 +191,7 @@ sealed interface ChatEntry {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun rememberTranscriptListState(
-    initialFirstVisibleItemIndex: Int = Int.MAX_VALUE,
+    initialFirstVisibleItemIndex: Int = 0,
 ): LazyListState {
     val cacheWindow = remember {
         LazyLayoutCacheWindow(aheadFraction = 1.0f, behindFraction = 0.75f)
@@ -204,12 +204,16 @@ fun rememberTranscriptListState(
 
 /**
  * The chat transcript, modeled on ChatKitCore / iOS LodyKit:
+ * - Bottom-anchored (`reverseLayout = true`, `Arrangement.Top` for short conversations): when
+ *   following at index `0` (`transcript-end`), streaming prose growth above trailing cards
+ *   (proposals, notices, tasks/files, live status) expands upward on the same layout pass so
+ *   cards never drop behind the composer or oscillate up and down.
  * - Every top-level Markdown block renders synchronously from [ChatMarkdownStore] (zero
  *   `State.Loading` pop-in, zero `animateContentSize()`, zero overlapping `animateItem()` layers).
  * - One memoized [LodyMarkdownStyleBundle] is hoisted above the list so individual blocks avoid
  *   re-allocating colors, typography, annotators, and CompositionLocalProviders during scroll.
- * - [TranscriptFollowState] + [TranscriptScrollMotion] provide frame-rate-independent tail
- *   following without hijacking user drags or fighting IME/composer resizes.
+ * - [TranscriptFollowState] + [BottomAnchoredTranscriptGeometry] keep tail-following explicit
+ *   without hijacking user drags or fighting IME/composer resizes.
  * - [TranscriptStreamDeferral] freezes offscreen streaming prose when the reader scrolls up.
  * - [HistoryPrependDetector] holds older-page prepends until scroll settles and restores the
  *   reader's exact [TranscriptScrollAnchor] offset.
@@ -221,7 +225,7 @@ fun ChatTranscript(
     entries: List<ChatEntry>,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
-    state: LazyListState = rememberTranscriptListState(initialFirstVisibleItemIndex = Int.MAX_VALUE),
+    state: LazyListState = rememberTranscriptListState(),
     scrollToLatest: Int = 0,
     historyHasMore: Boolean = false,
     historyLoading: Boolean = false,
@@ -265,6 +269,7 @@ fun ChatTranscript(
     val density = LocalDensity.current
     val freezeMarginPx = with(density) { TranscriptStreamDeferral.FREEZE_MARGIN_DP.dp.roundToPx() }
     val resumeMarginPx = with(density) { TranscriptStreamDeferral.RESUME_MARGIN_DP.dp.roundToPx() }
+    val endAnchorHeightPx = with(density) { LodySpacing.xxs.roundToPx() }
 
     // ChatKitCore follow state machine: only an explicit drag, toggle, unread open, or permission jump
     // leaves follow mode; settling back at bottom (<= 1 px) or Jump-to-Latest resumes it.
@@ -275,6 +280,7 @@ fun ChatTranscript(
         UnreadEntryAnchorTracker(initiallyUnread = initialUnreadAnchor)
     }
     var following by remember(state) { mutableStateOf(followState.follows) }
+    var animatingToLatest by remember(state) { mutableStateOf(false) }
     val canLoadEarlier by rememberUpdatedState(historyHasMore && !historyLoading)
     val requestEarlier by rememberUpdatedState(loadEarlier)
     val historyScope = rememberCoroutineScope()
@@ -347,18 +353,14 @@ fun ChatTranscript(
                         prependGate.releaseSerial++
                     }
                     val layout = state.layoutInfo
-                    val distanceFromBottom = if (!state.canScrollForward) {
-                        0f
-                    } else {
-                        val lastIdx = layout.totalItemsCount - 1
-                        val tail = layout.visibleItemsInfo.lastOrNull()
-                        if (tail != null && tail.index == lastIdx) {
-                            ((tail.offset + tail.size) - (layout.viewportEndOffset - layout.afterContentPadding))
-                                .coerceAtLeast(0).toFloat()
-                        } else {
-                            Float.MAX_VALUE
-                        }
-                    }
+                    val distanceFromBottom = BottomAnchoredTranscriptGeometry.distanceFromBottomPx(
+                        canScrollBackward = state.canScrollBackward,
+                        totalItemsCount = layout.totalItemsCount,
+                        firstVisibleItemIndex = state.firstVisibleItemIndex,
+                        firstVisibleItemScrollOffset = state.firstVisibleItemScrollOffset,
+                        tailItemOffset = layout.visibleItemsInfo.firstOrNull { it.index == 0 }?.offset,
+                        endAnchorHeightPx = endAnchorHeightPx,
+                    )
                     followState.handle(TranscriptFollowState.Event.ScrollEnded(distanceFromBottom))
                     following = followState.follows
                 }
@@ -369,13 +371,18 @@ fun ChatTranscript(
     // stopped following and sits beyond the resume distance does.
     val resumeDistancePx = with(density) { TranscriptScrollMotion.RESUME_DISTANCE_DP.dp.toPx() }
     val reportAway by rememberUpdatedState(onAwayFromLatest)
-    LaunchedEffect(state, resumeDistancePx) {
+    LaunchedEffect(state, resumeDistancePx, endAnchorHeightPx) {
         snapshotFlow {
-            if (following || !state.canScrollForward) return@snapshotFlow false
+            if (following || !state.canScrollBackward) return@snapshotFlow false
             val layout = state.layoutInfo
-            val tail = layout.visibleItemsInfo.lastOrNull()
-            if (tail == null || tail.index != layout.totalItemsCount - 1) return@snapshotFlow true
-            tail.offset + tail.size - (layout.viewportEndOffset - layout.afterContentPadding) > resumeDistancePx
+            BottomAnchoredTranscriptGeometry.distanceFromBottomPx(
+                canScrollBackward = true,
+                totalItemsCount = layout.totalItemsCount,
+                firstVisibleItemIndex = state.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = state.firstVisibleItemScrollOffset,
+                tailItemOffset = layout.visibleItemsInfo.firstOrNull { it.index == 0 }?.offset,
+                endAnchorHeightPx = endAnchorHeightPx,
+            ) > resumeDistancePx
         }.distinctUntilChanged().collect { reportAway(it) }
     }
 
@@ -390,7 +397,14 @@ fun ChatTranscript(
     }
 
     LaunchedEffect(state) {
-        snapshotFlow { !following && canLoadEarlier && state.firstVisibleItemIndex <= 2 }
+        snapshotFlow {
+            if (following || !canLoadEarlier) return@snapshotFlow false
+            val layout = state.layoutInfo
+            BottomAnchoredTranscriptGeometry.nearOlderHistoryEdge(
+                totalItemsCount = layout.totalItemsCount,
+                topmostVisibleIndex = layout.visibleItemsInfo.lastOrNull()?.index,
+            )
+        }
             .distinctUntilChanged()
             .collect { shouldLoad ->
                 if (shouldLoad) try { requestEarlier?.invoke() }
@@ -410,8 +424,12 @@ fun ChatTranscript(
             frozenStreamingSnapshots.clear()
             frozenVersion++
         }
-        val last = state.layoutInfo.totalItemsCount - 1
-        if (last >= 0) state.animateScrollToItem(last)
+        animatingToLatest = true
+        try {
+            if (state.layoutInfo.totalItemsCount > 0) state.animateScrollToItem(0)
+        } finally {
+            animatingToLatest = false
+        }
     }
 
     // Update offscreen streaming deferral as the reader scrolls or streaming turns change.
@@ -504,87 +522,41 @@ fun ChatTranscript(
                     index = keys.indexOf(action.entryId)
                 }
                 if (index >= 0 && !unreadAnchor.cancelled) {
-                    state.scrollToItem(index, 0)
+                    if (state.layoutInfo.visibleItemsInfo.none { it.key == action.entryId }) {
+                        state.scrollToItem(index, 0)
+                    }
+                    var layout = state.layoutInfo
+                    var row = layout.visibleItemsInfo.firstOrNull { it.key == action.entryId }
+                    if (row == null || layout.viewportEndOffset <= layout.afterContentPadding) {
+                        withFrameNanos { }
+                        if (unreadAnchor.cancelled) return@LaunchedEffect
+                        layout = state.layoutInfo
+                        row = layout.visibleItemsInfo.firstOrNull { it.key == action.entryId }
+                    }
+                    if (row != null && layout.viewportEndOffset > layout.afterContentPadding) {
+                        val visibleHeight = layout.viewportEndOffset - layout.afterContentPadding
+                        val delta = BottomAnchoredTranscriptGeometry.alignTopScrollDeltaPx(
+                            rowOffsetPx = row.offset,
+                            rowSizePx = row.size,
+                            visibleHeightPx = visibleHeight,
+                        )
+                        if (delta != 0f) state.scrollBy(delta)
+                    }
                 }
             }
         }
     }
 
-    // Tail follower: snaps immediately on initial open, large jumps, and viewport/IME/padding
-    // resizes (matching iOS `layoutSubviews`/`updateBottomInset`); uses frame-rate-independent
-    // `TranscriptScrollMotion.advance` for smooth streaming prose growth at 60/90/120 Hz.
+    // Bottom-anchored layout (`reverseLayout = true`) pins index 0 (`transcript-end`) to the
+    // bottom content edge synchronously on the same layout pass during streaming prose growth,
+    // trailing cards, and IME/composer resizes. This follower only snaps back to index 0 when
+    // following resumes while scrolled away (e.g. `FallbackToBottom` or an externally positioned
+    // `LazyListState`).
     LaunchedEffect(state) {
-        var lastViewportEnd = -1
-        var lastAfterPadding = -1
         snapshotFlow {
-            if (!following || state.isScrollInProgress) return@snapshotFlow null
-            val layout = state.layoutInfo
-            val tail = layout.visibleItemsInfo.lastOrNull()
-            FollowLayout(
-                follow = true,
-                scrolling = false,
-                more = state.canScrollForward,
-                count = layout.totalItemsCount,
-                viewportEnd = layout.viewportEndOffset,
-                afterContentPadding = layout.afterContentPadding,
-                tailIndex = tail?.index,
-                tailOffset = tail?.offset,
-                tailSize = tail?.size,
-            )
-        }.conflate().collect { layout ->
-            if (layout == null) return@collect
-            val viewportChanged = lastViewportEnd != -1 &&
-                (layout.viewportEnd != lastViewportEnd || layout.afterContentPadding != lastAfterPadding)
-            lastViewportEnd = layout.viewportEnd
-            lastAfterPadding = layout.afterContentPadding
-            if (!layout.more || layout.count <= 0) return@collect
-
-            val lastIndex = layout.count - 1
-            val visibleBottom = layout.viewportEnd - layout.afterContentPadding
-            val tailVisible = layout.tailIndex == lastIndex && layout.tailOffset != null && layout.tailSize != null
-            val gapPx = if (tailVisible) (layout.tailOffset!! + layout.tailSize!! - visibleBottom) else Int.MAX_VALUE
-            val viewportHeight = (layout.viewportEnd - state.layoutInfo.viewportStartOffset).coerceAtLeast(1)
-
-            if (viewportChanged || !tailVisible || gapPx > viewportHeight || gapPx <= 2) {
-                state.scrollToItem(lastIndex)
-            } else {
-                var lastFrameNanos = 0L
-                while (following && !state.isScrollInProgress && state.canScrollForward) {
-                    val nowNanos = withFrameNanos { it }
-                    val elapsedSec = if (lastFrameNanos == 0L) 1.0 / 60.0 else ((nowNanos - lastFrameNanos) / 1_000_000_000.0).coerceIn(0.0, 1.0 / 30.0)
-                    lastFrameNanos = nowNanos
-                    val curLayout = state.layoutInfo
-                    val curLast = curLayout.totalItemsCount - 1
-                    val curTail = curLayout.visibleItemsInfo.lastOrNull()
-                    if (curLast < 0 || curTail == null || curTail.index != curLast) {
-                        if (curLast >= 0) state.scrollToItem(curLast)
-                        break
-                    }
-                    val curVisibleBottom = curLayout.viewportEndOffset - curLayout.afterContentPadding
-                    val remaining = (curTail.offset + curTail.size - curVisibleBottom).toDouble()
-                    if (remaining <= 0.5) {
-                        if (state.canScrollForward) state.scrollToItem(curLast)
-                        break
-                    }
-                    val next = TranscriptScrollMotion.advance(
-                        current = 0.0,
-                        target = remaining,
-                        elapsedSeconds = elapsedSec,
-                        responseSeconds = TranscriptScrollMotion.FOLLOW_RESPONSE_SECONDS,
-                        minimumStepPx = 1.0,
-                    )
-                    if (next >= remaining) {
-                        state.dispatchRawDelta(remaining.toFloat())
-                        if (state.canScrollForward) state.scrollToItem(curLast)
-                        break
-                    }
-                    val consumed = state.dispatchRawDelta(next.toFloat())
-                    if (consumed <= 0.5f) {
-                        state.scrollToItem(curLast)
-                        break
-                    }
-                }
-            }
+            following && !animatingToLatest && !state.isScrollInProgress && state.canScrollBackward && state.layoutInfo.totalItemsCount > 0
+        }.distinctUntilChanged().collect { needsSnap ->
+            if (needsSnap) state.scrollToItem(0, 0)
         }
     }
 
@@ -653,7 +625,11 @@ fun ChatTranscript(
         if (index < 0) return@LaunchedEffect
         val layout = state.layoutInfo
         val row = layout.visibleItemsInfo.firstOrNull { it.key == fresh }
-        val shown = row != null && row.offset >= 0 && row.offset + row.size <= layout.viewportEndOffset - layout.afterContentPadding
+        val shown = row != null && BottomAnchoredTranscriptGeometry.isFullyVisible(
+            rowOffsetPx = row.offset,
+            rowSizePx = row.size,
+            visibleHeightPx = layout.viewportEndOffset - layout.afterContentPadding,
+        )
         if (!shown) {
             followState.handle(TranscriptFollowState.Event.Pause)
             following = followState.follows
@@ -689,31 +665,33 @@ fun ChatTranscript(
     ) {
         ProvideLodyMarkdownLocals(primaryMarkdown) {
             LazyColumn(
-                modifier.lodyVerticalScrollbar(
+                modifier = modifier.lodyVerticalScrollbar(
                     state,
                     topPadding = contentPadding.calculateTopPadding(),
                     bottomPadding = contentPadding.calculateBottomPadding(),
                 ),
                 state = state,
                 contentPadding = contentPadding,
+                reverseLayout = true,
+                verticalArrangement = Arrangement.Top,
             ) content@{
                 keys.reset()
-                if (historyHasMore || historyLoading) {
-                    keys.add("history-earlier")
-                    item(key = "history-earlier", contentType = "history") {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            if (historyLoading) CircularProgressIndicator(Modifier.size(LodyIconSize.md))
-                            else TextButton(onClick = { historyScope.launch {
-                                try { requestEarlier?.invoke() }
-                                catch (cancelled: CancellationException) { throw cancelled }
-                                catch (_: Exception) { }
-                            } }) {
-                                Text(stringResource(R.string.chat_load_earlier))
+                val recorder = KeyRecorder(this@content, keys)
+                with(recorder) {
+                    if (historyHasMore || historyLoading) {
+                        item(key = "history-earlier", contentType = "history") {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                if (historyLoading) CircularProgressIndicator(Modifier.size(LodyIconSize.md))
+                                else TextButton(onClick = { historyScope.launch {
+                                    try { requestEarlier?.invoke() }
+                                    catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (_: Exception) { }
+                                } }) {
+                                    Text(stringResource(R.string.chat_load_earlier))
+                                }
                             }
                         }
                     }
-                }
-                with(KeyRecorder(this@content, keys)) {
                     transcriptRows(
                         displayedEntries, open, toggle, details, openTasks, openFiles, actions, currentSessionId,
                         relatedSessions, navigateSession, onForgetPending, onRetryPending, retryablePendingIds, meId, decideProposal,
@@ -725,20 +703,15 @@ fun ChatTranscript(
                             LiveStatus(thinking = false, statusLabel = liveStatusLabel)
                         }
                     }
+                    // Stable bottom-most anchor (index 0 in the bottom-anchored LazyColumn): pins
+                    // trailing cards and live status to the bottom edge without downward push or bounce.
+                    item(key = "transcript-end", contentType = "end") { Spacer(Modifier.height(LodySpacing.xxs)) }
                 }
-                // A small stable end anchor avoids enormous scroll offsets and measuring the
-                // whole final Markdown block merely to discover its bottom.
-                item(key = "transcript-end", contentType = "end") { Spacer(Modifier.height(LodySpacing.xxs)) }
+                recorder.emitReversed()
             }
         }
     }
 }
-
-private data class FollowLayout(
-    val follow: Boolean, val scrolling: Boolean, val more: Boolean, val count: Int,
-    val viewportEnd: Int, val afterContentPadding: Int,
-    val tailIndex: Int?, val tailOffset: Int?, val tailSize: Int?,
-)
 
 private data class DeferralSnapshot(
     val streamingIds: Set<String>,
@@ -789,18 +762,31 @@ private class KeyOrder {
     fun deferrableEntryOf(key: Any): String? = deferrableEntry[key]
 }
 
-/** Records each row's key on its way into the real scope and guards against duplicate keys. */
+private class BufferedRow(
+    val key: Any?,
+    val contentType: Any?,
+    val deferrableEntryId: String?,
+    val content: @Composable LazyItemScope.() -> Unit,
+)
+
+/**
+ * Buffers chronological transcript rows, guards against duplicate keys, records pending
+ * permissions in chronological order, and emits them reversed into the bottom-anchored
+ * `LazyColumn` so index `0` is always the tail (`transcript-end`).
+ */
 private class KeyRecorder(private val scope: LazyListScope, private val keys: KeyOrder) : LazyListScope by scope {
     var activeStreamingEntryId: String? = null
+    private val seenKeys = HashSet<Any>()
+    private val buffered = ArrayList<BufferedRow>()
 
     override fun item(key: Any?, contentType: Any?, content: @Composable LazyItemScope.() -> Unit) {
+        if (key != null && !seenKeys.add(key)) return
         val deferrableId = activeStreamingEntryId?.takeIf {
             val type = contentType as? String
             type != null && type.startsWith("md-")
         }
-        if (!keys.add(key, deferrableId)) return
         if (contentType == PendingPermissionRow && key != null) keys.pending += key
-        scope.item(key, contentType, content)
+        buffered += BufferedRow(key, contentType, deferrableId, content)
     }
 
     override fun items(
@@ -809,8 +795,17 @@ private class KeyRecorder(private val scope: LazyListScope, private val keys: Ke
         contentType: (index: Int) -> Any?,
         itemContent: @Composable LazyItemScope.(index: Int) -> Unit,
     ) {
-        repeat(count) { keys.add(key?.invoke(it)) }
-        scope.items(count, key, contentType, itemContent)
+        for (index in 0 until count) {
+            item(key?.invoke(index), contentType(index)) { itemContent(index) }
+        }
+    }
+
+    fun emitReversed() {
+        for (i in buffered.lastIndex downTo 0) {
+            val row = buffered[i]
+            keys.add(row.key, row.deferrableEntryId)
+            scope.item(row.key, row.contentType, row.content)
+        }
     }
 }
 
