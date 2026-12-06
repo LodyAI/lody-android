@@ -143,4 +143,59 @@ class MentionPresentationTest {
         assertEquals(2, attempts["file"])
         assertEquals(2, attempts["role"])
     }
+
+    @Test fun composerImeDismissStartsOnHideTargetBeforeKeyboardFinishes() {
+        var state = ComposerImeDismissState()
+
+        // Tap composer before IME opens: stays focused and not dismissing.
+        state = state.step(focused = true, imeTargetVisible = false, imeInsetVisible = false, imeVisible = false)
+        assertFalse(state.dismissing)
+
+        // IME begins opening (`onApplyWindowInsets` sets target > 0) and settles open.
+        state = state.step(focused = true, imeTargetVisible = true, imeInsetVisible = false, imeVisible = false)
+        assertFalse(state.dismissing)
+        state = state.step(focused = true, imeTargetVisible = true, imeInsetVisible = true, imeVisible = true)
+        assertFalse(state.dismissing)
+
+        // Frame 0 of IME hide (Back / predictive-back commit / hide arrow): target drops to 0
+        // while `imeInsetVisible` and `imeVisible` are still true during the slide-down animation.
+        state = state.step(focused = true, imeTargetVisible = false, imeInsetVisible = true, imeVisible = true)
+        assertTrue(state.dismissing)
+
+        // Clearing focus resets state for the next editing session.
+        state = state.step(focused = false, imeTargetVisible = false, imeInsetVisible = true, imeVisible = true)
+        assertFalse(state.dismissing)
+        assertFalse(state.sawImeTarget)
+        assertFalse(state.sawFloatingIme)
+    }
+
+    @Test fun composerImeDismissHandlesRefocusMidHideFloatingAndHardwareKeyboards() {
+        // Re-tapping mid-hide (`imeTargetVisible = false` while old `imeInsetVisible` is still > 0)
+        // must not latch floating mode or blur when the old hide animation finishes.
+        var state = ComposerImeDismissState()
+        state = state.step(focused = true, imeTargetVisible = false, imeInsetVisible = true, imeVisible = true)
+        assertFalse(state.dismissing)
+        state = state.step(focused = true, imeTargetVisible = false, imeInsetVisible = false, imeVisible = false)
+        assertFalse(state.dismissing)
+        // Once the new show animation sets target > 0, a subsequent hide dismisses immediately.
+        state = state.step(focused = true, imeTargetVisible = true, imeInsetVisible = false, imeVisible = false)
+        assertFalse(state.dismissing)
+        state = state.step(focused = true, imeTargetVisible = false, imeInsetVisible = true, imeVisible = true)
+        assertTrue(state.dismissing)
+
+        // Floating keyboard (`isImeVisible = true` with zero bottom inset) still clears focus on hide.
+        var floating = ComposerImeDismissState()
+        floating = floating.step(focused = true, imeTargetVisible = false, imeInsetVisible = false, imeVisible = false)
+        assertFalse(floating.dismissing)
+        floating = floating.step(focused = true, imeTargetVisible = false, imeInsetVisible = false, imeVisible = true)
+        assertFalse(floating.dismissing)
+        floating = floating.step(focused = true, imeTargetVisible = false, imeInsetVisible = false, imeVisible = false)
+        assertTrue(floating.dismissing)
+
+        // Hardware keyboard (no soft IME ever shown) keeps focus indefinitely.
+        var hardware = ComposerImeDismissState()
+        hardware = hardware.step(focused = true, imeTargetVisible = false, imeInsetVisible = false, imeVisible = false)
+        hardware = hardware.step(focused = true, imeTargetVisible = false, imeInsetVisible = false, imeVisible = false)
+        assertFalse(hardware.dismissing)
+    }
 }

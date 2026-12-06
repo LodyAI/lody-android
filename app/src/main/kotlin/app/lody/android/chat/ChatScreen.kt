@@ -3620,6 +3620,37 @@ private fun turnTime(timestamp: String?): String {
 }
 
 /**
+ * Tracks soft-keyboard transitions while [ChatComposer] is focused so collapsing to one line and
+ * moving the provider mark start on frame 0 of the keyboard hide animation (`imeAnimationTarget`
+ * dropping to 0) instead of waiting for `isImeVisible` to clear on `onEnd`, matching iOS.
+ */
+internal data class ComposerImeDismissState(
+    val sawImeTarget: Boolean = false,
+    val sawFloatingIme: Boolean = false,
+    val dismissing: Boolean = false,
+) {
+    fun step(
+        focused: Boolean,
+        imeTargetVisible: Boolean,
+        imeInsetVisible: Boolean,
+        imeVisible: Boolean,
+    ): ComposerImeDismissState {
+        if (!focused) return ComposerImeDismissState()
+        if (dismissing) return this
+        val nextSawTarget = sawImeTarget || imeTargetVisible
+        // Floating keyboards report `isImeVisible = true` with zero bottom inset; do not latch
+        // while a docked keyboard is already animating closed (`imeInsetVisible && !imeTargetVisible`).
+        val nextSawFloating = sawFloatingIme || (imeVisible && !imeTargetVisible && !imeInsetVisible)
+        val shouldDismiss = (nextSawTarget && !imeTargetVisible) || (nextSawFloating && !imeVisible)
+        return ComposerImeDismissState(
+            sawImeTarget = nextSawTarget,
+            sawFloatingIme = nextSawFloating,
+            dismissing = shouldDismiss,
+        )
+    }
+}
+
+/**
  * Web's mobile session composer. At rest one capsule line — +, the prompt, the agent's mark ⌄
  * (it opens the run-config sheet) and Send. Editing (or attachments waiting to go) opens it into
  * the new-chat card (`create/CreateSessionScreen` `Composer`): the prompt, then +, the run-config
@@ -3684,15 +3715,45 @@ internal fun ChatComposer(
         else -> stringResource(R.string.create_composer_placeholder_agent, workWith)
     }
     var focused by remember { mutableStateOf(false) }
-    val expanded = focused || attachments.isNotEmpty() || quotes.isNotEmpty() || isQueueEditing
-    // Dismissing the keyboard (Back, swipe) also ends editing.
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    // Dismissing the keyboard (Back, predictive back commit, hide arrow) ends editing on frame 0
+    // of the IME hide animation (`imeAnimationTarget` -> 0), so the composer shrinks and moves the
+    // provider mark together with the keyboard instead of waiting for `isImeVisible` on `onEnd`.
+    val focusManager = LocalFocusManager.current
+    val density = LocalDensity.current
     @OptIn(ExperimentalLayoutApi::class)
     val imeVisible = WindowInsets.isImeVisible
-    LaunchedEffect(imeVisible) { if (!imeVisible && focused) focusManager.clearFocus() }
-    // A capsule at rest, the card while open.
+    @OptIn(ExperimentalLayoutApi::class)
+    val imeTargetInsets = WindowInsets.imeAnimationTarget
+    val imeInsets = WindowInsets.ime
+    val imeTargetVisible by remember(imeTargetInsets, density) {
+        derivedStateOf { imeTargetInsets.getBottom(density) > 0 }
+    }
+    val imeInsetVisible by remember(imeInsets, density) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
+    var prevImeDismiss by remember { mutableStateOf(ComposerImeDismissState()) }
+    val imeDismiss = prevImeDismiss.step(
+        focused = focused,
+        imeTargetVisible = imeTargetVisible,
+        imeInsetVisible = imeInsetVisible,
+        imeVisible = imeVisible,
+    )
+    SideEffect {
+        if (prevImeDismiss != imeDismiss) prevImeDismiss = imeDismiss
+    }
+    LaunchedEffect(imeDismiss.dismissing) {
+        if (imeDismiss.dismissing) focusManager.clearFocus()
+    }
+    val editing = focused && !imeDismiss.dismissing
+    val expanded = editing || attachments.isNotEmpty() || quotes.isNotEmpty() || isQueueEditing
+    // A capsule at rest, the card while open; shares the composer's single critically-damped spring.
     val radius by androidx.compose.animation.core.animateDpAsState(
-        if (expanded) LodyRadius.xl else LodySize.controlLg / 2 + LodySpacing.xs, label = "composer-radius",
+        if (expanded) LodyRadius.xl else LodySize.controlLg / 2 + LodySpacing.xs,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = 1f,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+        ),
+        label = "composer-radius",
     )
     val shape = RoundedCornerShape(radius)
     val runConfigLabel = stringResource(R.string.chat_run_config)
@@ -3774,6 +3835,10 @@ internal fun ChatComposer(
 
     val surfaceAlpha by androidx.compose.animation.core.animateFloatAsState(
         if (expanded) LodyOpacity.floatingSurfaceExpanded else LodyOpacity.floatingSurface,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = 1f,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+        ),
         label = "composer-surface-alpha",
     )
     androidx.compose.animation.SharedTransitionLayout {
@@ -3824,7 +3889,7 @@ internal fun ChatComposer(
                     enabled = active,
                     textStyle = type.body.copy(color = colors.textPrimary),
                     cursorBrush = SolidColor(colors.accentDefault),
-                    minLines = if (focused) 3 else 1,
+                    minLines = if (editing) 3 else 1,
                     maxLines = if (expanded) 10 else 1,
                     modifier = Modifier
                         .weight(1f)
@@ -3872,8 +3937,29 @@ internal fun ChatComposer(
             }
             androidx.compose.animation.AnimatedVisibility(
                 expanded,
-                enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
-                exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
+                // Let the outer Column's `animateContentSize` own the single height spring so the
+                // controls row does not cascade a second spring behind it; `clip = false` keeps
+                // the row visible under the shrinking glass clip while it fades out.
+                enter = androidx.compose.animation.expandVertically(
+                    animationSpec = androidx.compose.animation.core.snap(),
+                    expandFrom = Alignment.Top,
+                    clip = false,
+                ) + fadeIn(
+                    androidx.compose.animation.core.spring(
+                        dampingRatio = 1f,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                    ),
+                ),
+                exit = androidx.compose.animation.shrinkVertically(
+                    animationSpec = androidx.compose.animation.core.snap(),
+                    shrinkTowards = Alignment.Top,
+                    clip = false,
+                ) + fadeOut(
+                    androidx.compose.animation.core.spring(
+                        dampingRatio = 1f,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                    ),
+                ),
             ) {
                 val markVisibility = this
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
