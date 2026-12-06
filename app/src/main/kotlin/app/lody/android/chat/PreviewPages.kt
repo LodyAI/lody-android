@@ -1,6 +1,4 @@
-// Remote previews of a conversation: the managed web preview (a dev server the agent reported)
-// and iOS Simulator / Android Emulator screens streamed from the session's computer. Web counterpart:
-// `session-ios-simulator-panel.tsx`; iOS: SessionController+Tools / SimulatorController.
+// Remote previews of a conversation: managed web preview and iOS Simulator / Android Emulator screens.
 
 package app.lody.android.chat
 
@@ -64,7 +62,7 @@ private fun FullScreenPage(onClose: () -> Unit, content: @Composable ColumnScope
 @Composable
 private fun PageBar(title: String, subtitle: String?, onClose: () -> Unit, actions: @Composable RowScope.() -> Unit) {
     val colors = LodyTheme.colors
-    Row(Modifier.fillMaxWidth().padding(horizontal = LodySpacing.xs, vertical = LodySpacing.xs), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(LodySpacing.xs), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onClose) { Icon(LodyIcons.Close, stringResource(R.string.preview_close), tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.md)) }
         Column(Modifier.weight(1f).padding(horizontal = LodySpacing.xs)) {
             Text(title, style = LodyTheme.typography.bodyEmphasis, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -74,14 +72,9 @@ private fun PageBar(title: String, subtitle: String?, onClose: () -> Unit, actio
     }
 }
 
-/**
- * Split disconnect button modeled on the PR merge button: tapping the primary segment always
- * performs the safe preview-only disconnect, while the downward-arrow chevron opens a menu with
- * both safe and destructive (stop process / shut down device) disconnect options.
- */
+/** Primary segment runs safe preview-only disconnect; chevron opens safe + destructive options. */
 @Composable
-private fun PreviewDisconnectSplitButton(
-    primaryLabel: String,
+private fun PreviewDisconnectButton(
     safeOptionLabel: String,
     destructiveOptionLabel: String?,
     enabled: Boolean = true,
@@ -89,80 +82,32 @@ private fun PreviewDisconnectSplitButton(
     onStopAndTerminate: (() -> Unit)? = null,
 ) {
     val colors = LodyTheme.colors
+    val stopLabel = stringResource(R.string.preview_stop)
     if (onStopAndTerminate == null || destructiveOptionLabel == null) {
-        TextButton(onClick = onStopOnly, enabled = enabled) {
-            Text(primaryLabel, color = if (enabled) colors.dangerDefault else colors.textDisabled)
-        }
+        TextButton(onClick = onStopOnly, enabled = enabled) { Text(stopLabel, color = if (enabled) colors.dangerDefault else colors.textDisabled) }
         return
     }
-    var menuOpen by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(LodyRadius.md)
+    val optionsLabel = stringResource(R.string.preview_disconnect_options)
     Box {
-        Row(
-            Modifier
-                .height(34.dp)
-                .clip(shape)
-                .background(colors.bgRaised)
-                .border(0.5.dp, colors.borderSubtle, shape),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .clickable(enabled = enabled, role = Role.Button, onClick = onStopOnly)
-                    .padding(horizontal = LodySpacing.sm),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    primaryLabel,
-                    style = LodyTheme.typography.subhead,
-                    color = if (enabled) colors.textPrimary else colors.textDisabled,
-                    maxLines = 1,
-                )
+        Row(Modifier.height(34.dp).clip(shape).background(colors.bgRaised).border(0.5.dp, colors.borderSubtle, shape), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.fillMaxHeight().clickable(enabled = enabled, role = Role.Button, onClick = onStopOnly).padding(horizontal = LodySpacing.sm), contentAlignment = Alignment.Center) {
+                Text(stopLabel, style = LodyTheme.typography.subhead, color = if (enabled) colors.textPrimary else colors.textDisabled, maxLines = 1)
             }
             Box(Modifier.width(0.5.dp).fillMaxHeight().background(colors.borderSubtle))
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .width(28.dp)
-                    .clickable(
-                        enabled = enabled,
-                        role = Role.Button,
-                        onClickLabel = stringResource(R.string.preview_disconnect_options),
-                        onClick = { menuOpen = true },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    LodyIcons.Expand,
-                    contentDescription = stringResource(R.string.preview_disconnect_options),
-                    tint = if (enabled) colors.iconPrimary else colors.textDisabled,
-                    modifier = Modifier.size(LodyIconSize.sm),
-                )
+            Box(Modifier.fillMaxHeight().width(28.dp).clickable(enabled = enabled, role = Role.Button, onClickLabel = optionsLabel) { menu = true }, contentAlignment = Alignment.Center) {
+                Icon(LodyIcons.Expand, optionsLabel, tint = if (enabled) colors.iconPrimary else colors.textDisabled, modifier = Modifier.size(LodyIconSize.sm))
             }
         }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            DropdownMenuItem(
-                text = { Text(safeOptionLabel) },
-                leadingIcon = { Icon(LodyIcons.Stop, null) },
-                enabled = enabled,
-                onClick = { menuOpen = false; onStopOnly() },
-            )
-            DropdownMenuItem(
-                text = { Text(destructiveOptionLabel, color = colors.dangerDefault) },
-                leadingIcon = { Icon(LodyIcons.Stop, null, tint = colors.dangerDefault) },
-                enabled = enabled,
-                onClick = { menuOpen = false; onStopAndTerminate() },
-            )
+        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text(safeOptionLabel) }, leadingIcon = { Icon(LodyIcons.Stop, null) }, enabled = enabled, onClick = { menu = false; onStopOnly() })
+            DropdownMenuItem(text = { Text(destructiveOptionLabel, color = colors.dangerDefault) }, leadingIcon = { Icon(LodyIcons.Stop, null, tint = colors.dangerDefault) }, enabled = enabled, onClick = { menu = false; onStopAndTerminate() })
         }
     }
 }
 
-/**
- * The managed web preview's page: reuses the cached WebView & link, verifies availability in the
- * background while keeping the page visible, and surfaces an on-demand regenerate button on the
- * right side of the top bar when expired or unavailable.
- */
+/** Managed web preview page reusing the cached WebView & link with background health checks. */
 @Composable
 internal fun BrowserPreviewPage(
     label: String,
@@ -176,42 +121,15 @@ internal fun BrowserPreviewPage(
 ) {
     val context = LocalContext.current
     val colors = LodyTheme.colors
-    val displayTitle = entry.title.ifBlank { label }
+    val title = entry.title.ifBlank { label }
     val status = entry.linkStatus
-    val checkingCopy = stringResource(R.string.preview_link_checking)
-    val regeneratingCopy = stringResource(R.string.preview_link_regenerating)
-    val regenerateCopy = stringResource(R.string.preview_link_regenerate)
-    val unconfirmedCopy = stringResource(R.string.preview_link_unconfirmed)
 
     FullScreenPage(onClose) {
-        PageBar(displayTitle, label.takeIf { it != displayTitle }, onClose) {
-            when (status) {
-                BrowserLinkStatus.CHECKING, BrowserLinkStatus.REGENERATING -> {
-                    val desc = if (status == BrowserLinkStatus.CHECKING) checkingCopy else regeneratingCopy
-                    Box(
-                        Modifier.size(LodySize.controlMd).semantics { contentDescription = desc },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(Modifier.size(LodyIconSize.sm), strokeWidth = 2.dp, color = colors.iconSecondary)
-                    }
-                }
-                BrowserLinkStatus.NEEDS_REGENERATE -> {
-                    IconButton(onClick = onRegenerate) {
-                        Icon(LodyIcons.Refresh, regenerateCopy, tint = colors.accentFg, modifier = Modifier.size(LodyIconSize.md))
-                    }
-                }
-                BrowserLinkStatus.UNCONFIRMED -> {
-                    Box(
-                        Modifier.size(LodySize.controlMd).semantics { contentDescription = unconfirmedCopy },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(LodyIcons.Alert, unconfirmedCopy, tint = colors.warningDefault, modifier = Modifier.size(LodyIconSize.sm))
-                    }
-                }
-                BrowserLinkStatus.IDLE -> Unit
+        PageBar(title, label.takeIf { it != title }, onClose) {
+            if (status == BrowserLinkStatus.NEEDS_REGENERATE) {
+                IconButton(onClick = onRegenerate) { Icon(LodyIcons.Refresh, stringResource(R.string.preview_link_regenerate), tint = colors.accentFg, modifier = Modifier.size(LodyIconSize.md)) }
             }
-            PreviewDisconnectSplitButton(
-                primaryLabel = stringResource(R.string.preview_stop),
+            PreviewDisconnectButton(
                 safeOptionLabel = stringResource(R.string.preview_disconnect_remote_only),
                 destructiveOptionLabel = if (canStopProcess) stringResource(R.string.preview_disconnect_and_stop_process) else null,
                 enabled = !stopping,
@@ -222,49 +140,25 @@ internal fun BrowserPreviewPage(
             Box {
                 IconButton(onClick = { menu = true }) { Icon(LodyIcons.More, stringResource(R.string.bar_more), tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.md)) }
                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.preview_open_browser)) }, leadingIcon = { Icon(LodyIcons.ExternalLink, null) },
-                        onClick = { menu = false; openExternal(context, entry.currentUrl) })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.preview_copy_link)) }, leadingIcon = { Icon(LodyIcons.Link, null) },
-                        onClick = { menu = false; onCopy() })
-                    DropdownMenuItem(
-                        text = { Text(stringResource(if (canStopProcess) R.string.preview_disconnect_remote_only else R.string.preview_stop), color = if (canStopProcess) colors.textPrimary else colors.dangerDefault) },
-                        enabled = !stopping,
-                        leadingIcon = { Icon(LodyIcons.Stop, null, tint = if (canStopProcess) colors.iconPrimary else colors.dangerDefault) },
-                        onClick = { menu = false; onStop(false) },
-                    )
-                    if (canStopProcess) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.preview_disconnect_and_stop_process), color = colors.dangerDefault) },
-                            enabled = !stopping,
-                            leadingIcon = { Icon(LodyIcons.Stop, null, tint = colors.dangerDefault) },
-                            onClick = { menu = false; onStop(true) },
-                        )
-                    }
+                    DropdownMenuItem(text = { Text(stringResource(R.string.preview_open_browser)) }, leadingIcon = { Icon(LodyIcons.ExternalLink, null) }, onClick = { menu = false; openExternal(context, entry.currentUrl) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.preview_copy_link)) }, leadingIcon = { Icon(LodyIcons.Link, null) }, onClick = { menu = false; onCopy() })
                 }
             }
         }
-        if (status == BrowserLinkStatus.CHECKING || status == BrowserLinkStatus.REGENERATING || status == BrowserLinkStatus.UNCONFIRMED) {
-            Row(
-                Modifier.fillMaxWidth().background(colors.bgRaised).padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
-            ) {
-                if (status == BrowserLinkStatus.UNCONFIRMED) {
-                    Icon(LodyIcons.Alert, null, tint = colors.warningDefault, modifier = Modifier.size(LodyIconSize.xs))
-                    Text(unconfirmedCopy, style = LodyTheme.typography.footnote, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                } else {
-                    CircularProgressIndicator(Modifier.size(LodyIconSize.xs), strokeWidth = 1.5.dp, color = colors.iconSecondary)
-                    Text(if (status == BrowserLinkStatus.CHECKING) checkingCopy else regeneratingCopy, style = LodyTheme.typography.footnote, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+        val bannerText = when (status) {
+            BrowserLinkStatus.CHECKING -> stringResource(R.string.preview_link_checking)
+            BrowserLinkStatus.REGENERATING -> stringResource(R.string.preview_link_regenerating)
+            BrowserLinkStatus.UNCONFIRMED -> stringResource(R.string.preview_link_unconfirmed)
+            else -> null
+        }
+        if (bannerText != null) {
+            Row(Modifier.fillMaxWidth().background(colors.bgRaised).padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
+                if (status == BrowserLinkStatus.UNCONFIRMED) Icon(LodyIcons.Alert, null, tint = colors.warningDefault, modifier = Modifier.size(LodyIconSize.xs))
+                else CircularProgressIndicator(Modifier.size(LodyIconSize.xs), strokeWidth = 1.5.dp, color = colors.iconSecondary)
+                Text(bannerText, style = LodyTheme.typography.footnote, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        BrowserPreviewWebView(
-            url = entry.url,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            cached = entry,
-            onUrlChanged = { entry.currentUrl = it },
-            onTitle = { entry.title = it },
-        )
+        BrowserPreviewWebView(entry.url, Modifier.weight(1f).fillMaxWidth(), cached = entry, onUrlChanged = { entry.currentUrl = it }, onTitle = { entry.title = it })
     }
 }
 
@@ -276,8 +170,7 @@ internal fun DevicePreviewChip(platform: DevicePlatform, preview: DevicePreviewS
         ?: stringResource(if (platform == DevicePlatform.IOS) R.string.preview_ios else R.string.preview_android)
     Box(
         Modifier.size(36.dp).lodyFloatingCapsule(surfaceAlpha = LodyOpacity.floatingSurface)
-            .clickable(role = Role.Button, onClickLabel = label, onClick = onOpen)
-            .semantics { contentDescription = label },
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onOpen).semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         if (preview.connecting) CircularProgressIndicator(Modifier.size(LodyIconSize.sm), strokeWidth = 2.dp, color = colors.iconSecondary)
@@ -285,36 +178,32 @@ internal fun DevicePreviewChip(platform: DevicePlatform, preview: DevicePreviewS
     }
 }
 
-/** A device control the toolbar sends through the viewer (shared `DevicePreviewControl`). */
-private data class ToolbarControl(val label: Int, val control: JSONObject)
+private fun ctl(kind: String, key: String? = null, value: String? = null) =
+    JSONObject().put("kind", kind).apply { if (key != null) put(key, value) }
 
-private fun button(name: String) = JSONObject().put("kind", "button").put("button", name)
-private fun rotate(direction: String) = JSONObject().put("kind", "rotate").put("direction", direction)
-private fun appearance(value: String) = JSONObject().put("kind", "appearance").put("appearance", value)
-
-private fun controls(platform: DevicePlatform, deviceType: String?): List<ToolbarControl> = when (platform) {
+private fun controls(platform: DevicePlatform, deviceType: String?): List<Pair<Int, JSONObject>> = when (platform) {
     DevicePlatform.ANDROID -> listOf(
-        ToolbarControl(R.string.preview_ctl_back, button("back")),
-        ToolbarControl(R.string.preview_ctl_home, button("home")),
-        ToolbarControl(R.string.preview_ctl_recents, button("app-switcher")),
-        ToolbarControl(R.string.preview_ctl_rotate_left, rotate("left")),
-        ToolbarControl(R.string.preview_ctl_rotate_right, rotate("right")),
-        ToolbarControl(R.string.preview_ctl_light, appearance("light")),
-        ToolbarControl(R.string.preview_ctl_dark, appearance("dark")),
+        R.string.preview_ctl_back to ctl("button", "button", "back"),
+        R.string.preview_ctl_home to ctl("button", "button", "home"),
+        R.string.preview_ctl_recents to ctl("button", "button", "app-switcher"),
+        R.string.preview_ctl_rotate_left to ctl("rotate", "direction", "left"),
+        R.string.preview_ctl_rotate_right to ctl("rotate", "direction", "right"),
+        R.string.preview_ctl_light to ctl("appearance", "appearance", "light"),
+        R.string.preview_ctl_dark to ctl("appearance", "appearance", "dark"),
     )
     DevicePlatform.IOS -> listOfNotNull(
-        ToolbarControl(R.string.preview_ctl_home, button("home")),
-        ToolbarControl(R.string.preview_ctl_app_switcher, button("app-switcher")),
-        if (deviceType?.contains("iPhone", ignoreCase = true) == true || deviceType?.contains("iPad", ignoreCase = true) == true)
-            ToolbarControl(R.string.preview_ctl_toggle_keyboard, button("software-keyboard")) else null,
-        ToolbarControl(R.string.preview_ctl_lock, button("lock")),
-        ToolbarControl(R.string.preview_ctl_volume_up, button("volume-up")),
-        ToolbarControl(R.string.preview_ctl_volume_down, button("volume-down")),
-        ToolbarControl(R.string.preview_ctl_rotate_left, rotate("left")),
-        ToolbarControl(R.string.preview_ctl_rotate_right, rotate("right")),
-        ToolbarControl(R.string.preview_ctl_shake, JSONObject().put("kind", "shake")),
-        ToolbarControl(R.string.preview_ctl_light, appearance("light")),
-        ToolbarControl(R.string.preview_ctl_dark, appearance("dark")),
+        R.string.preview_ctl_home to ctl("button", "button", "home"),
+        R.string.preview_ctl_app_switcher to ctl("button", "button", "app-switcher"),
+        (R.string.preview_ctl_toggle_keyboard to ctl("button", "button", "software-keyboard"))
+            .takeIf { deviceType?.contains("iPhone", true) == true || deviceType?.contains("iPad", true) == true },
+        R.string.preview_ctl_lock to ctl("button", "button", "lock"),
+        R.string.preview_ctl_volume_up to ctl("button", "button", "volume-up"),
+        R.string.preview_ctl_volume_down to ctl("button", "button", "volume-down"),
+        R.string.preview_ctl_rotate_left to ctl("rotate", "direction", "left"),
+        R.string.preview_ctl_rotate_right to ctl("rotate", "direction", "right"),
+        R.string.preview_ctl_shake to ctl("shake"),
+        R.string.preview_ctl_light to ctl("appearance", "appearance", "light"),
+        R.string.preview_ctl_dark to ctl("appearance", "appearance", "dark"),
     )
 }
 
@@ -330,10 +219,7 @@ internal object DeviceInput {
     }
 }
 
-/**
- * One device preview, full screen: resume or pick a device, wait while it starts, then the screen
- * with its controls. Closing the page leaves the device and live viewer running; Stop ends it.
- */
+/** Full-screen device preview: resume or pick a device, stream the screen, and send controls. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DevicePreviewPage(
@@ -343,7 +229,6 @@ internal fun DevicePreviewPage(
     onClose: () -> Unit,
 ) {
     val colors = LodyTheme.colors
-    val type = LodyTheme.typography
     val snackbar = remember { SnackbarHostState() }
     val coroutines = rememberCoroutineScope()
     LaunchedEffect(session) { session.open() }
@@ -351,8 +236,7 @@ internal fun DevicePreviewPage(
     var foreground by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, _ -> foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        lifecycle.addObserver(observer); onDispose { lifecycle.removeObserver(observer) }
     }
     val platformName = stringResource(if (session.platform == DevicePlatform.IOS) R.string.preview_ios else R.string.preview_android)
     val phaseText = stringResource(when (session.phase) {
@@ -363,11 +247,7 @@ internal fun DevicePreviewPage(
         else -> R.string.preview_phase_closed
     })
     val stopFailed = stringResource(R.string.preview_stop_failed)
-    val controlErrors = mapOf(
-        "unavailable" to stringResource(R.string.preview_control_unavailable),
-        "busy" to stringResource(R.string.preview_control_busy),
-        "unsupported" to stringResource(R.string.preview_control_unsupported),
-    )
+    val controlErrors = mapOf("unavailable" to stringResource(R.string.preview_control_unavailable), "busy" to stringResource(R.string.preview_control_busy), "unsupported" to stringResource(R.string.preview_control_unsupported))
     val controlFailed = stringResource(R.string.preview_control_failed)
     val bridge = cached?.bridge ?: remember(session) { DeviceViewerBridge() }
     val controlOperation = session.preview?.operationId
@@ -376,52 +256,36 @@ internal fun DevicePreviewPage(
             if (controlOperation == null || controlOperation != session.preview?.operationId) return@launch
             val error = bridge.control(control) ?: return@launch
             if (controlOperation != session.preview?.operationId) return@launch
-            snackbar.currentSnackbarData?.dismiss()
-            snackbar.showSnackbar(controlErrors[error] ?: controlFailed)
+            snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(controlErrors[error] ?: controlFailed)
         }
     }
-    var input by remember { mutableStateOf<String?>(null) } // "text" / "url"
+    var input by remember { mutableStateOf<String?>(null) }
     FullScreenPage(onClose) {
-        PageBar(if (session.running && session.name.isNotBlank()) session.name else platformName,
-            if (session.running) phaseText else if (session.name.isNotBlank()) platformName else null, onClose) {
+        PageBar(
+            if (session.running && session.name.isNotBlank()) session.name else platformName,
+            if (session.running) phaseText else if (session.name.isNotBlank()) platformName else null,
+            onClose,
+        ) {
             if (session.platform == DevicePlatform.ANDROID && session.running) {
                 var menu by remember { mutableStateOf(false) }
                 Box {
                     TextButton(onClick = { menu = true }) { Text(stringResource(qualityLabel(session.quality)), color = colors.textPrimary) }
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                        Text(stringResource(R.string.preview_quality), style = type.footnote, color = colors.textSecondary,
-                            modifier = Modifier.padding(horizontal = LodySpacing.lg, vertical = LodySpacing.xs))
+                        Text(stringResource(R.string.preview_quality), style = LodyTheme.typography.footnote, color = colors.textSecondary, modifier = Modifier.padding(horizontal = LodySpacing.lg, vertical = LodySpacing.xs))
                         listOf("saver", "balanced", "clear").forEach { value ->
-                            DropdownMenuItem(text = { Text(stringResource(qualityLabel(value))) },
-                                trailingIcon = { if (value == session.quality) Icon(LodyIcons.Check, null) },
-                                onClick = { menu = false; session.changeQuality(value) })
+                            DropdownMenuItem(text = { Text(stringResource(qualityLabel(value))) }, trailingIcon = { if (value == session.quality) Icon(LodyIcons.Check, null) }, onClick = { menu = false; session.changeQuality(value) })
                         }
                     }
                 }
             }
             if (session.running) {
-                val destructiveLabel = if (canShutdownDevice) {
-                    stringResource(
-                        if (session.platform == DevicePlatform.ANDROID) R.string.preview_stop_and_shutdown_emulator
-                        else R.string.preview_stop_and_shutdown_simulator,
-                    )
-                } else null
-                PreviewDisconnectSplitButton(
-                    primaryLabel = stringResource(R.string.preview_stop),
-                    safeOptionLabel = stringResource(R.string.preview_disconnect_preview_only),
-                    destructiveOptionLabel = destructiveLabel,
-                    onStopOnly = {
-                        session.stop(shutdownDevice = false) { coroutines.launch { snackbar.showSnackbar(stopFailed) } }
-                    },
-                    onStopAndTerminate = if (canShutdownDevice) ({
-                        session.stop(shutdownDevice = true) { coroutines.launch { snackbar.showSnackbar(stopFailed) } }
-                    }) else null,
-                )
+                val destructive = if (canShutdownDevice) stringResource(if (session.platform == DevicePlatform.ANDROID) R.string.preview_stop_and_shutdown_emulator else R.string.preview_stop_and_shutdown_simulator) else null
+                val stopDevice: (Boolean) -> Unit = { shutdown -> session.stop(shutdownDevice = shutdown) { coroutines.launch { snackbar.showSnackbar(stopFailed) } } }
+                PreviewDisconnectButton(stringResource(R.string.preview_disconnect_preview_only), destructive, onStopOnly = { stopDevice(false) }, onStopAndTerminate = if (canShutdownDevice) ({ stopDevice(true) }) else null)
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            val viewerUrl = session.viewerUrl
-            val operationId = session.preview?.operationId
+            val viewerUrl = session.viewerUrl; val operationId = session.preview?.operationId
             when {
                 session.loading -> Waiting(stringResource(R.string.preview_checking))
                 viewerUrl != null && operationId != null -> DeviceScreen(session.platform, viewerUrl, operationId, foreground, bridge, cached)
@@ -431,12 +295,9 @@ internal fun DevicePreviewPage(
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
         }
         if (session.viewerUrl != null) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = LodySpacing.md, vertical = LodySpacing.sm),
-                horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
-            ) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = LodySpacing.md, vertical = LodySpacing.sm), horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
                 val deviceType = session.devices?.firstOrNull { it.id == session.preview?.deviceId }?.deviceType
-                controls(session.platform, deviceType).forEach { item -> ControlCapsule(stringResource(item.label)) { sendControl(item.control) } }
+                controls(session.platform, deviceType).forEach { (labelId, payload) -> ControlCapsule(stringResource(labelId)) { sendControl(payload) } }
                 ControlCapsule(stringResource(R.string.preview_ctl_paste)) { input = "text" }
                 if (session.platform == DevicePlatform.IOS) ControlCapsule(stringResource(R.string.preview_ctl_open_url)) { input = "url" }
             }
@@ -444,8 +305,7 @@ internal fun DevicePreviewPage(
     }
     input?.let { kind ->
         DeviceInputDialog(kind == "url", onDismiss = { input = null }) { value ->
-            input = null
-            sendControl(if (kind == "url") JSONObject().put("kind", "open-url").put("url", value.trim()) else JSONObject().put("kind", "text").put("text", value))
+            input = null; sendControl(if (kind == "url") ctl("open-url", "url", value.trim()) else ctl("text", "text", value))
         }
     }
 }
@@ -475,7 +335,7 @@ private fun BoxScope.Waiting(text: String) {
     }
 }
 
-/** The streamed screen, fitted whole inside the page (no bezel on Android). */
+/** Streamed screen fitted whole inside the page (no bezel on Android). */
 @Composable
 private fun BoxScope.DeviceScreen(
     platform: DevicePlatform,
@@ -491,9 +351,7 @@ private fun BoxScope.DeviceScreen(
     val ratio = if (state.width > 0 && state.height > 0) state.width.toFloat() / state.height else if (platform == DevicePlatform.IOS) 0.46f else 0.45f
     BoxWithConstraints(Modifier.fillMaxSize().padding(LodySpacing.md), contentAlignment = Alignment.Center) {
         val wide = maxHeight.value > 0f && ratio > maxWidth.value / maxHeight.value
-        val width = if (wide) maxWidth else maxHeight * ratio
-        val height = if (wide) maxWidth / ratio else maxHeight
-        Box(Modifier.size(width, height).clip(RoundedCornerShape(LodyRadius.xl)).background(LodyTheme.colors.bgSunken)) {
+        Box(Modifier.size(if (wide) maxWidth else maxHeight * ratio, if (wide) maxWidth / ratio else maxHeight).clip(RoundedCornerShape(LodyRadius.xl)).background(LodyTheme.colors.bgSunken)) {
             key(reload) {
                 DeviceViewerWebView(viewerUrl, operationId, visible, bridge, Modifier.fillMaxSize(), cached) {
                     if (cached != null) cached.viewerState = it else localState = it
@@ -501,35 +359,20 @@ private fun BoxScope.DeviceScreen(
             }
         }
     }
-    if (state.state != "ready") {
+    if (state.state == "connecting") Waiting(stringResource(R.string.preview_viewer_connecting))
+    else if (state.state != "ready") {
         Column(Modifier.align(Alignment.Center).padding(LodySpacing.xl), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (state.state == "connecting") {
-                LodyLoadingIndicator(Modifier.size(LodySize.controlLg))
-                Spacer(Modifier.height(LodySpacing.md))
-                Text(stringResource(R.string.preview_viewer_connecting), style = LodyTheme.typography.body, color = LodyTheme.colors.textSecondary)
-            } else {
-                Text(stringResource(if (state.state == "disconnected") R.string.preview_viewer_disconnected else R.string.preview_viewer_error),
-                    style = LodyTheme.typography.body, color = LodyTheme.colors.textSecondary)
-                TextButton(onClick = {
-                    if (cached != null) cached.destroyWebView() else localState = ViewerState("connecting")
-                    reload++
-                }) { Text(stringResource(R.string.preview_reload), color = LodyTheme.colors.accentFg) }
-            }
+            Text(stringResource(if (state.state == "disconnected") R.string.preview_viewer_disconnected else R.string.preview_viewer_error), style = LodyTheme.typography.body, color = LodyTheme.colors.textSecondary)
+            TextButton(onClick = { if (cached != null) cached.destroyWebView() else localState = ViewerState("connecting"); reload++ }) { Text(stringResource(R.string.preview_reload), color = LodyTheme.colors.accentFg) }
         }
     }
 }
 
 @Composable
 private fun DevicePicker(session: DevicePreviewSession) {
-    val colors = LodyTheme.colors
-    val type = LodyTheme.typography
-    val devices = session.devices.orEmpty()
+    val colors = LodyTheme.colors; val type = LodyTheme.typography; val devices = session.devices.orEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = LodySpacing.lg, vertical = LodySpacing.md)) {
-        session.failure?.let { failure ->
-            item("failure") {
-                Text(previewErrorText(failure.code, failure.detail), style = type.body, color = colors.dangerDefault, modifier = Modifier.padding(bottom = LodySpacing.md))
-            }
-        }
+        session.failure?.let { f -> item("failure") { Text(previewErrorText(f.code, f.detail), style = type.body, color = colors.dangerDefault, modifier = Modifier.padding(bottom = LodySpacing.md)) } }
         item("header") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.preview_devices), style = type.footnote, color = colors.textSecondary, modifier = Modifier.weight(1f))
@@ -545,19 +388,14 @@ private fun DevicePicker(session: DevicePreviewSession) {
 
 @Composable
 private fun DeviceRow(device: PreviewDevice, onStart: () -> Unit) {
-    val colors = LodyTheme.colors
-    val enabled = device.available && device.occupancy != "other-session"
+    val colors = LodyTheme.colors; val enabled = device.available && device.occupancy != "other-session"
     val note = when {
         device.occupancy == "other-session" -> stringResource(R.string.preview_device_busy)
         !device.available -> device.unavailableReason?.takeIf { it.isNotBlank() } ?: stringResource(R.string.preview_device_unavailable)
         device.occupancy == "this-session" -> stringResource(R.string.preview_device_here)
         else -> null
     }
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(LodyRadius.md))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onStart)
-            .padding(vertical = LodySpacing.md, horizontal = LodySpacing.sm),
-    ) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(LodyRadius.md)).clickable(enabled = enabled, role = Role.Button, onClick = onStart).padding(vertical = LodySpacing.md, horizontal = LodySpacing.sm)) {
         Text(device.name, style = LodyTheme.typography.body, color = if (enabled) colors.textPrimary else colors.textDisabled, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val detail = listOf(device.runtime, device.deviceType.takeIf { it != device.name }.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ")
         if (detail.isNotBlank()) Text(detail, style = LodyTheme.typography.footnote, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -573,8 +411,7 @@ private fun DeviceInputDialog(url: Boolean, onDismiss: () -> Unit, onSend: (Stri
         onDismissRequest = onDismiss,
         title = { Text(stringResource(if (url) R.string.preview_url_title else R.string.preview_text_title)) },
         text = {
-            OutlinedTextField(value, { value = it }, singleLine = url, modifier = Modifier.fillMaxWidth(),
-                isError = value.isNotEmpty() && !valid,
+            OutlinedTextField(value, { value = it }, singleLine = url, modifier = Modifier.fillMaxWidth(), isError = value.isNotEmpty() && !valid,
                 supportingText = { if (value.isNotEmpty() && !valid) Text(stringResource(if (url) R.string.preview_url_invalid else R.string.preview_text_too_long)) })
         },
         confirmButton = { TextButton(onClick = { onSend(value) }, enabled = valid) { Text(stringResource(R.string.preview_send)) } },

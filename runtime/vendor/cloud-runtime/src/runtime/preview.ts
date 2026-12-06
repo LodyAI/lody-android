@@ -1,372 +1,206 @@
 import type { LoroDoc } from 'loro-crdt/base64';
 import type { RpcReply } from './machine-rpc';
 
-export type PreviewTarget = {
-  protocol: 'http' | 'https';
-  host: string;
-  port: number;
-  path?: string;
-};
+export type PreviewTarget = { protocol: 'http' | 'https'; host: string; port: number; path?: string };
+type ResponseKey = { type: 'rpc-secret-public-key-v1'; algorithm: 'ECDH-P256-AES-256-GCM'; keyId: string; publicKey: { kty: 'EC'; crv: 'P-256'; x?: string; y?: string } };
+type PreviewProof = { runtimeNonce: string; requestId: string; requestToken: string };
+type ControlArgs = { workspaceId: string; machineId: string; sessionId: string; userId: string; rpc: (method: string, params: object, timeoutMs: number) => Promise<RpcReply>; mintToken: (intent: object) => Promise<unknown> };
+type ControlResult = { url?: string; expiresAt?: number; active?: boolean; error?: string; message?: string; status?: number };
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+const TUNNEL_HOST = /^[a-z0-9]+(?:-[a-z0-9]+)*\.trycloudflare\.com$/;
 const TOKEN_PARAM = '__lody_preview_token';
-const DEFAULT_PREVIEW_LINK_TTL_MS = 60 * 60_000;
+const DEFAULT_TTL_MS = 60 * 60_000;
+const AAD_LABEL = 'lody-machine-rpc-secret-v1';
+const ECDH = { name: 'ECDH', namedCurve: 'P-256' } as const;
+
+const runtimeNonces = new Map<string, string>();
+const nonceInFlight = new Map<string, Promise<string | undefined>>();
+let cachedNoSecretKey: Promise<ResponseKey> | undefined;
 
 function target(value: unknown): PreviewTarget | undefined {
-  const item = value as Record<string, unknown> | undefined;
-  if (
-    !item ||
-    (item.protocol !== 'http' && item.protocol !== 'https') ||
-    typeof item.host !== 'string' ||
-    !LOOPBACK.has(item.host.trim().toLowerCase()) ||
-    typeof item.port !== 'number' ||
-    !Number.isInteger(item.port) ||
-    item.port < 1 ||
-    item.port > 65535
-  )
-    return undefined;
-  if (item.path === undefined)
-    return { protocol: item.protocol, host: item.host, port: item.port };
-  if (typeof item.path !== 'string' || !item.path.startsWith('/'))
-    return undefined;
-  return {
-    protocol: item.protocol,
-    host: item.host,
-    port: item.port,
-    path: item.path,
-  };
+  const v = value as Record<string, unknown> | undefined;
+  if (!v || (v.protocol !== 'http' && v.protocol !== 'https') || typeof v.host !== 'string' || !LOOPBACK.has(v.host.trim().toLowerCase()) || typeof v.port !== 'number' || !Number.isInteger(v.port) || v.port < 1 || v.port > 65535) return undefined;
+  if (v.path === undefined) return { protocol: v.protocol, host: v.host, port: v.port };
+  return typeof v.path === 'string' && v.path.startsWith('/') ? { protocol: v.protocol, host: v.host, port: v.port, path: v.path } : undefined;
 }
 
-export function previewSummary(
-  doc: LoroDoc,
-): { label: string; active: boolean } | undefined {
-  const target = previewTarget(doc);
-  if (!target) return undefined;
-  const status = (doc.getMap('preview').toJSON() as Record<string, any>)
-    .connection?.status;
-  return {
-    label: `${target.host}:${target.port}`,
-    active: status === 'active' || status === 'creating',
-  };
+export function previewSummary(doc: LoroDoc): { label: string; active: boolean } | undefined {
+  const t = previewTarget(doc);
+  if (!t) return undefined;
+  const status = (doc.getMap('preview').toJSON() as Record<string, any>).connection?.status;
+  return { label: `${t.host}:${t.port}`, active: status === 'active' || status === 'creating' };
 }
 
 export function previewTarget(doc: LoroDoc): PreviewTarget | undefined {
-  const state = doc.getMap('preview').toJSON() as Record<string, any>;
-  if (['reported', 'validating', 'available'].includes(state.candidate?.status))
-    return target(state.candidate.target);
-  if (['creating', 'active'].includes(state.connection?.status))
-    return target(state.connection.target);
+  const s = doc.getMap('preview').toJSON() as Record<string, any>;
+  if (['reported', 'validating', 'available'].includes(s.candidate?.status)) return target(s.candidate.target);
+  if (['creating', 'active'].includes(s.connection?.status)) return target(s.connection.target);
   return undefined;
 }
 
-export function viewerUrl(publicUrl: unknown, path = '/'): string | undefined {
-  if (typeof publicUrl !== 'string') return undefined;
-  let gateway: URL;
+function parseTunnelUrl(value: unknown): URL | undefined {
+  if (typeof value !== 'string') return undefined;
   try {
-    gateway = new URL(publicUrl);
+    const u = new URL(value);
+    return u.protocol === 'https:' && !u.username && !u.password && !u.port && TUNNEL_HOST.test(u.hostname) ? u : undefined;
   } catch {
     return undefined;
   }
-  if (
-    gateway.protocol !== 'https:' ||
-    gateway.username ||
-    gateway.password ||
-    gateway.port ||
-    !/^[a-z0-9]+(?:-[a-z0-9]+)*\.trycloudflare\.com$/.test(gateway.hostname) ||
-    !gateway.searchParams.get(TOKEN_PARAM)
-  )
-    return undefined;
+}
+
+export function viewerUrl(publicUrl: unknown, path = '/'): string | undefined {
+  const gateway = parseTunnelUrl(publicUrl);
+  if (!gateway?.searchParams.get(TOKEN_PARAM)) return undefined;
   const viewer = new URL(path, gateway.origin);
-  // A `//host` path would otherwise resolve to a different origin.
-  if (viewer.origin !== gateway.origin) return undefined;
-  gateway.searchParams.forEach((value, name) =>
-    viewer.searchParams.set(name, value),
-  );
+  if (viewer.origin !== gateway.origin) return undefined; // Block `//host` protocol-relative paths.
+  gateway.searchParams.forEach((v, k) => viewer.searchParams.set(k, v));
   return viewer.href;
 }
 
-type ControlArgs = {
-  workspaceId: string;
-  machineId: string;
-  sessionId: string;
-  userId: string;
-  rpc: (method: string, params: object, timeoutMs: number) => Promise<RpcReply>;
-  mintToken: (intent: object) => Promise<unknown>;
-};
-type ControlResult = {
-  url?: string;
-  expiresAt?: number;
-  active?: boolean;
-  error?: string;
-  message?: string;
-  status?: number;
-};
+const posNum = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined);
+const resolveExpiresAt = (r: Record<string, any> | undefined) => posNum(r?.expiresAt) ?? (posNum(r?.connection?.updatedAt) ?? Date.now()) + DEFAULT_TTL_MS;
 
-function resolveExpiresAt(result: Record<string, any> | undefined): number {
-  if (
-    typeof result?.expiresAt === 'number' &&
-    Number.isFinite(result.expiresAt) &&
-    result.expiresAt > 0
-  ) {
-    return result.expiresAt;
+async function getRuntimeNonce(args: ControlArgs, forceRefresh = false) {
+  const key = `${args.workspaceId}:${args.machineId}`;
+  if (!forceRefresh) {
+    const cached = runtimeNonces.get(key);
+    if (cached) return { nonce: cached, fromCache: true };
+  } else runtimeNonces.delete(key);
+  let pending = nonceInFlight.get(key);
+  if (!pending) {
+    // Older CLIs drop unknown methods without replying, so silence means unsupported.
+    pending = args
+      .rpc('machine/preview-control', {}, 15_000)
+      .then((c) => {
+        const n = (c?.result as Record<string, unknown> | undefined)?.runtimeNonce;
+        if (typeof n !== 'string' || !n) return undefined;
+        runtimeNonces.set(key, n);
+        return n;
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (nonceInFlight.get(key) === pending) nonceInFlight.delete(key);
+      });
+    nonceInFlight.set(key, pending);
   }
-  const updatedAt = result?.connection?.updatedAt;
-  const base =
-    typeof updatedAt === 'number' && Number.isFinite(updatedAt) && updatedAt > 0
-      ? updatedAt
-      : Date.now();
-  return base + DEFAULT_PREVIEW_LINK_TTL_MS;
+  const nonce = await pending;
+  return nonce ? { nonce, fromCache: false } : undefined;
 }
 
-async function proof(args: ControlArgs, operation: object) {
-  // Older CLIs drop unknown methods without replying, so silence means unsupported.
-  const control = await args
-    .rpc('machine/preview-control', {}, 15_000)
-    .catch(() => undefined);
-  const nonce = (control?.result as Record<string, unknown> | undefined)
-    ?.runtimeNonce;
-  if (typeof nonce !== 'string') return { error: 'unsupported' };
-  const requestId = crypto.randomUUID();
-  const requestToken = await args.mintToken({
-    workspaceId: args.workspaceId,
-    machineId: args.machineId,
-    sessionId: args.sessionId,
-    runtimeNonce: nonce,
-    requestId,
-    operation,
-  });
-  if (typeof requestToken === 'string')
-    return { proof: { runtimeNonce: nonce, requestId, requestToken } };
-  const status = (requestToken as { status?: number } | undefined)?.status;
-  if (!status) return { error: 'unauthorized' };
-  return {
-    error: status === 400 ? 'backend_rejected' : 'unauthorized',
-    status,
-  };
-}
-
-const RPC_SECRET_AAD_LABEL = 'lody-machine-rpc-secret-v1';
-const toBase64Url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-const fromBase64Url = (value: string) => {
-  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
-  return Uint8Array.from(
-    atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')),
-    (char) => char.charCodeAt(0),
-  );
+const isRuntimeChanged = (reply: RpcReply): boolean => {
+  const r = reply.result as Record<string, any> | undefined;
+  return r?.success !== true && [r?.message, r?.error, reply.error?.message, reply.error?.code].some((v) => typeof v === 'string' && v.includes('Preview runtime changed'));
 };
 
-async function responseRecipient() {
-  const pair = await crypto.subtle.generateKey(
-    { name: 'ECDH', namedCurve: 'P-256' },
-    false,
-    ['deriveKey'],
-  );
-  const { x, y } = await crypto.subtle.exportKey('jwk', pair.publicKey);
-  const key = {
-    type: 'rpc-secret-public-key-v1',
-    algorithm: 'ECDH-P256-AES-256-GCM',
-    keyId: toBase64Url(crypto.getRandomValues(new Uint8Array(16))),
-    publicKey: { kty: 'EC', crv: 'P-256', x, y },
+const failure = (reply: RpcReply): ControlResult => {
+  const r = reply.result as Record<string, any> | undefined;
+  return { error: r?.error ?? reply.error?.code ?? 'failed', message: r?.message ?? reply.error?.message };
+};
+
+async function runSigned(
+  args: ControlArgs,
+  operation: object,
+  method: string,
+  extra: object,
+  timeoutMs: number,
+  prefetched?: { nonce: string; fromCache: boolean },
+): Promise<{ reply: RpcReply; proof: PreviewProof } | { error: string; status?: number }> {
+  const mint = async (
+    force: boolean,
+    known?: { nonce: string; fromCache: boolean },
+  ): Promise<{ proof: PreviewProof; fromCache: boolean } | { error: string; status?: number }> => {
+    const resolved = known ?? (await getRuntimeNonce(args, force));
+    if (!resolved) return { error: 'unsupported' };
+    const requestId = crypto.randomUUID();
+    const requestToken = await args.mintToken({ workspaceId: args.workspaceId, machineId: args.machineId, sessionId: args.sessionId, runtimeNonce: resolved.nonce, requestId, operation });
+    if (typeof requestToken === 'string') return { proof: { runtimeNonce: resolved.nonce, requestId, requestToken }, fromCache: resolved.fromCache };
+    const status = (requestToken as { status?: number } | undefined)?.status;
+    return status ? { error: status === 400 ? 'backend_rejected' : 'unauthorized', status } : { error: 'unauthorized' };
   };
-  const decrypt = async (envelope: Record<string, any>, context: string) => {
-    if (envelope.keyId !== key.keyId) throw new Error('key_mismatch');
-    const sender = await crypto.subtle.importKey(
-      'jwk',
-      {
-        kty: 'EC',
-        crv: 'P-256',
-        x: envelope.ephemeralPublicKey?.x,
-        y: envelope.ephemeralPublicKey?.y,
-      },
-      { name: 'ECDH', namedCurve: 'P-256' },
-      false,
-      [],
-    );
-    const shared = await crypto.subtle.deriveKey(
-      { name: 'ECDH', public: sender },
-      pair.privateKey,
-      { name: 'AES-GCM', length: 256 },
-      false,
-      ['decrypt'],
-    );
-    const plaintext = await crypto.subtle.decrypt(
-      {
-        name: 'AES-GCM',
-        iv: fromBase64Url(envelope.iv),
-        additionalData: new TextEncoder().encode(
-          `${RPC_SECRET_AAD_LABEL}\0${key.keyId}\0${context}`,
-        ),
-      },
-      shared,
-      fromBase64Url(envelope.ciphertext),
-    );
-    return new TextDecoder().decode(plaintext);
+  const exec = (proof: PreviewProof) => args.rpc(method, { sessionId: args.sessionId, requestedByUserId: args.userId, proof, ...extra }, timeoutMs);
+  const first = await mint(false, prefetched);
+  if ('error' in first) return first;
+  const reply = await exec(first.proof);
+  if (!first.fromCache || !isRuntimeChanged(reply)) return { reply, proof: first.proof };
+  const refreshed = await mint(true);
+  if ('error' in refreshed) return refreshed;
+  return { reply: await exec(refreshed.proof), proof: refreshed.proof };
+}
+
+const b64u = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (v: string) => {
+  const s = v.replace(/-/g, '+').replace(/_/g, '/');
+  return Uint8Array.from(atob(s.padEnd(Math.ceil(s.length / 4) * 4, '=')), (c) => c.charCodeAt(0));
+};
+
+async function responseRecipient(needsDecrypt = true) {
+  const pair = await crypto.subtle.generateKey(ECDH, false, ['deriveKey']);
+  const { x, y } = await crypto.subtle.exportKey('jwk', pair.publicKey);
+  const key: ResponseKey = { type: 'rpc-secret-public-key-v1', algorithm: 'ECDH-P256-AES-256-GCM', keyId: b64u(crypto.getRandomValues(new Uint8Array(16))), publicKey: { kty: 'EC', crv: 'P-256', x, y } };
+  if (!needsDecrypt) return { key, decrypt: undefined };
+  const decrypt = async (env: Record<string, any>, context: string) => {
+    if (env.keyId !== key.keyId) throw new Error('key_mismatch');
+    const epk = env.ephemeralPublicKey;
+    const sender = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', x: epk?.x, y: epk?.y }, ECDH, false, []);
+    const shared = await crypto.subtle.deriveKey({ name: 'ECDH', public: sender }, pair.privateKey, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(env.iv), additionalData: new TextEncoder().encode(`${AAD_LABEL}\0${key.keyId}\0${context}`) }, shared, unb64u(env.ciphertext));
+    return new TextDecoder().decode(pt);
   };
   return { key, decrypt };
 }
 
-function simulatorViewerUrl(value: string) {
-  const url = new URL(value);
-  if (
-    url.protocol !== 'https:' ||
-    url.username ||
-    url.password ||
-    url.port ||
-    !/^[a-z0-9]+(?:-[a-z0-9]+)*\.trycloudflare\.com$/.test(url.hostname)
-  )
-    throw new Error('invalid_viewer_url');
-  return url.href;
-}
+const noSecretRecipient = async () => ({ key: await (cachedNoSecretKey ??= responseRecipient(false).then((r) => r.key)), decrypt: undefined });
 
 /** One signed device-preview lifecycle call; the viewer URL is decrypted only for this request. */
-async function deviceControl(
-  args: ControlArgs & { command: { action: string } },
-  platform: 'ios-simulator' | 'android-emulator',
-) {
+async function deviceControl(args: ControlArgs & { command: { action: string } }, platform: 'ios-simulator' | 'android-emulator') {
   const method = `${platform}/control`;
-  const recipient = await responseRecipient();
-  const signed = await proof(args, {
-    action: platform,
-    command: args.command,
-    responseKey: recipient.key,
-  });
-  if (!signed.proof) return signed;
-  const reply = await args.rpc(
-    method,
-    {
-      sessionId: args.sessionId,
-      requestedByUserId: args.userId,
-      command: args.command,
-      proof: signed.proof,
-      responseKey: recipient.key,
-    },
-    45_000,
-  );
-  const result = reply.result as Record<string, any> | undefined;
-  if (result?.success !== true) return failure(reply);
+  const needsSecret = args.command.action !== 'list' && args.command.action !== 'stop';
+  const [recipient, prefetched] = await Promise.all([needsSecret ? responseRecipient() : noSecretRecipient(), getRuntimeNonce(args, false)]);
+  if (!prefetched) return { error: 'unsupported' };
+  const res = await runSigned(args, { action: platform, command: args.command, responseKey: recipient.key }, method, { command: args.command, responseKey: recipient.key }, 45_000, prefetched);
+  if ('error' in res) return res;
+  const result = res.reply.result as Record<string, any> | undefined;
+  if (result?.success !== true) return failure(res.reply);
   if (!result.preview) return result;
   const { viewerUrlEnvelope, ...preview } = result.preview;
   if (!viewerUrlEnvelope) return { ...result, preview };
-  const context = JSON.stringify([
-    method,
-    args.workspaceId,
-    args.machineId,
-    args.sessionId,
-    signed.proof.requestId,
-  ]);
-  const viewerUrl = simulatorViewerUrl(
-    await recipient.decrypt(viewerUrlEnvelope, context),
-  );
-  return { ...result, preview: { ...preview, viewerUrl } };
+  if (!recipient.decrypt) throw new Error('unexpected_viewer_url');
+  const ctx = JSON.stringify([method, args.workspaceId, args.machineId, args.sessionId, res.proof.requestId]);
+  const url = parseTunnelUrl(await recipient.decrypt(viewerUrlEnvelope, ctx));
+  if (!url) throw new Error('invalid_viewer_url');
+  return { ...result, preview: { ...preview, viewerUrl: url.href } };
 }
 
-export function iosSimulatorControl(
-  args: ControlArgs & { command: { action: string } },
-) {
-  return deviceControl(args, 'ios-simulator');
-}
+export const iosSimulatorControl = (args: ControlArgs & { command: { action: string } }) => deviceControl(args, 'ios-simulator');
+export const androidEmulatorControl = (args: ControlArgs & { command: { action: string } }) => deviceControl(args, 'android-emulator');
 
-export function androidEmulatorControl(
-  args: ControlArgs & { command: { action: string } },
-) {
-  return deviceControl(args, 'android-emulator');
-}
-
-function failure(reply: RpcReply): ControlResult {
-  const result = reply.result as Record<string, any> | undefined;
-  return {
-    error: result?.error ?? reply.error?.code ?? 'failed',
-    message: result?.message ?? reply.error?.message,
-  };
-}
-
-export async function createPreview(
-  args: ControlArgs & { target: PreviewTarget; restart?: boolean },
-): Promise<ControlResult> {
+export async function createPreview(args: ControlArgs & { target: PreviewTarget; restart?: boolean }): Promise<ControlResult> {
   const restart = args.restart === true;
-  const signed = await proof(args, {
-    action: 'create',
-    target: args.target,
-    restart,
-  });
-  if (!signed.proof) return signed;
-  const params: Record<string, unknown> = {
-    sessionId: args.sessionId,
-    requestedByUserId: args.userId,
-    proof: signed.proof,
-    target: args.target,
-    approval: {
-      source: 'browser_address',
-      targetClass: 'loopback',
-      target: args.target,
-      confirmedByUserId: args.userId,
-      confirmedAt: Date.now(),
-    },
-  };
-  if (restart) params.restart = true;
-  const reply = await args.rpc('session/preview-create', params, 290_000);
-  const result = reply.result as Record<string, any> | undefined;
+  const approval = { source: 'browser_address', targetClass: 'loopback', target: args.target, confirmedByUserId: args.userId, confirmedAt: Date.now() };
+  const res = await runSigned(args, { action: 'create', target: args.target, restart }, 'session/preview-create', { target: args.target, approval, ...(restart ? { restart: true } : {}) }, 290_000);
+  if ('error' in res) return res;
+  const result = res.reply.result as Record<string, any> | undefined;
   const url = viewerUrl(result?.connection?.publicUrl, args.target.path);
-  if (result?.success === true && url) {
-    return { url, expiresAt: resolveExpiresAt(result), active: true };
-  }
-  return failure(reply);
+  return result?.success === true && url ? { url, expiresAt: resolveExpiresAt(result), active: true } : failure(res.reply);
 }
 
-export async function statusPreview(
-  args: ControlArgs & { target?: PreviewTarget },
-): Promise<ControlResult> {
-  const signed = await proof(args, { action: 'status' });
-  if (!signed.proof) return signed;
-  const reply = await args.rpc(
-    'session/preview-status',
-    {
-      sessionId: args.sessionId,
-      requestedByUserId: args.userId,
-      proof: signed.proof,
-    },
-    20_000,
-  );
-  const result = reply.result as Record<string, any> | undefined;
-  if (result?.success !== true) return failure(reply);
+export async function statusPreview(args: ControlArgs & { target?: PreviewTarget }): Promise<ControlResult> {
+  const res = await runSigned(args, { action: 'status' }, 'session/preview-status', {}, 20_000);
+  if ('error' in res) return res;
+  const result = res.reply.result as Record<string, any> | undefined;
+  if (result?.success !== true) return failure(res.reply);
   if (result.connection?.status === 'active') {
-    const path =
-      args.target?.path ??
-      (typeof result.connection?.target?.path === 'string' &&
-      result.connection.target.path.startsWith('/')
-        ? result.connection.target.path
-        : '/');
-    const url = viewerUrl(result.connection?.publicUrl, path);
-    if (url) {
-      return { url, expiresAt: resolveExpiresAt(result), active: true };
-    }
+    const cp = result.connection?.target?.path;
+    const url = viewerUrl(result.connection?.publicUrl, args.target?.path ?? (typeof cp === 'string' && cp.startsWith('/') ? cp : '/'));
+    if (url) return { url, expiresAt: resolveExpiresAt(result), active: true };
   }
   return { active: false };
 }
 
-export async function revokePreview(
-  args: ControlArgs & { stopProcess?: boolean },
-): Promise<ControlResult> {
-  const stopProcess = args.stopProcess === true;
-  const signed = await proof(
-    args,
-    stopProcess
-      ? { action: 'revoke', stopProcess: true }
-      : { action: 'revoke' },
-  );
-  if (!signed.proof) return signed;
-  const params: Record<string, unknown> = {
-    sessionId: args.sessionId,
-    requestedByUserId: args.userId,
-    proof: signed.proof,
-  };
-  if (stopProcess) params.stopProcess = true;
-  const reply = await args.rpc('session/preview-revoke', params, 35_000);
-  if ((reply.result as Record<string, unknown> | undefined)?.success === true)
-    return {};
-  return failure(reply);
+export async function revokePreview(args: ControlArgs & { stopProcess?: boolean }): Promise<ControlResult> {
+  const stop = args.stopProcess === true ? { stopProcess: true } : {};
+  const res = await runSigned(args, { action: 'revoke', ...stop }, 'session/preview-revoke', stop, 35_000);
+  if ('error' in res) return res;
+  return (res.reply.result as Record<string, unknown> | undefined)?.success === true ? {} : failure(res.reply);
 }

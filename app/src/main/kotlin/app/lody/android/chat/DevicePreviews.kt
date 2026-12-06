@@ -9,82 +9,75 @@ import kotlinx.coroutines.*
 /** A device lifecycle call the computer refused; [code] is its error code, [detail] its message. */
 class DevicePreviewFailure(val code: String, val detail: String? = null) : Exception(code)
 
+private val DEFAULT_POLL_DELAYS_MS = longArrayOf(250L, 350L, 500L, 750L, 1_000L)
+
 /**
- * One conversation's iOS Simulator or Android Emulator preview (iOS `SessionSimulator`). Hosted
- * by [PreviewCache] so switching conversations keeps it alive in memory without reconnecting;
- * explicit [stop], eviction, or logout tears it down. Every call goes through the app's existing
- * runtime lease ([call]); nothing here creates a runtime. Start / stop are never retried; a newer
- * action fences an older one's late reply.
+ * One conversation's iOS Simulator or Android Emulator preview, hosted by [PreviewCache] so
+ * switching conversations keeps it alive until [stop], eviction, or logout. Start / stop are never
+ * retried; a newer action fences an older one's late reply.
  */
 class DevicePreviewSession(
     val platform: DevicePlatform,
     private val call: suspend (DeviceCommand) -> DeviceControlReply,
     private val tasks: CoroutineScope,
-    private val pollDelayMillis: Long = 1_000,
+    private val pollDelayMillis: Long? = null,
     private val onStopped: () -> Unit = {},
     private val onOperationChanged: () -> Unit = {},
 ) {
-    /** `closed` / `preparing` / `booting` / `connecting` / `ready` / `failed`. */
     var phase by mutableStateOf("closed"); private set
     var preview by mutableStateOf<DevicePreviewState?>(null); private set
     var name by mutableStateOf(""); private set
     var failure by mutableStateOf<DevicePreviewFailure?>(null); private set
     var devices by mutableStateOf<List<PreviewDevice>?>(null); private set
-    /** The first `status` read (resume) or a device list read is in flight. */
     var loading by mutableStateOf(false); private set
-    /** Android quality preset; remote previews default to Balanced, as web. */
     var quality by mutableStateOf("balanced"); private set
     private var version = 0
     private var job: Job? = null
 
-    val running: Boolean get() = phase !in setOf("closed", "failed")
-    val connecting: Boolean get() = phase in setOf("preparing", "booting", "connecting")
+    val running: Boolean get() = phase != "closed" && phase != "failed"
+    val connecting: Boolean get() = phase == "preparing" || phase == "booting" || phase == "connecting"
     val viewerUrl: String? get() = preview?.takeIf { phase == "ready" }?.viewerUrl
 
-    /** Resume a running preview through `status`, else list devices for the picker. */
+    /** Resumes an active preview immediately on `status` while listing devices concurrently. */
     fun open() {
         if (running || loading) return
         val token = ++version
         job?.cancel()
         loading = true; failure = null
-        job = tasks.launch {
+        job = launchFenced(token, onFinally = { loading = false }) {
+            val devicesJob = async<Result<List<PreviewDevice>>> {
+                try { Result.success(request(DeviceCommand.Devices).devices.orEmpty()) }
+                catch (c: CancellationException) { throw c }
+                catch (e: Exception) { Result.failure(e) }
+            }
             try {
                 val reply = request(DeviceCommand.Status())
-                if (token != version) return@launch
+                if (token != version) { devicesJob.cancel(); return@launchFenced }
                 val current = reply.preview?.takeIf { it.phase != "failed" && it.phase != "closed" }
-                val list = request(DeviceCommand.Devices).devices.orEmpty()
-                if (token != version) return@launch
-                devices = list
                 if (current != null) {
-                    name = list.firstOrNull { it.id == current.deviceId }?.name ?: current.deviceId
-                    apply(reply)
-                    loading = false
+                    name = devices?.firstOrNull { it.id == current.deviceId }?.name ?: current.deviceId
+                    apply(reply); loading = false
+                    launch {
+                        val list = devicesJob.await().getOrNull() ?: return@launch
+                        if (token == version) { devices = list; list.firstOrNull { it.id == current.deviceId }?.let { name = it.name } }
+                    }
                     polling(token)
-                } else { preview = null; phase = "closed" }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { if (token == version) fail(error) }
-            finally { if (token == version) loading = false }
+                } else {
+                    val list = devicesJob.await().getOrThrow()
+                    if (token == version) { devices = list; preview = null; phase = "closed" }
+                }
+            } catch (e: Throwable) { devicesJob.cancel(); throw e }
         }
     }
 
-    /** Stops background polling when evicted or cleared; never stops the remote device. */
     fun close() { version++; job?.cancel(); job = null; loading = false }
-
-    /** Re-read the device list (after a failure or stop). */
-    fun refreshDevices() {
-        if (running) return
-        phase = "closed"; preview = null
-        open()
-    }
-
+    fun refreshDevices() { if (!running) { phase = "closed"; preview = null; open() } }
     fun start(device: PreviewDevice) = start(device.id, device.name)
 
-    /** Android only: restart the running device with another preset (web switches the same way). */
     fun changeQuality(next: String) {
-        if (platform != DevicePlatform.ANDROID || next == quality) return
-        quality = next
-        val current = preview ?: return
-        start(current.deviceId, name)
+        if (platform == DevicePlatform.ANDROID && next != quality) {
+            quality = next; preview?.let { start(it.deviceId, name) }
+        }
     }
 
     private fun start(deviceId: String, deviceName: String) {
@@ -92,23 +85,12 @@ class DevicePreviewSession(
         job?.cancel()
         if (preview != null) onOperationChanged()
         name = deviceName; preview = null; phase = "preparing"; failure = null; loading = false
-        job = tasks.launch {
-            try {
-                val command = DeviceCommand.Start(deviceId, quality.takeIf { platform == DevicePlatform.ANDROID })
-                val reply = request(command)
-                if (token != version) return@launch
-                apply(reply)
-                polling(token)
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { if (token == version) fail(error) }
+        job = launchFenced(token) {
+            val reply = request(DeviceCommand.Start(deviceId, quality.takeIf { platform == DevicePlatform.ANDROID }))
+            if (token == version) { apply(reply); polling(token) }
         }
     }
 
-    /**
-     * Stops the device preview (and optionally shuts down the simulator/emulator when
-     * [shutdownDevice] is true), then lists devices again for the picker (unless another action
-     * came first). Never retried; a failure is reported through [onFailure].
-     */
     fun stop(shutdownDevice: Boolean = false, onFailure: (DevicePreviewFailure) -> Unit = {}) {
         val token = ++version
         job?.cancel(); job = null
@@ -118,44 +100,37 @@ class DevicePreviewSession(
         if (operationId == null) { open(); return }
         tasks.launch {
             try { request(DeviceCommand.Stop(operationId, shutdownDevice)) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { onFailure(error as? DevicePreviewFailure ?: DevicePreviewFailure("failed")) }
+            catch (c: CancellationException) { throw c }
+            catch (e: Exception) { onFailure(asFailure(e)) }
             if (token == version) { loading = false; open() }
         }
     }
 
-    private suspend fun request(command: DeviceCommand): DeviceControlReply {
-        val reply = call(command)
-        if (!reply.success) throw DevicePreviewFailure(reply.error ?: "failed", reply.message)
-        return reply
+    private fun launchFenced(token: Int, onFinally: () -> Unit = {}, block: suspend CoroutineScope.() -> Unit) = tasks.launch {
+        try { block() }
+        catch (c: CancellationException) { throw c }
+        catch (e: Exception) { if (token == version) { phase = "failed"; onStopped(); failure = asFailure(e) } }
+        finally { if (token == version) onFinally() }
     }
 
+    private suspend fun request(command: DeviceCommand) =
+        call(command).also { if (!it.success) throw DevicePreviewFailure(it.error ?: "failed", it.message) }
+
     private fun apply(reply: DeviceControlReply) {
-        val previousOperationId = preview?.operationId
-        val nextOperationId = reply.preview?.operationId
-        if (previousOperationId != null && previousOperationId != nextOperationId) {
-            onOperationChanged()
-        }
-        preview = reply.preview
-        phase = reply.preview?.phase ?: "closed"
-        if (phase == "closed" || phase == "failed") {
-            onStopped()
-        }
+        preview?.operationId?.takeIf { it != reply.preview?.operationId }?.let { onOperationChanged() }
+        preview = reply.preview; phase = reply.preview?.phase ?: "closed"
+        if (!running) onStopped()
         if (phase == "failed") failure = DevicePreviewFailure("failed", reply.preview?.message)
     }
 
-    private fun fail(error: Exception) {
-        phase = "failed"
-        onStopped()
-        failure = error as? DevicePreviewFailure ?: DevicePreviewFailure((error as? app.lody.android.runtime.RuntimeException)?.fault?.code ?: "failed")
-    }
+    private fun asFailure(e: Exception) =
+        e as? DevicePreviewFailure ?: DevicePreviewFailure((e as? app.lody.android.runtime.RuntimeException)?.fault?.code ?: "failed")
 
-    /** Poll `status` each second while the device prepares, at most 180 times (iOS). */
     private suspend fun polling(token: Int) {
-        repeat(180) {
+        repeat(180) { attempt ->
             val operationId = preview?.operationId
             if (token != version || !connecting || operationId == null) return
-            delay(pollDelayMillis)
+            delay(pollDelayMillis ?: DEFAULT_POLL_DELAYS_MS[attempt.coerceAtMost(DEFAULT_POLL_DELAYS_MS.lastIndex)])
             val reply = request(DeviceCommand.Status(operationId))
             if (token != version) return
             apply(reply)

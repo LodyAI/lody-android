@@ -1,36 +1,68 @@
 package app.lody.android.chat
 
+import android.content.Context
 import android.content.MutableContextWrapper
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import app.lody.android.runtime.DeviceCommand
-import app.lody.android.runtime.DeviceControlReply
-import app.lody.android.runtime.DevicePlatform
-import app.lody.android.runtime.RuntimeScope
+import app.lody.android.runtime.*
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import java.net.URI
 
 /** Background health check status for a cached managed browser preview link. */
-enum class BrowserLinkStatus {
-    IDLE,
-    CHECKING,
-    NEEDS_REGENERATE,
-    REGENERATING,
-    UNCONFIRMED,
+enum class BrowserLinkStatus { IDLE, CHECKING, NEEDS_REGENERATE, REGENERATING, UNCONFIRMED }
+
+/** Owns a parked [WebView], its swappable activity context, and cache identity [tag]. */
+internal class WebViewSlot<T> {
+    var view: WebView? = null
+    var context: MutableContextWrapper? = null
+    var tag: T? = null
+
+    fun attach(view: WebView, context: MutableContextWrapper, tag: T) {
+        this.view = view; this.context = context; this.tag = tag
+    }
+
+    fun takeReusable(hostContext: Context, matches: (T?) -> Boolean): WebView? =
+        view?.takeIf { matches(tag) }?.also { (it.parent as? ViewGroup)?.removeView(it); context?.baseContext = hostContext }
+
+    fun parkOrDestroy(target: WebView, onDestroy: () -> Unit = {}) {
+        if (view === target) { (target.parent as? ViewGroup)?.removeView(target); context?.baseContext = target.context.applicationContext }
+        else { onDestroy(); target.stopLoading(); target.destroy() }
+    }
+
+    fun destroy() {
+        val current = view; view = null; context = null; tag = null
+        current?.let { (it.parent as? ViewGroup)?.removeView(it); it.stopLoading(); it.destroy() }
+    }
 }
 
-/**
- * Bounded in-memory cache that keeps device previews (iOS Simulator / Android Emulator) and
- * managed browser previews alive across conversation switches until explicitly stopped, evicted,
- * or cleared on logout / workspace switch.
- *
- * Capability URLs and preview tokens stay strictly in memory and are never persisted to disk.
- */
+private class BoundedLru<K, V>(
+    private val maxSize: Int,
+    private val scopeOf: (K) -> RuntimeScope,
+    private val dispose: (V) -> Unit,
+    private val preferEvict: (V) -> Boolean = { true },
+) {
+    private val map = LinkedHashMap<K, V>(maxSize + 1, 0.75f, true)
+    operator fun get(key: K): V? = map[key]
+    fun put(key: K, value: V) {
+        map[key] = value
+        while (map.size > maxSize) {
+            val victim = map.entries.firstOrNull { it.key != key && preferEvict(it.value) }?.key
+                ?: map.keys.firstOrNull { it != key } ?: break
+            map.remove(victim)?.let(dispose)
+        }
+    }
+    fun remove(key: K) { map.remove(key)?.let(dispose) }
+    fun clearOutside(scope: RuntimeScope) = map.keys.filter { scopeOf(it) != scope }.forEach(::remove)
+    fun clearAll() = map.values.toList().also { map.clear() }.forEach(dispose)
+}
+
+/** Bounded in-memory cache keeping device & browser previews alive across switches; never persisted. */
 class PreviewCache(
     private val parentScope: CoroutineScope,
     private val maxDevices: Int = MAX_DEVICES,
@@ -45,160 +77,54 @@ class PreviewCache(
         internal val entryScope: CoroutineScope,
     ) {
         var viewerState by mutableStateOf(ViewerState("connecting"))
-        internal var webView: WebView? = null
-        internal var webViewContext: MutableContextWrapper? = null
-        internal var webViewViewerUrl: String? = null
-        internal var webViewOperationId: String? = null
-
-        fun destroyWebView() {
-            val view = webView
-            webView = null
-            webViewContext = null
-            webViewViewerUrl = null
-            webViewOperationId = null
-            bridge.reset()
-            viewerState = ViewerState("connecting")
-            if (view != null) {
-                (view.parent as? ViewGroup)?.removeView(view)
-                view.stopLoading()
-                view.destroy()
-            }
-        }
-
-        internal fun dispose() {
-            destroyWebView()
-            session.close()
-            entryScope.cancel()
-        }
+        internal val webViewSlot = WebViewSlot<Pair<String, String>>()
+        fun destroyWebView() { webViewSlot.destroy(); bridge.reset(); viewerState = ViewerState("connecting") }
+        internal fun dispose() { destroyWebView(); session.close(); entryScope.cancel() }
     }
 
-    class BrowserEntry(
-        url: String,
-        expiresAtMs: Long,
-        label: String = "",
-    ) {
+    class BrowserEntry(url: String, expiresAtMs: Long, label: String = "") {
         var url by mutableStateOf(url)
         var expiresAtMs by mutableStateOf(expiresAtMs)
         var currentUrl by mutableStateOf(url)
         var title by mutableStateOf(label)
         var linkStatus by mutableStateOf(BrowserLinkStatus.IDLE)
-        internal var webView: WebView? = null
-        internal var webViewContext: MutableContextWrapper? = null
-        internal var loadedUrl: String? = null
-
-        fun isValid(nowMs: Long = System.currentTimeMillis()): Boolean = expiresAtMs > nowMs
-
-        fun updateLink(newUrl: String, newExpiresAtMs: Long) {
-            url = newUrl
-            expiresAtMs = newExpiresAtMs
-        }
-
-        fun destroyWebView() {
-            val view = webView
-            webView = null
-            webViewContext = null
-            loadedUrl = null
-            if (view != null) {
-                (view.parent as? ViewGroup)?.removeView(view)
-                view.stopLoading()
-                view.destroy()
-            }
-        }
+        internal val webViewSlot = WebViewSlot<String>()
+        fun isValid(nowMs: Long = System.currentTimeMillis()) = expiresAtMs > nowMs
+        fun updateLink(newUrl: String, newExpiresAtMs: Long) { url = newUrl; expiresAtMs = newExpiresAtMs }
+        fun destroyWebView() = webViewSlot.destroy()
     }
 
-    private val devices = LinkedHashMap<DeviceKey, DeviceEntry>(maxDevices + 1, 0.75f, true)
-    private val browsers = LinkedHashMap<SessionKey, BrowserEntry>(maxBrowsers + 1, 0.75f, true)
+    private val devices = BoundedLru<DeviceKey, DeviceEntry>(maxDevices, { it.scope }, DeviceEntry::dispose, preferEvict = { !it.session.running })
+    private val browsers = BoundedLru<SessionKey, BrowserEntry>(maxBrowsers, { it.scope }, BrowserEntry::destroyWebView)
 
-    fun device(
-        scope: RuntimeScope,
-        sessionId: String,
-        platform: DevicePlatform,
-        call: suspend (DeviceCommand) -> DeviceControlReply,
-    ): DeviceEntry {
+    fun device(scope: RuntimeScope, sessionId: String, platform: DevicePlatform, call: suspend (DeviceCommand) -> DeviceControlReply): DeviceEntry {
         clearOutside(scope)
         val key = DeviceKey(scope, sessionId, platform)
         devices[key]?.let { return it }
-        val entryScope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[kotlinx.coroutines.Job]) + parentScope.coroutineContext.minusKey(kotlinx.coroutines.Job))
+        val entryScope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + parentScope.coroutineContext.minusKey(Job))
         lateinit var entry: DeviceEntry
-        val session = DevicePreviewSession(
-            platform = platform,
-            call = call,
-            tasks = entryScope,
-            onStopped = { entry.destroyWebView() },
-            onOperationChanged = { entry.destroyWebView() },
-        )
-        entry = DeviceEntry(session = session, entryScope = entryScope)
-        devices[key] = entry
-        evictDevicesIfNeeded(preserving = key)
-        return entry
+        val session = DevicePreviewSession(platform, call, entryScope, onStopped = { entry.destroyWebView() }, onOperationChanged = { entry.destroyWebView() })
+        return DeviceEntry(session, entryScope = entryScope).also { entry = it; devices.put(key, it) }
     }
 
-    fun cachedDevice(scope: RuntimeScope, sessionId: String, platform: DevicePlatform): DeviceEntry? =
-        devices[DeviceKey(scope, sessionId, platform)]
+    fun cachedDevice(scope: RuntimeScope, sessionId: String, platform: DevicePlatform) = devices[DeviceKey(scope, sessionId, platform)]
+    fun removeDevice(scope: RuntimeScope, sessionId: String, platform: DevicePlatform) = devices.remove(DeviceKey(scope, sessionId, platform))
+    fun browser(scope: RuntimeScope, sessionId: String) = browsers[SessionKey(scope, sessionId)]
 
-    fun removeDevice(scope: RuntimeScope, sessionId: String, platform: DevicePlatform) {
-        devices.remove(DeviceKey(scope, sessionId, platform))?.dispose()
-    }
-
-    fun browser(scope: RuntimeScope, sessionId: String): BrowserEntry? =
-        browsers[SessionKey(scope, sessionId)]
-
-    fun storeBrowser(
-        scope: RuntimeScope,
-        sessionId: String,
-        url: String,
-        expiresAtMs: Long,
-        label: String = "",
-    ): BrowserEntry {
+    fun storeBrowser(scope: RuntimeScope, sessionId: String, url: String, expiresAtMs: Long, label: String = ""): BrowserEntry {
         clearOutside(scope)
         val key = SessionKey(scope, sessionId)
-        val existing = browsers[key]
-        if (existing != null) {
+        browsers[key]?.let { existing ->
             existing.updateLink(url, expiresAtMs)
             if (existing.title.isBlank() && label.isNotBlank()) existing.title = label
             return existing
         }
-        val entry = BrowserEntry(url = url, expiresAtMs = expiresAtMs, label = label)
-        browsers[key] = entry
-        evictBrowsersIfNeeded(preserving = key)
-        return entry
+        return BrowserEntry(url, expiresAtMs, label).also { browsers.put(key, it) }
     }
 
-    fun removeBrowser(scope: RuntimeScope, sessionId: String) {
-        browsers.remove(SessionKey(scope, sessionId))?.destroyWebView()
-    }
-
-    fun clearOutside(scope: RuntimeScope) {
-        val staleDevices = devices.keys.filter { it.scope != scope }
-        for (key in staleDevices) devices.remove(key)?.dispose()
-        val staleBrowsers = browsers.keys.filter { it.scope != scope }
-        for (key in staleBrowsers) browsers.remove(key)?.destroyWebView()
-    }
-
-    fun clearAll() {
-        val allDevices = devices.values.toList()
-        devices.clear()
-        for (entry in allDevices) entry.dispose()
-        val allBrowsers = browsers.values.toList()
-        browsers.clear()
-        for (entry in allBrowsers) entry.destroyWebView()
-    }
-
-    private fun evictDevicesIfNeeded(preserving: DeviceKey) {
-        while (devices.size > maxDevices) {
-            val candidate = devices.entries.firstOrNull { it.key != preserving && !it.value.session.running }?.key
-                ?: devices.keys.firstOrNull { it != preserving }
-                ?: break
-            devices.remove(candidate)?.dispose()
-        }
-    }
-
-    private fun evictBrowsersIfNeeded(preserving: SessionKey) {
-        while (browsers.size > maxBrowsers) {
-            val candidate = browsers.keys.firstOrNull { it != preserving } ?: break
-            browsers.remove(candidate)?.destroyWebView()
-        }
-    }
+    fun removeBrowser(scope: RuntimeScope, sessionId: String) = browsers.remove(SessionKey(scope, sessionId))
+    fun clearOutside(scope: RuntimeScope) { devices.clearOutside(scope); browsers.clearOutside(scope) }
+    fun clearAll() { devices.clearAll(); browsers.clearAll() }
 
     companion object {
         const val MAX_DEVICES = 4
@@ -206,43 +132,26 @@ class PreviewCache(
         const val DEFAULT_BROWSER_TTL_MS = 60L * 60_000L
         private const val TOKEN_PARAM = "__lody_preview_token"
 
-        fun resolveExpiresAt(expiresAtMs: Long?, nowMs: Long = System.currentTimeMillis()): Long =
+        fun resolveExpiresAt(expiresAtMs: Long?, nowMs: Long = System.currentTimeMillis()) =
             if (expiresAtMs != null && expiresAtMs > 0L) expiresAtMs else nowMs + DEFAULT_BROWSER_TTL_MS
 
-        /**
-         * Combines a freshly generated tunnel URL (new origin + fresh token) with the path,
-         * non-token query parameters, and fragment from [previousPageUrl].
-         */
+        /** Combines a fresh tunnel URL (new origin + token) with the browsed path, query, and fragment. */
         fun mergeRegeneratedUrl(newBaseUrl: String, previousPageUrl: String?): String {
             if (previousPageUrl.isNullOrBlank()) return newBaseUrl
             return try {
-                val next = URI(newBaseUrl)
-                val prev = URI(previousPageUrl)
-                val prevPath = prev.rawPath?.takeIf { it.startsWith("/") && !it.startsWith("//") } ?: next.rawPath ?: "/"
-                val freshTokenParams = next.rawQuery.orEmpty().split("&").filter { it.startsWith("$TOKEN_PARAM=") }
-                val preservedParams = prev.rawQuery.orEmpty().split("&").filter { it.isNotEmpty() && !it.startsWith("$TOKEN_PARAM=") }
-                val mergedQuery = (preservedParams + freshTokenParams).joinToString("&").ifEmpty { null }
-                val merged = URI(
-                    next.scheme,
-                    null,
-                    next.host,
-                    next.port,
-                    null,
-                    null,
-                    null,
-                )
-                val sb = StringBuilder(merged.toASCIIString()).append(prevPath)
-                if (!mergedQuery.isNullOrEmpty()) sb.append("?").append(mergedQuery)
-                if (!prev.rawFragment.isNullOrEmpty()) sb.append("#").append(prev.rawFragment)
-                val candidate = URI(sb.toString())
-                if (candidate.scheme == next.scheme && candidate.host == next.host && candidate.port == next.port) {
-                    candidate.toASCIIString()
-                } else {
-                    newBaseUrl
-                }
-            } catch (_: Exception) {
-                newBaseUrl
-            }
+                val next = URI(newBaseUrl); val prev = URI(previousPageUrl)
+                val path = prev.rawPath?.takeIf { it.startsWith("/") && !it.startsWith("//") } ?: next.rawPath ?: "/"
+                val fresh = next.rawQuery.orEmpty().split("&").filter { it.startsWith("$TOKEN_PARAM=") }
+                val kept = prev.rawQuery.orEmpty().split("&").filter { it.isNotEmpty() && !it.startsWith("$TOKEN_PARAM=") }
+                val query = (kept + fresh).joinToString("&")
+                val origin = URI(next.scheme, null, next.host, next.port, null, null, null).toASCIIString()
+                val candidate = URI(buildString {
+                    append(origin).append(path)
+                    if (query.isNotEmpty()) append('?').append(query)
+                    if (!prev.rawFragment.isNullOrEmpty()) append('#').append(prev.rawFragment)
+                })
+                if (candidate.scheme == next.scheme && candidate.host == next.host && candidate.port == next.port) candidate.toASCIIString() else newBaseUrl
+            } catch (_: Exception) { newBaseUrl }
         }
     }
 }
