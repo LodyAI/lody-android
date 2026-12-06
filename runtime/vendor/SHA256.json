@@ -134,7 +134,7 @@
   "src/runtime/machine-rpc.ts": "a1b3ff4254385573e86d2e331b6ac354492a27fa889a3c1283db4c6c2922e62b",
   "src/runtime/mcp.ts": "d7d7916e082bc8cf2a6e065b3a1dc2bc2697e83ac787c3c1694b24bb8576fcea",
   "src/runtime/mention-expansion.ts": "1e3aaf1aad1695ca5d9ec9dd6bbde8a9db06b77d1853536292a184e83e740a4c",
-  "src/runtime/mentions.ts": "87cd0372e20603fa5c41f6211ecefbe22b92077c5003d9f67c93f859d234a1d0",
+  "src/runtime/mentions.ts": "2cb94ec5e0c39d4c7de50d00c703cbf3b034b62ed513522cbcfbbcc8671fd42c",
   "src/runtime/native-sqlite-repo-store.ts": "6a74491168ea95faaf9bc0f3cf3a4e80027469855eee10bfdd30b05325260cbc",
   "src/runtime/operation-presentation.ts": "1b970f407d4decd766957c3658aee4e485e57004514688eb6e9e5860d9e229da",
   "src/runtime/platform-fallbacks.ts": "60dd14ff4429979f8d1ad76c6b317752b5929109af1b4ec66d8b6e5b79e54936",

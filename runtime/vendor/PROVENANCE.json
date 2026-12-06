@@ -989,5 +989,14 @@
       "src/runtime/session.ts"
     ],
     "note": "Projects subagent_task observed timing (startedAtEpochSeconds, endedAtEpochSeconds), modelId, reasoningEffort, usage (totalTokens, toolCallCount), progressSummary, and normalized Bash actor across Loro and plain-object history, and aligns nested run toolCallId/deduplicated itemDetail resolution in locateItem/locateRunItem. Mirrored from apps/mobile/ios/packages/cloud-runtime; contract, dependencies and licenses are unchanged."
+  },
+  "excludeArchivedSessionMentions": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "cfe95b5fc807bcb0690c19419099fff16c6bc428",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/310",
+    "files": [
+      "src/runtime/mentions.ts"
+    ],
+    "note": "Excludes archived sessions and child tabs under archived ancestors from `sessionMentions` (matching Web `mention-session-source.ts` and Today), keeping active sessions ordered by latest activity descending. Mirrored verbatim from apps/mobile/ios/packages/cloud-runtime; contract, dependencies and licenses are unchanged."
   }
 }

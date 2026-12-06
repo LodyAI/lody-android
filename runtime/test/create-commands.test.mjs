@@ -298,3 +298,18 @@ test('sendText forwards rpcAccepted when reported by sendTurn',async()=>{
  const onlineCommands=createCommands(runtime,async()=>({state:'accepted'}),()=>({workspaceId:'w',userId:'u'}));
  assert.equal('rpcAccepted' in (await onlineCommands.sendText(turn)),false);
 });
+test('sessionMentions excludes self, archived sessions, and tabs under archived parents while sorting active sessions by recency',async()=>{
+ const {build}=await import('esbuild');
+ const bundle=await build({stdin:{contents:"export { sessionMentions } from './mentions.ts'",resolveDir:new URL('../vendor/cloud-runtime/src/runtime/',import.meta.url).pathname,loader:'ts'},bundle:true,format:'esm',platform:'browser',write:false});
+ const {sessionMentions}=await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+ const fixture=(id,archived,createdAt,extra={})=>({id,title:id,archived,createdAt,projectId:'p',machineId:'m',status:'idle',pinned:false,...extra});
+ const result=sessionMentions([
+  fixture('self',false,'2026-09-11'),
+  fixture('archived-recent',true,'2026-09-14',{lastMessageAt:Date.parse('2026-09-15')}),
+  fixture('archived-parent-tab',false,'2026-09-14',{parentSessionId:'archived-recent'}),
+  fixture('active-older',false,'2026-09-10'),
+  fixture('active-newer',false,'2026-09-09',{lastMessageAt:Date.parse('2026-09-12')}),
+  fixture('active-tab',false,'2026-09-11',{parentSessionId:'active-older'}),
+ ],[{id:'p',name:'Project'}],'self');
+ assert.deepEqual(result.items.map(item=>item.path),['active-newer','active-tab','active-older']);
+});
