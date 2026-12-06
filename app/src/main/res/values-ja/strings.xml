@@ -1296,6 +1296,9 @@
     <string name="chat_queue_editing">編集中</string>
     <string name="chat_queue_more_actions">その他の操作</string>
     <string name="chat_queue_steer">ステア</string>
+    <string name="chat_queue_interrupt_and_send">中断して送信</string>
+    <string name="chat_queue_interrupting">現在の返信を中断中…</string>
+    <string name="chat_queue_interrupting_short">中断中…</string>
     <string name="chat_queue_send_now">今すぐ送信</string>
     <string name="chat_queue_edit">編集</string>
     <string name="chat_queue_move_to_top">先頭へ移動</string>

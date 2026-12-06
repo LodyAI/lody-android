@@ -1398,6 +1398,9 @@
     <string name="chat_queue_editing">Редактируется</string>
     <string name="chat_queue_more_actions">Ещё действия</string>
     <string name="chat_queue_steer">Направить</string>
+    <string name="chat_queue_interrupt_and_send">Прервать и отправить</string>
+    <string name="chat_queue_interrupting">Прерывание текущего ответа…</string>
+    <string name="chat_queue_interrupting_short">Прерывание…</string>
     <string name="chat_queue_send_now">Отправить сейчас</string>
     <string name="chat_queue_edit">Редактировать</string>
     <string name="chat_queue_move_to_top">В начало</string>

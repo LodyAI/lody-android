@@ -55,6 +55,7 @@ internal data class ChatQueueRowItem(
     val attachments: List<String> = emptyList(),
     val paused: Boolean = false,
     val isEditing: Boolean = false,
+    val steering: Boolean = false,
     val canSteer: Boolean = true,
     val isPendingLocal: Boolean = false,
     val source: QueuedMessage? = null,
@@ -122,6 +123,7 @@ internal fun ChatQueueSheet(
     canSteerNow: Boolean,
     nativeSteerAvailable: Boolean,
     editingCid: String?,
+    steeringId: String? = null,
     onAction: (QueueRowAction) -> Unit,
 ) {
     if (items.isEmpty()) return
@@ -133,6 +135,7 @@ internal fun ChatQueueSheet(
     val realItems = remember(items) { items.filterNot { it.isPendingLocal } }
     val firstSteerableId = remember(realItems) { realItems.firstOrNull { it.canSteer }?.id }
     val anyEditing = editingCid != null
+    val anySteering = items.any { it.steering || (steeringId != null && it.id == steeringId) }
 
     Column(
         Modifier
@@ -144,7 +147,12 @@ internal fun ChatQueueSheet(
             .border(0.5.dp, colors.borderSubtle, shape)
             .testTag("session-queue"),
     ) {
-        val countLabel = stringResource(R.string.chat_queue_count, items.size)
+        val baseCountLabel = stringResource(R.string.chat_queue_count, items.size)
+        val countLabel = if (!expanded && anySteering) {
+            "$baseCountLabel · ${stringResource(R.string.chat_queue_interrupting_short)}"
+        } else {
+            baseCountLabel
+        }
         val headerLabel = "${stringResource(R.string.chat_queue_up_next)}, $countLabel"
         Row(
             Modifier
@@ -195,6 +203,7 @@ internal fun ChatQueueSheet(
                         val source = row.source
                         val isEditedHere = editingCid != null && (row.cid == editingCid || row.id == editingCid)
                         val isEditedElsewhere = !isEditedHere && row.isEditing
+                        val isSteering = row.steering || (steeringId != null && row.id == steeringId)
                         val dimmed = isEditedHere || isEditedElsewhere
                         Row(
                             Modifier
@@ -227,12 +236,20 @@ internal fun ChatQueueSheet(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                if (row.paused || row.attachments.isNotEmpty()) {
+                                if (isSteering || row.paused || row.attachments.isNotEmpty()) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
                                     ) {
-                                        if (row.paused) {
+                                        if (isSteering) {
+                                            Text(
+                                                stringResource(R.string.chat_queue_interrupting),
+                                                style = type.caption,
+                                                color = colors.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        } else if (row.paused) {
                                             Text(
                                                 stringResource(R.string.chat_queue_paused),
                                                 style = type.caption,
@@ -258,8 +275,22 @@ internal fun ChatQueueSheet(
                                 }
                             }
                             when {
-                                row.isPendingLocal -> {
-                                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                                row.isPendingLocal || isSteering -> {
+                                    val interruptingLabel = stringResource(R.string.chat_queue_interrupting)
+                                    Box(
+                                        Modifier
+                                            .size(40.dp)
+                                            .then(
+                                                if (isSteering) {
+                                                    Modifier
+                                                        .semantics { contentDescription = interruptingLabel }
+                                                        .testTag("queue-steering:${row.id}")
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(16.dp),
                                             strokeWidth = 2.dp,
@@ -325,8 +356,13 @@ internal fun ChatQueueSheet(
                                             val canSteerRow = running && canSteerNow && row.canSteer &&
                                                 (nativeSteerAvailable || row.id == firstSteerableId || row.paused)
                                             if (canSteerRow) {
+                                                val steerLabelRes = if (nativeSteerAvailable) {
+                                                    R.string.chat_queue_steer
+                                                } else {
+                                                    R.string.chat_queue_interrupt_and_send
+                                                }
                                                 DropdownMenuItem(
-                                                    text = { Text(stringResource(R.string.chat_queue_steer), style = type.body, color = colors.textPrimary) },
+                                                    text = { Text(stringResource(steerLabelRes), style = type.body, color = colors.textPrimary) },
                                                     leadingIcon = { Icon(LodyIcons.Send, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.sm)) },
                                                     onClick = { menuExpanded = false; onAction(QueueRowAction.Steer(source)) },
                                                 )
@@ -565,7 +601,8 @@ internal fun QueuedMessageDetailsSheet(
             val rows = buildList {
                 if (!senderName.isNullOrBlank()) add(stringResource(R.string.chat_queue_details_sender) to senderName)
                 if (queuedAt != null) add(stringResource(R.string.chat_queue_details_queued_at) to queuedAt)
-                if (item.paused) add(stringResource(R.string.chat_queue_details_status) to stringResource(R.string.chat_queue_paused))
+                if (item.steering) add(stringResource(R.string.chat_queue_details_status) to stringResource(R.string.chat_queue_interrupting))
+                else if (item.paused) add(stringResource(R.string.chat_queue_details_status) to stringResource(R.string.chat_queue_paused))
                 summary.roleName?.takeIf { it.isNotBlank() }?.let { add(stringResource(R.string.chat_queue_details_role) to it) }
                 summary.agentLabel?.takeIf { it.isNotBlank() }?.let { add(stringResource(R.string.chat_queue_details_agent) to it) }
                 summary.modelLabel?.takeIf { it.isNotBlank() }?.let { add(stringResource(R.string.chat_queue_details_model) to it) }

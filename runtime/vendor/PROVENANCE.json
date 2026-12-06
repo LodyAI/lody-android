@@ -968,5 +968,16 @@
       "src/runtime/create-session.ts"
     ],
     "note": "Writes the worktree's chosen base branch into a local project ref (web `project.branch`): CreateSession already accepted `branch` and `useWorktree`, but the local ref kept only `useWorktree`, so the worktree started from the checkout's current branch. Selectively mirrored from the iOS runtime commit; dependencies and licenses are unchanged. Proposed upstream as LodyAI/lody-ios#279."
+  },
+  "interruptSteerQueueOnly": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "f3794824516b37cfe5ea787678181d18bb8d8dfd",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/304",
+    "files": [
+      "src/runtime/execution.ts",
+      "src/runtime/project.ts",
+      "src/runtime/session.ts"
+    ],
+    "note": "Keeps interrupt-and-send queue steers (`interrupt: true`, for agents without native acknowledged steer) strictly in `queuedMessages` with transient `steering: true` / `canSteer: false` until the CLI cancels the running turn and drains `mq`, without projecting a duplicate `pending_apply` transcript bubble, `holdOpen`, `lodySteerLinks`, or interrupt-mode `executionId` collapsing. Mirrored verbatim from apps/mobile/ios/packages/cloud-runtime; contract, dependencies and licenses are unchanged."
   }
 }

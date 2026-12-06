@@ -267,6 +267,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var queuedMessages by remember(id, scope) { mutableStateOf(emptyList<QueuedMessage>()) }
     var queueEdit by remember(id, scope) { mutableStateOf<QueueEditState?>(null) }
     var queueBusy by remember(id, scope) { mutableStateOf(false) }
+    var steeringQueueId by remember(id, scope) { mutableStateOf<String?>(null) }
     // Optimistic queue deletions: cid -> Pair(turnId, confirmed).
     // Confirmed entries stay hidden until the authoritative snapshot omits them, avoiding flash-back.
     var optimisticQueueRemovals by remember(id, scope) { mutableStateOf<Map<String, Pair<String, Boolean>>>(emptyMap()) }
@@ -554,6 +555,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 attachments = item.attachments.map { it.displayName },
                 paused = item.paused,
                 isEditing = item.isEditing,
+                steering = item.steering,
                 canSteer = item.canSteer,
                 isPendingLocal = false,
                 source = item,
@@ -1705,6 +1707,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 val item = action.item
                 val nativeSteer = capability?.steer == true
                 queueBusy = true
+                if (!nativeSteer) steeringQueueId = item.id
                 coroutines.launch {
                     try {
                         awaitPendingQueueRemovals()
@@ -1716,7 +1719,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             messageId = item.id,
                             interrupt = !nativeSteer,
                         )
-                        if (result.state != "applied") {
+                        if (result.state == "applied") {
+                            application.sessionOutbox.forget(scope, id, item.id)
+                        } else {
                             snackbar.showSnackbar(queueSteerFailed)
                         }
                     } catch (cancelled: CancellationException) {
@@ -1724,6 +1729,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     } catch (_: Exception) {
                         snackbar.showSnackbar(queueSteerFailed)
                     } finally {
+                        if (steeringQueueId == item.id) steeringQueueId = null
                         queueBusy = false
                     }
                 }
@@ -2579,6 +2585,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                         canSteerNow = controlReady && runningTurn != null && !queueBusy && !context.readOnly,
                                         nativeSteerAvailable = capability?.steer == true,
                                         editingCid = queueEdit?.cid,
+                                        steeringId = steeringQueueId,
                                         onAction = handleQueueAction,
                                     )
                                 }
@@ -2917,7 +2924,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             item = item,
             senderName = senderName,
             summary = summary,
-            editDisabled = !canMutateQueue || queueBusy || queueEdit != null || item.isEditing,
+            editDisabled = !canMutateQueue || queueBusy || queueEdit != null || item.isEditing || item.steering,
             onDismiss = { inspectingQueued = null },
             onEdit = {
                 val idx = visibleQueuedMessages.indexOfFirst { it.cid == item.cid }

@@ -1364,6 +1364,9 @@
     <string name="chat_queue_editing">Modification</string>
     <string name="chat_queue_more_actions">Plus d’actions</string>
     <string name="chat_queue_steer">Orienter</string>
+    <string name="chat_queue_interrupt_and_send">Interrompre et envoyer</string>
+    <string name="chat_queue_interrupting">Interruption de la réponse en cours…</string>
+    <string name="chat_queue_interrupting_short">Interruption…</string>
     <string name="chat_queue_send_now">Envoyer maintenant</string>
     <string name="chat_queue_edit">Modifier</string>
     <string name="chat_queue_move_to_top">Déplacer en haut</string>

@@ -1296,6 +1296,9 @@
     <string name="chat_queue_editing">편집 중</string>
     <string name="chat_queue_more_actions">더 많은 작업</string>
     <string name="chat_queue_steer">스티어</string>
+    <string name="chat_queue_interrupt_and_send">중단 후 전송</string>
+    <string name="chat_queue_interrupting">현재 응답 중단 중…</string>
+    <string name="chat_queue_interrupting_short">중단 중…</string>
     <string name="chat_queue_send_now">지금 전송</string>
     <string name="chat_queue_edit">편집</string>
     <string name="chat_queue_move_to_top">맨 위로 이동</string>

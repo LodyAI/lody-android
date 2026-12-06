@@ -1296,6 +1296,9 @@
     <string name="chat_queue_editing">編輯中</string>
     <string name="chat_queue_more_actions">更多動作</string>
     <string name="chat_queue_steer">立即引導</string>
+    <string name="chat_queue_interrupt_and_send">中斷並傳送</string>
+    <string name="chat_queue_interrupting">正在中斷目前回覆…</string>
+    <string name="chat_queue_interrupting_short">正在中斷…</string>
     <string name="chat_queue_send_now">立即傳送</string>
     <string name="chat_queue_edit">編輯</string>
     <string name="chat_queue_move_to_top">移至頂端</string>
