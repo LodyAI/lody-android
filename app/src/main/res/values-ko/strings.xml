@@ -335,6 +335,16 @@
     <string name="chat_task_actor">작업</string>
     <string name="chat_task_cancelled">취소됨</string>
     <string name="chat_task_unknown">상태 알 수 없음</string>
+    <string name="chat_task_pending">대기 중</string>
+    <string name="chat_task_running">실행 중</string>
+    <string name="chat_task_completed">완료</string>
+    <string name="chat_task_model">모델: %1$s</string>
+    <string name="chat_task_reasoning_effort">사고 강도: %1$s</string>
+    <string name="chat_task_tokens">%1$s tokens</string>
+    <plurals name="chat_task_tool_calls">
+        <item quantity="other">도구 호출 %1$d회</item>
+    </plurals>
+    <string name="chat_step_raw_input">입력</string>
     <string name="chat_task_waiting_first">첫 번째 단계 대기 중…</string>
     <string name="chat_task_no_steps">수신된 단계가 없어요.</string>
     <plurals name="chat_tasks_waiting">

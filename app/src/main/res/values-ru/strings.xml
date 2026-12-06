@@ -359,6 +359,19 @@
     <string name="chat_task_actor">Задача</string>
     <string name="chat_task_cancelled">Отменено</string>
     <string name="chat_task_unknown">Статус неизвестен</string>
+    <string name="chat_task_pending">Ожидание</string>
+    <string name="chat_task_running">Выполняется</string>
+    <string name="chat_task_completed">Завершено</string>
+    <string name="chat_task_model">Модель: %1$s</string>
+    <string name="chat_task_reasoning_effort">Усилие: %1$s</string>
+    <string name="chat_task_tokens">%1$s токенов</string>
+    <plurals name="chat_task_tool_calls">
+        <item quantity="one">%1$d вызов инструмента</item>
+        <item quantity="few">%1$d вызова инструмента</item>
+        <item quantity="many">%1$d вызовов инструментов</item>
+        <item quantity="other">%1$d вызова инструмента</item>
+    </plurals>
+    <string name="chat_step_raw_input">Ввод</string>
     <string name="chat_task_waiting_first">Ожидание первого шага…</string>
     <string name="chat_task_no_steps">Шаги не получены.</string>
     <plurals name="chat_tasks_waiting">

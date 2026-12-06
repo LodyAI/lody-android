@@ -613,8 +613,15 @@ sealed interface TurnItem {
         val steps: List<TurnItem> = emptyList(),
         /** Web `groupOf`, from the runtime: `subagents` (agent runs) or `tasks` (commands, MCP tasks, monitors, wakeups). */
         val group: String = "subagents",
+        val startedAtEpochSeconds: Double? = null,
+        val endedAtEpochSeconds: Double? = null,
+        val modelId: String? = null,
+        val reasoningEffort: String? = null,
+        val totalTokens: Long? = null,
+        val toolCallCount: Int? = null,
     ) : TurnItem {
         val running: Boolean get() = state == "pending" || state == "running"
+        val needsLiveTimer: Boolean get() = running && startedAtEpochSeconds != null
     }
 }
 
@@ -862,6 +869,8 @@ data class StepDetail(
     val truncated: Boolean = false,
     /** An answered ask-user-question's answers by question key (the outcome's `_meta`), each as its labels or text. */
     val answers: Map<String, List<String>> = emptyMap(),
+    /** Formatted raw input fallback when the tool carried input outside its content blocks. */
+    val rawInput: String? = null,
 )
 
 /** A tool step's permission request (web `permissionRequest`): [pending] until answered or withdrawn. */
@@ -926,6 +935,7 @@ data class PermissionOption(val optionId: String, val name: String, val kind: St
 
 sealed interface StepBlock {
     data class Command(val command: String, val cwd: String? = null) : StepBlock
+    data class Code(val code: String) : StepBlock
     data class Output(val text: String, val exitCode: Int? = null) : StepBlock
     data class Diff(val path: String, val oldText: String, val newText: String) : StepBlock
     data class Text(val text: String) : StepBlock

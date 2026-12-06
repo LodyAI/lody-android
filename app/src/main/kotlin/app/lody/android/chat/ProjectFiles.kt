@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import app.lody.android.designsystem.lodyVerticalScrollbar
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -402,7 +404,12 @@ private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListi
         is AutoRefreshState.Ready -> {
             val entries = current.value.entries
             if (entries.isEmpty()) { Notice(stringResource(R.string.files_empty_folder)); return }
-            LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = LodySpacing.xl)) {
+            val dirListState = rememberLazyListState()
+            LazyColumn(
+                Modifier.fillMaxWidth().lodyVerticalScrollbar(dirListState, bottomPadding = LodySpacing.xl),
+                state = dirListState,
+                contentPadding = PaddingValues(bottom = LodySpacing.xl),
+            ) {
                 itemsIndexed(entries, key = { _, entry -> (if (entry.directory) "d:" else "f:") + entry.name }) { index, entry ->
                     val segment = when {
                         entries.size == 1 -> Segment.Only
@@ -582,8 +589,13 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
                 }
                 source -> {
                     val code = type.footnote.copy(fontFamily = type.code.fontFamily)
+                    val sourceListState = rememberLazyListState()
                     SelectionContainer {
-                        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = TranscriptMargin, end = TranscriptMargin, bottom = LodySpacing.xl)) {
+                        LazyColumn(
+                            Modifier.fillMaxWidth().lodyVerticalScrollbar(sourceListState, bottomPadding = LodySpacing.xl),
+                            state = sourceListState,
+                            contentPadding = PaddingValues(start = TranscriptMargin, end = TranscriptMargin, bottom = LodySpacing.xl),
+                        ) {
                             itemsIndexed(body.lines) { _, line -> Text(line, style = code, color = colors.textPrimary) }
                         }
                     }
@@ -591,9 +603,11 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
                 html -> HtmlFilePreview(path, body.text, readFile, Modifier.fillMaxSize())
                 body.blocks.isEmpty() -> Notice(stringResource(R.string.files_empty_file))
                 else -> CompositionLocalProvider(LocalUriHandler provides links) {
+                    val mdListState = rememberLazyListState()
                     SelectionContainer {
                         LazyColumn(
-                            Modifier.fillMaxWidth(),
+                            Modifier.fillMaxWidth().lodyVerticalScrollbar(mdListState, bottomPadding = LodySpacing.xl),
+                            state = mdListState,
                             contentPadding = PaddingValues(start = TranscriptMargin, end = TranscriptMargin, bottom = LodySpacing.xl),
                         ) {
                             val blocks = body.blocks

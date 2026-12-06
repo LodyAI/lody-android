@@ -355,6 +355,16 @@
     <string name="chat_task_actor">任务</string>
     <string name="chat_task_cancelled">已取消</string>
     <string name="chat_task_unknown">状态未知</string>
+    <string name="chat_task_pending">等待中</string>
+    <string name="chat_task_running">运行中</string>
+    <string name="chat_task_completed">已完成</string>
+    <string name="chat_task_model">模型：%1$s</string>
+    <string name="chat_task_reasoning_effort">思考强度：%1$s</string>
+    <string name="chat_task_tokens">%1$s tokens</string>
+    <plurals name="chat_task_tool_calls">
+        <item quantity="other">%1$d 次工具调用</item>
+    </plurals>
+    <string name="chat_step_raw_input">输入</string>
     <string name="chat_task_waiting_first">正在等待第一步…</string>
     <string name="chat_task_no_steps">没有收到步骤。</string>
     <plurals name="chat_tasks_waiting">

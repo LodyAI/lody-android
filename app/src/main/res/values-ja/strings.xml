@@ -335,6 +335,16 @@
     <string name="chat_task_actor">タスク</string>
     <string name="chat_task_cancelled">キャンセル済み</string>
     <string name="chat_task_unknown">ステータス不明</string>
+    <string name="chat_task_pending">待機中</string>
+    <string name="chat_task_running">実行中</string>
+    <string name="chat_task_completed">完了</string>
+    <string name="chat_task_model">モデル：%1$s</string>
+    <string name="chat_task_reasoning_effort">思考強度：%1$s</string>
+    <string name="chat_task_tokens">%1$s tokens</string>
+    <plurals name="chat_task_tool_calls">
+        <item quantity="other">%1$d 回のツール呼び出し</item>
+    </plurals>
+    <string name="chat_step_raw_input">入力</string>
     <string name="chat_task_waiting_first">最初のステップを待機中…</string>
     <string name="chat_task_no_steps">ステップを受信しませんでした。</string>
     <plurals name="chat_tasks_waiting">

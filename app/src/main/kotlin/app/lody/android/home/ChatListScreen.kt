@@ -192,6 +192,7 @@ import app.lody.android.designsystem.LodyLayout
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.designsystem.lodyVerticalScrollbar
 import app.lody.android.designsystem.LodyWorkingGrid
 import app.lody.android.designsystem.lodyFloatingCapsule
 import app.lody.android.designsystem.LocalLodyBackdrop
@@ -1593,7 +1594,11 @@ internal fun HomeList(
         Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()), settledExpanded = settledExpanded,
         onJump = onProjectIndexJump) {
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().lodyVerticalScrollbar(
+                listState,
+                bottomPadding = padding.calculateBottomPadding(),
+                enabled = !(projectIndex && shown.size >= 2),
+            ),
             state = listState,
             contentPadding = PaddingValues(
                 start = padding.calculateStartPadding(direction),

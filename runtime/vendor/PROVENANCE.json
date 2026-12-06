@@ -979,5 +979,15 @@
       "src/runtime/session.ts"
     ],
     "note": "Keeps interrupt-and-send queue steers (`interrupt: true`, for agents without native acknowledged steer) strictly in `queuedMessages` with transient `steering: true` / `canSteer: false` until the CLI cancels the running turn and drains `mq`, without projecting a duplicate `pending_apply` transcript bubble, `holdOpen`, `lodySteerLinks`, or interrupt-mode `executionId` collapsing. Mirrored verbatim from apps/mobile/ios/packages/cloud-runtime; contract, dependencies and licenses are unchanged."
+  },
+  "subagentMetadataAndRunDetail": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "83da9d87e7a96f45bea8a0d658c6c44d9cef5292",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/309",
+    "files": [
+      "src/runtime/project.ts",
+      "src/runtime/session.ts"
+    ],
+    "note": "Projects subagent_task observed timing (startedAtEpochSeconds, endedAtEpochSeconds), modelId, reasoningEffort, usage (totalTokens, toolCallCount), progressSummary, and normalized Bash actor across Loro and plain-object history, and aligns nested run toolCallId/deduplicated itemDetail resolution in locateItem/locateRunItem. Mirrored from apps/mobile/ios/packages/cloud-runtime; contract, dependencies and licenses are unchanged."
   }
 }

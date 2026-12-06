@@ -509,4 +509,54 @@ class RuntimeProtocolTest {
   assertEquals(ForkSessionResult.Unknown, RuntimeProtocol.forkSession(JSONObject("""{"state":"unknown"}""")))
   assertEquals(ForkSessionResult.Unknown, RuntimeProtocol.forkSession(null))
  }
+ @Test fun subagentTaskParsesObservedTimingModelEffortUsageAndNestedSteps() {
+  val event = RuntimeProtocol.event(JSONObject().put("type", "session").put("sessionId", "s")
+   .put("session", """{"v":1,"status":"live","entries":[
+    {"id":"a1","role":"assistant","status":"in_progress","finished":false,"items":[
+     {"itemId":"sub-1","type":"subagent_task","taskId":"run-1","status":"in_progress","actor":"Explore","description":"Inspect UI",
+      "startedAtEpochSeconds":1700000100,"modelId":"claude-sonnet-4-6","reasoningEffort":"high","totalTokens":4200,"toolCallCount":3,
+      "progressSummary":"Checking cards","group":"subagents",
+      "run":{"sessionId":"root","state":"running","items":[
+       {"itemId":"[\"sub-1\",\"call-1\"]","type":"tool_call","kind":"execute","title":"`git status`","status":"completed","hasDetail":true},
+       {"itemId":"[\"sub-1\",\"run:1\"]","type":"tool_call","kind":"other","title":"codemode","status":"in_progress","hasDetail":true}
+      ]}}
+    ]}
+   ]}""")) as RuntimeEvent.SessionUpdated
+  val task = event.snapshot.messages.single().items.single() as TurnItem.Task
+  assertEquals("Explore", task.actor)
+  assertEquals("running", task.state)
+  assertTrue(task.running)
+  assertTrue(task.needsLiveTimer)
+  assertEquals(1700000100.0, task.startedAtEpochSeconds!!, 0.001)
+  assertNull(task.endedAtEpochSeconds)
+  assertEquals("claude-sonnet-4-6", task.modelId)
+  assertEquals("high", task.reasoningEffort)
+  assertEquals(4200L, task.totalTokens)
+  assertEquals(3, task.toolCallCount)
+  assertEquals("codemode", task.latest)
+  assertEquals(2, task.steps.size)
+  assertTrue((task.steps[0] as TurnItem.Tool).hasDetail)
+  assertTrue((task.steps[1] as TurnItem.Tool).hasDetail)
+  assertEquals(75L, app.lody.android.chat.subagentElapsedSeconds(task, 1700000175.0))
+  assertEquals("1m 15s", app.lody.android.chat.formatSubagentDuration(75L, "%1\$ds", "%1\$dm %2\$ds"))
+  assertEquals("4.2K", app.lody.android.chat.formatCompactTaskCount(4200L))
+ }
+ @Test fun detailParsesCodemodeRawInputCodeAndRawOutputFallback() {
+  val codemode = RuntimeProtocol.detail(JSONObject("""{
+   "blocks":[],
+   "rawInput":{"code":"return await tools.read('README.md');"},
+   "rawOutput":{"ok":true}
+  }"""))
+  assertEquals(2, codemode.blocks.size)
+  assertEquals(StepBlock.Code("return await tools.read('README.md');"), codemode.blocks[0])
+  assertTrue((codemode.blocks[1] as StepBlock.Text).text.contains("\"ok\": true"))
+  assertNotNull(codemode.rawInput)
+
+  val rawOnly = RuntimeProtocol.detail(JSONObject("""{
+   "blocks":[],
+   "rawInput":{"query":"subagent"}
+  }"""))
+  assertTrue(rawOnly.blocks.isEmpty())
+  assertTrue(rawOnly.rawInput!!.contains("\"query\": \"subagent\""))
+ }
 }

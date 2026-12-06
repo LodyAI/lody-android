@@ -118,7 +118,12 @@ import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.designsystem.lodyHorizontalScrollbar
+import app.lody.android.designsystem.lodyVerticalScrollbar
 import app.lody.android.designsystem.shadow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.mutableStateMapOf
+import kotlinx.coroutines.delay
 import app.lody.android.runtime.TurnItem
 import kotlin.math.roundToInt
 
@@ -629,10 +634,13 @@ private fun StepDetailCard(entryId: String, tool: TurnItem.Tool, details: StepDe
         when {
             failed -> Text(stringResource(R.string.chat_step_detail_failed), style = type.footnote, color = colors.textTertiary)
             detail == null -> app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodyIconSize.lg))
-            detail.blocks.isEmpty() -> Text(stringResource(R.string.chat_step_detail_empty), style = type.footnote, color = colors.textTertiary)
+            detail.blocks.isEmpty() && detail.rawInput.isNullOrBlank() -> Text(stringResource(R.string.chat_step_detail_empty), style = type.footnote, color = colors.textTertiary)
             else -> androidx.compose.foundation.text.selection.SelectionContainer {
                 androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
                     for (block in detail.blocks) DetailBlock(block)
+                    if (detail.blocks.isEmpty() && !detail.rawInput.isNullOrBlank()) {
+                        DetailBlock(StepBlock.Code(detail.rawInput))
+                    }
                     if (detail.truncated) Text(stringResource(R.string.chat_step_detail_truncated), style = type.caption, color = colors.textTertiary)
                 }
             }
@@ -647,6 +655,12 @@ private fun DetailBlock(block: StepBlock) {
     val code = type.footnote.copy(fontFamily = type.code.fontFamily)
     when (block) {
         is StepBlock.Command -> Text("$ ${block.command}", style = code, color = colors.textPrimary)
+        is StepBlock.Code -> {
+            val hScroll = rememberScrollState()
+            Box(Modifier.fillMaxWidth().lodyHorizontalScrollbar(hScroll).horizontalScroll(hScroll)) {
+                Text(block.code, style = code, color = colors.textPrimary)
+            }
+        }
         is StepBlock.Output -> {
             // Long output keeps its tail, where the result usually is.
             val lines = block.text.trimEnd().lines()
@@ -1008,8 +1022,10 @@ private fun ChangedFilesContent(
             return@AnimatedContent
         }
         val totalsKnown = files.isNotEmpty() && files.all { it.added != null && it.removed != null }
+        val filesListState = rememberLazyListState()
         androidx.compose.foundation.lazy.LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().lodyVerticalScrollbar(filesListState, topPadding = listTopPadding),
+            state = filesListState,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(top = listTopPadding),
         ) {
             item(key = "title") {
@@ -1416,8 +1432,13 @@ private fun RowScope.Segment(
 private fun ReadyDiff(result: LineDiff.Result, style: DiffStyle, wrap: Boolean, code: TextStyle, topInset: Dp = 0.dp) {
     val longLineHint = stringResource(R.string.chat_diff_line_too_long)
     if (wrap) {
+        val listState = rememberLazyListState()
         SelectionContainer {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = topInset, bottom = DiffControlsInset)) {
+            LazyColumn(
+                Modifier.fillMaxSize().lodyVerticalScrollbar(listState, topPadding = topInset, bottomPadding = DiffControlsInset),
+                state = listState,
+                contentPadding = PaddingValues(top = topInset, bottom = DiffControlsInset),
+            ) {
                 diffRows(result, style, code, wrap = true)
             }
         }
@@ -1447,9 +1468,14 @@ private fun ReadyDiff(result: LineDiff.Result, style: DiffStyle, wrap: Boolean, 
                 }
             }
             // The scrollable fills the content area, so empty space below a short diff drags too.
+            val splitListState = rememberLazyListState()
             Box(Modifier.fillMaxSize().scrollable(scroll, Orientation.Horizontal, reverseDirection = true)) {
                 SelectionContainer {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = topInset, bottom = DiffControlsInset)) {
+                    LazyColumn(
+                        Modifier.fillMaxSize().lodyVerticalScrollbar(splitListState, topPadding = topInset, bottomPadding = DiffControlsInset),
+                        state = splitListState,
+                        contentPadding = PaddingValues(top = topInset, bottom = DiffControlsInset),
+                    ) {
                         diffRows(result, style, code, wrap = false, split = SplitScroll(offset))
                     }
                 }
@@ -1471,10 +1497,22 @@ private fun ReadyDiff(result: LineDiff.Result, style: DiffStyle, wrap: Boolean, 
             maxOf(viewport, DiffUnifiedGutter + text + LodySpacing.lg)
         }
         val hScroll = rememberScrollState()
-        Box(Modifier.fillMaxSize().horizontalScroll(hScroll)) {
-            SelectionContainer {
-                LazyColumn(Modifier.width(contentWidth).fillMaxHeight(), contentPadding = PaddingValues(top = topInset, bottom = DiffControlsInset)) {
-                    diffRows(result, style, code, wrap = false)
+        val vState = rememberLazyListState()
+        Box(
+            Modifier
+                .fillMaxSize()
+                .lodyVerticalScrollbar(vState, topPadding = topInset, bottomPadding = DiffControlsInset)
+                .lodyHorizontalScrollbar(hScroll),
+        ) {
+            Box(Modifier.fillMaxSize().horizontalScroll(hScroll)) {
+                SelectionContainer {
+                    LazyColumn(
+                        Modifier.width(contentWidth).fillMaxHeight(),
+                        state = vState,
+                        contentPadding = PaddingValues(top = topInset, bottom = DiffControlsInset),
+                    ) {
+                        diffRows(result, style, code, wrap = false)
+                    }
                 }
             }
         }
@@ -1746,8 +1784,13 @@ private fun FilePreviewPage(path: String, text: String, onBack: () -> Unit) {
                 if (folder.isNotEmpty()) Text(folder, style = type.caption, color = colors.textTertiary, maxLines = 1, overflow = TextOverflow.StartEllipsis)
             }
         }
+        val previewListState = rememberLazyListState()
         SelectionContainer(Modifier.fillMaxWidth().weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LodySpacing.xl)) {
+            LazyColumn(
+                Modifier.fillMaxSize().lodyVerticalScrollbar(previewListState, bottomPadding = LodySpacing.xl),
+                state = previewListState,
+                contentPadding = PaddingValues(bottom = LodySpacing.xl),
+            ) {
                 itemsIndexed(lines) { index, line ->
                     Row(
                         Modifier.fillMaxWidth().drawBehind {
@@ -1857,17 +1900,79 @@ private fun tasksLabel(tasks: List<TurnItem.Task>): String {
     }
 }
 
+internal fun subagentElapsedSeconds(task: TurnItem.Task, nowEpochSeconds: Double): Long? {
+    val start = task.startedAtEpochSeconds ?: return null
+    if (!start.isFinite() || start < 0.0) return null
+    val end = if (task.running) nowEpochSeconds else (task.endedAtEpochSeconds ?: return null)
+    if (!end.isFinite() || end < 0.0) return null
+    return ((end - start).coerceAtLeast(0.0)).toLong()
+}
+
+internal fun formatSubagentDuration(seconds: Long, secondsFormat: String, minutesFormat: String): String {
+    val clamped = seconds.coerceAtLeast(0L)
+    return if (clamped < 60L) {
+        String.format(secondsFormat, clamped)
+    } else {
+        String.format(minutesFormat, clamped / 60L, clamped % 60L)
+    }
+}
+
+internal fun formatCompactTaskCount(value: Long): String = when {
+    value >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", value / 1_000_000.0)
+    value >= 1_000L -> String.format(java.util.Locale.US, "%.1fK", value / 1_000.0)
+    else -> value.toString()
+}
+
 @Composable
-private fun TaskRow(task: TurnItem.Task, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+private fun taskStateLabel(state: String): String = when (state) {
+    "pending" -> stringResource(R.string.chat_task_pending)
+    "running", "in_progress" -> stringResource(R.string.chat_task_running)
+    "completed" -> stringResource(R.string.chat_task_completed)
+    "failed" -> stringResource(R.string.chat_step_failed)
+    "cancelled" -> stringResource(R.string.chat_task_cancelled)
+    "unknown" -> stringResource(R.string.chat_task_unknown)
+    else -> ""
+}
+
+@Composable
+private fun taskConfigurationLabel(task: TurnItem.Task): String {
+    val parts = buildList {
+        task.modelId?.trim()?.takeIf { it.isNotEmpty() }?.let { add(stringResource(R.string.chat_task_model, it)) }
+        task.reasoningEffort?.trim()?.takeIf { it.isNotEmpty() }?.let { add(stringResource(R.string.chat_task_reasoning_effort, it)) }
+    }
+    return parts.joinToString(" · ")
+}
+
+@Composable
+private fun taskUsageLabel(task: TurnItem.Task): String {
+    val parts = buildList {
+        task.totalTokens?.takeIf { it >= 0L }?.let { add(stringResource(R.string.chat_task_tokens, formatCompactTaskCount(it))) }
+        task.toolCallCount?.takeIf { it >= 0 }?.let { add(pluralStringResource(R.plurals.chat_task_tool_calls, it, it)) }
+    }
+    return parts.joinToString(" · ")
+}
+
+@Composable
+private fun TaskRow(
+    task: TurnItem.Task,
+    nowEpochSeconds: Double,
+    modifier: Modifier = Modifier,
+    onOpen: () -> Unit,
+) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
     val actor = task.actor.ifBlank { stringResource(R.string.chat_task_actor) }
-    val meta = when (task.state) {
-        "failed" -> stringResource(R.string.chat_step_failed)
-        "cancelled" -> stringResource(R.string.chat_task_cancelled)
-        "unknown" -> stringResource(R.string.chat_task_unknown)
-        else -> ""
+    val secondsFormat = stringResource(R.string.message_seconds)
+    val minutesFormat = stringResource(R.string.message_minutes_seconds)
+    val elapsed = subagentElapsedSeconds(task, nowEpochSeconds)?.let { formatSubagentDuration(it, secondsFormat, minutesFormat) }
+    val (meta, danger) = when {
+        task.running -> (elapsed.orEmpty()) to false
+        task.state == "failed" -> stringResource(R.string.chat_step_failed) to true
+        task.state == "cancelled" -> stringResource(R.string.chat_task_cancelled) to false
+        task.state == "unknown" -> stringResource(R.string.chat_task_unknown) to false
+        else -> (elapsed.orEmpty()) to false
     }
+    val configuration = taskConfigurationLabel(task)
     androidx.compose.foundation.layout.Column(
         modifier
             .fillMaxWidth()
@@ -1887,8 +1992,24 @@ private fun TaskRow(task: TurnItem.Task, modifier: Modifier = Modifier, onOpen: 
                 },
                 style = type.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
-            if (meta.isNotEmpty()) Text(meta, style = type.footnote, color = if (task.state == "failed") colors.dangerDefault else colors.textTertiary)
+            if (meta.isNotEmpty()) {
+                Text(
+                    meta,
+                    style = type.footnote.copy(fontFeatureSettings = "tnum"),
+                    color = if (danger) colors.dangerDefault else colors.textTertiary,
+                )
+            }
             Icon(LodyIcons.Forward, contentDescription = null, tint = colors.iconTertiary, modifier = Modifier.size(LodyIconSize.xs))
+        }
+        if (configuration.isNotEmpty()) {
+            Text(
+                configuration,
+                style = type.caption,
+                color = colors.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = LodyIconSize.lg + LodySpacing.sm),
+            )
         }
         if (task.running && task.latest.isNotBlank()) {
             Text(
@@ -1925,7 +2046,12 @@ private fun TaskMark(state: String, liveSize: Dp = LodyIconSize.sm) {
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-internal fun TasksSheet(tasks: List<TurnItem.Task>, onDismiss: () -> Unit) {
+internal fun TasksSheet(
+    entryId: String,
+    tasks: List<TurnItem.Task>,
+    details: StepDetails,
+    onDismiss: () -> Unit,
+) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
     val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1933,6 +2059,15 @@ internal fun TasksSheet(tasks: List<TurnItem.Task>, onDismiss: () -> Unit) {
     val both = tasks.any { it.group == "tasks" } && tasks.any { it.group != "tasks" }
     var group by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(if (tasks.all { it.group == "tasks" }) "tasks" else "subagents") }
     var shown by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val hasLiveTimer = tasks.any { it.needsLiveTimer }
+    var nowEpochSeconds by remember { mutableStateOf(System.currentTimeMillis() / 1000.0) }
+    LaunchedEffect(hasLiveTimer) {
+        if (!hasLiveTimer) return@LaunchedEffect
+        while (true) {
+            nowEpochSeconds = System.currentTimeMillis() / 1000.0
+            delay(1000L)
+        }
+    }
     androidx.activity.compose.BackHandler(enabled = shown != null) { shown = null }
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = colors.bgBase) {
         androidx.compose.animation.AnimatedContent(
@@ -1946,7 +2081,7 @@ internal fun TasksSheet(tasks: List<TurnItem.Task>, onDismiss: () -> Unit) {
         ) { id ->
             val task = id?.let { wanted -> tasks.firstOrNull { it.id == wanted } }
             if (task != null) {
-                TaskRun(task) { shown = null }
+                TaskRun(entryId, task, details, nowEpochSeconds) { shown = null }
             } else androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
                 Text(
                     tasksLabel(tasks), style = type.headline, color = colors.textPrimary,
@@ -1974,14 +2109,20 @@ internal fun TasksSheet(tasks: List<TurnItem.Task>, onDismiss: () -> Unit) {
                     }
                 }
                 val visible = tasks.filter { if (group == "tasks") it.group == "tasks" else it.group != "tasks" }
+                val listState = rememberLazyListState()
                 androidx.compose.foundation.lazy.LazyColumn(
-                    Modifier.fillMaxWidth().weight(1f),
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .lodyVerticalScrollbar(listState, topPadding = LodySpacing.xs, bottomPadding = LodySpacing.xl),
+                    state = listState,
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(top = LodySpacing.xs, bottom = LodySpacing.xl),
                 ) {
                     visible.forEachIndexed { index, task ->
                         item(key = "task:$index:${task.id}") {
                             TaskRow(
                                 task,
+                                nowEpochSeconds,
                                 Modifier.animateItem().cardSegment(
                                     when {
                                         visible.size == 1 -> Segment.Only
@@ -1999,13 +2140,35 @@ internal fun TasksSheet(tasks: List<TurnItem.Task>, onDismiss: () -> Unit) {
     }
 }
 
-/** One task's own run: its brief, then its steps as sentences and its text as prose; its result or error last. */
+/** One task's own run: its brief, then its steps (expandable for tool details) and its text as prose; its result or error last. */
 @Composable
-private fun TaskRun(task: TurnItem.Task, onBack: () -> Unit) {
+private fun TaskRun(
+    entryId: String,
+    task: TurnItem.Task,
+    details: StepDetails,
+    nowEpochSeconds: Double,
+    onBack: () -> Unit,
+) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
+    val haptics = LocalHapticFeedback.current
+    val listState = rememberLazyListState()
+    val open = remember(task.id) { mutableStateMapOf<String, Boolean>() }
+    val secondsFormat = stringResource(R.string.message_seconds)
+    val minutesFormat = stringResource(R.string.message_minutes_seconds)
+    val stateText = taskStateLabel(task.state)
+    val elapsed = subagentElapsedSeconds(task, nowEpochSeconds)?.let { formatSubagentDuration(it, secondsFormat, minutesFormat) }
+    val usage = taskUsageLabel(task)
+    val configuration = taskConfigurationLabel(task)
+    val headerMeta = listOf(stateText, elapsed.orEmpty(), usage, configuration)
+        .filter { it.isNotEmpty() }
+        .joinToString(" · ")
     androidx.compose.foundation.lazy.LazyColumn(
-        Modifier.fillMaxWidth().fillMaxHeight(0.92f),
+        Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.92f)
+            .lodyVerticalScrollbar(listState, bottomPadding = LodySpacing.xl),
+        state = listState,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LodySpacing.xl),
     ) {
         item(key = "head") {
@@ -2021,6 +2184,14 @@ private fun TaskRun(task: TurnItem.Task, onBack: () -> Unit) {
                     androidx.compose.foundation.layout.Spacer(Modifier.size(LodySpacing.sm))
                     Text(task.actor.ifBlank { stringResource(R.string.chat_task_actor) }, style = type.headline, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                if (headerMeta.isNotEmpty()) {
+                    Text(
+                        headerMeta,
+                        style = type.footnote.copy(fontFeatureSettings = "tnum"),
+                        color = colors.textSecondary,
+                        modifier = Modifier.padding(start = TranscriptMargin),
+                    )
+                }
                 if (task.description.isNotBlank()) Text(task.description, style = type.subhead, color = colors.textSecondary, modifier = Modifier.padding(start = TranscriptMargin))
             }
         }
@@ -2033,13 +2204,37 @@ private fun TaskRun(task: TurnItem.Task, onBack: () -> Unit) {
             }
         }
         task.steps.forEachIndexed { index, step ->
-            item(key = "step:$index:${step.id}") {
-                when (step) {
-                    is TurnItem.Tool -> ToolStep(step, task.running && step == task.steps.last(), Modifier.animateItem())
-                    is TurnItem.Text -> Text(step.text, style = type.subhead, color = colors.textPrimary, modifier = Modifier.animateItem().padding(horizontal = TranscriptMargin, vertical = LodySpacing.xs))
-                    is TurnItem.Thought -> Text(step.text, style = type.subhead, color = colors.textSecondary, modifier = Modifier.animateItem().padding(horizontal = TranscriptMargin, vertical = LodySpacing.xs))
-                    else -> Unit
+            val stepKey = "step:$index:${step.id}"
+            when (step) {
+                is TurnItem.Tool -> {
+                    val detailKey = "$stepKey#detail"
+                    val expandable = step.hasDetail && details.available
+                    val expanded = expandable && open[detailKey] == true
+                    item(key = stepKey, contentType = "step") {
+                        ToolStep(
+                            step,
+                            task.running && step == task.steps.last(),
+                            Modifier.animateItem(),
+                            expanded = if (expandable) expanded else null,
+                            onToggle = { next ->
+                                haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                open[detailKey] = next
+                            },
+                        )
+                    }
+                    if (expanded) {
+                        item(key = detailKey, contentType = "step-detail") {
+                            StepDetailCard(entryId, step, details, Modifier.animateItem())
+                        }
+                    }
                 }
+                is TurnItem.Text -> item(key = stepKey, contentType = "text") {
+                    Text(step.text, style = type.subhead, color = colors.textPrimary, modifier = Modifier.animateItem().padding(horizontal = TranscriptMargin, vertical = LodySpacing.xs))
+                }
+                is TurnItem.Thought -> item(key = stepKey, contentType = "thought") {
+                    Text(step.text, style = type.subhead, color = colors.textSecondary, modifier = Modifier.animateItem().padding(horizontal = TranscriptMargin, vertical = LodySpacing.xs))
+                }
+                else -> Unit
             }
         }
         if (!task.running && task.result.isNotBlank()) {

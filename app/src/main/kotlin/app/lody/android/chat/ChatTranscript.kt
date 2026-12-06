@@ -95,6 +95,7 @@ import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTextButton
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.designsystem.lodyVerticalScrollbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -597,8 +598,9 @@ fun ChatTranscript(
         followState.handle(TranscriptFollowState.Event.Pause)
         following = followState.follows
         haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-        val row = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
-        if (row != null) anchor = Anchor(key, row.offset, (anchor?.serial ?: 0) + 1)
+        val anchorKey = if (key.endsWith("#detail")) key.removeSuffix("#detail") else key
+        val row = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key || it.key == anchorKey }
+        if (row != null) anchor = Anchor(row.key, row.offset, (anchor?.serial ?: 0) + 1)
         open[key] = value
     }
 
@@ -673,7 +675,7 @@ fun ChatTranscript(
     shownTasks?.let { id ->
         val tasks = entries.firstOrNull { it.id == id }.let { it as? ChatEntry.Assistant }?.layout?.tasks.orEmpty()
         // Tasks that left the transcript just leave the sheet closed.
-        if (tasks.isNotEmpty()) TasksSheet(tasks) { shownTasks = null }
+        if (tasks.isNotEmpty()) TasksSheet(id, tasks, details) { shownTasks = null }
     }
 
     // Hoist Markdown theme/component locals ONCE above the LazyColumn so individual Markdown
@@ -686,7 +688,15 @@ fun ChatTranscript(
         LocalLodyMarkdownBundleSecondary provides secondaryMarkdown,
     ) {
         ProvideLodyMarkdownLocals(primaryMarkdown) {
-            LazyColumn(modifier, state = state, contentPadding = contentPadding) content@{
+            LazyColumn(
+                modifier.lodyVerticalScrollbar(
+                    state,
+                    topPadding = contentPadding.calculateTopPadding(),
+                    bottomPadding = contentPadding.calculateBottomPadding(),
+                ),
+                state = state,
+                contentPadding = contentPadding,
+            ) content@{
                 keys.reset()
                 if (historyHasMore || historyLoading) {
                     keys.add("history-earlier")

@@ -351,6 +351,17 @@
     <string name="chat_task_actor">Tâche</string>
     <string name="chat_task_cancelled">Annulée</string>
     <string name="chat_task_unknown">Statut inconnu</string>
+    <string name="chat_task_pending">En attente</string>
+    <string name="chat_task_running">En cours</string>
+    <string name="chat_task_completed">Terminé</string>
+    <string name="chat_task_model">Modèle : %1$s</string>
+    <string name="chat_task_reasoning_effort">Effort : %1$s</string>
+    <string name="chat_task_tokens">%1$s jetons</string>
+    <plurals name="chat_task_tool_calls">
+        <item quantity="one">%1$d appel d\u2019outil</item>
+        <item quantity="other">%1$d appels d\u2019outils</item>
+    </plurals>
+    <string name="chat_step_raw_input">Entrée</string>
     <string name="chat_task_waiting_first">En attente de la première étape…</string>
     <string name="chat_task_no_steps">Aucune étape reçue.</string>
     <plurals name="chat_tasks_waiting">

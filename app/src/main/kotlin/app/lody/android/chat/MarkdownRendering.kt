@@ -94,6 +94,8 @@ import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyStroke
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.designsystem.lodyHorizontalScrollbar
+import app.lody.android.designsystem.lodyVerticalScrollbar
 import com.mikepenz.markdown.annotator.annotatorSettings
 import com.mikepenz.markdown.annotator.buildMarkdownAnnotatedString
 import com.mikepenz.markdown.compose.LocalBulletListHandler
@@ -989,10 +991,11 @@ internal fun LodyMarkdownTable(
 
         if (interactive) {
             val widthRef = remember { ContainerWidthRef() }
+            val tableScroll = rememberScrollState()
             Layout(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().lodyHorizontalScrollbar(tableScroll),
                 content = {
-                    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    Box(Modifier.fillMaxWidth().horizontalScroll(tableScroll)) {
                         MarkdownTableGrid(
                             content = content,
                             table = parsed,
@@ -1373,10 +1376,14 @@ private fun MarkdownTableViewerDialog(
             ) {
                 val outerPadPx = with(density) { (LodySpacing.lg * 2).roundToPx() }
                 val availableWidthPx = (constraints.maxWidth - outerPadPx).coerceAtLeast(1)
+                val tableVScroll = rememberScrollState()
+                val tableHScroll = rememberScrollState()
                 SelectionContainer(
                     modifier = Modifier
-                        .verticalScroll(rememberScrollState())
-                        .horizontalScroll(rememberScrollState())
+                        .lodyVerticalScrollbar(tableVScroll)
+                        .lodyHorizontalScrollbar(tableHScroll)
+                        .verticalScroll(tableVScroll)
+                        .horizontalScroll(tableHScroll)
                         .padding(LodySpacing.lg),
                 ) {
                     Box(
@@ -1445,12 +1452,14 @@ internal fun LodyMarkdownCodeCard(
             }
         }
         Box(Modifier.fillMaxWidth().height(LodyStroke.default).background(colors.codeBorder))
+        val codeScroll = rememberScrollState()
         androidx.compose.foundation.text.BasicText(
             text = highlighted,
             style = style.merge(color = colors.codeText),
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
+                .lodyHorizontalScrollbar(codeScroll)
+                .horizontalScroll(codeScroll)
                 .padding(horizontal = LodySpacing.md, vertical = LodySpacing.sm),
         )
     }

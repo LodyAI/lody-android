@@ -442,7 +442,7 @@ internal object RuntimeProtocol {
 
     /** Upstream `itemDetail` blocks (`terminal_command` / `terminal_output` / `diff` / `text` / …), leniently. */
     fun detail(json: JSONObject): StepDetail {
-        val blocks = json.optJSONArray("blocks")?.objects().orEmpty().mapNotNull { block ->
+        val parsedBlocks = json.optJSONArray("blocks")?.objects().orEmpty().mapNotNull { block ->
             val command = block.optString("command").takeIf { it.isNotBlank() }?.let { text ->
                 val args = block.optJSONArray("args")?.let { array -> (0 until array.length()).map { array.optString(it) } }.orEmpty()
                 (listOf(text) + args).joinToString(" ")
@@ -457,9 +457,41 @@ internal object RuntimeProtocol {
                 else -> (block.optString("text").ifBlank { block.optJSONObject("content")?.optString("text").orEmpty() })
                     .takeIf { it.isNotBlank() }?.let { StepBlock.Text(it) }
             }
+        }.toMutableList()
+        val rawInputValue = json.opt("rawInput")?.takeUnless { it === JSONObject.NULL }
+        val rawInputText = formatDetailValue(rawInputValue)
+        if (parsedBlocks.none { it is StepBlock.Command || it is StepBlock.Code } && rawInputValue is JSONObject) {
+            val rawCommand = (rawInputValue.opt("command") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            val rawCode = (rawInputValue.opt("code") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            when {
+                rawCommand != null -> parsedBlocks.add(0, StepBlock.Command(rawCommand, (rawInputValue.opt("cwd") as? String)?.ifBlank { null }))
+                rawCode != null -> parsedBlocks.add(0, StepBlock.Code(rawCode))
+            }
+        }
+        val rawOutputValue = json.opt("rawOutput")?.takeUnless { it === JSONObject.NULL }
+        val rawOutputText = formatDetailValue(rawOutputValue)
+        if (!rawOutputText.isNullOrBlank()) {
+            val alreadyShown = parsedBlocks.any { block ->
+                (block is StepBlock.Output && block.text.trim() == rawOutputText.trim()) ||
+                    (block is StepBlock.Text && block.text.trim() == rawOutputText.trim())
+            }
+            if (!alreadyShown) parsedBlocks += StepBlock.Text(rawOutputText)
         }
         // A settled question's answers; the decision itself travels on the step's summary.
-        return StepDetail(blocks, json.optBoolean("truncated"), answers = answers(json.optJSONObject("outcome")))
+        return StepDetail(
+            parsedBlocks,
+            json.optBoolean("truncated"),
+            answers = answers(json.optJSONObject("outcome")),
+            rawInput = rawInputText,
+        )
+    }
+
+    private fun formatDetailValue(value: Any?): String? = when (value) {
+        null, JSONObject.NULL -> null
+        is String -> value.trim().takeIf { it.isNotEmpty() }
+        is JSONObject -> runCatching { value.toString(2) }.getOrNull()?.takeIf { it.isNotBlank() }
+        is JSONArray -> runCatching { value.toString(2) }.getOrNull()?.takeIf { it.isNotBlank() }
+        else -> value.toString().trim().takeIf { it.isNotEmpty() }
     }
 
     /** One upstream `ItemSummary`, leniently: unknown types and malformed fields are dropped. */
@@ -495,15 +527,28 @@ internal object RuntimeProtocol {
                     "" -> "pending"
                     else -> item.optString("status")
                 }
-                val latest = when (val last = steps.lastOrNull()) {
-                    is TurnItem.Tool -> last.title
-                    is TurnItem.Text -> last.text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
-                    is TurnItem.Thought -> ""
-                    else -> ""
-                }.ifBlank { item.optString("lastToolName") }
+                val latestFromSteps = steps.asReversed().firstNotNullOfOrNull { step ->
+                    when (step) {
+                        is TurnItem.Tool -> step.title.replace("`", "").trim().takeIf { it.isNotEmpty() }
+                        is TurnItem.Text -> step.text.lineSequence().toList().asReversed().firstNotNullOfOrNull { line ->
+                            line.replace(Regex("^[\\s#>*\\-+]+"), "").trim().takeIf { it.isNotEmpty() }
+                        }
+                        else -> null
+                    }
+                }.orEmpty()
+                val latest = latestFromSteps
+                    .ifBlank { item.optString("progressSummary").trim() }
+                    .ifBlank { item.optString("lastToolName").trim() }
+                val startedAt = (item.opt("startedAtEpochSeconds") as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0.0 }
+                val endedAt = (item.opt("endedAtEpochSeconds") as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0.0 }
+                val modelId = (item.opt("modelId") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                val reasoningEffort = (item.opt("reasoningEffort") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                val totalTokens = (item.opt("totalTokens") as? Number)?.toLong()?.takeIf { it >= 0L }
+                val toolCallCount = (item.opt("toolCallCount") as? Number)?.toInt()?.takeIf { it >= 0 }
+                val rawActor = item.optString("actor").trim()
                 TurnItem.Task(
                     id,
-                    actor = item.optString("actor"),
+                    actor = if (rawActor == "local_bash") "Bash" else rawActor,
                     description = item.optString("description"),
                     state = state,
                     latest = latest.trim(),
@@ -511,6 +556,12 @@ internal object RuntimeProtocol {
                     background = item.optBoolean("isBackgrounded"),
                     steps = steps,
                     group = if (item.optString("group") == "tasks") "tasks" else "subagents",
+                    startedAtEpochSeconds = startedAt,
+                    endedAtEpochSeconds = endedAt,
+                    modelId = modelId,
+                    reasoningEffort = reasoningEffort,
+                    totalTokens = totalTokens,
+                    toolCallCount = toolCallCount,
                 )
             }
             "image", "image_group" -> {

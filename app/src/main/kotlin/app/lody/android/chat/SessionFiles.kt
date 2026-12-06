@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import app.lody.android.designsystem.lodyVerticalScrollbar
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.annotation.StringRes
@@ -373,8 +375,10 @@ fun MarkdownAttachmentSheet(file: SessionFileRef, opener: SessionFileOpener, onD
                 is AutoRefreshState.Ready -> if (current.value.blocks.isEmpty()) {
                     Text(stringResource(R.string.files_empty_file), style = type.subhead, color = colors.textSecondary, modifier = Modifier.padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg))
                 } else SelectionContainer {
+                    val listState = rememberLazyListState()
                     LazyColumn(
-                        Modifier.fillMaxWidth(),
+                        Modifier.fillMaxWidth().lodyVerticalScrollbar(listState, bottomPadding = LodySpacing.xl),
+                        state = listState,
                         contentPadding = PaddingValues(start = TranscriptMargin, end = TranscriptMargin, bottom = LodySpacing.xl),
                     ) {
                         val blocks = current.value.blocks
