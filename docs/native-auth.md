@@ -40,6 +40,13 @@ create-account form (`LoginForm`, `LoginFormTest`: create account applies web's 
 geometry are `designsystem/LodyLoginColors.kt`; controls keep 44 dp touch targets where web uses
 36 px buttons.
 
+On `Wide` and `Book` windows (`home/AdaptiveHomeLayout`: unfolded foldables, tablets, large
+landscape windows) the page follows web desktop `/login` instead: the visual fills the leading side
+at full height beside a bottom-anchored form column (`splitPanel*` metrics), keeps animating in the
+email view, and only the form column pads for the keyboard so the GL surface never resizes. In
+`Book` posture the visual ends at the hinge (mirrored in RTL). `Tall` windows keep the stacked page
+with the form limited to `tallColumnMaxWidth`. iOS has no wide-window variant yet.
+
 ## Provider setup (public IDs only in the app)
 
 - Google uses AndroidX Credential Manager with the official Google ID library,

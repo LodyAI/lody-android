@@ -100,6 +100,7 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.compose.material3)
     implementation(libs.compose.foundation)
+    implementation(libs.androidx.window)
     implementation(libs.reorderable)
     // Chat transcript: QuickJS runs the shared remend repair; Markdown renders per block.
     implementation(libs.quickjs)

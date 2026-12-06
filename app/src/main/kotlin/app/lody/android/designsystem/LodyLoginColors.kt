@@ -1,5 +1,6 @@
 package app.lody.android.designsystem
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
@@ -107,6 +108,18 @@ object LodyLoginMetrics {
     val badgeRadius = 5.dp
     val errorRadius = 8.dp
     val verificationMark = 48.dp
+    /** Side-by-side split (unfolded foldables, tablets): the visual fills the leading side. */
+    val splitDesktopWidth = 860.dp
+    val splitPanelMinWidth = 340.dp
+    val splitPanelMaxWidth = 440.dp
+    const val splitPanelFraction = 0.48f
+    val splitFormMaxWidth = 360.dp
+    val splitPanelPadding = PaddingValues(start = 52.dp, top = 28.dp, end = 40.dp, bottom = 36.dp)
+    val splitPanelPaddingNarrow = PaddingValues(start = 28.dp, top = 24.dp, end = 20.dp, bottom = 24.dp)
+    /** Book posture never squeezes the visual below this, even beside an off-centre hinge. */
+    val bookVisualMinWidth = 200.dp
+    /** Stacked layout on a narrow regular (Tall) window keeps the column phone-width. */
+    val tallColumnMaxWidth = 420.dp
     const val transitionMillis = 320
     /** Web `LOGIN_TRANSITION`: cubic-bezier(0.4, 0, 0.2, 1). */
     val transitionEasing = androidx.compose.animation.core.CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
