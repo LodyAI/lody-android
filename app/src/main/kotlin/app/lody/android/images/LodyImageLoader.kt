@@ -9,12 +9,19 @@ import app.lody.android.BackendEnvironment
 import app.lody.android.auth.AccountController
 import app.lody.android.auth.AuthSnapshot
 import app.lody.android.chat.SessionAttachmentUploads
+import app.lody.android.chat.shouldFallbackToOriginal
 import app.lody.android.runtime.TurnImage
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import coil3.Uri
 import coil3.annotation.ExperimentalCoilApi
 import coil3.compose.LocalPlatformContext
+import coil3.decode.DataSource
+import coil3.decode.ImageSource
 import coil3.disk.DiskCache
+import coil3.fetch.FetchResult
+import coil3.fetch.Fetcher
+import coil3.fetch.SourceFetchResult
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.network.CacheStrategy
@@ -29,6 +36,8 @@ import coil3.request.SuccessResult
 import coil3.serviceLoaderEnabled
 import coil3.size.Size
 import coil3.toBitmap
+import coil3.toUri
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -116,6 +125,23 @@ internal object SessionImageUrls {
         if (!matchesSessionImagePath(url, workerUrl)) return null
         val prefixCount = workerUrl.encodedPathSegments.count { it.isNotEmpty() }
         return url.pathSegments[prefixCount + 5]
+    }
+
+    /** Strips `/thumbnail?...` from an authenticated session thumbnail URL to recover its original URL. */
+    fun originalFromThumbnail(
+        url: HttpUrl,
+        workerUrl: HttpUrl = BackendEnvironment.worker.toHttpUrl(),
+    ): HttpUrl? {
+        if (!matchesSessionImagePath(url, workerUrl)) return null
+        val prefixCount = workerUrl.encodedPathSegments.count { it.isNotEmpty() }
+        if (url.encodedPathSegments.size != prefixCount + 7 || url.encodedPathSegments[prefixCount + 6] != "thumbnail") {
+            return null
+        }
+        return url.newBuilder()
+            .removePathSegment(url.pathSize - 1)
+            .query(null)
+            .fragment(null)
+            .build()
     }
 
     private fun matchesSessionImagePath(url: HttpUrl, workerUrl: HttpUrl): Boolean {
@@ -334,6 +360,162 @@ internal class LodyImageCacheStrategy(
     }
 }
 
+/**
+ * Bounded, TTL-scoped memory of `/thumbnail` URLs that already failed and fell back to original,
+ * so subsequent media-backoff retries skip repeating the failing thumbnail request (no 2x retry load).
+ */
+internal class SessionThumbnailFailureCache(
+    private val maxEntries: Int = 256,
+    private val ttlMs: Long = 5 * 60_000L,
+) {
+    private val entries = LinkedHashMap<String, Long>(16, 0.75f, true)
+
+    @Synchronized
+    fun isMarkedFailed(key: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val timestamp = entries[key] ?: return false
+        if (nowMs - timestamp >= ttlMs) {
+            entries.remove(key)
+            return false
+        }
+        return true
+    }
+
+    @Synchronized
+    fun markFailed(key: String, nowMs: Long = System.currentTimeMillis()) {
+        entries[key] = nowMs
+        if (entries.size > maxEntries) {
+            val iterator = entries.entries.iterator()
+            while (entries.size > maxEntries && iterator.hasNext()) {
+                iterator.next()
+                iterator.remove()
+            }
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+}
+
+/**
+ * Handles authenticated Worker `/thumbnail` requests cleanly inside Coil's pipeline:
+ * 1. Reuses an already cached thumbnail disk entry when present;
+ * 2. Otherwise reuses the cached original disk entry directly with zero network traffic;
+ * 3. Otherwise fetches `/thumbnail` and transparently falls back to original (persisting under
+ *    `originalDiskKey`) on recoverable thumbnail errors such as HTTP 502.
+ */
+internal class SessionThumbnailFetcher private constructor(
+    private val thumbUri: Uri,
+    private val thumbHttpUrl: HttpUrl,
+    private val originalHttpUrl: HttpUrl,
+    private val options: Options,
+    private val imageLoader: ImageLoader,
+    private val networkFetcherFactory: Fetcher.Factory<Uri>,
+    private val snapshotProvider: () -> AuthSnapshot?,
+    private val workerUrl: HttpUrl,
+    private val failedThumbnails: SessionThumbnailFailureCache,
+    private val clock: () -> Long,
+) : Fetcher {
+    override suspend fun fetch(): FetchResult? {
+        val workspaceId = SessionImageUrls.parseAuthenticatedWorkspaceId(thumbHttpUrl, workerUrl)
+            ?: throw PermanentImageFetchException("invalid_session_image_url")
+        val snapshot = snapshotProvider() ?: throw PermanentImageFetchException("account_unverified")
+        if (workspaceId !in snapshot.plaintextWorkspaceIds) {
+            throw PermanentImageFetchException("workspace_not_plaintext")
+        }
+
+        val thumbKey = "${snapshot.accountId}:$thumbUri"
+        if (options.diskCacheKey != null && options.diskCacheKey != thumbKey) {
+            throw PermanentImageFetchException("account_changed")
+        }
+
+        val originalUrlString = originalHttpUrl.toString()
+        val originalDiskKey = "${snapshot.accountId}:$originalUrlString"
+        val diskCache = imageLoader.diskCache
+        if (options.diskCachePolicy.readEnabled && diskCache != null) {
+            val hasThumbSnapshot = diskCache.openSnapshot(thumbKey)?.use { true } == true
+            if (hasThumbSnapshot) {
+                return delegateFetch(thumbUri, options.copy(diskCacheKey = thumbKey))
+            }
+            val originalSnapshot = diskCache.openSnapshot(originalDiskKey)
+            if (originalSnapshot != null) {
+                val after = snapshotProvider()
+                if (after == null ||
+                    after.epoch != snapshot.epoch ||
+                    after.accountId != snapshot.accountId ||
+                    workspaceId !in after.plaintextWorkspaceIds
+                ) {
+                    originalSnapshot.close()
+                    throw PermanentImageFetchException("account_changed")
+                }
+                val size = diskCache.fileSystem.metadataOrNull(originalSnapshot.data)?.size ?: 0L
+                if (size in 1L..MAX_IMAGE_BYTES) {
+                    return SourceFetchResult(
+                        source = ImageSource(
+                            file = originalSnapshot.data,
+                            fileSystem = diskCache.fileSystem,
+                            diskCacheKey = originalDiskKey,
+                            closeable = originalSnapshot,
+                        ),
+                        mimeType = null,
+                        dataSource = DataSource.DISK,
+                    )
+                }
+                originalSnapshot.close()
+            }
+        }
+
+        val originalUri = originalUrlString.toUri()
+        val originalOptions = options.copy(diskCacheKey = originalDiskKey)
+        if (failedThumbnails.isMarkedFailed(thumbKey, clock())) {
+            return delegateFetch(originalUri, originalOptions)
+        }
+
+        return try {
+            delegateFetch(thumbUri, options.copy(diskCacheKey = thumbKey))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Error) {
+            throw error
+        } catch (error: Exception) {
+            if (!shouldFallbackToOriginal(error)) throw error
+            failedThumbnails.markFailed(thumbKey, clock())
+            delegateFetch(originalUri, originalOptions)
+        }
+    }
+
+    private suspend fun delegateFetch(uri: Uri, fetchOptions: Options): FetchResult? =
+        networkFetcherFactory.create(uri, fetchOptions, imageLoader)?.fetch()
+
+    class Factory(
+        private val networkFetcherFactory: Fetcher.Factory<Uri>,
+        private val snapshotProvider: () -> AuthSnapshot?,
+        private val workerUrl: HttpUrl = BackendEnvironment.worker.toHttpUrl(),
+        private val failedThumbnails: SessionThumbnailFailureCache = SessionThumbnailFailureCache(),
+        private val clock: () -> Long = System::currentTimeMillis,
+    ) : Fetcher.Factory<Uri> {
+        override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? {
+            val thumbHttpUrl = data.toString().toHttpUrlOrNull() ?: return null
+            val originalHttpUrl = SessionImageUrls.originalFromThumbnail(thumbHttpUrl, workerUrl) ?: return null
+            return SessionThumbnailFetcher(
+                thumbUri = data,
+                thumbHttpUrl = thumbHttpUrl,
+                originalHttpUrl = originalHttpUrl,
+                options = options,
+                imageLoader = imageLoader,
+                networkFetcherFactory = networkFetcherFactory,
+                snapshotProvider = snapshotProvider,
+                workerUrl = workerUrl,
+                failedThumbnails = failedThumbnails,
+                clock = clock,
+            )
+        }
+    }
+}
+
+private val appThumbnailFailures = SessionThumbnailFailureCache()
+
 @OptIn(ExperimentalCoilApi::class)
 internal fun createLodyImageLoader(context: Context, account: AccountController): ImageLoader {
     val appContext = context.applicationContext
@@ -366,15 +548,23 @@ internal fun createLodyImageLoader(context: Context, account: AccountController)
         }
     }
 
+    val networkFetcherFactory = OkHttpNetworkFetcherFactory(
+        callFactory = { callFactory },
+        cacheStrategy = { LodyImageCacheStrategy(account::authSnapshot, workerUrl) },
+    )
+
     return ImageLoader.Builder(appContext)
         .serviceLoaderEnabled(false)
         .components {
             add(
-                OkHttpNetworkFetcherFactory(
-                    callFactory = { callFactory },
-                    cacheStrategy = { LodyImageCacheStrategy(account::authSnapshot, workerUrl) },
+                SessionThumbnailFetcher.Factory(
+                    networkFetcherFactory = networkFetcherFactory,
+                    snapshotProvider = account::authSnapshot,
+                    workerUrl = workerUrl,
+                    failedThumbnails = appThumbnailFailures,
                 )
             )
+            add(networkFetcherFactory)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 add(AnimatedImageDecoder.Factory())
             } else {
@@ -394,6 +584,7 @@ private val imageCacheClearMutex = Mutex()
 internal suspend fun clearLodyImageCaches(context: Context) {
     val appContext = context.applicationContext
     imageCacheClearMutex.withLock {
+        appThumbnailFailures.clear()
         withContext(Dispatchers.IO) {
             val loader = SingletonImageLoader.get(appContext)
             loader.memoryCache?.clear()

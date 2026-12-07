@@ -325,6 +325,49 @@ class LodyImageLoaderTest {
         assertFalse(shouldFallbackToOriginal(OutOfMemoryError("oom")))
     }
 
+    @Test
+    fun originalFromThumbnailExtractsOriginalUrlWithPercentEncodingAndCustomPrefix() {
+        val image = TurnImage(id = "img/1 2", fileName = "shot.png", storageSessionId = null, width = 100, height = 100)
+        val encodedThumb = SessionImageUrls.thumbnail("ws 1", "sess/1", image, width = 768, workerBase = "https://worker.lody.ai")
+        val encodedOriginal = SessionImageUrls.original("ws 1", "sess/1", image, workerBase = "https://worker.lody.ai")
+        assertEquals(
+            encodedOriginal,
+            SessionImageUrls.originalFromThumbnail(encodedThumb.toHttpUrl(), workerUrl)?.toString(),
+        )
+
+        val prefixedWorker = "https://edge.example.com/proxy".toHttpUrl()
+        val prefixedThumb = SessionImageUrls.thumbnail("ws-1", "s1", TurnImage("img1", "a.png", null, 10, 10), workerBase = "https://edge.example.com/proxy")
+        val prefixedOrig = SessionImageUrls.original("ws-1", "s1", TurnImage("img1", "a.png", null, 10, 10), workerBase = "https://edge.example.com/proxy")
+        assertEquals(
+            prefixedOrig,
+            SessionImageUrls.originalFromThumbnail(prefixedThumb.toHttpUrl(), prefixedWorker)?.toString(),
+        )
+
+        // Original URL itself and non-worker URLs return null.
+        assertNull(SessionImageUrls.originalFromThumbnail(encodedOriginal.toHttpUrl(), workerUrl))
+        assertNull(SessionImageUrls.originalFromThumbnail("https://evil.com/api/workspaces/w/session-images/s/i/thumbnail".toHttpUrl(), workerUrl))
+    }
+
+    @Test
+    fun thumbnailFailureCacheEnforcesTtlMaxEntriesAndClear() {
+        val cache = SessionThumbnailFailureCache(maxEntries = 2, ttlMs = 1_000L)
+        cache.markFailed("k1", nowMs = 100L)
+        assertTrue(cache.isMarkedFailed("k1", nowMs = 100L))
+        assertTrue(cache.isMarkedFailed("k1", nowMs = 1_099L))
+        assertFalse(cache.isMarkedFailed("k1", nowMs = 1_100L))
+
+        cache.markFailed("a", nowMs = 2_000L)
+        cache.markFailed("b", nowMs = 2_001L)
+        cache.markFailed("c", nowMs = 2_002L)
+        assertFalse(cache.isMarkedFailed("a", nowMs = 2_003L))
+        assertTrue(cache.isMarkedFailed("b", nowMs = 2_003L))
+        assertTrue(cache.isMarkedFailed("c", nowMs = 2_003L))
+
+        cache.clear()
+        assertFalse(cache.isMarkedFailed("b", nowMs = 2_003L))
+        assertFalse(cache.isMarkedFailed("c", nowMs = 2_003L))
+    }
+
     private fun stubContext(): Context {
         val field = Unsafe::class.java.getDeclaredField("theUnsafe")
         field.isAccessible = true

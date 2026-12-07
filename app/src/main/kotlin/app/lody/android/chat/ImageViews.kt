@@ -69,6 +69,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -108,7 +109,9 @@ import app.lody.android.runtime.TurnImage
 import app.lody.android.runtime.TurnItem
 import coil3.ImageLoader
 import coil3.compose.AsyncImagePainter
+import coil3.compose.asPainter
 import coil3.compose.rememberAsyncImagePainter
+import coil3.compose.rememberConstraintsSizeResolver
 import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
@@ -342,6 +345,9 @@ private fun ImageStack(images: List<TurnImage>, top: Int, onTop: (Int) -> Unit, 
 }
 
 /** A rounded card that loads one thumbnail (with immediate original fallback on transient/502 failure) and bounded Media backoff. */
+/** Delay before surfacing the spinner so disk/memory cache hits never flash loading chrome. */
+private const val LOADING_SPINNER_DELAY_MS = 150L
+
 @Composable
 private fun ImageCard(
     image: TurnImage, load: Boolean, scale: ContentScale, modifier: Modifier,
@@ -351,26 +357,32 @@ private fun ImageCard(
     val colors = LodyTheme.colors
     val context = LocalContext.current
     val imageLoader = lodyImageLoader()
-    var useOriginal by remember(image.id, sessionCtx, load) { mutableStateOf(false) }
+    val sizeResolver = rememberConstraintsSizeResolver()
     var retryAttempt by remember(image.id, sessionCtx, load) { mutableIntStateOf(0) }
 
     val currentTargetUrl: String?
+    val cachedPainter: Painter?
     val painter: AsyncImagePainter?
     val painterState: AsyncImagePainter.State?
     if (sessionCtx != null && load) {
         val thumbUrl = remember(image.id, sessionCtx) { sessionCtx.thumbnailUrl(image) }
-        val originalUrl = remember(image.id, sessionCtx) { sessionCtx.originalUrl(image) }
         val thumbMemKey = remember(image.id, sessionCtx) { sessionCtx.thumbnailMemoryKey(image) }
         val thumbDiskKey = remember(image.id, sessionCtx) { sessionCtx.thumbnailDiskKey(image) }
-        val originalDiskKey = remember(image.id, sessionCtx) { sessionCtx.originalDiskKey(image) }
-        val targetUrl = if (useOriginal) originalUrl else thumbUrl
-        val request = remember(image.id, sessionCtx, targetUrl, context) {
+        // Render memory hits synchronously on Frame 1 before AsyncImagePainter.onRemembered launches.
+        val initialPainter = remember(thumbMemKey, imageLoader, context) {
+            imageLoader.memoryCache
+                ?.get(MemoryCache.Key(thumbMemKey))
+                ?.image
+                ?.asPainter(context)
+        }
+        val request = remember(image.id, sessionCtx, thumbUrl, context, sizeResolver) {
             ImageRequest.Builder(context)
-                .data(targetUrl)
+                .data(thumbUrl)
+                .size(sizeResolver)
                 // Always key decoded bitmap under thumbMemKey so ZoomablePage hits frame-1 placeholder;
-                // on fallback to original, persist raw original bytes under originalDiskKey.
+                // SessionThumbnailFetcher transparently reuses/falls back to originalDiskKey on disk/network.
                 .memoryCacheKey(thumbMemKey)
-                .diskCacheKey(if (useOriginal) originalDiskKey else thumbDiskKey)
+                .diskCacheKey(thumbDiskKey)
                 .build()
         }
         val activePainter = rememberAsyncImagePainter(
@@ -379,38 +391,37 @@ private fun ImageCard(
             contentScale = scale,
         )
         val activeState by activePainter.state.collectAsState()
-        LaunchedEffect(activeState, targetUrl, useOriginal) {
+        LaunchedEffect(activeState, thumbUrl) {
             when (val state = activeState) {
                 is AsyncImagePainter.State.Success -> retryAttempt = 0
-                is AsyncImagePainter.State.Error -> if (state.result.request.data == targetUrl) {
-                    when (val action = nextImageErrorAction(state.result.throwable, useOriginal, retryAttempt)) {
-                        ImageLoadErrorAction.FallbackToOriginal -> {
-                            useOriginal = true
-                            retryAttempt = 0
-                        }
+                is AsyncImagePainter.State.Error -> if (state.result.request.data == thumbUrl) {
+                    when (val action = nextImageErrorAction(state.result.throwable, usingOriginal = true, retryAttempt)) {
                         is ImageLoadErrorAction.RetryAfter -> {
                             delay(action.delayMs)
                             retryAttempt = action.nextAttempt
                             activePainter.restart()
                         }
+                        ImageLoadErrorAction.FallbackToOriginal,
                         is ImageLoadErrorAction.Fail -> Unit
                     }
                 }
                 else -> Unit
             }
         }
-        currentTargetUrl = targetUrl
+        currentTargetUrl = thumbUrl
+        cachedPainter = initialPainter
         painter = activePainter
         painterState = activeState
     } else {
         currentTargetUrl = null
+        cachedPainter = null
         painter = null
         painterState = null
     }
 
     val errorState = (painterState as? AsyncImagePainter.State.Error)
         ?.takeIf { it.result.request.data == currentTargetUrl }
-    val errorAction = errorState?.let { nextImageErrorAction(it.result.throwable, useOriginal, retryAttempt) }
+    val errorAction = errorState?.let { nextImageErrorAction(it.result.throwable, usingOriginal = true, retryAttempt) }
     OnForegroundReturn {
         if (load && sessionCtx != null && errorAction is ImageLoadErrorAction.Fail && errorAction.retryable) {
             retryAttempt = 0
@@ -418,8 +429,19 @@ private fun ImageCard(
         }
     }
     val failed = sessionCtx == null || errorAction is ImageLoadErrorAction.Fail
-    val hasImage = painterState is AsyncImagePainter.State.Success
-    val loading = sessionCtx != null && load && !failed && !hasImage
+    val hasSuccess = painterState is AsyncImagePainter.State.Success
+    val displayPainter = if (hasSuccess || failed) painter else cachedPainter ?: painter
+    val hasImage = hasSuccess || (!failed && cachedPainter != null)
+    val rawLoading = sessionCtx != null && load && !failed && !hasImage
+    var showSpinner by remember(image.id, sessionCtx, load) { mutableStateOf(false) }
+    LaunchedEffect(rawLoading) {
+        if (rawLoading) {
+            delay(LOADING_SPINNER_DELAY_MS)
+            showSpinner = true
+        } else {
+            showSpinner = false
+        }
+    }
 
     val open = stringResource(R.string.chat_image_open)
     val action = if (onOpen != null && !(failed && compact)) {
@@ -431,10 +453,15 @@ private fun ImageCard(
         modifier.clip(CardShape).background(imageCardSurfaceColor(colors)).border(0.5.dp, colors.borderSubtle, CardShape).then(action),
         contentAlignment = Alignment.Center,
     ) {
-        if (painter != null) {
-            Image(painter = painter, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = scale)
+        if (displayPainter != null) {
+            Image(
+                painter = displayPainter,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize().then(sizeResolver),
+                contentScale = scale,
+            )
         }
-        if (showStatus && loading) CircularProgressIndicator(Modifier.size(LodyIconSize.md), strokeWidth = 2.dp, color = colors.iconSecondary)
+        if (showStatus && showSpinner) CircularProgressIndicator(Modifier.size(LodyIconSize.md), strokeWidth = 2.dp, color = colors.iconSecondary)
         if (showStatus && failed) {
             if (compact) {
                 Icon(LodyIcons.Alert, contentDescription = null, modifier = Modifier.size(LodyIconSize.lg), tint = colors.dangerDefault)
@@ -659,6 +686,15 @@ private fun ZoomablePage(image: ViewerImage, current: Boolean, onZoom: (Boolean)
     val imageLoader = lodyImageLoader()
     val data = image.data
     var retryAttempt by remember(image.id, data) { mutableIntStateOf(0) }
+    val cachedPainter = remember(image.id, image.memoryCacheKey, image.placeholderMemoryCacheKey, imageLoader, context, image.available) {
+        if (!image.available) null
+        else {
+            val cache = imageLoader.memoryCache
+            val hit = image.memoryCacheKey?.let { cache?.get(MemoryCache.Key(it))?.image }
+                ?: image.placeholderMemoryCacheKey?.let { cache?.get(MemoryCache.Key(it))?.image }
+            hit?.asPainter(context)
+        }
+    }
     val painter: AsyncImagePainter?
     val state: AsyncImagePainter.State?
     if (image.available && data != null) {
@@ -720,10 +756,21 @@ private fun ZoomablePage(image: ViewerImage, current: Boolean, onZoom: (Boolean)
             painter?.restart()
         }
     }
-    val hasImage = state?.painter != null
+    val hasPainter = state?.painter != null
     val terminalError = errorState != null && (!image.autoRetry || errorAction is ImageLoadErrorAction.Fail)
-    val failed = !image.available || (terminalError && !hasImage)
-    val loading = image.available && !failed && !hasImage && !terminalError
+    val displayPainter = if (hasPainter || terminalError) painter else cachedPainter ?: painter
+    val hasImage = hasPainter || (!terminalError && cachedPainter != null)
+    val failed = !image.available || (terminalError && !hasPainter)
+    val rawLoading = image.available && !failed && !hasImage && !terminalError
+    var showSpinner by remember(image.id, data) { mutableStateOf(false) }
+    LaunchedEffect(rawLoading) {
+        if (rawLoading) {
+            delay(LOADING_SPINNER_DELAY_MS)
+            showSpinner = true
+        } else {
+            showSpinner = false
+        }
+    }
 
     var scale by remember(image.id) { mutableFloatStateOf(1f) }
     var offset by remember(image.id) { mutableStateOf(Offset.Zero) }
@@ -755,9 +802,9 @@ private fun ZoomablePage(image: ViewerImage, current: Boolean, onZoom: (Boolean)
                 .transformable(transform, canPan = { scale > 1.01f }),
             contentAlignment = Alignment.Center,
         ) {
-            if (painter != null) {
+            if (displayPainter != null) {
                 Image(
-                    painter = painter,
+                    painter = displayPainter,
                     contentDescription = image.fileName,
                     modifier = Modifier.fillMaxSize().graphicsLayer {
                         scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y
@@ -765,7 +812,7 @@ private fun ZoomablePage(image: ViewerImage, current: Boolean, onZoom: (Boolean)
                     contentScale = ContentScale.Fit,
                 )
             }
-            if (loading) CircularProgressIndicator(color = Color.White)
+            if (showSpinner) CircularProgressIndicator(color = Color.White)
             if (failed) {
                 Text(
                     stringResource(R.string.chat_image_failed),
