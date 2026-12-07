@@ -101,7 +101,7 @@ class LodyImageLoaderPipelineTest {
             assertFalse(unverifiedErr.readRetryable)
             assertFalse(isRetryableImageError(unverifiedErr))
             assertFalse(shouldFallbackToOriginal(unverifiedErr))
-            assertEquals(ImageLoadErrorAction.Fail(retryable = false), nextImageErrorAction(unverifiedErr, usingOriginal = false, retryAttempt = 0))
+            assertEquals(ImageLoadErrorAction.Fail(retryable = false), nextImageErrorAction(unverifiedErr, retryAttempt = 0))
             assertEquals(0, server.requestCount)
 
             // 2. Authenticated 302 redirect rejects without following or wrapping.
@@ -114,7 +114,7 @@ class LodyImageLoaderPipelineTest {
             assertFalse(redirectErr.readRetryable)
             assertFalse(isRetryableImageError(redirectErr))
             assertFalse(shouldFallbackToOriginal(redirectErr))
-            assertEquals(ImageLoadErrorAction.Fail(retryable = false), nextImageErrorAction(redirectErr, usingOriginal = false, retryAttempt = 0))
+            assertEquals(ImageLoadErrorAction.Fail(retryable = false), nextImageErrorAction(redirectErr, retryAttempt = 0))
 
             // 3. Authenticated oversized body triggers fail-closed image_too_large.
             server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(ByteArray(128) { 1 })))
@@ -125,16 +125,16 @@ class LodyImageLoaderPipelineTest {
             assertFalse(tooLargeErr.readRetryable)
             assertFalse(isRetryableImageError(tooLargeErr))
             assertFalse(shouldFallbackToOriginal(tooLargeErr))
-            assertEquals(ImageLoadErrorAction.Fail(retryable = false), nextImageErrorAction(tooLargeErr, usingOriginal = false, retryAttempt = 0))
+            assertEquals(ImageLoadErrorAction.Fail(retryable = false), nextImageErrorAction(tooLargeErr, retryAttempt = 0))
 
-            // 4. Authenticated HTTP 502 surfaces HttpException(502) and immediately falls back to original.
+            // 4. Authenticated HTTP 502 surfaces HttpException(502), supports thumbnail fallback, and retries with Media backoff.
             server.enqueue(MockResponse().setResponseCode(502).setBody("Failed to resize image"))
             val err502 = imageLoader.execute(ImageRequest.Builder(context).data(authThumbUrl).build()) as ErrorResult
             val http502 = err502.throwable
             assertTrue("Expected HttpException, got $http502", http502 is HttpException)
             assertEquals(502, (http502 as HttpException).response.code)
             assertTrue(shouldFallbackToOriginal(http502))
-            assertEquals(ImageLoadErrorAction.FallbackToOriginal, nextImageErrorAction(http502, usingOriginal = false, retryAttempt = 0))
+            assertEquals(ImageLoadErrorAction.RetryAfter(1_000L, 1), nextImageErrorAction(http502, retryAttempt = 0))
 
             // 5. Authenticated HTTP 404 surfaces HttpException(404) and stops immediately without fallback or retry.
             server.enqueue(MockResponse().setResponseCode(404))
@@ -144,7 +144,7 @@ class LodyImageLoaderPipelineTest {
             assertEquals(404, (http404 as HttpException).response.code)
             assertFalse(shouldFallbackToOriginal(http404))
             assertFalse(isRetryableImageError(http404))
-            assertEquals(ImageLoadErrorAction.Fail(retryable = false), nextImageErrorAction(http404, usingOriginal = false, retryAttempt = 0))
+            assertEquals(ImageLoadErrorAction.Fail(retryable = false), nextImageErrorAction(http404, retryAttempt = 0))
         } finally {
             imageLoader.shutdown()
             server.shutdown()

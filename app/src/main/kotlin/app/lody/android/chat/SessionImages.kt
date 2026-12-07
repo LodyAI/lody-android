@@ -65,7 +65,6 @@ internal fun shouldFallbackToOriginal(throwable: Throwable): Boolean = when (thr
 }
 
 internal sealed interface ImageLoadErrorAction {
-    data object FallbackToOriginal : ImageLoadErrorAction
     data class RetryAfter(val delayMs: Long, val nextAttempt: Int) : ImageLoadErrorAction
     data class Fail(val retryable: Boolean) : ImageLoadErrorAction
 }
@@ -73,13 +72,9 @@ internal sealed interface ImageLoadErrorAction {
 /** Computes the next bounded Media backoff action after an image request error. */
 internal fun nextImageErrorAction(
     error: Throwable,
-    usingOriginal: Boolean,
     retryAttempt: Int,
     policy: ReadBackoffPolicy = ReadBackoffPolicy.Media,
 ): ImageLoadErrorAction {
-    if (!usingOriginal && shouldFallbackToOriginal(error)) {
-        return ImageLoadErrorAction.FallbackToOriginal
-    }
     if (!isRetryableImageError(error)) {
         return ImageLoadErrorAction.Fail(retryable = false)
     }

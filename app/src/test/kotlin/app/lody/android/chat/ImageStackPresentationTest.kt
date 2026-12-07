@@ -59,68 +59,50 @@ class ImageStackPresentationTest {
 
     private fun runPolicySequence(
         policy: ReadBackoffPolicy = ReadBackoffPolicy.Media,
-        fetch: (usingOriginal: Boolean) -> ProbeOutcome,
-    ): Triple<List<String>, List<Long>, Boolean?> {
-        val targets = mutableListOf<String>()
+        fetch: (attempt: Int) -> ProbeOutcome,
+    ): Triple<Int, List<Long>, Boolean?> {
+        var attempts = 0
         val delays = mutableListOf<Long>()
-        var usingOriginal = false
         var retryAttempt = 0
         while (true) {
-            targets += if (usingOriginal) "original" else "thumbnail"
-            when (val result = fetch(usingOriginal)) {
-                ProbeOutcome.Success -> return Triple(targets, delays, null)
+            when (val result = fetch(attempts++)) {
+                ProbeOutcome.Success -> return Triple(attempts, delays, null)
                 is ProbeOutcome.Failure -> when (
-                    val action = nextImageErrorAction(result.error, usingOriginal, retryAttempt, policy)
+                    val action = nextImageErrorAction(result.error, retryAttempt, policy)
                 ) {
-                    ImageLoadErrorAction.FallbackToOriginal -> {
-                        usingOriginal = true
-                        retryAttempt = 0
-                    }
                     is ImageLoadErrorAction.RetryAfter -> {
                         delays += action.delayMs
                         retryAttempt = action.nextAttempt
                     }
-                    is ImageLoadErrorAction.Fail -> return Triple(targets, delays, action.retryable)
+                    is ImageLoadErrorAction.Fail -> return Triple(attempts, delays, action.retryable)
                 }
             }
         }
     }
 
     @Test
-    fun thumbnail502FallsBackToOriginalImmediatelyWithoutBackoff() {
-        val (targets, delays, failedRetryable) = runPolicySequence { usingOriginal ->
-            if (!usingOriginal) ProbeOutcome.Failure(HttpException(NetworkResponse(code = 502)))
-            else ProbeOutcome.Success
-        }
-
-        assertEquals(listOf("thumbnail", "original"), targets)
-        assertTrue("Immediate fallback must not sleep: $delays", delays.isEmpty())
-        assertEquals(null, failedRetryable)
+    fun thumbnail502SupportsPipelineFallbackContract() {
+        assertTrue(shouldFallbackToOriginal(HttpException(NetworkResponse(code = 502))))
+        assertTrue(shouldFallbackToOriginal(HttpException(NetworkResponse(code = 503))))
+        assertTrue(shouldFallbackToOriginal(IOException("timeout")))
     }
 
     @Test
-    fun transientOutageRetriesOriginalOnlyWithoutTwoXAmplification() {
-        var originalCalls = 0
-        val (targets, delays, failedRetryable) = runPolicySequence { usingOriginal ->
-            if (!usingOriginal) {
-                ProbeOutcome.Failure(HttpException(NetworkResponse(code = 503)))
-            } else {
-                originalCalls++
-                if (originalCalls < 3) ProbeOutcome.Failure(IOException("timeout"))
-                else ProbeOutcome.Success
-            }
+    fun transientOutageRetriesWithBoundedMediaBackoff() {
+        val (attempts, delays, failedRetryable) = runPolicySequence { attempt ->
+            if (attempt < 2) ProbeOutcome.Failure(IOException("timeout"))
+            else ProbeOutcome.Success
         }
 
-        // Attempt 0 tries thumb then original; retries 1 & 2 hit original only (no 2x thumb+original).
-        assertEquals(listOf("thumbnail", "original", "original", "original"), targets)
+        assertEquals(3, attempts)
         assertEquals(listOf(1_000L, 2_000L), delays)
         assertEquals(null, failedRetryable)
 
         // Exhausting all Media delays ends in a retryable failure ready for foreground re-arm.
-        val (exhaustedTargets, exhaustedDelays, retryableAfterExhaustion) = runPolicySequence {
+        val (exhaustedAttempts, exhaustedDelays, retryableAfterExhaustion) = runPolicySequence {
             ProbeOutcome.Failure(IOException("offline"))
         }
-        assertEquals("thumbnail", exhaustedTargets.first())
+        assertEquals(6, exhaustedAttempts)
         assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L), exhaustedDelays)
         assertEquals(true, retryableAfterExhaustion)
     }
@@ -136,8 +118,8 @@ class ImageStackPresentationTest {
             "decode" to IllegalStateException("corrupt_image"),
         )
         for ((tag, failure) in permanentErrors) {
-            val (targets, delays, failedRetryable) = runPolicySequence { ProbeOutcome.Failure(failure) }
-            assertEquals("tag=$tag must make only 1 request", listOf("thumbnail"), targets)
+            val (attempts, delays, failedRetryable) = runPolicySequence { ProbeOutcome.Failure(failure) }
+            assertEquals("tag=$tag must make only 1 request", 1, attempts)
             assertTrue("tag=$tag must not sleep: $delays", delays.isEmpty())
             assertEquals("tag=$tag must not be retryable", false, failedRetryable)
             assertFalse("tag=$tag isRetryableImageError", isRetryableImageError(failure))
