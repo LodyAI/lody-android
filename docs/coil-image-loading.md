@@ -10,7 +10,7 @@
 
 | 维度 | 管道 A：公开头像 & 仓库图标 | 管道 B：会话远端图片（用户/Agent） | 管道 C：Composer 本地待上传图片 |
 | :--- | :--- | :--- | :--- |
-| **核心文件** | [`Avatar.kt`](../app/src/main/kotlin/app/lody/android/home/Avatar.kt)<br>[`AvatarDiskCache.kt`](../app/src/main/kotlin/app/lody/android/home/AvatarDiskCache.kt)<br>[`RepositoryIcon.kt`](../app/src/main/kotlin/app/lody/android/home/RepositoryIcon.kt) | [`SessionImages.kt`](../app/src/main/kotlin/app/lody/android/chat/SessionImages.kt)<br>[`ImageViews.kt`](../app/src/main/kotlin/app/lody/android/chat/ImageViews.kt) | [`ComposerAttachments.kt`](../app/src/main/kotlin/app/lody/android/chat/ComposerAttachments.kt)（`LocalAttachmentImages`） |
+| **核心文件** | [`Avatar.kt`](../app/src/main/kotlin/app/lody/android/home/Avatar.kt)<br>`AvatarDiskCache.kt`（已移除）<br>[`RepositoryIcon.kt`](../app/src/main/kotlin/app/lody/android/home/RepositoryIcon.kt) | [`SessionImages.kt`](../app/src/main/kotlin/app/lody/android/chat/SessionImages.kt)<br>[`ImageViews.kt`](../app/src/main/kotlin/app/lody/android/chat/ImageViews.kt) | [`ComposerAttachments.kt`](../app/src/main/kotlin/app/lody/android/chat/ComposerAttachments.kt)（`LocalAttachmentImages`） |
 | **数据源 / 网络** | `HttpURLConnection`（仅 HTTPS、禁跨协议重定向、2 MiB 上限） | `OkHttpClient` + `AccountController.withVerifiedAccount`（禁重定向、无 Cookie、32 MiB 上限） | 本地 `ContentResolver`（`content://` URI） |
 | **内存缓存** | `LruCache(48)`（按条数计） | `LruCache` 48 MiB 位图 + 16 MiB 原图字节 | `LruCache` 12 MiB 缩略图 + 32 MiB 大图 |
 | **磁盘缓存** | `avatars-v1`（16 MiB / 128 文件，24h SWR） | 无 | 无 |
