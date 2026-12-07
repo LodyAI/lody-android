@@ -1,9 +1,5 @@
 package app.lody.android.chat
 
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.ImageBitmapConfig
-import androidx.compose.ui.graphics.colorspace.ColorSpace
-import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import app.lody.android.auth.AuthFailure
@@ -11,15 +7,19 @@ import app.lody.android.designsystem.LodyDarkColors
 import app.lody.android.designsystem.LodyElevations
 import app.lody.android.designsystem.LodyLightColors
 import app.lody.android.designsystem.composeRadius
-import app.lody.android.runtime.RuntimeScope
-import app.lody.android.runtime.TurnImage
-import kotlinx.coroutines.test.runTest
+import app.lody.android.images.PermanentImageFetchException
+import app.lody.android.runtime.ReadBackoffPolicy
+import coil3.annotation.ExperimentalCoilApi
+import coil3.network.HttpException
+import coil3.network.NetworkResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
+@OptIn(ExperimentalCoilApi::class)
 class ImageStackPresentationTest {
     @Test
     fun stackCardsUseAnOpaqueSurfaceDistinctFromTheCanvas() {
@@ -52,116 +52,96 @@ class ImageStackPresentationTest {
         assertEquals(LodyDarkColors.shadowSm, card.color(LodyDarkColors))
     }
 
-    private fun fakeBitmap(w: Int = 10, h: Int = 10): ImageBitmap = object : ImageBitmap {
-        override val width: Int = w
-        override val height: Int = h
-        override val config: ImageBitmapConfig = ImageBitmapConfig.Argb8888
-        override val colorSpace: ColorSpace = ColorSpaces.Srgb
-        override val hasAlpha: Boolean = true
-        override fun readPixels(buffer: IntArray, startX: Int, startY: Int, width: Int, height: Int, bufferOffset: Int, stride: Int) {}
-        override fun prepareToDraw() {}
+    private sealed interface ProbeOutcome {
+        data object Success : ProbeOutcome
+        data class Failure(val error: Throwable) : ProbeOutcome
     }
 
-    @Test
-    fun thumbnail502FallsBackToOriginalImmediatelyWithoutBackoff() = runTest {
-        val scope = RuntimeScope("acct-img-502", "ws-img-502")
-        val image = TurnImage("img-502", "shot.png", null, 600, 400)
-        val widths = mutableListOf<Int?>()
+    private fun runPolicySequence(
+        policy: ReadBackoffPolicy = ReadBackoffPolicy.Media,
+        fetch: (usingOriginal: Boolean) -> ProbeOutcome,
+    ): Triple<List<String>, List<Long>, Boolean?> {
+        val targets = mutableListOf<String>()
         val delays = mutableListOf<Long>()
-        val expected = fakeBitmap()
-        val source = SessionImageSource(
-            reader = SessionImageReader { _, _, _, width ->
-                widths += width
-                if (width != null) throw SessionImageFailure.http(502)
-                byteArrayOf(1, 2, 3)
-            },
-            scope = scope,
-            sessionId = "s-502",
-            sleep = { delays += it },
-            decodeImage = { _, _ -> expected },
-        )
-
-        assertEquals(expected, source.bitmap(image, full = false))
-        assertEquals(listOf(768, null), widths)
-        assertTrue("Immediate fallback must not sleep: $delays", delays.isEmpty())
+        var usingOriginal = false
+        var retryAttempt = 0
+        while (true) {
+            targets += if (usingOriginal) "original" else "thumbnail"
+            when (val result = fetch(usingOriginal)) {
+                ProbeOutcome.Success -> return Triple(targets, delays, null)
+                is ProbeOutcome.Failure -> when (
+                    val action = nextImageErrorAction(result.error, usingOriginal, retryAttempt, policy)
+                ) {
+                    ImageLoadErrorAction.FallbackToOriginal -> {
+                        usingOriginal = true
+                        retryAttempt = 0
+                    }
+                    is ImageLoadErrorAction.RetryAfter -> {
+                        delays += action.delayMs
+                        retryAttempt = action.nextAttempt
+                    }
+                    is ImageLoadErrorAction.Fail -> return Triple(targets, delays, action.retryable)
+                }
+            }
+        }
     }
 
     @Test
-    fun transientOutageRetriesOriginalOnlyWithoutTwoXAmplification() = runTest {
-        val scope = RuntimeScope("acct-img-retry", "ws-img-retry")
-        val image = TurnImage("img-retry", "shot.png", null, 600, 400)
-        val widths = mutableListOf<Int?>()
-        val delays = mutableListOf<Long>()
-        val expected = fakeBitmap()
-        var originalCalls = 0
-        val source = SessionImageSource(
-            reader = SessionImageReader { _, _, _, width ->
-                widths += width
-                if (width != null) throw SessionImageFailure.http(503)
-                originalCalls++
-                if (originalCalls < 3) throw SessionImageFailure.network()
-                byteArrayOf(4, 5, 6)
-            },
-            scope = scope,
-            sessionId = "s-retry",
-            sleep = { delays += it },
-            decodeImage = { _, _ -> expected },
-        )
-
-        assertEquals(expected, source.bitmap(image, full = false))
-        // Attempt 0 tries thumb then original; retries 1 & 2 hit original only (no 2x thumb+original).
-        assertEquals(listOf(768, null, null, null), widths)
-        assertEquals(listOf(1_000L, 2_000L), delays)
-    }
-
-    @Test
-    fun permanentImageFailuresStopOnFirstAttemptWithoutSleeping() = runTest {
-        val scope = RuntimeScope("acct-img-perm", "ws-img-perm")
-        val permanentErrors = listOf(
-            "http404" to SessionImageFailure.http(404),
-            "http403" to SessionImageFailure.http(403),
-            "debug" to SessionImageFailure.debug(),
-            "tooLarge" to SessionImageFailure.tooLarge(),
-            "authExpired" to AuthFailure("auth_expired"),
-        )
-        for ((tag, failure) in permanentErrors) {
-            val widths = mutableListOf<Int?>()
-            val delays = mutableListOf<Long>()
-            val source = SessionImageSource(
-                reader = SessionImageReader { _, _, _, width ->
-                    widths += width
-                    throw failure
-                },
-                scope = scope,
-                sessionId = "s-$tag",
-                sleep = { delays += it },
-                decodeImage = { _, _ -> fakeBitmap() },
-            )
-            val thrown = runCatching { source.bitmap(TurnImage("img-$tag", "a.png", null, 10, 10), full = false) }.exceptionOrNull()
-            assertEquals("tag=$tag", failure, thrown)
-            assertEquals("tag=$tag must make only 1 request", listOf(768), widths)
-            assertTrue("tag=$tag must not sleep: $delays", delays.isEmpty())
+    fun thumbnail502FallsBackToOriginalImmediatelyWithoutBackoff() {
+        val (targets, delays, failedRetryable) = runPolicySequence { usingOriginal ->
+            if (!usingOriginal) ProbeOutcome.Failure(HttpException(NetworkResponse(code = 502)))
+            else ProbeOutcome.Success
         }
 
-        // Corrupt image bytes fail decode once without retrying.
-        val decodeWidths = mutableListOf<Int?>()
-        val decodeDelays = mutableListOf<Long>()
-        val corruptSource = SessionImageSource(
-            reader = SessionImageReader { _, _, _, width ->
-                decodeWidths += width
-                byteArrayOf(0, 1)
-            },
-            scope = scope,
-            sessionId = "s-decode",
-            sleep = { decodeDelays += it },
-            decodeImage = { _, _ -> null },
+        assertEquals(listOf("thumbnail", "original"), targets)
+        assertTrue("Immediate fallback must not sleep: $delays", delays.isEmpty())
+        assertEquals(null, failedRetryable)
+    }
+
+    @Test
+    fun transientOutageRetriesOriginalOnlyWithoutTwoXAmplification() {
+        var originalCalls = 0
+        val (targets, delays, failedRetryable) = runPolicySequence { usingOriginal ->
+            if (!usingOriginal) {
+                ProbeOutcome.Failure(HttpException(NetworkResponse(code = 503)))
+            } else {
+                originalCalls++
+                if (originalCalls < 3) ProbeOutcome.Failure(IOException("timeout"))
+                else ProbeOutcome.Success
+            }
+        }
+
+        // Attempt 0 tries thumb then original; retries 1 & 2 hit original only (no 2x thumb+original).
+        assertEquals(listOf("thumbnail", "original", "original", "original"), targets)
+        assertEquals(listOf(1_000L, 2_000L), delays)
+        assertEquals(null, failedRetryable)
+
+        // Exhausting all Media delays ends in a retryable failure ready for foreground re-arm.
+        val (exhaustedTargets, exhaustedDelays, retryableAfterExhaustion) = runPolicySequence {
+            ProbeOutcome.Failure(IOException("offline"))
+        }
+        assertEquals("thumbnail", exhaustedTargets.first())
+        assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L), exhaustedDelays)
+        assertEquals(true, retryableAfterExhaustion)
+    }
+
+    @Test
+    fun permanentImageFailuresStopOnFirstAttemptWithoutSleeping() {
+        val permanentErrors = listOf(
+            "http404" to HttpException(NetworkResponse(code = 404)),
+            "http403" to HttpException(NetworkResponse(code = 403)),
+            "debug" to PermanentImageFetchException("debug"),
+            "tooLarge" to PermanentImageFetchException("image_too_large"),
+            "authExpired" to AuthFailure("auth_expired"),
+            "decode" to IllegalStateException("corrupt_image"),
         )
-        val decodeError = runCatching {
-            corruptSource.bitmap(TurnImage("img-decode", "bad.png", null, 10, 10), full = false)
-        }.exceptionOrNull() as? SessionImageFailure
-        assertEquals("decode", decodeError?.code)
-        assertFalse(decodeError!!.readRetryable)
-        assertEquals(listOf(768), decodeWidths)
-        assertTrue(decodeDelays.isEmpty())
+        for ((tag, failure) in permanentErrors) {
+            val (targets, delays, failedRetryable) = runPolicySequence { ProbeOutcome.Failure(failure) }
+            assertEquals("tag=$tag must make only 1 request", listOf("thumbnail"), targets)
+            assertTrue("tag=$tag must not sleep: $delays", delays.isEmpty())
+            assertEquals("tag=$tag must not be retryable", false, failedRetryable)
+            assertFalse("tag=$tag isRetryableImageError", isRetryableImageError(failure))
+            assertFalse("tag=$tag shouldFallbackToOriginal", shouldFallbackToOriginal(failure))
+        }
     }
 }

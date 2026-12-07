@@ -354,5 +354,86 @@ class AccountControllerTest {
   assertNull(encryptedGrant.saved)
  }
 
+ @Test fun authSnapshotTracksAuthStatePlaintextModesAndDegradation()=runTest {
+  val cachedAccount=Account(
+   "user",
+   "Cached",
+   listOf(
+    Workspace("ws-plain","Plain",contentMode=WorkspaceContentMode.PLAINTEXT),
+    Workspace("ws-e2ee","Secret",contentMode=WorkspaceContentMode.E2EE),
+   ),
+  )
+  val response=CompletableDeferred<Account>()
+  var modeCalls=0
+  val degraded=mutableListOf<Unit>()
+  var localClears=0
+  val api=object:Api(){
+   override suspend fun account(credential:Credential)=response.await()
+   override suspend fun workspaceModes(credential:Credential,workspaces:List<Workspace>):List<Workspace>{
+    modeCalls++
+    return listOf(
+     Workspace("ws-plain","Plain",contentMode=WorkspaceContentMode.E2EE,genesisHash="g1"),
+     Workspace("ws-e2ee","Secret",contentMode=WorkspaceContentMode.E2EE),
+    )
+   }
+  }
+  val controller=AccountController(api,Store(Credential("saved-token")),backgroundScope,Context(AccountContext(cachedAccount,"ws-plain")))
+   .also{
+    it.onWorkspaceModeDegraded={degraded.add(Unit)}
+    it.onClearLocal={localClears++}
+   }
 
+  val restoring=controller.restore();runCurrent()
+  // Offline cached account must never authorize authenticated image loads.
+  assertNull(controller.authSnapshot())
+  response.complete(cachedAccount);restoring.join()
+
+  val session=controller.authSnapshot()
+  assertNotNull(session)
+  assertFalse(session.toString().contains("saved-token"))
+  assertEquals("user",session!!.accountId)
+  assertEquals("saved-token",session.token)
+  assertEquals(setOf("ws-plain"),session.plaintextWorkspaceIds)
+  // Same-account restore without workspace degradation retains disk cache.
+  assertEquals(0,degraded.size)
+  assertEquals(0,localClears)
+
+  // Plaintext -> E2EE transition on mode refresh removes workspace and notifies degradation cleanup.
+  controller.refreshWorkspaceModes().join()
+  assertEquals(1,modeCalls)
+  assertEquals(emptySet<String>(),controller.authSnapshot()?.plaintextWorkspaceIds)
+  assertEquals(1,degraded.size)
+
+  // Logout clears authSnapshot immediately.
+  controller.logout().join()
+  assertNull(controller.authSnapshot())
+  assertTrue(localClears>0)
+ }
+
+ @Test fun forgetWorkspaceAndMissingCredentialsClearAuthSnapshotAndTriggerDegradation()=runTest {
+  val degraded=mutableListOf<Unit>()
+  val api=object:Api(){
+   override suspend fun account(credential:Credential)=Account(
+    "user",
+    "Fixture",
+    listOf(
+     Workspace("ws-a","A",contentMode=WorkspaceContentMode.PLAINTEXT),
+     Workspace("ws-b","B",contentMode=WorkspaceContentMode.PLAINTEXT),
+    ),
+   )
+  }
+  val controller=AccountController(api,Store(Credential("tok")),backgroundScope).also{it.onWorkspaceModeDegraded={degraded.add(Unit)}}
+  controller.restore().join()
+  assertEquals(setOf("ws-a","ws-b"),controller.authSnapshot()?.plaintextWorkspaceIds)
+  assertEquals(0,degraded.size)
+
+  controller.forgetWorkspace(RuntimeScope("user","ws-a")){}
+  assertEquals(setOf("ws-b"),controller.authSnapshot()?.plaintextWorkspaceIds)
+  assertEquals(1,degraded.size)
+
+  val missingStore=AccountController(api,Store(null),backgroundScope).also{it.onWorkspaceModeDegraded={degraded.add(Unit)}}
+  missingStore.restore().join()
+  assertNull(missingStore.authSnapshot())
+  assertEquals(2,degraded.size)
+ }
 }

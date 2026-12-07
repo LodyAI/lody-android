@@ -68,15 +68,6 @@ class ComposerAttachmentsTest {
         assertNull(imagePreviewSelection(mixed, "missing", { it.id }, { it.image }))
     }
 
-    @Test fun bitmapCacheGuardProtectsAgainstOversizedEntries() {
-        val fullCap = 32 * 1024 * 1024
-        assertEquals(384 * 288 * 4, LocalAttachmentImages.bitmapByteSize(384, 288))
-        assertTrue(LocalAttachmentImages.shouldCacheBitmap(384, 288, 12 * 1024 * 1024))
-        assertTrue(LocalAttachmentImages.shouldCacheBitmap(3000, 2000, fullCap))
-        assertFalse(LocalAttachmentImages.shouldCacheBitmap(4096, 3072, fullCap))
-        assertFalse(LocalAttachmentImages.shouldCacheBitmap(0, 100, fullCap))
-    }
-
     @Test fun imageExtensionMapsAllSupportedMimes() {
         assertEquals("jpg", imageExtensionForMime("image/jpeg"))
         assertEquals("webp", imageExtensionForMime("image/webp"))

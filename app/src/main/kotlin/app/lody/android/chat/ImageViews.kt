@@ -51,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -66,7 +67,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -102,12 +102,20 @@ import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.designsystem.shadow
-import app.lody.android.runtime.ReadBackoffPolicy
+import app.lody.android.images.lodyImageLoader
+import app.lody.android.images.readCachedOriginalBytes
 import app.lody.android.runtime.TurnImage
 import app.lody.android.runtime.TurnItem
-import app.lody.android.runtime.isRetryableRead
+import coil3.ImageLoader
+import coil3.compose.AsyncImagePainter
+import coil3.compose.rememberAsyncImagePainter
+import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.size.Scale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -166,30 +174,31 @@ private val AttachmentTileHeight = 76.dp
 
 /**
  * A picture the device still holds from the picker: the same compact tile as [AttachmentImageTile],
- * drawn through [LocalAttachmentImages] while the upload is on its way (iOS `ChatImageCell`'s
- * `localImageURI`). Bytes that cannot be read hand the slot to [fallback], the name + kind chip.
+ * drawn through Coil 3 while the upload is on its way (iOS `ChatImageCell`'s `localImageURI`).
+ * Bytes that cannot be read hand the slot to [fallback], the name + kind chip.
  */
 @Composable
 internal fun LocalAttachmentImageTile(
     uri: String, name: String, modifier: Modifier = Modifier, fallback: @Composable () -> Unit, onClick: () -> Unit,
 ) {
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
     val parsed = remember(uri) { Uri.parse(uri) }
-    var bitmap by remember(uri) { mutableStateOf(LocalAttachmentImages.cached(parsed, full = false)) }
-    var failed by remember(uri) { mutableStateOf(false) }
-    LaunchedEffect(uri) {
-        if (bitmap != null) return@LaunchedEffect
-        failed = false
-        bitmap = try {
-            LocalAttachmentImages.bitmap(resolver, parsed, full = false)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            failed = true
-            null
-        }
+    val request = remember(parsed, context) {
+        ImageRequest.Builder(context)
+            .data(parsed)
+            .size(LocalAttachmentImages.THUMBNAIL_MAX_SIDE, LocalAttachmentImages.THUMBNAIL_MAX_SIDE)
+            .memoryCacheKey(localAttachmentThumbKey(parsed))
+            .diskCachePolicy(CachePolicy.DISABLED)
+            .build()
     }
-    if (failed) { fallback(); return }
+    val painter = rememberAsyncImagePainter(
+        model = request,
+        imageLoader = lodyImageLoader(),
+        contentScale = ContentScale.Crop,
+    )
+    val state by painter.state.collectAsState()
+    if (state is AsyncImagePainter.State.Error) { fallback(); return }
+    val ready = state is AsyncImagePainter.State.Success
     val label = stringResource(R.string.chat_image_label, name)
     val open = stringResource(R.string.chat_image_open)
     Box(
@@ -199,11 +208,11 @@ internal fun LocalAttachmentImageTile(
             .background(imageCardSurfaceColor(LodyTheme.colors))
             .border(0.5.dp, LodyTheme.colors.borderSubtle, CardShape)
             .semantics { contentDescription = label }
-            .clickable(enabled = bitmap != null, onClickLabel = open, role = Role.Image, onClick = onClick),
+            .clickable(enabled = ready, onClickLabel = open, role = Role.Image, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        if (bitmap == null) CircularProgressIndicator(Modifier.size(LodyIconSize.md), strokeWidth = 2.dp, color = LodyTheme.colors.iconSecondary)
+        Image(painter = painter, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (!ready) CircularProgressIndicator(Modifier.size(LodyIconSize.md), strokeWidth = 2.dp, color = LodyTheme.colors.iconSecondary)
     }
 }
 
@@ -332,26 +341,86 @@ private fun ImageStack(images: List<TurnImage>, top: Int, onTop: (Int) -> Unit, 
     }
 }
 
-/** A rounded card that loads one thumbnail with bounded exponential backoff via [SessionImageSource]. */
+/** A rounded card that loads one thumbnail (with immediate original fallback on transient/502 failure) and bounded Media backoff. */
 @Composable
 private fun ImageCard(
     image: TurnImage, load: Boolean, scale: ContentScale, modifier: Modifier,
     compact: Boolean = false, showStatus: Boolean = true, onOpen: (() -> Unit)? = null,
 ) {
-    val source = LocalSessionImages.current
+    val sessionCtx = LocalSessionImageContext.current
     val colors = LodyTheme.colors
-    val loaded = rememberAutoRefresh(
-        image.id,
-        source,
-        enabled = load && source != null,
-        initial = source?.cached(image, full = false),
-        policy = ReadBackoffPolicy.None,
-        onError = { AutoRefreshOutcome.Failed(Unit, retryable = it.isRetryableRead()) },
-    ) {
-        AutoRefreshOutcome.Ready(source!!.bitmap(image, full = false))
+    val context = LocalContext.current
+    val imageLoader = lodyImageLoader()
+    var useOriginal by remember(image.id, sessionCtx) { mutableStateOf(false) }
+    var retryAttempt by remember(image.id, sessionCtx) { mutableIntStateOf(0) }
+
+    val currentTargetUrl: String?
+    val painter: AsyncImagePainter?
+    val painterState: AsyncImagePainter.State?
+    if (sessionCtx != null && load) {
+        val thumbUrl = remember(image.id, sessionCtx) { sessionCtx.thumbnailUrl(image) }
+        val originalUrl = remember(image.id, sessionCtx) { sessionCtx.originalUrl(image) }
+        val thumbMemKey = remember(image.id, sessionCtx) { sessionCtx.thumbnailMemoryKey(image) }
+        val thumbDiskKey = remember(image.id, sessionCtx) { sessionCtx.thumbnailDiskKey(image) }
+        val originalDiskKey = remember(image.id, sessionCtx) { sessionCtx.originalDiskKey(image) }
+        val targetUrl = if (useOriginal) originalUrl else thumbUrl
+        val request = remember(image.id, sessionCtx, targetUrl, context) {
+            ImageRequest.Builder(context)
+                .data(targetUrl)
+                // Always key decoded bitmap under thumbMemKey so ZoomablePage hits frame-1 placeholder;
+                // on fallback to original, persist raw original bytes under originalDiskKey.
+                .memoryCacheKey(thumbMemKey)
+                .diskCacheKey(if (useOriginal) originalDiskKey else thumbDiskKey)
+                .build()
+        }
+        val activePainter = rememberAsyncImagePainter(
+            model = request,
+            imageLoader = imageLoader,
+            contentScale = scale,
+        )
+        val activeState by activePainter.state.collectAsState()
+        LaunchedEffect(activeState, targetUrl, useOriginal) {
+            when (val state = activeState) {
+                is AsyncImagePainter.State.Success -> retryAttempt = 0
+                is AsyncImagePainter.State.Error -> if (state.result.request.data == targetUrl) {
+                    when (val action = nextImageErrorAction(state.result.throwable, useOriginal, retryAttempt)) {
+                        ImageLoadErrorAction.FallbackToOriginal -> {
+                            useOriginal = true
+                            retryAttempt = 0
+                        }
+                        is ImageLoadErrorAction.RetryAfter -> {
+                            delay(action.delayMs)
+                            retryAttempt = action.nextAttempt
+                            activePainter.restart()
+                        }
+                        is ImageLoadErrorAction.Fail -> Unit
+                    }
+                }
+                else -> Unit
+            }
+        }
+        currentTargetUrl = targetUrl
+        painter = activePainter
+        painterState = activeState
+    } else {
+        currentTargetUrl = null
+        painter = null
+        painterState = null
     }
-    val bitmap = (loaded.state as? AutoRefreshState.Ready)?.value
-    val failed = source == null || loaded.state is AutoRefreshState.Failed
+
+    val errorState = (painterState as? AsyncImagePainter.State.Error)
+        ?.takeIf { it.result.request.data == currentTargetUrl }
+    val errorAction = errorState?.let { nextImageErrorAction(it.result.throwable, useOriginal, retryAttempt) }
+    OnForegroundReturn {
+        if (load && sessionCtx != null && errorAction is ImageLoadErrorAction.Fail && errorAction.retryable) {
+            retryAttempt = 0
+            painter?.restart()
+        }
+    }
+    val failed = sessionCtx == null || errorAction is ImageLoadErrorAction.Fail
+    val hasImage = painterState is AsyncImagePainter.State.Success
+    val loading = sessionCtx != null && load && !failed && !hasImage
+
     val open = stringResource(R.string.chat_image_open)
     val action = if (onOpen != null && !(failed && compact)) {
         Modifier.clickable(onClickLabel = open, role = Role.Image, onClick = onOpen)
@@ -362,8 +431,10 @@ private fun ImageCard(
         modifier.clip(CardShape).background(imageCardSurfaceColor(colors)).border(0.5.dp, colors.borderSubtle, CardShape).then(action),
         contentAlignment = Alignment.Center,
     ) {
-        bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = scale) }
-        if (showStatus && bitmap == null && !failed && load) CircularProgressIndicator(Modifier.size(LodyIconSize.md), strokeWidth = 2.dp, color = colors.iconSecondary)
+        if (painter != null) {
+            Image(painter = painter, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = scale)
+        }
+        if (showStatus && loading) CircularProgressIndicator(Modifier.size(LodyIconSize.md), strokeWidth = 2.dp, color = colors.iconSecondary)
         if (showStatus && failed) {
             if (compact) {
                 Icon(LodyIcons.Alert, contentDescription = null, modifier = Modifier.size(LodyIconSize.lg), tint = colors.dangerDefault)
@@ -386,10 +457,14 @@ private interface ViewerImage {
     val fileName: String
     val available: Boolean
     val allowSave: Boolean
+    val autoRetry: Boolean
     val declaredMime: String?
-    fun cached(full: Boolean): ImageBitmap?
-    suspend fun bitmap(full: Boolean): ImageBitmap
-    suspend fun original(): ByteArray?
+    val data: Any?
+    val memoryCacheKey: String?
+    val placeholderMemoryCacheKey: String?
+    val diskCacheKey: String?
+    val diskCachePolicy: CachePolicy
+    suspend fun original(context: Context, imageLoader: ImageLoader): ByteArray?
 }
 
 /**
@@ -399,19 +474,30 @@ private interface ViewerImage {
  */
 @Composable
 internal fun ImageViewer(images: List<TurnImage>, start: Int, onDismiss: (Int) -> Unit) {
-    val source = LocalSessionImages.current
-    val items = remember(images, source) {
+    val sessionCtx = LocalSessionImageContext.current
+    val items = remember(images, sessionCtx) {
         images.map { image ->
             object : ViewerImage {
                 override val id: String = image.id
                 override val fileName: String = image.fileName
-                override val available: Boolean get() = source != null
+                override val available: Boolean = sessionCtx != null
                 override val allowSave: Boolean = true
+                override val autoRetry: Boolean = true
                 override val declaredMime: String? = null
-                override fun cached(full: Boolean) = source?.cached(image, full = full)
-                override suspend fun bitmap(full: Boolean) =
-                    source?.bitmap(image, full = full) ?: throw SessionImageFailure.unavailable()
-                override suspend fun original() = source?.original(image)
+                override val data: Any? = sessionCtx?.originalUrl(image)
+                override val memoryCacheKey: String? = sessionCtx?.originalMemoryKey(image)
+                override val placeholderMemoryCacheKey: String? = sessionCtx?.thumbnailMemoryKey(image)
+                override val diskCacheKey: String? = sessionCtx?.originalDiskKey(image)
+                override val diskCachePolicy: CachePolicy = CachePolicy.ENABLED
+                override suspend fun original(context: Context, imageLoader: ImageLoader): ByteArray? {
+                    val ctx = sessionCtx ?: return null
+                    return readCachedOriginalBytes(
+                        context = context,
+                        imageLoader = imageLoader,
+                        url = ctx.originalUrl(image),
+                        diskCacheKey = ctx.originalDiskKey(image),
+                    )
+                }
             }
         }
     }
@@ -421,18 +507,22 @@ internal fun ImageViewer(images: List<TurnImage>, start: Int, onDismiss: (Int) -
 /** Full-screen viewer for picked local composer image attachments before upload. */
 @Composable
 internal fun PendingImageViewer(images: List<PendingAttachment>, start: Int, onDismiss: (Int) -> Unit) {
-    val resolver = LocalContext.current.contentResolver
-    val items = remember(images, resolver) {
+    val items = remember(images) {
         images.map { item ->
             object : ViewerImage {
                 override val id: String = item.id
                 override val fileName: String = item.name
                 override val available: Boolean = true
                 override val allowSave: Boolean = false
+                override val autoRetry: Boolean = false
                 override val declaredMime: String? = item.mime.ifBlank { null }
-                override fun cached(full: Boolean) = LocalAttachmentImages.cached(item.uri, full = full)
-                override suspend fun bitmap(full: Boolean) = LocalAttachmentImages.bitmap(resolver, item.uri, full = full)
-                override suspend fun original() = LocalAttachmentImages.readBytes(resolver, item.uri)
+                override val data: Any = item.uri
+                override val memoryCacheKey: String = localAttachmentFullKey(item.uri)
+                override val placeholderMemoryCacheKey: String = localAttachmentThumbKey(item.uri)
+                override val diskCacheKey: String? = null
+                override val diskCachePolicy: CachePolicy = CachePolicy.DISABLED
+                override suspend fun original(context: Context, imageLoader: ImageLoader): ByteArray? =
+                    LocalAttachmentImages.readBytes(context.contentResolver, item.uri)
             }
         }
     }
@@ -448,6 +538,7 @@ private fun MediaImageViewer(images: List<ViewerImage>, start: Int, onDismiss: (
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
             val context = LocalContext.current
+            val imageLoader = lodyImageLoader()
             val coroutines = rememberCoroutineScope()
             val density = LocalDensity.current
             var chrome by remember { mutableStateOf(true) }
@@ -515,7 +606,7 @@ private fun MediaImageViewer(images: List<ViewerImage>, start: Int, onDismiss: (
                             }
                             ViewerButton(LodyIcons.Share, stringResource(R.string.chat_image_share)) {
                                 images.getOrNull(pager.currentPage)?.let { image ->
-                                    ImageActions.run(context, image, ImageActions.Kind.SHARE, coroutines)
+                                    ImageActions.run(context, imageLoader, image, ImageActions.Kind.SHARE, coroutines)
                                 }
                             }
                         }
@@ -529,19 +620,19 @@ private fun MediaImageViewer(images: List<ViewerImage>, start: Int, onDismiss: (
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.chat_image_copy)) },
                                     leadingIcon = { Icon(LodyIcons.Copy, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
-                                    onClick = { menuAt = null; ImageActions.run(context, image, ImageActions.Kind.COPY, coroutines) },
+                                    onClick = { menuAt = null; ImageActions.run(context, imageLoader, image, ImageActions.Kind.COPY, coroutines) },
                                 )
                                 if (image.allowSave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.chat_image_save)) },
                                         leadingIcon = { Icon(LodyIcons.Download, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
-                                        onClick = { menuAt = null; ImageActions.run(context, image, ImageActions.Kind.SAVE, coroutines) },
+                                        onClick = { menuAt = null; ImageActions.run(context, imageLoader, image, ImageActions.Kind.SAVE, coroutines) },
                                     )
                                 }
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.chat_image_share)) },
                                     leadingIcon = { Icon(LodyIcons.Share, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
-                                    onClick = { menuAt = null; ImageActions.run(context, image, ImageActions.Kind.SHARE, coroutines) },
+                                    onClick = { menuAt = null; ImageActions.run(context, imageLoader, image, ImageActions.Kind.SHARE, coroutines) },
                                 )
                             }
                         }
@@ -564,29 +655,76 @@ private fun ViewerButton(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 /** One viewer page: the thumbnail at once, then the original; zoom 1–5×, panning only when zoomed. */
 @Composable
 private fun ZoomablePage(image: ViewerImage, current: Boolean, onZoom: (Boolean) -> Unit, onTap: () -> Unit, onLongPress: (Offset) -> Unit) {
-    var bitmap by remember(image.id) { mutableStateOf<ImageBitmap?>(image.cached(full = true) ?: image.cached(full = false)) }
-    var full by remember(image.id) { mutableStateOf(image.cached(full = true) != null) }
-    var failed by remember(image.id) { mutableStateOf(!image.available) }
-    var retryableFailure by remember(image.id) { mutableStateOf(false) }
-    var retryToken by remember(image.id) { mutableIntStateOf(0) }
-    OnForegroundReturn {
-        if (!full && retryableFailure) retryToken += 1
+    val context = LocalContext.current
+    val imageLoader = lodyImageLoader()
+    val data = image.data
+    var retryAttempt by remember(image.id, data) { mutableIntStateOf(0) }
+    val painter: AsyncImagePainter?
+    val state: AsyncImagePainter.State?
+    if (image.available && data != null) {
+        val request = remember(image.id, data, context, imageLoader) {
+            ImageRequest.Builder(context)
+                .data(data)
+                .size(LocalAttachmentImages.FULL_MAX_SIDE, LocalAttachmentImages.FULL_MAX_SIDE)
+                .scale(Scale.FIT)
+                .apply {
+                    image.memoryCacheKey?.let { memoryCacheKey(it) }
+                    image.diskCacheKey?.let { diskCacheKey(it) }
+                    diskCachePolicy(image.diskCachePolicy)
+                    image.placeholderMemoryCacheKey?.let { placeholderKey ->
+                        placeholderMemoryCacheKey(placeholderKey)
+                        error { imageLoader.memoryCache?.get(MemoryCache.Key(placeholderKey))?.image }
+                    }
+                }
+                .build()
+        }
+        val activePainter = rememberAsyncImagePainter(
+            model = request,
+            imageLoader = imageLoader,
+            contentScale = ContentScale.Fit,
+        )
+        val activeState by activePainter.state.collectAsState()
+        LaunchedEffect(activeState, data, image.autoRetry) {
+            when (val currentState = activeState) {
+                is AsyncImagePainter.State.Success -> retryAttempt = 0
+                is AsyncImagePainter.State.Error -> if (image.autoRetry && currentState.result.request.data == data) {
+                    when (val action = nextImageErrorAction(currentState.result.throwable, usingOriginal = true, retryAttempt)) {
+                        is ImageLoadErrorAction.RetryAfter -> {
+                            delay(action.delayMs)
+                            retryAttempt = action.nextAttempt
+                            activePainter.restart()
+                        }
+                        ImageLoadErrorAction.FallbackToOriginal,
+                        is ImageLoadErrorAction.Fail -> Unit
+                    }
+                }
+                else -> Unit
+            }
+        }
+        painter = activePainter
+        state = activeState
+    } else {
+        painter = null
+        state = null
     }
-    LaunchedEffect(image.id, retryToken, image.available) {
-        if (!image.available || full) return@LaunchedEffect
-        failed = false
-        retryableFailure = false
-        try {
-            if (bitmap == null) bitmap = image.bitmap(full = false)
-            bitmap = image.bitmap(full = true)
-            full = true
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            retryableFailure = error.isRetryableRead()
-            failed = bitmap == null
+    val errorState = (state as? AsyncImagePainter.State.Error)
+        ?.takeIf { it.result.request.data == data }
+    val errorAction = if (image.autoRetry && errorState != null) {
+        nextImageErrorAction(errorState.result.throwable, usingOriginal = true, retryAttempt)
+    } else {
+        null
+    }
+    OnForegroundReturn {
+        if (image.available && image.autoRetry && errorAction is ImageLoadErrorAction.Fail && errorAction.retryable) {
+            retryAttempt = 0
+            painter?.restart()
         }
     }
+    val hasImage = state?.painter != null
+    val terminalError = errorState != null && (!image.autoRetry || errorAction is ImageLoadErrorAction.Fail)
+    val failed = !image.available || (terminalError && !hasImage)
+    val loading = image.available && !failed && !hasImage && !terminalError
+
     var scale by remember(image.id) { mutableFloatStateOf(1f) }
     var offset by remember(image.id) { mutableStateOf(Offset.Zero) }
     LaunchedEffect(current) { if (!current) { scale = 1f; offset = Offset.Zero } }
@@ -604,29 +742,30 @@ private fun ZoomablePage(image: ViewerImage, current: Boolean, onZoom: (Boolean)
         }
         Box(
             Modifier.fillMaxSize()
-                .pointerInput(image.id) {
+                .pointerInput(image.id, hasImage) {
                     detectTapGestures(
                         onDoubleTap = { point ->
                             if (scale > 1.01f) { scale = 1f; offset = Offset.Zero }
                             else { scale = 2.5f; offset = clamp((Offset(width / 2, height / 2) - point) * 1.5f, 2.5f) }
                         },
                         onTap = { onTap() },
-                        onLongPress = { point -> if (bitmap != null) onLongPress(point) },
+                        onLongPress = { point -> if (hasImage) onLongPress(point) },
                     )
                 }
                 .transformable(transform, canPan = { scale > 1.01f }),
             contentAlignment = Alignment.Center,
         ) {
-            bitmap?.let {
+            if (painter != null) {
                 Image(
-                    it, contentDescription = image.fileName,
+                    painter = painter,
+                    contentDescription = image.fileName,
                     modifier = Modifier.fillMaxSize().graphicsLayer {
                         scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y
                     },
                     contentScale = ContentScale.Fit,
                 )
             }
-            if (bitmap == null && !failed) CircularProgressIndicator(color = Color.White)
+            if (loading) CircularProgressIndicator(color = Color.White)
             if (failed) {
                 Text(
                     stringResource(R.string.chat_image_failed),
@@ -653,10 +792,16 @@ internal fun imageExtensionForMime(mime: String): String = when (mime.substringB
 private object ImageActions {
     enum class Kind { COPY, SAVE, SHARE }
 
-    fun run(context: Context, image: ViewerImage, kind: Kind, scope: kotlinx.coroutines.CoroutineScope) {
+    fun run(
+        context: Context,
+        imageLoader: ImageLoader,
+        image: ViewerImage,
+        kind: Kind,
+        scope: kotlinx.coroutines.CoroutineScope,
+    ) {
         if (!image.available) { toast(context, R.string.chat_image_unavailable); return }
         scope.launch {
-            val bytes = try { image.original() } catch (error: CancellationException) { throw error } catch (_: Exception) { null }
+            val bytes = try { image.original(context, imageLoader) } catch (error: CancellationException) { throw error } catch (_: Exception) { null }
             if (bytes == null) { toast(context, R.string.chat_image_unavailable); return@launch }
             val mime = mime(bytes, image.fileName, image.declaredMime)
             when (kind) {

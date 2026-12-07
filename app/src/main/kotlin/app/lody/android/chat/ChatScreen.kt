@@ -317,8 +317,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val outboxState by application.sessionOutbox.state.collectAsState()
     val outboxRecord = outboxState[application.sessionOutbox.key(scope, id)]
     val creation = outboxRecord?.takeIf { it.creation != null }
-    // Agent images in this conversation, read with the verified account (iOS `ChatImageCell`).
-    val sessionImages = remember(scope, id) { SessionImageSource(application.sessionImages, scope, id) }
+    // Agent images in this conversation, read with the verified account via Coil 3 (iOS `ChatImageCell`).
+    val sessionImageContext = remember(scope, id) { SessionImageContext(scope.accountId, scope.workspaceId, id) }
     // Files in this conversation, read with the verified account (iOS `openAttachment`).
     val sessionFiles = rememberSessionFileOpener(application.sessionFiles, scope, id)
     val accountState by application.account.state.collectAsState()
@@ -2423,7 +2423,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 onToggle = { entryId -> shareSelectedIds = ChatMessageSelection.toggle(shareSelectedIds, entryId) },
                             )
                         }
-                        CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides transcriptLinks, LocalSessionImages provides sessionImages, LocalSessionFiles provides sessionFiles, LocalMessageQuoter provides quoter.takeIf { context.session?.isTabClosed != true && !selectingForShare }, LocalTranscriptSelection provides transcriptSelection) { ChatTranscript(
+                        CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides transcriptLinks, LocalSessionImageContext provides sessionImageContext, LocalSessionFiles provides sessionFiles, LocalMessageQuoter provides quoter.takeIf { context.session?.isTabClosed != true && !selectingForShare }, LocalTranscriptSelection provides transcriptSelection) { ChatTranscript(
                             all, Modifier.fillMaxSize().clearsTranscriptSelection(transcriptSelection), contentPadding = PaddingValues(top = top + if (creationNotice != null) LodySize.controlLg else LodySpacing.none, bottom = bottomInset), state = listState, scrollToLatest = scrollToLatest,
                                 historyHasMore = historyHasMore, historyLoading = historyLoading,
                                 loadEarlier = { repository.loadOlder(scope, id) },

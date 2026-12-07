@@ -12,6 +12,8 @@ webkit = "1.18.0"
 window = "1.5.0"
 # Long-press drag reordering in Home (Calvin-LL/Reorderable); its onMove must update the list synchronously.
 reorderable = "3.1.0"
+okhttp = "5.2.1"
+coil = "3.6.3"
 
 [libraries]
 credentials = { module = "androidx.credentials:credentials", version = "1.5.0" }
@@ -30,7 +32,12 @@ markdown-renderer-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-
 markdown-renderer-code = { module = "com.mikepenz:multiplatform-markdown-renderer-code", version.ref = "markdownRenderer" }
 # Draws the transcript's Mermaid SVG (rendered by Pele in QuickJS) as a vector Picture.
 androidsvg = { module = "com.caverock:androidsvg-aar", version = "1.4" }
-okhttp = { module = "com.squareup.okhttp3:okhttp", version = "5.2.1" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+okhttp-mockwebserver = { module = "com.squareup.okhttp3:mockwebserver", version.ref = "okhttp" }
+coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
+coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
+coil-network-cache-control = { module = "io.coil-kt.coil3:coil-network-cache-control", version.ref = "coil" }
+coil-gif = { module = "io.coil-kt.coil3:coil-gif", version.ref = "coil" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version = "2.9.4" }

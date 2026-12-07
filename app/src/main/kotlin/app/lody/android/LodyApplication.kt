@@ -10,7 +10,11 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import app.lody.android.cloud.NetworkAvailability
 
-open class LodyApplication : Application() {
+open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
+    @Volatile private var initializedImageLoader: coil3.ImageLoader? = null
+
+    override fun newImageLoader(context: coil3.PlatformContext): coil3.ImageLoader =
+        app.lody.android.images.createLodyImageLoader(context, account).also { initializedImageLoader = it }
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     /** Last accepted settings-page reads (display only), per account/workspace; cleared on logout. */
     lateinit var settingsCache: app.lody.android.home.SettingsSnapshotStore
@@ -52,8 +56,6 @@ open class LodyApplication : Application() {
     lateinit var pullRequestDetails: app.lody.android.chat.PullRequestDetailsReader
     lateinit var attachments: app.lody.android.chat.AttachmentUploader
         private set
-    /** Reads agent images in conversations with the verified account. */
-    lateinit var sessionImages: app.lody.android.chat.SessionImageReader
     lateinit var sessionFiles: app.lody.android.chat.SessionFileReader
         private set
     lateinit var members: WorkspaceMembers
@@ -100,7 +102,6 @@ open class LodyApplication : Application() {
     protected open fun admitRuntime(scope: RuntimeScope) { account.requirePlaintext(scope) }
     override fun onCreate() {
         super.onCreate()
-        app.lody.android.home.AvatarImages.initialize(this)
         runtimeOwner = RuntimeOwner(::createRuntime, Dispatchers.Main.immediate, ::admitRuntime)
         val cache = AtomicCatalogStore(this)
         memberCache = cache
@@ -133,10 +134,6 @@ open class LodyApplication : Application() {
         attachments = app.lody.android.chat.AttachmentUploader { scope, sessionId, items ->
             account.withVerifiedAccount(scope) { credential -> uploads.upload(credential.token, scope.workspaceId, sessionId, items) }
         }
-        val imageReads = app.lody.android.chat.SessionImageHttp()
-        sessionImages = app.lody.android.chat.SessionImageReader { scope, sessionId, image, width ->
-            account.withVerifiedAccount(scope) { credential -> imageReads.read(credential.token, scope.workspaceId, image.storageSessionId ?: sessionId, image.id, width) }
-        }
         val fileReads = app.lody.android.chat.SessionFileHttp()
         sessionFiles = app.lody.android.chat.SessionFileReader { scope, sessionId, file, directory ->
             account.withVerifiedAccount(scope) { credential -> fileReads.download(credential.token, scope.workspaceId, file.storageSessionId ?: sessionId, file, directory) }
@@ -148,7 +145,7 @@ open class LodyApplication : Application() {
             app.lody.android.chat.ComposerDrafts.clear(this)
             app.lody.android.chat.SessionAttachmentUploads.clearImports(this)
             app.lody.android.chat.ChatShareImageExporter.clearCache(this)
-            app.lody.android.chat.LocalAttachmentImages.clear()
+            initializedImageLoader?.memoryCache?.clear()
             sessionOutbox.clear()
             scheduleCache.invalidate()
             if (::todaySnapshots.isInitialized) applicationScope.launch { todaySnapshots.clear() }
@@ -157,7 +154,16 @@ open class LodyApplication : Application() {
             cloud.disconnect()
         }
         account.onClearLocal = {
+            try {
+                app.lody.android.images.clearLodyImageCaches(this)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+            }
             runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
+        }
+        account.onWorkspaceModeDegraded = {
+            app.lody.android.images.clearLodyImageCaches(this)
         }
         app.lody.android.chat.ChatShareImageExporter.pruneStaleCache(this)
         account.browserStore = BrowserAuthStore(KeystoreCredentialStore(this, "browser-auth"))

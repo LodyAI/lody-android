@@ -22,6 +22,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,19 +31,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.graphics.createBitmap
 import app.lody.android.R
 import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
-import app.lody.android.runtime.RuntimeScope
+import app.lody.android.images.LocalLodyImageLoader
+import app.lody.android.images.PermanentImageFetchException
+import app.lody.android.images.SessionImageUrls
 import app.lody.android.runtime.TurnImage
 import app.lody.android.runtime.TurnItem
+import coil3.ImageLoader
+import coil3.Uri
+import coil3.asImage
+import coil3.decode.DataSource
+import coil3.fetch.Fetcher
+import coil3.fetch.ImageFetchResult
+import coil3.serviceLoaderEnabled
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** The states the developer gallery previews for one transcript picture. */
 internal enum class DebugImageState { Loaded, Loading, Failed }
@@ -55,23 +66,51 @@ internal fun debugImageState(id: String): DebugImageState = when {
 }
 
 /**
- * Settings → developer mode → Image states: the transcript's picture controls in every state,
- * backed by a fake [SessionImageReader] so no account, network or session is involved. Loaded
+ * Settings -> developer mode -> Image states: the transcript's picture controls in every state,
+ * backed by an offline Coil [ImageLoader] so no account, network or session is involved. Loaded
  * pictures open the ordinary full-screen viewer; failed states fail immediately without retry.
  */
 @Composable
 internal fun ImageDebugScreen(onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val colors = LodyTheme.colors
+    val appContext = LocalContext.current.applicationContext
     val accent = colors.accentDefault.toArgb()
     val sunken = colors.bgSunken.toArgb()
     val overlay = Color.White.copy(alpha = 0.16f).toArgb()
-    val source = remember(accent, sunken, overlay) {
-        SessionImageSource(
-            SessionImageReader { _, _, image, _ -> debugImageBytes(image, accent, sunken, overlay) },
-            RuntimeScope("debug-account", "debug-workspace"),
-            "debug-session",
-        )
+    val debugLoader = remember(appContext, accent, sunken, overlay) {
+        val fetcherFactory = Fetcher.Factory<Uri> { data, _, _ ->
+            val imageId = data.toString().toHttpUrlOrNull()
+                ?.let { SessionImageUrls.extractSessionImageId(it) }
+                ?: return@Factory null
+            Fetcher {
+                when (debugImageState(imageId)) {
+                    DebugImageState.Loading -> awaitCancellation()
+                    DebugImageState.Failed -> throw PermanentImageFetchException("debug")
+                    DebugImageState.Loaded -> {
+                        val bitmap = withContext(Dispatchers.Default) {
+                            sampleBitmap(imageId, accent, sunken, overlay)
+                        }
+                        ImageFetchResult(
+                            image = bitmap.asImage(),
+                            isSampled = false,
+                            dataSource = DataSource.MEMORY,
+                        )
+                    }
+                }
+            }
+        }
+        ImageLoader.Builder(appContext)
+            .serviceLoaderEnabled(false)
+            .diskCache(null)
+            .components { add(fetcherFactory) }
+            .build()
+    }
+    DisposableEffect(debugLoader) {
+        onDispose { debugLoader.shutdown() }
+    }
+    val debugContext = remember {
+        SessionImageContext("debug-account", "debug-workspace", "debug-session")
     }
     val loadedName = stringResource(R.string.debug_images_loaded)
     val loadingName = stringResource(R.string.debug_images_loading)
@@ -94,7 +133,10 @@ internal fun ImageDebugScreen(onBack: () -> Unit) {
             Text(stringResource(R.string.debug_images_title), Modifier.weight(1f), style = LodyTheme.typography.headline, color = colors.textPrimary)
         }
     }) { padding ->
-        CompositionLocalProvider(LocalSessionImages provides source) {
+        CompositionLocalProvider(
+            LocalLodyImageLoader provides debugLoader,
+            LocalSessionImageContext provides debugContext,
+        ) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                 item {
                     Text(
@@ -171,16 +213,8 @@ private fun DebugStateRow(label: String, content: @Composable () -> Unit) {
     }
 }
 
-/** The fake endpoint behind every preview: suspend for loading, fail, or draw a sample. */
-private suspend fun debugImageBytes(image: TurnImage, accent: Int, sunken: Int, overlay: Int): ByteArray =
-    when (debugImageState(image.id)) {
-        DebugImageState.Loading -> awaitCancellation()
-        DebugImageState.Failed -> throw SessionImageFailure.debug()
-        DebugImageState.Loaded -> withContext(Dispatchers.Default) { sampleImage(image.id, accent, sunken, overlay) }
-    }
-
-/** A 600×400 gradient whose circles move per id, so a stack's pictures differ. */
-private fun sampleImage(id: String, accent: Int, sunken: Int, overlay: Int): ByteArray {
+/** A 600x400 gradient whose circles move per id, so a stack's pictures differ. */
+private fun sampleBitmap(id: String, accent: Int, sunken: Int, overlay: Int): Bitmap {
     val width = 600
     val height = 400
     val bitmap = createBitmap(width, height)
@@ -194,8 +228,5 @@ private fun sampleImage(id: String, accent: Int, sunken: Int, overlay: Int): Byt
     repeat(5) { index ->
         canvas.drawCircle((90 + index * 105).toFloat(), (120 + shift + index * 24).toFloat(), (34 + index * 7).toFloat(), paint)
     }
-    return ByteArrayOutputStream().use { out ->
-        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-        out.toByteArray()
-    }
+    return bitmap
 }

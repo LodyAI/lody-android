@@ -14,7 +14,6 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.text.format.Formatter
-import android.util.LruCache
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -41,8 +40,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,8 +51,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -75,7 +72,12 @@ import app.lody.android.designsystem.LodyOpacity
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.images.lodyImageLoader
 import app.lody.android.runtime.MessageQuoteCard
+import coil3.compose.AsyncImagePainter
+import coil3.compose.rememberAsyncImagePainter
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -91,44 +93,19 @@ private val AttachmentTileRadius = 10.dp
 private val FileTileMaxWidth = 180.dp
 private val TEXT_EXTENSIONS = setOf("md", "mdx", "markdown", "txt", "log", "json", "yaml", "yml", "xml", "html", "csv")
 
+internal fun localAttachmentThumbKey(uri: Uri): String = "local-thumb:$uri"
+
+internal fun localAttachmentFullKey(uri: Uri): String = "local-full:$uri"
+
 /**
- * Decodes and caches local pending attachment images so the composer tile strip and full-screen
- * viewer share decoded thumbnails and originals without evicting thumbnails when opening full images.
+ * Cache-free helpers for local pending attachment images: upright EXIF decoding during upload
+ * re-encoding (`SessionAttachmentUploads`) and raw byte reading for Copy/Share in
+ * [PendingImageViewer]. UI thumbnails and full-screen display use Coil 3.
  */
 internal object LocalAttachmentImages {
     const val THUMBNAIL_MAX_SIDE = 384
     const val FULL_MAX_SIDE = 4096
     const val ORIGINAL_BYTE_LIMIT = 32 * 1024 * 1024
-
-    private val thumbCache = object : LruCache<String, ImageBitmap>(12 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: ImageBitmap): Int = bitmapByteSize(value.width, value.height)
-    }
-    private val fullCache = object : LruCache<String, ImageBitmap>(32 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: ImageBitmap): Int = bitmapByteSize(value.width, value.height)
-    }
-
-    private fun cacheFor(full: Boolean): LruCache<String, ImageBitmap> = if (full) fullCache else thumbCache
-
-    fun cached(uri: Uri, full: Boolean): ImageBitmap? = cacheFor(full).get(uri.toString())
-
-    fun clear() {
-        thumbCache.evictAll()
-        fullCache.evictAll()
-    }
-
-    suspend fun bitmap(resolver: ContentResolver, uri: Uri, full: Boolean): ImageBitmap {
-        val cache = cacheFor(full)
-        val cacheKey = uri.toString()
-        cache.get(cacheKey)?.let { return it }
-        val maxSide = if (full) FULL_MAX_SIDE else THUMBNAIL_MAX_SIDE
-        val decoded = withContext(Dispatchers.IO) {
-            decodeBitmap(resolver, uri, maxSide)?.asImageBitmap()
-        } ?: throw SessionImageFailure.decode()
-        if (shouldCacheBitmap(decoded.width, decoded.height, cache.maxSize())) {
-            cache.put(cacheKey, decoded)
-        }
-        return decoded
-    }
 
     internal fun decodeBitmap(resolver: ContentResolver, uri: Uri, maxSide: Int): Bitmap? =
         decodeWithImageDecoder(resolver, uri, maxSide) ?: decodeWithBitmapFactory(resolver, uri, maxSide)
@@ -204,12 +181,6 @@ internal object LocalAttachmentImages {
             }
         }
     }
-
-    internal fun bitmapByteSize(width: Int, height: Int): Int =
-        (width.toLong() * height.toLong() * 4L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
-
-    internal fun shouldCacheBitmap(width: Int, height: Int, maxCacheBytes: Int): Boolean =
-        width > 0 && height > 0 && (width.toLong() * height.toLong() * 4L) <= maxCacheBytes.toLong()
 
     internal fun computeInSampleSize(width: Int, height: Int, maxSide: Int): Int {
         if (width <= 0 || height <= 0 || maxSide <= 0) return 1
@@ -407,31 +378,33 @@ private fun ComposerImageTile(
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
     val colors = LodyTheme.colors
     val tileShape = RoundedCornerShape(AttachmentTileRadius)
     val previewLabel = stringResource(R.string.chat_attach_preview, item.name)
     val removeLabel = stringResource(R.string.chat_attach_remove_named, item.name)
-
-    var bitmap by remember(item.uri) { mutableStateOf(LocalAttachmentImages.cached(item.uri, full = false)) }
-    var failed by remember(item.uri) { mutableStateOf(false) }
-    var attempt by remember(item.uri) { mutableIntStateOf(0) }
     val retryLabel = stringResource(R.string.chat_image_retry)
-    LaunchedEffect(item.uri, attempt) {
-        if (bitmap != null) return@LaunchedEffect
-        failed = false
-        bitmap = try {
-            LocalAttachmentImages.bitmap(resolver, item.uri, full = false)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            failed = true
-            null
-        }
+
+    val memKey = remember(item.uri) { localAttachmentThumbKey(item.uri) }
+    val request = remember(item.uri, context) {
+        ImageRequest.Builder(context)
+            .data(item.uri)
+            .size(LocalAttachmentImages.THUMBNAIL_MAX_SIDE, LocalAttachmentImages.THUMBNAIL_MAX_SIDE)
+            .memoryCacheKey(memKey)
+            .diskCachePolicy(CachePolicy.DISABLED)
+            .build()
     }
+    val painter = rememberAsyncImagePainter(
+        model = request,
+        imageLoader = lodyImageLoader(),
+        contentScale = ContentScale.Crop,
+    )
+    val state by painter.state.collectAsState()
+    val failed = state is AsyncImagePainter.State.Error
+    val loading = !failed && state !is AsyncImagePainter.State.Success
     // A failed thumbnail retries on tap; it must not open a viewer that cannot load it either.
     val tap = if (failed) {
-        Modifier.clickable(onClickLabel = retryLabel, role = Role.Button) { attempt += 1 }
+        Modifier.clickable(onClickLabel = retryLabel, role = Role.Button) { painter.restart() }
     } else {
         Modifier.clickable(onClickLabel = previewLabel, role = Role.Image, onClick = onPreview)
     }
@@ -446,15 +419,13 @@ private fun ComposerImageTile(
             .semantics { contentDescription = if (failed) retryLabel else previewLabel },
         contentAlignment = Alignment.Center,
     ) {
-        bitmap?.let {
-            Image(
-                it,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
-        }
-        if (bitmap == null && !failed) {
+        Image(
+            painter = painter,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+        )
+        if (loading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(LodyIconSize.md),
                 strokeWidth = 2.dp,

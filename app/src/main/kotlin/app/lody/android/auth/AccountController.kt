@@ -8,6 +8,17 @@ import app.lody.android.runtime.*
 
 data class AuthState(val account: Account? = null, val notice: String? = null, val busy: Boolean = false, val failure: String? = null, val verified: Boolean = false, val browserPending: Boolean = false)
 
+/** Immutable snapshot of the active verified account for background image interceptors. */
+internal data class AuthSnapshot(
+    val epoch: Long,
+    val accountId: String,
+    val token: String,
+    val plaintextWorkspaceIds: Set<String>,
+) {
+    override fun toString(): String =
+        "AuthSnapshot(epoch=$epoch, accountId=$accountId, workspaces=${plaintextWorkspaceIds.size})"
+}
+
 /** One serialized account operation. UI state never contains either kind of token. */
 class AccountController(private val api: CloudAuthApi, private val store: CredentialStore, private val tasks: CoroutineScope, private val context: AccountContextStore? = null, private val beforeAccountChange: suspend () -> Unit = {}) {
     private val mutable = MutableStateFlow(AuthState())
@@ -16,13 +27,40 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
     private var epoch = 0L
     private var modeRefresh: Job? = null
     private var credential: Credential? = null
+    @Volatile private var snapshot: AuthSnapshot? = null
     private val grantCacheMutex = Mutex()
     internal var browserStore: BrowserAuthStore? = null
     internal var grantCache: StreamsGrantCache? = null
     internal var onClearLocal: suspend () -> Unit = {}
+    internal var onWorkspaceModeDegraded: suspend () -> Unit = {}
     internal var now: () -> Long = System::currentTimeMillis
+
+    internal fun authSnapshot(): AuthSnapshot? = snapshot
+
+    private fun resolvePlaintextWorkspaceIds(account: Account): Set<String> =
+        account.workspaces.mapNotNull { ws ->
+            val mode = api.workspaceMode(ws.id) ?: ws.contentMode
+            ws.id.takeIf { mode == WorkspaceContentMode.PLAINTEXT }
+        }.toSet()
+
+    private fun publishAuthSnapshot() {
+        val current = mutable.value
+        val token = credential
+        val account = current.account
+        if (!current.verified || token == null || account == null) {
+            snapshot = null
+            return
+        }
+        snapshot = AuthSnapshot(
+            epoch = epoch,
+            accountId = account.id,
+            token = token.token,
+            plaintextWorkspaceIds = resolvePlaintextWorkspaceIds(account),
+        )
+    }
+
     fun browser(provider: BrowserProvider, open: (String) -> Unit): Job = operation {
-        beforeAccountChange(); credential = null; clearLocal()
+        beforeAccountChange(); credential = null; snapshot = null; clearLocal()
         val store = browserStore ?: throw AuthFailure("not_configured")
         val flow = PendingBrowserAuth.create(now())
         try {
@@ -65,9 +103,15 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
                 currentCoroutineContext().ensureActive()
                 val current = state.value.account
                 if (epoch != identity || credential !== token || current?.id != captured.id) return@launch
+                val previousPlaintext = snapshot?.plaintextWorkspaceIds.orEmpty()
                 val modes = rows.associateBy { it.id }
                 val updated = current.copy(workspaces = current.workspaces.map { row -> modes[row.id]?.let { row.copy(contentMode = it.contentMode, genesisHash = it.genesisHash) } ?: row })
                 mutable.value = mutable.value.copy(account = updated)
+                publishAuthSnapshot()
+                val nextPlaintext = snapshot?.plaintextWorkspaceIds.orEmpty()
+                if ((previousPlaintext - nextPlaintext).isNotEmpty()) {
+                    cache { onWorkspaceModeDegraded() }
+                }
                 cache { context?.saveAccount(updated) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* A mode retry cannot revoke another workspace's verified account. */ }
@@ -79,6 +123,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
         val previous = pending
         previous?.cancel()
         val identity = ++epoch
+        snapshot = null
         mutable.value = AuthState(busy = true)
         return tasks.launch(start = CoroutineStart.UNDISPATCHED) {
             // Retain the predecessor drain even when an intermediate operation is cancelled.
@@ -114,7 +159,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
         api.requestReset(email.trim()); currentCoroutineContext().ensureActive(); mutable.value = AuthState(notice = "email_sent")
     }
     private fun authenticate(acquire: suspend () -> Credential?): Job = operation {
-        beforeAccountChange(); credential = null; clearLocal()
+        beforeAccountChange(); credential = null; snapshot = null; clearLocal()
         val token = acquire()
         currentCoroutineContext().ensureActive()
         if (token == null) { mutable.value = AuthState(notice = "verify_email"); return@operation }
@@ -129,12 +174,15 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
             currentCoroutineContext().ensureActive()
             credential = token
             mutable.value = AuthState(account = account, verified = true)
+            publishAuthSnapshot()
         } catch (error: CancellationException) {
+            credential = null
+            snapshot = null
             if (persisted) withContext(NonCancellable) { clearLocal() }
             throw error
         }
     }
-    fun cancel(): Job = operation { beforeAccountChange(); credential = null; clearLocal(); mutable.value = AuthState() }
+    fun cancel(): Job = operation { beforeAccountChange(); credential = null; snapshot = null; clearLocal(); mutable.value = AuthState() }
     /**
      * Re-establishes the saved account. This is not an account change, so the account-change
      * teardown stays away: drafts, the outbox and picked-picture copies belong to the same account
@@ -142,7 +190,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
      * that local state down.
      */
     fun restore(): Job = operation {
-        credential = null
+        credential = null; snapshot = null
         val saved = try { store.read() } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
             withContext(NonCancellable) { beforeAccountChange() }
             context?.clear(); clearCachedGrant(); throw error
@@ -151,6 +199,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
             withContext(NonCancellable) { beforeAccountChange() }
             context?.clear()
             clearCachedGrant()
+            cache { onWorkspaceModeDegraded() }
             val flow = browserStore?.read()
             if (flow != null && flow.valid(now())) mutable.value = AuthState(browserPending = true)
             else browserStore?.clear()
@@ -162,11 +211,23 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
         try {
             val account = api.account(saved)
             currentCoroutineContext().ensureActive()
+            val previousAccount = cached?.account
+            val accountChanged = previousAccount != null && previousAccount.id != account.id
+            val previousPlaintext = previousAccount?.workspaces
+                ?.filter { it.contentMode == WorkspaceContentMode.PLAINTEXT }
+                ?.map { it.id }
+                ?.toSet()
+                .orEmpty()
+            val nextPlaintext = resolvePlaintextWorkspaceIds(account)
+            val degraded = accountChanged || (previousPlaintext - nextPlaintext).isNotEmpty()
             cache { context?.saveAccount(account) }
             currentCoroutineContext().ensureActive()
             credential = saved; mutable.value = AuthState(account = account, verified = true)
+            publishAuthSnapshot()
+            if (degraded) cache { onWorkspaceModeDegraded() }
         } catch (error: AuthFailure) {
             if (error.code == "auth_expired") {
+                snapshot = null
                 mutable.value = AuthState()
                 withContext(NonCancellable) { try { beforeAccountChange() } finally { clearLocal() } }
             }
@@ -176,6 +237,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
     fun logout(): Job = operation {
         val old = credential
         credential = null
+        snapshot = null
         withContext(NonCancellable) { try { beforeAccountChange() } finally { clearLocal() } }
         mutable.value = AuthState()
         if (old != null) try { api.signOut(old) } catch (cancelled: CancellationException) { throw cancelled }
@@ -207,6 +269,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
                 // Do not await this job: teardown cancels the runtime that requested the grant.
                 operation {
                     credential = null
+                    snapshot = null
                     withContext(NonCancellable) { try { beforeAccountChange() } finally { clearLocal() } }
                     mutable.value = AuthState(failure = "auth_expired")
                 }
@@ -264,9 +327,12 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
      */
     suspend fun forgetWorkspace(scope: RuntimeScope, before: (Workspace?) -> Unit) {
         val current = state.value.account?.takeIf { it.id == scope.accountId } ?: return
+        val hadPlaintext = scope.workspaceId in snapshot?.plaintextWorkspaceIds.orEmpty()
         val updated = current.copy(workspaces = current.workspaces.filter { it.id != scope.workspaceId })
         before(updated.workspaces.firstOrNull())
         mutable.value = mutable.value.copy(account = updated)
+        publishAuthSnapshot()
+        if (hadPlaintext) cache { onWorkspaceModeDegraded() }
         clearCachedGrant()
         cache { context?.saveAccount(updated) }
     }
