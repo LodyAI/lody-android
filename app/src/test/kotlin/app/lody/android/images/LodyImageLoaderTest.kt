@@ -3,7 +3,6 @@ package app.lody.android.images
 import android.app.Application
 import android.content.Context
 import app.lody.android.auth.AuthSnapshot
-import app.lody.android.chat.SessionImageFailure
 import app.lody.android.chat.shouldFallbackToOriginal
 import app.lody.android.runtime.TurnImage
 import coil3.annotation.ExperimentalCoilApi
@@ -315,7 +314,6 @@ class LodyImageLoaderTest {
         assertTrue(shouldFallbackToOriginal(HttpException(NetworkResponse(code = 502))))
         assertTrue(shouldFallbackToOriginal(HttpException(NetworkResponse(code = 503))))
         assertTrue(shouldFallbackToOriginal(IOException("timeout")))
-        assertTrue(shouldFallbackToOriginal(SessionImageFailure.http(502)))
         for (status in listOf(401, 403, 404, 410)) {
             assertFalse("HTTP $status must not fall back", shouldFallbackToOriginal(HttpException(NetworkResponse(code = status))))
         }

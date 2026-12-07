@@ -11,23 +11,6 @@ import coil3.network.HttpException
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 
-/** An image that could not be read; transient failures auto-retry with bounded Media backoff. */
-class SessionImageFailure(
-    val code: String,
-    override val readRetryable: Boolean = false,
-) : Exception(code), RetryableReadFailure {
-    companion object {
-        fun http(status: Int): SessionImageFailure =
-            SessionImageFailure("http_$status", readRetryable = status == 408 || status == 429 || status in 500..599)
-
-        fun network(): SessionImageFailure = SessionImageFailure("network", readRetryable = true)
-        fun tooLarge(): SessionImageFailure = SessionImageFailure("too_large", readRetryable = false)
-        fun decode(): SessionImageFailure = SessionImageFailure("decode", readRetryable = false)
-        fun debug(): SessionImageFailure = SessionImageFailure("debug", readRetryable = false)
-        fun unavailable(): SessionImageFailure = SessionImageFailure("unavailable", readRetryable = false)
-    }
-}
-
 /**
  * Conversation identity supplied to [ImageCard] and [ImageViewer] to construct authenticated
  * Worker URLs and account-scoped Coil cache keys.
