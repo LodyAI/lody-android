@@ -24,6 +24,7 @@ import {proposalCommands} from './proposal-commands.mjs';
 import {todayCommands} from './today-commands.mjs';
 import {sessionCommands} from './session-commands.mjs';
 import {withDiffScope} from './diff-commands.mjs';
+import {watchPromptSuggestions} from './prompt-suggestions.mjs';
 const emit=message=>globalThis.webkit.messageHandlers.dataRuntime.postMessage(message);
 // The Status view clock reads the worker's /api/time (build-time backend config, as on iOS).
 const streamsWebSocket=typeof LODY_MOBILE_STREAMS_WS!=='undefined' && LODY_MOBILE_STREAMS_WS===true;
@@ -35,14 +36,31 @@ globalThis.XMLHttpRequest=undefined;globalThis.WebSocket=access.WebSocket;global
 // The watched session's user turns carry their quote blocks (spans the shared projection drops).
 const quoted=quoteSessionEnvelopes(sessionHistory,sessionDoc);
 const runtime=contractBridge(globalThis.dataRuntime,message=>emit(quoted(message)));
-const core={ping:()=>runtime.ping(),probeSchema:()=>runtime.probeSchema(),setActive:active=>{access.setActive(active);return runtime.setActive(active);}};
+let identity, active = true, connected = false, stopPromptSuggestions;
+const stopSuggestions = () => {
+ stopPromptSuggestions?.();
+ stopPromptSuggestions = undefined;
+};
+const startSuggestions = () => {
+ stopSuggestions();
+ if (!active || !connected || !identity?.workspaceId || !identity?.userId) return;
+ const workspaceId = identity.workspaceId;
+ const getGrant = Object.assign(async () => {
+  const value = await runtime.requestGrant();
+  if (identity?.workspaceId !== workspaceId) throw Error('workspace_changed');
+  return value;
+ }, {invalidate: failedToken => runtime.invalidateGrant?.(failedToken)});
+ stopPromptSuggestions = watchPromptSuggestions(workspaceId, getGrant, suggestions => {
+  if (identity?.workspaceId === workspaceId) emit({type:'promptSuggestions',suggestions});
+ });
+};
+const core={ping:()=>runtime.ping(),probeSchema:()=>runtime.probeSchema(),setActive:next=>{active=next;if(!next)stopSuggestions();access.setActive(next);const result=runtime.setActive(next);if(next && connected && identity?.userId)startSuggestions();return result;}};
 const cloud=cloudCommands(runtime,access,stopSessions);
 // Native answers a scoped preview proof request.
 cloud.machineTokenReply=(requestId,reply)=>runtime.machineToken(requestId,reply);
-let identity;
 // The dispatcher appends its AbortSignal after the declared arguments; the grant's shard suffix
 // (5th) must reach connect too, or the runtime cannot join its rooms through the shard origins.
-const connect=cloud.connect;cloud.connect=(workspaceId,gateway,userId,readOnly,shardHostSuffix)=>{const result=connect(workspaceId,gateway,userId,readOnly,shardHostSuffix);identity={workspaceId,userId};return result;};
+const connect=cloud.connect;cloud.connect=(workspaceId,gateway,userId,readOnly,shardHostSuffix)=>{const result=connect(workspaceId,gateway,userId,readOnly,shardHostSuffix);identity={workspaceId,userId};return Promise.resolve(result).then(value=>{connected=true;if(active && identity?.workspaceId===workspaceId && identity?.userId)startSuggestions();return value;});};
 // A tool step's detail (command, output, diff) reads the watched session's local replica only.
 const detail={
  setTabClosed:(sessionId,closed)=>{if(!identity)throw Error("not_connected");return runtime.setTabClosed({workspaceId:identity.workspaceId,sessionId,closed});},

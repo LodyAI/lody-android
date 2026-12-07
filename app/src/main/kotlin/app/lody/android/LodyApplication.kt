@@ -46,6 +46,9 @@ open class LodyApplication : Application() {
     }
     /** In-memory cache keeping active web and device previews alive across conversation switches; cleared on logout. */
     val previewCache by lazy { app.lody.android.chat.PreviewCache(applicationScope) }
+    /** In-memory workspace prompt suggestions and per-session answered suppression; cleared on logout. */
+    lateinit var promptSuggestions: app.lody.android.chat.PromptSuggestionsStore
+        private set
     lateinit var pullRequests: app.lody.android.chat.PullRequestWriter
     lateinit var mergeStates: app.lody.android.chat.PullRequestMergeReader
     lateinit var branches: app.lody.android.chat.PullRequestBranches
@@ -102,6 +105,7 @@ open class LodyApplication : Application() {
         super.onCreate()
         app.lody.android.home.AvatarImages.initialize(this)
         runtimeOwner = RuntimeOwner(::createRuntime, Dispatchers.Main.immediate, ::admitRuntime)
+        promptSuggestions = app.lody.android.chat.PromptSuggestionsStore(runtimeOwner, applicationScope)
         val cache = AtomicCatalogStore(this)
         memberCache = cache
         settingsCache = cache
@@ -153,6 +157,7 @@ open class LodyApplication : Application() {
             scheduleCache.invalidate()
             if (::todaySnapshots.isInitialized) applicationScope.launch { todaySnapshots.clear() }
             previewCache.clearAll()
+            if (::promptSuggestions.isInitialized) promptSuggestions.clear()
             prepared = null
             cloud.disconnect()
         }

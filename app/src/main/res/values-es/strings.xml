@@ -179,6 +179,8 @@
     <string name="chat_member">Miembro</string>
     <string name="chat_worked_for">Trabajó durante %1$s</string>
     <string name="chat_composer_placeholder">Responder…</string>
+    <string name="chat_composer_prompt_suggestion_apply">Aplicar</string>
+    <string name="chat_composer_prompt_suggestion_apply_desc">Aplicar sugerencia de prompt</string>
     <string name="chat_composer_unavailable">Esperando a que la conversación se conecte…</string>
     <string name="chat_connection_connecting">Conectando</string>
     <string name="chat_delivery_waiting_connection">Esperando conexión…</string>

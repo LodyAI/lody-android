@@ -236,6 +236,8 @@ test('the Streams socket carries exactly the reads and appends the HTTP gate all
   {type:'append',reqId:4,stream:'lody/workspace:rpc:req:machine-1',contentType:'application/json',payload:new TextEncoder().encode('{}')},
   {type:'eph_join',alias:4,baseAlias:1,channel:'presence',noEcho:false},
   {type:'eph_join',alias:5,stream:'lody/workspace:meta',channel:'presence',noEcho:false},
+  {type:'eph_join',alias:7,baseAlias:1,channel:'prompt-suggestions',noEcho:false},
+  {type:'eph_join',alias:8,stream:'lody/workspace:meta',channel:'prompt-suggestions',noEcho:false},
   {type:'leave',alias:1},
  ];
  const {access,natives}=socketAccess();
@@ -261,7 +263,9 @@ test('the Streams socket carries exactly the reads and appends the HTTP gate all
   [{type:'join',alias:2,stream:'lody/workspace:rpc:res:machine-1:reply-1',offsetMode:'tail',noEcho:false},{type:'leave',alias:2},{type:'append',reqId:3,alias:2,contentType:octet,payload:new Uint8Array([1])}],
   [{type:'eph_join',alias:4,stream:'lody/workspace:meta',channel:'typing',noEcho:false}],
   [{type:'eph_join',alias:4,stream:'lody/workspace:s:session-1',channel:'presence',noEcho:false}],
+  [{type:'eph_join',alias:4,stream:'lody/workspace:s:session-1',channel:'prompt-suggestions',noEcho:false}],
   [{type:'eph_pub',stream:'lody/workspace:meta',channel:'presence',payload:new Uint8Array([1])}],
+  [{type:'eph_pub',stream:'lody/workspace:meta',channel:'prompt-suggestions',payload:new Uint8Array([1])}],
  ];
  for(const sequence of denied.slice(1)){
   const {access,natives}=socketAccess();

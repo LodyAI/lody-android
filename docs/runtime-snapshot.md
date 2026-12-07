@@ -312,14 +312,15 @@ graceful HTTP fallback when IndexedDB is unavailable), pooled Streams WebSocket 
 when the shared backend config sets `LODY_LORO_STREAMS_WS_ENABLED`
 (`LODY_MOBILE_STREAMS_WS`, `BuildConfig.STREAMS_WEBSOCKET`); otherwise the network
 document keeps `WebSocket` undefined and every request stays on HTTP. When on, caught-up
-catalog and session reads, Machine RPC replies, read-only workspace presence and appends
+catalog and session reads, Machine RPC replies, read-only workspace presence and prompt
+suggestions, and appends
 (once the pooled socket is ready) use one `loro-ds-v1` socket, and `read-access.mjs`
 installs the only `WebSocket`: it connects solely to `wss://<grant origin>/ds/ws`, opens
 nothing while the runtime is inactive, closes its sockets on suspension and scope changes,
 and decodes every client frame. Each frame passes exactly when its HTTP equivalent would:
 JOIN = GET, APPEND = POST (by stream or by its JOIN alias), `createIfNotFound` = PUT. The
-ephemeral JOIN of this workspace's `:meta` `presence` channel is the one ephemeral frame;
-EPH_PUB and every other frame close the socket. The fetch gate and native interception also
+ephemeral JOINs of this workspace's `:meta` `presence` and `prompt-suggestions` channels are
+the only ephemeral frames; EPH_PUB and every other frame close the socket. The fetch gate and native interception also
 admit the credential-free `GET <grant origin>/ds/ws` probe. `catalog-budget.test.mjs` runs
 the real watcher, tail reader, Streams SDK, LoroRepo watcher path and gate against a
 synthetic `loro-ds-v1.1` server, and `read-access.test.mjs` runs the vendored presence

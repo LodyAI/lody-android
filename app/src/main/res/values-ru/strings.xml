@@ -180,6 +180,8 @@
     <string name="chat_member">Участник</string>
     <string name="chat_worked_for">Выполнено за %1$s</string>
     <string name="chat_composer_placeholder">Ответить…</string>
+    <string name="chat_composer_prompt_suggestion_apply">Применить</string>
+    <string name="chat_composer_prompt_suggestion_apply_desc">Применить подсказку</string>
     <string name="chat_composer_unavailable">Ожидание подключения к диалогу…</string>
     <string name="chat_connection_connecting">Подключение</string>
     <string name="chat_delivery_waiting_connection">Ожидание подключения…</string>
