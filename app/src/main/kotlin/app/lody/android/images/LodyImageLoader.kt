@@ -25,6 +25,7 @@ import coil3.fetch.SourceFetchResult
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.network.CacheStrategy
+import coil3.network.HttpException
 import coil3.network.NetworkRequest
 import coil3.network.NetworkResponse
 import coil3.network.cachecontrol.CacheControlCacheStrategy
@@ -361,8 +362,10 @@ internal class LodyImageCacheStrategy(
 }
 
 /**
- * Bounded, TTL-scoped memory of `/thumbnail` URLs that already failed and fell back to original,
- * so subsequent media-backoff retries skip repeating the failing thumbnail request (no 2x retry load).
+ * Bounded, TTL-scoped memory of `/thumbnail` URLs that already returned a fallback-eligible HTTP
+ * error (such as 502/5xx) and fell back to original, so subsequent media-backoff retries skip
+ * repeating the failing thumbnail endpoint (no 2x retry load) without suppressing thumbnails on
+ * transient network [IOException]s.
  */
 internal class SessionThumbnailFailureCache(
     private val maxEntries: Int = 256,
@@ -480,7 +483,9 @@ internal class SessionThumbnailFetcher private constructor(
             throw error
         } catch (error: Exception) {
             if (!shouldFallbackToOriginal(error)) throw error
-            failedThumbnails.markFailed(thumbKey, clock())
+            if (error is HttpException) {
+                failedThumbnails.markFailed(thumbKey, clock())
+            }
             delegateFetch(originalUri, originalOptions)
         }
     }

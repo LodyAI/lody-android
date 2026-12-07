@@ -8,6 +8,7 @@ import app.lody.android.chat.ImageLoadErrorAction
 import app.lody.android.chat.isRetryableImageError
 import app.lody.android.chat.nextImageErrorAction
 import app.lody.android.chat.shouldFallbackToOriginal
+import app.lody.android.runtime.TurnImage
 import coil3.ImageLoader
 import coil3.annotation.ExperimentalCoilApi
 import coil3.decode.BitmapFactoryDecoder
@@ -26,8 +27,10 @@ import okhttp3.CookieJar
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
 import okio.Path.Companion.toOkioPath
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -289,6 +292,170 @@ class LodyImageLoaderPipelineTest {
             val unverified = (imageLoader.execute(req3) as ErrorResult).throwable as PermanentImageFetchException
             assertEquals("account_unverified", unverified.code)
             assertEquals(6, server.requestCount)
+        } finally {
+            imageLoader.shutdown()
+            server.shutdown()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun thumbnailFetcherPreservesEncodedOriginalKeyParityAndDoesNotCacheIoFailures() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        val workerUrl = server.url("/")
+        val tempDir = Files.createTempDirectory("coil-thumb-parity-io-test").toFile()
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val failureCache = SessionThumbnailFailureCache()
+        var nowMs = 10_000L
+
+        val baseClient = OkHttpClient.Builder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .build()
+        val authenticatedClient = baseClient.newBuilder()
+            .addInterceptor(SessionAuthInterceptor({ snapshot }, workerUrl, maxBytes = 64 * 1024L))
+            .build()
+        val publicClient = baseClient.newBuilder()
+            .addNetworkInterceptor(PublicImageGuardInterceptor(maxBytes = 64 * 1024L, requireHttps = false))
+            .build()
+        val callFactory = Call.Factory { req ->
+            if (SessionImageUrls.isAuthenticatedLodyImage(req.url, workerUrl)) {
+                authenticatedClient.newCall(req)
+            } else {
+                publicClient.newCall(req)
+            }
+        }
+        val networkFetcherFactory = OkHttpNetworkFetcherFactory(
+            callFactory = { callFactory },
+            cacheStrategy = { LodyImageCacheStrategy({ snapshot }, workerUrl) },
+        )
+        val imageLoader = ImageLoader.Builder(context)
+            .serviceLoaderEnabled(false)
+            .memoryCache { MemoryCache.Builder().maxSizeBytes(4 * 1024 * 1024L).build() }
+            .diskCache { DiskCache.Builder().directory(tempDir.toOkioPath()).maxSizeBytes(8 * 1024 * 1024L).build() }
+            .components {
+                add(BitmapFactoryDecoder.Factory())
+                add(
+                    SessionThumbnailFetcher.Factory(
+                        networkFetcherFactory = networkFetcherFactory,
+                        snapshotProvider = { snapshot },
+                        workerUrl = workerUrl,
+                        failedThumbnails = failureCache,
+                        clock = { nowMs },
+                    ),
+                )
+                add(networkFetcherFactory)
+            }
+            .build()
+
+        val pngBytes = Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
+        )
+        fun pngResponse() = MockResponse()
+            .setResponseCode(200)
+            .addHeader("Content-Type", "image/png")
+            .setBody(Buffer().write(pngBytes))
+
+        try {
+            snapshot = AuthSnapshot(epoch = 1L, accountId = "u1", token = "tok-1", plaintextWorkspaceIds = setOf("ws-1"))
+
+            // 1. Special-character IDs/sessions: SessionThumbnailFetcher's derived originalDiskKey must match
+            // SessionImageUrls.original() / readCachedOriginalBytes() with zero key drift or extra network fetch.
+            val encodedImage = TurnImage(
+                id = "img/1 2",
+                fileName = "shot.png",
+                storageSessionId = "s/a b",
+                width = 100,
+                height = 100,
+            )
+            val thumbUrl = SessionImageUrls.thumbnail(
+                workspaceId = "ws-1",
+                sessionId = "ignored",
+                image = encodedImage,
+                workerBase = workerUrl.toString(),
+            )
+            val originalUrl = SessionImageUrls.original(
+                workspaceId = "ws-1",
+                sessionId = "ignored",
+                image = encodedImage,
+                workerBase = workerUrl.toString(),
+            )
+            val originalDiskKey = "u1:$originalUrl"
+            val encodedReq = ImageRequest.Builder(context)
+                .data(thumbUrl)
+                .memoryCacheKey("u1:$thumbUrl")
+                .diskCacheKey("u1:$thumbUrl")
+                .build()
+
+            server.enqueue(MockResponse().setResponseCode(502).setBody("resize failed"))
+            server.enqueue(pngResponse())
+
+            val firstResult = imageLoader.execute(encodedReq)
+            assertTrue("Expected SuccessResult, got $firstResult", firstResult is SuccessResult)
+            assertEquals(2, server.requestCount)
+            assertEquals(
+                "/api/workspaces/ws-1/session-images/s%2Fa%20b/img%2F1%202/thumbnail?width=768&fit=scale-down&quality=85",
+                server.takeRequest().path,
+            )
+            assertEquals(
+                "/api/workspaces/ws-1/session-images/s%2Fa%20b/img%2F1%202",
+                server.takeRequest().path,
+            )
+
+            imageLoader.memoryCache?.clear()
+            val diskReload = imageLoader.execute(encodedReq) as SuccessResult
+            assertEquals(DataSource.DISK, diskReload.dataSource)
+            assertEquals(2, server.requestCount)
+
+            val cachedBytes = readCachedOriginalBytes(
+                context = context,
+                imageLoader = imageLoader,
+                url = originalUrl,
+                diskCacheKey = originalDiskKey,
+            )
+            assertArrayEquals(pngBytes, cachedBytes)
+            assertEquals(2, server.requestCount)
+
+            // 2. Transient network IOException on /thumbnail falls back to /original in the current fetch,
+            // but does NOT mark SessionThumbnailFailureCache so retries still prefer /thumbnail first.
+            val ioImage = TurnImage(id = "img-io", fileName = "io.png", storageSessionId = null, width = 100, height = 100)
+            val ioThumbUrl = SessionImageUrls.thumbnail(
+                workspaceId = "ws-1",
+                sessionId = "s1",
+                image = ioImage,
+                workerBase = workerUrl.toString(),
+            )
+            val ioReq = ImageRequest.Builder(context)
+                .data(ioThumbUrl)
+                .memoryCacheKey("u1:$ioThumbUrl")
+                .diskCacheKey("u1:$ioThumbUrl")
+                .build()
+
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            server.enqueue(MockResponse().setResponseCode(503).setBody("origin busy"))
+
+            val ioFallbackErr = (imageLoader.execute(ioReq) as ErrorResult).throwable as HttpException
+            assertEquals(503, ioFallbackErr.response.code)
+            assertEquals(4, server.requestCount)
+            assertEquals(
+                "/api/workspaces/ws-1/session-images/s1/img-io/thumbnail?width=768&fit=scale-down&quality=85",
+                server.takeRequest().path,
+            )
+            assertEquals("/api/workspaces/ws-1/session-images/s1/img-io", server.takeRequest().path)
+            assertFalse(failureCache.isMarkedFailed("u1:$ioThumbUrl", nowMs))
+
+            nowMs += 1_000L
+            server.enqueue(pngResponse())
+            val retryResult = imageLoader.execute(ioReq) as SuccessResult
+            assertEquals(DataSource.NETWORK, retryResult.dataSource)
+            assertEquals(5, server.requestCount)
+            assertEquals(
+                "/api/workspaces/ws-1/session-images/s1/img-io/thumbnail?width=768&fit=scale-down&quality=85",
+                server.takeRequest().path,
+            )
         } finally {
             imageLoader.shutdown()
             server.shutdown()
