@@ -1,7 +1,10 @@
 package app.lody.android.chat
 
+import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import android.view.MotionEvent
+import android.view.ViewGroup
 import android.webkit.MimeTypeMap
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
@@ -143,6 +146,25 @@ private class HtmlPreviewServer(
 }
 
 /**
+ * Keeps touch gestures inside the preview bounds from being intercepted by an ancestor
+ * `ModalBottomSheet`'s vertical drag gesture (which otherwise cancels `WebView` scrolling past
+ * touch slop). Dragging the sheet handle or header outside this view still dismisses the sheet.
+ */
+private class HtmlPreviewWebView(context: Context) : WebView(context) {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val active = ev.actionMasked != MotionEvent.ACTION_UP &&
+            ev.actionMasked != MotionEvent.ACTION_CANCEL &&
+            ev.actionMasked != MotionEvent.ACTION_OUTSIDE
+        if (active) parent?.requestDisallowInterceptTouchEvent(true)
+        return try {
+            super.dispatchTouchEvent(ev)
+        } finally {
+            parent?.requestDisallowInterceptTouchEvent(active)
+        }
+    }
+}
+
+/**
  * A sandboxed preview of an HTML file on the session's computer (iOS `LodyHTMLPreviewView`):
  * JavaScript runs, no native bridge is exposed, no storage persists, and only the initial
  * document and its own anchors navigate; links and popups never leave the preview.
@@ -154,7 +176,11 @@ internal fun HtmlFilePreview(path: String, html: String, readFile: suspend (Stri
             modifier = modifier,
             factory = { context ->
                 val server = HtmlPreviewServer(path, html, readFile)
-                WebView(context).apply {
+                HtmlPreviewWebView(context).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
                     previewSettings(storage = false)
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
