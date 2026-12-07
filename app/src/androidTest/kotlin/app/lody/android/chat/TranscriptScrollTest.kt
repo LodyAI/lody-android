@@ -17,6 +17,7 @@ import app.lody.android.designsystem.LodyTheme
 import app.lody.android.diagnostics.CreateSessionProbeActivity
 import app.lody.android.runtime.ProposalCard
 import app.lody.android.runtime.ScheduleRule
+import app.lody.android.runtime.TurnItem
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -329,6 +330,88 @@ class TranscriptScrollTest {
                         card!!.offset,
                     )
                 }
+            }
+        }
+    }
+
+    @Test fun disclosureToggleKeepsRowAnchoredAcrossExpandAndCollapse() {
+        val tools = (1..12).map { i ->
+            TurnItem.Tool(
+                id = "tool-$i",
+                kind = "execute",
+                title = "echo step $i",
+                status = "completed",
+            )
+        }
+        val items = listOf(TurnItem.Text("intro", "Investigating the failure across multiple files.")) +
+            tools +
+            listOf(TurnItem.Text("answer", "Final answer after running all commands.\n".repeat(4)))
+        val assistant = ChatEntry.Assistant(
+            id = "a-target",
+            layout = TurnLayout.build("a-target", items, finished = true, showThoughts = false),
+            prose = mapOf(
+                "intro" to MarkdownBlocks(listOf("Investigating the failure across multiple files."), streaming = false),
+                "answer" to MarkdownBlocks(listOf("Final answer after running all commands.\n".repeat(4)), streaming = false),
+            ),
+            who = TurnIdentity("Agent"),
+            worked = "Worked for 12s",
+            working = false,
+        )
+        val history = (0 until 8).map { i ->
+            ChatEntry.User("u-$i", "Earlier message $i\n".repeat(3), TurnIdentity("User"), Delivery.Sent)
+        } + listOf(
+            ChatEntry.User("u-target", "Run the diagnostic commands.", TurnIdentity("User"), Delivery.Sent),
+            assistant,
+        )
+        val entries = mutableStateOf<List<ChatEntry>>(history)
+        val list = LazyListState()
+        ActivityScenario.launch(CreateSessionProbeActivity::class.java).use { scenario ->
+            var tapX = 0
+            var tapY = 0
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    LodyTheme {
+                        Box(Modifier.fillMaxWidth().height(640.dp)) {
+                            ChatTranscript(entries.value, state = list)
+                        }
+                    }
+                }
+            }
+            SystemClock.sleep(400)
+            var initialTopEdge = -1
+            scenario.onActivity { activity ->
+                val layout = list.layoutInfo
+                val worked = layout.visibleItemsInfo.firstOrNull { it.key == "a-target#worked" }
+                assertTrue("Worked disclosure must be visible", worked != null)
+                initialTopEdge = worked!!.offset + worked.size
+                val visibleHeight = layout.viewportEndOffset - layout.afterContentPadding
+                val centerYFromTop = visibleHeight - (worked.offset + worked.size / 2)
+                val loc = IntArray(2)
+                activity.window.decorView.findViewById<android.view.View>(android.R.id.content).getLocationOnScreen(loc)
+                tapX = loc[0] + 180
+                tapY = loc[1] + centerYFromTop
+            }
+            // Tap to expand "Worked for 12s": row must keep its top edge anchored.
+            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
+                "input tap $tapX $tapY",
+            ).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
+            SystemClock.sleep(300)
+            scenario.onActivity {
+                val worked = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "a-target#worked" }
+                assertTrue("Worked disclosure must stay visible after expand", worked != null)
+                val drift = kotlin.math.abs((worked!!.offset + worked.size) - initialTopEdge)
+                assertTrue("Worked disclosure drifted by ${drift}px on expand (expected <= 2px)", drift <= 2)
+            }
+            // Tap again to collapse: row must keep its top edge anchored.
+            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
+                "input tap $tapX $tapY",
+            ).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
+            SystemClock.sleep(300)
+            scenario.onActivity {
+                val worked = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "a-target#worked" }
+                assertTrue("Worked disclosure must stay visible after collapse", worked != null)
+                val drift = kotlin.math.abs((worked!!.offset + worked.size) - initialTopEdge)
+                assertTrue("Worked disclosure drifted by ${drift}px on collapse (expected <= 2px)", drift <= 2)
             }
         }
     }

@@ -222,6 +222,155 @@ class TranscriptEngineTest {
     }
 
     @Test
+    fun anchorCorrectionPinsTopEdgeAcrossExpandCollapseAndOffscreenJumps() {
+        val disclosure = BottomAnchoredRowAnchor(key = "a1#worked", offsetPx = 352, sizePx = 48)
+        // Expanding 180px of children below moves the disclosure up to offset 532 -> shift +180px.
+        assertEquals(
+            AnchorCorrection.ShiftBy(180f),
+            BottomAnchoredTranscriptGeometry.anchorCorrection(disclosure, currentIndex = 6, currentOffsetPx = 532, currentSizePx = 48),
+        )
+        // Collapsing 180px below pulls the disclosure down to offset 172 -> shift -180px.
+        assertEquals(
+            AnchorCorrection.ShiftBy(-180f),
+            BottomAnchoredTranscriptGeometry.anchorCorrection(disclosure, currentIndex = 3, currentOffsetPx = 172, currentSizePx = 48),
+        )
+        // Variable-height card (PlanCard) growing from 300px to 600px keeps its header (top edge) fixed.
+        val plan = BottomAnchoredRowAnchor(key = "a1:content:plan", offsetPx = 200, sizePx = 300)
+        assertEquals(
+            AnchorCorrection.ShiftBy(300f),
+            BottomAnchoredTranscriptGeometry.anchorCorrection(plan, currentIndex = 4, currentOffsetPx = 200, currentSizePx = 600),
+        )
+        // Already aligned top edge settles with zero scroll.
+        assertEquals(
+            AnchorCorrection.Settled,
+            BottomAnchoredTranscriptGeometry.anchorCorrection(disclosure, currentIndex = 3, currentOffsetPx = 352, currentSizePx = 48),
+        )
+        // Pushed completely off the top of the viewport snaps to index at offset 0 for immediate shift.
+        assertEquals(
+            AnchorCorrection.JumpToItem(index = 23, scrollOffsetPx = 0),
+            BottomAnchoredTranscriptGeometry.anchorCorrection(disclosure, currentIndex = 23, currentOffsetPx = null, currentSizePx = null),
+        )
+        // Partially off-bottom row snaps directly back to its negative offset.
+        val partiallyHidden = BottomAnchoredRowAnchor(key = "a1#worked", offsetPx = -20, sizePx = 48)
+        assertEquals(
+            AnchorCorrection.JumpToItem(index = 4, scrollOffsetPx = 20),
+            BottomAnchoredTranscriptGeometry.anchorCorrection(partiallyHidden, currentIndex = 4, currentOffsetPx = null, currentSizePx = null),
+        )
+        // Removed row settles without scrolling.
+        assertEquals(
+            AnchorCorrection.Settled,
+            BottomAnchoredTranscriptGeometry.anchorCorrection(disclosure, currentIndex = -1, currentOffsetPx = null, currentSizePx = null),
+        )
+    }
+
+    @Test
+    fun anchorRestorerCompensatesBeforeDrawAndCancelsOffscreenIntermediateFrame() {
+        val restorer = TranscriptAnchorRestorer()
+        var layoutRequests = 0
+        val anchor = BottomAnchoredRowAnchor(key = "a1#worked", offsetPx = 352, sizePx = 48)
+
+        // 1) Pre-draw fires before LazyColumn rebuild commits: waits without touching scroll.
+        restorer.arm(anchor, currentGeneration = 1, expectListRebuild = true) { layoutRequests++ }
+        assertEquals(1, layoutRequests)
+        var shifted = 0f
+        var jumped: Pair<Int, Int>? = null
+        val earlyProceed = restorer.onPreDraw(
+            currentGeneration = 1,
+            indexOf = { 3 },
+            visibleRow = { TranscriptAnchorRestorer.RowMetrics(352, 48) },
+            dispatchRawDelta = { d -> shifted += d; d },
+            requestScrollToItem = { i, o -> jumped = i to o },
+            requestLayout = { layoutRequests++ },
+        )
+        assertTrue("Unchanged pre-rebuild frame must still draw", earlyProceed)
+        assertTrue("Restorer must remain armed until rebuilt generation arrives", restorer.isArmed)
+        assertEquals(0f, shifted, 0f)
+        assertNull(jumped)
+        assertEquals(2, layoutRequests)
+
+        // 2) Rebuilt generation pushes row off-top: cancels draw and jumps to new index.
+        var currentRow: TranscriptAnchorRestorer.RowMetrics? = null
+        val offscreenProceed = restorer.onPreDraw(
+            currentGeneration = 2,
+            indexOf = { 23 },
+            visibleRow = { currentRow },
+            dispatchRawDelta = { d -> shifted += d; d },
+            requestScrollToItem = { i, o ->
+                jumped = i to o
+                // Next layout pass will place index 23 at offset 0.
+                currentRow = TranscriptAnchorRestorer.RowMetrics(offsetPx = -o, sizePx = 48)
+            },
+            requestLayout = { layoutRequests++ },
+        )
+        assertFalse("Offscreen intermediate frame must be cancelled before draw", offscreenProceed)
+        assertEquals(23 to 0, jumped)
+        assertTrue(restorer.isArmed)
+
+        // 3) Immediate re-traversal shifts the row from offset 0 up to offset 352 and proceeds to draw.
+        val restoredProceed = restorer.onPreDraw(
+            currentGeneration = 2,
+            indexOf = { 23 },
+            visibleRow = { currentRow },
+            dispatchRawDelta = { d ->
+                shifted += d
+                currentRow = currentRow?.let { it.copy(offsetPx = it.offsetPx - d.toInt()) }
+                d
+            },
+            requestScrollToItem = { _, _ -> throw AssertionError("Unexpected second jump") },
+            requestLayout = { layoutRequests++ },
+        )
+        assertTrue("Restored pass must draw immediately", restoredProceed)
+        assertFalse("Restorer must disarm once settled", restorer.isArmed)
+        assertEquals(-352f, shifted, 0f)
+        assertEquals(352, currentRow?.offsetPx)
+
+        // 4) Non-structural card growth (PlanCard) restores top edge without a list generation bump.
+        val plan = BottomAnchoredRowAnchor(key = "a1:content:plan", offsetPx = 200, sizePx = 300)
+        restorer.arm(plan, currentGeneration = 2, expectListRebuild = false) { layoutRequests++ }
+        var planRow = TranscriptAnchorRestorer.RowMetrics(offsetPx = 200, sizePx = 560)
+        var planDelta = 0f
+        val planProceed = restorer.onPreDraw(
+            currentGeneration = 2,
+            indexOf = { 4 },
+            visibleRow = { planRow },
+            dispatchRawDelta = { d ->
+                planDelta += d
+                planRow = planRow.copy(offsetPx = planRow.offsetPx - d.toInt())
+                d
+            },
+            requestScrollToItem = { _, _ -> throw AssertionError("Unexpected jump") },
+            requestLayout = { layoutRequests++ },
+        )
+        assertTrue(planProceed)
+        assertFalse(restorer.isArmed)
+        assertEquals(260f, planDelta, 0f)
+        assertEquals(plan.topEdgePx, planRow.offsetPx + planRow.sizePx)
+
+        // 5) Clamped collapse at bottom edge stops cleanly without looping.
+        restorer.arm(anchor, currentGeneration = 2, expectListRebuild = true) { layoutRequests++ }
+        var collapsedRow = TranscriptAnchorRestorer.RowMetrics(offsetPx = 120, sizePx = 48)
+        var clampCalls = 0
+        val clampedProceed = restorer.onPreDraw(
+            currentGeneration = 3,
+            indexOf = { 3 },
+            visibleRow = { collapsedRow },
+            dispatchRawDelta = { _ ->
+                clampCalls++
+                // Clamped at bottom: only 80px available before hitting index 0.
+                val applied = if (clampCalls == 1) -80f else 0f
+                collapsedRow = collapsedRow.copy(offsetPx = collapsedRow.offsetPx - applied.toInt())
+                applied
+            },
+            requestScrollToItem = { _, _ -> throw AssertionError("Unexpected jump") },
+            requestLayout = { layoutRequests++ },
+        )
+        assertTrue(clampedProceed)
+        assertFalse(restorer.isArmed)
+        assertEquals(200, collapsedRow.offsetPx)
+        assertEquals(2, clampCalls)
+    }
+
+    @Test
     fun streamDeferralAppliesHysteresisAndNeverHidesPendingPermissions() {
         val deferral = TranscriptStreamDeferral()
         val streaming = setOf("turn-1")

@@ -370,6 +370,9 @@ private class LodyInlineCodeSpanPainter : ExtendedSpanPainter() {
 
 private object MarkdownAnimationsHolder {
     val NoOp: MarkdownAnimations = DefaultMarkdownAnimation { this }
+    val NoOpImageTransformer = NoOpImageTransformerImpl()
+    val BulletListHandler = com.mikepenz.markdown.model.BulletHandler { _, _, _, _, _ -> "• " }
+    val OrderedListHandler = com.mikepenz.markdown.model.BulletHandler { _, _, _, _, _ -> "1. " }
 }
 
 /** Disables mikepenz's default `animateContentSize()` which caused height lag and overlap during fast scroll. */
@@ -469,15 +472,15 @@ internal fun ProvideLodyMarkdownLocals(
         LocalMarkdownTypography provides bundle.typography,
         LocalMarkdownPadding provides bundle.padding,
         LocalMarkdownDimens provides bundle.dimens,
-        LocalImageTransformer provides NoOpImageTransformerImpl(),
+        LocalImageTransformer provides MarkdownAnimationsHolder.NoOpImageTransformer,
         LocalMarkdownAnnotator provides bundle.annotator,
         LocalMarkdownExtendedSpans provides bundle.extendedSpans,
         LocalMarkdownInlineContent provides bundle.inlineContent,
         LocalMarkdownComponents provides bundle.components,
         LocalMarkdownAnimations provides NoOpMarkdownAnimations,
         LocalReferenceLinkHandler provides bundle.referenceLinkHandler,
-        LocalBulletListHandler provides { _, _, _, _, _ -> "• " },
-        LocalOrderedListHandler provides { _, _, _, _, _ -> "1. " },
+        LocalBulletListHandler provides MarkdownAnimationsHolder.BulletListHandler,
+        LocalOrderedListHandler provides MarkdownAnimationsHolder.OrderedListHandler,
         LocalLodyMarkdownThemeSignature provides bundle.themeSignature,
         content = content,
     )

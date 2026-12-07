@@ -47,6 +47,7 @@ import app.lody.android.runtime.MessageAuthor
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import android.view.ViewTreeObserver
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -54,6 +55,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -75,6 +78,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import app.lody.android.runtime.TurnItem
 import app.lody.android.runtime.StepDetail
 import androidx.compose.runtime.remember
@@ -290,7 +294,8 @@ fun ChatTranscript(
     // Resolved synchronously during composition so normal streaming appends commit in ONE pass
     // instead of triggering a second LaunchedEffect recomposition on every tick.
     val prependGate = remember(state) { PrependGate() }
-    var prependAnchor by remember(state) { mutableStateOf<Anchor?>(null) }
+    val view = LocalView.current
+    val anchorRestorer = remember(state) { TranscriptAnchorRestorer() }
 
     // Offscreen streaming deferral (CKStreamDeferral): freezes prose rows of offscreen streaming
     // turns while the reader scrolls history, avoiding wasted layout churn.
@@ -315,7 +320,7 @@ fun ChatTranscript(
             } else {
                 val anchorRow = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-earlier" }
                 if (anchorRow != null) {
-                    prependGate.pendingAnchor = Anchor(anchorRow.key, anchorRow.offset, (prependAnchor?.serial ?: 0) + 1)
+                    prependGate.pendingAnchor = BottomAnchoredRowAnchor(anchorRow.key, anchorRow.offset, anchorRow.size)
                 }
                 prependGate.held = null
                 prependGate.shown = entries
@@ -328,11 +333,11 @@ fun ChatTranscript(
         }
     }
 
-    LaunchedEffect(gatedEntries) {
+    SideEffect {
         val captured = prependGate.pendingAnchor
         if (captured != null) {
             prependGate.pendingAnchor = null
-            prependAnchor = captured
+            anchorRestorer.arm(captured, keys.generation, expectListRebuild = true) { view.requestLayout() }
         }
     }
 
@@ -346,7 +351,11 @@ fun ChatTranscript(
                     if (queued != null) {
                         val anchorRow = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-earlier" }
                         if (anchorRow != null) {
-                            prependAnchor = Anchor(anchorRow.key, anchorRow.offset, (prependAnchor?.serial ?: 0) + 1)
+                            anchorRestorer.arm(
+                                BottomAnchoredRowAnchor(anchorRow.key, anchorRow.offset, anchorRow.size),
+                                keys.generation,
+                                expectListRebuild = true,
+                            ) { view.requestLayout() }
                         }
                         prependGate.held = null
                         prependGate.shown = queued
@@ -563,42 +572,50 @@ fun ChatTranscript(
     // Disclosure state for the screen's life: worked folds and activity groups, by key.
     val open = remember { mutableStateMapOf<String, Boolean>() }
     val haptics = LocalHapticFeedback.current
-    // A toggled disclosure keeps its place on screen: content opens and closes below it.
-    var anchor by remember { mutableStateOf<Anchor?>(null) }
-    val toggle: (String, Boolean) -> Unit = { key, value ->
-        unreadAnchor.cancel()
-        followState.handle(TranscriptFollowState.Event.Pause)
-        following = followState.follows
-        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-        val anchorKey = if (key.endsWith("#detail")) key.removeSuffix("#detail") else key
-        val row = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key || it.key == anchorKey }
-        if (row != null) anchor = Anchor(row.key, row.offset, (anchor?.serial ?: 0) + 1)
-        open[key] = value
-    }
-
-    suspend fun restoreAnchor(target: Anchor) {
-        withFrameNanos { }
-        val index = keys.indexOf(target.key)
-        if (index < 0) return
-        val now = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == target.key }
-        if (now != null) {
-            if (now.offset != target.offset) state.scrollBy((now.offset - target.offset).toFloat())
-        } else if (target.offset <= 0) {
-            state.scrollToItem(index, -target.offset)
-        } else {
-            state.scrollToItem(index, 0)
-            state.scrollBy(-target.offset.toFloat())
+    // A toggled disclosure keeps its top edge pinned on screen before the updated frame draws
+    // (avoiding the 1-frame jump/snap-back in `reverseLayout = true` and keeping `ChatTranscript`
+    // out of recomposition).
+    DisposableEffect(view, state, anchorRestorer) {
+        val listener = ViewTreeObserver.OnPreDrawListener {
+            anchorRestorer.onPreDraw(
+                currentGeneration = keys.generation,
+                indexOf = { keys.indexOf(it) },
+                visibleRow = { key ->
+                    state.layoutInfo.visibleItemsInfo
+                        .firstOrNull { it.key == key }
+                        ?.let { TranscriptAnchorRestorer.RowMetrics(it.offset, it.size) }
+                },
+                dispatchRawDelta = { delta -> state.dispatchRawDelta(delta) },
+                requestScrollToItem = { index, offset -> state.requestScrollToItem(index, offset) },
+                requestLayout = { view.requestLayout() },
+            )
+        }
+        view.viewTreeObserver.addOnPreDrawListener(listener)
+        onDispose {
+            anchorRestorer.clear()
+            val observer = view.viewTreeObserver
+            if (observer.isAlive) observer.removeOnPreDrawListener(listener)
         }
     }
-
-    LaunchedEffect(anchor) {
-        val target = anchor ?: return@LaunchedEffect
-        restoreAnchor(target)
-    }
-
-    LaunchedEffect(prependAnchor) {
-        val target = prependAnchor ?: return@LaunchedEffect
-        restoreAnchor(target)
+    val toggle: (String, Boolean) -> Unit = remember(state, open, followState, unreadAnchor, anchorRestorer, keys, haptics, view) {
+        { key, value ->
+            unreadAnchor.cancel()
+            followState.handle(TranscriptFollowState.Event.Pause)
+            following = followState.follows
+            haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+            val anchorKey = if (key.endsWith("#detail")) key.removeSuffix("#detail") else key
+            val row = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key || it.key == anchorKey }
+            if (row != null) {
+                val expectListRebuild = key.endsWith("#worked") || key.endsWith("#detail") || ":activity:" in key
+                anchorRestorer.arm(
+                    anchor = BottomAnchoredRowAnchor(row.key, row.offset, row.size),
+                    currentGeneration = keys.generation,
+                    expectListRebuild = expectListRebuild,
+                    requestLayout = { view.requestLayout() },
+                )
+            }
+            open[key] = value
+        }
     }
 
     // A permission request that newly waits on the reader is brought into view once, when it is
@@ -721,14 +738,11 @@ private data class DeferralSnapshot(
     val following: Boolean,
 )
 
-/** A toggled or anchored row and its offset from the list's top; [serial] re-runs equal toggles. */
-private data class Anchor(val key: Any, val offset: Int, val serial: Int)
-
 /** Synchronous scroll-idle prepend gate; avoids a second recomposition on ordinary streaming ticks. */
 private class PrependGate {
     var shown: List<ChatEntry> = emptyList()
     var held: List<ChatEntry>? = null
-    var pendingAnchor: Anchor? = null
+    var pendingAnchor: BottomAnchoredRowAnchor? = null
     var releaseSerial by mutableIntStateOf(0)
 }
 
@@ -739,12 +753,19 @@ private class KeyOrder {
     private var deferrableEntry = HashMap<Any, String>()
     /** Rows whose permission request waits on the reader, in list order. */
     val pending = ArrayList<Any>()
+    /** Incremented each time [KeyRecorder.emitReversed] commits a rebuilt row order. */
+    var generation: Int = 0
+        private set
 
     fun reset() {
         keys.clear()
         index = HashMap()
         deferrableEntry = HashMap()
         pending.clear()
+    }
+
+    fun finishBuild() {
+        generation++
     }
 
     /** Returns true if [key] is unique (or null) and was recorded; false if already present. */
@@ -806,6 +827,7 @@ private class KeyRecorder(private val scope: LazyListScope, private val keys: Ke
             keys.add(row.key, row.deferrableEntryId)
             scope.item(row.key, row.contentType, row.content)
         }
+        keys.finishBuild()
     }
 }
 

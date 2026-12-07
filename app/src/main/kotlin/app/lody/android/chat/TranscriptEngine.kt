@@ -257,6 +257,179 @@ internal object BottomAnchoredTranscriptGeometry {
         rowSizePx: Int,
         visibleHeightPx: Int,
     ): Boolean = rowOffsetPx >= 0 && rowOffsetPx + rowSizePx <= visibleHeightPx
+
+    /**
+     * Computes the synchronous pre-draw scroll correction that restores [anchor]'s top edge
+     * (`offset + size`) to its pre-change screen position in `reverseLayout = true`.
+     *
+     * - When the anchored row is still visible, returns [AnchorCorrection.ShiftBy] with
+     *   `delta = currentTopEdge - anchor.topEdgePx` (positive scrolls toward older history,
+     *   decreasing `offset`; negative scrolls toward the tail, increasing `offset`), or
+     *   [AnchorCorrection.Settled] when already aligned.
+     * - When the anchored row left the visible window, returns [AnchorCorrection.JumpToItem]:
+     *   if `anchor.offsetPx <= 0`, snaps directly to `-anchor.offsetPx`; otherwise snaps to `0`
+     *   so the immediately following pre-draw pass shifts it into place before drawing.
+     */
+    fun anchorCorrection(
+        anchor: BottomAnchoredRowAnchor,
+        currentIndex: Int,
+        currentOffsetPx: Int?,
+        currentSizePx: Int?,
+    ): AnchorCorrection {
+        if (currentIndex < 0) return AnchorCorrection.Settled
+        if (currentOffsetPx != null && currentSizePx != null) {
+            val delta = (currentOffsetPx + currentSizePx) - anchor.topEdgePx
+            return if (delta == 0) AnchorCorrection.Settled else AnchorCorrection.ShiftBy(delta.toFloat())
+        }
+        val scrollOffset = if (anchor.offsetPx <= 0) -anchor.offsetPx else 0
+        return AnchorCorrection.JumpToItem(index = currentIndex, scrollOffsetPx = scrollOffset)
+    }
+}
+
+/**
+ * Captured top-edge viewport anchor for a row in the bottom-anchored (`reverseLayout = true`)
+ * transcript. [topEdgePx] is `offsetPx + sizePx` (distance from the bottom content edge to the
+ * row's top edge), keeping a toggled row pinned at its screen Y both when sibling rows open or
+ * close below it and when the row itself changes height (e.g. `PlanCard`).
+ */
+internal data class BottomAnchoredRowAnchor(
+    val key: Any,
+    val offsetPx: Int,
+    val sizePx: Int,
+) {
+    val topEdgePx: Int get() = offsetPx + sizePx
+}
+
+/** Synchronous pre-draw correction plan for [BottomAnchoredRowAnchor]. */
+internal sealed interface AnchorCorrection {
+    data object Settled : AnchorCorrection
+    data class ShiftBy(val deltaPx: Float) : AnchorCorrection
+    data class JumpToItem(val index: Int, val scrollOffsetPx: Int) : AnchorCorrection
+}
+
+/**
+ * Synchronous pre-draw anchor restorer for disclosure toggles and history prepends in the
+ * bottom-anchored (`reverseLayout = true`) transcript.
+ *
+ * Runs inside `ViewTreeObserver.OnPreDrawListener` after `LazyColumn` measures the updated item
+ * list and BEFORE the frame draws:
+ * - When the anchored row remains visible, shifts it back synchronously with `dispatchRawDelta`
+ *   so frame 1 draws at the exact restored position with zero jump and zero scrollbar flash.
+ * - When the row was pushed outside the visible window (a tall expand or a collapse that removed
+ *   `firstVisibleItemIndex`), calls `requestScrollToItem` + `requestLayout` and returns `false`
+ *   to cancel the intermediate draw pass; the immediate re-traversal shifts it to `topEdgePx`
+ *   before any frame reaches the display.
+ */
+internal class TranscriptAnchorRestorer {
+    private class Pending(
+        val anchor: BottomAnchoredRowAnchor,
+        val expectedGeneration: Int,
+        val expectListRebuild: Boolean,
+        var waitFrames: Int = MAX_WAIT_FRAMES,
+        var remainingJumps: Int = MAX_JUMPS,
+    )
+
+    data class RowMetrics(val offsetPx: Int, val sizePx: Int)
+
+    private var pending: Pending? = null
+
+    val isArmed: Boolean get() = pending != null
+
+    fun arm(
+        anchor: BottomAnchoredRowAnchor,
+        currentGeneration: Int,
+        expectListRebuild: Boolean,
+        requestLayout: () -> Unit,
+    ) {
+        pending = Pending(
+            anchor = anchor,
+            expectedGeneration = currentGeneration + 1,
+            expectListRebuild = expectListRebuild,
+        )
+        requestLayout()
+    }
+
+    fun clear() {
+        pending = null
+    }
+
+    /**
+     * Evaluates the current layout before draw. Returns `true` to draw this frame, or `false` to
+     * cancel this draw pass while a synchronous `requestScrollToItem` re-traverses.
+     */
+    fun onPreDraw(
+        currentGeneration: Int,
+        indexOf: (Any) -> Int,
+        visibleRow: (Any) -> RowMetrics?,
+        dispatchRawDelta: (Float) -> Float,
+        requestScrollToItem: (index: Int, scrollOffsetPx: Int) -> Unit,
+        requestLayout: () -> Unit,
+    ): Boolean {
+        val active = pending ?: return true
+        val now = visibleRow(active.anchor.key)
+        val ready = if (active.expectListRebuild) {
+            currentGeneration >= active.expectedGeneration
+        } else {
+            currentGeneration >= active.expectedGeneration ||
+                (now != null && (now.offsetPx + now.sizePx != active.anchor.topEdgePx || now.sizePx != active.anchor.sizePx))
+        }
+        if (!ready) {
+            if (active.waitFrames > 0) {
+                active.waitFrames--
+                requestLayout()
+            } else {
+                pending = null
+            }
+            return true
+        }
+        val index = indexOf(active.anchor.key)
+        if (index < 0) {
+            pending = null
+            return true
+        }
+        return when (
+            val correction = BottomAnchoredTranscriptGeometry.anchorCorrection(
+                anchor = active.anchor,
+                currentIndex = index,
+                currentOffsetPx = now?.offsetPx,
+                currentSizePx = now?.sizePx,
+            )
+        ) {
+            AnchorCorrection.Settled -> {
+                pending = null
+                true
+            }
+            is AnchorCorrection.ShiftBy -> {
+                var remainingDelta = correction.deltaPx
+                var attempts = 0
+                while (attempts < MAX_SHIFT_ATTEMPTS && abs(remainingDelta) >= 1f) {
+                    val consumed = dispatchRawDelta(remainingDelta)
+                    if (abs(consumed) < 0.5f) break
+                    val updated = visibleRow(active.anchor.key) ?: break
+                    remainingDelta = ((updated.offsetPx + updated.sizePx) - active.anchor.topEdgePx).toFloat()
+                    attempts++
+                }
+                pending = null
+                true
+            }
+            is AnchorCorrection.JumpToItem -> {
+                if (active.remainingJumps <= 0) {
+                    pending = null
+                    return true
+                }
+                active.remainingJumps--
+                requestScrollToItem(correction.index, correction.scrollOffsetPx)
+                requestLayout()
+                false
+            }
+        }
+    }
+
+    private companion object {
+        const val MAX_WAIT_FRAMES = 2
+        const val MAX_JUMPS = 2
+        const val MAX_SHIFT_ATTEMPTS = 2
+    }
 }
 
 /**

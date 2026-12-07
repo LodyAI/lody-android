@@ -2335,7 +2335,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
     }
     val listState = rememberTranscriptListState()
-    var awayFromLatest by remember(listState) { mutableStateOf(false) }
+    val awayFromLatestState = remember(listState) { mutableStateOf(false) }
+    val onAwayFromLatest = remember(awayFromLatestState) { { away: Boolean -> awayFromLatestState.value = away } }
     val headerHeight = LodySize.controlLg + LodySpacing.md
     var containerHeightPx by remember { mutableIntStateOf(0) }
     var columnHeightPx by remember { mutableIntStateOf(0) }
@@ -2467,58 +2468,22 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 liveStatusLabel = liveStatusLabel,
                                 initialUnreadAnchor = enteredUnread,
                                 entriesSynchronized = status == "live",
-                                onAwayFromLatest = { awayFromLatest = it },
+                                onAwayFromLatest = onAwayFromLatest,
                             ) }
                     }
                 }
             }
             val connectionSlot = chatConnectionOverlaySlot(closedOrDraft, status, connectingShown)
-            val showScrollToLatest = context.session?.isTabClosed != true && awayFromLatest && (loadedShareEntryIds.isNotEmpty() || pendingEntries.isNotEmpty())
-            val scrollButton = remember { MutableTransitionState(false) }
-            scrollButton.targetState = showScrollToLatest
+            val canShowScrollToLatest = context.session?.isTabClosed != true && (loadedShareEntryIds.isNotEmpty() || pendingEntries.isNotEmpty())
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                if (connectionSlot != null || scrollButton.currentState || scrollButton.targetState) {
-                    ScopedOverlayVisibility({ overlayCrowded.value }) {
-                        Box(Modifier.zIndex(1f).fillMaxWidth().padding(bottom = LodySpacing.sm)) {
-                            if (connectionSlot != null) {
-                                val statusLabel = when (connectionSlot) {
-                                    "connecting" -> liveStatusLabel ?: stringResource(R.string.chat_connection_connecting)
-                                    else -> ""
-                                }
-                                Box(
-                                    Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(horizontal = TranscriptMargin)
-                                        .lodyFloatingCapsule(surfaceAlpha = LodyOpacity.floatingSurface)
-                                        .padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs + LodySpacing.xxs)
-                                        .semantics { contentDescription = statusLabel },
-                                ) {
-                                    Text(statusLabel, style = LodyTheme.typography.subhead, color = colors.textPrimary,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                            // Web's round "scroll to latest" button, shown once the reader has scrolled up;
-                            // it slides in from the trailing edge like the Chats project index.
-                            androidx.compose.animation.AnimatedVisibility(
-                                visibleState = scrollButton,
-                                modifier = Modifier.align(Alignment.BottomEnd),
-                                enter = slideInHorizontally(tween(LodyMotion.baseMillis, easing = LodyMotion.emphasized)) { it } +
-                                    fadeIn(tween(LodyMotion.fastMillis)),
-                                exit = slideOutHorizontally(tween(LodyMotion.fastMillis, easing = LodyMotion.accelerate)) { it } +
-                                    fadeOut(tween(LodyMotion.fastMillis)),
-                            ) {
-                                LodyRoundGlassButton(
-                                    icon = LodyIcons.Expand,
-                                    contentDescription = stringResource(R.string.chat_scroll_latest),
-                                    onClick = { scrollToLatest++ },
-                                    modifier = Modifier.padding(end = TranscriptMargin),
-                                    visualSize = LodySize.controlLg,
-                                    surfaceAlpha = LodyOpacity.floatingSurface,
-                                )
-                            }
-                        }
-                    }
-                }
+                ScopedTranscriptBottomOverlay(
+                    connectionSlot = connectionSlot,
+                    liveStatusLabel = liveStatusLabel,
+                    canShowScrollToLatest = canShowScrollToLatest,
+                    awayFromLatestProvider = { awayFromLatestState.value },
+                    overlayCrowdedProvider = { overlayCrowded.value },
+                    onScrollToLatest = { scrollToLatest++ },
+                )
                 Box(Modifier.fillMaxWidth().onSizeChanged { bottomDockHeightPx = it.height }) {
                     if (selectingForShare && context.session?.isTabClosed != true) {
                         val allSelected = selectableShareIds.isNotEmpty() && selectableShareIds.all { it in shareSelectedIds }
@@ -3242,6 +3207,69 @@ private fun ScopedTabletopTranscriptBox(
             .lodyBackdropSource(backdrop),
     ) {
         content(bottomInset)
+    }
+}
+
+/** Isolates `awayFromLatest`, `scrollButton` animation state, and `overlayCrowded` from `ChatScreen`. */
+@Composable
+private fun ScopedTranscriptBottomOverlay(
+    connectionSlot: String?,
+    liveStatusLabel: String?,
+    canShowScrollToLatest: Boolean,
+    awayFromLatestProvider: () -> Boolean,
+    overlayCrowdedProvider: () -> Boolean,
+    onScrollToLatest: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val showScrollToLatest = canShowScrollToLatest && awayFromLatestProvider()
+    val scrollButton = remember { MutableTransitionState(false) }
+    scrollButton.targetState = showScrollToLatest
+    if (connectionSlot != null || scrollButton.currentState || scrollButton.targetState) {
+        ScopedOverlayVisibility(overlayCrowdedProvider) {
+            Box(Modifier.zIndex(1f).fillMaxWidth().padding(bottom = LodySpacing.sm)) {
+                if (connectionSlot != null) {
+                    val statusLabel = when (connectionSlot) {
+                        "connecting" -> liveStatusLabel ?: stringResource(R.string.chat_connection_connecting)
+                        else -> ""
+                    }
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = TranscriptMargin)
+                            .lodyFloatingCapsule(surfaceAlpha = LodyOpacity.floatingSurface)
+                            .padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs + LodySpacing.xxs)
+                            .semantics { contentDescription = statusLabel },
+                    ) {
+                        Text(
+                            statusLabel,
+                            style = LodyTheme.typography.subhead,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                // Web's round "scroll to latest" button, shown once the reader has scrolled up;
+                // it slides in from the trailing edge like the Chats project index.
+                androidx.compose.animation.AnimatedVisibility(
+                    visibleState = scrollButton,
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                    enter = slideInHorizontally(tween(LodyMotion.baseMillis, easing = LodyMotion.emphasized)) { it } +
+                        fadeIn(tween(LodyMotion.fastMillis)),
+                    exit = slideOutHorizontally(tween(LodyMotion.fastMillis, easing = LodyMotion.accelerate)) { it } +
+                        fadeOut(tween(LodyMotion.fastMillis)),
+                ) {
+                    LodyRoundGlassButton(
+                        icon = LodyIcons.Expand,
+                        contentDescription = stringResource(R.string.chat_scroll_latest),
+                        onClick = onScrollToLatest,
+                        modifier = Modifier.padding(end = TranscriptMargin),
+                        visualSize = LodySize.controlLg,
+                        surfaceAlpha = LodyOpacity.floatingSurface,
+                    )
+                }
+            }
+        }
     }
 }
 
