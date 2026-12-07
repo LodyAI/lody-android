@@ -325,8 +325,9 @@ private fun failureText(code: String): String = stringResource(
 
 /**
  * A file the agent shared (`lody_upload_files`, web `SessionFileCard`): a type glyph, its name,
- * and its type and size. Tapping opens it ([LocalSessionFiles]): Markdown in a sheet, other files
- * in an app that views them, with a spinner while it downloads.
+ * and its type and size. Tapping opens it ([LocalSessionFiles]): previewable attachments
+ * (Markdown, HTML, images, PDF, text/code) in a native sheet, other files in an app that views
+ * them, with a spinner while it downloads.
  */
 @Composable
 fun AgentFileCard(item: TurnItem.File, modifier: Modifier = Modifier) {
@@ -338,14 +339,14 @@ fun AgentFileCard(item: TurnItem.File, modifier: Modifier = Modifier) {
         extension.ifEmpty { null },
         item.sizeBytes?.let { android.text.format.Formatter.formatShortFileSize(context, it) },
     ).joinToString(" · ")
+    val ref = item.ref
     val type = item.mimeType.orEmpty()
     val icon = when {
-        type.startsWith("image/") -> LodyIcons.Image
-        type.startsWith("text/") || extension.lowercase() in setOf("md", "txt", "log", "json", "yaml", "yml", "xml", "html", "csv") -> LodyIcons.FileCode
+        type.startsWith("image/") || ref.previewKind == SessionFilePreviewKind.Image -> LodyIcons.Image
+        ref.previewKind in setOf(SessionFilePreviewKind.Markdown, SessionFilePreviewKind.Html, SessionFilePreviewKind.Text) -> LodyIcons.FileCode
         else -> LodyIcons.File
     }
     val files = LocalSessionFiles.current
-    val ref = item.ref
     val openLabel = androidx.compose.ui.res.stringResource(app.lody.android.R.string.chat_file_open, item.fileName)
     Row(
         modifier.fillMaxWidth().padding(horizontal = TranscriptMargin).padding(bottom = LodySpacing.md)

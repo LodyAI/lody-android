@@ -295,7 +295,7 @@ fun LodyDetailPanel(
 
 /** Sheet presentation chrome used when [LodyAdaptiveSheet] falls back to a modal bottom sheet. */
 sealed interface LodySheetStyle {
-    /** Standard 92%-height sheet (`ProjectFilesSheet`, `TasksSheet`, `MarkdownAttachmentSheet`). */
+    /** Standard 92%-height sheet (`ProjectFilesSheet`, `TasksSheet`, `SessionFileAttachmentSheet`). */
     data class Standard(val skipPartiallyExpanded: Boolean = true) : LodySheetStyle
     /** Full-width edge-to-edge sheet with custom grabber and landscape height cap (`FilesSheet`, `WorkspaceChangesSheet`). */
     data object EdgeToEdge : LodySheetStyle

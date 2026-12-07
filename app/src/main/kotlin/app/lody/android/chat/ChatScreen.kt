@@ -2899,8 +2899,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             },
         )
     }
-    sessionFiles.markdown?.let { file ->
-        key(file) { MarkdownAttachmentSheet(file, sessionFiles) { sessionFiles.markdown = null } }
+    sessionFiles.preview?.let { file ->
+        key(file) { SessionFileAttachmentSheet(file, sessionFiles) { sessionFiles.preview = null } }
     }
     quoteEditor?.let { editing ->
         key(editing) {

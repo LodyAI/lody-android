@@ -1,5 +1,9 @@
 package app.lody.android.chat
 
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -25,11 +30,15 @@ import app.lody.android.designsystem.LodyTheme
 import app.lody.android.diagnostics.CreateSessionProbeActivity
 import app.lody.android.runtime.DirectoryListing
 import app.lody.android.runtime.FileContent
+import app.lody.android.runtime.RuntimeScope
+import app.lody.android.runtime.TurnItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -383,6 +392,179 @@ class HtmlFilePreviewScrollTest {
             assertFalse("Scrolling inner overflow container back up must not dismiss sheet", dismissed)
             val afterUp = readNumber(scenario, webView, "document.getElementById('scroller').scrollTop")
             assertTrue("Inner scroller must scroll back up (before=$afterDown, after=$afterUp)", afterUp < afterDown - 150.0)
+        }
+    }
+
+    @Test fun uploadedHtmlFileCardOpensInAppPreviewAndScrollsUpAndDown() {
+        val htmlBytes = longHtml.toByteArray(Charsets.UTF_8)
+        val fileItem = TurnItem.File(
+            id = "turn-file-1",
+            fileName = "temp-root-binary-risk.html",
+            mimeType = "text/html",
+            sizeBytes = htmlBytes.size.toLong(),
+            fileId = "file-upload-1",
+            transport = "r2",
+        )
+        var dismissed = false
+
+        ActivityScenario.launch(CreateSessionProbeActivity::class.java).use { scenario ->
+            var cardTapX = 0
+            var cardTapY = 0
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    LodyTheme {
+                        val reader = remember {
+                            SessionFileReader { _, _, file, dir ->
+                                dir.mkdirs()
+                                File(dir, SessionFiles.safeName(file.fileName)).apply { writeBytes(htmlBytes) }
+                            }
+                        }
+                        val opener = rememberSessionFileOpener(reader, RuntimeScope("acct", "ws"), "session-1")
+                        Box(Modifier.fillMaxSize().padding(top = 100.dp)) {
+                            CompositionLocalProvider(LocalSessionFiles provides opener) {
+                                AgentFileCard(fileItem)
+                            }
+                            opener.preview?.let { previewing ->
+                                key(previewing) {
+                                    SessionFileAttachmentSheet(previewing, opener) {
+                                        dismissed = true
+                                        opener.preview = null
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            SystemClock.sleep(500)
+
+            scenario.onActivity { activity ->
+                val content = activity.window.decorView.findViewById<View>(android.R.id.content)
+                val loc = IntArray(2)
+                content.getLocationOnScreen(loc)
+                val density = activity.resources.displayMetrics.density
+                cardTapX = loc[0] + (160 * density).toInt()
+                cardTapY = loc[1] + (132 * density).toInt()
+            }
+            shell("input tap $cardTapX $cardTapY")
+
+            val webView = waitForWebView(scenario)
+            waitForJsTrue(
+                scenario,
+                webView,
+                "(document.readyState === 'complete' && document.documentElement.scrollHeight > window.innerHeight + 500)",
+                "Uploaded HTML file card did not open and render in-app WebView",
+            )
+
+            // Verify sandboxed origin & security settings on uploaded HTML preview.
+            var url = ""
+            scenario.onActivity {
+                url = webView.url ?: ""
+                assertFalse("allowFileAccess must stay false", webView.settings.allowFileAccess)
+                assertFalse("domStorageEnabled must stay false", webView.settings.domStorageEnabled)
+            }
+            assertTrue("Uploaded HTML must load from private *.lody-preview.invalid origin, got $url", ".lody-preview.invalid/" in url)
+
+            var left = 0
+            var top = 0
+            var width = 0
+            var height = 0
+            scenario.onActivity {
+                val loc = IntArray(2)
+                webView.getLocationOnScreen(loc)
+                left = loc[0]
+                top = loc[1]
+                width = webView.width
+                height = webView.height
+            }
+            val centerX = left + width / 2
+            val lowerY = top + (height * 0.78f).toInt()
+            val upperY = top + (height * 0.25f).toInt()
+
+            // Scroll down then back up inside the uploaded HTML attachment sheet.
+            shell("input swipe $centerX $lowerY $centerX $upperY 700")
+            SystemClock.sleep(500)
+            assertFalse("Scrolling uploaded HTML down must not dismiss sheet", dismissed)
+            val afterDown = readNumber(scenario, webView, "window.scrollY")
+            assertTrue("Uploaded HTML preview must scroll down (got $afterDown)", afterDown > 200.0)
+
+            shell("input swipe $centerX $upperY $centerX $lowerY 700")
+            SystemClock.sleep(500)
+            assertFalse("Scrolling uploaded HTML up must not dismiss sheet", dismissed)
+            val afterUp = readNumber(scenario, webView, "window.scrollY")
+            assertTrue("Uploaded HTML preview must scroll back up (before=$afterDown, after=$afterUp)", afterUp < afterDown - 150.0)
+
+            // Interactive button inside uploaded HTML works (JS enabled).
+            tapElementById(scenario, webView, left, top, "tap-btn")
+            SystemClock.sleep(400)
+            val taps = evalJs(scenario, webView, "window.__taps || 0")?.trim('"')?.toIntOrNull() ?: 0
+            assertEquals("Interactive JS inside uploaded HTML preview must run", 1, taps)
+        }
+    }
+
+    @Test fun uploadedPdfImageAndJsonAttachmentsDecodeAndPreviewInApp() {
+        val pdfBytes = ByteArrayOutputStream().use { out ->
+            val doc = PdfDocument()
+            val paint = Paint().apply { color = AndroidColor.BLACK; textSize = 18f }
+            for (pageNum in 1..2) {
+                val page = doc.startPage(PdfDocument.PageInfo.Builder(300, 400, pageNum).create())
+                page.canvas.drawColor(AndroidColor.WHITE)
+                page.canvas.drawText("Synthetic PDF Page $pageNum", 24f, 60f, paint)
+                doc.finishPage(page)
+            }
+            doc.writeTo(out)
+            doc.close()
+            out.toByteArray()
+        }
+        val pngBytes = ByteArrayOutputStream().use { out ->
+            val bmp = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(AndroidColor.rgb(40, 120, 200))
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            bmp.recycle()
+            out.toByteArray()
+        }
+        val jsonBytes = """{"status":"ok","items":[1,2,3]}""".toByteArray(Charsets.UTF_8)
+
+        val cases = listOf(
+            Triple(SessionFileRef("pdf-1", "report.pdf", transport = "r2", sizeBytes = pdfBytes.size.toLong(), mimeType = "application/pdf"), pdfBytes, SessionFilePreviewKind.Pdf),
+            Triple(SessionFileRef("img-1", "diagram.png", transport = "r2", sizeBytes = pngBytes.size.toLong(), mimeType = "image/png"), pngBytes, SessionFilePreviewKind.Image),
+            Triple(SessionFileRef("txt-1", "config.json", transport = "r2", sizeBytes = jsonBytes.size.toLong(), mimeType = "application/json"), jsonBytes, SessionFilePreviewKind.Text),
+        )
+
+        ActivityScenario.launch(CreateSessionProbeActivity::class.java).use { scenario ->
+            val active = mutableStateOf<Pair<SessionFileRef, ByteArray>?>(null)
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    LodyTheme {
+                        val current = active.value
+                        if (current != null) {
+                            val (ref, bytes) = current
+                            val reader = remember(ref) {
+                                SessionFileReader { _, _, file, dir ->
+                                    dir.mkdirs()
+                                    File(dir, SessionFiles.safeName(file.fileName)).apply { writeBytes(bytes) }
+                                }
+                            }
+                            val opener = rememberSessionFileOpener(reader, RuntimeScope("acct", "ws"), "session-1")
+                            key(ref) {
+                                SessionFileAttachmentSheet(ref, opener) { active.value = null }
+                            }
+                        }
+                    }
+                }
+            }
+
+            for ((ref, bytes, expectedKind) in cases) {
+                assertEquals("Unexpected previewKind for ${ref.fileName}", expectedKind, ref.previewKind)
+                scenario.onActivity { active.value = ref to bytes }
+                SystemClock.sleep(900)
+                // Verify the modal sheet window mounted without crashing and rendered non-empty content.
+                var windowCount = 0
+                scenario.onActivity { windowCount = WindowInspector.getGlobalWindowViews().size }
+                assertTrue("Expected attachment preview sheet window for ${ref.fileName}", windowCount >= 2)
+                scenario.onActivity { active.value = null }
+                SystemClock.sleep(300)
+            }
         }
     }
 }

@@ -73,6 +73,7 @@ import app.lody.android.runtime.DirectoryListing
 import app.lody.android.runtime.FileContent
 import app.lody.android.runtime.isRetryableRead
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -478,11 +479,35 @@ private fun decodeImage(file: FileContent.Binary): ImageBitmap? {
     }
 }
 
+/** Decode a downloaded image file directly from disk with EXIF orientation and [MaxImageSide] cap. */
+internal fun decodePreviewImageFile(file: File): ImageBitmap? = try {
+    (decodeFileWithImageDecoder(file) ?: decodeFileWithBitmapFactory(file))?.asImageBitmap()
+} catch (_: OutOfMemoryError) {
+    null
+} catch (_: IllegalArgumentException) {
+    null
+}
+
 /** Exact target sizing instead of `inSampleSize` steps, and orientation already applied. */
 private fun decodeWithImageDecoder(bytes: ByteArray): Bitmap? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
     return try {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val (width, height) = LocalAttachmentImages.scaledDimensions(info.size.width, info.size.height, MaxImageSide)
+            if (width > 0 && height > 0) decoder.setTargetSize(width, height)
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun decodeFileWithImageDecoder(file: File): Bitmap? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+    return try {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val (width, height) = LocalAttachmentImages.scaledDimensions(info.size.width, info.size.height, MaxImageSide)
             if (width > 0 && height > 0) decoder.setTargetSize(width, height)
@@ -505,6 +530,17 @@ private fun decodeWithBitmapFactory(bytes: ByteArray): Bitmap? {
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.let { upright(it, bytes) }
 }
 
+@SuppressLint("ExifInterface")
+private fun decodeFileWithBitmapFactory(file: File): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / sample > MaxImageSide || bounds.outHeight / sample > MaxImageSide) sample *= 2
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeFile(file.path, options)?.let { uprightFile(it, file) }
+}
+
 /** Apply the EXIF orientation [BitmapFactory] drops, reusing the composer's orientation helpers. */
 @SuppressLint("ExifInterface")
 private fun upright(bitmap: Bitmap, bytes: ByteArray): Bitmap {
@@ -513,6 +549,18 @@ private fun upright(bitmap: Bitmap, bytes: ByteArray): Bitmap {
             ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         }
     }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    return applyExifOrientation(bitmap, orientation)
+}
+
+@SuppressLint("ExifInterface")
+private fun uprightFile(bitmap: Bitmap, file: File): Bitmap {
+    val orientation = runCatching {
+        ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    return applyExifOrientation(bitmap, orientation)
+}
+
+private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
     val degrees = LocalAttachmentImages.exifRotationDegrees(orientation)
     val flip = LocalAttachmentImages.exifFlipHorizontal(orientation)
     if (degrees == 0f && !flip) return bitmap
