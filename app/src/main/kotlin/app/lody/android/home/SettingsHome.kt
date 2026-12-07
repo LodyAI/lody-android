@@ -34,10 +34,11 @@ class SettingsDependencies(
     val githubSettings: GitHubSettingsService? = null,
     val workspaceMembers: WorkspaceMembersService? = null,
     val projectVisibility: ProjectVisibilityService? = null,
+    val usage: UsageService? = null,
 )
 
 /** Active page inside Settings navigation; [Root] renders the caller's host root. */
-enum class SettingsPage { Root, Preferences, Shortcuts, GitHub, Members, Projects, Roles, Agents }
+enum class SettingsPage { Root, Preferences, Shortcuts, GitHub, Members, Projects, Roles, Agents, Usage, About }
 
 /**
  * Shared push/back Settings sub-page navigator reused by both compact `ChatListScreen` and
@@ -82,6 +83,8 @@ internal fun SettingsNavigator(
             SettingsPage.Projects -> ProjectGroupsScreen(state, deps.creation, scope, deps.projectVisibility, deps.settingsCache, onBack = closePage)
             SettingsPage.Roles -> RolesScreen(state, deps.roleSettings, scope, deps.settingsCache, onBack = closePage)
             SettingsPage.Agents -> AgentSettingsScreen(state, deps.agentProviders, scope, onBack = closePage)
+            SettingsPage.Usage -> AIUsageScreen(deps.usage, scope, onBack = closePage)
+            SettingsPage.About -> AboutScreen(onBack = closePage)
         }
     }
 }
@@ -92,7 +95,7 @@ private const val TEST_NOTIFICATION_ID = 1001
 /** iOS SettingsSections ordering, with platform-native sheets for account/workspace selection. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SettingsHome(state: ChatListUiState, padding: PaddingValues, onSelectWorkspace: (Workspace) -> Unit, onSignOut: () -> Unit, onAgents: () -> Unit, onPreferences: () -> Unit, onRoles: () -> Unit, onShortcuts: () -> Unit, onGitHub: () -> Unit, onProjects: () -> Unit, onMembers: () -> Unit, onDeferred: () -> Unit) {
+internal fun SettingsHome(state: ChatListUiState, padding: PaddingValues, onSelectWorkspace: (Workspace) -> Unit, onSignOut: () -> Unit, onAgents: () -> Unit, onPreferences: () -> Unit, onRoles: () -> Unit, onShortcuts: () -> Unit, onGitHub: () -> Unit, onProjects: () -> Unit, onMembers: () -> Unit, onUsage: () -> Unit, onAbout: () -> Unit) {
     var sheet by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val notificationTitle = stringResource(R.string.settings_test_notification_title)
@@ -121,12 +124,12 @@ internal fun SettingsHome(state: ChatListUiState, padding: PaddingValues, onSele
                 SettingsLine(stringResource(R.string.settings_shortcuts), LodyIcons.File, onClick = onShortcuts)
                 SettingsLine(stringResource(R.string.settings_projects), LodyIcons.Folder, onClick = onProjects)
                 SettingsLine(stringResource(R.string.settings_github), LodyIcons.Github, onClick = onGitHub)
-                SettingsLine(stringResource(R.string.settings_usage), LodyIcons.StateRunning, onClick = onDeferred)
+                SettingsLine(stringResource(R.string.settings_usage), LodyIcons.StateRunning, onClick = onUsage)
             }
         }
         item {
             SettingsGroup(stringResource(R.string.settings_additional)) {
-                SettingsLine(stringResource(R.string.settings_about), LodyIcons.Info, stringResource(R.string.settings_about_hint), onDeferred)
+                SettingsLine(stringResource(R.string.settings_about), LodyIcons.Info, stringResource(R.string.settings_about_hint), onAbout)
             }
         }
         // Always the last group; the Roost beta switch follows Developer mode only while it is on.

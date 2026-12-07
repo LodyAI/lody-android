@@ -313,7 +313,8 @@ class ControlBoundsTest {
                         onGitHub = {},
                         onProjects = {},
                         onMembers = {},
-                        onDeferred = {},
+                        onUsage = {},
+                        onAbout = {},
                     )
                 }
             } }

@@ -146,6 +146,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             app.lody.android.chat.SessionAttachmentUploads.clearImports(this)
             app.lody.android.chat.ChatShareImageExporter.clearCache(this)
             initializedImageLoader?.memoryCache?.clear()
+            app.lody.android.home.AIUsageState.clearCache()
             sessionOutbox.clear()
             scheduleCache.invalidate()
             if (::todaySnapshots.isInitialized) applicationScope.launch { todaySnapshots.clear() }

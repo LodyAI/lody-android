@@ -503,6 +503,7 @@ class HomeActivity : ComponentActivity() {
                         githubSettings = LiveGitHubSettingsService(app.account),
                         workspaceMembers = LiveWorkspaceMembersService(app.account, select = { app.cloud.select(it) }),
                         projectVisibility = LiveProjectVisibilityService(app.account),
+                        usage = LiveUsageService(app.account),
                     )
                 }
                 val scheduleList = rememberSchedulesState(app.schedules, activeScope)

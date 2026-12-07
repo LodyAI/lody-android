@@ -352,7 +352,6 @@ fun ChatListScreen(
     val notices = androidx.compose.runtime.rememberCoroutineScope()
     val notice = { text: String -> notices.launch { snackbar.showSnackbar(text) }; Unit }
     val activeScheduleList = scheduleList ?: app.lody.android.schedules.rememberSchedulesState(schedules, scope)
-    val deferredMessage = stringResource(R.string.settings_deferred)
     // The screen owns the pill's shown state so the workspace capsule can collapse with it.
     val syncShown = rememberHomeSyncShown(state.sync)
     var scheduleEditor by rememberSaveable(scope, stateSaver = ScheduleEditorTarget.NullableSaver) {
@@ -770,7 +769,7 @@ fun ChatListScreen(
                 selectedSessionId = selectedSessionId,
             )
             else -> Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
-                SettingsHome(state, padding, onSelectWorkspace, onSignOut, onAgents = { setSettingsPage(SettingsPage.Agents) }, onPreferences = { setSettingsPage(SettingsPage.Preferences) }, onRoles = { setSettingsPage(SettingsPage.Roles) }, onShortcuts = { setSettingsPage(SettingsPage.Shortcuts) }, onGitHub = { setSettingsPage(SettingsPage.GitHub) }, onProjects = { setSettingsPage(SettingsPage.Projects) }, onMembers = { setSettingsPage(SettingsPage.Members) }, onDeferred = { notice(deferredMessage) })
+                SettingsHome(state, padding, onSelectWorkspace, onSignOut, onAgents = { setSettingsPage(SettingsPage.Agents) }, onPreferences = { setSettingsPage(SettingsPage.Preferences) }, onRoles = { setSettingsPage(SettingsPage.Roles) }, onShortcuts = { setSettingsPage(SettingsPage.Shortcuts) }, onGitHub = { setSettingsPage(SettingsPage.GitHub) }, onProjects = { setSettingsPage(SettingsPage.Projects) }, onMembers = { setSettingsPage(SettingsPage.Members) }, onUsage = { setSettingsPage(SettingsPage.Usage) }, onAbout = { setSettingsPage(SettingsPage.About) })
             }
         }
     }

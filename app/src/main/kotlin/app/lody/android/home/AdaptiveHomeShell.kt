@@ -657,10 +657,6 @@ internal fun SettingsModalHost(
     onDismiss: () -> Unit,
 ) {
     val colors = LodyTheme.colors
-    val snackbar = remember { SnackbarHostState() }
-    val notices = rememberCoroutineScope()
-    val deferredMessage = stringResource(R.string.settings_deferred)
-    val notice = { text: String -> notices.launch { snackbar.showSnackbar(text) }; Unit }
 
     RegularModalContainer(onDismiss = onDismiss, maxWidth = 600.dp) {
         SettingsNavigator(
@@ -675,7 +671,6 @@ internal fun SettingsModalHost(
             Scaffold(
                 containerColor = colors.bgBase,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                snackbarHost = { SnackbarHost(snackbar) },
                 topBar = {
                     TopAppBar(
                         windowInsets = WindowInsets(0, 0, 0, 0),
@@ -714,7 +709,8 @@ internal fun SettingsModalHost(
                     onGitHub = { onPageChange(SettingsPage.GitHub) },
                     onProjects = { onPageChange(SettingsPage.Projects) },
                     onMembers = { onPageChange(SettingsPage.Members) },
-                    onDeferred = { notice(deferredMessage) },
+                    onUsage = { onPageChange(SettingsPage.Usage) },
+                    onAbout = { onPageChange(SettingsPage.About) },
                 )
             }
         }
