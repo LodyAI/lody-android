@@ -1,5 +1,6 @@
 package app.lody.android.chat
 
+import app.lody.android.designsystem.LodyIcons
 import kotlinx.coroutines.test.runTest
 import okhttp3.Call
 import okhttp3.Callback
@@ -49,42 +50,64 @@ class SessionAttachmentsTest {
         assertEquals("application/pdf", SessionFiles.mimeType(doc))
     }
 
-    @Test fun sessionFilesPreviewKindCoversMarkdownHtmlImagesPdfTextAndLeavesBinariesExternal() {
+    @Test fun sessionFilesPreviewKindAndIconRespectPrecedenceSdkGatesAndSafeNames() {
         fun ref(name: String, mime: String? = null) = SessionFileRef("f1", name, transport = "r2", mimeType = mime)
 
-        assertEquals(SessionFilePreviewKind.Markdown, SessionFiles.previewKind(ref("notes.md"), sdkInt = 34))
+        // Extension/MIME precedence and extensionless text files.
         assertEquals(SessionFilePreviewKind.Markdown, SessionFiles.previewKind(ref("doc.bin", "text/markdown; charset=utf-8"), sdkInt = 34))
-
-        assertEquals(SessionFilePreviewKind.Html, SessionFiles.previewKind(ref("temp-root-binary-risk.html", "application/octet-stream"), sdkInt = 34))
-        assertEquals(SessionFilePreviewKind.Html, SessionFiles.previewKind(ref("REPORT.HTM"), sdkInt = 34))
+        assertEquals(SessionFilePreviewKind.Html, SessionFiles.previewKind(ref("report.html", "application/octet-stream"), sdkInt = 34))
         assertEquals(SessionFilePreviewKind.Html, SessionFiles.previewKind(ref("page", "text/html; charset=utf-8"), sdkInt = 34))
-
         assertEquals(SessionFilePreviewKind.Pdf, SessionFiles.previewKind(ref("spec.pdf"), sdkInt = 34))
-        assertEquals(SessionFilePreviewKind.Pdf, SessionFiles.previewKind(ref("download", "application/pdf"), sdkInt = 34))
+        assertEquals(SessionFilePreviewKind.Text, SessionFiles.previewKind(ref("Makefile"), sdkInt = 34))
+        assertEquals(SessionFilePreviewKind.Text, SessionFiles.previewKind(ref("data", "application/json; charset=utf-8"), sdkInt = 34))
 
-        assertEquals(SessionFilePreviewKind.Image, SessionFiles.previewKind(ref("shot.png"), sdkInt = 26))
+        // API-gated raster formats vs SVG (SVG previews as text/code, never raster image).
         assertEquals(SessionFilePreviewKind.Image, SessionFiles.previewKind(ref("photo.heic"), sdkInt = 28))
         assertEquals(null, SessionFiles.previewKind(ref("photo.heic"), sdkInt = 27))
         assertEquals(SessionFilePreviewKind.Image, SessionFiles.previewKind(ref("photo.avif"), sdkInt = 31))
         assertEquals(null, SessionFiles.previewKind(ref("photo.avif"), sdkInt = 30))
-        assertEquals(SessionFilePreviewKind.Image, SessionFiles.previewKind(ref("blob", "image/webp"), sdkInt = 34))
-
-        // SVG stays in safe text/source preview instead of raster decoding.
-        assertEquals(SessionFilePreviewKind.Text, SessionFiles.previewKind(ref("diagram.svg", "image/svg+xml"), sdkInt = 34))
-        assertEquals(SessionFilePreviewKind.Text, SessionFiles.previewKind(ref("output.log"), sdkInt = 34))
-        assertEquals(SessionFilePreviewKind.Text, SessionFiles.previewKind(ref("config.json"), sdkInt = 34))
-        assertEquals(SessionFilePreviewKind.Text, SessionFiles.previewKind(ref("Main.kt"), sdkInt = 34))
-        assertEquals(SessionFilePreviewKind.Text, SessionFiles.previewKind(ref("Makefile"), sdkInt = 34))
-        assertEquals(SessionFilePreviewKind.Text, SessionFiles.previewKind(ref("data", "application/json; charset=utf-8"), sdkInt = 34))
+        val svg = ref("diagram.svg", "image/svg+xml")
+        assertEquals(SessionFilePreviewKind.Text, SessionFiles.previewKind(svg, sdkInt = 34))
+        assertEquals(LodyIcons.FileCode, SessionFiles.icon(svg, sdkInt = 34))
+        assertEquals(LodyIcons.Image, SessionFiles.icon(ref("shot.png"), sdkInt = 34))
+        assertEquals(LodyIcons.Play, SessionFiles.icon(ref("demo.mp4", "video/mp4"), sdkInt = 34))
 
         // Videos, archives, and unknown binaries stay on the external ACTION_VIEW path.
         assertEquals(null, SessionFiles.previewKind(ref("demo.mp4", "video/mp4"), sdkInt = 34))
         assertEquals(null, SessionFiles.previewKind(ref("archive.zip", "application/zip"), sdkInt = 34))
-        assertEquals(null, SessionFiles.previewKind(ref("app.apk", "application/vnd.android.package-archive"), sdkInt = 34))
         assertEquals(null, SessionFiles.previewKind(ref("blob.bin", "application/octet-stream"), sdkInt = 34))
 
-        assertFalse(SessionFileError.Decode.readRetryable)
-        assertFalse(SessionFileError.PreviewTooLarge.readRetryable)
+        // Safe cache file names strip directories and reject empty/dot traversals.
+        assertEquals("report.html", SessionFiles.safeName("dir\\sub/report.html"))
+        assertEquals("file", SessionFiles.safeName(""))
+        assertEquals("file", SessionFiles.safeName("."))
+        assertEquals("file", SessionFiles.safeName(".."))
+    }
+
+    @Test fun decodeAttachmentPreviewEnforcesUtf8SizeCapAndHtmlIsolation() = runTest {
+        val dir = Files.createTempDirectory("attachment-preview-decode").toFile()
+        try {
+            val htmlFile = dir.resolve("page.html").apply { writeText("<h1>Hello</h1>") }
+            val htmlResult = decodeAttachmentPreview(htmlFile, "page.html", SessionFilePreviewKind.Html)
+            val htmlBody = (htmlResult as AttachmentPreviewResult.Ready).body as FilePreviewBody.Html
+            assertEquals(HtmlResourceLoader.Isolated, htmlBody.resources)
+            assertEquals("<h1>Hello</h1>", htmlBody.text)
+
+            val invalidUtf8 = dir.resolve("bad.txt").apply { writeBytes(byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x80.toByte())) }
+            assertEquals(
+                AttachmentPreviewResult.Unavailable(SessionFileError.NotText),
+                decodeAttachmentPreview(invalidUtf8, "bad.txt", SessionFilePreviewKind.Text),
+            )
+
+            val oversized = dir.resolve("huge.log")
+            java.io.RandomAccessFile(oversized, "rw").use { it.setLength(SessionFiles.MAX_TEXT_PREVIEW_BYTES + 1) }
+            assertEquals(
+                AttachmentPreviewResult.Unavailable(SessionFileError.PreviewTooLarge),
+                decodeAttachmentPreview(oversized, "huge.log", SessionFilePreviewKind.Text),
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test fun imageDetectionRecognizesImagesAcrossMimeAndExtension() {

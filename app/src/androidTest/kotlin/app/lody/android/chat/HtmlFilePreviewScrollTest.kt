@@ -3,11 +3,13 @@ package app.lody.android.chat
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.pdf.PdfDocument
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inspector.WindowInspector
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -45,6 +47,12 @@ import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(AndroidJUnit4::class)
 class HtmlFilePreviewScrollTest {
+    private data class WebViewBounds(val left: Int, val top: Int, val width: Int, val height: Int) {
+        val centerX: Int get() = left + width / 2
+        val upperY: Int get() = top + (height * 0.25f).toInt()
+        val lowerY: Int get() = top + (height * 0.78f).toInt()
+    }
+
     private val longHtml = buildString {
         append(
             """
@@ -63,6 +71,7 @@ class HtmlFilePreviewScrollTest {
                 <a id="jump-link" href="#section-35" style="padding:10px 8px;font-size:16px;">Jump35</a>
                 <a id="ext-link" href="https://example.com/" style="padding:10px 8px;font-size:16px;">External</a>
               </div>
+              <img id="blocked-subresource" src="./secret.png" onerror="window.__subresourceBlocked = true" onload="window.__subresourceLoaded = true" />
             """.trimIndent(),
         )
         for (i in 1..40) {
@@ -111,6 +120,17 @@ class HtmlFilePreviewScrollTest {
         return WindowInspector.getGlobalWindowViews().asReversed().firstNotNullOfOrNull { walk(it) }
     }
 
+    private fun waitForWebView(scenario: ActivityScenario<CreateSessionProbeActivity>): WebView {
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        var found: WebView? = null
+        while (SystemClock.uptimeMillis() < deadline) {
+            scenario.onActivity { found = findWebViewInWindows() }
+            if (found != null) break
+            SystemClock.sleep(100)
+        }
+        return checkNotNull(found) { "Expected HtmlFilePreview WebView inside sheet" }
+    }
+
     private fun evalJs(scenario: ActivityScenario<CreateSessionProbeActivity>, webView: WebView, script: String): String? {
         val result = AtomicReference<String?>(null)
         val latch = CountDownLatch(1)
@@ -124,40 +144,51 @@ class HtmlFilePreviewScrollTest {
         return result.get()
     }
 
-    private fun readNumber(scenario: ActivityScenario<CreateSessionProbeActivity>, webView: WebView, expr: String): Double {
-        val raw = evalJs(scenario, webView, "Math.round($expr)")?.trim('"') ?: "0"
-        return raw.toDoubleOrNull() ?: 0.0
-    }
-
-    private fun waitForWebView(scenario: ActivityScenario<CreateSessionProbeActivity>): WebView {
-        val deadline = SystemClock.uptimeMillis() + 10_000
-        var found: WebView? = null
-        while (SystemClock.uptimeMillis() < deadline) {
-            scenario.onActivity { found = findWebViewInWindows() }
-            if (found != null) break
-            SystemClock.sleep(100)
-        }
-        return checkNotNull(found) { "Expected HtmlFilePreview WebView inside ProjectFilesSheet" }
-    }
+    private fun readNumber(scenario: ActivityScenario<CreateSessionProbeActivity>, webView: WebView, expr: String): Double =
+        evalJs(scenario, webView, "Math.round($expr)")?.trim('"')?.toDoubleOrNull() ?: 0.0
 
     private fun waitForJsTrue(scenario: ActivityScenario<CreateSessionProbeActivity>, webView: WebView, expr: String, label: String) {
         val deadline = SystemClock.uptimeMillis() + 10_000
-        var ready = false
         while (SystemClock.uptimeMillis() < deadline) {
-            if (evalJs(scenario, webView, expr) == "true") {
-                ready = true
-                break
-            }
+            if (evalJs(scenario, webView, expr) == "true") return
             SystemClock.sleep(100)
         }
-        assertTrue(label, ready)
+        assertTrue(label, false)
+    }
+
+    private fun measureWebView(scenario: ActivityScenario<CreateSessionProbeActivity>, webView: WebView): WebViewBounds {
+        lateinit var bounds: WebViewBounds
+        scenario.onActivity {
+            val loc = IntArray(2)
+            webView.getLocationOnScreen(loc)
+            bounds = WebViewBounds(loc[0], loc[1], webView.width, webView.height)
+        }
+        assertTrue("WebView must have non-zero size, got ${bounds.width}x${bounds.height}", bounds.width > 200 && bounds.height > 400)
+        return bounds
+    }
+
+    private fun assertSandboxedWebView(scenario: ActivityScenario<CreateSessionProbeActivity>, webView: WebView) {
+        var url = ""
+        scenario.onActivity {
+            assertFalse("allowFileAccess must stay false", webView.settings.allowFileAccess)
+            assertFalse("allowContentAccess must stay false", webView.settings.allowContentAccess)
+            assertFalse("domStorageEnabled must stay false", webView.settings.domStorageEnabled)
+            assertFalse("javaScriptCanOpenWindowsAutomatically must stay false", webView.settings.javaScriptCanOpenWindowsAutomatically)
+            assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, webView.settings.mixedContentMode)
+            url = webView.url ?: ""
+        }
+        assertTrue("Document must load from private *.lody-preview.invalid origin, got $url", ".lody-preview.invalid/" in url)
+    }
+
+    private fun swipeVertical(x: Int, fromY: Int, toY: Int, durationMs: Int) {
+        shell("input swipe $x $fromY $x $toY $durationMs")
+        SystemClock.sleep(450)
     }
 
     private fun tapElementById(
         scenario: ActivityScenario<CreateSessionProbeActivity>,
         webView: WebView,
-        webViewLeft: Int,
-        webViewTop: Int,
+        bounds: WebViewBounds,
         elementId: String,
     ) {
         val raw = evalJs(
@@ -167,7 +198,39 @@ class HtmlFilePreviewScrollTest {
         )?.trim('"') ?: ""
         val parts = raw.split(",")
         assertEquals("Expected coordinates for #$elementId, got $raw", 2, parts.size)
-        shell("input tap ${webViewLeft + parts[0].toInt()} ${webViewTop + parts[1].toInt()}")
+        shell("input tap ${bounds.left + parts[0].toInt()} ${bounds.top + parts[1].toInt()}")
+    }
+
+    private fun findAccessibilityBounds(predicate: (AccessibilityNodeInfo) -> Boolean): Rect? {
+        fun walk(node: AccessibilityNodeInfo?): Rect? {
+            if (node == null) return null
+            if (predicate(node)) {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                if (!rect.isEmpty) return rect
+            }
+            for (i in 0 until node.childCount) {
+                walk(node.getChild(i))?.let { return it }
+            }
+            return null
+        }
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        return automation.windows.asReversed().firstNotNullOfOrNull { walk(it.root) }
+            ?: walk(automation.rootInActiveWindow)
+    }
+
+    private fun waitForNodeBounds(label: String, predicate: (AccessibilityNodeInfo) -> Boolean): Rect {
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        while (SystemClock.uptimeMillis() < deadline) {
+            findAccessibilityBounds(predicate)?.let { return it }
+            SystemClock.sleep(100)
+        }
+        throw AssertionError("Timed out waiting for accessibility node: $label")
+    }
+
+    private fun tapNode(label: String, predicate: (AccessibilityNodeInfo) -> Boolean) {
+        val rect = waitForNodeBounds(label, predicate)
+        shell("input tap ${rect.centerX()} ${rect.centerY()}")
     }
 
     @Test fun longHtmlPreviewOpenedFromTranscriptLinkScrollsUpAndDownAndKeepsInteractions() {
@@ -183,8 +246,6 @@ class HtmlFilePreviewScrollTest {
         )
 
         ActivityScenario.launch(CreateSessionProbeActivity::class.java).use { scenario ->
-            var tapLinkX = 0
-            var tapLinkY = 0
             scenario.onActivity { activity ->
                 activity.setContent {
                     LodyTheme {
@@ -216,18 +277,9 @@ class HtmlFilePreviewScrollTest {
                     }
                 }
             }
-            SystemClock.sleep(500)
 
-            // Tap the rendered HTML file link in the transcript (the normal received-HTML entry point).
-            scenario.onActivity { activity ->
-                val content = activity.window.decorView.findViewById<View>(android.R.id.content)
-                val loc = IntArray(2)
-                content.getLocationOnScreen(loc)
-                val density = activity.resources.displayMetrics.density
-                tapLinkX = loc[0] + (80 * density).toInt()
-                tapLinkY = loc[1] + (108 * density).toInt()
-            }
-            shell("input tap $tapLinkX $tapLinkY")
+            // Tap the rendered HTML file link in the transcript using real screen bounds.
+            tapNode("docs/report.html transcript link") { it.text?.toString()?.contains("docs/report.html") == true }
 
             val webView = waitForWebView(scenario)
             assertEquals("Tapping transcript link must open docs/report.html", "docs/report.html", previewPath.value)
@@ -237,95 +289,41 @@ class HtmlFilePreviewScrollTest {
                 "(document.readyState === 'complete' && document.documentElement.scrollHeight > window.innerHeight + 500)",
                 "Long HTML document did not finish loading as vertically scrollable",
             )
+            assertSandboxedWebView(scenario, webView)
+            val bounds = measureWebView(scenario, webView)
 
-            // Verify existing security settings are preserved.
-            var initialOrigin = ""
-            scenario.onActivity {
-                assertFalse("allowFileAccess must stay false", webView.settings.allowFileAccess)
-                assertFalse("allowContentAccess must stay false", webView.settings.allowContentAccess)
-                assertFalse("domStorageEnabled must stay false", webView.settings.domStorageEnabled)
-                assertFalse("javaScriptCanOpenWindowsAutomatically must stay false", webView.settings.javaScriptCanOpenWindowsAutomatically)
-                assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, webView.settings.mixedContentMode)
-                initialOrigin = webView.url ?: ""
-            }
-            assertTrue("Document must load from private *.lody-preview.invalid origin, got $initialOrigin", ".lody-preview.invalid/" in initialOrigin)
+            assertEquals("HTML document should start at top", 0.0, readNumber(scenario, webView, "window.scrollY"), 2.0)
 
-            var left = 0
-            var top = 0
-            var width = 0
-            var height = 0
-            scenario.onActivity {
-                val loc = IntArray(2)
-                webView.getLocationOnScreen(loc)
-                left = loc[0]
-                top = loc[1]
-                width = webView.width
-                height = webView.height
-            }
-            assertTrue("WebView must have non-zero size, got ${width}x${height}", width > 200 && height > 400)
-
-            val centerX = left + width / 2
-            val lowerY = top + (height * 0.78f).toInt()
-            val upperY = top + (height * 0.25f).toInt()
-
-            val initialScrollY = readNumber(scenario, webView, "window.scrollY")
-            assertEquals("HTML document should start at top", 0.0, initialScrollY, 2.0)
-
-            // Slow upward drag (1000ms) to scroll down the long HTML page.
-            shell("input swipe $centerX $lowerY $centerX $upperY 1000")
-            SystemClock.sleep(500)
+            // Slow upward drag (1000ms) -> fast upward fling (250ms) -> slow downward drag (1000ms).
+            swipeVertical(bounds.centerX, bounds.lowerY, bounds.upperY, 1000)
             assertFalse("Slow upward drag inside HTML preview must not dismiss the sheet", dismissed)
             val afterSlowDown = readNumber(scenario, webView, "window.scrollY")
-            assertTrue(
-                "Slow upward drag must scroll the HTML page down (initial=$initialScrollY, after=$afterSlowDown)",
-                afterSlowDown > 200.0,
-            )
+            assertTrue("Slow upward drag must scroll down (got $afterSlowDown)", afterSlowDown > 200.0)
 
-            // Fast upward swipe (250ms) to scroll further down with fling.
-            shell("input swipe $centerX $lowerY $centerX $upperY 250")
-            SystemClock.sleep(600)
+            swipeVertical(bounds.centerX, bounds.lowerY, bounds.upperY, 250)
             assertFalse("Fast upward swipe must not dismiss the sheet", dismissed)
             val afterFastDown = readNumber(scenario, webView, "window.scrollY")
-            assertTrue(
-                "Fast upward swipe must scroll further down (slow=$afterSlowDown, fast=$afterFastDown)",
-                afterFastDown > afterSlowDown + 200.0,
-            )
+            assertTrue("Fast upward swipe must scroll further down (slow=$afterSlowDown, fast=$afterFastDown)", afterFastDown > afterSlowDown + 200.0)
 
-            // Slow downward drag (1000ms) to scroll back UP inside the HTML page without dismissing the sheet.
-            shell("input swipe $centerX $upperY $centerX $lowerY 1000")
-            SystemClock.sleep(500)
+            swipeVertical(bounds.centerX, bounds.upperY, bounds.lowerY, 1000)
             assertFalse("Slow downward drag while scrolled must scroll up, not dismiss the sheet", dismissed)
             val afterSlowUp = readNumber(scenario, webView, "window.scrollY")
-            assertTrue(
-                "Slow downward drag must scroll the HTML page back up (before=$afterFastDown, after=$afterSlowUp)",
-                afterSlowUp < afterFastDown - 200.0,
-            )
+            assertTrue("Slow downward drag must scroll back up (before=$afterFastDown, after=$afterSlowUp)", afterSlowUp < afterFastDown - 200.0)
 
-            // Interactive button tap inside HTML still works.
-            tapElementById(scenario, webView, left, top, "tap-btn")
-            SystemClock.sleep(400)
-            val taps = evalJs(scenario, webView, "window.__taps || 0")?.trim('"')?.toIntOrNull() ?: 0
-            assertEquals("Interactive HTML button tap must still fire", 1, taps)
+            // Interactive button, same-document anchor, and blocked external link.
+            tapElementById(scenario, webView, bounds, "tap-btn")
+            waitForJsTrue(scenario, webView, "(window.__taps === 1)", "Interactive HTML button tap must still fire")
 
-            // Same-document anchor navigation still works.
-            tapElementById(scenario, webView, left, top, "jump-link")
-            SystemClock.sleep(500)
-            val afterAnchor = readNumber(scenario, webView, "window.scrollY")
-            assertTrue("Same-document anchor #section-35 must jump down (got $afterAnchor)", afterAnchor > 2500.0)
+            tapElementById(scenario, webView, bounds, "jump-link")
+            waitForJsTrue(scenario, webView, "(window.scrollY > 2500)", "Same-document anchor #section-35 must jump down")
 
-            // External link tap remains blocked by HtmlFilePreview's sandboxed WebViewClient.
-            tapElementById(scenario, webView, left, top, "ext-link")
-            SystemClock.sleep(400)
-            var currentUrl = ""
-            scenario.onActivity { currentUrl = webView.url ?: "" }
-            assertTrue("External navigation must stay blocked (url=$currentUrl)", ".lody-preview.invalid/" in currentUrl)
+            tapElementById(scenario, webView, bounds, "ext-link")
+            SystemClock.sleep(300)
+            assertSandboxedWebView(scenario, webView)
             assertFalse("External link in HTML preview must not leave preview", externalOpened)
 
             // Dragging down on the sheet handle / header above the WebView still dismisses the sheet.
-            val headerY = (top - 80).coerceAtLeast(100)
-            val bottomY = top + height - 100
-            shell("input swipe $centerX $headerY $centerX $bottomY 300")
-            SystemClock.sleep(600)
+            swipeVertical(bounds.centerX, (bounds.top - 80).coerceAtLeast(100), bounds.top + bounds.height - 100, 300)
             assertTrue("Dragging down from the sheet header/handle must still dismiss the sheet", dismissed)
         }
     }
@@ -361,41 +359,21 @@ class HtmlFilePreviewScrollTest {
                 "(document.readyState === 'complete' && document.getElementById('scroller').scrollHeight > document.getElementById('scroller').clientHeight + 500)",
                 "Inner overflow scroller HTML did not finish loading",
             )
+            val bounds = measureWebView(scenario, webView)
 
-            var left = 0
-            var top = 0
-            var width = 0
-            var height = 0
-            scenario.onActivity {
-                val loc = IntArray(2)
-                webView.getLocationOnScreen(loc)
-                left = loc[0]
-                top = loc[1]
-                width = webView.width
-                height = webView.height
-            }
-
-            val centerX = left + width / 2
-            val lowerY = top + (height * 0.78f).toInt()
-            val upperY = top + (height * 0.25f).toInt()
-
-            // Slow upward drag scrolls inner container down while window.scrollY stays 0.
-            shell("input swipe $centerX $lowerY $centerX $upperY 900")
-            SystemClock.sleep(500)
+            swipeVertical(bounds.centerX, bounds.lowerY, bounds.upperY, 900)
             assertFalse("Scrolling inner overflow container down must not dismiss sheet", dismissed)
             val afterDown = readNumber(scenario, webView, "document.getElementById('scroller').scrollTop")
             assertTrue("Inner scroller must scroll down (got $afterDown)", afterDown > 200.0)
 
-            // Slow downward drag scrolls inner container back up without ModalBottomSheet hijacking it.
-            shell("input swipe $centerX $upperY $centerX $lowerY 900")
-            SystemClock.sleep(500)
+            swipeVertical(bounds.centerX, bounds.upperY, bounds.lowerY, 900)
             assertFalse("Scrolling inner overflow container back up must not dismiss sheet", dismissed)
             val afterUp = readNumber(scenario, webView, "document.getElementById('scroller').scrollTop")
             assertTrue("Inner scroller must scroll back up (before=$afterDown, after=$afterUp)", afterUp < afterDown - 150.0)
         }
     }
 
-    @Test fun uploadedHtmlFileCardOpensInAppPreviewAndScrollsUpAndDown() {
+    @Test fun uploadedHtmlFileCardOpensInAppPreviewIsolatedAndScrollableWithSourceToggle() {
         val htmlBytes = longHtml.toByteArray(Charsets.UTF_8)
         val fileItem = TurnItem.File(
             id = "turn-file-1",
@@ -408,8 +386,6 @@ class HtmlFilePreviewScrollTest {
         var dismissed = false
 
         ActivityScenario.launch(CreateSessionProbeActivity::class.java).use { scenario ->
-            var cardTapX = 0
-            var cardTapY = 0
             scenario.onActivity { activity ->
                 activity.setContent {
                     LodyTheme {
@@ -425,7 +401,7 @@ class HtmlFilePreviewScrollTest {
                                 AgentFileCard(fileItem)
                             }
                             opener.preview?.let { previewing ->
-                                key(previewing) {
+                                key(previewing.ref) {
                                     SessionFileAttachmentSheet(previewing, opener) {
                                         dismissed = true
                                         opener.preview = null
@@ -436,17 +412,11 @@ class HtmlFilePreviewScrollTest {
                     }
                 }
             }
-            SystemClock.sleep(500)
 
-            scenario.onActivity { activity ->
-                val content = activity.window.decorView.findViewById<View>(android.R.id.content)
-                val loc = IntArray(2)
-                content.getLocationOnScreen(loc)
-                val density = activity.resources.displayMetrics.density
-                cardTapX = loc[0] + (160 * density).toInt()
-                cardTapY = loc[1] + (132 * density).toInt()
+            // Tap the real AgentFileCard in-place.
+            tapNode("AgentFileCard temp-root-binary-risk.html") {
+                it.text?.toString()?.contains("temp-root-binary-risk.html") == true
             }
-            shell("input tap $cardTapX $cardTapY")
 
             val webView = waitForWebView(scenario)
             waitForJsTrue(
@@ -455,54 +425,40 @@ class HtmlFilePreviewScrollTest {
                 "(document.readyState === 'complete' && document.documentElement.scrollHeight > window.innerHeight + 500)",
                 "Uploaded HTML file card did not open and render in-app WebView",
             )
+            assertSandboxedWebView(scenario, webView)
+            // Uploaded HTML uses HtmlResourceLoader.Isolated so relative subresources fail closed (404).
+            waitForJsTrue(
+                scenario,
+                webView,
+                "(window.__subresourceBlocked === true && window.__subresourceLoaded !== true)",
+                "Uploaded HTML subresource ./secret.png must fail closed under HtmlResourceLoader.Isolated",
+            )
 
-            // Verify sandboxed origin & security settings on uploaded HTML preview.
-            var url = ""
-            scenario.onActivity {
-                url = webView.url ?: ""
-                assertFalse("allowFileAccess must stay false", webView.settings.allowFileAccess)
-                assertFalse("domStorageEnabled must stay false", webView.settings.domStorageEnabled)
-            }
-            assertTrue("Uploaded HTML must load from private *.lody-preview.invalid origin, got $url", ".lody-preview.invalid/" in url)
-
-            var left = 0
-            var top = 0
-            var width = 0
-            var height = 0
-            scenario.onActivity {
-                val loc = IntArray(2)
-                webView.getLocationOnScreen(loc)
-                left = loc[0]
-                top = loc[1]
-                width = webView.width
-                height = webView.height
-            }
-            val centerX = left + width / 2
-            val lowerY = top + (height * 0.78f).toInt()
-            val upperY = top + (height * 0.25f).toInt()
-
-            // Scroll down then back up inside the uploaded HTML attachment sheet.
-            shell("input swipe $centerX $lowerY $centerX $upperY 700")
-            SystemClock.sleep(500)
+            val bounds = measureWebView(scenario, webView)
+            swipeVertical(bounds.centerX, bounds.lowerY, bounds.upperY, 700)
             assertFalse("Scrolling uploaded HTML down must not dismiss sheet", dismissed)
             val afterDown = readNumber(scenario, webView, "window.scrollY")
             assertTrue("Uploaded HTML preview must scroll down (got $afterDown)", afterDown > 200.0)
 
-            shell("input swipe $centerX $upperY $centerX $lowerY 700")
-            SystemClock.sleep(500)
+            swipeVertical(bounds.centerX, bounds.upperY, bounds.lowerY, 700)
             assertFalse("Scrolling uploaded HTML up must not dismiss sheet", dismissed)
             val afterUp = readNumber(scenario, webView, "window.scrollY")
             assertTrue("Uploaded HTML preview must scroll back up (before=$afterDown, after=$afterUp)", afterUp < afterDown - 150.0)
 
-            // Interactive button inside uploaded HTML works (JS enabled).
-            tapElementById(scenario, webView, left, top, "tap-btn")
-            SystemClock.sleep(400)
-            val taps = evalJs(scenario, webView, "window.__taps || 0")?.trim('"')?.toIntOrNull() ?: 0
-            assertEquals("Interactive JS inside uploaded HTML preview must run", 1, taps)
+            tapElementById(scenario, webView, bounds, "tap-btn")
+            waitForJsTrue(scenario, webView, "(window.__taps === 1)", "Interactive JS inside uploaded HTML preview must run")
+
+            // Toggle Source -> Preview in the attachment sheet header.
+            val sourceLabel = InstrumentationRegistry.getInstrumentation().targetContext.getString(app.lody.android.R.string.files_source)
+            val previewLabel = InstrumentationRegistry.getInstrumentation().targetContext.getString(app.lody.android.R.string.files_preview)
+            tapNode("Source toggle") { it.text?.toString() == sourceLabel }
+            waitForNodeBounds("Rendered HTML source lines") { it.text?.toString()?.contains("<html>") == true }
+            tapNode("Preview toggle") { it.text?.toString() == previewLabel }
+            waitForWebView(scenario)
         }
     }
 
-    @Test fun uploadedPdfImageAndJsonAttachmentsDecodeAndPreviewInApp() {
+    @Test fun uploadedPdfImageAndJsonAttachmentsRenderRealContentInApp() {
         val pdfBytes = ByteArrayOutputStream().use { out ->
             val doc = PdfDocument()
             val paint = Paint().apply { color = AndroidColor.BLACK; textSize = 18f }
@@ -525,45 +481,53 @@ class HtmlFilePreviewScrollTest {
         }
         val jsonBytes = """{"status":"ok","items":[1,2,3]}""".toByteArray(Charsets.UTF_8)
 
-        val cases = listOf(
-            Triple(SessionFileRef("pdf-1", "report.pdf", transport = "r2", sizeBytes = pdfBytes.size.toLong(), mimeType = "application/pdf"), pdfBytes, SessionFilePreviewKind.Pdf),
-            Triple(SessionFileRef("img-1", "diagram.png", transport = "r2", sizeBytes = pngBytes.size.toLong(), mimeType = "image/png"), pngBytes, SessionFilePreviewKind.Image),
-            Triple(SessionFileRef("txt-1", "config.json", transport = "r2", sizeBytes = jsonBytes.size.toLong(), mimeType = "application/json"), jsonBytes, SessionFilePreviewKind.Text),
+        val cases: List<Triple<SessionFileRef, ByteArray, Pair<String, (AccessibilityNodeInfo) -> Boolean>>> = listOf(
+            Triple(
+                SessionFileRef("pdf-1", "report.pdf", transport = "r2", sizeBytes = pdfBytes.size.toLong(), mimeType = "application/pdf"),
+                pdfBytes,
+                "rendered PDF page 1/2" to { node -> node.contentDescription?.toString() == "report.pdf (1/2)" },
+            ),
+            Triple(
+                SessionFileRef("img-1", "diagram.png", transport = "r2", sizeBytes = pngBytes.size.toLong(), mimeType = "image/png"),
+                pngBytes,
+                "decoded PNG image" to { node -> node.contentDescription?.toString() == "diagram.png" },
+            ),
+            Triple(
+                SessionFileRef("txt-1", "config.json", transport = "r2", sizeBytes = jsonBytes.size.toLong(), mimeType = "application/json"),
+                jsonBytes,
+                "rendered JSON text" to { node -> node.text?.toString()?.contains("\"status\":\"ok\"") == true },
+            ),
         )
 
         ActivityScenario.launch(CreateSessionProbeActivity::class.java).use { scenario ->
-            val active = mutableStateOf<Pair<SessionFileRef, ByteArray>?>(null)
+            val active = mutableStateOf<Pair<PreviewableSessionFile, ByteArray>?>(null)
             scenario.onActivity { activity ->
                 activity.setContent {
                     LodyTheme {
                         val current = active.value
                         if (current != null) {
-                            val (ref, bytes) = current
-                            val reader = remember(ref) {
+                            val (target, bytes) = current
+                            val reader = remember(target) {
                                 SessionFileReader { _, _, file, dir ->
                                     dir.mkdirs()
                                     File(dir, SessionFiles.safeName(file.fileName)).apply { writeBytes(bytes) }
                                 }
                             }
                             val opener = rememberSessionFileOpener(reader, RuntimeScope("acct", "ws"), "session-1")
-                            key(ref) {
-                                SessionFileAttachmentSheet(ref, opener) { active.value = null }
+                            key(target.ref) {
+                                SessionFileAttachmentSheet(target, opener) { active.value = null }
                             }
                         }
                     }
                 }
             }
 
-            for ((ref, bytes, expectedKind) in cases) {
-                assertEquals("Unexpected previewKind for ${ref.fileName}", expectedKind, ref.previewKind)
-                scenario.onActivity { active.value = ref to bytes }
-                SystemClock.sleep(900)
-                // Verify the modal sheet window mounted without crashing and rendered non-empty content.
-                var windowCount = 0
-                scenario.onActivity { windowCount = WindowInspector.getGlobalWindowViews().size }
-                assertTrue("Expected attachment preview sheet window for ${ref.fileName}", windowCount >= 2)
+            for ((ref, bytes, assertion) in cases) {
+                val target = checkNotNull(ref.asPreviewable())
+                scenario.onActivity { active.value = target to bytes }
+                waitForNodeBounds(assertion.first, assertion.second)
                 scenario.onActivity { active.value = null }
-                SystemClock.sleep(300)
+                SystemClock.sleep(250)
             }
         }
     }

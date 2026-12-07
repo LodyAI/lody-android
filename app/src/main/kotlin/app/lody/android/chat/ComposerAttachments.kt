@@ -89,7 +89,6 @@ import kotlin.math.roundToInt
 internal val ComposerAttachmentTileSide = 80.dp
 private val AttachmentTileRadius = 10.dp
 private val FileTileMaxWidth = 180.dp
-private val TEXT_EXTENSIONS = setOf("md", "mdx", "markdown", "txt", "log", "json", "yaml", "yml", "xml", "html", "csv")
 
 /**
  * Decodes and caches local pending attachment images so the composer tile strip and full-screen
@@ -495,12 +494,7 @@ private fun ComposerFileTile(
     val removeLabel = stringResource(R.string.chat_attach_remove_named, item.name)
 
     val ref = SessionFileRef("", item.name, mimeType = item.mime.ifBlank { null })
-    val ext = item.name.substringAfterLast('.', "").lowercase()
-    val icon = when {
-        ref.video -> LodyIcons.Play
-        item.mime.startsWith("text/") || ext in TEXT_EXTENSIONS -> LodyIcons.FileCode
-        else -> LodyIcons.File
-    }
+    val icon = SessionFiles.icon(ref)
     val detail = if (item.size > 0L) Formatter.formatShortFileSize(context, item.size) else null
 
     Box(

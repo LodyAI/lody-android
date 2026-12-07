@@ -1,12 +1,6 @@
 package app.lody.android.chat
 
 import app.lody.android.designsystem.LodyIconButton as IconButton
-import android.annotation.SuppressLint
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
-import android.graphics.Matrix
-import android.media.ExifInterface
 import android.os.Build
 import android.util.Base64
 import androidx.activity.compose.BackHandler
@@ -17,45 +11,32 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import app.lody.android.designsystem.lodyVerticalScrollbar
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -65,17 +46,13 @@ import app.lody.android.R
 import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodyLoadingIndicator
-import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodySize
+import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.runtime.CatalogSession
 import app.lody.android.runtime.DirectoryListing
 import app.lody.android.runtime.FileContent
 import app.lody.android.runtime.isRetryableRead
-import java.io.ByteArrayInputStream
-import java.io.File
-import java.nio.ByteBuffer
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -449,134 +426,8 @@ private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListi
     }
 }
 
-private data class FileBody(
-    val blocks: List<String>,
-    val lines: List<String>,
-    val text: String,
-    val image: ImageBitmap? = null,
-)
-
-/** The longest side a preview decodes at; a larger screenshot is sampled down rather than OOM. */
-private const val MaxImageSide = 4096
-
-/**
- * Decode the binary body the runtime returns for an image; a corrupt body is not a preview.
- * `ImageDecoder` (API 28+) also decodes HEIF/AVIF and applies EXIF orientation; the
- * `BitmapFactory` fallback turns a phone photo upright itself, as a browser or `UIImage` would.
- */
-private fun decodeImage(file: FileContent.Binary): ImageBitmap? {
-    if (file.base64.isEmpty()) return null
-    // A huge but well-compressed image can still exceed the heap while decoding: both the base64
-    // bytes and the bitmap can throw, which is an Error, so it must be caught here or it kills
-    // the process.
-    return try {
-        val bytes = Base64.decode(file.base64, Base64.DEFAULT)
-        (decodeWithImageDecoder(bytes) ?: decodeWithBitmapFactory(bytes))?.asImageBitmap()
-    } catch (_: OutOfMemoryError) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
-    }
-}
-
-/** Decode a downloaded image file directly from disk with EXIF orientation and [MaxImageSide] cap. */
-internal fun decodePreviewImageFile(file: File): ImageBitmap? = try {
-    (decodeFileWithImageDecoder(file) ?: decodeFileWithBitmapFactory(file))?.asImageBitmap()
-} catch (_: OutOfMemoryError) {
-    null
-} catch (_: IllegalArgumentException) {
-    null
-}
-
-/** Exact target sizing instead of `inSampleSize` steps, and orientation already applied. */
-private fun decodeWithImageDecoder(bytes: ByteArray): Bitmap? {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
-    return try {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val (width, height) = LocalAttachmentImages.scaledDimensions(info.size.width, info.size.height, MaxImageSide)
-            if (width > 0 && height > 0) decoder.setTargetSize(width, height)
-        }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
-    }
-}
-
-private fun decodeFileWithImageDecoder(file: File): Bitmap? {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
-    return try {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val (width, height) = LocalAttachmentImages.scaledDimensions(info.size.width, info.size.height, MaxImageSide)
-            if (width > 0 && height > 0) decoder.setTargetSize(width, height)
-        }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
-    }
-}
-
-@SuppressLint("ExifInterface")
-private fun decodeWithBitmapFactory(bytes: ByteArray): Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    var sample = 1
-    while (bounds.outWidth / sample > MaxImageSide || bounds.outHeight / sample > MaxImageSide) sample *= 2
-    val options = BitmapFactory.Options().apply { inSampleSize = sample }
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.let { upright(it, bytes) }
-}
-
-@SuppressLint("ExifInterface")
-private fun decodeFileWithBitmapFactory(file: File): Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(file.path, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    var sample = 1
-    while (bounds.outWidth / sample > MaxImageSide || bounds.outHeight / sample > MaxImageSide) sample *= 2
-    val options = BitmapFactory.Options().apply { inSampleSize = sample }
-    return BitmapFactory.decodeFile(file.path, options)?.let { uprightFile(it, file) }
-}
-
-/** Apply the EXIF orientation [BitmapFactory] drops, reusing the composer's orientation helpers. */
-@SuppressLint("ExifInterface")
-private fun upright(bitmap: Bitmap, bytes: ByteArray): Bitmap {
-    val orientation = runCatching {
-        ByteArrayInputStream(bytes).use {
-            ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-        }
-    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-    return applyExifOrientation(bitmap, orientation)
-}
-
-@SuppressLint("ExifInterface")
-private fun uprightFile(bitmap: Bitmap, file: File): Bitmap {
-    val orientation = runCatching {
-        ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-    return applyExifOrientation(bitmap, orientation)
-}
-
-private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
-    val degrees = LocalAttachmentImages.exifRotationDegrees(orientation)
-    val flip = LocalAttachmentImages.exifFlipHorizontal(orientation)
-    if (degrees == 0f && !flip) return bitmap
-    val matrix = Matrix().apply {
-        if (degrees != 0f) postRotate(degrees)
-        if (flip) postScale(-1f, 1f)
-    }
-    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
-        if (it !== bitmap) bitmap.recycle()
-    }
-}
-
 @Composable
 private fun FilePage(path: String, readFile: suspend (String) -> FileContent, back: (() -> Unit)?, openExternal: (String) -> Unit, openFile: (String) -> Unit) {
-    val colors = LodyTheme.colors
-    val type = LodyTheme.typography
     var source by remember(path) { mutableStateOf(false) }
     val html = remember(path) { ProjectFiles.isHtml(path) }
     val loaded = rememberAutoRefresh(
@@ -587,11 +438,20 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
     ) {
         when (val file = readFile(path)) {
             is FileContent.Text -> AutoRefreshOutcome.Ready(withContext(Dispatchers.Default) {
-                FileBody(if (html) emptyList() else MarkdownBlockSplitter.split(file.text), file.text.lines(), file.text)
+                if (html) {
+                    FilePreviewBody.Html(path, file.text, file.text.lines(), HtmlResourceLoader.Project(readFile))
+                } else {
+                    FilePreviewBody.Markdown(file.text, MarkdownBlockSplitter.split(file.text), file.text.lines())
+                }
             })
             is FileContent.Binary -> {
-                val image = if (ProjectFiles.isImage(path)) withContext(Dispatchers.Default) { decodeImage(file) } else null
-                if (image != null) AutoRefreshOutcome.Ready(FileBody(emptyList(), emptyList(), "", image))
+                val image = if (ProjectFiles.isImage(path)) {
+                    withContext(Dispatchers.Default) {
+                        val bytes = try { Base64.decode(file.base64, Base64.DEFAULT) } catch (_: IllegalArgumentException) { null }
+                        bytes?.let { PreviewImageDecoder.decode(PreviewImageDecoder.Source.Bytes(it)) }
+                    }
+                } else null
+                if (image != null) AutoRefreshOutcome.Ready(FilePreviewBody.Image(image, path.substringAfterLast('/')))
                 // An image that will not decode is not a "not text" binary.
                 else AutoRefreshOutcome.Failed(if (ProjectFiles.isImage(path)) R.string.files_error_decode else R.string.files_error_binary, retryable = false)
             }
@@ -602,8 +462,8 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
         }
     }
     PageHeader(path.substringAfterLast('/'), path.substringBeforeLast('/', ""), back) {
-        val ready = loaded.state as? AutoRefreshState.Ready<FileBody>
-        if (ready != null && ready.value.image == null) TextButton(onClick = { source = !source }) {
+        val ready = (loaded.state as? AutoRefreshState.Ready<FilePreviewBody>)?.value
+        if (ready is SourceToggleable) TextButton(onClick = { source = !source }) {
             Text(stringResource(if (source) R.string.files_preview else R.string.files_source))
         }
     }
@@ -613,7 +473,7 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
                 val linked = ProjectFiles.linkedFile(path, uri)
                 when {
                     linked != null -> openFile(linked)
-                    Regex("^(https?|mailto):", RegexOption.IGNORE_CASE).containsMatchIn(uri) -> openExternal(uri)
+                    SafeExternalUrlRegex.containsMatchIn(uri) -> openExternal(uri)
                 }
             }
         }
@@ -621,54 +481,6 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
     when (val current = loaded.state) {
         AutoRefreshState.Loading -> Centered { LodyLoadingIndicator(Modifier.size(LodySize.controlLg)) }
         is AutoRefreshState.Failed -> Notice(stringResource(current.error))
-        is AutoRefreshState.Ready -> {
-            val body = current.value
-            when {
-                body.image != null -> Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(TranscriptMargin),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Image(
-                        body.image,
-                        contentDescription = path.substringAfterLast('/'),
-                        // Cap at the image's logical size, as web `maxWidth: 100%`: a small
-                        // image is not stretched to the sheet, a large one fits its width.
-                        modifier = Modifier.widthIn(max = body.image.width.dp).fillMaxWidth(),
-                        contentScale = ContentScale.FillWidth,
-                    )
-                }
-                source -> {
-                    val code = type.footnote.copy(fontFamily = type.code.fontFamily)
-                    val sourceListState = rememberLazyListState()
-                    SelectionContainer {
-                        LazyColumn(
-                            Modifier.fillMaxWidth().lodyVerticalScrollbar(sourceListState, bottomPadding = LodySpacing.xl),
-                            state = sourceListState,
-                            contentPadding = PaddingValues(start = TranscriptMargin, end = TranscriptMargin, bottom = LodySpacing.xl),
-                        ) {
-                            itemsIndexed(body.lines) { _, line -> Text(line, style = code, color = colors.textPrimary) }
-                        }
-                    }
-                }
-                html -> HtmlFilePreview(path, body.text, readFile, Modifier.fillMaxSize())
-                body.blocks.isEmpty() -> Notice(stringResource(R.string.files_empty_file))
-                else -> CompositionLocalProvider(LocalUriHandler provides links) {
-                    val mdListState = rememberLazyListState()
-                    SelectionContainer {
-                        LazyColumn(
-                            Modifier.fillMaxWidth().lodyVerticalScrollbar(mdListState, bottomPadding = LodySpacing.xl),
-                            state = mdListState,
-                            contentPadding = PaddingValues(start = TranscriptMargin, end = TranscriptMargin, bottom = LodySpacing.xl),
-                        ) {
-                            val blocks = body.blocks
-                            itemsIndexed(blocks) { index, block ->
-                                val spacing = markdownBlockSpacing(blocks, index, trailingBottomDp = 8)
-                                MarkdownBlock(block, Modifier.padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        is AutoRefreshState.Ready -> FilePreviewContent(current.value, source, links, Modifier.fillMaxSize())
     }
 }

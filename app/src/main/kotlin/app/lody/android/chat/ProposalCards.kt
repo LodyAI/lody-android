@@ -340,12 +340,7 @@ fun AgentFileCard(item: TurnItem.File, modifier: Modifier = Modifier) {
         item.sizeBytes?.let { android.text.format.Formatter.formatShortFileSize(context, it) },
     ).joinToString(" · ")
     val ref = item.ref
-    val type = item.mimeType.orEmpty()
-    val icon = when {
-        type.startsWith("image/") || ref.previewKind == SessionFilePreviewKind.Image -> LodyIcons.Image
-        ref.previewKind in setOf(SessionFilePreviewKind.Markdown, SessionFilePreviewKind.Html, SessionFilePreviewKind.Text) -> LodyIcons.FileCode
-        else -> LodyIcons.File
-    }
+    val icon = SessionFiles.icon(ref)
     val files = LocalSessionFiles.current
     val openLabel = androidx.compose.ui.res.stringResource(app.lody.android.R.string.chat_file_open, item.fileName)
     Row(
