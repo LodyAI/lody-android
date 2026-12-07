@@ -163,6 +163,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
         }
         account.onWorkspaceModeDegraded = {
+            initializedImageLoader?.memoryCache?.clear()
             app.lody.android.images.clearLodyImageCaches(this)
         }
         app.lody.android.chat.ChatShareImageExporter.pruneStaleCache(this)

@@ -351,8 +351,8 @@ private fun ImageCard(
     val colors = LodyTheme.colors
     val context = LocalContext.current
     val imageLoader = lodyImageLoader()
-    var useOriginal by remember(image.id, sessionCtx) { mutableStateOf(false) }
-    var retryAttempt by remember(image.id, sessionCtx) { mutableIntStateOf(0) }
+    var useOriginal by remember(image.id, sessionCtx, load) { mutableStateOf(false) }
+    var retryAttempt by remember(image.id, sessionCtx, load) { mutableIntStateOf(0) }
 
     val currentTargetUrl: String?
     val painter: AsyncImagePainter?
