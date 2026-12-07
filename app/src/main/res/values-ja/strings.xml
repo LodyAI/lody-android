@@ -1484,4 +1484,12 @@
     <string name="session_rename_ai_failed">タイトルの生成に失敗しました</string>
     <string name="session_rename_ai_timeout">タイトルの生成がタイムアウトしました</string>
     <string name="session_rename_ai_unavailable">この会話では AI タイトル生成を利用できません</string>
+    <string name="ipad_detail_title">セッションを選択</string>
+    <string name="ipad_detail_message">パネルからセッションを選択すると、ここに表示されます。</string>
+    <string name="ipad_sidebar_show">サイドバーを表示</string>
+    <string name="ipad_sidebar_hide">サイドバーを非表示</string>
+    <string name="accessibility_close_panel">パネルを閉じる</string>
+    <string name="today_action_pin">サイドバーに固定</string>
+    <string name="today_action_unpin">固定を解除</string>
+    <string name="today_action_resize">Today の幅を調整</string>
 </resources>

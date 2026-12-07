@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -353,9 +354,8 @@ fun MarkdownAttachmentSheet(file: SessionFileRef, opener: SessionFileOpener, onD
             Toast.makeText(context, if (saved) R.string.chat_file_saved else R.string.chat_file_save_failed, Toast.LENGTH_SHORT).show()
         }
     }
-    val sheet = rememberModalBottomSheetState()
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = colors.bgBase) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
+    val body: @Composable (Modifier) -> Unit = { bodyModifier ->
+        Column(bodyModifier) {
             Row(Modifier.fillMaxWidth().padding(start = TranscriptMargin, end = LodySpacing.sm, bottom = LodySpacing.sm), verticalAlignment = Alignment.CenterVertically) {
                 Text(file.fileName, style = type.headline, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
                 IconButton(onClick = { save.launch(SessionFiles.safeName(file.fileName)) }, enabled = ready != null) {
@@ -391,4 +391,8 @@ fun MarkdownAttachmentSheet(file: SessionFileRef, opener: SessionFileOpener, onD
             }
         }
     }
+    app.lody.android.home.LodyAdaptiveSheet(
+        onDismiss = onDismiss,
+        style = app.lody.android.home.LodySheetStyle.Standard(skipPartiallyExpanded = false),
+    ) { body(it) }
 }

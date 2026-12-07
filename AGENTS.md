@@ -10,7 +10,7 @@ its rules. These triggers bind callers outside the owning directory as well.
 - Sign-in, credentials, avatars, native HTTP or the runtime's network gates: read [Authentication and network](docs/rules/auth-network.md).
 - Push registration, providers or notification handling: read [Push notifications](docs/rules/push-notifications.md).
 - The catalog repository, its stores, persistence or connection recovery: read [Catalog cache and recovery](docs/rules/catalog-cache.md).
-- Home, the Chats list, grouping, families, the project index, the bottom bar or the hidden Projects tab: read [Home](docs/rules/home.md).
+- Home, the Chats list, grouping, families, the project index, the bottom bar, foldable/tablet adaptive layout, the Inspector column, pinned Today or the hidden Projects tab: read [Home](docs/rules/home.md).
 - The new-chat page, creation options, submissions or project groups: read [Create session](docs/rules/create-session.md).
 - The conversation transcript, turns, composer, action bar, attachments, images, Tabs, message actions, members, PRs or usage: read [Conversation](docs/rules/conversation.md).
 - The web preview, iOS Simulator or Android Emulator preview, their runtime commands, the preview-token broker or the viewer host WebView: read [Remote previews](docs/rules/previews.md).

@@ -1506,4 +1506,12 @@
     <string name="session_rename_ai_failed">AI 生成标题失败</string>
     <string name="session_rename_ai_timeout">生成标题超时</string>
     <string name="session_rename_ai_unavailable">当前对话暂不可用 AI 生成标题</string>
+    <string name="ipad_detail_title">选择会话</string>
+    <string name="ipad_detail_message">从悬浮面板中选择一个会话，在这里打开。</string>
+    <string name="ipad_sidebar_show">显示边栏</string>
+    <string name="ipad_sidebar_hide">隐藏边栏</string>
+    <string name="accessibility_close_panel">关闭面板</string>
+    <string name="today_action_pin">固定在侧栏</string>
+    <string name="today_action_unpin">取消固定</string>
+    <string name="today_action_resize">调整每日笔记宽度</string>
 </resources>

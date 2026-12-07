@@ -1540,4 +1540,12 @@
     <string name="session_rename_ai_failed">Failed to generate title</string>
     <string name="session_rename_ai_timeout">Title generation timed out</string>
     <string name="session_rename_ai_unavailable">AI title generation is unavailable for this conversation</string>
+    <string name="ipad_detail_title">Select a session</string>
+    <string name="ipad_detail_message">Choose a session from the panel to open it here.</string>
+    <string name="ipad_sidebar_show">Show Sidebar</string>
+    <string name="ipad_sidebar_hide">Hide Sidebar</string>
+    <string name="accessibility_close_panel">Close panel</string>
+    <string name="today_action_pin">Pin to sidebar</string>
+    <string name="today_action_unpin">Unpin</string>
+    <string name="today_action_resize">Resize Today</string>
 </resources>

@@ -1484,4 +1484,12 @@
     <string name="session_rename_ai_failed">제목 생성에 실패했습니다</string>
     <string name="session_rename_ai_timeout">제목 생성 시간이 초과되었습니다</string>
     <string name="session_rename_ai_unavailable">이 대화에서는 AI 제목 생성을 사용할 수 없습니다</string>
+    <string name="ipad_detail_title">세션 선택</string>
+    <string name="ipad_detail_message">패널에서 세션을 선택하면 이곳에 열립니다.</string>
+    <string name="ipad_sidebar_show">사이드바 보기</string>
+    <string name="ipad_sidebar_hide">사이드바 가리기</string>
+    <string name="accessibility_close_panel">패널 닫기</string>
+    <string name="today_action_pin">사이드바에 고정</string>
+    <string name="today_action_unpin">고정 해제</string>
+    <string name="today_action_resize">Today 너비 조절</string>
 </resources>

@@ -52,11 +52,23 @@ internal fun previewErrorText(code: String?, message: String?): String = when (c
 }
 
 @Composable
-private fun FullScreenPage(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        BackHandler(onBack = onClose)
-        Column(Modifier.fillMaxSize().background(LodyTheme.colors.bgBase).statusBarsPadding().navigationBarsPadding(), content = content)
-    }
+private fun FullScreenPage(
+    onClose: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    app.lody.android.home.LodyDetailPanel(
+        onDismiss = onClose,
+        providesOwnCloseButton = true,
+        sheetContent = {
+            Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+                BackHandler(onBack = onClose)
+                Column(Modifier.fillMaxSize().background(LodyTheme.colors.bgBase).statusBarsPadding().navigationBarsPadding(), content = content)
+            }
+        },
+        inspectorContent = {
+            Column(Modifier.fillMaxSize().background(LodyTheme.colors.bgBase), content = content)
+        },
+    )
 }
 
 @Composable

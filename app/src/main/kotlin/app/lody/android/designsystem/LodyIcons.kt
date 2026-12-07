@@ -467,6 +467,26 @@ object LodyIcons {
         )
     }
 
+    /** Lucide `pin-off`: unpinning Today from the regular-width split column. */
+    val PinOff: ImageVector by lazy {
+        lodyIcon(
+            "PinOff",
+            "M12 17v5",
+            "M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89",
+            "m2 2 20 20",
+            "M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11",
+        )
+    }
+
+    /** Lucide `panel-left` (iOS `sidebar.left`): toggles the regular-width Chats sidebar. */
+    val PanelLeft: ImageVector by lazy {
+        lodyIcon(
+            "PanelLeft",
+            "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z",
+            "M9 3v18",
+        )
+    }
+
     val Bell: ImageVector by lazy {
         lodyIcon(
             "Bell",
@@ -1114,6 +1134,8 @@ object LodyIcons {
             "undo" to Undo,
             "star" to Star,
             "pin" to Pin,
+            "pinOff" to PinOff,
+            "panelLeft" to PanelLeft,
             "bell" to Bell,
             "eye" to Eye,
             "eyeOff" to EyeOff,

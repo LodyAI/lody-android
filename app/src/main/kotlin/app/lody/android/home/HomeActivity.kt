@@ -14,33 +14,32 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.browser.customtabs.CustomTabsIntent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.delay
 import app.lody.android.schedules.ScheduleEditorOverlay
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -54,23 +53,22 @@ import app.lody.android.navigation.pushTransition
 import app.lody.android.navigation.rememberBackGesture
 import app.lody.android.runtime.CatalogSession
 import app.lody.android.runtime.RuntimeScope
+import app.lody.android.runtime.StatusViewScope
+import app.lody.android.schedules.ScheduleEditorScreen
+import app.lody.android.schedules.rememberSchedulesState
+import app.lody.android.today.TodayE2eeLockScreen
+import app.lody.android.today.TodayTabHost
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import app.lody.android.LodyApplication
 import app.lody.android.R
 import app.lody.android.auth.NativeSignInScreen
 import app.lody.android.auth.AuthState
 import app.lody.android.catalog.CatalogState
 import app.lody.android.catalog.ConnectionPhase
-import app.lody.android.designsystem.LodyLayout
-import app.lody.android.designsystem.LodyRadius
-import app.lody.android.designsystem.LodySize
-import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.today.TodayDateHelper
 import app.lody.android.today.TodayDeepLink
@@ -221,7 +219,164 @@ class HomeActivity : ComponentActivity() {
                 }
                 var selectedId by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf<String?>(null) }
                 var selectedTitle by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf("") }
-                var creating by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf(false) }
+                var homeTab by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf(HomeTab.Chats) }
+                var compactSettingsPage by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf(SettingsPage.Root) }
+                var activeModal by rememberSaveable(user?.id, catalog.workspace?.id, stateSaver = RegularModal.NullableSaver) {
+                    mutableStateOf<RegularModal?>(null)
+                }
+                val windowMetrics = rememberLodyWindowMetrics(this@HomeActivity)
+                val layout = windowMetrics.layout
+                val regularLayout = layout as? LodyHomeLayout.Regular
+                val inspectorController = remember { LodyInspectorController() }
+                val activeInspectorController = inspectorController.takeIf {
+                    layout.showsInspectorColumn && selectedId != null
+                }
+                var wideSidebarShown by rememberSaveable { mutableStateOf(true) }
+                var overlaySidebarOpen by remember { mutableStateOf(false) }
+                var todayPinned by remember { mutableStateOf(TodayPinnedPreferences.loadPinned(this@HomeActivity)) }
+                var todayPinnedWidthDp by remember { mutableFloatStateOf(TodayPinnedPreferences.loadWidthDp(this@HomeActivity)) }
+
+                val columnPlan = regularLayout?.let {
+                    RegularColumnPlan.resolve(
+                        layout = it,
+                        windowWidthDp = windowMetrics.widthDp,
+                        panelOpen = inspectorController.panelOpen,
+                        wideSidebarShown = wideSidebarShown,
+                        overlaySidebarOpen = overlaySidebarOpen,
+                    )
+                }
+                val pinnedTodayState = if (columnPlan != null) {
+                    PinnedTodayLayout.resolve(
+                        layout = layout,
+                        detailWidthDp = columnPlan.detailWidthDp,
+                        panelOpen = inspectorController.panelOpen,
+                        pinned = todayPinned,
+                        preferredWidthDp = todayPinnedWidthDp,
+                    )
+                } else {
+                    PinnedTodayState.Unavailable
+                }
+                val todayShowingPinnedColumn = pinnedTodayState is PinnedTodayState.Shown
+
+                // Computes synchronously whether closing the Inspector restores a fitting pinned
+                // Today column, so Today jumps keep the active conversation open whenever pinned
+                // Today fits (and never leave the user on an empty placeholder when it cannot).
+                fun wouldShowPinnedTodayAfterClosingInspector(): Boolean {
+                    val reg = regularLayout ?: return false
+                    if (!todayPinned) return false
+                    val planWithoutInspector = RegularColumnPlan.resolve(
+                        layout = reg,
+                        windowWidthDp = windowMetrics.widthDp,
+                        panelOpen = false,
+                        wideSidebarShown = wideSidebarShown,
+                        overlaySidebarOpen = false,
+                    )
+                    return PinnedTodayLayout.resolve(
+                        layout = reg,
+                        detailWidthDp = planWithoutInspector.detailWidthDp,
+                        panelOpen = false,
+                        pinned = true,
+                        preferredWidthDp = todayPinnedWidthDp,
+                    ) is PinnedTodayState.Shown
+                }
+
+                var previousLayout by remember { mutableStateOf(layout) }
+                LaunchedEffect(layout) {
+                    val prev = previousLayout
+                    previousLayout = layout
+                    overlaySidebarOpen = false
+                    if (layout is LodyHomeLayout.Regular && prev !is LodyHomeLayout.Regular) {
+                        if (homeTab == HomeTab.Settings) {
+                            homeTab = HomeTab.Chats
+                            activeModal = RegularModal.Settings(compactSettingsPage)
+                            compactSettingsPage = SettingsPage.Root
+                        }
+                        if (selectedId != null) {
+                            homeTab = HomeTab.Chats
+                        } else if (homeTab == HomeTab.Today) {
+                            val nextPlan = RegularColumnPlan.resolve(
+                                layout = layout,
+                                windowWidthDp = windowMetrics.widthDp,
+                                panelOpen = inspectorController.panelOpen,
+                                wideSidebarShown = wideSidebarShown,
+                                overlaySidebarOpen = false,
+                            )
+                            val nextPinned = PinnedTodayLayout.resolve(
+                                layout = layout,
+                                detailWidthDp = nextPlan.detailWidthDp,
+                                panelOpen = inspectorController.panelOpen,
+                                pinned = todayPinned,
+                                preferredWidthDp = todayPinnedWidthDp,
+                            )
+                            if (nextPinned is PinnedTodayState.Shown) {
+                                homeTab = HomeTab.Chats
+                            }
+                        }
+                    } else if (layout !is LodyHomeLayout.Regular && prev is LodyHomeLayout.Regular) {
+                        when (val modal = activeModal) {
+                            is RegularModal.Settings -> {
+                                activeModal = null
+                                homeTab = HomeTab.Settings
+                                compactSettingsPage = modal.page
+                            }
+                            is RegularModal.ScheduleEditor -> activeModal = null
+                            RegularModal.CreateSession, null -> Unit
+                        }
+                    }
+                }
+                LaunchedEffect(todayShowingPinnedColumn, homeTab) {
+                    if (todayShowingPinnedColumn && homeTab == HomeTab.Today) {
+                        homeTab = HomeTab.Chats
+                    }
+                }
+                LaunchedEffect(activeScope) {
+                    inspectorController.closeAll()
+                    overlaySidebarOpen = false
+                }
+                fun openConversation(id: String, title: String = "") {
+                    if (selectedId != id) inspectorController.closeAll()
+                    selectedId = id
+                    selectedTitle = title
+                    activeModal = null
+                    overlaySidebarOpen = false
+                    if (layout.isRegular) homeTab = HomeTab.Chats
+                }
+                fun toggleTodayPin() {
+                    val next = !todayPinned
+                    todayPinned = next
+                    TodayPinnedPreferences.storePinned(this@HomeActivity, next)
+                    if (next && columnPlan != null) {
+                        val nextState = PinnedTodayLayout.resolve(
+                            layout = layout,
+                            detailWidthDp = columnPlan.detailWidthDp,
+                            panelOpen = inspectorController.panelOpen,
+                            pinned = true,
+                            preferredWidthDp = todayPinnedWidthDp,
+                        )
+                        if (nextState is PinnedTodayState.Shown && homeTab == HomeTab.Today) {
+                            homeTab = HomeTab.Chats
+                        }
+                    }
+                }
+                // Local unsent Tab (Web draftTabs): kept in memory until the first message creates the session.
+                var draftTab by remember(user?.id, catalog.workspace?.id) { mutableStateOf<CatalogSession?>(null) }
+                fun openToday(target: TodayExternalTarget?, closingConversationId: String? = null) {
+                    activeModal = null
+                    overlaySidebarOpen = false
+                    val keepMainForPinnedToday = wouldShowPinnedTodayAfterClosingInspector()
+                    inspectorController.closeAll()
+                    if (!keepMainForPinnedToday) {
+                        if (closingConversationId != null && draftTab?.id == closingConversationId) {
+                            draftTab = null
+                        }
+                        selectedId = null
+                        selectedTitle = ""
+                        homeTab = HomeTab.Today
+                    }
+                    if (target != null) {
+                        externalTodayTarget = target
+                    }
+                }
                 LaunchedEffect(pendingTodayDeepLink, account.verified, catalog.workspace?.id, user) {
                     val link = pendingTodayDeepLink ?: return@LaunchedEffect
                     if (!account.verified) return@LaunchedEffect
@@ -237,10 +392,11 @@ class HomeActivity : ComponentActivity() {
                         app.cloud.select(targetWorkspace)
                         return@LaunchedEffect
                     }
-                    selectedId = null; selectedTitle = ""; creating = false
-                    externalTodayTarget = TodayExternalTarget(
-                        ownerUserId = link.ownerUserId,
-                        anchorDate = link.date,
+                    openToday(
+                        TodayExternalTarget(
+                            ownerUserId = link.ownerUserId,
+                            anchorDate = link.date,
+                        ),
                     )
                     pendingTodayDeepLink = null
                 }
@@ -250,7 +406,7 @@ class HomeActivity : ComponentActivity() {
                     val workspace = user?.workspaces?.firstOrNull { it.id == target.workspaceId } ?: return@LaunchedEffect
                     if (catalog.workspace?.id != workspace.id) { app.cloud.select(workspace); return@LaunchedEffect }
                     if (catalog.snapshot?.sessions?.any { it.id == target.sessionId } == true) {
-                        selectedId = target.sessionId; selectedTitle = ""; creating = false
+                        openConversation(target.sessionId)
                         app.notifications.consumeClick()
                     }
                 }
@@ -278,9 +434,7 @@ class HomeActivity : ComponentActivity() {
                             }
                         }
                         is SessionRouteDecision.OpenSession -> {
-                            selectedId = decision.sessionId
-                            selectedTitle = ""
-                            creating = false
+                            openConversation(decision.sessionId)
                             app.pendingSessionLinks.value = null
                         }
                         is SessionRouteDecision.Discard -> {
@@ -332,8 +486,6 @@ class HomeActivity : ComponentActivity() {
                     }
                 }
                 val statusView = remember(repository, activeScope) { activeScope?.let { scope -> RuntimeStatusViewService(repository, scope) } }
-                // Local unsent Tab (Web draftTabs): kept in memory until the first message creates the session.
-                var draftTab by remember(user?.id, catalog.workspace?.id) { mutableStateOf<CatalogSession?>(null) }
                 val creator = app.creation
                 val screens = rememberSaveableStateHolder()
                 // The repository restores the cached workspace; a first sign-in picks the first one.
@@ -341,111 +493,273 @@ class HomeActivity : ComponentActivity() {
                     val first = user?.workspaces?.firstOrNull()
                     if (first != null && catalog.workspace == null && !account.busy) app.cloud.select(first)
                 }
+                val settingsDeps = remember(creator, app.settingsCache) {
+                    SettingsDependencies(
+                        creation = creator,
+                        agentProviders = RuntimeAgentProviderService(app.runtimeOwner),
+                        roleSettings = RuntimeRoleSettingsService(app.runtimeOwner),
+                        shortcutSettings = RuntimeShortcutSettingsService(app.runtimeOwner),
+                        settingsCache = app.settingsCache,
+                        githubSettings = LiveGitHubSettingsService(app.account),
+                        workspaceMembers = LiveWorkspaceMembersService(app.account, select = { app.cloud.select(it) }),
+                        projectVisibility = LiveProjectVisibilityService(app.account),
+                    )
+                }
+                val scheduleList = rememberSchedulesState(app.schedules, activeScope)
+
+                CompositionLocalProvider(
+                    LocalLodyWindowMetrics provides windowMetrics,
+                    LocalLodyInspector provides activeInspectorController,
+                ) {
                 Box(Modifier.fillMaxSize()) {
                     if (user == null) {
                         NativeSignInScreen(account, app.account, this@HomeActivity)
                     } else {
                     val workspace = catalog.workspace
-                    val route = selectedId ?: if (creating) "create" else "home"
-                    // Telegram's back: the system gesture shrinks the page into a card, a swipe anywhere on
-                    // the page drags it; Home stays composed underneath until the page is off screen.
-                    val back = rememberBackGesture(
-                        enabled = route != "home",
-                        pages = { route.takeIf { it != "home" }?.let { it to "home" } },
-                        onBack = {
-                            val open = selectedId
-                            if (open != null) {
-                                if (draftTab?.id == open) draftTab = null
-                                selectedId = null
-                            } else creating = false
+                    val memberMap = members + listOfNotNull(user.let { it.id to (members[it.id] ?: WorkspaceMember(it.id, it.name, it.image)) }).toMap()
+                    val homeUiState = uiState(account, catalog).copy(members = memberMap)
+                    val readOnly = members[user.id]?.readOnly == true
+                    val regularTodayStatusActions = rememberStatusActions(
+                        statusView.takeUnless { readOnly },
+                        routeSnackbar,
+                        StatusViewScope.Mine,
+                    ) { catalog.snapshot?.sessions.orEmpty() }
+                    val toggleSessionRead: ((String, Boolean) -> Unit)? = workspace?.let { selected ->
+                        val toggleScope = RuntimeScope(user.id, selected.id)
+                        val toggle: (String, Boolean) -> Unit = { sessionId, markAsRead ->
+                            activityScope.launch {
+                                try {
+                                    if (markAsRead) {
+                                        val target = remoteCatalog.snapshot?.sessions?.firstOrNull { it.id == sessionId }
+                                        val seenFailed = target?.takeIf(ChatListModel::latestTurnFailed)?.lastFailedUserMsgId
+                                        repository.markRead(toggleScope, sessionId, StatusClock.now(), seenFailed)
+                                    } else repository.markUnread(toggleScope, sessionId)
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) { }
+                            }
+                        }
+                        toggle
+                    }
+                    val onSelectWorkspaceAction: (app.lody.android.auth.Workspace) -> Unit = {
+                        app.cloud.select(it)
+                        if (it.contentMode == WorkspaceContentMode.UNKNOWN) app.account.refreshWorkspaceModes()
+                    }
+                    val onOpenChatRow: (ChatItem) -> Unit = { row ->
+                        val session = catalog.snapshot?.sessions?.firstOrNull { it.id == row.id }
+                        val resolved = if (activeScope != null && session != null) {
+                            browsing.resolve(activeScope, session, catalog.snapshot?.sessions.orEmpty())
+                        } else row.id
+                        openConversation(resolved, if (resolved == row.id) row.title else "")
+                    }
+                    val sidebarSelectedSessionId = if (layout.isRegular && selectedId != null) {
+                        val open = catalog.snapshot?.sessions?.firstOrNull { it.id == selectedId }
+                        open?.parentSessionId?.takeIf { it.isNotBlank() } ?: selectedId
+                    } else null
+
+                    // Single movable conversation slot so folding/unfolding between Compact, Tall,
+                    // Wide, and Book keeps the active ChatScreen, transcript scroll, draft, and
+                    // open detail panel alive without remounting. All live host values and callbacks
+                    // flow through a single rememberUpdatedState(ConversationHostEnv) so the
+                    // remembered lambda never reads a stale frame-1 capture.
+                    val latestConversationEnv by rememberUpdatedState(
+                        workspace?.let { selectedWorkspace ->
+                            ConversationHostEnv(
+                                scope = RuntimeScope(user.id, selectedWorkspace.id),
+                                workspace = selectedWorkspace,
+                                user = user,
+                                catalog = catalog,
+                                members = members,
+                                statusView = statusView,
+                                draftTab = draftTab,
+                                selectedTitle = selectedTitle,
+                                onOpenConversation = ::openConversation,
+                                onClearSelection = { closingId ->
+                                    inspectorController.closeAll()
+                                    if (draftTab?.id == closingId) draftTab = null
+                                    selectedId = null
+                                },
+                                onSelectTab = { currentId, nextTabId ->
+                                    if (draftTab?.id == currentId) draftTab = null
+                                    openConversation(nextTabId)
+                                },
+                                onNewTab = { draft ->
+                                    inspectorController.closeAll()
+                                    draftTab = draft
+                                    selectedId = draft.id
+                                    selectedTitle = draft.title
+                                },
+                                onUpdateDraftTab = { updated ->
+                                    if (draftTab?.id == updated.id) draftTab = updated
+                                },
+                                onSubmitDraftTab = { chatScope, request ->
+                                    draftTab = null
+                                    app.sessionOutbox.submitCreation(chatScope, request)
+                                    selectedTitle = request.optimisticTitle.take(200)
+                                },
+                                onOpenToday = { currentId, ownerUserId ->
+                                    openToday(
+                                        TodayExternalTarget(
+                                            ownerUserId = ownerUserId,
+                                            anchorDate = TodayDateHelper.localToday(),
+                                        ),
+                                        closingConversationId = currentId,
+                                    )
+                                },
+                                onOpenSessionLink = { currentId, link ->
+                                    if (draftTab?.id == currentId) draftTab = null
+                                    app.pendingSessionLinks.value = link
+                                },
+                            )
                         },
                     )
-                    BackGestureContent(
-                        route, back, isRoot = { it == "home" }, modifier = Modifier.fillMaxSize(),
-                        transitionSpec = { pushTransition(popping = targetState == "home") },
-                        label = "session-navigation",
-                    ) { destination ->
-                        val id = destination.takeUnless { it == "create" || it == "home" }
-                        if (id != null && workspace != null) {
-                            val chatScope = RuntimeScope(user.id, workspace.id)
-                            // A proposal card's Open: that schedule's editor over the conversation, which stays composed underneath.
-                            var openSchedule by rememberSaveable(id) { mutableStateOf<String?>(null) }
-                            var scheduleClosed by remember(id) { mutableIntStateOf(0) }
-                            val activeDraft = draftTab?.takeIf { it.id == id }
-                            val enteredUnread = remember(chatScope, id) {
-                                if (activeDraft != null) return@remember false
-                                val snapshot = catalog.snapshot ?: return@remember false
-                                val session = snapshot.sessions.firstOrNull { it.id == id } ?: return@remember false
-                                val effective = browsing.viewed(chatScope, session)
-                                val rowUnread = !effective.isTabClosed && !effective.archived &&
-                                    ChatListModel.layoutRow(snapshot, id)?.unread == true
-                                ChatListModel.isUnread(effective) || rowUnread
-                            }
-                            Box(Modifier.fillMaxSize()) {
-                                ChatScreen(
-                                    repository, chatScope, id,
-                                    chatContext(catalog, id, selectedTitle, user, activeDraft).copy(readOnly = members[user.id]?.readOnly == true),
-                                    onBack = { if (draftTab?.id == id) draftTab = null; selectedId = null },
-                                    onSelectTab = { if (draftTab?.id == id) draftTab = null; selectedId = it; selectedTitle = "" },
-                                    persistDraft = workspace.contentMode == WorkspaceContentMode.PLAINTEXT,
-                                    statusView = statusView,
-                                    onOpenSchedule = { openSchedule = it },
-                                    proposalRefresh = scheduleClosed,
-                                    isDraftTab = activeDraft != null,
-                                    enteredUnread = enteredUnread,
-                                    onNewTab = { draft -> draftTab = draft; selectedId = draft.id; selectedTitle = draft.title },
-                                    onUpdateDraftTab = { updated -> if (draftTab?.id == updated.id) draftTab = updated },
-                                    onSubmitDraftTab = { request -> draftTab = null; app.sessionOutbox.submitCreation(chatScope, request); selectedTitle = request.optimisticTitle.take(200) },
-                                    onAddToToday = if (workspace.contentMode == WorkspaceContentMode.PLAINTEXT && activeDraft == null) {
-                                        { app.today.appendSessionToLocalToday(chatScope, id) }
-                                    } else null,
-                                    onOpenToday = {
-                                        if (draftTab?.id == id) draftTab = null
-                                        selectedId = null
-                                        externalTodayTarget = TodayExternalTarget(
-                                            ownerUserId = user.id,
-                                            anchorDate = TodayDateHelper.localToday(),
-                                        )
-                                    },
-                                    onOpenSessionLink = { link ->
-                                        if (draftTab?.id == id) draftTab = null
-                                        app.pendingSessionLinks.value = link
-                                    },
-                                )
-                                openSchedule?.let { editing ->
-                                    ScheduleEditorOverlay(app.schedules, chatScope, editing, catalog.snapshot, creator,
-                                        onClose = { openSchedule = null; scheduleClosed += 1 },
-                                        onOpenSession = { openSchedule = null; scheduleClosed += 1; selectedId = it; selectedTitle = "" })
+                    val conversationPane = remember(user.id, workspace?.id) {
+                        movableContentOf<ConversationSlotArgs> { args ->
+                            val env = latestConversationEnv ?: return@movableContentOf
+                            val id = args.id
+                            val chatScope = env.scope
+                            val activeDraft = env.draftTab?.takeIf { it.id == id }
+                            key(id) {
+                                // A proposal card's Open: that schedule's editor over the conversation, which stays composed underneath.
+                                var openSchedule by rememberSaveable(id) { mutableStateOf<String?>(null) }
+                                var scheduleClosed by remember(id) { mutableIntStateOf(0) }
+                                val enteredUnread = remember(chatScope, id) {
+                                    if (activeDraft != null) return@remember false
+                                    val snapshot = env.catalog.snapshot ?: return@remember false
+                                    val session = snapshot.sessions.firstOrNull { it.id == id } ?: return@remember false
+                                    val effective = browsing.viewed(chatScope, session)
+                                    val rowUnread = !effective.isTabClosed && !effective.archived &&
+                                        ChatListModel.layoutRow(snapshot, id)?.unread == true
+                                    ChatListModel.isUnread(effective) || rowUnread
+                                }
+                                val activeLayout = LocalLodyWindowMetrics.current.layout
+                                Box(Modifier.fillMaxSize()) {
+                                    ChatScreen(
+                                        repository, chatScope, id,
+                                        chatContext(env.catalog, id, env.selectedTitle, env.user, activeDraft).copy(readOnly = env.members[env.user.id]?.readOnly == true),
+                                        onBack = { env.onClearSelection(id) },
+                                        onSelectTab = { env.onSelectTab(id, it) },
+                                        persistDraft = env.workspace.contentMode == WorkspaceContentMode.PLAINTEXT,
+                                        statusView = env.statusView,
+                                        onOpenSchedule = { openSchedule = it },
+                                        proposalRefresh = scheduleClosed,
+                                        isDraftTab = activeDraft != null,
+                                        enteredUnread = enteredUnread,
+                                        onNewTab = env.onNewTab,
+                                        onUpdateDraftTab = env.onUpdateDraftTab,
+                                        onSubmitDraftTab = { env.onSubmitDraftTab(chatScope, it) },
+                                        onAddToToday = if (env.workspace.contentMode == WorkspaceContentMode.PLAINTEXT && activeDraft == null) {
+                                            { app.today.appendSessionToLocalToday(chatScope, id) }
+                                        } else null,
+                                        onOpenToday = { env.onOpenToday(id, env.user.id) },
+                                        onOpenSessionLink = { env.onOpenSessionLink(id, it) },
+                                        leadingAction = args.leadingAction,
+                                        horizontalInsetsSides = args.horizontalSides,
+                                    )
+                                    openSchedule?.let { editing ->
+                                        val editorOverlay: @Composable () -> Unit = {
+                                            ScheduleEditorOverlay(
+                                                app.schedules, chatScope, editing, env.catalog.snapshot, creator,
+                                                onClose = { openSchedule = null; scheduleClosed += 1 },
+                                                onOpenSession = { openSchedule = null; scheduleClosed += 1; env.onOpenConversation(it, "") },
+                                            )
+                                        }
+                                        if (activeLayout.isRegular) {
+                                            RegularModalContainer(onDismiss = { openSchedule = null; scheduleClosed += 1 }, maxWidth = 720.dp) {
+                                                editorOverlay()
+                                            }
+                                        } else {
+                                            editorOverlay()
+                                        }
+                                    }
                                 }
                             }
-                        } else if (destination == "create" && workspace != null) {
-                            // Like web, new session is its own full screen over Home; back returns.
-                            CreateSessionScreen(catalog.snapshot, creator, RuntimeScope(user.id, workspace.id), onSubmit = { request -> app.sessionOutbox.submitCreation(RuntimeScope(user.id, workspace.id), request); selectedId = request.sessionId; selectedTitle = request.optimisticTitle.take(200); creating = false }, onBack = { creating = false }, persistDraft = workspace.contentMode == WorkspaceContentMode.PLAINTEXT)
-                        } else screens.SaveableStateProvider("list/${user.id}/${workspace?.id}") {
+                        }
+                    }
+
+                    // Single movable Today pane shared between the pinned secondary column and the
+                    // unpinned detail column, keeping scroll/outline state intact across pin toggles
+                    // and handling E2EE / UNKNOWN / PLAINTEXT consistently.
+                    val latestTodayEnv by rememberUpdatedState(
+                        TodayHostEnv(
+                            scope = activeScope,
+                            workspace = workspace,
+                            placeholder = homeUiState.placeholder,
+                            snapshot = catalog.snapshot,
+                            members = memberMap,
+                            statusActions = regularTodayStatusActions,
+                            externalTarget = externalTodayTarget,
+                            onConsumedExternalTarget = { externalTodayTarget = null },
+                            onSelectWorkspace = onSelectWorkspaceAction,
+                            onToggleSessionRead = { sid, markRead -> toggleSessionRead?.invoke(sid, markRead) },
+                            onOpenSession = { sid -> openConversation(sid) },
+                            onSubmitConvertedTask = { req ->
+                                activeScope?.let { app.sessionOutbox.submitCreation(it, req) }
+                            },
+                        ),
+                    )
+                    val regularTodayPane = remember(user.id, workspace?.id) {
+                        movableContentOf<TodaySlotArgs> { args ->
+                            val env = latestTodayEnv
+                            when (env.workspace?.contentMode) {
+                                WorkspaceContentMode.E2EE -> TodayE2eeLockScreen()
+                                WorkspaceContentMode.PLAINTEXT -> env.scope?.let { scope ->
+                                    TodayTabHost(
+                                        scope = scope,
+                                        service = app.today,
+                                        snapshot = env.snapshot,
+                                        members = env.members,
+                                        creation = creator,
+                                        statusActions = env.statusActions,
+                                        onToggleSessionRead = env.onToggleSessionRead,
+                                        onOpenSession = env.onOpenSession,
+                                        onSubmitConvertedTask = env.onSubmitConvertedTask,
+                                        externalTarget = env.externalTarget,
+                                        onConsumedExternalTarget = env.onConsumedExternalTarget,
+                                        sidebarToggle = args.sidebarToggle,
+                                        pinAction = args.pinAction,
+                                        topBarInsetsSides = args.topBarInsetsSides,
+                                    )
+                                }
+                                else -> WorkspaceUnavailablePlaceholder(
+                                    placeholder = env.placeholder,
+                                    workspace = env.workspace,
+                                    onRetry = env.onSelectWorkspace,
+                                )
+                            }
+                        }
+                    }
+
+                    val renderCreateSession: @Composable (app.lody.android.auth.Workspace) -> Unit = { selectedWorkspace ->
+                        CreateSessionScreen(
+                            catalog.snapshot,
+                            creator,
+                            RuntimeScope(user.id, selectedWorkspace.id),
+                            onSubmit = { request ->
+                                app.sessionOutbox.submitCreation(RuntimeScope(user.id, selectedWorkspace.id), request)
+                                openConversation(request.sessionId, request.optimisticTitle.take(200))
+                            },
+                            onBack = { activeModal = null },
+                            persistDraft = selectedWorkspace.contentMode == WorkspaceContentMode.PLAINTEXT,
+                        )
+                    }
+
+                    val renderChatList: @Composable (HomeListHostMode) -> Unit = { hostMode ->
+                        // Invariant: AdaptiveSplitLayout's sealed RegularColumnPlan ensures sidebar
+                        // is never composed inline and in an overlay simultaneously, so this
+                        // SaveableStateProvider key is always uniquely active.
+                        screens.SaveableStateProvider("list/${user.id}/${workspace?.id}") {
                             ChatListScreen(
-                                state = uiState(account, catalog).copy(members = members + listOfNotNull(user?.let { it.id to (members[it.id] ?: WorkspaceMember(it.id, it.name, it.image)) }).toMap()),
-                                onSelectWorkspace = {
-                                    app.cloud.select(it)
-                                    if (it.contentMode == WorkspaceContentMode.UNKNOWN) app.account.refreshWorkspaceModes()
-                                },
+                                state = homeUiState,
+                                onSelectWorkspace = onSelectWorkspaceAction,
                                 onSignOut = { app.account.logout() },
-                                onOpenChat = { row ->
-                                    val session = catalog.snapshot?.sessions?.firstOrNull { it.id == row.id }
-                                    selectedId = if (activeScope != null && session != null) browsing.resolve(activeScope, session, catalog.snapshot?.sessions.orEmpty()) else row.id
-                                    selectedTitle = if (selectedId == row.id) row.title else ""
-                                },
-                                onNewChat = { creating = true },
+                                onOpenChat = onOpenChatRow,
+                                onNewChat = { overlaySidebarOpen = false; activeModal = RegularModal.CreateSession },
                                 schedules = app.schedules,
-                                creation = creator,
-                                agentProviders = remember { RuntimeAgentProviderService(app.runtimeOwner) },
-                                roleSettings = remember { RuntimeRoleSettingsService(app.runtimeOwner) },
-                                shortcutSettings = remember { RuntimeShortcutSettingsService(app.runtimeOwner) },
-                                settingsCache = app.settingsCache,
-                                githubSettings = remember { LiveGitHubSettingsService(app.account) },
-                                workspaceMembers = remember { LiveWorkspaceMembersService(app.account, select = { app.cloud.select(it) }) },
-                                projectVisibility = remember { LiveProjectVisibilityService(app.account) },
+                                scheduleList = scheduleList,
+                                settingsDeps = settingsDeps,
                                 scope = workspace?.let { RuntimeScope(user.id, it.id) },
-                                onOpenSession = { id -> selectedId = id; selectedTitle = "" },
+                                onOpenSession = { id -> openConversation(id) },
                                 statusView = statusView,
                                 onSetArchived = workspace?.let { selected ->
                                     val write: suspend (String, Boolean) -> Unit = { id, archived -> repository.setArchived(RuntimeScope(user.id, selected.id), id, archived) }
@@ -460,23 +774,7 @@ class HomeActivity : ComponentActivity() {
                                     generate
                                 },
                                 todayService = app.today,
-                                onToggleSessionRead = workspace?.let { selected ->
-                                    val toggleScope = RuntimeScope(user.id, selected.id)
-                                    val toggle: (String, Boolean) -> Unit = { sessionId, markAsRead ->
-                                        activityScope.launch {
-                                            try {
-                                                if (markAsRead) {
-                                                    val target = remoteCatalog.snapshot?.sessions?.firstOrNull { it.id == sessionId }
-                                                    val seenFailed = target?.takeIf(ChatListModel::latestTurnFailed)?.lastFailedUserMsgId
-                                                    repository.markRead(toggleScope, sessionId, StatusClock.now(), seenFailed)
-                                                } else repository.markUnread(toggleScope, sessionId)
-                                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                                throw cancelled
-                                            } catch (_: Exception) { }
-                                        }
-                                    }
-                                    toggle
-                                },
+                                onToggleSessionRead = toggleSessionRead,
                                 onSubmitConvertedTask = workspace?.let { selected ->
                                     { request -> app.sessionOutbox.submitCreation(RuntimeScope(user.id, selected.id), request) }
                                 },
@@ -486,17 +784,218 @@ class HomeActivity : ComponentActivity() {
                                     }
                                     write
                                 },
-                                externalTodayTarget = externalTodayTarget,
+                                externalTodayTarget = if (hostMode is HomeListHostMode.RegularSidebar) null else externalTodayTarget,
                                 onConsumedExternalTodayTarget = { externalTodayTarget = null },
+                                hostMode = hostMode,
                             )
                         }
                     }
+
+                    if (regularLayout != null && columnPlan != null) {
+                        val detailSidebarToggle: SidebarToggleAction? = columnPlan.toggleMode?.let { toggleMode ->
+                            SidebarToggleAction(
+                                sidebarShown = columnPlan.sidebarCurrentlyShown,
+                                onToggle = {
+                                    when (toggleMode) {
+                                        SidebarToggleMode.Inline -> wideSidebarShown = !wideSidebarShown
+                                        SidebarToggleMode.Overlay -> overlaySidebarOpen = !overlaySidebarOpen
+                                    }
+                                },
+                            )
+                        }
+                        val mainSidebarToggle = if (todayShowingPinnedColumn) null else detailSidebarToggle
+                        val pinnedTodaySidebarToggle = if (todayShowingPinnedColumn) detailSidebarToggle else null
+                        val hasStartNeighbour = columnPlan.inlineSidebar || todayShowingPinnedColumn
+                        val hasEndNeighbour = columnPlan.inlineInspector
+                        val mainHorizontalSides = when {
+                            !hasStartNeighbour && !hasEndNeighbour -> WindowInsetsSides.Horizontal
+                            !hasStartNeighbour -> WindowInsetsSides.Start
+                            !hasEndNeighbour -> WindowInsetsSides.End
+                            else -> WindowInsetsSides.Horizontal
+                        }
+                        val sidebarDestination = when {
+                            selectedId != null -> RegularDetailDestination.Chats
+                            homeTab == HomeTab.Today && !todayShowingPinnedColumn -> RegularDetailDestination.Today
+                            homeTab == HomeTab.Schedules -> RegularDetailDestination.Schedules
+                            else -> RegularDetailDestination.Chats
+                        }
+                        val sidebarHostMode = HomeListHostMode.RegularSidebar(
+                            selectedSessionId = sidebarSelectedSessionId,
+                            activeDestination = sidebarDestination,
+                            onSelectDestination = { dest ->
+                                overlaySidebarOpen = false
+                                when (dest) {
+                                    RegularDetailDestination.Chats -> {
+                                        if (selectedId == null && homeTab != HomeTab.Chats) homeTab = HomeTab.Chats
+                                    }
+                                    RegularDetailDestination.Today -> openToday(
+                                        TodayExternalTarget(
+                                            ownerUserId = user.id,
+                                            anchorDate = TodayDateHelper.localToday(),
+                                        ).takeIf { wouldShowPinnedTodayAfterClosingInspector() },
+                                    )
+                                    RegularDetailDestination.Schedules -> {
+                                        inspectorController.closeAll()
+                                        selectedId = null
+                                        selectedTitle = ""
+                                        homeTab = HomeTab.Schedules
+                                    }
+                                }
+                            },
+                            onOpenSettings = {
+                                overlaySidebarOpen = false
+                                activeModal = RegularModal.Settings()
+                            },
+                            onNewSchedule = {
+                                overlaySidebarOpen = false
+                                activeModal = RegularModal.ScheduleEditor(ScheduleEditorTarget.New)
+                            },
+                        )
+
+                        AdaptiveSplitLayout(
+                            metrics = windowMetrics,
+                            plan = columnPlan,
+                            activeInspector = inspectorController.activePanel,
+                            onDismissOverlaySidebar = { overlaySidebarOpen = false },
+                            sidebar = { renderChatList(sidebarHostMode) },
+                            detail = {
+                                PinnedTodaySplitHost(
+                                    state = pinnedTodayState,
+                                    onWidthChange = { todayPinnedWidthDp = it },
+                                    onWidthCommit = {
+                                        todayPinnedWidthDp = PinnedTodayLayout.clampStoredWidth(it)
+                                        TodayPinnedPreferences.storeWidthDp(this@HomeActivity, todayPinnedWidthDp)
+                                    },
+                                    todayContent = {
+                                        regularTodayPane(
+                                            TodaySlotArgs(
+                                                sidebarToggle = pinnedTodaySidebarToggle,
+                                                pinAction = TodayPinAction(isPinned = true, onToggle = ::toggleTodayPin),
+                                                topBarInsetsSides = if (columnPlan.inlineSidebar) WindowInsetsSides.Top else WindowInsetsSides.Top + WindowInsetsSides.Start,
+                                            ),
+                                        )
+                                    },
+                                    mainContent = {
+                                        val openId = selectedId
+                                        when {
+                                            openId != null && workspace != null -> conversationPane(
+                                                ConversationSlotArgs(
+                                                    id = openId,
+                                                    leadingAction = mainSidebarToggle?.let { ChatLeadingAction.SidebarToggle(it) } ?: ChatLeadingAction.None,
+                                                    horizontalSides = mainHorizontalSides,
+                                                ),
+                                            )
+                                            homeTab == HomeTab.Today && !todayShowingPinnedColumn && workspace != null -> regularTodayPane(
+                                                TodaySlotArgs(
+                                                    sidebarToggle = mainSidebarToggle,
+                                                    pinAction = if (pinnedTodayState is PinnedTodayState.AvailableUnpinned) {
+                                                        TodayPinAction(isPinned = false, onToggle = ::toggleTodayPin)
+                                                    } else null,
+                                                    topBarInsetsSides = WindowInsetsSides.Top + mainHorizontalSides,
+                                                ),
+                                            )
+                                            homeTab == HomeTab.Schedules -> SchedulesDetailPane(
+                                                state = homeUiState,
+                                                scheduleList = scheduleList,
+                                                sidebarToggle = mainSidebarToggle,
+                                                horizontalInsetsSides = mainHorizontalSides,
+                                                onSelectWorkspace = onSelectWorkspaceAction,
+                                                onOpenScheduleEditor = { activeModal = RegularModal.ScheduleEditor(it) },
+                                                onOpenSession = { sid -> openConversation(sid) },
+                                            )
+                                            else -> DetailPlaceholder(
+                                                sidebarToggle = mainSidebarToggle,
+                                                insetsSides = WindowInsetsSides.Top + mainHorizontalSides,
+                                            )
+                                        }
+                                    },
+                                )
+                            },
+                        )
+
+                        when (val modal = activeModal) {
+                            RegularModal.CreateSession -> if (workspace != null) {
+                                RegularModalContainer(onDismiss = { activeModal = null }, maxWidth = 600.dp) {
+                                    renderCreateSession(workspace)
+                                }
+                            }
+                            is RegularModal.Settings -> SettingsModalHost(
+                                page = modal.page,
+                                onPageChange = { activeModal = RegularModal.Settings(it) },
+                                state = homeUiState,
+                                deps = settingsDeps,
+                                scope = activeScope,
+                                onSelectWorkspace = onSelectWorkspaceAction,
+                                onSignOut = { app.account.logout() },
+                                onDismiss = { activeModal = null },
+                            )
+                            is RegularModal.ScheduleEditor -> if (scheduleList != null) {
+                                RegularModalContainer(onDismiss = { activeModal = null }, maxWidth = 720.dp) {
+                                    ScheduleEditorScreen(
+                                        state = scheduleList,
+                                        scheduleId = modal.target.scheduleIdOrNull,
+                                        snapshot = catalog.snapshot,
+                                        creation = creator,
+                                        onClose = { activeModal = null },
+                                        onNotice = { msg -> activityScope.launch { routeSnackbar.showSnackbar(msg) } },
+                                        onOpenSession = { sid -> activeModal = null; openConversation(sid) },
+                                    )
+                                }
+                            }
+                            null -> Unit
+                        }
+                    } else {
+                        val creating = activeModal is RegularModal.CreateSession
+                        val route = selectedId ?: if (creating) "create" else "home"
+                        // Telegram's back: the system gesture shrinks the page into a card, a swipe anywhere on
+                        // the page drags it; Home stays composed underneath until the page is off screen.
+                        val back = rememberBackGesture(
+                            enabled = route != "home",
+                            pages = { route.takeIf { it != "home" }?.let { it to "home" } },
+                            onBack = {
+                                val open = selectedId
+                                if (open != null) {
+                                    if (draftTab?.id == open) draftTab = null
+                                    selectedId = null
+                                } else activeModal = null
+                            },
+                        )
+                        BackGestureContent(
+                            route, back, isRoot = { it == "home" }, modifier = Modifier.fillMaxSize(),
+                            transitionSpec = { pushTransition(popping = targetState == "home") },
+                            label = "session-navigation",
+                        ) { destination ->
+                            val id = destination.takeUnless { it == "create" || it == "home" }
+                            if (id != null && workspace != null) {
+                                conversationPane(
+                                    ConversationSlotArgs(
+                                        id = id,
+                                        leadingAction = ChatLeadingAction.Back,
+                                        horizontalSides = WindowInsetsSides.Horizontal,
+                                    ),
+                                )
+                            } else if (destination == "create" && workspace != null) {
+                                // Like web, new session is its own full screen over Home; back returns.
+                                renderCreateSession(workspace)
+                            } else {
+                                renderChatList(
+                                    HomeListHostMode.Compact(
+                                        activeTab = homeTab,
+                                        onSelectTab = { homeTab = it },
+                                        settingsPage = compactSettingsPage,
+                                        onSettingsPageChange = { compactSettingsPage = it },
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    }
+                    SnackbarHost(
+                        hostState = routeSnackbar,
+                        modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding(),
+                    )
                 }
-                SnackbarHost(
-                    hostState = routeSnackbar,
-                    modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding(),
-                )
-            }
+                }
             }
         }
     }
@@ -581,6 +1080,60 @@ private fun chatContext(catalog: CatalogState, id: String, title: String, user: 
         statusRow = snapshot?.let { ChatListModel.layoutRow(it, id) },
     )
 }
+
+/** Live host snapshot and callbacks read inside the movable conversation slot via `rememberUpdatedState`. */
+@Stable
+private class ConversationHostEnv(
+    val scope: RuntimeScope,
+    val workspace: app.lody.android.auth.Workspace,
+    val user: app.lody.android.auth.Account,
+    val catalog: CatalogState,
+    val members: Map<String, WorkspaceMember>,
+    val statusView: StatusViewService?,
+    val draftTab: CatalogSession?,
+    val selectedTitle: String,
+    val onOpenConversation: (String, String) -> Unit,
+    val onClearSelection: (String) -> Unit,
+    val onSelectTab: (String, String) -> Unit,
+    val onNewTab: (CatalogSession) -> Unit,
+    val onUpdateDraftTab: (CatalogSession) -> Unit,
+    val onSubmitDraftTab: (RuntimeScope, app.lody.android.runtime.CreateRequest) -> Unit,
+    val onOpenToday: (String, String) -> Unit,
+    val onOpenSessionLink: (String, SessionAppLink) -> Unit,
+)
+
+/** Minimal slot-specific parameters for the single movable conversation host. */
+@Immutable
+private data class ConversationSlotArgs(
+    val id: String,
+    val leadingAction: ChatLeadingAction,
+    val horizontalSides: WindowInsetsSides,
+)
+
+/** Live host state read inside the movable Today pane via `rememberUpdatedState`. */
+@Stable
+private class TodayHostEnv(
+    val scope: RuntimeScope?,
+    val workspace: app.lody.android.auth.Workspace?,
+    val placeholder: String,
+    val snapshot: app.lody.android.runtime.CatalogSnapshot?,
+    val members: Map<String, WorkspaceMember>,
+    val statusActions: StatusActions?,
+    val externalTarget: TodayExternalTarget?,
+    val onConsumedExternalTarget: () -> Unit,
+    val onSelectWorkspace: (app.lody.android.auth.Workspace) -> Unit,
+    val onToggleSessionRead: (String, Boolean) -> Unit,
+    val onOpenSession: (String) -> Unit,
+    val onSubmitConvertedTask: (app.lody.android.runtime.CreateRequest) -> Unit,
+)
+
+/** Minimal slot-specific parameters for the movable Today host shared between pinned and unpinned slots. */
+@Immutable
+private data class TodaySlotArgs(
+    val sidebarToggle: SidebarToggleAction?,
+    val pinAction: TodayPinAction?,
+    val topBarInsetsSides: WindowInsetsSides,
+)
 
 /** Status view writes through the selected workspace's runtime lease. */
 private class RuntimeStatusViewService(private val repository: ChatRepository, private val scope: RuntimeScope) : StatusViewService {

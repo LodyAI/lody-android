@@ -1589,4 +1589,12 @@
     <string name="session_rename_ai_failed">Не удалось сгенерировать название</string>
     <string name="session_rename_ai_timeout">Превышено время ожидания генерации названия</string>
     <string name="session_rename_ai_unavailable">Генерация названия с ИИ недоступна для этого диалога</string>
+    <string name="ipad_detail_title">Выберите сессию</string>
+    <string name="ipad_detail_message">Выберите сессию на панели, чтобы открыть её здесь.</string>
+    <string name="ipad_sidebar_show">Показать боковую панель</string>
+    <string name="ipad_sidebar_hide">Скрыть боковую панель</string>
+    <string name="accessibility_close_panel">Закрыть панель</string>
+    <string name="today_action_pin">Закрепить у боковой панели</string>
+    <string name="today_action_unpin">Открепить</string>
+    <string name="today_action_resize">Изменить ширину Today</string>
 </resources>

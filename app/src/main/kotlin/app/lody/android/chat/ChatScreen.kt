@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -232,6 +233,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     onOpenToday: (() -> Unit)? = null,
     /** Routes in-app `https://lody.ai/<ws>/sessions/<id>` and `lody://session/...` links natively. */
     onOpenSessionLink: ((app.lody.android.home.SessionAppLink) -> Unit)? = null,
+    /** Leading navigation button in [ChatHeader] (Back on phones, SidebarToggle or None in split layouts). */
+    leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back,
+    /** Horizontal safe-drawing sides applied to the conversation surface; narrows beside split panes. */
+    horizontalInsetsSides: WindowInsetsSides = WindowInsetsSides.Horizontal,
 ) {
     var status by remember(id, scope) { mutableStateOf("syncing") }
     var liveStatus by remember(id, scope) { mutableStateOf<app.lody.android.runtime.LiveSessionStatus?>(null) }
@@ -1752,6 +1757,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var mergeTarget by remember(id) { mutableStateOf<CatalogPullRequest?>(null) }
     // A project PR opened from a link in the transcript, shown in the PR panel.
     var linkedPullRequest by remember(id) { mutableStateOf<PullRequestLink?>(null) }
+    // Hosted by the screen, not ChatActionBar's FirstThatFits SubcomposeLayout: opening the PR
+    // panel in the Inspector shrinks the detail pane and can switch bar stages mid-presentation.
+    var actionBarPullRequest by remember(id) { mutableStateOf<ActionBarPullRequest?>(null) }
     var writing by remember(scope, id) { mutableStateOf<SessionInfoBar.Action?>(null) }
     val prefs = remember { appContext.getSharedPreferences("lody.chat", android.content.Context.MODE_PRIVATE) }
     val writeTexts = WriteTexts(
@@ -1917,6 +1925,37 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 onCopied = { coroutines.launch { snackbar.showSnackbar(it) } },
                 panelFor = panelFor,
             ) { linkedPullRequest = null }
+        }
+    }
+    actionBarPullRequest?.let { target ->
+        when (target) {
+            ActionBarPullRequest.Primary -> {
+                val pr = bar?.pullRequest
+                if (bar != null && pr != null) {
+                    PullRequestSheet(
+                        PullRequestView.of(bar, pr),
+                        ciVerdict(pr.ci),
+                        { coroutines.launch { snackbar.showSnackbar(it) } },
+                        pullRequestPanel,
+                    ) { actionBarPullRequest = null }
+                }
+            }
+            is ActionBarPullRequest.GroupMember -> {
+                val member = bar?.group?.members?.firstOrNull { it.id == target.memberId }
+                val memberPr = member?.pullRequest
+                if (member != null && memberPr != null) {
+                    val view = PullRequestView(
+                        memberPr, member.branch.orEmpty(), member.diffAdded ?: 0, member.diffRemoved ?: 0,
+                        memberPr.url ?: "https://github.com/${memberPr.repository}/pull/${memberPr.number}",
+                    )
+                    PullRequestSheet(
+                        view,
+                        ciVerdict(memberPr.ci),
+                        { coroutines.launch { snackbar.showSnackbar(it) } },
+                        panelFor(memberPr),
+                    ) { actionBarPullRequest = null }
+                }
+            }
         }
     }
     // Remote previews. Device sessions and managed browser WebViews live in `application.previewCache`
@@ -2335,7 +2374,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 .fillMaxSize()
                 .padding(padding)
                 .consumeWindowInsets(padding)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(horizontalInsetsSides))
                 .imePadding()
                 .onSizeChanged { containerHeightPx = it.height },
         ) {
@@ -2350,83 +2389,86 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             val closedOrDraft = context.session?.isTabClosed == true || creationUnconfirmed || isDraftTab
             val liveStatusLabel = if (closedOrDraft) null else rememberLiveStatusLabel(liveStatus)
             val top = headerRoom
-            ScopedBottomInset({ with(density) { bottomDockHeightPx.toDp() } + LodySpacing.md }) { bottomInset ->
-                // The header, overlays and bottom dock float over this content; their glass samples it.
-                Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
-                    ScopedTranscriptSlot(
-                        entriesProvider = { entriesState.value },
-                        authorsByMessage = authorsByMessage,
-                        members = members,
-                        me = context.me,
-                        memberLabel = memberLabel,
-                        pendingEntries = pendingEntries,
-                        forgotten = forgotten,
-                        unconfirmedTurnIds = unconfirmedTurnIds,
-                    ) { all ->
-                        if (context.session?.isTabClosed == true || all.isEmpty()) {
-                            Box(Modifier.fillMaxSize().padding(top = top, bottom = bottomInset), contentAlignment = Alignment.Center) {
-                                Text(stringResource(if (context.session?.isTabClosed == true) R.string.chat_tabs_all_closed else if (isDraftTab || status == "live") R.string.chat_empty else if (status == "offline") R.string.chat_offline else R.string.chat_loading), style = LodyTheme.typography.body, color = colors.textSecondary)
-                            }
-                        } else {
-                            // The transcript scrolls under the floating header and behind the translucent bottom chrome.
-                            val transcriptSelection = remember { TranscriptSelection() }
-                            LaunchedEffect(selectingForShare) { if (selectingForShare) transcriptSelection.clear() }
-                            val transcriptShareSelection = remember(selectingForShare, selectableShareIds, shareSelectedIds) {
-                                if (!selectingForShare) null
-                                else TranscriptShareSelection(
-                                    selectableIds = selectableShareIds.toSet(),
-                                    selectedIds = shareSelectedIds,
-                                    onToggle = { entryId -> shareSelectedIds = ChatMessageSelection.toggle(shareSelectedIds, entryId) },
-                                )
-                            }
-                            CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides transcriptLinks, LocalSessionImages provides sessionImages, LocalSessionFiles provides sessionFiles, LocalMessageQuoter provides quoter.takeIf { context.session?.isTabClosed != true && !selectingForShare }, LocalTranscriptSelection provides transcriptSelection) { ChatTranscript(
-                                all, Modifier.fillMaxSize().clearsTranscriptSelection(transcriptSelection), contentPadding = PaddingValues(top = top + if (creationNotice != null) LodySize.controlLg else LodySpacing.none, bottom = bottomInset), state = listState, scrollToLatest = scrollToLatest,
-                                    historyHasMore = historyHasMore, historyLoading = historyLoading,
-                                    loadEarlier = { repository.loadOlder(scope, id) },
-                                    onForgetPending = if (selectingForShare) null else ({ forgetId = it }),
-                                    retryablePendingIds = if (selectingForShare) emptySet() else retryablePendingIds,
-                                    onRetryPending = if (selectingForShare) null else ({ inputId ->
-                                        val record = outboxRecord
-                                        if (record?.turnId == inputId && record.creation != null) {
-                                            // The session write is still in doubt; retry that, not a pending input.
-                                            application.sessionOutbox.retryCreation(scope, id, inputId)
-                                        } else if (record?.turnId == inputId && record.phase == "failed") {
-                                            application.sessionOutbox.retry(scope, id, inputId)
-                                        } else coroutines.launch {
-                                            try {
-                                                val outcome = repository.retryPendingInput(scope, id, inputId)
-                                                val reconciled = application.sessionOutbox.reconcile(scope, id, inputId, outcome)
-                                                if (reconciled && (outcome == "not_saved" || outcome == "terminal")) {
-                                                    snackbar.showSnackbar(failedText)
-                                                }
-                                            }
-                                            catch (cancelled: CancellationException) { throw cancelled }
-                                            catch (_: Exception) { snackbar.showSnackbar(recoverFailure) }
-                                        }
-                                    }),
-                                    actions = if (selectingForShare) MessageActionState() else messageActions,
-                                    currentSessionId = id,
-                                    relatedSessions = context.relatedSessions,
-                                    navigateSession = { target -> if (!selectingForShare && SessionRelations.target(target, context.relatedSessions) != null) onSelectTab(target) },
-                                    loadDetail = { entryId, itemId -> repository.detail(scope, id, entryId, itemId) },
-                                    loadDiff = { entryId, path -> repository.turnDiff(scope, id, entryId, path) },
-                                    meId = context.me?.id,
-                                    decideProposal = if (selectingForShare) null else ({ card, accept -> repository.decideProposal(scope, id, card.entryId, card.itemId, accept) }),
-                                    inspectProposal = { card -> repository.inspectProposal(scope, id, card.entryId, card.itemId) },
-                                    openSchedule = if (selectingForShare) null else onOpenSchedule,
-                                    proposalReads = proposalReads + proposalRefresh,
-                                    failureActions = failureActions.takeIf { context.session?.isTabClosed != true && !context.readOnly && !selectingForShare },
-                                    // An open conversation takes an answer once commands are ready, including during a Roost history reconnect; otherwise the approval just waits.
-                                    respondPermission = if (controlReady && context.session?.isTabClosed != true && !selectingForShare) ({ entryId, itemId, requestId, optionId, answers ->
-                                        repository.respondPermission(scope, id, entryId, itemId, requestId, optionId, answers)
-                                    }) else null,
-                                    shareSelection = transcriptShareSelection,
-                                    liveStatusLabel = liveStatusLabel,
-                                    initialUnreadAnchor = enteredUnread,
-                                    entriesSynchronized = status == "live",
-                                    onAwayFromLatest = { awayFromLatest = it },
-                                ) }
+            val tabletop = app.lody.android.home.LocalLodyWindowMetrics.current.tabletop
+            ScopedTabletopTranscriptBox(
+                tabletop = tabletop,
+                enabled = !selectingForShare && context.session?.isTabClosed != true,
+                bottomDockHeightPx = { bottomDockHeightPx },
+                backdrop = backdrop,
+            ) { bottomInset ->
+                ScopedTranscriptSlot(
+                    entriesProvider = { entriesState.value },
+                    authorsByMessage = authorsByMessage,
+                    members = members,
+                    me = context.me,
+                    memberLabel = memberLabel,
+                    pendingEntries = pendingEntries,
+                    forgotten = forgotten,
+                    unconfirmedTurnIds = unconfirmedTurnIds,
+                ) { all ->
+                    if (context.session?.isTabClosed == true || all.isEmpty()) {
+                        Box(Modifier.fillMaxSize().padding(top = top, bottom = bottomInset), contentAlignment = Alignment.Center) {
+                            Text(stringResource(if (context.session?.isTabClosed == true) R.string.chat_tabs_all_closed else if (isDraftTab || status == "live") R.string.chat_empty else if (status == "offline") R.string.chat_offline else R.string.chat_loading), style = LodyTheme.typography.body, color = colors.textSecondary)
                         }
+                    } else {
+                        // The transcript scrolls under the floating header and behind the translucent bottom chrome.
+                        val transcriptSelection = remember { TranscriptSelection() }
+                        LaunchedEffect(selectingForShare) { if (selectingForShare) transcriptSelection.clear() }
+                        val transcriptShareSelection = remember(selectingForShare, selectableShareIds, shareSelectedIds) {
+                            if (!selectingForShare) null
+                            else TranscriptShareSelection(
+                                selectableIds = selectableShareIds.toSet(),
+                                selectedIds = shareSelectedIds,
+                                onToggle = { entryId -> shareSelectedIds = ChatMessageSelection.toggle(shareSelectedIds, entryId) },
+                            )
+                        }
+                        CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides transcriptLinks, LocalSessionImages provides sessionImages, LocalSessionFiles provides sessionFiles, LocalMessageQuoter provides quoter.takeIf { context.session?.isTabClosed != true && !selectingForShare }, LocalTranscriptSelection provides transcriptSelection) { ChatTranscript(
+                            all, Modifier.fillMaxSize().clearsTranscriptSelection(transcriptSelection), contentPadding = PaddingValues(top = top + if (creationNotice != null) LodySize.controlLg else LodySpacing.none, bottom = bottomInset), state = listState, scrollToLatest = scrollToLatest,
+                                historyHasMore = historyHasMore, historyLoading = historyLoading,
+                                loadEarlier = { repository.loadOlder(scope, id) },
+                                onForgetPending = if (selectingForShare) null else ({ forgetId = it }),
+                                retryablePendingIds = if (selectingForShare) emptySet() else retryablePendingIds,
+                                onRetryPending = if (selectingForShare) null else ({ inputId ->
+                                    val record = outboxRecord
+                                    if (record?.turnId == inputId && record.creation != null) {
+                                        // The session write is still in doubt; retry that, not a pending input.
+                                        application.sessionOutbox.retryCreation(scope, id, inputId)
+                                    } else if (record?.turnId == inputId && record.phase == "failed") {
+                                        application.sessionOutbox.retry(scope, id, inputId)
+                                    } else coroutines.launch {
+                                        try {
+                                            val outcome = repository.retryPendingInput(scope, id, inputId)
+                                            val reconciled = application.sessionOutbox.reconcile(scope, id, inputId, outcome)
+                                            if (reconciled && (outcome == "not_saved" || outcome == "terminal")) {
+                                                snackbar.showSnackbar(failedText)
+                                            }
+                                        }
+                                        catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (_: Exception) { snackbar.showSnackbar(recoverFailure) }
+                                    }
+                                }),
+                                actions = if (selectingForShare) MessageActionState() else messageActions,
+                                currentSessionId = id,
+                                relatedSessions = context.relatedSessions,
+                                navigateSession = { target -> if (!selectingForShare && SessionRelations.target(target, context.relatedSessions) != null) onSelectTab(target) },
+                                loadDetail = { entryId, itemId -> repository.detail(scope, id, entryId, itemId) },
+                                loadDiff = { entryId, path -> repository.turnDiff(scope, id, entryId, path) },
+                                meId = context.me?.id,
+                                decideProposal = if (selectingForShare) null else ({ card, accept -> repository.decideProposal(scope, id, card.entryId, card.itemId, accept) }),
+                                inspectProposal = { card -> repository.inspectProposal(scope, id, card.entryId, card.itemId) },
+                                openSchedule = if (selectingForShare) null else onOpenSchedule,
+                                proposalReads = proposalReads + proposalRefresh,
+                                failureActions = failureActions.takeIf { context.session?.isTabClosed != true && !context.readOnly && !selectingForShare },
+                                // An open conversation takes an answer once commands are ready, including during a Roost history reconnect; otherwise the approval just waits.
+                                respondPermission = if (controlReady && context.session?.isTabClosed != true && !selectingForShare) ({ entryId, itemId, requestId, optionId, answers ->
+                                    repository.respondPermission(scope, id, entryId, itemId, requestId, optionId, answers)
+                                }) else null,
+                                shareSelection = transcriptShareSelection,
+                                liveStatusLabel = liveStatusLabel,
+                                initialUnreadAnchor = enteredUnread,
+                                entriesSynchronized = status == "live",
+                                onAwayFromLatest = { awayFromLatest = it },
+                            ) }
                     }
                 }
             }
@@ -2465,11 +2507,14 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 exit = slideOutHorizontally(tween(LodyMotion.fastMillis, easing = LodyMotion.accelerate)) { it } +
                                     fadeOut(tween(LodyMotion.fastMillis)),
                             ) {
-                                RoundButton(
-                                    LodyIcons.Expand, stringResource(R.string.chat_scroll_latest),
-                                    Modifier.padding(end = TranscriptMargin),
+                                LodyRoundGlassButton(
+                                    icon = LodyIcons.Expand,
+                                    contentDescription = stringResource(R.string.chat_scroll_latest),
+                                    onClick = { scrollToLatest++ },
+                                    modifier = Modifier.padding(end = TranscriptMargin),
+                                    visualSize = LodySize.controlLg,
                                     surfaceAlpha = LodyOpacity.floatingSurface,
-                                ) { scrollToLatest++ }
+                                )
                             }
                         }
                     }
@@ -2518,8 +2563,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                         queueGap = if (queueRows.isNotEmpty()) LodySpacing.sm else 0.dp,
                                         // `writing` changes with every begin/finish, so this read recomposes with it.
                                         pullRequestBusy = writing != null && bar.pullRequest?.let(prUpdates::writes) == true,
-                                        pullRequestPanel = pullRequestPanel,
-                                        panelFor = panelFor,
+                                        onOpenPrimaryPullRequest = { actionBarPullRequest = ActionBarPullRequest.Primary },
+                                        onOpenGroupMemberPullRequest = { memberId -> actionBarPullRequest = ActionBarPullRequest.GroupMember(memberId) },
                                         onOpenWorkspaceChanges = { workspaceChangesScope = it },
                                         // The menu shows the uncommitted list's own ± instead of the branch totals.
                                         loadUncommittedTotals = {
@@ -2805,7 +2850,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 onShareImage = if (!isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace && !selectingForShare) startShareImage else null,
                 shareBusy = shareLoading,
                 onAddToToday = triggerAddToToday,
-                actions = moreActions)
+                actions = moreActions,
+                leadingAction = leadingAction)
             if (creationNotice != null) {
                 Text(creationNotice,
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = top).padding(horizontal = TranscriptMargin),
@@ -3159,10 +3205,44 @@ private fun ScopedTranscriptSlot(
     content(all)
 }
 
-/** Isolates `bottomDockHeightPx` reads to the transcript/empty-state slot during bottom animations. */
+/**
+ * Isolates tabletop `WindowInsets.ime` reads and `bottomDockHeightPx` reads to the transcript
+ * surface. When `tabletop == null` (all non-tabletop postures), `WindowInsets.ime` is never read.
+ * In active tabletop posture the transcript box is clamped to `topHeightDp` above the horizontal
+ * crease, so its bottom padding only needs a small clearance (`LodySpacing.md`) rather than
+ * double-counting the lower half and hinge height.
+ */
 @Composable
-private fun ScopedBottomInset(bottomInset: () -> Dp, content: @Composable (Dp) -> Unit) {
-    content(bottomInset())
+private fun ScopedTabletopTranscriptBox(
+    tabletop: app.lody.android.home.TabletopDivision?,
+    enabled: Boolean,
+    bottomDockHeightPx: () -> Int,
+    backdrop: LodyBackdrop?,
+    content: @Composable BoxScope.(bottomInset: Dp) -> Unit,
+) {
+    val density = LocalDensity.current
+    val activeTabletop = if (tabletop != null && enabled) {
+        val imeOpen = WindowInsets.ime.getBottom(density) > 0
+        tabletop.takeUnless { imeOpen }
+    } else {
+        null
+    }
+    val bottomInset = if (activeTabletop != null) {
+        LodySpacing.md
+    } else {
+        with(density) { bottomDockHeightPx().toDp() } + LodySpacing.md
+    }
+    // The header, overlays and bottom dock float over this content; their glass samples it.
+    Box(
+        Modifier
+            .then(
+                if (activeTabletop != null) Modifier.fillMaxWidth().height(activeTabletop.topHeightDp.dp)
+                else Modifier.fillMaxSize(),
+            )
+            .lodyBackdropSource(backdrop),
+    ) {
+        content(bottomInset)
+    }
 }
 
 /** Isolates `overlayCrowded` reads so IME frame changes do not recompose the entire conversation screen. */
@@ -3179,7 +3259,7 @@ private const val MoreMenuKeyboardWaitMillis = 800L
 
 /** Floating header: title over the tappable machine subtitle, with conditional Tabs and More. */
 @Composable
-internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null, actions: MoreActions = MoreActions()) {
+internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null, actions: MoreActions = MoreActions(), leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back) {
     var expanded by remember(currentId) { mutableStateOf(false) }
     var history by remember(currentId) { mutableStateOf(false) }
     var restoringId by remember(currentId) { mutableStateOf<String?>(null) }
@@ -3203,7 +3283,11 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
     ) {
-        RoundButton(LodyIcons.Back, stringResource(R.string.chat_back), visualSize = LodySize.controlMd, onClick = onBack)
+        when (leadingAction) {
+            is app.lody.android.home.ChatLeadingAction.SidebarToggle -> app.lody.android.home.SidebarToggleButton(leadingAction.action)
+            app.lody.android.home.ChatLeadingAction.Back -> LodyRoundGlassButton(LodyIcons.Back, stringResource(R.string.chat_back), visualSize = LodySize.controlMd, onClick = onBack)
+            app.lody.android.home.ChatLeadingAction.None -> Spacer(Modifier.width(LodySpacing.sm))
+        }
         Column(Modifier.weight(1f).padding(end = BackButtonVisualInset)) {
             key(currentId) { ConversationTitle(title) }
             if (machine.isNotBlank()) MachineItem(machine, machineOnline, loadMachine)
@@ -3536,31 +3620,6 @@ internal fun ConversationTitle(title: String, modifier: Modifier = Modifier) {
         color = LodyTheme.colors.textPrimary,
         modifier = modifier.fillMaxWidth(),
     )
-}
-
-/** Web's round glass-like control (header back, scroll to latest). */
-@Composable
-private fun RoundButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, visualSize: Dp = LodySize.controlLg, surfaceAlpha: Float = 1f, onClick: () -> Unit) {
-    val colors = LodyTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    val glassPress = rememberLodyGlassPress(interaction)
-    Box(
-        modifier = modifier
-            .size(LodySize.controlLg)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .size(visualSize)
-                .lodyGlassPress(glassPress)
-                .lodyFloatingCapsule(surfaceAlpha = surfaceAlpha, pressAmount = { glassPress.press }),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.md))
-        }
-    }
 }
 
 private data class Outgoing(
@@ -4033,9 +4092,10 @@ internal fun ChatActionBar(
     relations: (@Composable () -> Unit)? = null,
     /** Device preview capsules (iOS Simulator, Android Emulator), leading the bar. */
     devices: (@Composable () -> Unit)? = null,
-    pullRequestPanel: PullRequestPanel? = null,
-    /** The PR panel for any PR; a Project group member's PR opens with its own. */
-    panelFor: ((CatalogPullRequest) -> PullRequestPanel)? = null,
+    /** Opens the action bar's primary PR panel (hosted at ChatScreen level outside FirstThatFits). */
+    onOpenPrimaryPullRequest: (() -> Unit)? = null,
+    /** Opens a Project group member's PR panel by member id (hosted outside FirstThatFits). */
+    onOpenGroupMemberPullRequest: ((String) -> Unit)? = null,
     /** Opens the working tree's changed files for this conversation, for one comparison scope. */
     onOpenWorkspaceChanges: ((DiffScope) -> Unit)? = null,
     /** Reads the uncommitted list for the menu's row and ± counts; null or a failure hides them. */
@@ -4052,8 +4112,8 @@ internal fun ChatActionBar(
         Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
             devices?.invoke()
             relations?.invoke()
-            if (bar.group != null) GroupContextItem(bar, bar.group, diffDot, onCopied, panelFor, labelMax)
-            else if (context || diff) ContextItem(bar, diffDot, onCopied, pullRequestPanel, busy = pullRequestBusy, labelMax = labelMax,
+            if (bar.group != null) GroupContextItem(bar, bar.group, diffDot, onCopied, onOpenGroupMemberPullRequest, labelMax)
+            else if (context || diff) ContextItem(bar, diffDot, onCopied, onOpenPrimaryPullRequest, busy = pullRequestBusy, labelMax = labelMax,
                 onOpenWorkspaceChanges = onOpenWorkspaceChanges, loadUncommittedTotals = loadUncommittedTotals,
                 onOpenLink = onOpenLink, onUnlink = onUnlink)
         }
@@ -4201,7 +4261,7 @@ private fun ContextItem(
     bar: SessionInfoBar,
     diffDot: Boolean,
     onCopied: (String) -> Unit,
-    panel: PullRequestPanel?,
+    onOpenPrimaryPullRequest: (() -> Unit)?,
     modifier: Modifier = Modifier,
     busy: Boolean = false,
     labelMax: Dp = 160.dp,
@@ -4228,7 +4288,6 @@ private fun ContextItem(
     val showsContext = lead != null || bar.branch.isNotEmpty() || bar.repository.isNotEmpty()
     val description = listOfNotNull(bar.repository, bar.branch, label, verdict, counts.takeIf { diff })
         .filter { it.isNotEmpty() }.distinct().joinToString(", ")
-    var sheet by remember { mutableStateOf(false) }
     // The catalog carries only the branch totals; the live uncommitted list supplies the menu's
     // Uncommitted row and ±, including before the catalog reports a new change.
     var uncommittedTotals by remember(bar.repository, bar.branch) { mutableStateOf<UncommittedSummary?>(null) }
@@ -4251,7 +4310,6 @@ private fun ContextItem(
         totalsLoad++
         open = true
     }
-    if (sheet && pr != null) PullRequestSheet(PullRequestView.of(bar, pr), verdict, onCopied, panel) { sheet = false }
     Box(modifier.barCapsule()) {
         // Always choose a destination before opening the PR or inspecting changes.
         BarCell(
@@ -4308,12 +4366,12 @@ private fun ContextItem(
                     },
                     leadingIcon = { app.lody.android.designsystem.LodyPullRequestIcon(pr.status, pr.ci, size = LodyIconSize.md) },
                     trailingIcon = lead?.let { link -> { PullRequestLinkMenu(link, "#${pr.number}", onCopied, onUnlink) { open = false } } },
-                    onClick = { open = false; sheet = true },
+                    onClick = { open = false; onOpenPrimaryPullRequest?.invoke() },
                 )
             }
             if (listed) PullRequestLinkList(bar, onCopied, onUnlink) { link ->
                 open = false
-                if (link.pullRequest != null && link.pullRequest == pr) sheet = true else onOpenLink?.invoke(link)
+                if (link.pullRequest != null && link.pullRequest == pr) onOpenPrimaryPullRequest?.invoke() else onOpenLink?.invoke(link)
             }
             changeScopes.forEach { diffScope ->
                 val uncommitted = diffScope == DiffScope.Uncommitted
@@ -4464,7 +4522,7 @@ private fun GroupContextItem(
     run: CatalogProjectRun,
     diffDot: Boolean,
     onCopied: (String) -> Unit,
-    panelFor: ((CatalogPullRequest) -> PullRequestPanel)?,
+    onOpenGroupMemberPullRequest: ((String) -> Unit)?,
     labelMax: Dp = 160.dp,
 ) {
     val colors = LodyTheme.colors
@@ -4472,7 +4530,6 @@ private fun GroupContextItem(
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val copied = stringResource(R.string.bar_branch_copied)
     var open by remember { mutableStateOf(false) }
-    var memberId by remember { mutableStateOf<String?>(null) }
     val prs = run.pullRequests
     val repositories = androidx.compose.ui.res.pluralStringResource(R.plurals.bar_group_repositories, run.members.size, run.members.size)
     val prCount = androidx.compose.ui.res.pluralStringResource(R.plurals.bar_group_pull_requests, prs.size, prs.size)
@@ -4481,15 +4538,6 @@ private fun GroupContextItem(
     val failing = prs.any { (it.status == "open" || it.status == "draft") && (it.ci == "f" || it.ci == "e") }
     val diff = bar.hasDiff
     val description = listOf(run.name, label, if (diff) workspaceDiffLabel(bar) else "").filter { it.isNotEmpty() }.joinToString(", ")
-    val member = run.members.firstOrNull { it.id == memberId }
-    val memberPr = member?.pullRequest
-    if (member != null && memberPr != null) {
-        val view = PullRequestView(
-            memberPr, member.branch.orEmpty(), member.diffAdded ?: 0, member.diffRemoved ?: 0,
-            memberPr.url ?: "https://github.com/${memberPr.repository}/pull/${memberPr.number}",
-        )
-        PullRequestSheet(view, ciVerdict(memberPr.ci), onCopied, panelFor?.invoke(memberPr)) { memberId = null }
-    }
     Box(Modifier.barCapsule()) {
         BarCell(description, onClick = { open = true }, Modifier.padding(horizontal = LodySpacing.xs)) {
             Icon(LodyIcons.ProjectGroup, contentDescription = null,
@@ -4514,7 +4562,7 @@ private fun GroupContextItem(
                 items(run.members, key = { it.id }) { item ->
                     GroupMemberRow(
                         item,
-                        onOpen = { open = false; memberId = item.id },
+                        onOpen = { open = false; onOpenGroupMemberPullRequest?.invoke(item.id) },
                         onCopyBranch = { branch ->
                             clipboard.setText(androidx.compose.ui.text.AnnotatedString(branch))
                             onCopied(copied)
@@ -4740,6 +4788,12 @@ private fun MergeSheet(title: String, preferred: String, onDismiss: () -> Unit, 
     }
 }
 
+/** Which PR panel was opened from [ChatActionBar] (kept at [ChatScreen] scope outside `FirstThatFits`). */
+private sealed interface ActionBarPullRequest {
+    data object Primary : ActionBarPullRequest
+    data class GroupMember(val memberId: String) : ActionBarPullRequest
+}
+
 /** What the PR panel shows: the PR, its head branch and ±lines, the URL it opens, and a [note] while its state is unknown. */
 internal data class PullRequestView(
     val pr: CatalogPullRequest,
@@ -4863,7 +4917,7 @@ private fun PullRequestSheet(
         },
         dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text(stringResource(R.string.pr_delete_branch_cancel)) } },
     )
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = colors.bgBase) {
+    val body: @Composable () -> Unit = {
         Column(Modifier.padding(horizontal = LodySpacing.lg).padding(bottom = LodySpacing.xl), verticalArrangement = Arrangement.spacedBy(LodySpacing.md)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
                 app.lody.android.designsystem.LodyPullRequestIcon(pr.status, pr.ci, size = LodyIconSize.lg)
@@ -4938,6 +4992,12 @@ private fun PullRequestSheet(
                 }
             }
         }
+    }
+    app.lody.android.home.LodyAdaptiveSheet(
+        onDismiss = onDismiss,
+        style = app.lody.android.home.LodySheetStyle.WrapContent,
+    ) {
+        body()
     }
 }
 

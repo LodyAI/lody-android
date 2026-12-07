@@ -1553,4 +1553,12 @@
     <string name="session_rename_ai_failed">No se pudo generar el título</string>
     <string name="session_rename_ai_timeout">Se agotó el tiempo para generar el título</string>
     <string name="session_rename_ai_unavailable">La generación de títulos con IA no está disponible para esta conversación</string>
+    <string name="ipad_detail_title">Selecciona una sesión</string>
+    <string name="ipad_detail_message">Elige una sesión del panel para abrirla aquí.</string>
+    <string name="ipad_sidebar_show">Mostrar barra lateral</string>
+    <string name="ipad_sidebar_hide">Ocultar barra lateral</string>
+    <string name="accessibility_close_panel">Cerrar panel</string>
+    <string name="today_action_pin">Fijar en la barra lateral</string>
+    <string name="today_action_unpin">Desfijar</string>
+    <string name="today_action_resize">Ajustar el ancho de Today</string>
 </resources>

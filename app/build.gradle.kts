@@ -89,6 +89,7 @@ dependencies {
     implementation(libs.firebase.messaging)
     implementation(libs.okhttp)
     implementation(libs.webkit)
+    implementation(libs.window)
     implementation(libs.coroutines.android)
     implementation(libs.lifecycle.process)
     implementation(libs.lifecycle.runtime)

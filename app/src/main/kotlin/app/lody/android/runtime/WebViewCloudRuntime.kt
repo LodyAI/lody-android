@@ -97,7 +97,12 @@ class WebViewCloudRuntime internal constructor(
                     }
                 }
             }
-            handler.postDelayed(this, if (pending.isEmpty()) 2_000L else 1_000L)
+            val nextDelay = when {
+                pending.isNotEmpty() -> 1_000L
+                ready && !pingPending -> health.millisUntilPing(now).coerceIn(250L, 2_000L)
+                else -> 2_000L
+            }
+            handler.postDelayed(this, nextDelay)
         }
     }
     private fun assertOwner() = check(Looper.myLooper() == Looper.getMainLooper()) { "Runtime requires its UI executor" }
@@ -175,6 +180,7 @@ class WebViewCloudRuntime internal constructor(
                 val data = message.data ?: return@addWebMessageListener
                 if (data.length > 192 * 1024) { recover("bridge_message_too_large"); return@addWebMessageListener }
                 val receivedAt = SystemClock.elapsedRealtime()
+                if (ready) health.acknowledged(receivedAt)
                 decoder.execute { decodeFrame(generation, data, receivedAt) }
             }
             owned.loadUrl(url)
@@ -257,10 +263,29 @@ class WebViewCloudRuntime internal constructor(
                     stream = decoded.stream,
                     code = decoded.code,
                 )
+                val streamKey = decoded.stream ?: "repo"
+                when (decoded.stage) {
+                    "repo_join", "bootstrap" -> health.beginBootstrap(streamKey, SystemClock.elapsedRealtime())
+                    "repo_synced", "bootstrap_ok" -> {
+                        // Keep meta's bootstrap grace until `synced` arrives: `applyCurrent()` scans
+                        // and projects the full workspace catalog immediately after `repo_synced`.
+                        if (streamKey != "meta") health.endBootstrap(streamKey)
+                    }
+                    "repo_room_error",
+                    "repo_room_disconnected",
+                    "repo_room_persistence_error",
+                    "repo_storage_fallback",
+                    "repo_storage_error",
+                    -> health.endBootstrap(streamKey)
+                    "repo_open_failed" -> health.clearBootstrap()
+                }
             }
             is DecodedMessage.Event -> {
                 if (decoded.synced) ConnectionTrace.mark("synced")
                 val event = decoded.event ?: return
+                if (decoded.synced || event is RuntimeEvent.SyncFailed) {
+                    health.endBootstrap("meta")
+                }
                 if (!ready) return
                 // A catalog already posted by JS may arrive after native suspension. Keep
                 // its revision pair: unchanged recovery can emit only `synced` later.
@@ -307,8 +332,8 @@ class WebViewCloudRuntime internal constructor(
         if (!active) {
             if (ready) request("setActive", JSONArray().put(false)) {}
             this.active = false
-            health.suspend()
             val now = SystemClock.elapsedRealtime()
+            health.suspend(now)
             synchronized(chunkLock) { chunks.suspend(now) }
             handler.removeCallbacks(tick)
             cancelPending("runtime_suspended")
@@ -316,8 +341,8 @@ class WebViewCloudRuntime internal constructor(
             if (started) publish(status.copy(phase = RuntimePhase.SUSPENDED))
         } else {
             this.active = true
-            health.resume(SystemClock.elapsedRealtime())
             val now = SystemClock.elapsedRealtime()
+            health.resume(now)
             synchronized(chunkLock) { chunks.resume(now) }
             if (!started) return
             if (view == null) { create(); return }
@@ -330,12 +355,14 @@ class WebViewCloudRuntime internal constructor(
     }
     private fun recover(reason: String) {
         if (!started) return
+        ConnectionTrace.diagnostic(stage = "runtime_recover", code = reason)
         if (!active) { dispose("runtime_replaced"); return }
         if (!health.allowRestart(SystemClock.elapsedRealtime())) { fail("restart_limit_$reason"); return }
         publish(status.copy(automaticRestarts = status.automaticRestarts + 1, recoveryReason = reason))
         create()
     }
     private fun fail(reason: String) {
+        ConnectionTrace.diagnostic(stage = "runtime_failed", code = reason)
         dispose("runtime_failed")
         started = false
         publish(status.copy(phase = RuntimePhase.FAILED, failure = reason, fault = runtimeFault(reason)))
@@ -350,6 +377,7 @@ class WebViewCloudRuntime internal constructor(
     private fun dispose(reason: String) {
         handler.removeCallbacks(tick)
         ready = false
+        health.clearBootstrap()
         val nextGeneration = status.generation + 1
         synchronized(chunkLock) {
             chunksGeneration = nextGeneration

@@ -1484,4 +1484,12 @@
     <string name="session_rename_ai_failed">AI 產生標題失敗</string>
     <string name="session_rename_ai_timeout">產生標題逾時</string>
     <string name="session_rename_ai_unavailable">目前對話暫不可用 AI 產生標題</string>
+    <string name="ipad_detail_title">選擇對話</string>
+    <string name="ipad_detail_message">從面板中選擇一個對話以在此開啟。</string>
+    <string name="ipad_sidebar_show">顯示側邊欄</string>
+    <string name="ipad_sidebar_hide">隱藏側邊欄</string>
+    <string name="accessibility_close_panel">關閉面板</string>
+    <string name="today_action_pin">釘選在側欄</string>
+    <string name="today_action_unpin">取消釘選</string>
+    <string name="today_action_resize">調整每日筆記寬度</string>
 </resources>

@@ -37,6 +37,8 @@ internal object ConnectionTrace {
         "repo_storage_backend",
         "repo_room_recovered",
         "repo_synced",
+        "runtime_recover",
+        "runtime_failed",
     )
 
     /** Repo persistence and room failure stages observable in both debug and release builds. */

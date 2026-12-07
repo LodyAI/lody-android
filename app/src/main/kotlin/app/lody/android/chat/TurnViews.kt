@@ -798,23 +798,11 @@ private fun FilesRow(files: List<app.lody.android.runtime.FileChange>, modifier:
 private data class ChangedFile(val path: String, val added: Int? = null, val removed: Int? = null)
 
 /**
- * Near full height. A landscape phone has little vertical room, so the sheet leaves a visible
- * gap below the status bar instead of starting level with it.
+ * A turn's changed files in a near full-screen native sheet (or side Inspector on wide/book
+ * postures), the same shape as [TasksSheet]: the title and totals, then the files as one card of
+ * ruled rows (name in code type, folder, +/−); a row slides to that file's [DiffPage] inside the
+ * panel and the back arrow or system Back slides back.
  */
-@Composable
-private fun sheetHeightFraction(): Float {
-    val size = LocalWindowInfo.current.containerDpSize
-    val landscapePhone = size.height < 600.dp && size.width > size.height
-    return if (landscapePhone) 0.86f else 0.92f
-}
-
-/**
- * A turn's changed files in a near full-screen native sheet, the same shape as [TasksSheet]: the
- * title and totals, then the files as one card of ruled rows (name in code type, folder, +/−); a
- * row slides to that file's [DiffPage] inside the sheet and the back arrow or system Back slides
- * back.
- */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun FilesSheet(
     entryId: String,
@@ -822,21 +810,13 @@ internal fun FilesSheet(
     loadDiff: (suspend (entryId: String, path: String) -> app.lody.android.runtime.FileDiff)?,
     onDismiss: () -> Unit,
 ) {
-    val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    androidx.compose.material3.ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheet,
-        containerColor = LodyTheme.colors.bgBase,
-        // The 640 dp default would leave side margins on a landscape phone.
-        sheetMaxWidth = Dp.Infinity,
-        dragHandle = { SheetGrabber() },
-        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-    ) {
-        ChangedFilesContent(
-            files.map { ChangedFile(it.path, it.added, it.removed) },
-            loadDiff?.let { loader -> { path: String -> loader(entryId, path) } },
-            Modifier.fillMaxWidth().fillMaxHeight(sheetHeightFraction()),
-        )
+    val mapped = files.map { ChangedFile(it.path, it.added, it.removed) }
+    val diffLoader: (suspend (String) -> app.lody.android.runtime.FileDiff)? = loadDiff?.let { loader -> { path: String -> loader(entryId, path) } }
+    app.lody.android.home.LodyAdaptiveSheet(
+        onDismiss = onDismiss,
+        style = app.lody.android.home.LodySheetStyle.EdgeToEdge,
+    ) { contentModifier ->
+        ChangedFilesContent(mapped, diffLoader, contentModifier)
     }
 }
 
@@ -845,7 +825,6 @@ internal fun FilesSheet(
  * computer when it opens; an unavailable list says why instead of showing an empty one, and the
  * top-right refresh retries it without closing the sheet.
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun WorkspaceChangesSheet(
     loadChanges: suspend () -> app.lody.android.runtime.WorkspaceChanges,
@@ -857,7 +836,6 @@ internal fun WorkspaceChangesSheet(
     initial: app.lody.android.runtime.WorkspaceChanges.Ready? = null,
 ) {
     val colors = LodyTheme.colors
-    val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var diffOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val loaded = rememberAutoRefresh<List<ChangedFile>, String?>(
         initial = initial?.let { changes -> changes.files.map { ChangedFile(it.path, it.added, it.removed) } },
@@ -870,18 +848,11 @@ internal fun WorkspaceChangesSheet(
                 AutoRefreshOutcome.Failed(changes.reason, retryable = workspaceUnavailableRetryable(changes.reason))
         }
     }
-    androidx.compose.material3.ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheet,
-        containerColor = colors.bgBase,
-        // The 640 dp default would leave side margins on a landscape phone.
-        sheetMaxWidth = Dp.Infinity,
-        // The list and the diff run to the sheet's own edges; the final list item keeps itself
-        // clear of the navigation bar, so rows pass beneath it instead of stopping above it.
-        dragHandle = { SheetGrabber() },
-        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-    ) {
-        Box(Modifier.fillMaxWidth().fillMaxHeight(sheetHeightFraction())) {
+    app.lody.android.home.LodyAdaptiveSheet(
+        onDismiss = onDismiss,
+        style = app.lody.android.home.LodySheetStyle.EdgeToEdge,
+    ) { bodyModifier ->
+        Box(bodyModifier) {
             when (val current = loaded.state) {
                 AutoRefreshState.Loading -> Box(
                     Modifier.fillMaxSize().padding(top = SheetHeaderRowHeight),
@@ -923,24 +894,6 @@ internal fun WorkspaceChangesSheet(
 
 /** One control-height title row plus the gap below it, which the floating headers reserve. */
 private val SheetHeaderRowHeight = LodySize.controlLg + LodySpacing.sm
-
-/**
- * The sheet's grab pill. It lives in the sheet's `dragHandle` slot, so dragging it moves the
- * sheet; the title below it floats over the scrolling list on the conversation header's fade.
- */
-@Composable
-private fun SheetGrabber() {
-    Box(
-        Modifier.padding(top = LodySpacing.xl, bottom = LodySpacing.sm),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier.size(width = LodySize.controlSm, height = LodySpacing.xs)
-                .clip(CircleShape)
-                .background(LodyTheme.colors.borderStrong),
-        )
-    }
-}
 
 /**
  * The floating sheet title over the scrolling list, on the same fading page-colour backdrop as
@@ -1773,7 +1726,7 @@ private fun FilePreviewPage(path: String, text: String, onBack: () -> Unit) {
     val lines = remember(text) {
         if (text.isEmpty()) emptyList() else text.removeSuffix("\n").split("\n")
     }
-    Column(Modifier.fillMaxWidth().fillMaxHeight(sheetHeightFraction())) {
+    Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(end = TranscriptMargin), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
                 Icon(LodyIcons.Back, contentDescription = stringResource(R.string.chat_diff_preview_back), tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.md))
@@ -2044,7 +1997,6 @@ private fun TaskMark(state: String, liveSize: Dp = LodyIconSize.sm) {
  * task's run inside the sheet and Back (or the arrow) slides back. Tasks are read live from
  * [tasks], so a running task keeps updating in either view.
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun TasksSheet(
     entryId: String,
@@ -2054,7 +2006,6 @@ internal fun TasksSheet(
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val both = tasks.any { it.group == "tasks" } && tasks.any { it.group != "tasks" }
     var group by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(if (tasks.all { it.group == "tasks" }) "tasks" else "subagents") }
@@ -2068,8 +2019,13 @@ internal fun TasksSheet(
             delay(1000L)
         }
     }
-    androidx.activity.compose.BackHandler(enabled = shown != null) { shown = null }
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = colors.bgBase) {
+    app.lody.android.home.LodyAdaptiveSheet(
+        onDismiss = onDismiss,
+        style = app.lody.android.home.LodySheetStyle.Standard(skipPartiallyExpanded = true),
+    ) { listModifier ->
+        // Register inside the panel body so nested Back pops a task run before InspectorPaneHost
+        // dismisses the whole Inspector column.
+        androidx.activity.compose.BackHandler(enabled = shown != null) { shown = null }
         androidx.compose.animation.AnimatedContent(
             targetState = shown,
             transitionSpec = {
@@ -2081,8 +2037,8 @@ internal fun TasksSheet(
         ) { id ->
             val task = id?.let { wanted -> tasks.firstOrNull { it.id == wanted } }
             if (task != null) {
-                TaskRun(entryId, task, details, nowEpochSeconds) { shown = null }
-            } else androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
+                TaskRun(entryId, task, details, nowEpochSeconds, listModifier) { shown = null }
+            } else androidx.compose.foundation.layout.Column(listModifier) {
                 Text(
                     tasksLabel(tasks), style = type.headline, color = colors.textPrimary,
                     modifier = Modifier.padding(horizontal = TranscriptMargin).padding(bottom = LodySpacing.md),
@@ -2147,6 +2103,7 @@ private fun TaskRun(
     task: TurnItem.Task,
     details: StepDetails,
     nowEpochSeconds: Double,
+    modifier: Modifier = Modifier,
     onBack: () -> Unit,
 ) {
     val colors = LodyTheme.colors
@@ -2164,9 +2121,7 @@ private fun TaskRun(
         .filter { it.isNotEmpty() }
         .joinToString(" · ")
     androidx.compose.foundation.lazy.LazyColumn(
-        Modifier
-            .fillMaxWidth()
-            .fillMaxHeight(0.92f)
+        modifier
             .lodyVerticalScrollbar(listState, bottomPadding = LodySpacing.xl),
         state = listState,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LodySpacing.xl),

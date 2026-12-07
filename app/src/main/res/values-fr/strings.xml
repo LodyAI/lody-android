@@ -1553,4 +1553,12 @@
     <string name="session_rename_ai_failed">Échec de la génération du titre</string>
     <string name="session_rename_ai_timeout">Délai dépassé lors de la génération du titre</string>
     <string name="session_rename_ai_unavailable">La génération de titre par IA n’est pas disponible pour cette conversation</string>
+    <string name="ipad_detail_title">Sélectionner une session</string>
+    <string name="ipad_detail_message">Choisissez une session dans le panneau pour l’ouvrir ici.</string>
+    <string name="ipad_sidebar_show">Afficher la barre latérale</string>
+    <string name="ipad_sidebar_hide">Masquer la barre latérale</string>
+    <string name="accessibility_close_panel">Fermer le panneau</string>
+    <string name="today_action_pin">Épingler à la barre latérale</string>
+    <string name="today_action_unpin">Désépingler</string>
+    <string name="today_action_resize">Redimensionner Today</string>
 </resources>

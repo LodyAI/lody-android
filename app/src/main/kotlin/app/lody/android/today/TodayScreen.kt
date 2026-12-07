@@ -109,6 +109,7 @@ import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
 import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import app.lody.android.designsystem.LodyIconButton as IconButton
 import app.lody.android.designsystem.LodyIcons
+import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.home.ChatListModel
 import app.lody.android.home.StatusActions
@@ -301,8 +302,14 @@ fun TodayTabHost(
     onSubmitConvertedTask: (CreateRequest) -> Unit,
     externalTarget: TodayExternalTarget?,
     onConsumedExternalTarget: () -> Unit,
-    bottomBarPadding: PaddingValues,
-    onChromeOccupancyChanged: (hideHomeBottomBar: Boolean) -> Unit,
+    bottomBarPadding: PaddingValues = PaddingValues(0.dp),
+    onChromeOccupancyChanged: (hideHomeBottomBar: Boolean) -> Unit = {},
+    /** Regular-width leading sidebar toggle button (iOS `HomeController.updateBookSidebar`). */
+    sidebarToggle: app.lody.android.home.SidebarToggleAction? = null,
+    /** Regular-width Pin / Unpin Today column toggle; non-null when pinning fits the layout. */
+    pinAction: app.lody.android.home.TodayPinAction? = null,
+    /** Window inset sides for [TodayTopBar]; narrows in multi-column split panes. */
+    topBarInsetsSides: WindowInsetsSides = WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
 ) {
     val colors = TodayPalette.current()
     val context = LocalContext.current
@@ -715,6 +722,9 @@ fun TodayTabHost(
                 canRedo = activeEditingPage?.canRedo == true,
                 hasMultipleMembers = orderedMembers.size > 1,
                 colors = colors,
+                sidebarToggle = sidebarToggle,
+                pinAction = pinAction,
+                topBarInsetsSides = topBarInsetsSides,
                 onBack = {
                     exitEditAndBatch()
                     if (focusStack.isNotEmpty()) focusStack.removeAt(focusStack.lastIndex)
@@ -1121,6 +1131,9 @@ private fun TodayTopBar(
     canRedo: Boolean,
     hasMultipleMembers: Boolean,
     colors: TodayColors,
+    sidebarToggle: app.lody.android.home.SidebarToggleAction? = null,
+    pinAction: app.lody.android.home.TodayPinAction? = null,
+    topBarInsetsSides: WindowInsetsSides = WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
     onBack: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -1132,7 +1145,7 @@ private fun TodayTopBar(
 ) {
     var moreOpen by remember { mutableStateOf(false) }
     TopAppBar(
-        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+        windowInsets = WindowInsets.safeDrawing.only(topBarInsetsSides),
         navigationIcon = {
             if (focusRoute != null) {
                 Row(
@@ -1144,6 +1157,10 @@ private fun TodayTopBar(
                 ) {
                     Icon(LodyIcons.Back, contentDescription = stringResource(R.string.chat_back), tint = colors.accent, modifier = Modifier.size(22.dp))
                     Text(parentLabel, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            } else if (sidebarToggle != null) {
+                Box(Modifier.padding(start = LodySpacing.xs)) {
+                    app.lody.android.home.SidebarToggleButton(sidebarToggle)
                 }
             }
         },
@@ -1186,6 +1203,16 @@ private fun TodayTopBar(
                     )
                 }
             } else {
+                if (focusRoute == null && pinAction != null) {
+                    IconButton(onClick = pinAction.onToggle) {
+                        Icon(
+                            if (pinAction.isPinned) LodyIcons.PinOff else LodyIcons.Pin,
+                            contentDescription = stringResource(if (pinAction.isPinned) R.string.today_action_unpin else R.string.today_action_pin),
+                            tint = if (pinAction.isPinned) colors.accent else colors.label,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
                 if (focusRoute == null) {
                     IconButton(onClick = onOpenCalendar) {
                         Icon(

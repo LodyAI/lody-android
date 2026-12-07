@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.InteractionSource
@@ -39,6 +40,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -265,6 +270,60 @@ fun LodyFilledIconButton(
             interactionSource = resolvedInteraction,
             content = content,
         )
+    }
+}
+
+/**
+ * Circular floating glass button with a full touch target on the outer box (keeping TalkBack
+ * semantics and pointer hit area unified) and tactile glass press swell on the inner circle.
+ */
+@Composable
+fun LodyRoundGlassButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    touchSize: Dp = LodySize.controlLg,
+    visualSize: Dp = LodySize.controlMd,
+    iconSize: Dp = LodyIconSize.md,
+    iconTint: Color = LodyTheme.colors.iconPrimary,
+    elevation: LodyElevation = LodyElevations.sm,
+    outline: Boolean = true,
+    surfaceAlpha: Float = 1f,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val glassPress = rememberLodyGlassPress(interaction)
+    Box(
+        modifier = modifier
+            .size(touchSize)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(visualSize)
+                .lodyGlassPress(glassPress)
+                .lodyFloatingCapsule(
+                    elevation = elevation,
+                    outline = outline,
+                    surfaceAlpha = surfaceAlpha,
+                    pressAmount = { glassPress.press },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(iconSize),
+            )
+        }
     }
 }
 

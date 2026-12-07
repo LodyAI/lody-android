@@ -47,6 +47,7 @@
         </activity>
         <activity
             android:name="app.lody.android.home.HomeActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:enableOnBackInvokedCallback="true"
             android:exported="true"
             android:launchMode="singleTask"

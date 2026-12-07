@@ -13,10 +13,78 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import app.lody.android.R
 import app.lody.android.auth.Workspace
+import app.lody.android.create.CreationService
 import app.lody.android.designsystem.*
+import app.lody.android.navigation.BackGestureContent
+import app.lody.android.navigation.pushTransition
+import app.lody.android.navigation.rememberBackGesture
 import app.lody.android.notifications.lodyNotificationsBlocked
 import app.lody.android.notifications.postLodyNotification
 import app.lody.android.runtime.RoostPreferences
+import app.lody.android.runtime.RuntimeScope
+
+/** Shared services backing Settings sub-pages across compact Home and regular-width modal hosts. */
+@Immutable
+class SettingsDependencies(
+    val creation: CreationService? = null,
+    val agentProviders: AgentProviderService? = null,
+    val roleSettings: RoleSettingsService? = null,
+    val shortcutSettings: ShortcutSettingsService? = null,
+    val settingsCache: SettingsSnapshotStore? = null,
+    val githubSettings: GitHubSettingsService? = null,
+    val workspaceMembers: WorkspaceMembersService? = null,
+    val projectVisibility: ProjectVisibilityService? = null,
+)
+
+/** Active page inside Settings navigation; [Root] renders the caller's host root. */
+enum class SettingsPage { Root, Preferences, Shortcuts, GitHub, Members, Projects, Roles, Agents }
+
+/**
+ * Shared push/back Settings sub-page navigator reused by both compact `ChatListScreen` and
+ * regular-width `SettingsModalHost`, keeping every route in one place.
+ */
+@Composable
+internal fun SettingsNavigator(
+    page: SettingsPage,
+    onPageChange: (SettingsPage) -> Unit,
+    state: ChatListUiState,
+    deps: SettingsDependencies,
+    scope: RuntimeScope?,
+    modifier: Modifier = Modifier,
+    label: String = "settings-navigation",
+    rootContent: @Composable () -> Unit,
+) {
+    val closePage = { onPageChange(SettingsPage.Root) }
+    val back = rememberBackGesture(
+        enabled = page != SettingsPage.Root,
+        pages = { page.takeIf { it != SettingsPage.Root }?.let { it to SettingsPage.Root } },
+        onBack = closePage,
+    )
+    BackGestureContent(
+        page,
+        back,
+        isRoot = { it == SettingsPage.Root },
+        modifier = modifier,
+        transitionSpec = { pushTransition(popping = targetState == SettingsPage.Root) },
+        label = label,
+    ) { destination ->
+        when (destination) {
+            SettingsPage.Root -> rootContent()
+            SettingsPage.Preferences -> PreferencesScreen(accountId = scope?.accountId, onBack = closePage)
+            SettingsPage.Shortcuts -> ShortcutsScreen(state, deps.shortcutSettings, scope, deps.settingsCache, onBack = closePage)
+            SettingsPage.GitHub -> GitHubSettingsScreen(deps.githubSettings, scope, onBack = closePage)
+            SettingsPage.Members -> WorkspaceMembersScreen(
+                deps.workspaceMembers,
+                scope,
+                state.workspaces.firstOrNull { it.id == scope?.workspaceId },
+                onBack = closePage,
+            )
+            SettingsPage.Projects -> ProjectGroupsScreen(state, deps.creation, scope, deps.projectVisibility, deps.settingsCache, onBack = closePage)
+            SettingsPage.Roles -> RolesScreen(state, deps.roleSettings, scope, deps.settingsCache, onBack = closePage)
+            SettingsPage.Agents -> AgentSettingsScreen(state, deps.agentProviders, scope, onBack = closePage)
+        }
+    }
+}
 
 /** Replaces any previous test notification instead of stacking a new one per tap. */
 private const val TEST_NOTIFICATION_ID = 1001
