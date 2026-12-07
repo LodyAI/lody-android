@@ -146,8 +146,9 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket}={
   if(!name || name.includes('/'))return false;
   return allowed(new Request(config.origin+config.prefix+encodeURIComponent(name),{method}));
  }
- // JOIN = GET, APPEND = POST, `createIfNotFound` = PUT. Presence is read-only: an ephemeral
- // JOIN of this workspace's `:meta` presence channel; this runtime publishes no presence.
+ // JOIN = GET, APPEND = POST, `createIfNotFound` = PUT. Ephemeral channels (`presence` and
+ // `prompt-suggestions`) are read-only JOINs of this workspace's `:meta` stream; this runtime
+ // never publishes ephemeral updates.
  function permitted(frame, aliases) {
   if(['ping','pong','auth'].includes(frame.type))return true;
   if(frame.type==='leave'){aliases.delete(frame.alias);return true;}
@@ -163,7 +164,7 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket}={
   }
   if(frame.type==='eph_join'){
    const stream=frame.stream ?? aliases.get(frame.baseAlias);
-   if(frame.channel!=='presence' || stream!==`lody/${config.workspace}:meta` || !permits(stream,'GET'))return false;
+   if((frame.channel!=='presence' && frame.channel!=='prompt-suggestions') || stream!==`lody/${config.workspace}:meta` || !permits(stream,'GET'))return false;
    aliases.set(frame.alias,stream);
    return true;
   }

@@ -177,6 +177,8 @@
     <string name="chat_member">メンバー</string>
     <string name="chat_worked_for">作業時間: %1$s</string>
     <string name="chat_composer_placeholder">返信…</string>
+    <string name="chat_composer_prompt_suggestion_apply">適用</string>
+    <string name="chat_composer_prompt_suggestion_apply_desc">プロンプト候補を適用</string>
     <string name="chat_composer_unavailable">会話の接続を待機中…</string>
     <string name="chat_connection_connecting">接続中</string>
     <string name="chat_delivery_waiting_connection">接続を待機中…</string>

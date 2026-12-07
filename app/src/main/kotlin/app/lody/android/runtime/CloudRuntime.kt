@@ -811,6 +811,13 @@ data class SessionSnapshot(
     val composerTurnKey: String? = null,
     val liveStatus: LiveSessionStatus? = null,
 )
+/** One advisory next-prompt suggestion for a conversation (`?ephemeral=prompt-suggestions`). */
+data class PromptSuggestionEntry(
+    val machineId: String,
+    val sessionId: String,
+    val text: String,
+)
+
 sealed interface RuntimeEvent {
     data class ProvidersChanged(val machineId: String) : RuntimeEvent
     data object RolesChanged : RuntimeEvent
@@ -819,6 +826,7 @@ sealed interface RuntimeEvent {
     /** A refresh is reading [modelName]'s options, [index] of [total] (1-based). */
     data class ProviderRefreshProgress(val machineId: String, val id: String, val modelName: String, val index: Int, val total: Int) : RuntimeEvent
     data class CreationChanged(val key: String = "") : RuntimeEvent
+    data class PromptSuggestionsUpdated(val suggestions: List<PromptSuggestionEntry>) : RuntimeEvent
     data class SessionUpdated(val snapshot: SessionSnapshot) : RuntimeEvent
     data class TodayPageUpdated(val page: app.lody.android.today.TodayPageModel) : RuntimeEvent
     data class TodayDatesChanged(val workspaceId: String, val userId: String, val dates: List<String>) : RuntimeEvent

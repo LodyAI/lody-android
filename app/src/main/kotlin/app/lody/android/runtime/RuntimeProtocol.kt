@@ -9,6 +9,24 @@ internal object RuntimeProtocol {
     private val ModelInfoMetadataKeys = arrayOf("modelId", "name", "thoughtLevel")
     private val TokenUsageMetadataKeys = arrayOf("inputTokens", "outputTokens", "reasoningOutputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
 
+    private const val MAX_PROMPT_SUGGESTION_ID = 256
+    private const val MAX_PROMPT_SUGGESTION_TEXT = 16_384
+    private const val MAX_PROMPT_SUGGESTION_ENTRIES = 512
+
+    private fun parsePromptSuggestions(raw: JSONArray?): List<PromptSuggestionEntry> {
+        if (raw == null || raw.length() == 0) return emptyList()
+        val limit = minOf(raw.length(), MAX_PROMPT_SUGGESTION_ENTRIES)
+        val result = ArrayList<PromptSuggestionEntry>(limit)
+        for (index in 0 until limit) {
+            val item = raw.optJSONObject(index) ?: continue
+            val machineId = (item.opt("machineId") as? String)?.takeIf { it.isNotBlank() && it.length <= MAX_PROMPT_SUGGESTION_ID } ?: continue
+            val sessionId = (item.opt("sessionId") as? String)?.takeIf { it.isNotBlank() && it.length <= MAX_PROMPT_SUGGESTION_ID } ?: continue
+            val text = (item.opt("text") as? String)?.takeIf { it.isNotBlank() && it.length <= MAX_PROMPT_SUGGESTION_TEXT } ?: continue
+            result += PromptSuggestionEntry(machineId = machineId, sessionId = sessionId, text = text)
+        }
+        return result
+    }
+
     fun capabilities(message: JSONObject): Set<String> {
         require(message.get("protocol") == 2)
         val result = strings(message.getJSONArray("capabilities")).toSet()
@@ -25,6 +43,7 @@ internal object RuntimeProtocol {
         "agentProviderOperationProgress" -> RuntimeEvent.ProviderProgress(message.getString("machineId"), message.getString("id"), message.getString("status"), (message.opt("percent") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 100f))
         "machinePresence" -> RuntimeEvent.CreationChanged(message.optString("presence"))
         "creationOptionsChanged" -> RuntimeEvent.CreationChanged()
+        "promptSuggestions" -> RuntimeEvent.PromptSuggestionsUpdated(parsePromptSuggestions(message.optJSONArray("suggestions")))
         "session" -> {
             val envelope = JSONObject(message.getString("session"))
             require(envelope.getInt("v") == 1)

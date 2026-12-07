@@ -177,6 +177,8 @@
     <string name="chat_member">成員</string>
     <string name="chat_worked_for">已工作 %1$s</string>
     <string name="chat_composer_placeholder">回覆…</string>
+    <string name="chat_composer_prompt_suggestion_apply">套用</string>
+    <string name="chat_composer_prompt_suggestion_apply_desc">套用提示建議</string>
     <string name="chat_composer_unavailable">正在等待對話連線…</string>
     <string name="chat_connection_connecting">連線中</string>
     <string name="chat_delivery_waiting_connection">等待連線…</string>

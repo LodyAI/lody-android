@@ -177,6 +177,8 @@
     <string name="chat_member">멤버</string>
     <string name="chat_worked_for">%1$s 동안 작업함</string>
     <string name="chat_composer_placeholder">답장…</string>
+    <string name="chat_composer_prompt_suggestion_apply">적용</string>
+    <string name="chat_composer_prompt_suggestion_apply_desc">프롬프트 제안 적용</string>
     <string name="chat_composer_unavailable">대화 연결 대기 중…</string>
     <string name="chat_connection_connecting">연결 중</string>
     <string name="chat_delivery_waiting_connection">연결 대기 중…</string>
