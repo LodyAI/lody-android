@@ -431,6 +431,7 @@
     <string name="files_error_read">无法读取此文件，电脑可能已离线。</string>
     <string name="files_preview">预览</string>
     <string name="files_source">源码</string>
+    <string name="files_image_updated">已更新</string>
     <string name="files_empty_file">此文件为空。</string>
     <string name="chat_files_back">返回文件列表</string>
     <string name="chat_diff_binary">这个文件不是文本，没有行级 diff。</string>

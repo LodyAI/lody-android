@@ -442,6 +442,7 @@
     <string name="files_error_read">No se pudo leer este archivo. Es posible que el equipo esté sin conexión.</string>
     <string name="files_preview">Vista previa</string>
     <string name="files_source">Código fuente</string>
+    <string name="files_image_updated">Actualizado</string>
     <string name="files_empty_file">Este archivo está vacío.</string>
     <string name="chat_files_back">Volver a archivos</string>
     <string name="chat_diff_binary">Este archivo no es de texto, por lo que no hay diferencias por línea.</string>

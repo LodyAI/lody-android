@@ -591,6 +591,7 @@ internal suspend fun clearLodyImageCaches(context: Context) {
     imageCacheClearMutex.withLock {
         appThumbnailFailures.clear()
         withContext(Dispatchers.IO) {
+            ProjectImageCache.shared.clear()
             val loader = SingletonImageLoader.get(appContext)
             loader.memoryCache?.clear()
             loader.diskCache?.clear()

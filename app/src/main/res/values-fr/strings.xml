@@ -442,6 +442,7 @@
     <string name="files_error_read">Impossible de lire ce fichier. L\'ordinateur est peut-être hors ligne.</string>
     <string name="files_preview">Aperçu</string>
     <string name="files_source">Source</string>
+    <string name="files_image_updated">Mis à jour</string>
     <string name="files_empty_file">Ce fichier est vide.</string>
     <string name="chat_files_back">Retour aux fichiers</string>
     <string name="chat_diff_binary">Ce fichier n\'est pas un fichier texte, aucun diff ligne par ligne n\'est disponible.</string>

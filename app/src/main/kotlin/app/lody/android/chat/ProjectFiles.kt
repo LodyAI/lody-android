@@ -6,11 +6,16 @@ import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,45 +27,69 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import app.lody.android.designsystem.lodyVerticalScrollbar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lody.android.R
 import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodyLoadingIndicator
+import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.images.CachedProjectImage
+import app.lody.android.images.ProjectImageCache
+import app.lody.android.images.lodyImageLoader
 import app.lody.android.runtime.CatalogSession
 import app.lody.android.runtime.DirectoryListing
 import app.lody.android.runtime.FileContent
 import app.lody.android.runtime.isRetryableRead
+import coil3.compose.AsyncImagePainter
+import coil3.compose.rememberAsyncImagePainter
+import coil3.compose.rememberConstraintsSizeResolver
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
  * Browse files (conversation More, iOS `FilesController` / `FileContentController`): the
  * session's local project folder by folder, a Markdown file rendered (with a Source toggle),
- * an HTML file sandboxed, and an image decoded. Other files are listed but not opened yet.
- * Pure path rules live here and are unit tested.
+ * an HTML file sandboxed, and an image previewed through Coil from a process-local SWR cache.
+ * Other files are listed but not opened yet. Pure path rules live here and are unit tested.
  */
 internal object ProjectFiles {
     private val markdownExtensions = setOf("md", "markdown", "mdx")
@@ -90,6 +119,14 @@ internal object ProjectFiles {
 
     /** Files the sheet renders: Markdown natively, HTML in the sandboxed [HtmlFilePreview], images decoded. */
     fun isPreviewable(path: String): Boolean = isMarkdown(path) || isHtml(path) || isImage(path)
+
+    /**
+     * True when the bytes a background read brought back replaced the picture the sheet opened
+     * with, so the header can say it updated. Both versions must exist: a first open and a file
+     * that never decoded have nothing to replace.
+     */
+    fun imageReplaced(cachedVersion: Long?, shownVersion: Long?): Boolean =
+        cachedVersion != null && shownVersion != null && shownVersion != cachedVersion
 
     /**
      * `example.com/readme.md` is an unschemed URL: a dotted first segment with a known TLD is
@@ -297,6 +334,7 @@ private sealed interface FilesPage {
 internal fun ProjectFilesSheet(
     listDir: suspend (relativePath: String) -> DirectoryListing,
     readFile: suspend (path: String) -> FileContent,
+    imageCachePrefix: String,
     openExternal: (String) -> Unit,
     onDismiss: () -> Unit,
     startFile: String? = null,
@@ -323,7 +361,7 @@ internal fun ProjectFilesSheet(
             Column(bodyModifier) {
                 when (page) {
                     is FilesPage.Folder -> FolderPage(page.path, listDir, back) { stack = pages + it }
-                    is FilesPage.File -> FilePage(page.path, readFile, back, openExternal) { stack = pages + FilesPage.File(it) }
+                    is FilesPage.File -> FilePage(page.path, readFile, imageCachePrefix, back, openExternal) { stack = pages + FilesPage.File(it) }
                 }
             }
         }
@@ -427,11 +465,29 @@ private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListi
 }
 
 @Composable
-private fun FilePage(path: String, readFile: suspend (String) -> FileContent, back: (() -> Unit)?, openExternal: (String) -> Unit, openFile: (String) -> Unit) {
+private fun FilePage(
+    path: String,
+    readFile: suspend (String) -> FileContent,
+    imageCachePrefix: String,
+    back: (() -> Unit)?,
+    openExternal: (String) -> Unit,
+    openFile: (String) -> Unit,
+) {
     var source by remember(path) { mutableStateOf(false) }
     val html = remember(path) { ProjectFiles.isHtml(path) }
+    val isImage = remember(path) { ProjectFiles.isImage(path) }
+    val imageCacheKey = remember(path, imageCachePrefix) { imageCachePrefix + path }
+    // The version already on screen when the sheet opens. A later, different version replaced it.
+    val cachedImage = remember(imageCacheKey, isImage) {
+        if (isImage) ProjectImageCache.shared.get(imageCacheKey) else null
+    }
     val loaded = rememberAutoRefresh(
         path,
+        imageCachePrefix,
+        initial = cachedImage?.let { FilePreviewBody.CachedImage(it, imageCacheKey, path.substringAfterLast('/')) },
+        // Images stay on screen while this open silently re-reads the computer's file, so a
+        // changed screenshot swaps in and an unchanged one costs no decode or spinner.
+        refreshWhileReady = isImage,
         onError = { failure ->
             AutoRefreshOutcome.Failed(ProjectFiles.errorMessage(failure), retryable = ProjectFiles.isRetryable(failure))
         },
@@ -445,15 +501,18 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
                 }
             })
             is FileContent.Binary -> {
-                val image = if (ProjectFiles.isImage(path)) {
-                    withContext(Dispatchers.Default) {
-                        val bytes = try { Base64.decode(file.base64, Base64.DEFAULT) } catch (_: IllegalArgumentException) { null }
-                        bytes?.let { PreviewImageDecoder.decode(PreviewImageDecoder.Source.Bytes(it)) }
+                val image = if (isImage) withContext(Dispatchers.Default) {
+                    val bytes = try {
+                        Base64.decode(file.base64, Base64.DEFAULT)
+                    } catch (_: IllegalArgumentException) {
+                        null
                     }
+                    bytes?.takeIf { it.isNotEmpty() }?.let { ProjectImageCache.shared.store(imageCacheKey, it) }
                 } else null
-                if (image != null) AutoRefreshOutcome.Ready(FilePreviewBody.Image(image, path.substringAfterLast('/')))
-                // An image that will not decode is not a "not text" binary.
-                else AutoRefreshOutcome.Failed(if (ProjectFiles.isImage(path)) R.string.files_error_decode else R.string.files_error_binary, retryable = false)
+                if (image != null) AutoRefreshOutcome.Ready(FilePreviewBody.CachedImage(image, imageCacheKey, path.substringAfterLast('/')))
+                // An image that will not decode is not a "not text" binary; Coil reports the
+                // decode failure, so the cached body stays as the retryable source of truth.
+                else AutoRefreshOutcome.Failed(if (isImage) R.string.files_error_decode else R.string.files_error_binary, retryable = false)
             }
             is FileContent.Failed -> AutoRefreshOutcome.Failed(
                 ProjectFiles.errorMessage(file.code),
@@ -461,10 +520,33 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
             )
         }
     }
+    var decodedImageVersion by remember(path) { mutableStateOf<Long?>(null) }
+    var showImageUpdated by remember(path) { mutableStateOf(false) }
+    LaunchedEffect(decodedImageVersion) {
+        showImageUpdated = false
+        if (ProjectFiles.imageReplaced(cachedImage?.version, decodedImageVersion)) {
+            showImageUpdated = true
+            delay(ImageUpdatedHintMs)
+            showImageUpdated = false
+        }
+    }
     PageHeader(path.substringAfterLast('/'), path.substringBeforeLast('/', ""), back) {
         val ready = (loaded.state as? AutoRefreshState.Ready<FilePreviewBody>)?.value
-        if (ready is SourceToggleable) TextButton(onClick = { source = !source }) {
-            Text(stringResource(if (source) R.string.files_preview else R.string.files_source))
+        when {
+            ready is SourceToggleable -> TextButton(onClick = { source = !source }) {
+                Text(stringResource(if (source) R.string.files_preview else R.string.files_source))
+            }
+            isImage -> AnimatedVisibility(
+                visible = showImageUpdated,
+                enter = fadeIn() + expandHorizontally(),
+                exit = fadeOut() + shrinkHorizontally(),
+                // Keep the live region on this always-composed container: TalkBack announces a
+                // node whose content changes more reliably than one that joins the tree already
+                // holding its text.
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            ) {
+                ImageUpdatedBadge()
+            }
         }
     }
     val links = remember(path, openExternal, openFile) {
@@ -481,6 +563,116 @@ private fun FilePage(path: String, readFile: suspend (String) -> FileContent, ba
     when (val current = loaded.state) {
         AutoRefreshState.Loading -> Centered { LodyLoadingIndicator(Modifier.size(LodySize.controlLg)) }
         is AutoRefreshState.Failed -> Notice(stringResource(current.error))
-        is AutoRefreshState.Ready -> FilePreviewContent(current.value, source, links, Modifier.fillMaxSize())
+        is AutoRefreshState.Ready -> FilePreviewContent(
+            current.value,
+            source,
+            links,
+            Modifier.fillMaxSize(),
+            onCachedImageDecoded = { decodedImageVersion = it },
+        )
+    }
+}
+
+/** A short-lived status pill shown while a background read has just replaced the image on screen. */
+@Composable
+private fun ImageUpdatedBadge() {
+    val colors = LodyTheme.colors
+    Row(
+        Modifier
+            .background(colors.successSubtle, RoundedCornerShape(LodyRadius.full))
+            .padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+    ) {
+        Box(Modifier.size(LodySize.dot).background(colors.successDefault, CircleShape))
+        Text(
+            stringResource(R.string.files_image_updated),
+            style = LodyTheme.typography.caption,
+            color = colors.successOnSubtle,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Delay before surfacing the spinner so a memory-cache hit or quick decode never flashes chrome. */
+private const val ImageSpinnerDelayMs = 150L
+
+/** How long the header says an image was replaced after a background read swaps in new bytes. */
+private const val ImageUpdatedHintMs = 1500L
+
+/**
+ * Draws a project-file image through Coil from the bytes [CachedProjectImage] holds. Bytes instead
+ * of a runtime URL keep the read under `ProjectFiles`' own stale-while-revalidate cache, while Coil
+ * still applies EXIF orientation, animated formats and the sheet's measured width. The explicit
+ * memory key lets a reopened preview draw the already-decoded bitmap before the background read
+ * returns; a changed file gets a fresh version key and decodes again. [onDecoded] reports the
+ * version once its decoded bitmap is on screen, so the sheet only says "Updated" for a picture the
+ * reader can actually see.
+ */
+@Composable
+internal fun ProjectFileImage(
+    image: CachedProjectImage,
+    cacheKey: String,
+    contentDescription: String,
+    onDecoded: (Long) -> Unit,
+) {
+    val context = LocalContext.current
+    val imageLoader = lodyImageLoader()
+    val sizeResolver = rememberConstraintsSizeResolver()
+    val versionKey = remember(cacheKey, image.version) { "$cacheKey#${image.version}" }
+    // The first version this sheet drew is the previous bitmap when a background read reports a
+    // changed file; using it as the placeholder keeps the old picture visible while the new bytes
+    // decode instead of blanking the sheet.
+    val firstVersionKey = remember { versionKey }
+    val placeholderKey = firstVersionKey.takeIf { it != versionKey }
+    val request = remember(versionKey, image, context, sizeResolver) {
+        ImageRequest.Builder(context)
+            .data(image.bytes)
+            .memoryCacheKey(versionKey)
+            .apply { if (placeholderKey != null) placeholderMemoryCacheKey(placeholderKey) }
+            .diskCachePolicy(CachePolicy.DISABLED)
+            .size(sizeResolver)
+            .build()
+    }
+    val painter = rememberAsyncImagePainter(
+        model = request,
+        imageLoader = imageLoader,
+        contentScale = ContentScale.FillWidth,
+    )
+    val painterState by painter.state.collectAsState()
+    var showSpinner by remember(image.version) { mutableStateOf(false) }
+    LaunchedEffect(painterState) {
+        val settled = painterState is AsyncImagePainter.State.Success || painterState is AsyncImagePainter.State.Error
+        if (settled) {
+            showSpinner = false
+            if (painterState is AsyncImagePainter.State.Success) onDecoded(image.version)
+        } else {
+            delay(ImageSpinnerDelayMs)
+            showSpinner = painterState !is AsyncImagePainter.State.Success && painterState !is AsyncImagePainter.State.Error
+        }
+    }
+    if (painterState is AsyncImagePainter.State.Error) {
+        Notice(stringResource(R.string.files_error_decode))
+        return
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val intrinsic = painter.intrinsicSize
+        val maxWidth = if (intrinsic.isSpecified) with(LocalDensity.current) { intrinsic.width.toDp() } else null
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(TranscriptMargin),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Image(
+                painter,
+                contentDescription = contentDescription,
+                // Cap at the image's logical size, as web `maxWidth: 100%`: a small image is not
+                // stretched to the sheet, a large one fits its width.
+                modifier = (if (maxWidth != null) Modifier.widthIn(max = maxWidth) else Modifier)
+                    .fillMaxWidth()
+                    .then(sizeResolver),
+                contentScale = ContentScale.FillWidth,
+            )
+        }
+        if (showSpinner) LodyLoadingIndicator(Modifier.size(LodySize.controlLg))
     }
 }

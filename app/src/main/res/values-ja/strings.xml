@@ -413,6 +413,7 @@
     <string name="files_error_read">このファイルを読み込めませんでした。コンピューターがオフラインの可能性があります。</string>
     <string name="files_preview">プレビュー</string>
     <string name="files_source">ソース</string>
+    <string name="files_image_updated">更新済み</string>
     <string name="files_empty_file">このファイルは空です。</string>
     <string name="chat_files_back">ファイルに戻る</string>
     <string name="chat_diff_binary">テキストファイルではないため、行の差分はありません。</string>

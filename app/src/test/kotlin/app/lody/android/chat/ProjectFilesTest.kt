@@ -39,6 +39,13 @@ class ProjectFilesTest {
         assertEquals("docs/a.md", ProjectFiles.join("docs", "a.md"))
     }
 
+    @Test fun imageReplacementHintOnlyFiresWhenAShownCachedVersionChanged() {
+        assertFalse(ProjectFiles.imageReplaced(cachedVersion = null, shownVersion = 3))
+        assertFalse(ProjectFiles.imageReplaced(cachedVersion = 3, shownVersion = null))
+        assertFalse(ProjectFiles.imageReplaced(cachedVersion = 3, shownVersion = 3))
+        assertTrue(ProjectFiles.imageReplaced(cachedVersion = 3, shownVersion = 4))
+    }
+
     @Test fun markdownLinksResolveComputerPathsAndLeaveWebAndSourceLinksAlone() {
         assertEquals("docs/setup.md", ProjectFiles.linkedFile("docs/index.md", "setup.md#install"))
         assertEquals("README.md", ProjectFiles.linkedFile("docs/index.md", "../README.md"))

@@ -1955,9 +1955,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
     }
     var browsingFiles by remember(id) { mutableStateOf(false) }
+    // Scopes project-file image previews to this account/workspace/session; cleared with the shared
+    // image caches on logout, account switch or workspace degradation.
+    val projectImageCachePrefix = remember(scope, id) {
+        app.lody.android.images.ProjectImageCache.keyPrefix(scope.accountId, scope.workspaceId, id)
+    }
     if (browsingFiles) ProjectFilesSheet(
         listDir = { path -> repository.listDir(scope, id, path) },
         readFile = { path -> repository.readFile(scope, id, path) },
+        imageCachePrefix = projectImageCachePrefix,
         openExternal = { uri -> runCatching { browser.openUri(uri) } },
         onDismiss = { browsingFiles = false },
     )
@@ -1983,6 +1989,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         ProjectFilesSheet(
             listDir = { relative -> repository.listDir(scope, id, relative) },
             readFile = { file -> repository.readFile(scope, id, file) },
+            imageCachePrefix = projectImageCachePrefix,
             openExternal = { uri -> runCatching { browser.openUri(uri) } },
             onDismiss = { previewFile = null },
             startFile = path,

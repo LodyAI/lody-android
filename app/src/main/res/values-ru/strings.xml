@@ -458,6 +458,7 @@
     <string name="files_error_read">Не удалось прочитать этот файл. Возможно, компьютер не в сети.</string>
     <string name="files_preview">Предпросмотр</string>
     <string name="files_source">Исходный код</string>
+    <string name="files_image_updated">Обновлено</string>
     <string name="files_empty_file">Этот файл пуст.</string>
     <string name="chat_files_back">Назад к файлам</string>
     <string name="chat_diff_binary">Это не текстовый файл, поэтому построчное сравнение недоступно.</string>

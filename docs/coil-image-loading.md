@@ -1,6 +1,6 @@
 # Android 图片加载迁移 Coil 3 方案
 
-> 基于 `upstream/main` 提交 `7b2d3f5`（含 #187 本地附件持久预览、#197 有界 `Media` 自动重试、#216 折叠屏布局与 #217 披露切换无跳位优化）｜状态：Coil 3 迁移与 `SessionThumbnailFetcher` 磁盘复用 / 卡片尺寸采样 / 150ms 防闪圈优化已完成，并通过本地构建、单测、Lint 及 `Pixel_10_Pro` 模拟器含图会话重进、大图预览与冷重启磁盘缓存验证
+> 基于 `upstream/main` 提交 `b1f5d4b`（含 #187 本地附件持久预览、#197 有界 `Media` 自动重试、#216 折叠屏布局与 #217 披露切换无跳位优化）｜状态：Coil 3 迁移、`SessionThumbnailFetcher` 磁盘复用 / 卡片尺寸采样 / 150ms 防闪圈优化，以及会话电脑项目文件图片预览的进程内 SWR 缓存已完成；本地构建、单测与 Lint 通过，Coil 3 迁移另经 `Pixel_10_Pro` 模拟器含图会话重进、大图预览与冷重启磁盘缓存验证
 
 ---
 
@@ -33,6 +33,7 @@
 - 公开头像、Workspace Logo 与 GitHub 仓库 Owner 图标（`Avatar`、`RepositoryIcon`）。
 - 会话远端图片：消息内单图/堆叠卡片（`SingleImage`、`ImageStack`）、用户附件缩略图（`AttachmentImageTile`）、全屏预览（`ZoomablePage`）以及通过 Coil 磁盘缓存读取 Copy / Save / Share 所需的原图字节。
 - Composer 本地已选图片缩略图（`ComposerImageTile`）与发送前全屏预览（`PendingImageViewer`）。
+- 会话电脑上的项目文件图片预览（[`ProjectFiles.kt`](../app/src/main/kotlin/app/lody/android/chat/ProjectFiles.kt) 的 `ProjectFilesSheet`，由 Markdown / 文件路径链接或 More > Project files 打开）：`readFile` 返回的 base64 字节经 `ProjectImageCache` 进程内 SWR 缓存后交给 Coil 解码，不落磁盘。
 
 ### 不纳入 Coil 3 的场景
 - 静态本地矢量图标（`LodyIcons`、`AgentLogo`、登录页第三方图标等 `painterResource` / `ImageVector`）。
@@ -120,11 +121,31 @@ ImageRequest (rememberConstraintsSizeResolver / Size)
   - 公开图片与会话远端图片统一由 Coil 流式直写落盘；
   - 当 `/thumbnail` 回退拉取原图后，原图文件会持久化在 `originalDiskKey` 下；再次请求 `thumbUrl` 且 `thumbDiskKey` 未命中时，`SessionThumbnailFetcher` 直接复用通过 `AuthSnapshot`（`epoch` / `accountId` / `plaintextWorkspaceIds`）与 `1..32 MiB` 校验的 `originalDiskKey` 快照返回 `DataSource.DISK`（零网络请求、不重复落盘）；仅当 `/thumbnail` 返回可回退的 HTTP 错误（如 `502` / 5xx）时写入 `SessionThumbnailFailureCache`（线程安全有界 LRU，上限 256 条、TTL 5 分钟），避免后续退避重试重复请求失败的缩略图端点，同时确保偶发网络 `IOException` 仅在当次请求回退而不会在 5 分钟内跳过缩略图；
   - 本地 `content://` 图片本身已在设备存储上，请求时统一设置 `diskCachePolicy(CachePolicy.DISABLED)`，避免在缓存目录重复拷贝。
+- **项目文件图片预览（`ProjectFilesSheet`）**：`readFile` 返回的 base64 由 `ProjectImageCache` 按 `(accountId, workspaceId, sessionId, path)` 保存为字节（进程内 16 MiB 有界 LRU、不落磁盘），Coil 请求设置 `data = bytes`、`memoryCacheKey = 前缀 + 路径 + 单调递增版本`、`diskCachePolicy(CachePolicy.DISABLED)`，并按弹窗实际宽度通过 `rememberConstraintsSizeResolver()` 采样解码；`clearLodyImageCaches` 在登出 / 切号 / 失效 / 移除工作区 / `PLAINTEXT → E2EE` 降级时一并清空。
 - **生命周期与账号 / 工作区清理策略**：
   - **同账号正常关闭 / 重启 App**：**不清理缓存**，所有会话远端图片与公开头像直接命中磁盘缓存秒开。
   - **同账号下切换 Workspace（工作区，仍为 PLAINTEXT）**：不触发 `beforeAccountChange`，**保留缓存**（会话图片 URL 自带 `/api/workspaces/{workspaceId}/...`，各工作区天然隔离，切换工作区同样秒开）。
   - **工作区模式变更为 E2EE（`PLAINTEXT → E2EE`）**：在 `refreshWorkspaceModes()` / `restore()` / `forgetWorkspace()` 检测到已确认的 `PLAINTEXT` 工作区降级或移除时触发 `onWorkspaceModeDegraded` 清理缓存，防止已落盘的旧会话图片在缓存命中路径上继续展示（同时 `SessionThumbnailFetcher` 与 `LodyImageCacheStrategy.read()` 在命中磁盘时再次核对活跃快照）。
-  - **退出登录 / 切换到其他账号**：`beforeAccountChange` 运行在 `Dispatchers.Main.immediate`（同账号冷启动 `restore()` 也会触发），仅清空**已构造的** `initializedImageLoader?.memoryCache`，不在主线程触发 `SingletonImageLoader.get` 懒初始化也不清理磁盘缓存；全量清空（`appThumbnailFailures.clear()` + `SingletonImageLoader.get` + `memoryCache` + `diskCache`）统一由 `onClearLocal` / `onWorkspaceModeDegraded` 经 `clearLodyImageCaches` 在 `withContext(Dispatchers.IO)`（带 `Mutex` 串行保护）执行，绝不阻塞主线程，且同账号重启保留磁盘缓存。
+  - **退出登录 / 切换到其他账号**：`beforeAccountChange` 运行在 `Dispatchers.Main.immediate`（同账号冷启动 `restore()` 也会触发），仅清空**已构造的** `initializedImageLoader?.memoryCache`，不在主线程触发 `SingletonImageLoader.get` 懒初始化也不清理磁盘缓存；全量清空（`appThumbnailFailures.clear()` + `ProjectImageCache.clear()` + `SingletonImageLoader.get` + `memoryCache` + `diskCache`）统一由 `onClearLocal` / `onWorkspaceModeDegraded` 经 `clearLodyImageCaches` 在 `withContext(Dispatchers.IO)`（带 `Mutex` 串行保护）执行，绝不阻塞主线程，且同账号重启保留磁盘缓存。
+
+### 3.5 项目文件图片预览（进程内 SWR，不落磁盘）
+
+`ProjectFilesSheet` 打开会话电脑上的图片时，字节来自运行时 `readFile`（base64），不是可交给网络 Fetcher 的 URL，因此单独包一层 stale-while-revalidate：
+
+```text
+ProjectFilesSheet 图片页（key = accountId + workspaceId + sessionId + path）
+  ├── ProjectImageCache.get(key) ── 命中 ──► ImageRequest(data = bytes, memoryCacheKey = key#version)
+  │                                             └─ Coil MemoryCache 命中即首帧出图（无 RPC 转圈）
+  └── readFile(path)（每次打开都在后台重读）
+        ├── 字节未变 ──► 复用原 entry / 原 version，不新增解码、不闪图
+        └── 字节变化 ──► 存入新 entry（version 单调递增）──► Coil 用新 memory key 解码并替换
+```
+
+- **首开**：缓存未命中，`rememberAutoRefresh` 显示既有 loading，`readFile` 完成后解码并入库；与旧实现的首开耗时一致。
+- **重开（同进程）**：`initial` 直接读取缓存字节，首帧交给 Coil 的显式 `memoryCacheKey`；即使 Coil 内存缓存已被 LRU 淘汰，也只需重新解码已有字节，在后台 `readFile` 返回前就能显示。
+- **后台校验**：`rememberAutoRefresh(refreshWhileReady = true)` 在 `Ready` 状态上重读，可重试的瞬时失败保留旧图（不把已显示的图片换成本错误提示），回到前台会再尝试一次；文件不存在 / 无权限等永久失败才显示错误；只有字节内容变化才递增版本换新 memory key，避免 Agent 覆写同名截图后仍显示旧图。
+- **解码收口**：删除 `ProjectFiles.kt` 的 `ImageDecoder` / `BitmapFactory` + `ExifInterface` 手写解码与 `4096` 固定上限，改由 Coil 按弹窗测量宽度采样解码（EXIF 方向、HEIC/HEIF、AVIF、动图由 Coil 解码器处理）。行为变化：旧手写解码只取首帧，GIF / 动态 WebP / 动态 HEIF 现在会真正播放动画（`AnimatedImageDecoder` / `GifDecoder`）；文件被覆写换图时，上一个版本的位图作为 `placeholderMemoryCacheKey` 留在屏上，等新字节解码完再替换，不会先闪空白。
+- **换图提示**：后台读回不同字节、新图解码完成并显示后，标题行右侧显示 1.5 秒「已更新」绿色胶囊（`successSubtle` 底、`successOnSubtle` 字、`successDefault` 圆点，常驻容器的 `LiveRegionMode.Polite`），随后淡出；无缓存的首开、字节未变、解码失败、可重试失败回到旧图都不显示。判断依据是弹窗打开时已有的版本与 `ProjectFileImage` 实际解码成功的版本是否不同（`ProjectFiles.imageReplaced`，单测覆盖），因此字节变了但新图解码失败时不会误报。
 
 ---
 
@@ -133,11 +154,14 @@ ImageRequest (rememberConstraintsSizeResolver / Size)
 | 模块 / 文件 | 改造内容 |
 | :--- | :--- |
 | [`AccountController.kt`](../app/src/main/kotlin/app/lody/android/auth/AccountController.kt) | 将验证态、凭证、账号 epoch 及内存中已确认的 `plaintextWorkspaceIds` 改造为 `@Volatile AuthSnapshot`（覆写 `toString()` 屏蔽 token）；在登出/失效/移除/工作区降级为非 `PLAINTEXT` 时触发清理回调。 |
-| `app/src/main/kotlin/app/lody/android/images/LodyImageLoader.kt`（新增） | 集中实现：`LocalLodyImageLoader`、`SessionImageUrls`（保留 `segment()` 编码、`storageSessionId ?: sessionId` 与 `?width=768&fit=scale-down&quality=85`）、结构分类器 `isAuthenticatedLodyImage`、`PublicImageGuardInterceptor`、`SessionAuthInterceptor`（均使用超 32 MiB 抛 `IOException` 的 fail-closed 限流 `ResponseBody`）、`LodyImageCacheStrategy`、`SessionThumbnailFetcher`（前置挂载于 `OkHttpNetworkFetcherFactory`：查 `thumbDiskKey` 命中即读盘；未命中且 `originalDiskKey` 已落盘且工作区仍为 `PLAINTEXT` 时零网络直读原图磁盘快照；否则请求缩略图并在 502 等可回退错误时透明回退拉取并落盘原图，其中仅 HTTP 错误写入 `SessionThumbnailFailureCache`）、`ImageLoader` 构建（禁用 `serviceLoaderEnabled`）、全量 IO 线程 `clearLodyImageCaches` 及基于 `DiskCache` 快照的原图读取 helper。 |
+| `app/src/main/kotlin/app/lody/android/images/LodyImageLoader.kt`（新增） | 集中实现：`LocalLodyImageLoader`、`SessionImageUrls`（保留 `segment()` 编码、`storageSessionId ?: sessionId` 与 `?width=768&fit=scale-down&quality=85`）、结构分类器 `isAuthenticatedLodyImage`、`PublicImageGuardInterceptor`、`SessionAuthInterceptor`（均使用超 32 MiB 抛 `IOException` 的 fail-closed 限流 `ResponseBody`）、`LodyImageCacheStrategy`、`SessionThumbnailFetcher`（前置挂载于 `OkHttpNetworkFetcherFactory`：查 `thumbDiskKey` 命中即读盘；未命中且 `originalDiskKey` 已落盘且工作区仍为 `PLAINTEXT` 时零网络直读原图磁盘快照；否则请求缩略图并在 502 等可回退错误时透明回退拉取并落盘原图，其中仅 HTTP 错误写入 `SessionThumbnailFailureCache`）、`ImageLoader` 构建（禁用 `serviceLoaderEnabled`；项目文件预览使用 Coil 默认组件中的 `ByteArrayFetcher` 解码字节数据）、全量 IO 线程 `clearLodyImageCaches`（同步清理 `ProjectImageCache`）及基于 `DiskCache` 快照的原图读取 helper。 |
+| `app/src/main/kotlin/app/lody/android/images/ProjectImageCache.kt`（新增） | 会话电脑项目文件图片的进程内 SWR 字节缓存：按 `(accountId, workspaceId, sessionId, path)` 键控、16 MiB 有界 LRU、相同字节复用 entry、变化时单调递增版本（供 Coil `memoryCacheKey` 换新）、`clear()` 随 `clearLodyImageCaches` 在登出/切号/失效/工作区降级时清空；不落磁盘。 |
 | [`LodyApplication.kt`](../app/src/main/kotlin/app/lody/android/LodyApplication.kt) | 实现 `SingletonImageLoader.Factory` 并记录 `initializedImageLoader`；移除 `AvatarImages.initialize(this)`、`SessionImageHttp` 及 `LocalAttachmentImages.clear()`；`beforeAccountChange` 仅清已构造的内存缓存，全量内存/磁盘清理接入 `onClearLocal` 与 `onWorkspaceModeDegraded`。 |
 | [`Avatar.kt`](../app/src/main/kotlin/app/lody/android/home/Avatar.kt)<br>[`RepositoryIcon.kt`](../app/src/main/kotlin/app/lody/android/home/RepositoryIcon.kt) | 内部改用 Coil（经 `LocalLodyImageLoader`）加载与展示，保留首字母 monogram / GitHub 图标回退以及 `RepositoryIcon` 的 `muted` 去饱和度 `ColorFilter` / `opacity`，外部 9+ 页面调用签名保持零改动；删除 `AvatarImages`、`AvatarDiskCache.kt` 及其单测 `AvatarDiskCacheTest.kt`（由 Coil `DiskCache` + `CacheControlCacheStrategy` 统一替代）。 |
 | [`ImageViews.kt`](../app/src/main/kotlin/app/lody/android/chat/ImageViews.kt) | • **`ImageCard`（按布局约束采样 + 150ms 防闪圈）**：保留 `rememberAsyncImagePainter` 并引入 `rememberConstraintsSizeResolver()` 按卡片真实布局像素降采样（即使复用或回退原图也不会因默认 `SizeResolver.ORIGINAL` 全分辨率解码挤爆内存缓存）；依靠 Coil 3 `DeferredDispatch` 在首帧完成内存缓存命中，并将 `CircularProgressIndicator` 延迟 `150ms`（`LOADING_SPINNER_DELAY_MS`）展示，确保内存命中与快速读盘解码不闪转圈；移除 UI 层 `useOriginal` / `targetUrl` 切换状态，保留基于 `ReadBackoffPolicy.Media` 与 `OnForegroundReturn` 的有界退避重试与前台自愈（遵循 #197 无手动点击重试）。<br>• **`LocalAttachmentImageTile`（兼容 #187）**：待发送转轮中的本地附件图直接交由 Coil 3（`Uri.parse(uri)`、`memoryCacheKey = localAttachmentThumbKey`、`diskCachePolicy(CachePolicy.DISABLED)`）解码展示，失败回退名称+类型 chip。<br>• **`ZoomablePage`（150ms 防闪圈 + `Media` 重试）**：保留 `placeholderMemoryCacheKey`（命中卡片内存缓存无缝过渡）、`150ms` spinner 延迟与原图失败时 `.error { ... }` 保留缩略图；`ImageViewer` 接入 `ReadBackoffPolicy.Media` 与 `OnForegroundReturn`（`PendingImageViewer` 禁用网络自动重试）；手势缩放/平移/双击/长按菜单/下拉关闭逻辑保留。<br>• **`ImageActions`**：`ZoomablePage` 与 `SessionThumbnailFetcher` 回退原图统一落盘在 `originalDiskKey`；Copy / Save / Share 通过相同的 key 调用 `diskCache.openSnapshot(key)?.use { ... }` 直读原始缓存文件（未命中时先执行一次低像素有界磁盘落盘请求再读），保留原 MIME 探测、`FileProvider` 与 `MediaStore` 逻辑。 |
 | [`SessionImages.kt`](../app/src/main/kotlin/app/lody/android/chat/SessionImages.kt) | 移除 `SessionImageHttp`、`SessionImageSource`、`SessionImageFailure`、`LocalSessionImages` 与 `48 MiB + 16 MiB` 手写缓存；保留轻量 `SessionImageContext` / `LocalSessionImageContext`，提供 `shouldFallbackToOriginal`（供 `SessionThumbnailFetcher` 判定缩略图回退）、`isRetryableImageError` 与 `nextImageErrorAction`（基于 `ReadBackoffPolicy.Media` 驱动有界重试，无 UI 回退状态）；URL 构造并入 `LodyImageLoader.kt`。 |
+| [`ProjectFiles.kt`](../app/src/main/kotlin/app/lody/android/chat/ProjectFiles.kt)<br>[`ChatScreen.kt`](../app/src/main/kotlin/app/lody/android/chat/ChatScreen.kt) | 图片预览移除手写 `ImageDecoder` / `BitmapFactory` + `ExifInterface` 解码，改为 `ProjectImageCache` 保存 `readFile` 字节并由 Coil（`data = bytes` + 显式 `memoryCacheKey` + `rememberConstraintsSizeResolver()`）解码；`rememberAutoRefresh(refreshWhileReady = true)` 保留旧图并后台重读，字节变化换新版本 key，新图解码显示后在标题行提示 1.5 秒「已更新」（`ProjectFiles.imageReplaced`）；`ChatScreen` 以 `ProjectImageCache.keyPrefix(accountId, workspaceId, sessionId)` 传入 `ProjectFilesSheet`，两种入口（More > Project files、transcript 文件链接）共用。 |
+| [`AutoRefresh.kt`](../app/src/main/kotlin/app/lody/android/chat/AutoRefresh.kt) | 新增 `refreshWhileReady`：`Ready` 状态下重读时不清空旧值，可重试失败保留旧值（stale-while-revalidate）并记录 `staleRetryableFailure`，回到前台会重新尝试；永久失败仍显示错误；默认 `false`，其余调用方行为不变。`AutoRefreshTest` 覆盖该状态机与默认路径。 |
 | [`ImageDebugScreen.kt`](../app/src/main/kotlin/app/lody/android/chat/ImageDebugScreen.kt)<br>[`ImageStatesProbeActivity.kt`](../app/src/debug/kotlin/app/lody/android/diagnostics/ImageStatesProbeActivity.kt) | 在调试页局部 `remember` 一个挂载离线 `Fetcher.Factory<Uri>`（loaded = 合成 `Bitmap`、loading = `awaitCancellation()`、failed = 抛异常，禁用 `serviceLoaderEnabled` 与磁盘缓存）的临时 `ImageLoader`，通过 `CompositionLocalProvider(LocalLodyImageLoader provides debugLoader)` 穿透注入 `TurnImages` / `AttachmentImageTile` / `ImageViewer`，保持完全离线且不触发真实网络。 |
 | [`ComposerAttachments.kt`](../app/src/main/kotlin/app/lody/android/chat/ComposerAttachments.kt)<br>[`SessionAttachments.kt`](../app/src/main/kotlin/app/lody/android/chat/SessionAttachments.kt) | • `ComposerImageTile` / `PendingImageViewer` 直接向 Coil（经 `LocalLodyImageLoader`）传入 `item.uri`（`diskCachePolicy(CachePolicy.DISABLED)`，`painter.restart()` 重试），删除 `thumbCache`（12 MiB）与 `fullCache`（32 MiB）；保留 `readBytes` 与 `openPendingFile`。<br>• 保留无缓存的纯 `decodeBitmap` helper 专供 `SessionAttachmentUploads.uploadImage` 上传前压缩使用，与 UI 图片加载彻底解耦（零上传回归风险）。<br>• `SessionAttachments.isImage` 平台门禁（HEIC API 28+ / AVIF API 31+）原样保留。 |
 | [`docs/rules/auth-network.md`](rules/auth-network.md)<br>[`docs/rules/conversation.md`](rules/conversation.md) | 实施落地后已同步更新规则文档中对头像/会话图管线、32 MiB fail-closed 上限、缓存与清理周期的描述。 |
@@ -175,10 +199,13 @@ ImageRequest (rememberConstraintsSizeResolver / Size)
   - `SessionAuthInterceptor`（`MockWebServer` + 并发交错）：校验未登录 / 并发登出与切号 `epoch` 变化 / 非 `PLAINTEXT` 工作区拒绝、请求前后双重校验、`Authorization` 头注入（禁止重定向泄露）及超 32 MiB 抛 `IOException`；
   - 工作区 `PLAINTEXT → E2EE` 模式降级时触发缓存清理与准入拒绝；
   - `SessionThumbnailFetcher` 与 `SessionThumbnailFailureCache`（Robolectric + `MockWebServer` + 真实 `DiskCache`）：验证 `/thumbnail` 502 同次 `fetch()` 回退并落盘 `originalDiskKey`、清空内存后再次请求 `thumbUrl` 零网络直返 `DataSource.DISK`、含特殊字符的 `image.id`/`storageSessionId`（如 `img/1 2`、`s/a b`）落盘键与 `readCachedOriginalBytes` 零漂移零重下命中、工作区降级为非 `PLAINTEXT` 或切换账号时对磁盘原图快照 fail-closed 拒绝（0 网络请求）、`SessionThumbnailFailureCache` 仅记录 HTTP 失败（偶发网络 `IOException` 单次仍回退但不写失败缓存，下次重试仍优先走 `/thumbnail`）及其 256 条上限 / 5 分钟 TTL / `clear()` 行为、401/403/404/410 不回退，以及不吞 `CancellationException` / `Error`；
+  - `ProjectImageCacheTest`（纯逻辑 + Robolectric）：相同字节复用同一 entry / version、内容变化版本单调递增、超 16 MiB 预算按 LRU 淘汰但保留最新项、单图超预算仍可预览、`clear()` 清空且版本仍单调、`keyPrefix` 区分账号/工作区/会话且不因标识符内 `:` 拆分碰撞，以及 Coil 默认 `ByteArrayFetcher` + 显式 `memoryCacheKey` 解码成功并从 Coil `MemoryCache` 命中；
+  - `AutoRefreshTest`（纯状态机）：`refreshWhileReady` 重读时保留旧值、可重试失败保留旧值并记录、永久失败替换、成功后清除记录、回前台对失败/陈旧失败重新尝试，以及默认模式仍显示 Loading 并在重试失败时替换；
   - 保留并更新现有 [`ImageStackPresentationTest.kt`](../app/src/test/kotlin/app/lody/android/chat/ImageStackPresentationTest.kt)、[`ImageDebugStateTest.kt`](../app/src/test/kotlin/app/lody/android/chat/ImageDebugStateTest.kt)、[`SessionAttachmentsTest.kt`](../app/src/test/kotlin/app/lody/android/chat/SessionAttachmentsTest.kt)。
 - **真机 / 模拟器验证**：
   - 运行 `ImageStatesProbeActivity` 验证通过 `LocalLodyImageLoader` 注入离线 Loaded / Loading / Failed / Stack 状态（确认无真实网络请求）；
   - 实测登录态会话缩略图加载、服务端缩略图失败回退原图、退出重进含图会话（命中缓存无 ~1s loading 转圈闪烁）、手机竖拍照片 EXIF 方向、GIF / 动态 WebP 动图播放、全屏零闪烁打开与 1–5× 缩放、Copy / Save / Share 原图文件；
+  - 实测项目文件图片预览首次打开、关闭重开秒出（不重复 RPC）、同路径截图被 Agent 覆写后重开显示新图、登出/切号/工作区降级后缓存清空；
   - 实测杀进程冷重启及同账号切换 Workspace 后命中磁盘缓存秒开，以及登出/切换账号后缓存全部清空且不阻塞主线程；
   - 实测 Composer 本地拍照/图库/文件选图（含 HEIC/AVIF）缩略图、预览与上传发送。
 
@@ -193,6 +220,7 @@ ImageRequest (rememberConstraintsSizeResolver / Size)
 3. **公网与鉴权通道统一采用 32 MiB fail-closed 报错中止**：取消针对头像的 2 MiB 特判，`publicImageClient` 与 `authenticatedImageClient` 统一在响应超过 32 MiB 时立即抛 `IOException` 中止请求（绝不静默截断造成花屏），实施时同步更新 [`docs/rules/auth-network.md`](rules/auth-network.md#L11)。
 4. **缓存容量与 IO 线程清理策略**：内存与磁盘缓存均使用 Coil 按设备内存/存储比例自适应的默认容量（仅配置 `BackendEnvironment.storageSuffix` 隔离目录，不写死固定 MB）；同账号重启和切换 `PLAINTEXT` 工作区保留缓存，`beforeAccountChange` 仅清理已构造的内存缓存，退出登录、切换账号、鉴权失效、移除工作区或工作区降级为 `E2EE` 时通过 `onClearLocal` / `onWorkspaceModeDegraded` 在 `withContext(Dispatchers.IO)` 统一清空 `memoryCache` 与 `diskCache`（绝不阻塞主线程，且不吞掉 `CancellationException`）。
 5. **上传前压缩与本次 Coil 迁移解耦**：[`SessionAttachmentUploads.uploadImage`](../app/src/main/kotlin/app/lody/android/chat/SessionAttachments.kt#L77) 保留无缓存的纯 `decodeBitmap(resolver, uri, 2048)` helper，不接入 Coil `ImageLoader`，确保现有上传压缩与格式处理链路零回归风险。
+6. **项目文件图片预览采用进程内 SWR + Coil 解码**：`ProjectFilesSheet` 的图片按 `(accountId, workspaceId, sessionId, path)` 复用 `ProjectImageCache` 中的字节与 Coil 内存位图，**不落磁盘**；每次打开后台重读 `readFile`，内容未变不重解码、内容变化递增版本换新 key。缓存随 `clearLodyImageCaches` 在登出 / 切号 / 失效 / 工作区降级时清空；手写 `ImageDecoder` / `BitmapFactory` 解码删除。
 
 ### 后续独立优化项：上传前图片压缩升级（含 Luban 2 评估）
 

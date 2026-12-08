@@ -285,9 +285,17 @@ full-screen sheet like the turn's files sheet: folders come from runtime `listDi
 folder; folders first), and a Markdown file (`.md`,
 `.markdown`, `.mdx`) is read through `readFile` and rendered block by block with the
 transcript's `MarkdownBlock`, with a Source toggle. Relative Markdown links open in
-the sheet; web links go to the browser. Other files are listed but not opened in this
-first version. Both commands are reads, routed through the existing contract bridge,
-and never retried automatically. `ProjectFilesTest` covers the path rules.
+the sheet; web links go to the browser. An image previews through Coil from the
+base64 bytes `readFile` returns, sampled to the sheet's width. `ProjectImageCache`
+keeps the last bytes per account/workspace/session/path in process memory (never on
+disk), so reopening the same path paints the cached picture immediately while a
+background re-read compares the bytes and swaps in a changed file; a swap shows a
+1.5 s "Updated" badge in the sheet header. Logout, account
+switch and workspace degradation clear it with the shared image caches. Other files
+are listed but not opened in this first version. Both commands are reads, routed
+through the existing contract bridge, and never retried automatically.
+`ProjectFilesTest` covers the path rules; `ProjectImageCacheTest` covers the cache
+and the Coil byte decode/memory key.
 
 ## Schedules
 

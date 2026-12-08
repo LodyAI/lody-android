@@ -445,6 +445,7 @@
     <string name="files_error_read">Could not read this file. The computer may be offline.</string>
     <string name="files_preview">Preview</string>
     <string name="files_source">Source</string>
+    <string name="files_image_updated">Updated</string>
     <string name="files_empty_file">This file is empty.</string>
     <string name="chat_files_back">Back to files</string>
     <string name="chat_diff_binary">This file is not text, so there is no line diff.</string>

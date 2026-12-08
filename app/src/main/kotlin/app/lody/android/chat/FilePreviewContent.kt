@@ -55,6 +55,7 @@ import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyStroke
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.designsystem.lodyVerticalScrollbar
+import app.lody.android.images.CachedProjectImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -99,6 +100,17 @@ internal sealed interface FilePreviewBody {
         val contentDescription: String,
     ) : FilePreviewBody
 
+    /**
+     * A project-file image kept as encoded [image] bytes in the process-local cache: Coil decodes
+     * it, so a reopened preview paints before the background read returns and a changed file swaps
+     * in under [cacheKey]'s new version.
+     */
+    data class CachedImage(
+        val image: CachedProjectImage,
+        val cacheKey: String,
+        val contentDescription: String,
+    ) : FilePreviewBody
+
     data class Pdf(
         val session: PdfDocumentSession,
         val contentDescriptionPrefix: String,
@@ -121,6 +133,7 @@ internal fun FilePreviewContent(
     source: Boolean,
     uriHandler: UriHandler,
     modifier: Modifier = Modifier,
+    onCachedImageDecoded: (Long) -> Unit = {},
 ) {
     if (source && body is SourceToggleable) {
         SelectableMonospaceLines(body.lines, modifier)
@@ -151,6 +164,12 @@ internal fun FilePreviewContent(
             html = body.text,
             resources = body.resources,
             modifier = modifier,
+        )
+        is FilePreviewBody.CachedImage -> ProjectFileImage(
+            image = body.image,
+            cacheKey = body.cacheKey,
+            contentDescription = body.contentDescription,
+            onDecoded = onCachedImageDecoded,
         )
         is FilePreviewBody.Image -> Column(
             modifier.verticalScroll(rememberScrollState()).padding(TranscriptMargin),
