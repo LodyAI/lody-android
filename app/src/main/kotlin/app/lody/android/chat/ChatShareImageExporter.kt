@@ -12,7 +12,6 @@ import android.net.Uri
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -108,14 +107,13 @@ internal object ChatShareImageExporter {
 
         val outerWidthDp = ShareCardModel.outerWidthDp(destination, backdrop, mat)
         var renderScale by mutableFloatStateOf(ShareCardModel.TARGET_EXPORT_SCALE)
+        val initialWidthPx = ceil(outerWidthDp * ShareCardModel.TARGET_EXPORT_SCALE).toInt().coerceAtLeast(1)
 
-        val host = FrameLayout(activity).apply {
-            clipChildren = false
-            clipToPadding = false
-            alpha = 0f
-            translationX = -100_000f
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        }
+        // Custom ViewGroup keeps its own footprint 1x1 in the activity root while always
+        // measuring and laying out ComposeView at the full export width and natural height,
+        // preventing Window/ViewRootImpl traversals from crushing ComposeView to 1x1 between
+        // layout and strip drawing.
+        val host = OffscreenShareHost(activity, initialWidthPx)
         val composeView = ComposeView(activity).apply {
             setContent {
                 CompositionLocalProvider(LocalDensity provides Density(density = renderScale, fontScale = 1f)) {
@@ -134,56 +132,71 @@ internal object ChatShareImageExporter {
         }
         host.addView(
             composeView,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
             ),
         )
 
         var outputFile: File? = null
         try {
             rootView.addView(host, ViewGroup.LayoutParams(1, 1))
-            // Allow WindowRecomposer to attach and complete initial composition.
+            // Allow WindowRecomposer to attach and complete initial composition at export width.
             withFrameNanos { }
             withFrameNanos { }
 
-            val initialWidthPx = ceil(outerWidthDp * ShareCardModel.TARGET_EXPORT_SCALE).toInt().coerceAtLeast(1)
-            composeView.measure(
-                View.MeasureSpec.makeMeasureSpec(initialWidthPx, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-            )
-            val measuredHeightDp = composeView.measuredHeight / ShareCardModel.TARGET_EXPORT_SCALE
-            val plan = when (val resolved = ShareCardModel.exportPlan(outerWidthDp.toFloat(), measuredHeightDp)) {
+            var targetWidthPx = initialWidthPx
+            var (_, measuredHeightPx) = host.measureAndLayoutChild(targetWidthPx)
+            var plan = when (
+                val resolved = ShareCardModel.exportPlan(
+                    outerWidthDp = outerWidthDp.toFloat(),
+                    outerHeightDp = measuredHeightPx / renderScale,
+                )
+            ) {
                 is ShareExportPlan.Ready -> resolved
                 ShareExportPlan.TooLarge -> return@withContext ShareImageExportResult.TooLarge
             }
 
-            if (plan.scale != renderScale) {
-                renderScale = plan.scale
-                withFrameNanos { }
-            }
-
-            composeView.measure(
-                View.MeasureSpec.makeMeasureSpec(plan.pixelWidth, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-            )
-            val finalHeightPx = composeView.measuredHeight.coerceAtLeast(1)
-            val finalPlan = if (finalHeightPx == plan.pixelHeight) {
-                plan
-            } else {
-                when (
-                    val adjusted = ShareCardModel.exportPlan(
-                        outerWidthDp = outerWidthDp.toFloat(),
-                        outerHeightDp = finalHeightPx / plan.scale,
-                        targetScale = plan.scale,
-                    )
-                ) {
-                    is ShareExportPlan.Ready -> adjusted
-                    ShareExportPlan.TooLarge -> return@withContext ShareImageExportResult.TooLarge
+            // Re-measure if tall selections stepped down from TARGET_EXPORT_SCALE (up to 2 passes
+            // in case line wrapping at the reduced scale nudges height past MAX_EXPORT_HEIGHT_PX).
+            repeat(2) {
+                if (plan.scale != renderScale) {
+                    renderScale = plan.scale
+                    targetWidthPx = plan.pixelWidth
+                    host.targetWidthPx = targetWidthPx
+                    host.requestLayout()
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    val (_, nextHeightPx) = host.measureAndLayoutChild(targetWidthPx)
+                    measuredHeightPx = nextHeightPx
+                    plan = when (
+                        val adjusted = ShareCardModel.exportPlan(
+                            outerWidthDp = outerWidthDp.toFloat(),
+                            outerHeightDp = measuredHeightPx / renderScale,
+                            targetScale = renderScale,
+                        )
+                    ) {
+                        is ShareExportPlan.Ready -> adjusted
+                        ShareExportPlan.TooLarge -> return@withContext ShareImageExportResult.TooLarge
+                    }
                 }
             }
+            if (plan.scale != renderScale) return@withContext ShareImageExportResult.TooLarge
 
-            composeView.layout(0, 0, finalPlan.pixelWidth, finalPlan.pixelHeight)
+            val finalWidthPx = plan.pixelWidth
+            val finalHeightPx = measuredHeightPx.coerceAtLeast(1)
+            if (finalHeightPx > ShareCardModel.MAX_EXPORT_HEIGHT_PX) {
+                return@withContext ShareImageExportResult.TooLarge
+            }
+            val finalStrips = ArrayList<IntRange>()
+            var stripY = 0
+            while (stripY < finalHeightPx) {
+                val stripEnd = minOf(finalHeightPx, stripY + ShareCardModel.STRIP_HEIGHT_PX)
+                finalStrips += stripY until stripEnd
+                stripY = stripEnd
+            }
+
+            host.ensureChildBounds(finalWidthPx, finalHeightPx)
             withFrameNanos { }
 
             if (!canProceed()) return@withContext ShareImageExportResult.Aborted
@@ -193,31 +206,32 @@ internal object ChatShareImageExporter {
             val file = File(stageDir, ShareCardModel.sanitizeFileName(title))
             outputFile = file
 
-            val maxStripHeight = finalPlan.strips.maxOf { it.last - it.first + 1 }.coerceAtLeast(1)
-            val stripBitmap = Bitmap.createBitmap(finalPlan.pixelWidth, maxStripHeight, Bitmap.Config.ARGB_8888)
+            val maxStripHeight = finalStrips.maxOf { it.last - it.first + 1 }.coerceAtLeast(1)
+            val stripBitmap = Bitmap.createBitmap(finalWidthPx, maxStripHeight, Bitmap.Config.ARGB_8888)
             val stripCanvas = Canvas(stripBitmap)
-            val rowArgb = IntArray(finalPlan.pixelWidth)
+            val rowArgb = IntArray(finalWidthPx)
 
             try {
                 BufferedOutputStream(FileOutputStream(file)).use { out ->
-                    StreamingPngWriter(out, finalPlan.pixelWidth, finalPlan.pixelHeight).use { png ->
-                        for (strip in finalPlan.strips) {
+                    StreamingPngWriter(out, finalWidthPx, finalHeightPx).use { png ->
+                        for (strip in finalStrips) {
                             coroutineContext.ensureActive()
                             if (!canProceed()) {
                                 deleteStagedFile(file)
                                 return@withContext ShareImageExportResult.Aborted
                             }
+                            host.ensureChildBounds(finalWidthPx, finalHeightPx)
                             val stripHeight = strip.last - strip.first + 1
                             stripCanvas.drawColor(0, PorterDuff.Mode.CLEAR)
                             stripCanvas.save()
-                            stripCanvas.clipRect(0, 0, finalPlan.pixelWidth, stripHeight)
+                            stripCanvas.clipRect(0, 0, finalWidthPx, stripHeight)
                             stripCanvas.translate(0f, -strip.first.toFloat())
                             composeView.draw(stripCanvas)
                             stripCanvas.restore()
 
                             withContext(Dispatchers.Default) {
                                 for (row in 0 until stripHeight) {
-                                    stripBitmap.getPixels(rowArgb, 0, finalPlan.pixelWidth, 0, row, finalPlan.pixelWidth, 1)
+                                    stripBitmap.getPixels(rowArgb, 0, finalWidthPx, 0, row, finalWidthPx, 1)
                                     png.writeArgbRow(rowArgb)
                                 }
                             }
@@ -280,6 +294,67 @@ internal object ChatShareImageExporter {
         is Activity -> this
         is ContextWrapper -> baseContext.findActivity()
         else -> null
+    }
+}
+
+/**
+ * Offscreen host for [ComposeView] export rendering. Keeps its own footprint `1x1` in the activity
+ * root (invisible and translated offscreen) while always measuring its child at the exact export
+ * width and unconstrained natural height, so `ViewRootImpl` traversals never shrink the child back
+ * to `1x1` before or between strip draws.
+ */
+internal class OffscreenShareHost(
+    context: Context,
+    var targetWidthPx: Int,
+) : ViewGroup(context) {
+    init {
+        clipChildren = false
+        clipToPadding = false
+        alpha = 0f
+        translationX = -100_000f
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+
+    fun measureAndLayoutChild(widthPx: Int): Pair<Int, Int> {
+        targetWidthPx = widthPx.coerceAtLeast(1)
+        val child = getChildAt(0) ?: return 0 to 0
+        child.measure(
+            MeasureSpec.makeMeasureSpec(targetWidthPx, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        )
+        val w = child.measuredWidth.coerceAtLeast(1)
+        val h = child.measuredHeight.coerceAtLeast(1)
+        child.layout(0, 0, w, h)
+        return w to h
+    }
+
+    fun ensureChildBounds(widthPx: Int, heightPx: Int) {
+        targetWidthPx = widthPx.coerceAtLeast(1)
+        val safeHeight = heightPx.coerceAtLeast(1)
+        val child = getChildAt(0) ?: return
+        if (child.width != targetWidthPx || child.height != safeHeight || child.isLayoutRequested) {
+            child.measure(
+                MeasureSpec.makeMeasureSpec(targetWidthPx, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(safeHeight, MeasureSpec.EXACTLY),
+            )
+            child.layout(0, 0, targetWidthPx, safeHeight)
+        }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val childWidthSpec = MeasureSpec.makeMeasureSpec(targetWidthPx.coerceAtLeast(1), MeasureSpec.EXACTLY)
+        val childHeightSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        for (i in 0 until childCount) {
+            getChildAt(i).measure(childWidthSpec, childHeightSpec)
+        }
+        setMeasuredDimension(1, 1)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            child.layout(0, 0, child.measuredWidth.coerceAtLeast(1), child.measuredHeight.coerceAtLeast(1))
+        }
     }
 }
 
