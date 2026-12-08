@@ -1,5 +1,6 @@
 package app.lody.android.home
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -199,5 +200,17 @@ class FoldableLayoutTest {
 
         // Ultra-narrow overflow where start + end + pill > total clamps to leftBound without throwing.
         assertEquals(68, homeSyncPillHorizontalPlacement(200, pillWidthPx = 120, startClearancePx = 68, endClearancePx = 128))
+    }
+
+    @Test
+    fun regularModalMaxHeightUsesFullSafeViewportWhileKeyboardIsOpen() {
+        // Closed keyboard: applies the 88% fraction capped at 860 dp.
+        assertEquals(572.dp, resolveRegularModalMaxHeight(650.dp, 0.88f, imeVisible = false))
+        assertEquals(860.dp, resolveRegularModalMaxHeight(1100.dp, 0.88f, imeVisible = false))
+
+        // Open keyboard on an unfolded foldable (~340 dp clear above IME): uses full safe height
+        // instead of shrinking further by 12%, while still respecting the 860 dp cap.
+        assertEquals(340.dp, resolveRegularModalMaxHeight(340.dp, 0.88f, imeVisible = true))
+        assertEquals(860.dp, resolveRegularModalMaxHeight(920.dp, 0.88f, imeVisible = true))
     }
 }

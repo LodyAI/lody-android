@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -62,6 +63,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -421,6 +423,21 @@ internal fun InspectorPaneHost(
 }
 
 /**
+ * Computes the height cap for [RegularModalContainer] inside the safe-drawing viewport.
+ * When the soft keyboard is visible, allow the modal card to use the full unobstructed height
+ * between the status bar and IME so modal headers and bottom composers stay visible.
+ */
+internal fun resolveRegularModalMaxHeight(
+    availableHeight: Dp,
+    maxHeightFraction: Float,
+    imeVisible: Boolean,
+): Dp {
+    val ceiling = 860.dp
+    val target = if (imeVisible) availableHeight else availableHeight * maxHeightFraction
+    return target.coerceAtMost(ceiling).coerceAtLeast(0.dp)
+}
+
+/**
  * Centered rounded modal form-sheet container for regular-width Settings, New Chat, and Schedule
  * Editor presentations (matching iOS `LodyShell.presentNative` `.formSheet` with 600–720 dp cap).
  */
@@ -436,15 +453,12 @@ internal fun RegularModalContainer(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = true,
+            decorFitsSystemWindows = false,
             dismissOnBackPress = true,
             dismissOnClickOutside = true,
         ),
     ) {
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center,
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             // Separate backdrop scrim behind the card so the card itself carries no click-swallowing semantics.
             Box(
                 Modifier
@@ -455,21 +469,38 @@ internal fun RegularModalContainer(
                         onClick = onDismiss,
                     ),
             )
-            val shape = RoundedCornerShape(LodyRadius.xl)
-            val cardMaxHeight = (maxHeight * maxHeightFraction).coerceAtMost(860.dp)
-            Surface(
+            val density = LocalDensity.current
+            val imeInsets = WindowInsets.ime
+            val imeVisible by remember(imeInsets, density) {
+                derivedStateOf { imeInsets.getBottom(density) > 0 }
+            }
+            BoxWithConstraints(
                 modifier = Modifier
-                    .padding(horizontal = LodySpacing.xxl, vertical = LodySpacing.xl)
-                    .widthIn(max = maxWidth)
-                    .fillMaxWidth()
-                    .heightIn(max = cardMaxHeight)
-                    .clip(shape)
-                    .border(1.dp, colors.borderSubtle, shape),
-                shape = shape,
-                color = colors.bgBase,
-                shadowElevation = LodyElevations.lg.y,
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+                contentAlignment = Alignment.Center,
             ) {
-                content()
+                val shape = RoundedCornerShape(LodyRadius.xl)
+                val verticalPadding = if (imeVisible) LodySpacing.sm else LodySpacing.xl
+                val cardMaxHeight = resolveRegularModalMaxHeight(
+                    availableHeight = maxHeight,
+                    maxHeightFraction = maxHeightFraction,
+                    imeVisible = imeVisible,
+                )
+                Surface(
+                    modifier = Modifier
+                        .padding(horizontal = LodySpacing.xxl, vertical = verticalPadding)
+                        .widthIn(max = maxWidth)
+                        .fillMaxWidth()
+                        .heightIn(max = cardMaxHeight)
+                        .clip(shape)
+                        .border(1.dp, colors.borderSubtle, shape),
+                    shape = shape,
+                    color = colors.bgBase,
+                    shadowElevation = LodyElevations.lg.y,
+                ) {
+                    content()
+                }
             }
         }
     }
