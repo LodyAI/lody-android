@@ -549,7 +549,7 @@ sealed interface TurnItem {
     val id: String
 
     data class Text(override val id: String, val text: String) : TurnItem
-    /** Reasoning; only builtin DSH shows it (web `showThoughts`). */
+    /** Reasoning prose shown for every provider inside default-closed activity groups (web PR #2812/#2845). */
     data class Thought(override val id: String, val text: String) : TurnItem
     /**
      * A tool step. [kind] is the ACP kind (`execute`, `read`, `edit`, `search`, `fetch`, `think`,

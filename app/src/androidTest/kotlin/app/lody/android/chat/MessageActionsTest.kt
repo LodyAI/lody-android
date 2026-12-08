@@ -50,7 +50,7 @@ class MessageActionsTest {
                         listOf(
                             ChatEntry.User("old", "Older prompt", TurnIdentity("You")),
                             ChatEntry.User("last", "Latest prompt", TurnIdentity("You")),
-                            ChatEntry.Assistant("reply", TurnLayout.build("reply", listOf(TurnItem.Text("answer", "Answer to copy")), true, false), emptyMap(), TurnIdentity("Codex")),
+                            ChatEntry.Assistant("reply", TurnLayout.build("reply", listOf(TurnItem.Text("answer", "Answer to copy")), true), emptyMap(), TurnIdentity("Codex")),
                         ),
                         actions = MessageActionState(editable = "last", edit = { edited.value = "Editing $it" }, info = { edited.value = "Information $it" }, fork = { edited.value = "Forking $it" }),
                     )

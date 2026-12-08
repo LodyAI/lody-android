@@ -27,7 +27,7 @@ class RunningToolGroupsTest {
                         "running", TurnLayout.build("running", listOf(
                             TurnItem.Tool("cmd", "execute", command, "in_progress", null),
                             TurnItem.Tool("read", "read", "Read sample.kt", "completed", "sample.kt"),
-                        ), finished = false, showThoughts = false), emptyMap(), TurnIdentity("Agent"), working = true,
+                        ), finished = false), emptyMap(), TurnIdentity("Agent"), working = true,
                     )))
                 } }
             }

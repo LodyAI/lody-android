@@ -353,7 +353,7 @@ class TranscriptScrollTest {
             listOf(TurnItem.Text("answer", "Final answer after running all commands.\n".repeat(4)))
         val assistant = ChatEntry.Assistant(
             id = "a-target",
-            layout = TurnLayout.build("a-target", items, finished = true, showThoughts = false),
+            layout = TurnLayout.build("a-target", items, finished = true),
             prose = mapOf(
                 "intro" to MarkdownBlocks(listOf("Investigating the failure across multiple files."), streaming = false),
                 "answer" to MarkdownBlocks(listOf("Final answer after running all commands.\n".repeat(4)), streaming = false),
@@ -440,7 +440,7 @@ class TranscriptScrollTest {
             listOf(TurnItem.Text("answer", "Final answer text."))
         val assistant = ChatEntry.Assistant(
             id = "a-tap",
-            layout = TurnLayout.build("a-tap", items, finished = true, showThoughts = false),
+            layout = TurnLayout.build("a-tap", items, finished = true),
             prose = mapOf(
                 "intro" to MarkdownBlocks(listOf("Investigating the issue."), streaming = false),
                 "answer" to MarkdownBlocks(listOf("Final answer text."), streaming = false),

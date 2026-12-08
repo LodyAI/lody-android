@@ -265,6 +265,7 @@ class HtmlFilePreviewScrollTest {
                                 ProjectFilesSheet(
                                     listDir = { DirectoryListing(emptyList(), truncated = false) },
                                     readFile = { requested -> FileContent.Text(requested, longHtml, longHtml.length.toLong()) },
+                                    imageCachePrefix = "test:html-preview",
                                     openExternal = { externalOpened = true },
                                     onDismiss = {
                                         dismissed = true
@@ -340,6 +341,7 @@ class HtmlFilePreviewScrollTest {
                             ProjectFilesSheet(
                                 listDir = { DirectoryListing(emptyList(), truncated = false) },
                                 readFile = { requested -> FileContent.Text(requested, innerScrollerHtml, innerScrollerHtml.length.toLong()) },
+                                imageCachePrefix = "test:html-preview",
                                 openExternal = {},
                                 onDismiss = {
                                     dismissed = true

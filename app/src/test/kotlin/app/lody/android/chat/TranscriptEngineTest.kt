@@ -439,7 +439,7 @@ class TranscriptEngineTest {
         )
         val liveWithPermission = ChatEntry.Assistant(
             id = "turn-1",
-            layout = TurnLayout.build("turn-1", listOf(permTool), finished = false, showThoughts = false),
+            layout = TurnLayout.build("turn-1", listOf(permTool), finished = false),
             prose = emptyMap(),
             who = TurnIdentity("Agent"),
             working = true,
@@ -550,6 +550,54 @@ class TranscriptEngineTest {
         still.receive(listOf(turn("A", streaming = true)), animate = false, atSeconds = 0.0)
         still.receive(listOf(turn("A longer reply", streaming = true)), animate = false, atSeconds = 0.05)
         assertEquals("A longer reply", still.presentation().single().text("tail"))
+    }
+
+    @Test
+    fun streamPacerRevealsStreamingThoughtDeltasAndFlushesWhenToolFollows() {
+        val pacer = TranscriptStreamPacer()
+        fun thoughtTurn(items: List<TurnItem>, streaming: Boolean) = SessionMessage(
+            id = "a1",
+            role = "assistant",
+            text = "",
+            streaming = streaming,
+            items = items,
+        )
+        fun SessionMessage.thoughtText(id: String) =
+            items.filterIsInstance<TurnItem.Thought>().single { it.id == id }.text
+
+        // First snapshot establishes the initial turn without animating history.
+        pacer.receive(listOf(thoughtTurn(listOf(TurnItem.Thought("th-1", "Check")), streaming = true)), animate = true, atSeconds = 0.0)
+        assertEquals("Check", pacer.presentation().single().thoughtText("th-1"))
+
+        // Incremental streaming delta on the tail thought paces smoothly.
+        pacer.receive(
+            listOf(thoughtTurn(listOf(TurnItem.Thought("th-1", "Check the layout and streaming path thoroughly.")), streaming = true)),
+            animate = true,
+            atSeconds = 0.05,
+        )
+        assertTrue(pacer.hasPending)
+        pacer.advance(0.082)
+        val mid = pacer.presentation().single()
+        assertTrue(mid.streaming)
+        assertTrue(mid.thoughtText("th-1").length > "Check".length)
+        assertTrue(mid.thoughtText("th-1").length < "Check the layout and streaming path thoroughly.".length)
+
+        // Once a tool call follows the thought, the thought flushes immediately.
+        pacer.receive(
+            listOf(
+                thoughtTurn(
+                    listOf(
+                        TurnItem.Thought("th-1", "Check the layout and streaming path thoroughly."),
+                        TurnItem.Tool("tc-1", "read", "Read TurnLayout.kt", "in_progress", "TurnLayout.kt"),
+                    ),
+                    streaming = true,
+                ),
+            ),
+            animate = true,
+            atSeconds = 0.12,
+        )
+        assertFalse(pacer.hasPending)
+        assertEquals("Check the layout and streaming path thoroughly.", pacer.presentation().single().thoughtText("th-1"))
     }
 
     @Test

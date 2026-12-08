@@ -169,7 +169,7 @@ sealed interface ChatEntry {
     /**
      * An agent turn laid out like web's: prose, thought / tool groups, and for a finished turn
      * the "Worked for …" fold above its answer ([TurnLayout]). [prose] holds each prose item's
-     * Markdown blocks (answer text, DSH thoughts, proposed plans) by item id. Web shows no
+     * Markdown blocks (answer text, thoughts, proposed plans) by item id. Web shows no
      * identity on an agent turn; [worked] ("Worked for 8s") labels the fold.
      */
     data class Assistant(
@@ -190,7 +190,7 @@ sealed interface ChatEntry {
             /** A turn that is only prose (the stream probe, older projections). */
             fun prose(id: String, markdown: MarkdownBlocks, who: TurnIdentity, working: Boolean = false) = Assistant(
                 id,
-                TurnLayout.build(id, listOf(TurnItem.Text(id, "")), finished = !working, showThoughts = false),
+                TurnLayout.build(id, listOf(TurnItem.Text(id, "")), finished = !working),
                 mapOf(id to markdown), who, working = working,
             )
         }

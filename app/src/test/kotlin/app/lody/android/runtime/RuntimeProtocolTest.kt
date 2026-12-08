@@ -578,4 +578,31 @@ class RuntimeProtocolTest {
   assertTrue(rawOnly.blocks.isEmpty())
   assertTrue(rawOnly.rawInput!!.contains("\"query\": \"subagent\""))
  }
+ @Test fun sessionParsesThoughtItemsForLiveHistoryAndThoughtOnlyTurns() {
+  val event = RuntimeProtocol.event(JSONObject().put("type", "session").put("sessionId", "s-thought")
+   .put("session", """{"v":1,"status":"live","revision":3,"entries":[
+    {"id":"a-live","role":"assistant","finished":false,"items":[
+     {"itemId":"th-1","type":"thought","text":"Inspecting Android TurnLayout."},
+     {"itemId":"th-blank","type":"thought","text":"   "},
+     {"itemId":"tc-1","type":"tool_call","kind":"read","title":"Read TurnLayout.kt","status":"completed","path":"TurnLayout.kt"},
+     {"itemId":"txt-1","type":"text","text":"Ready to patch."}
+    ]},
+    {"id":"a-thought-only","role":"assistant","finished":true,"items":[
+     {"itemId":"th-only","type":"thought","text":"Interrupted before answering."}
+    ]}
+   ]}""")) as RuntimeEvent.SessionUpdated
+  assertEquals(2, event.snapshot.messages.size)
+  val live = event.snapshot.messages[0]
+  assertTrue(live.streaming)
+  assertEquals("Ready to patch.", live.text)
+  assertEquals(3, live.items.size)
+  assertEquals(TurnItem.Thought("th-1", "Inspecting Android TurnLayout."), live.items[0])
+  assertTrue(live.items[1] is TurnItem.Tool)
+  assertEquals(TurnItem.Text("txt-1", "Ready to patch."), live.items[2])
+
+  val thoughtOnly = event.snapshot.messages[1]
+  assertFalse(thoughtOnly.streaming)
+  assertEquals("", thoughtOnly.text)
+  assertEquals(listOf(TurnItem.Thought("th-only", "Interrupted before answering.")), thoughtOnly.items)
+ }
 }

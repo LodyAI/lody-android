@@ -5,10 +5,11 @@ import app.lody.android.runtime.TurnItem
 /**
  * Web's assistant turn layout (`assistant-turn-render-blocks.ts`, `message-copy.ts`), pure:
  *
- * - Consecutive thought / tool steps form one activity group; its header summarizes it ("Ran 3
- *   commands · Read 2 files"). Only builtin DSH shows thoughts ([showThoughts]); then thought runs
- *   and tool runs are separate groups, both closed by default. Other providers
- *   hide thoughts, and `think` tool steps are never shown.
+ * - Consecutive thought / tool steps form one default-closed activity group; its header summarizes
+ *   its tools ("Ran 3 commands · Read 2 files") or reads "Thought" / "Thinking…" when thought-only.
+ *   Every provider shows `thought` items in chronological order alongside adjacent tool calls, with
+ *   the group key anchored to its first item so appended steps preserve explicit toggles. `think`
+ *   tool steps are never shown.
  * - A streaming turn stays expanded. A finished turn keeps its answer — the final contiguous text
  *   run before the never-folded tail (plans, checklists, notices) — and folds the earlier work
  *   under one "Worked for …" row, but only when such an answer exists: a cancelled or tool-only
@@ -61,11 +62,10 @@ object TurnLayout {
         val folding: List<Block> get() = if (folded) blocks.filter { it.key in work } else emptyList()
     }
 
-    fun build(turnId: String, items: List<TurnItem>, finished: Boolean, showThoughts: Boolean): Layout {
+    fun build(turnId: String, items: List<TurnItem>, finished: Boolean): Layout {
         val tasks = items.filterIsInstance<TurnItem.Task>()
         val shown = planOrder(items.filter { item ->
             when (item) {
-                is TurnItem.Thought -> showThoughts
                 is TurnItem.Tool -> item.kind != "think"
                 is TurnItem.Task -> false
                 else -> true
@@ -84,8 +84,6 @@ object TurnLayout {
         }
         for (item in shown) {
             if (isActivity(item)) {
-                val previous = pending.firstOrNull()
-                if (showThoughts && previous != null && (previous is TurnItem.Thought) != (item is TurnItem.Thought)) flush()
                 pending += item
             } else if (item is TurnItem.Images) {
                 // Images that only tool work separates (repeated upload calls) fan into the first

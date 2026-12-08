@@ -351,8 +351,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         // incremental `StreamingMarkdownSession` so only the growing tail block is repaired/parsed.
         val proseCache = mutableMapOf<String, Triple<String, Boolean, MarkdownBlocks>>()
         val proseSessions = mutableMapOf<String, StreamingMarkdownSession>()
-        // Web shows thoughts only for builtin DSH.
-        val showThoughts = context.session?.cliType == "builtin" && context.session.agentType == "deepseek"
         try {
             val updates = repository.observe(
                 scope,
@@ -421,7 +419,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 }.toMap()
                                 ChatEntry.Assistant(
                                     message.id,
-                                    TurnLayout.build(message.id, items, finished = !message.streaming, showThoughts),
+                                    TurnLayout.build(message.id, items, finished = !message.streaming),
                                     prose,
                                     TurnIdentity(message.model?.let { "$agentName · $it" } ?: agentName, time = turnTime(message.timestamp)),
                                     worked(message, workedFormat, durationSeconds, durationMinutes, durationHours, startOverrideMs = pairedStart),
