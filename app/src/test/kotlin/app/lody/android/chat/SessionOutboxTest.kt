@@ -46,13 +46,8 @@ class SessionOutboxTest {
         cliType = "builtin",
         agentType = "claude",
         resume = null,
-        modelId = null,
-        modeId = null,
-        effort = null,
-        explicitChoice = false,
         role = RoleSend.Inherit,
         agentConfigId = null,
-        configOptionValues = emptyMap(),
         persist = true,
         phase = phase,
         guide = guide,
@@ -712,5 +707,32 @@ class SessionOutboxTest {
         assertNotNull(outbox.record(testScope, "s1"))
         outbox.acknowledge(testScope, "s1", emptySet(), setOf("uncertain-turn"), transcriptLoaded = true)
         assertNull(outbox.record(testScope, "s1"))
+    }
+
+    @Test fun persistedRunConfigRoundTripsFieldUpdatesAndDecodesLegacyRecords() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val storage = MemoryStorage()
+        fun outbox() = SessionOutbox(
+            storage = storage,
+            tasks = CoroutineScope(dispatcher),
+            catalog = MutableStateFlow(CatalogState()),
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> RuntimeResult.Sent("not_sent", null) },
+        )
+        val expected = app.lody.android.runtime.TurnRunConfig(
+            model = app.lody.android.runtime.FieldUpdate.Set("gpt-5-mini"),
+            effort = app.lody.android.runtime.FieldUpdate.Clear,
+            modeId = "read-only",
+            reasoningEffortConfigId = "reasoning_effort",
+            configOptionValues = mapOf("verbosity" to "concise", "web_search" to true),
+        )
+        outbox().submit(record("waiting", "rc-turn").copy(runConfig = expected))
+        assertEquals(expected, outbox().record(testScope, "s1")?.runConfig)
+
+        // Legacy persisted record with explicitChoice=false must decode as pure inherit (no overrides).
+        val key = outbox().key(testScope, "s1")
+        storage.entries[key] = """{"accountId":"account","workspaceId":"workspace","sessionId":"s1","turnId":"legacy-turn","text":"hi","at":"2026-01-01T00:00:00Z","machineId":"m1","cliType":"builtin","agentType":"claude","modelId":"stale","effort":"low","explicitChoice":false,"phase":"waiting"}"""
+        assertEquals(app.lody.android.runtime.TurnRunConfig(), outbox().record(testScope, "s1")?.runConfig)
     }
 }

@@ -319,7 +319,8 @@ object CreateSessionModel {
     fun optionValues(
         capability: CreationCapability?, roleOptions: Map<String, Any>, modelId: String?, plan: Boolean?, fast: Boolean?,
         permission: Pair<String, String>? = null,
-    ): Map<String, Any> = roleOptions + listOfNotNull(
+        extraOptions: Map<String, Any> = emptyMap(),
+    ): Map<String, Any> = roleOptions + extraOptions + listOfNotNull(
         permission,
         plan?.let { capability?.planValue(it) },
         fast?.let { capability?.fastValue(it, modelId) },
@@ -340,12 +341,9 @@ object CreateSessionModel {
         }.sortedWith(compareBy<RoleItem, String>(String.CASE_INSENSITIVE_ORDER) { it.role.name }.thenBy { it.role.id })
     }
 
-    private fun effortKeys(effortId: String?): List<String> =
-        listOfNotNull(effortId?.takeIf { it.isNotBlank() }, EFFORT_OPTION, "effort").distinct()
-
     fun roleChoice(target: AgentRoleTarget, effortId: String? = null): RoleChoice {
         val pinned = target.runConfig
-        val keys = effortKeys(effortId)
+        val keys = app.lody.android.runtime.reasoningEffortOptionKeys(effortId)
         val effort = keys.firstNotNullOfOrNull { pinned.options[it] as? String }
         return RoleChoice(pinned.modelId, pinned.modeId, effort, pinned.options - keys.toSet())
     }
@@ -367,7 +365,7 @@ object CreateSessionModel {
         val pinned = item.target.runConfig
         if (pinned.modelId != null && pinned.modelId != modelId) return false
         if (pinned.modeId != null && pinned.modeId != modeId) return false
-        val keys = effortKeys(effortId)
+        val keys = app.lody.android.runtime.reasoningEffortOptionKeys(effortId)
         val pinnedEffort = keys.firstNotNullOfOrNull { pinned.options[it] }
         val selectedEffort = effort?.takeIf { it.isNotBlank() }
             ?: keys.firstNotNullOfOrNull { key -> options?.get(key)?.takeUnless { it is String && it.isBlank() } }

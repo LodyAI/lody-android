@@ -284,10 +284,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var queueRemovalJob by remember(id, scope) { mutableStateOf<Job?>(null) }
     var inspectingQueued by remember(id, scope) { mutableStateOf<QueuedMessage?>(null) }
     var readableSnapshot by remember(id, scope) { mutableStateOf<SessionSnapshot?>(null) }
-    // The latest user turn's run config, from the session snapshot (iOS `composerJSON`).
+    // Cohesive composer run-config state (snapshot baseline, transcript fallback, turn-fenced edits).
     val usageState = remember(id, scope) { mutableStateOf<app.lody.android.runtime.SessionUsage?>(null) }
-    var snapshotChoice by remember(id, scope) { mutableStateOf<RunChoice?>(null) }
-    var snapshotTurnKey by remember(id, scope) { mutableStateOf<String?>(null) }
+    var composerConfig by remember(id, scope) { mutableStateOf(SessionComposerConfigState()) }
+    val isQueueEditing by rememberUpdatedState(queueEdit != null)
     // The session's managed web preview candidate (runtime session `preview`).
     var browserCandidate by remember(id, scope) { mutableStateOf<BrowserPreview?>(null) }
     val entriesState = remember(id, scope) { mutableStateOf(emptyList<ChatEntry>()) }
@@ -496,8 +496,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                         optimisticQueueRemovals = pruned
                     }
                 }
-                snapshotChoice = snapshot.composer
-                snapshotTurnKey = snapshot.composerTurnKey
+                composerConfig = composerConfig.onSnapshot(snapshot, queueEditing = isQueueEditing)
                 browserCandidate = snapshot.preview
                 usageState.value = snapshot.usage
                 historyHasMore = snapshot.historyHasMore
@@ -721,50 +720,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         MachinePanelData(details?.ownerUserId?.let { members[it] }, details?.shared, online)
     }
     val capability = session?.let { options?.capability(it.machineId, it.cliType, it.agentType, it.agentConfigId) }
-    var chosen by rememberSaveable(id) { mutableStateOf(false) }
-    var latestTurnKey by rememberSaveable(id) { mutableStateOf<String?>(null) }
-    var chosenModel by rememberSaveable(id) { mutableStateOf<String?>(null) }
-    var chosenEffort by rememberSaveable(id) { mutableStateOf<String?>(null) }
-    var chosenMode by rememberSaveable(id) { mutableStateOf<String?>(null) }
-    // Agent switches (Plan, Fast, pinned Role options, permission selectors) the reader changed.
-    var chosenOptions by remember(id) { mutableStateOf<Map<String, Any>>(emptyMap()) }
-    val pendingExplicit = outboxRecord?.takeIf { it.explicitChoice && it.phase !in setOf("sent", "queued") }
-    val rawModelId = when {
-        chosen -> chosenModel
-        pendingExplicit != null -> pendingExplicit.modelId
-        else -> snapshotChoice?.modelId
-    }
-    val rawEffort = when {
-        chosen -> chosenEffort
-        pendingExplicit != null -> pendingExplicit.effort
-        else -> snapshotChoice?.effort
-    }
-    val modeId = when {
-        chosen -> chosenMode
-        pendingExplicit != null -> pendingExplicit.modeId
-        else -> snapshotChoice?.modeId
-    }
-    val optionValues = when {
-        chosen -> chosenOptions
-        pendingExplicit != null -> pendingExplicit.configOptionValues
-        else -> snapshotChoice?.configOptionValues.orEmpty()
-    }
-    val modelId = capability?.chosenModelId(rawModelId, optionValues) ?: rawModelId
-    val effort = capability?.chosenEffort(rawEffort, optionValues) ?: rawEffort
-    val permission = capability?.permissionMode(modeId, optionValues)
-    val choose: (model: String?, effort: String?, mode: String?) -> Unit = { m, e, o ->
-        val base = if (!chosen) optionValues else chosenOptions
-        val dropKeys = buildSet {
-            capability?.effectiveReasoningEffortConfigId?.let(::add)
-            if (m != modelId) capability?.effectiveModelOptionId?.let(::add)
-        }
-        chosenOptions = base - dropKeys
-        chosenModel = m; chosenEffort = e; chosenMode = o; chosen = true
-    }
-    val chooseOption: (String, Any) -> Unit = { key, value ->
-        if (!chosen) { chosenModel = modelId; chosenEffort = effort; chosenMode = modeId; chosenOptions = optionValues; chosen = true }
-        chosenOptions = chosenOptions + (key to value)
-    }
+    val pendingOverride = outboxRecord?.takeIf { it.runConfig.hasOverrides && it.phase !in setOf("sent", "queued") }?.runConfig
+    val resolvedConfig = composerConfig.resolve(
+        isDraftTab = isDraftTab,
+        catalogModelName = session?.modelName,
+        pendingOverride = pendingOverride,
+        capability = capability,
+    )
+    val modelId = resolvedConfig.model.valueOrNull
+    val effort = resolvedConfig.effort.valueOrNull
+    val modeId = resolvedConfig.mode.valueOrNull
+    val optionValues = resolvedConfig.optionValues
     // Agent Roles (web session composer): only those bound to this conversation's computer and
     // agent config; the agent itself never changes here. The picked Role (or explicit None)
     // and any unsent local knob override hold until a newer turn lands.
@@ -786,22 +752,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { }
     }
-    val durableRole = SessionRoles.durable(snapshotChoice)
-    var pickedRole by remember(id) { mutableStateOf<SessionRoles.Pick?>(null) }
-    val durableMcpIds = snapshotChoice?.mcpServerIds
-    var pickedMcpIds by remember(id) { mutableStateOf<List<String>?>(null) }
-    LaunchedEffect(snapshotTurnKey, queueEdit) {
-        if (queueEdit == null && snapshotTurnKey != latestTurnKey) {
-            if (latestTurnKey != null || (chosen && snapshotTurnKey != null)) {
-                chosen = false
-                pickedRole = null
-                pickedMcpIds = null
-            }
-            latestTurnKey = snapshotTurnKey
-        }
-    }
-    LaunchedEffect(durableRole, queueEdit) { if (queueEdit == null && !chosen) pickedRole = null }
-    LaunchedEffect(durableMcpIds) { pickedMcpIds = null }
+    val durableRole = composerConfig.durableRole
+    val durableMcpIds = composerConfig.durableMcpIds
     val machineAgents = remember(options, session?.machineId) {
         options?.agents?.filter { it.machineId == session?.machineId }.orEmpty()
     }
@@ -809,18 +761,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         if (isDraftTab) SessionRoles.machineItems(roles.orEmpty(), it.machineId, options?.agents.orEmpty())
         else SessionRoles.items(roles.orEmpty(), it.machineId, it.agentConfigId, options?.agents.orEmpty())
     }.orEmpty()
-    val runChoice = SessionRoles.Choice(modelId, effort, modeId, optionValues)
-    val activeRole = SessionRoles.active(roleItems, pickedRole, durableRole, resolvedAgentConfigId, runChoice, capability?.reasoningEffortConfigId)
+    val runChoice = resolvedConfig.roleChoice
+    val activeRole = SessionRoles.active(roleItems, composerConfig.pickedRole, durableRole, resolvedAgentConfigId, runChoice, capability?.reasoningEffortConfigId)
     val pickAgent: (String) -> Unit = pick@{ agentId ->
         if (!isDraftTab || session == null || onUpdateDraftTab == null) return@pick
         val next = machineAgents.firstOrNull { it.id == agentId } ?: return@pick
         if (next.id == resolvedAgentConfigId && next.cliType == session.cliType && next.agentType == session.agentType) return@pick
         onUpdateDraftTab(session.copy(agentConfigId = next.id, cliType = next.cliType, agentType = next.agentType))
-        chosenModel = null; chosenEffort = null; chosenMode = null; chosenOptions = emptyMap(); chosen = false
-        pickedRole = null
+        composerConfig = composerConfig.onAgentSwitched()
     }
     val pickRole: (String?) -> Unit = pick@{ roleId ->
-        if (roleId == null) { pickedRole = SessionRoles.Pick.None; return@pick }
+        if (roleId == null) { composerConfig = composerConfig.pickRole(SessionRoles.Pick.None); return@pick }
         val item = roleItems.firstOrNull { it.role.id == roleId && it.unavailable == null } ?: return@pick
         if (isDraftTab && session != null && onUpdateDraftTab != null) {
             val targetAgent = machineAgents.firstOrNull { it.id == item.target.agentConfigId } ?: return@pick
@@ -829,13 +780,16 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             }
             val targetCap = options?.capability(targetAgent)
             val next = app.lody.android.create.CreateSessionModel.roleChoice(item.target, targetCap?.reasoningEffortConfigId)
-            chosenModel = next.modelId; chosenEffort = next.effort; chosenMode = next.modeId; chosenOptions = next.options; chosen = true
-            pickedRole = SessionRoles.Pick.Role(roleId)
+            composerConfig = composerConfig.pickRole(
+                SessionRoles.Pick.Role(roleId),
+                SessionComposerEdits.fromExplicit(next.modelId, next.effort, next.modeId, next.options),
+            )
             return@pick
         }
-        val next = SessionRoles.apply(item, runChoice, capability)
-        chosenModel = next.modelId; chosenEffort = next.effort; chosenMode = next.modeId; chosenOptions = next.options; chosen = true
-        pickedRole = SessionRoles.Pick.Role(roleId)
+        composerConfig = composerConfig.pickRole(
+            SessionRoles.Pick.Role(roleId),
+            composerConfig.edits.withRoleApplied(item, runChoice, capability),
+        )
     }
     var runConfig by remember(id) { mutableStateOf(false) }
     // Workspace MCP servers & per-turn selection: existing sessions keep their persisted selection
@@ -858,13 +812,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val persistedMcpIds = outboxRecord?.mcpServerIds ?: durableMcpIds
     val selectedMcpIds = SessionMcpSelection.resolveSelected(
         catalog = mcpCatalog,
-        override = pickedMcpIds,
+        override = composerConfig.pickedMcpIds,
         persisted = persistedMcpIds,
         existingSession = !isDraftTab,
         projectId = session?.projectId,
     )
     val sendMcpServerIds: List<String>? = when {
-        pickedMcpIds != null -> selectedMcpIds
+        composerConfig.pickedMcpIds != null -> selectedMcpIds
         isDraftTab -> if (mcpCatalog != null) selectedMcpIds else null
         persistedMcpIds != null -> selectedMcpIds
         else -> null
@@ -1159,9 +1113,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             val baseRequest = CreateRequest(
                 sessionId = id, turnId = turnId, projectId = session.projectId, machineId = session.machineId,
                 agentConfigId = agentConfigId, text = text, branch = null, worktree = false,
-                modelId = modelId, modeId = modeId, effort = effort,
+                modelId = composerConfig.edits.model.valueOrNull,
+                modeId = composerConfig.edits.modeId,
+                effort = composerConfig.edits.effort.valueOrNull,
                 agentRoleId = activeRole?.role?.id,
-                configOptionValues = if (chosen) chosenOptions else emptyMap(),
+                configOptionValues = composerConfig.edits.editedOptions,
                 displayText = shownText, displayReferences = shownRefs,
                 parentSessionId = parentId,
                 mcpServerIds = sendMcpServerIds,
@@ -1195,7 +1151,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
         // Pictures keep their picked bytes so the waiting bubble draws them before upload ends.
         val shown = files.map { it.preview() }
-        val explicit = chosen || pendingExplicit != null
+        val sendConfig = composerConfig.buildSendConfig(pendingOverride, capability)
         val accepted = application.sessionOutbox.submit(
             SessionOutbox.Record(
                 scope = scope,
@@ -1212,21 +1168,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 cliType = session.cliType!!,
                 agentType = session.agentType!!,
                 resume = session.resume,
-                modelId = if (explicit) modelId else null,
-                modeId = if (explicit) modeId else null,
-                effort = if (explicit) effort else null,
-                explicitChoice = explicit,
-                role = SessionRoles.send(roles != null, activeRole, pickedRole, durableRole),
+                runConfig = sendConfig,
+                role = SessionRoles.send(roles != null, activeRole, composerConfig.pickedRole, durableRole),
                 agentConfigId = session.agentConfigId,
-                configOptionValues = if (explicit) optionValues else emptyMap(),
                 mcpServerIds = sendMcpServerIds,
                 persist = persistDraft,
-                reasoningEffortConfigId = if (explicit) capability?.reasoningEffortConfigId else null,
             ),
         )
         if (!accepted) return
-        chosen = false
-        pickedMcpIds = null
+        composerConfig = composerConfig.onSubmitted()
         onAccepted()
     }
     // Failure rows (iOS `ChatErrorCell`): Retry continues the latest recoverable failure with
@@ -1391,16 +1341,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val queueSteerFailed = stringResource(R.string.chat_queue_steer_failed)
 
     fun restoreStashedRunConfig(stash: ComposerRunConfigStash) {
-        chosenModel = stash.modelId
-        chosenEffort = stash.effort
-        chosenMode = stash.modeId
-        chosenOptions = stash.optionValues
-        chosen = stash.chosen
-        pickedRole = when {
-            !stash.rolePicked -> null
-            stash.pickedRole != null -> SessionRoles.Pick.Role(stash.pickedRole)
-            else -> SessionRoles.Pick.None
-        }
+        composerConfig = composerConfig.restoreFromQueueEdit(stash)
     }
 
     fun restoreStashedComposer(edit: QueueEditState) {
@@ -1607,23 +1548,18 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 val stashedField = field
                                 val stashedAttachments = attachments
                                 val stashedQuotes = quotes
-                                val stash = ComposerRunConfigStash(
-                                    modelId = chosenModel,
-                                    effort = chosenEffort,
-                                    modeId = chosenMode,
-                                    optionValues = chosenOptions,
-                                    pickedRole = (pickedRole as? SessionRoles.Pick.Role)?.id,
-                                    rolePicked = pickedRole != null,
-                                    chosen = chosen,
-                                )
+                                val stash = composerConfig.stashForQueueEdit()
                                 val applied = applyQueuedRunConfig(item.runConfig, modelId, effort, modeId, optionValues)
                                 val itemRoleId = item.runConfig?.agentRoleId
-                                chosenModel = applied.first
-                                chosenEffort = applied.second
-                                chosenMode = applied.third
-                                chosenOptions = applied.fourth
-                                chosen = true
-                                pickedRole = if (itemRoleId != null) SessionRoles.Pick.Role(itemRoleId) else SessionRoles.Pick.None
+                                composerConfig = composerConfig.enterQueueEdit(
+                                    edits = SessionComposerEdits.fromExplicit(
+                                        modelId = applied.first,
+                                        effort = applied.second,
+                                        modeId = applied.third,
+                                        options = applied.fourth,
+                                    ),
+                                    roleId = itemRoleId,
+                                )
                                 prompt = item.editText
                                 field = androidx.compose.ui.text.input.TextFieldValue(
                                     item.editText,
@@ -2667,11 +2603,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                         },
                                     )
                                 }
-                                val displayModelId = capability?.resolvedModelId(rawModelId, optionValues)
-                                val modelName = capability?.models?.firstOrNull { it.id == displayModelId }?.name ?: displayModelId ?: session?.modelName ?: agentName
-                                val displayEffort = capability?.resolvedEffort(rawModelId, rawEffort, optionValues) ?: effort?.takeIf { !it.equals("default", ignoreCase = true) }
-                                val displayModeId = permission?.value ?: modeId
-                                val displayModeLabel = permission?.options?.firstOrNull { it.id == permission.value }?.name ?: capability?.modes?.firstOrNull { it.id == modeId }?.name
+                                val modelName = resolvedConfig.chipModelName ?: agentName
+                                val displayEffort = resolvedConfig.chipEffortLabel
+                                val displayModeId = resolvedConfig.mode.valueOrNull
+                                val displayModeLabel = resolvedConfig.mode.labelOrNull
                                 if (quotaNotice != null) Text(
                                     quotaNotice,
                                     style = LodyTheme.typography.footnote,
@@ -2694,7 +2629,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     field,
                                     usageProvider = {
                                         val currentUsage = usageState.value
-                                        if (chosen && modelId != currentUsage?.modelId) currentUsage?.copy(quota = null) else currentUsage
+                                        if (composerConfig.edits.model.isEdited && modelId != currentUsage?.modelId) currentUsage?.copy(quota = null) else currentUsage
                                     },
                                     onPromptChange = { if (it.text.length <= 32000) { field = app.lody.android.chat.MentionPresentation.edit(field, it); prompt = field.text } },
                                     onFocusChange = { composerFocused = it },
@@ -2711,8 +2646,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     face = listOfNotNull(modelName, displayEffort),
                                     mode = displayModeId,
                                     modeLabel = displayModeLabel,
-                                    plan = capability?.planOn(optionValues) == true,
-                                    fast = capability?.fastOn(optionValues, modelId) == true,
+                                    plan = resolvedConfig.planOn == true,
+                                    fast = resolvedConfig.fastOn == true,
                                     onRunConfig = if (session != null) ({ runConfig = true }) else null,
                                     stoppable = runningTurn != null && controlReady,
                                     stopping = stopping,
@@ -2723,7 +2658,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     onPickFiles = { filePicker.launch(arrayOf("*/*")) },
                                     mcp = if (queueEdit != null) null else composerMcpState,
                                     onToggleMcpServer = { serverId ->
-                                        pickedMcpIds = SessionMcpSelection.toggled(selectedMcpIds, serverId)
+                                        composerConfig = composerConfig.pickMcp(SessionMcpSelection.toggled(selectedMcpIds, serverId))
                                     },
                                     onRemoveAttachment = { removed ->
                                         val dropped = attachments.filter { it.id == removed }
@@ -3014,8 +2949,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             agentLabel = options?.agents?.firstOrNull { it.id == session?.agentConfigId }?.name ?: agentName.takeIf { it.isNotBlank() },
             roleName = rc?.agentRoleId?.let { rid -> roleItems.firstOrNull { it.role.id == rid }?.role?.name ?: rid },
             modelLabel = rcModelId?.let { mid -> capability?.models?.firstOrNull { it.id == mid }?.name ?: mid },
-            reasoningLabel = rc?.effort?.takeIf { !it.equals("default", ignoreCase = true) },
-            modeLabel = rcModeId?.let { mid -> (permission?.options ?: capability?.modes.orEmpty()).firstOrNull { it.id == mid }?.name ?: mid },
+            reasoningLabel = rc?.effort?.takeIf { !it.equals("default", ignoreCase = true) }?.let { capability?.effortLabel(it) ?: it },
+            modeLabel = rcModeId?.let { mid -> resolvedConfig.modeOptions.firstOrNull { it.id == mid }?.name ?: mid },
             planOn = rc?.configOptionValues?.let { capability?.planOn(it) == true } ?: false,
             fastOn = rc?.configOptionValues?.let { capability?.fastOn(it, rcModelId) == true } ?: false,
         )
@@ -3040,13 +2975,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = colors.bgBase,
         ) {
-            // Web's mobile run-config sheet in a conversation: Role, the conversation's Agent
-            // (locked), Model, Reasoning, Mode, then the Plan and Fast switches when offered.
-            val reasons = mapOf(
-                app.lody.android.create.CreateSessionModel.RoleUnavailable.Machine to stringResource(R.string.create_role_unavailable_machine),
-                app.lody.android.create.CreateSessionModel.RoleUnavailable.Agent to stringResource(R.string.create_role_unavailable_agent),
-                app.lody.android.create.CreateSessionModel.RoleUnavailable.Offline to stringResource(R.string.create_role_unavailable_offline),
-            )
             val agent = options?.agents?.firstOrNull { it.id == resolvedAgentConfigId }
             val agentOptions = sessionAgentPickerOptions(
                 isDraftTab = isDraftTab,
@@ -3056,53 +2984,45 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 fallbackCliType = session.cliType.orEmpty(),
                 fallbackAgentType = session.agentType.orEmpty(),
             )
-            app.lody.android.create.RunConfigSheet(
-                rows = buildList {
-                    if (roles != null) {
-                        add(app.lody.android.create.RunConfigRow(RUN_ROLE, stringResource(R.string.create_role),
-                            // An empty glyph keeps None's title in line with the Roles' emoji.
-                            listOf(app.lody.android.create.PickerOption(RUN_ROLE_NONE, stringResource(R.string.create_role_none), activeRole == null, emoji = "")) +
-                                roleItems.map { item ->
-                                    app.lody.android.create.PickerOption(item.role.id, item.role.name, item.role.id == activeRole?.role?.id,
-                                        subtitle = item.unavailable?.let { reasons.getValue(it) }.orEmpty(),
-                                        disabled = item.unavailable != null, emoji = item.role.emoji)
-                                }))
-                    }
-                    add(app.lody.android.create.RunConfigRow(
-                        RUN_AGENT,
-                        stringResource(R.string.create_agent),
-                        agentOptions,
-                        locked = !(isDraftTab && machineAgents.isNotEmpty()),
-                    ))
-                    val selectedModelOptionId = capability?.selectedModelOptionId(rawModelId, optionValues) ?: modelId
-                    capability?.models?.takeIf { it.isNotEmpty() }?.let { models ->
-                        add(app.lody.android.create.RunConfigRow(RUN_MODEL, stringResource(R.string.create_model), models.map { app.lody.android.create.PickerOption(it.id, it.name, it.id == selectedModelOptionId) }))
-                    }
-                    capability?.effortsFor(rawModelId, optionValues)?.takeIf { it.isNotEmpty() }?.let { efforts ->
-                        add(app.lody.android.create.RunConfigRow(RUN_EFFORT, stringResource(R.string.create_effort), efforts.map { app.lody.android.create.PickerOption(it, it, it == effort) }))
-                    }
-                    (permission?.options ?: capability?.modes.orEmpty()).takeIf { it.isNotEmpty() }?.let { modes ->
-                        val activeMode = permission?.value ?: modeId
-                        add(app.lody.android.create.RunConfigRow(RUN_MODE, stringResource(R.string.create_mode), modes.map { app.lody.android.create.PickerOption(it.id, it.name, it.id == activeMode) }))
-                    }
-                    capability?.planOn(optionValues)?.let { on ->
-                        add(app.lody.android.create.RunConfigRow(RUN_PLAN, stringResource(R.string.run_config_plan), emptyList(), toggle = on))
-                    }
-                    capability?.fastOn(optionValues, modelId)?.let { on ->
-                        add(app.lody.android.create.RunConfigRow(RUN_FAST, stringResource(R.string.run_config_fast), emptyList(), toggle = on))
-                    }
-                },
-                defaultLabel = stringResource(R.string.create_default),
-            ) { row, value ->
-                val on = value == app.lody.android.create.RUN_CONFIG_ON
-                when (row) {
-                    RUN_ROLE -> pickRole(value.takeIf { it != RUN_ROLE_NONE })
-                    RUN_AGENT -> pickAgent(value)
-                    RUN_MODEL -> choose(value, null, modeId)
-                    RUN_EFFORT -> choose(modelId, value, modeId)
-                    RUN_MODE -> if (permission?.configId != null) chooseOption(permission.configId, value) else choose(modelId, effort, value)
-                    RUN_PLAN -> capability?.planValue(on)?.let { (key, setting) -> chooseOption(key, setting) }
-                    RUN_FAST -> capability?.fastValue(on, modelId)?.let { (key, setting) -> chooseOption(key, setting) }
+            app.lody.android.create.ComposerRunConfigSheet(
+                showRole = roles != null,
+                roleItems = roleItems,
+                activeRoleId = activeRole?.role?.id,
+                agentOptions = agentOptions,
+                agentLocked = !(isDraftTab && machineAgents.isNotEmpty()),
+                capability = capability,
+                modelId = resolvedConfig.model.valueOrNull,
+                modelLabel = resolvedConfig.model.labelOrNull,
+                effortId = resolvedConfig.effort.valueOrNull,
+                efforts = capability?.effortsFor(resolvedConfig.model.valueOrNull, optionValues).orEmpty(),
+                modeId = resolvedConfig.mode.valueOrNull,
+                modeOptions = resolvedConfig.modeOptions,
+                extraSelectValues = resolvedConfig.extraSelects.mapValues { (_, field) -> field.valueOrNull },
+                planOn = resolvedConfig.planOn,
+                fastOn = resolvedConfig.fastOn,
+                extraBooleans = resolvedConfig.extraBooleans,
+            ) { action ->
+                when (action) {
+                    is app.lody.android.create.ComposerRunConfigAction.PickRole -> pickRole(action.roleId)
+                    is app.lody.android.create.ComposerRunConfigAction.PickAgent -> pickAgent(action.agentId)
+                    is app.lody.android.create.ComposerRunConfigAction.PickModel ->
+                        composerConfig = composerConfig.edit { it.withModel(action.modelId, resolvedConfig.effort.valueOrNull, capability) }
+                    is app.lody.android.create.ComposerRunConfigAction.PickEffort ->
+                        composerConfig = composerConfig.edit { it.withEffort(action.effort, capability) }
+                    is app.lody.android.create.ComposerRunConfigAction.PickMode ->
+                        composerConfig = composerConfig.edit { it.withMode(action.modeId, resolvedConfig.modeConfigId) }
+                    is app.lody.android.create.ComposerRunConfigAction.TogglePlan ->
+                        capability?.planValue(action.on)?.let { (key, setting) ->
+                            composerConfig = composerConfig.edit { it.withOption(key, setting) }
+                        }
+                    is app.lody.android.create.ComposerRunConfigAction.ToggleFast ->
+                        capability?.fastValue(action.on, modelId)?.let { (key, setting) ->
+                            composerConfig = composerConfig.edit { it.withOption(key, setting) }
+                        }
+                    is app.lody.android.create.ComposerRunConfigAction.PickOption ->
+                        composerConfig = composerConfig.edit { it.withOption(action.optionId, action.value) }
+                    is app.lody.android.create.ComposerRunConfigAction.ToggleOption ->
+                        composerConfig = composerConfig.edit { it.withOption(action.optionId, action.on) }
                 }
             }
         }
@@ -3202,14 +3122,6 @@ internal fun creationPending(record: SessionOutbox.Record?): Boolean =
 
 /** Runtime `not_sent` reason: an earlier Roost input awaits its owner and nothing was written. */
 internal const val PREVIOUS_INPUT_PENDING = "previous_input_pending"
-private const val RUN_ROLE = "role"
-private const val RUN_ROLE_NONE = "__none__"
-private const val RUN_AGENT = "agent"
-private const val RUN_PLAN = "plan"
-private const val RUN_FAST = "fast"
-private const val RUN_MODEL = "model"
-private const val RUN_EFFORT = "effort"
-private const val RUN_MODE = "mode"
 
 private val RunningStatuses = setOf("running", "initializing", "processing", "in_progress", "queued", "requestPermission", "waiting")
 

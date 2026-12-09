@@ -627,6 +627,43 @@ sealed interface TurnItem {
     }
 }
 
+/**
+ * One per-field run-config override on a turn:
+ * - [Inherit] omits the field on the wire so upstream keeps `composerBaseline`.
+ * - [Clear] sends explicit `null` to clear an incompatible inherited field (e.g. effort after model switch).
+ * - [Set] sends a non-blank explicit value.
+ */
+sealed interface FieldUpdate<out T : Any> {
+    data object Inherit : FieldUpdate<Nothing>
+    data object Clear : FieldUpdate<Nothing>
+    data class Set<out T : Any>(val value: T) : FieldUpdate<T>
+
+    val valueOrNull: T? get() = (this as? Set)?.value
+    val isEdited: Boolean get() = this !is Inherit
+}
+
+/** Per-field run-config overrides carried by a turn; the default instance inherits the entire baseline. */
+data class TurnRunConfig(
+    val model: FieldUpdate<String> = FieldUpdate.Inherit,
+    val effort: FieldUpdate<String> = FieldUpdate.Inherit,
+    val modeId: String? = null,
+    val reasoningEffortConfigId: String? = null,
+    val configOptionValues: Map<String, Any> = emptyMap(),
+) {
+    val hasOverrides: Boolean
+        get() = model.isEdited || effort.isEdited || modeId != null || configOptionValues.isNotEmpty()
+
+    companion object {
+        fun fromCreation(request: CreateRequest): TurnRunConfig = TurnRunConfig(
+            model = request.modelId?.takeIf { it.isNotBlank() }?.let { FieldUpdate.Set(it) } ?: FieldUpdate.Inherit,
+            effort = request.effort?.takeIf { it.isNotBlank() }?.let { FieldUpdate.Set(it) } ?: FieldUpdate.Inherit,
+            modeId = request.modeId?.takeIf { it.isNotBlank() },
+            reasoningEffortConfigId = request.reasoningEffortConfigId?.takeIf { it.isNotBlank() },
+            configOptionValues = request.configOptionValues,
+        )
+    }
+}
+
 /** A text turn in an existing conversation; [turnId] is stable so a retry can never duplicate it. */
 data class SendTextRequest(
     val sessionId: String,
@@ -637,24 +674,14 @@ data class SendTextRequest(
     val agentType: String,
     val resume: String? = null,
     val queue: Boolean = false,
-    /**
-     * The composer's run config once the reader changed it ([explicitChoice]): then a null model
-     * or effort clears it to the agent default (iOS `sendChoice`); otherwise every field is
-     * omitted and upstream keeps the session's previous one. A null mode always keeps it.
-     */
-    val modelId: String? = null,
-    val modeId: String? = null,
-    val effort: String? = null,
-    val reasoningEffortConfigId: String? = null,
-    val explicitChoice: Boolean = false,
+    /** Per-field composer run-config overrides; untouched fields stay [FieldUpdate.Inherit] so upstream keeps the session baseline. */
+    val runConfig: TurnRunConfig = TurnRunConfig(),
     /** Uploaded attachment blocks (`image` / `file`, server references only), in order. */
     val attachments: List<org.json.JSONObject> = emptyList(),
     /** The turn's Agent Role (web session composer); [RoleSend.Inherit] omits it. */
     val role: RoleSend = RoleSend.Inherit,
     /** The session's own Agent Config, which a Role must be bound to. */
     val agentConfigId: String? = null,
-    /** Agent switches the reader changed (Plan, Fast); empty sends none. */
-    val configOptionValues: Map<String, Any> = emptyMap(),
     /** Steer the running reply instead of queueing (the "Guide" preference, when the agent can steer). */
     val guide: Boolean = false,
     /** Quote cards, in order; the runtime appends them after [text] in the Web wire format. */

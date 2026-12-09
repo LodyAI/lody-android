@@ -127,18 +127,13 @@ class SessionOutbox internal constructor(
         val cliType: String,
         val agentType: String,
         val resume: String?,
-        val modelId: String?,
-        val modeId: String?,
-        val effort: String?,
-        val explicitChoice: Boolean,
+        val runConfig: TurnRunConfig = TurnRunConfig(),
         val role: RoleSend,
         val agentConfigId: String?,
-        val configOptionValues: Map<String, Any>,
         val mcpServerIds: List<String>? = null,
         val persist: Boolean,
         val phase: String = "waiting",
         val reason: String? = null,
-        val reasoningEffortConfigId: String? = null,
         val rpcAccepted: Boolean? = null,
         /** The create write this record opens; null once the runtime answered `created` (iOS `send.creation`). */
         val creation: Creation? = null,
@@ -296,14 +291,9 @@ class SessionOutbox internal constructor(
             cliType = request.cliType.orEmpty(),
             agentType = request.agentType.orEmpty(),
             resume = null,
-            modelId = request.modelId,
-            modeId = request.modeId,
-            effort = request.effort,
-            reasoningEffortConfigId = request.reasoningEffortConfigId,
-            explicitChoice = true,
+            runConfig = TurnRunConfig.fromCreation(request),
             role = request.agentRoleId?.let { RoleSend.Role(it) } ?: RoleSend.Inherit,
             agentConfigId = request.agentConfigId,
-            configOptionValues = request.configOptionValues,
             mcpServerIds = request.mcpServerIds,
             persist = true,
             phase = "waiting",
@@ -774,15 +764,10 @@ class SessionOutbox internal constructor(
             agentType = record.agentType,
             resume = record.resume,
             queue = queue,
-            modelId = record.modelId,
-            modeId = if (record.explicitChoice) record.modeId else null,
-            effort = record.effort,
-            reasoningEffortConfigId = record.reasoningEffortConfigId,
-            explicitChoice = record.explicitChoice,
+            runConfig = record.runConfig,
             attachments = record.attachmentBlocks.ifEmpty { blocks },
             role = record.role,
             agentConfigId = record.agentConfigId,
-            configOptionValues = record.configOptionValues,
             guide = guide,
             quotes = record.quotes,
             mcpServerIds = record.mcpServerIds,
@@ -847,11 +832,11 @@ class SessionOutbox internal constructor(
         text = text,
         branch = creation.branch,
         worktree = creation.worktree,
-        modelId = modelId,
-        modeId = modeId,
-        effort = effort,
+        modelId = runConfig.model.valueOrNull,
+        modeId = runConfig.modeId,
+        effort = runConfig.effort.valueOrNull,
         agentRoleId = (role as? RoleSend.Role)?.id,
-        configOptionValues = configOptionValues,
+        configOptionValues = runConfig.configOptionValues,
         attachments = attachmentBlocks,
         displayText = shownText.takeIf { it.isNotEmpty() },
         displayReferences = shownReferences,
@@ -860,7 +845,7 @@ class SessionOutbox internal constructor(
         title = creation.title.takeIf { it.isNotBlank() },
         cliType = cliType,
         agentType = agentType,
-        reasoningEffortConfigId = reasoningEffortConfigId,
+        reasoningEffortConfigId = runConfig.reasoningEffortConfigId,
     )
 
     /** The first turn's project MCP default key (iOS `projectMcpKey`); a Tab or group has none. */
@@ -941,11 +926,14 @@ class SessionOutbox internal constructor(
         put("cliType", record.cliType)
         put("agentType", record.agentType)
         if (record.resume != null) put("resume", record.resume)
-        if (record.modelId != null) put("modelId", record.modelId)
-        if (record.modeId != null) put("modeId", record.modeId)
-        if (record.effort != null) put("effort", record.effort)
-        if (record.reasoningEffortConfigId != null) put("reasoningEffortConfigId", record.reasoningEffortConfigId)
-        put("explicitChoice", record.explicitChoice)
+        val rc = record.runConfig
+        rc.model.valueOrNull?.let { put("modelId", it) }
+        rc.modeId?.let { put("modeId", it) }
+        rc.effort.valueOrNull?.let { put("effort", it) }
+        rc.reasoningEffortConfigId?.let { put("reasoningEffortConfigId", it) }
+        put("explicitChoice", rc.hasOverrides)
+        if (rc.model is FieldUpdate.Clear) put("clearModel", true)
+        if (rc.effort is FieldUpdate.Clear) put("clearEffort", true)
         when (val r = record.role) {
             RoleSend.Inherit -> put("roleKind", "inherit")
             RoleSend.None -> put("roleKind", "none")
@@ -953,7 +941,7 @@ class SessionOutbox internal constructor(
         }
         if (record.agentConfigId != null) put("agentConfigId", record.agentConfigId)
         val options = JSONObject()
-        for ((optKey, optValue) in record.configOptionValues) {
+        for ((optKey, optValue) in rc.configOptionValues) {
             if (optValue is Boolean || optValue is String) options.put(optKey, optValue)
         }
         put("configOptionValues", options)
@@ -1050,6 +1038,30 @@ class SessionOutbox internal constructor(
         val mcpServerIds = json.optJSONArray("mcpServerIds")?.let { arr ->
             (0 until arr.length()).mapNotNull { (arr.opt(it) as? String)?.takeIf { id -> id.isNotBlank() } }
         }
+        val explicitChoice = json.optBoolean("explicitChoice", false)
+        val rawModel = (json.opt("modelId") as? String)?.takeIf { it.isNotBlank() }
+        val rawEffort = (json.opt("effort") as? String)?.takeIf { it.isNotBlank() }
+        val rawMode = (json.opt("modeId") as? String)?.takeIf { it.isNotBlank() }
+        val rawEffortConfigId = (json.opt("reasoningEffortConfigId") as? String)?.takeIf { it.isNotBlank() }
+        val runConfig = if (!explicitChoice) {
+            TurnRunConfig()
+        } else {
+            TurnRunConfig(
+                model = when {
+                    rawModel != null -> FieldUpdate.Set(rawModel)
+                    json.optBoolean("clearModel", false) -> FieldUpdate.Clear
+                    else -> FieldUpdate.Inherit
+                },
+                effort = when {
+                    rawEffort != null -> FieldUpdate.Set(rawEffort)
+                    json.optBoolean("clearEffort", false) -> FieldUpdate.Clear
+                    else -> FieldUpdate.Inherit
+                },
+                modeId = rawMode,
+                reasoningEffortConfigId = rawEffortConfigId,
+                configOptionValues = options,
+            )
+        }
         val text = json.optString("text")
         return Record(
             scope = RuntimeScope(accountId, workspaceId),
@@ -1067,18 +1079,13 @@ class SessionOutbox internal constructor(
             cliType = cliType,
             agentType = agentType,
             resume = (json.opt("resume") as? String)?.takeIf { it.isNotBlank() },
-            modelId = json.opt("modelId") as? String,
-            modeId = json.opt("modeId") as? String,
-            effort = json.opt("effort") as? String,
-            explicitChoice = json.optBoolean("explicitChoice", false),
+            runConfig = runConfig,
             role = role,
             agentConfigId = (json.opt("agentConfigId") as? String)?.takeIf { it.isNotBlank() },
-            configOptionValues = options,
             mcpServerIds = mcpServerIds,
             persist = true,
             phase = json.optString("phase", "waiting"),
             reason = json.opt("reason") as? String,
-            reasoningEffortConfigId = (json.opt("reasoningEffortConfigId") as? String)?.takeIf { it.isNotBlank() },
             rpcAccepted = if (json.has("rpcAccepted") && !json.isNull("rpcAccepted")) json.optBoolean("rpcAccepted") else null,
             creation = creation,
             session = session,

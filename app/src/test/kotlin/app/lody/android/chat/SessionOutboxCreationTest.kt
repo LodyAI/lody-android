@@ -90,7 +90,7 @@ class SessionOutboxCreationTest {
         assertEquals(blocks, sends.single().attachments)
         assertEquals("builtin", sends.single().cliType)
         assertEquals("claude", sends.single().agentType)
-        assertEquals("reasoning_effort", sends.single().reasoningEffortConfigId)
+        assertEquals("reasoning_effort", sends.single().runConfig.reasoningEffortConfigId)
         assertEquals("m1:project", sends.single().projectMcpKey)
 
         val record = outbox.creationRecord()!!

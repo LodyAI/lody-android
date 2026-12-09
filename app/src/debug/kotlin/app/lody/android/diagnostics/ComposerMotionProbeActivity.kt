@@ -94,7 +94,7 @@ class ComposerMotionProbeActivity : ComponentActivity() {
                                 stashedPrompt = TextFieldValue(""),
                                 stashedAttachments = emptyList(),
                                 stashedQuotes = emptyList(),
-                                stashedRunConfig = ComposerRunConfigStash(null, null, null, emptyMap(), null, false, false),
+                                stashedRunConfig = ComposerRunConfigStash(),
                                 initialModelId = "claude-sonnet-4.5",
                                 initialEffort = "high",
                                 initialModeId = "plan",
@@ -148,7 +148,7 @@ class ComposerMotionProbeActivity : ComponentActivity() {
                                         is QueueRowAction.Edit -> {
                                             val item = action.item
                                             prompt = TextFieldValue(item.editText, androidx.compose.ui.text.TextRange(item.editText.length))
-                                            queueEdit = QueueEditState(item.cid, item.id, action.position, item.attachments, item, stashedPrompt = TextFieldValue(""), stashedAttachments = emptyList(), stashedQuotes = emptyList(), stashedRunConfig = ComposerRunConfigStash(null, null, null, emptyMap(), null, false, false), initialModelId = null, initialEffort = null, initialModeId = null, initialOptionValues = emptyMap(), initialRoleId = null)
+                                            queueEdit = QueueEditState(item.cid, item.id, action.position, item.attachments, item, stashedPrompt = TextFieldValue(""), stashedAttachments = emptyList(), stashedQuotes = emptyList(), stashedRunConfig = ComposerRunConfigStash(), initialModelId = null, initialEffort = null, initialModeId = null, initialOptionValues = emptyMap(), initialRoleId = null)
                                         }
                                         else -> Unit
                                     }

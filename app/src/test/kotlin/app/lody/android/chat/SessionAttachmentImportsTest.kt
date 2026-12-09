@@ -327,13 +327,8 @@ class SessionAttachmentImportsTest {
         cliType = "builtin",
         agentType = "claude",
         resume = null,
-        modelId = null,
-        modeId = null,
-        effort = null,
-        explicitChoice = false,
         role = RoleSend.Inherit,
         agentConfigId = null,
-        configOptionValues = emptyMap(),
         persist = true,
         phase = "waiting",
     )

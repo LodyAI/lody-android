@@ -62,13 +62,8 @@ internal data class ChatQueueRowItem(
 )
 
 internal data class ComposerRunConfigStash(
-    val modelId: String?,
-    val effort: String?,
-    val modeId: String?,
-    val optionValues: Map<String, Any>,
-    val pickedRole: String?,
-    val rolePicked: Boolean,
-    val chosen: Boolean,
+    val edits: SessionComposerEdits = SessionComposerEdits(),
+    val pickedRole: SessionRoles.Pick? = null,
 )
 
 internal data class QueueEditState(
