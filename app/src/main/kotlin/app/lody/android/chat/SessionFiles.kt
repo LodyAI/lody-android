@@ -151,7 +151,16 @@ internal class SessionFileHttp(
         if (expected != null && (expected <= 0 || expected > LIMIT)) throw SessionFileFailure(SessionFileError.TooLarge)
         fun segment(value: String) = SessionAttachmentUploads.segment(value)
         val url = "${app.lody.android.BackendEnvironment.worker}/api/workspaces/${segment(workspace)}/session-files/${segment(session)}/${segment(file.id)}"
-        val request = Request.Builder().url(url).get().header("Authorization", "Bearer $token").build()
+        // Request unmodified raw bytes: OkHttp omits `Accept` by default, which causes Cloudflare's
+        // edge proxy to inject its Web Analytics script into `text/html` attachments and fail the
+        // exact-size integrity check.
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/octet-stream")
+            .header("Cache-Control", "no-transform")
+            .build()
         val call = callFactory.newCall(request)
         val response = suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
@@ -192,7 +201,9 @@ internal class SessionFileHttp(
                 } catch (_: IOException) {
                     target.delete(); throw SessionFileFailure(SessionFileError.Download)
                 }
-                if (count <= 0 || (expected != null && expected != count)) { target.delete(); throw SessionFileFailure(SessionFileError.Download) }
+                if (count <= 0 || (expected != null && expected != count)) {
+                    target.delete(); throw SessionFileFailure(SessionFileError.Download)
+                }
                 target
             }
         }

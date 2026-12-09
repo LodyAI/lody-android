@@ -226,4 +226,67 @@ class SessionAttachmentsTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test fun sessionFileHttpRequestsRawBytesAndEnforcesExactSize() = runTest {
+        var captured: Request? = null
+        fun fakeHttp(respond: (Request) -> Response): SessionFileHttp = SessionFileHttp(
+            callFactory = Call.Factory { request ->
+                captured = request
+                object : Call {
+                    override fun request(): Request = request
+                    override fun execute(): Response = respond(request)
+                    override fun enqueue(responseCallback: Callback) = responseCallback.onResponse(this, respond(request))
+                    override fun cancel() {}
+                    override fun isExecuted(): Boolean = false
+                    override fun isCanceled(): Boolean = false
+                    override fun timeout(): Timeout = Timeout.NONE
+                    override fun clone(): Call = this
+                }
+            },
+        )
+
+        val dir = Files.createTempDirectory("session-file-http-raw").toFile()
+        try {
+            val html = "<!doctype html><html><body>clock</body></html>"
+            val htmlBytes = html.toByteArray(Charsets.UTF_8)
+            val ref = SessionFileRef("f1", "clock.html", transport = "r2", sizeBytes = htmlBytes.size.toLong(), mimeType = "text/html")
+
+            // Exact-size HTML download succeeds and requests raw untransformed bytes so edge proxies
+            // do not inject HTML analytics scripts.
+            val downloaded = fakeHttp { request ->
+                Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_2)
+                    .code(200)
+                    .message("OK")
+                    .body(htmlBytes.toResponseBody("text/html".toMediaType()))
+                    .build()
+            }.download("tok-123", "ws-1", "s-1", ref, dir)
+
+            assertEquals("Bearer tok-123", captured?.header("Authorization"))
+            assertEquals("application/octet-stream", captured?.header("Accept"))
+            assertEquals("no-transform", captured?.header("Cache-Control"))
+            assertEquals(html, downloaded.readText(Charsets.UTF_8))
+
+            // A proxy-inflated body mismatches sizeBytes, deletes the cache file, and fails retryably.
+            val mismatchDir = dir.resolve("mismatch")
+            val err = runCatching {
+                fakeHttp { request ->
+                    val inflated = (html + "<script src=\"beacon.js\"></script>").toByteArray(Charsets.UTF_8)
+                    Response.Builder()
+                        .request(request)
+                        .protocol(Protocol.HTTP_2)
+                        .code(200)
+                        .message("OK")
+                        .body(inflated.toResponseBody("text/html".toMediaType()))
+                        .build()
+                }.download("tok-123", "ws-1", "s-1", ref, mismatchDir)
+            }.exceptionOrNull() as SessionFileFailure
+            assertEquals(SessionFileError.Download, err.error)
+            assertTrue(err.readRetryable)
+            assertFalse("mismatched file must be deleted", mismatchDir.resolve("clock.html").exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
