@@ -298,30 +298,7 @@ open class WebViewRuntime internal constructor(
             ))
         }
         is RuntimeCommand.SendText -> {
-            val request = command.request
-            val payload = JSONObject()
-                .put("sessionId", request.sessionId).put("turnId", request.turnId).put("text", request.text)
-                .put("machineId", request.machineId).put("cliType", request.cliType).put("agentType", request.agentType)
-                .put("queue", request.queue)
-                .put("guide", request.guide)
-            request.resume?.let { payload.put("resume", it) }
-            if (request.explicitChoice) {
-                payload.put("modelId", request.modelId ?: JSONObject.NULL)
-                payload.put("effort", request.effort ?: JSONObject.NULL)
-                request.reasoningEffortConfigId?.let { payload.put("reasoningEffortConfigId", it) }
-            }
-            request.modeId?.let { payload.put("modeId", it) }
-            when (val role = request.role) {
-                RoleSend.Inherit -> Unit
-                RoleSend.None -> payload.put("agentRoleId", JSONObject.NULL)
-                is RoleSend.Role -> payload.put("agentRoleId", role.id).put("agentConfigId", request.agentConfigId)
-            }
-            if (request.configOptionValues.isNotEmpty()) payload.put("configOptionValues", JSONObject(request.configOptionValues))
-            if (request.attachments.isNotEmpty()) payload.put("attachments", JSONArray(request.attachments))
-            if (request.quotes.isNotEmpty()) payload.put("quotes", JSONArray(request.quotes.map { JSONObject().put("id", it.id).put("snapshot", it.snapshot).put("comment", it.comment) }))
-            request.mcpServerIds?.let { payload.put("mcpServerIds", JSONArray(it)) }
-            request.projectMcpKey?.let { payload.put("projectMcpKey", it) }
-            command.billing?.let { payload.put("billingEntitlement", it) }
+            val payload = encodeSendTextPayload(command.request, command.billing)
             val value = call("sendText", JSONArray().put(payload), CommandDeadline.WRITE) as JSONObject
             val rpcAccepted = if (value.has("rpcAccepted") && !value.isNull("rpcAccepted")) value.optBoolean("rpcAccepted") else null
             RuntimeResult.Sent(value.optString("state", "unknown"), value.optString("reason").ifBlank { null }, rpcAccepted)
@@ -444,3 +421,43 @@ internal fun workspaceChangesArgs(sessionId: String, scope: DiffScope?): JSONArr
 /** `fileDiff` arguments; [DiffScope.Branch] sends no `scope` so older machines keep their default. */
 internal fun fileDiffArgs(sessionId: String, path: String, scope: DiffScope?): JSONArray =
     JSONArray().put(sessionId).put(path).apply { scope?.wire?.let { put(it) } }
+
+/** Wire JSON payload for `sendText`: omits [FieldUpdate.Inherit] fields so upstream keeps `composerBaseline`. */
+internal fun encodeSendTextPayload(request: SendTextRequest, billing: JSONObject? = null): JSONObject =
+    JSONObject()
+        .put("sessionId", request.sessionId).put("turnId", request.turnId).put("text", request.text)
+        .put("machineId", request.machineId).put("cliType", request.cliType).put("agentType", request.agentType)
+        .put("queue", request.queue)
+        .put("guide", request.guide)
+        .apply {
+            request.resume?.let { put("resume", it) }
+            val runConfig = request.runConfig
+            when (val model = runConfig.model) {
+                FieldUpdate.Inherit -> Unit
+                FieldUpdate.Clear -> put("modelId", JSONObject.NULL)
+                is FieldUpdate.Set -> put("modelId", model.value)
+            }
+            when (val effort = runConfig.effort) {
+                FieldUpdate.Inherit -> Unit
+                FieldUpdate.Clear -> {
+                    put("effort", JSONObject.NULL)
+                    runConfig.reasoningEffortConfigId?.let { put("reasoningEffortConfigId", it) }
+                }
+                is FieldUpdate.Set -> {
+                    put("effort", effort.value)
+                    runConfig.reasoningEffortConfigId?.let { put("reasoningEffortConfigId", it) }
+                }
+            }
+            runConfig.modeId?.let { put("modeId", it) }
+            when (val role = request.role) {
+                RoleSend.Inherit -> Unit
+                RoleSend.None -> put("agentRoleId", JSONObject.NULL)
+                is RoleSend.Role -> put("agentRoleId", role.id).put("agentConfigId", request.agentConfigId)
+            }
+            if (runConfig.configOptionValues.isNotEmpty()) put("configOptionValues", JSONObject(runConfig.configOptionValues))
+            if (request.attachments.isNotEmpty()) put("attachments", JSONArray(request.attachments))
+            if (request.quotes.isNotEmpty()) put("quotes", JSONArray(request.quotes.map { JSONObject().put("id", it.id).put("snapshot", it.snapshot).put("comment", it.comment) }))
+            request.mcpServerIds?.let { put("mcpServerIds", JSONArray(it)) }
+            request.projectMcpKey?.let { put("projectMcpKey", it) }
+            billing?.let { put("billingEntitlement", it) }
+        }

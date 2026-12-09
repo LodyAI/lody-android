@@ -15,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import app.lody.android.R
 import app.lody.android.create.PickerOption
-import app.lody.android.create.RUN_CONFIG_ON
 import app.lody.android.create.RunConfigRow
 import app.lody.android.create.RunConfigSheet
 import app.lody.android.designsystem.*
@@ -261,26 +260,25 @@ internal fun ProviderEditorScreen(editor: ProviderEditor, catalog: List<Provider
                     title = stringResource(R.string.settings_agent_title_generation),
                     rows = titleSelectors.map { option ->
                         if (option.type == "boolean") {
-                            RunConfigRow(option.id, option.name, emptyList(), toggle = titles[option.id] as? Boolean ?: option.booleanValue ?: false)
+                            RunConfigRow.Switch(option.id, option.name, checked = titles[option.id] as? Boolean ?: option.booleanValue ?: false)
                         } else {
                             val selectedId = titles[option.id] as? String
                             val defaultOption = PickerOption(TITLE_DEFAULT, defaultLabel, selected = selectedId == null)
-                            RunConfigRow(
+                            RunConfigRow.Select(
                                 option.id,
                                 option.name,
                                 listOf(defaultOption) + option.choices.map { PickerOption(it.id, it.name, selected = it.id == selectedId) },
                             )
                         }
                     },
-                    defaultLabel = defaultLabel,
-                ) { rowId, pickedId ->
-                    val option = titleSelectors.find { it.id == rowId } ?: return@RunConfigSheet
-                    titles = when {
-                        option.type == "boolean" -> titles + (rowId to (pickedId == RUN_CONFIG_ON))
-                        pickedId == TITLE_DEFAULT -> titles - rowId
-                        else -> titles + (rowId to pickedId)
-                    }
-                }
+                    emptyLabel = defaultLabel,
+                    onSelect = { rowId, pickedId ->
+                        titles = if (pickedId == TITLE_DEFAULT) titles - rowId else titles + (rowId to pickedId)
+                    },
+                    onToggle = { rowId, on ->
+                        titles = titles + (rowId to on)
+                    },
+                )
             }
         }
         EditorSheet.Usage -> ProviderQuotaSheet(name.ifBlank { base?.name.orEmpty() }, quotas, offline = !machine.online,

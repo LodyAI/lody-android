@@ -183,4 +183,34 @@ class CreationJsonTest {
         assertEquals(RunSelection("codex", null, "auto", null), decoded.machines["m1"])
         assertEquals(RecentRunConfig("m1", RunSelection("codex", "gpt-5"), null, 10L), decoded.recents.single())
     }
+
+    @Test fun dynamicSelectAndBooleanOptionsAndEffortLabelsSurvivePersistence() {
+        val json = JSONObject("""{"capabilities":[
+          {"machineId":"m","agentConfigId":"codex","cliType":"builtin","agentType":"codex",
+           "models":[{"id":"m1","name":"Model 1"},{"id":"m2","name":"Model 2"}],
+           "modes":[{"id":"auto","name":"Auto"}],
+           "reasoningEfforts":{"m1":["low","medium"],"m2":["low","medium","high"]},
+           "configOptions":[
+             {"id":"model","category":"model","currentValue":"m1"},
+             {"id":"reasoning_effort","name":"Reasoning","type":"select","category":"thought_level","currentValue":"low","options":[{"id":"low","name":"Low"},{"id":"medium","name":"Medium"},{"id":"high","name":"High"}]},
+             {"id":"verbosity","name":"Verbosity","type":"select","currentValue":"balanced","options":[{"id":"concise","name":"Concise"},{"id":"balanced","name":"Balanced"}]},
+             {"id":"web_search","name":"Web search","type":"boolean","currentValue":true},
+             {"id":"fast-mode","name":"Fast","type":"boolean","currentValue":false}
+           ]}
+        ]}""")
+        val parsed = CreationJson.options(json)
+        val restored = CreationJson.options(JSONObject(CreationJson.encodeOptions(parsed).toString()))
+        assertEquals(parsed, restored)
+        val cap = restored.capabilities.single()
+        assertEquals("Medium", cap.effortLabel("medium"))
+        assertEquals("low", cap.defaultEffortFor("m1"))
+        assertNull(cap.defaultEffortFor("m2"))
+        assertEquals(listOf("verbosity"), cap.extraSelectOptions.map { it.id })
+        assertEquals("balanced", cap.selectOptionValue(cap.extraSelectOptions.single()))
+        assertNull(cap.selectOptionValue(cap.extraSelectOptions.single(), allowCapabilityDefault = false))
+        assertEquals(listOf("web_search"), cap.extraBooleanSwitches.map { it.id })
+        assertEquals("Web search", cap.extraBooleanSwitches.single().name)
+        assertEquals(true, cap.switchOn(cap.extraBooleanSwitches.single(), emptyMap()))
+        assertNull(cap.switchOn(cap.extraBooleanSwitches.single(), emptyMap(), allowCapabilityDefault = false))
+    }
 }

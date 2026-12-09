@@ -1,0 +1,337 @@
+package app.lody.android.create
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import app.lody.android.R
+import app.lody.android.designsystem.LodyIconSize
+import app.lody.android.designsystem.LodyLayout
+import app.lody.android.designsystem.LodyRadius
+import app.lody.android.designsystem.LodySize
+import app.lody.android.designsystem.LodySpacing
+import app.lody.android.designsystem.LodyTheme
+import app.lody.android.runtime.CreationCapability
+import app.lody.android.runtime.CreationChoice
+
+/**
+ * One row of [RunConfigSheet]:
+ * - [Select]: expandable option list (locked when the row displays a fixed/historical value).
+ * - [Switch]: boolean toggle (e.g. Plan / Fast / dynamic boolean ACP config).
+ */
+internal sealed interface RunConfigRow {
+    val id: String
+    val label: String
+
+    data class Select(
+        override val id: String,
+        override val label: String,
+        val options: List<PickerOption>,
+        val locked: Boolean = false,
+        /** Known display label when the active value is not present in [options] (e.g. historical session value). */
+        val valueLabel: String? = null,
+    ) : RunConfigRow
+
+    data class Switch(
+        override val id: String,
+        override val label: String,
+        val checked: Boolean,
+    ) : RunConfigRow
+}
+
+/** Typed user actions emitted by [ComposerRunConfigSheet] (shared by conversation and new-chat composers). */
+internal sealed interface ComposerRunConfigAction {
+    data class PickRole(val roleId: String?) : ComposerRunConfigAction
+    data class PickAgent(val agentId: String) : ComposerRunConfigAction
+    data class PickModel(val modelId: String) : ComposerRunConfigAction
+    data class PickEffort(val effort: String) : ComposerRunConfigAction
+    data class PickMode(val modeId: String) : ComposerRunConfigAction
+    data class TogglePlan(val on: Boolean) : ComposerRunConfigAction
+    data class ToggleFast(val on: Boolean) : ComposerRunConfigAction
+    data class PickOption(val optionId: String, val value: String) : ComposerRunConfigAction
+    data class ToggleOption(val optionId: String, val on: Boolean) : ComposerRunConfigAction
+}
+
+/**
+ * Shared run-config sheet for both conversation (`ChatScreen`) and new-chat (`CreateSessionScreen`)
+ * composers.
+ *
+ * Invariant: never synthesizes an artificial "Default" / "默认" option or label; unresolved
+ * fields render `"—"` via [RunConfigSheet]'s default `emptyLabel`, while real provider options
+ * whose id/name happens to be `"default"` remain selectable.
+ */
+@Composable
+internal fun ComposerRunConfigSheet(
+    showRole: Boolean,
+    roleItems: List<CreateSessionModel.RoleItem>,
+    activeRoleId: String?,
+    agentOptions: List<PickerOption>,
+    agentLocked: Boolean,
+    capability: CreationCapability?,
+    modelId: String?,
+    modelLabel: String?,
+    effortId: String?,
+    efforts: List<String>,
+    modeId: String?,
+    modeOptions: List<CreationChoice>,
+    extraSelectValues: Map<String, String?>,
+    planOn: Boolean?,
+    fastOn: Boolean?,
+    extraBooleans: Map<String, Boolean?>,
+    recents: List<PickerOption> = emptyList(),
+    onRecent: (String) -> Unit = {},
+    onAction: (ComposerRunConfigAction) -> Unit,
+) {
+    val unavailableReasons = mapOf(
+        CreateSessionModel.RoleUnavailable.Machine to stringResource(R.string.create_role_unavailable_machine),
+        CreateSessionModel.RoleUnavailable.Agent to stringResource(R.string.create_role_unavailable_agent),
+        CreateSessionModel.RoleUnavailable.Offline to stringResource(R.string.create_role_unavailable_offline),
+    )
+    val rows = buildList {
+        if (showRole) {
+            add(
+                RunConfigRow.Select(
+                    id = ROW_ROLE,
+                    label = stringResource(R.string.create_role),
+                    // An empty glyph keeps None's title in line with the Roles' emoji.
+                    options = listOf(PickerOption(ROW_ROLE_NONE, stringResource(R.string.create_role_none), activeRoleId == null, emoji = "")) +
+                        roleItems.map { item ->
+                            PickerOption(
+                                id = item.role.id,
+                                title = item.role.name,
+                                selected = item.role.id == activeRoleId,
+                                subtitle = item.unavailable?.let { unavailableReasons.getValue(it) }.orEmpty(),
+                                disabled = item.unavailable != null,
+                                emoji = item.role.emoji,
+                            )
+                        },
+                ),
+            )
+        }
+        if (agentOptions.isNotEmpty()) {
+            add(
+                RunConfigRow.Select(
+                    id = ROW_AGENT,
+                    label = stringResource(R.string.create_agent),
+                    options = agentOptions,
+                    locked = agentLocked,
+                ),
+            )
+        }
+        val models = capability?.models.orEmpty()
+        val resolvedModelLabel = modelLabel ?: modelId?.let { id -> models.firstOrNull { it.id == id }?.name ?: id }
+        if (models.isNotEmpty() || resolvedModelLabel != null) {
+            add(
+                RunConfigRow.Select(
+                    id = ROW_MODEL,
+                    label = stringResource(R.string.create_model),
+                    options = models.map { PickerOption(it.id, it.name, it.id == modelId) },
+                    locked = models.isEmpty(),
+                    valueLabel = resolvedModelLabel,
+                ),
+            )
+        }
+        val resolvedEffortLabel = effortId?.let { capability?.effortLabel(it) ?: it }
+        if (efforts.isNotEmpty() || resolvedEffortLabel != null) {
+            add(
+                RunConfigRow.Select(
+                    id = ROW_EFFORT,
+                    label = stringResource(R.string.create_effort),
+                    options = efforts.map { PickerOption(it, capability?.effortLabel(it) ?: it, it == effortId) },
+                    locked = efforts.isEmpty(),
+                    valueLabel = resolvedEffortLabel,
+                ),
+            )
+        }
+        val resolvedModeLabel = modeId?.let { id -> modeOptions.firstOrNull { it.id == id }?.name ?: id }
+        if (modeOptions.isNotEmpty() || resolvedModeLabel != null) {
+            add(
+                RunConfigRow.Select(
+                    id = ROW_MODE,
+                    label = stringResource(R.string.create_mode),
+                    options = modeOptions.map { PickerOption(it.id, it.name, it.id == modeId) },
+                    locked = modeOptions.isEmpty(),
+                    valueLabel = resolvedModeLabel,
+                ),
+            )
+        }
+        capability?.extraSelectOptions.orEmpty().forEach { option ->
+            val selected = extraSelectValues[option.id]
+            add(
+                RunConfigRow.Select(
+                    id = "$ROW_OPTION_PREFIX${option.id}",
+                    label = option.name,
+                    options = option.options.map { PickerOption(it.id, it.name, it.id == selected) },
+                    valueLabel = selected?.let { id -> option.options.firstOrNull { it.id == id }?.name ?: id },
+                ),
+            )
+        }
+        planOn?.let { on ->
+            add(RunConfigRow.Switch(ROW_PLAN, stringResource(R.string.run_config_plan), checked = on))
+        }
+        fastOn?.let { on ->
+            add(RunConfigRow.Switch(ROW_FAST, stringResource(R.string.run_config_fast), checked = on))
+        }
+        capability?.extraBooleanSwitches.orEmpty().forEach { option ->
+            extraBooleans[option.id]?.let { on ->
+                add(RunConfigRow.Switch("$ROW_OPTION_PREFIX${option.id}", option.name, checked = on))
+            }
+        }
+    }
+    RunConfigSheet(
+        rows = rows,
+        recents = recents,
+        onRecent = onRecent,
+        onSelect = { rowId, value ->
+            when {
+                rowId == ROW_ROLE -> onAction(ComposerRunConfigAction.PickRole(value.takeIf { it != ROW_ROLE_NONE }))
+                rowId == ROW_AGENT -> onAction(ComposerRunConfigAction.PickAgent(value))
+                rowId == ROW_MODEL -> onAction(ComposerRunConfigAction.PickModel(value))
+                rowId == ROW_EFFORT -> onAction(ComposerRunConfigAction.PickEffort(value))
+                rowId == ROW_MODE -> onAction(ComposerRunConfigAction.PickMode(value))
+                rowId.startsWith(ROW_OPTION_PREFIX) -> onAction(
+                    ComposerRunConfigAction.PickOption(rowId.removePrefix(ROW_OPTION_PREFIX), value),
+                )
+            }
+        },
+        onToggle = { rowId, on ->
+            when {
+                rowId == ROW_PLAN -> onAction(ComposerRunConfigAction.TogglePlan(on))
+                rowId == ROW_FAST -> onAction(ComposerRunConfigAction.ToggleFast(on))
+                rowId.startsWith(ROW_OPTION_PREFIX) -> onAction(
+                    ComposerRunConfigAction.ToggleOption(rowId.removePrefix(ROW_OPTION_PREFIX), on),
+                )
+            }
+        },
+    )
+}
+
+/** Web's run-config sheet as iOS draws it: label + value rows whose options expand in place. */
+@Composable
+internal fun RunConfigSheet(
+    rows: List<RunConfigRow>,
+    emptyLabel: String = "—",
+    title: String = stringResource(R.string.create_run_config),
+    recents: List<PickerOption> = emptyList(),
+    onRecent: (String) -> Unit = {},
+    onSelect: (String, String) -> Unit,
+    onToggle: (String, Boolean) -> Unit = { _, _ -> },
+) {
+    val colors = LodyTheme.colors
+    var open by remember { mutableStateOf<String?>(null) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = LodyLayout.screenPaddingX)
+            .padding(bottom = LodySpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+    ) {
+        Text(
+            title,
+            style = LodyTheme.typography.headline,
+            color = colors.textPrimary,
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = LodySpacing.sm),
+        )
+        if (recents.isNotEmpty()) {
+            Text(
+                stringResource(R.string.create_run_config_recent),
+                style = LodyTheme.typography.footnote,
+                color = colors.textTertiary,
+                modifier = Modifier.padding(horizontal = LodySpacing.xs),
+            )
+            OptionList(recents, null, "", onRecent, null, expandsToContent = true)
+            HorizontalDivider(color = colors.borderSubtle, modifier = Modifier.padding(vertical = LodySpacing.xs))
+        }
+        rows.forEach { row ->
+            when (row) {
+                is RunConfigRow.Switch -> {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = LodySize.controlLg)
+                            .clip(RoundedCornerShape(LodyRadius.md))
+                            .clickable(role = Role.Switch) { onToggle(row.id, !row.checked) }
+                            .padding(horizontal = LodySpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(row.label, style = LodyTheme.typography.subhead, color = colors.textSecondary, modifier = Modifier.weight(1f))
+                        Switch(checked = row.checked, onCheckedChange = { onToggle(row.id, it) })
+                    }
+                }
+                is RunConfigRow.Select -> {
+                    val current = row.options.firstOrNull { it.selected }
+                    val resolvedTitle = current?.title ?: row.valueLabel
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = LodySize.controlLg)
+                            .clip(RoundedCornerShape(LodyRadius.md))
+                            .clickable(enabled = !row.locked && row.options.isNotEmpty(), role = Role.Button) {
+                                open = if (open == row.id) null else row.id
+                            }
+                            .padding(horizontal = LodySpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+                    ) {
+                        Text(row.label, style = LodyTheme.typography.subhead, color = colors.textSecondary, modifier = Modifier.widthIn(min = RunConfigLabelWidth))
+                        if (current != null) OptionMark(current, LodyIconSize.sm)
+                        Text(
+                            resolvedTitle ?: emptyLabel,
+                            style = LodyTheme.typography.body,
+                            color = if (resolvedTitle == null) colors.textTertiary else colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!row.locked && row.options.isNotEmpty()) PopupIndicator()
+                    }
+                    AnimatedVisibility(
+                        open == row.id && row.options.isNotEmpty(),
+                        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                    ) {
+                        OptionList(row.options, null, "", { id -> open = null; onSelect(row.id, id) }, null, expandsToContent = true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val RunConfigLabelWidth = LodySize.controlLg * 2
+private const val ROW_ROLE = "role"
+private const val ROW_ROLE_NONE = "__none__"
+private const val ROW_AGENT = "agent"
+private const val ROW_MODEL = "model"
+private const val ROW_EFFORT = "effort"
+private const val ROW_MODE = "mode"
+private const val ROW_PLAN = "plan"
+private const val ROW_FAST = "fast"
+private const val ROW_OPTION_PREFIX = "opt:"

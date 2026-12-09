@@ -3,7 +3,14 @@ package app.lody.android.runtime
 data class CreationChoice(val id: String, val name: String)
 data class CreationAgent(val id: String, val name: String, val machineId: String, val cliType: String, val agentType: String)
 /** An agent switch the composer may offer (ACP config option); [options] are a select's value ids. */
-data class CreationConfigOption(val id: String, val category: String?, val type: String, val currentValue: Any?, val options: List<String> = emptyList())
+data class CreationConfigOption(
+    val id: String,
+    val category: String?,
+    val type: String,
+    val currentValue: Any?,
+    val options: List<String> = emptyList(),
+    val name: String = id,
+)
 /** A select ACP config option with full display labels (e.g. `_permission` or `category = mode`). */
 data class CreationSelectOption(val id: String, val name: String, val category: String?, val currentValue: String?, val options: List<CreationChoice>)
 data class ResolvedPermissionMode(val options: List<CreationChoice>, val value: String?, val configId: String?)
@@ -16,6 +23,14 @@ private val BuiltinDefaultModeIds = mapOf(
     "codex" to "agent-auto-review",
     "deepseek" to "workspace-write",
 )
+
+/** Canonical config-option keys that may carry a provider's reasoning / thought level. */
+internal fun reasoningEffortOptionKeys(configId: String? = null): List<String> =
+    listOfNotNull(configId?.takeIf { it.isNotBlank() }, "reasoning_effort", "effort", "thought_level").distinct()
+
+/** Suppresses a provider's raw `"default"` sentinel for compact chip faces without erasing real option selection. */
+internal fun String?.withoutDefaultSentinel(): String? =
+    this?.takeIf { !it.equals("default", ignoreCase = true) }
 
 data class CreationCapability(
     val machineId: String,
@@ -36,9 +51,12 @@ data class CreationCapability(
     val modelOptionId: String? = null,
     val permissionOption: CreationSelectOption? = null,
     val modeOption: CreationSelectOption? = null,
+    val effortOption: CreationSelectOption? = null,
+    val extraSelectOptions: List<CreationSelectOption> = emptyList(),
 ) {
     val effectiveReasoningEffortConfigId: String get() = reasoningEffortConfigId ?: "reasoning_effort"
     val effectiveModelOptionId: String get() = modelOptionId ?: "model"
+    val effortOptionKeys: List<String> get() = reasoningEffortOptionKeys(effectiveReasoningEffortConfigId)
 
     fun builtinDefaultModeId(): String? = if (cliType == "builtin") BuiltinDefaultModeIds[agentType] else null
 
@@ -48,31 +66,66 @@ data class CreationCapability(
                 id.isNotBlank() && (models.isEmpty() || models.any { it.id == id })
             }
 
-    fun selectedModelOptionId(modelId: String?, values: Map<String, Any> = emptyMap()): String? =
-        chosenModelId(modelId, values) ?: defaultModelId?.takeIf { id -> models.any { it.id == id } }
-
-    fun resolvedModelId(modelId: String?, values: Map<String, Any> = emptyMap()): String? =
-        chosenModelId(modelId, values)?.takeIf { !it.equals("default", ignoreCase = true) }
-            ?: defaultModelId?.takeIf { !it.equals("default", ignoreCase = true) }
+    /** Active model ID: explicit choice, else provider `defaultModelId` when [allowCapabilityDefault] holds. */
+    fun selectedModelId(
+        modelId: String?,
+        values: Map<String, Any> = emptyMap(),
+        allowCapabilityDefault: Boolean = true,
+    ): String? =
+        chosenModelId(modelId, values)
+            ?: if (allowCapabilityDefault) defaultModelId?.takeIf { id -> models.isEmpty() || models.any { it.id == id } } else null
 
     fun effortsFor(modelId: String?, values: Map<String, Any> = emptyMap()): List<String> =
         efforts[chosenModelId(modelId, values) ?: defaultModelId] ?: defaultEfforts
 
+    fun effortLabel(effortId: String): String =
+        effortOption?.options?.firstOrNull { it.id == effortId }?.name ?: effortId
+
     fun chosenEffort(effort: String?, values: Map<String, Any> = emptyMap()): String? =
         effort?.takeIf { it.isNotBlank() }
-            ?: (values[effectiveReasoningEffortConfigId] as? String)?.takeIf { it.isNotBlank() }
+            ?: effortOptionKeys.firstNotNullOfOrNull { key -> (values[key] as? String)?.takeIf { it.isNotBlank() } }
 
-    fun resolvedEffort(modelId: String?, effort: String?, values: Map<String, Any> = emptyMap()): String? =
-        chosenEffort(effort, values)?.takeIf { !it.equals("default", ignoreCase = true) }
-            ?: defaultEffort?.takeIf {
-                !it.equals("default", ignoreCase = true) && it in effortsFor(resolvedModelId(modelId, values))
-            }
+    /**
+     * The provider probe's `currentValue` for reasoning effort, applied only when it belongs to
+     * the target model (never carrying the probe model's default onto another model's effort list).
+     */
+    fun defaultEffortFor(modelId: String?, values: Map<String, Any> = emptyMap()): String? {
+        val candidate = defaultEffort?.takeIf { it.isNotBlank() } ?: return null
+        val chosenModel = chosenModelId(modelId, values)
+        if (chosenModel != null && defaultModelId != null && chosenModel != defaultModelId && efforts.containsKey(chosenModel)) {
+            return null
+        }
+        return candidate.takeIf { it in effortsFor(modelId, values) }
+    }
+
+    /** Active effort ID: explicit choice, else [defaultEffortFor] when [allowCapabilityDefault] holds. */
+    fun selectedEffort(
+        modelId: String?,
+        effort: String?,
+        values: Map<String, Any> = emptyMap(),
+        allowCapabilityDefault: Boolean = true,
+    ): String? =
+        chosenEffort(effort, values)
+            ?: if (allowCapabilityDefault) defaultEffortFor(modelId, values) else null
+
+    /** Compact chip effort display ID: suppresses raw `"default"` without falling through to [defaultEffort]. */
+    fun resolvedEffort(
+        modelId: String?,
+        effort: String?,
+        values: Map<String, Any> = emptyMap(),
+        allowCapabilityDefault: Boolean = true,
+    ): String? = selectedEffort(modelId, effort, values, allowCapabilityDefault).withoutDefaultSentinel()
 
     /** Same precedence as Web `resolvePermissionModeFace` and iOS `CreateLogic.permissionMode`. */
-    fun permissionMode(modeId: String?, values: Map<String, Any> = emptyMap()): ResolvedPermissionMode? {
+    fun permissionMode(
+        modeId: String?,
+        values: Map<String, Any> = emptyMap(),
+        allowCapabilityDefault: Boolean = true,
+    ): ResolvedPermissionMode? {
         if (permissionOption != null && permissionOption.options.isNotEmpty()) {
             fun valid(candidate: Any?) = (candidate as? String)?.takeIf { id -> permissionOption.options.any { it.id == id } }
-            val resolved = valid(values[permissionOption.id]) ?: valid(builtinDefaultModeId()) ?: valid(permissionOption.currentValue)
+            val resolved = valid(values[permissionOption.id])
+                ?: if (allowCapabilityDefault) valid(builtinDefaultModeId()) ?: valid(permissionOption.currentValue) else null
             return ResolvedPermissionMode(permissionOption.options, resolved, permissionOption.id)
         }
         val legacy = legacyModes ?: modes
@@ -80,17 +133,27 @@ data class CreationCapability(
             fun valid(candidate: Any?) = (candidate as? String)?.takeIf { id -> legacy.any { it.id == id } }
             val resolved = valid(modeId)
                 ?: modeOption?.let { valid(values[it.id]) }
-                ?: valid(builtinDefaultModeId())
-                ?: valid(modeOption?.currentValue)
+                ?: if (allowCapabilityDefault) valid(builtinDefaultModeId()) ?: valid(modeOption?.currentValue) else null
             return ResolvedPermissionMode(legacy, resolved, null)
         }
         if (modeOption != null && modeOption.options.isNotEmpty()) {
             fun valid(candidate: Any?) = (candidate as? String)?.takeIf { id -> modeOption.options.any { it.id == id } }
-            val resolved = valid(values[modeOption.id]) ?: valid(modeId) ?: valid(builtinDefaultModeId()) ?: valid(modeOption.currentValue)
+            val resolved = valid(values[modeOption.id])
+                ?: valid(modeId)
+                ?: if (allowCapabilityDefault) valid(builtinDefaultModeId()) ?: valid(modeOption.currentValue) else null
             return ResolvedPermissionMode(modeOption.options, resolved, modeOption.id)
         }
         return null
     }
+
+    /** Dynamic select option value: explicit override, else provider `currentValue` when allowed. */
+    fun selectOptionValue(
+        option: CreationSelectOption,
+        values: Map<String, Any> = emptyMap(),
+        allowCapabilityDefault: Boolean = true,
+    ): String? =
+        (values[option.id] as? String)?.takeIf { it.isNotBlank() }
+            ?: if (allowCapabilityDefault) option.currentValue?.takeIf { id -> option.options.any { it.id == id } } else null
 
     /** Web's Plan switch: Lody's boolean `plan_mode`, or a collaboration mode with a `plan` value. */
     val planSwitch: CreationConfigOption? get() = switches.firstOrNull {
@@ -101,18 +164,43 @@ data class CreationCapability(
     /** Web's Fast switch: a boolean `fast-mode` / `fast` option. */
     val fastSwitch: CreationConfigOption? get() = switches.firstOrNull { it.id in setOf("fast-mode", "fast") && it.type == "boolean" }
 
-    /** Whether [option] is on given the chosen values (else the agent's current value). */
-    fun switchOn(option: CreationConfigOption, values: Map<String, Any>): Boolean {
-        val value = values[option.id] ?: option.currentValue
-        return value == true || value == "plan"
+    /** Additional boolean ACP switches advertised beyond Plan and Fast. */
+    val extraBooleanSwitches: List<CreationConfigOption>
+        get() {
+            val planId = planSwitch?.id
+            val fastId = fastSwitch?.id
+            return switches.filter { it.type == "boolean" && it.id != planId && it.id != fastId }
+        }
+
+    /** Whether [option] is on; returns null when [allowCapabilityDefault] is false and no explicit value exists. */
+    fun switchOn(
+        option: CreationConfigOption,
+        values: Map<String, Any>,
+        allowCapabilityDefault: Boolean = true,
+    ): Boolean? {
+        if (option.id in values) {
+            val value = values[option.id]
+            return value == true || value == "plan"
+        }
+        if (!allowCapabilityDefault) return null
+        val fallback = option.currentValue ?: return false
+        return fallback == true || fallback == "plan"
     }
 
     /** The value that turns [option] on or off (`plan` / `default` for a collaboration mode). */
     fun switchValue(option: CreationConfigOption, on: Boolean): Any = if (option.type == "boolean") on else if (on) "plan" else "default"
 
-    /** Plan / Fast state for the chip and sheet; null when the agent offers no such switch. */
-    fun planOn(values: Map<String, Any>): Boolean? = planSwitch?.let { switchOn(it, values) }
-    fun fastOn(values: Map<String, Any>, modelId: String? = null): Boolean? = fastSwitch?.takeUnless { fastModes[modelId ?: defaultModelId] == false }?.let { switchOn(it, values) }
+    /** Plan / Fast state for the chip and sheet; null when the agent offers no such switch (or unresolved). */
+    fun planOn(values: Map<String, Any>, allowCapabilityDefault: Boolean = true): Boolean? =
+        planSwitch?.let { switchOn(it, values, allowCapabilityDefault) }
+
+    fun fastOn(
+        values: Map<String, Any>,
+        modelId: String? = null,
+        allowCapabilityDefault: Boolean = true,
+    ): Boolean? =
+        fastSwitch?.takeUnless { fastModes[modelId ?: defaultModelId] == false }
+            ?.let { switchOn(it, values, allowCapabilityDefault) }
 
     /** The option id and value that set Plan / Fast; null when not offered. */
     fun planValue(on: Boolean): Pair<String, Any>? = planSwitch?.let { it.id to switchValue(it, on) }

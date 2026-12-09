@@ -110,6 +110,7 @@ class SessionRolesTest {
         val snapshotChoice = SessionRoles.Choice("gemini", null, "auto", mapOf("thought_level" to "xhigh"))
         val active = SessionRoles.active(customItems, null, durable, "a1", snapshotChoice, "thought_level")
         assertEquals("l", active?.role?.id)
+        assertEquals("l", SessionRoles.active(customItems, null, durable, "a1", snapshotChoice, effortId = null)?.role?.id)
         assertEquals(RoleSend.Role("l"), SessionRoles.send(true, active, null, durable))
 
         val editedEffort = snapshotChoice.copy(effort = "high")

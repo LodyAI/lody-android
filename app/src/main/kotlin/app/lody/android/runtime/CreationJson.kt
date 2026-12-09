@@ -29,6 +29,23 @@ internal object CreationJson {
                     it.optString("id") != "permission_mode" &&
                     !isThought(it)
             }
+            val handledSelectIds = buildSet {
+                modelConfig?.optString("id")?.takeIf { it.isNotBlank() }?.let(::add)
+                thought?.optString("id")?.takeIf { it.isNotBlank() }?.let(::add)
+                permissionConfig?.optString("id")?.takeIf { it.isNotBlank() }?.let(::add)
+                modeConfig?.optString("id")?.takeIf { it.isNotBlank() }?.let(::add)
+                add("interaction_mode")
+                add("collaboration_mode")
+            }
+            val extraSelectOptions = config.mapNotNull { option ->
+                if (option.optString("type") != "select") return@mapNotNull null
+                val optionId = option.optString("id")
+                val category = option.optString("category")
+                if (optionId in handledSelectIds || category == "model" || category == "collaboration_mode" || isThought(option)) {
+                    return@mapNotNull null
+                }
+                selectOption(option)
+            }
             CreationCapability(
                 c.getString("machineId"), c.getString("cliType"), c.getString("agentType"),
                 choices(c.optJSONArray("models")), modes,
@@ -45,6 +62,8 @@ internal object CreationJson {
                 modelOptionId = modelOptionId,
                 permissionOption = permissionConfig?.let(::selectOption),
                 modeOption = modeConfig?.let(::selectOption),
+                effortOption = thought?.let(::selectOption),
+                extraSelectOptions = extraSelectOptions,
             )
         },
         value.optString("availability", "unknown"),
@@ -56,19 +75,27 @@ internal object CreationJson {
         val current = (option.opt("currentValue") as? String)?.takeIf { it.isNotBlank() }
         return CreationSelectOption(
             option.getString("id"),
-            option.optString("name", option.getString("id")),
+            option.optString("name").ifBlank { option.getString("id") },
             option.optString("category").ifBlank { null },
             current,
             opts,
         )
     }
-    /** Plan and Fast candidates: boolean options and collaboration-mode selects (with their value ids). */
+    /** Plan, Fast, and dynamic boolean switches (plus collaboration-mode selects with their value ids). */
     private fun switches(config: List<JSONObject>) = config.mapNotNull { option ->
         val type = option.optString("type")
         val collaboration = option.optString("id") == "collaboration_mode" || option.optString("category") == "collaboration_mode"
         if (type != "boolean" && !(type == "select" && collaboration)) return@mapNotNull null
         val current = option.opt("currentValue").takeIf { it is String || it is Boolean }
-        CreationConfigOption(option.getString("id"), option.optString("category").ifBlank { null }, type, current, choicesIds(option.optJSONArray("options")))
+        val id = option.getString("id")
+        CreationConfigOption(
+            id,
+            option.optString("category").ifBlank { null },
+            type,
+            current,
+            choicesIds(option.optJSONArray("options")),
+            name = option.optString("name").ifBlank { id },
+        )
     }
     private fun choicesIds(array: JSONArray?) = array.objects().mapNotNull { it.optString("id").ifBlank { null } }
 
@@ -94,13 +121,19 @@ internal object CreationJson {
                         c.defaultModelId?.let { put("currentValue", it) }
                     })
                 }
-                put(JSONObject().put("id", c.reasoningEffortConfigId ?: "reasoning_effort").put("type", "select").put("category", "thought_level").apply {
-                    c.defaultEffort?.let { put("currentValue", it) }
-                }.put("options", choices(c.defaultEfforts.map { CreationChoice(it, it) })))
+                if (c.effortOption != null) {
+                    put(encodeSelect(c.effortOption))
+                } else {
+                    put(JSONObject().put("id", c.reasoningEffortConfigId ?: "reasoning_effort").put("type", "select").put("category", "thought_level").apply {
+                        c.defaultEffort?.let { put("currentValue", it) }
+                    }.put("options", choices(c.defaultEfforts.map { CreationChoice(it, it) })))
+                }
                 c.permissionOption?.let { put(encodeSelect(it)) }
                 c.modeOption?.let { put(encodeSelect(it)) }
+                c.extraSelectOptions.forEach { put(encodeSelect(it)) }
                 c.switches.forEach { option ->
                     put(JSONObject().put("id", option.id).put("type", option.type).apply {
+                        if (option.name != option.id) put("name", option.name)
                         option.category?.let { put("category", it) }
                         option.currentValue?.let { put("currentValue", it) }
                     }.put("options", choices(option.options.map { CreationChoice(it, it) })))

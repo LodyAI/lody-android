@@ -424,6 +424,7 @@ fun CreateSessionScreen(
     val roleItems = CreateSessionModel.roleItems(roles.orEmpty(), target.machineId, agents)
     var planPick by rememberSaveable(agent?.id) { mutableStateOf<Boolean?>(null) }
     var fastPick by rememberSaveable(agent?.id) { mutableStateOf<Boolean?>(null) }
+    var extraOptionPicks by remember(runtimeScope, agent?.id) { mutableStateOf<Map<String, Any>>(emptyMap()) }
     var permissionOptionId by rememberSaveable { mutableStateOf<String?>(null) }
     var permissionOptionValue by rememberSaveable { mutableStateOf<String?>(null) }
     var runConfigUserEdited by remember(runtimeScope, target.machineId) { mutableStateOf(false) }
@@ -432,7 +433,7 @@ fun CreateSessionScreen(
     val optionValues = CreateSessionModel.optionValues(
         capability,
         roleCandidate?.let { CreateSessionModel.roleChoice(it.target, capability?.reasoningEffortConfigId).options }.orEmpty(),
-        modelId, planPick, fastPick, permissionPick,
+        modelId, planPick, fastPick, permissionPick, extraOptionPicks,
     )
     val activeRole = roleCandidate?.takeIf {
         CreateSessionModel.roleApplied(it, agent?.id, modelId, modeId, effort, optionValues, capability?.reasoningEffortConfigId)
@@ -679,9 +680,10 @@ fun CreateSessionScreen(
                     }
                 }
             }
-            val displayModelId = capability?.resolvedModelId(modelId, optionValues)
+            val displayModelId = capability?.selectedModelId(modelId, optionValues)?.withoutDefaultSentinel()
             val modelName = capability?.models?.firstOrNull { it.id == displayModelId }?.name ?: displayModelId
-            val displayEffort = capability?.resolvedEffort(modelId, effort, optionValues) ?: effort?.takeIf { !it.equals("default", ignoreCase = true) }
+            val displayEffort = capability?.resolvedEffort(modelId, effort, optionValues)?.let { capability.effortLabel(it) }
+                ?: effort?.withoutDefaultSentinel()?.let { capability?.effortLabel(it) ?: it }
             val displayModeId = permission?.value ?: modeId
             val modeName = permission?.options?.firstOrNull { it.id == permission.value }?.name ?: capability?.modes?.firstOrNull { it.id == modeId }?.name
             // Keep composer state mounted, but place it under the IME during picker search.
@@ -808,7 +810,7 @@ fun CreateSessionScreen(
                     val choice = CreateSessionModel.roleChoice(item.target, roleCap?.reasoningEffortConfigId)
                     runConfigUserEdited = true
                     agentId = item.target.agentConfigId; modelId = choice.modelId; modeId = choice.modeId; effort = choice.effort
-                    roleId = item.role.id; planPick = null; fastPick = null; permissionOptionId = null; permissionOptionValue = null
+                    roleId = item.role.id; planPick = null; fastPick = null; extraOptionPicks = emptyMap(); permissionOptionId = null; permissionOptionValue = null
                     saveMachineSelection(item.target.agentConfigId, choice.modelId, choice.modeId, choice.effort, null, null, item.role.id)
                 }
             }
@@ -820,7 +822,10 @@ fun CreateSessionScreen(
                 )
             }
             val recents = CreateSessionModel.recentItems(runPrefs?.recents.orEmpty(), target.machineId, agents, roleItems, currentKey)
-            RunConfigSheet(
+            val selectedModelId = capability?.selectedModelId(modelId, optionValues) ?: modelId
+            val selectedEffortId = capability?.selectedEffort(modelId, effort, optionValues) ?: effort
+            val selectedModeId = permission?.value ?: modeId
+            ComposerRunConfigSheet(
                 // Web's "Recently used": whole configurations, read like the chip; a pick applies all of it.
                 recents = recents.mapNotNull { record ->
                     val recentAgent = agents.firstOrNull { it.id == record.selection.agentId } ?: return@mapNotNull null
@@ -858,112 +863,95 @@ fun CreateSessionScreen(
                                 runConfigUserEdited = true
                                 agentId = applied.agentId; modelId = applied.modelId; modeId = applied.modeId; effort = applied.effort
                                 permissionOptionId = applied.permissionOptionId; permissionOptionValue = applied.permissionOptionValue
-                                roleId = null; planPick = null; fastPick = null
+                                roleId = null; planPick = null; fastPick = null; extraOptionPicks = emptyMap()
                                 saveMachineSelection(applied.agentId, applied.modelId, applied.modeId, applied.effort, applied.permissionOptionId, applied.permissionOptionValue, null)
                             }
                         }
                     }
                     runConfig = false
                 },
-                rows = buildList {
-                    // Role sits above Agent because a Role answers every row under it (web). Shown
-                    // once Roles are listed, even with none to pick: then it reads None.
-                    if (roles != null && agents.isNotEmpty()) {
-                        val reasons = mapOf(
-                            CreateSessionModel.RoleUnavailable.Machine to stringResource(R.string.create_role_unavailable_machine),
-                            CreateSessionModel.RoleUnavailable.Agent to stringResource(R.string.create_role_unavailable_agent),
-                            CreateSessionModel.RoleUnavailable.Offline to stringResource(R.string.create_role_unavailable_offline),
-                        )
-                        add(RunConfigRow(ROLE, stringResource(R.string.create_role),
-                            // An empty glyph keeps None's title in line with the Roles' emoji.
-                            listOf(PickerOption(ROLE_NONE, stringResource(R.string.create_role_none), activeRole == null, emoji = "")) +
-                                roleItems.map { item ->
-                                    PickerOption(item.role.id, item.role.name, item.role.id == activeRole?.role?.id,
-                                        subtitle = item.unavailable?.let { reasons.getValue(it) }.orEmpty(),
-                                        disabled = item.unavailable != null, emoji = item.role.emoji)
-                                }))
-                    }
-                    if (agents.isNotEmpty()) add(RunConfigRow(AGENT, stringResource(R.string.create_agent), agents.map { PickerOption(it.id, it.name, it.id == agent?.id, agent = it.cliType to it.agentType) }))
-                    val selectedModelOptionId = capability?.selectedModelOptionId(modelId, optionValues) ?: modelId
-                    capability?.models?.takeIf { it.isNotEmpty() }?.let { models ->
-                        add(RunConfigRow(MODEL, stringResource(R.string.create_model), models.map { PickerOption(it.id, it.name, it.id == selectedModelOptionId) }))
-                    }
-                    capability?.effortsFor(modelId, optionValues)?.takeIf { it.isNotEmpty() }?.let { efforts ->
-                        add(RunConfigRow(EFFORT, stringResource(R.string.create_effort), efforts.map { PickerOption(it, it, it == effort) }))
-                    }
-                    (permission?.options ?: capability?.modes.orEmpty()).takeIf { it.isNotEmpty() }?.let { modes ->
-                        val activeMode = permission?.value ?: modeId
-                        add(RunConfigRow(MODE, stringResource(R.string.create_mode), modes.map { PickerOption(it.id, it.name, it.id == activeMode) }))
-                    }
-                    capability?.planOn(optionValues)?.let { on ->
-                        add(RunConfigRow(PLAN, stringResource(R.string.run_config_plan), emptyList(), toggle = on))
-                    }
-                    capability?.fastOn(optionValues, modelId)?.let { on ->
-                        add(RunConfigRow(FAST, stringResource(R.string.run_config_fast), emptyList(), toggle = on))
-                    }
+                showRole = roles != null && agents.isNotEmpty(),
+                roleItems = roleItems,
+                activeRoleId = activeRole?.role?.id,
+                agentOptions = agents.map { PickerOption(it.id, it.name, it.id == agent?.id, agent = it.cliType to it.agentType) },
+                agentLocked = false,
+                capability = capability,
+                modelId = selectedModelId,
+                modelLabel = null,
+                effortId = selectedEffortId,
+                efforts = capability?.effortsFor(modelId, optionValues).orEmpty(),
+                modeId = selectedModeId,
+                modeOptions = permission?.options ?: capability?.modes.orEmpty(),
+                extraSelectValues = capability?.extraSelectOptions.orEmpty().associate { option ->
+                    option.id to capability?.selectOptionValue(option, optionValues)
                 },
-                defaultLabel = stringResource(R.string.create_default),
-            ) { row, id ->
-                when (row) {
+                planOn = capability?.planOn(optionValues),
+                fastOn = capability?.fastOn(optionValues, modelId),
+                extraBooleans = capability?.extraBooleanSwitches.orEmpty().associate { option ->
+                    option.id to (capability?.switchOn(option, optionValues) == true)
+                },
+            ) { action ->
+                when (action) {
                     // None clears the name, not the values it seeded; picking a Role sets its
                     // agent and exactly what it pins.
-                    ROLE -> if (id == ROLE_NONE) {
+                    is ComposerRunConfigAction.PickRole -> if (action.roleId == null) {
                         runConfigUserEdited = true
                         roleId = null
                         saveMachineSelection(agent?.id, modelId, modeId, effort, permissionOptionId, permissionOptionValue, null)
-                    } else pickRole(id)
-                    AGENT -> {
+                    } else pickRole(action.roleId)
+                    is ComposerRunConfigAction.PickAgent -> {
                         runConfigUserEdited = true
-                        agentId = id; modelId = null; modeId = null; effort = null; roleId = null; permissionOptionId = null; permissionOptionValue = null
-                        saveMachineSelection(id, null, null, null, null, null, null)
+                        agentId = action.agentId; modelId = null; modeId = null; effort = null; roleId = null; permissionOptionId = null; permissionOptionValue = null; extraOptionPicks = emptyMap()
+                        saveMachineSelection(action.agentId, null, null, null, null, null, null)
                     }
-                    MODEL -> {
-                        runConfigUserEdited = true
-                        val effectiveAgentId = agentId ?: agent?.id
-                        agentId = effectiveAgentId; modelId = id; effort = null
-                        val nextRoleId = roleCandidate?.takeIf { CreateSessionModel.roleApplied(it, effectiveAgentId, id, modeId, null, optionValues, capability?.reasoningEffortConfigId) }?.role?.id
-                        saveMachineSelection(effectiveAgentId, id, modeId, null, permissionOptionId, permissionOptionValue, nextRoleId)
-                    }
-                    EFFORT -> {
+                    is ComposerRunConfigAction.PickModel -> {
                         runConfigUserEdited = true
                         val effectiveAgentId = agentId ?: agent?.id
-                        agentId = effectiveAgentId; effort = id
-                        val nextRoleId = roleCandidate?.takeIf { CreateSessionModel.roleApplied(it, effectiveAgentId, modelId, modeId, id, optionValues, capability?.reasoningEffortConfigId) }?.role?.id
-                        saveMachineSelection(effectiveAgentId, modelId, modeId, id, permissionOptionId, permissionOptionValue, nextRoleId)
+                        val nextEffort = effort?.takeIf { current -> capability?.effortsFor(action.modelId, optionValues)?.contains(current) == true }
+                        agentId = effectiveAgentId; modelId = action.modelId; effort = nextEffort
+                        val nextRoleId = roleCandidate?.takeIf { CreateSessionModel.roleApplied(it, effectiveAgentId, action.modelId, modeId, nextEffort, optionValues, capability?.reasoningEffortConfigId) }?.role?.id
+                        saveMachineSelection(effectiveAgentId, action.modelId, modeId, nextEffort, permissionOptionId, permissionOptionValue, nextRoleId)
                     }
-                    MODE -> {
+                    is ComposerRunConfigAction.PickEffort -> {
+                        runConfigUserEdited = true
+                        val effectiveAgentId = agentId ?: agent?.id
+                        agentId = effectiveAgentId; effort = action.effort
+                        val nextRoleId = roleCandidate?.takeIf { CreateSessionModel.roleApplied(it, effectiveAgentId, modelId, modeId, action.effort, optionValues, capability?.reasoningEffortConfigId) }?.role?.id
+                        saveMachineSelection(effectiveAgentId, modelId, modeId, action.effort, permissionOptionId, permissionOptionValue, nextRoleId)
+                    }
+                    is ComposerRunConfigAction.PickMode -> {
                         runConfigUserEdited = true
                         val effectiveAgentId = agentId ?: agent?.id
                         agentId = effectiveAgentId
-                        val nextModeId = if (permission?.configId != null) modeId else id
+                        val nextModeId = if (permission?.configId != null) modeId else action.modeId
                         val nextPermId = if (permission?.configId != null) permission.configId else permissionOptionId
-                        val nextPermVal = if (permission?.configId != null) id else permissionOptionValue
+                        val nextPermVal = if (permission?.configId != null) action.modeId else permissionOptionValue
                         modeId = nextModeId; permissionOptionId = nextPermId; permissionOptionValue = nextPermVal
                         val nextPermPick = if (nextPermId != null && nextPermVal != null) nextPermId to nextPermVal else null
                         val nextOptions = CreateSessionModel.optionValues(
                             capability,
                             roleCandidate?.let { CreateSessionModel.roleChoice(it.target, capability?.reasoningEffortConfigId).options }.orEmpty(),
-                            modelId, planPick, fastPick, nextPermPick,
+                            modelId, planPick, fastPick, nextPermPick, extraOptionPicks,
                         )
                         val nextRoleId = roleCandidate?.takeIf { CreateSessionModel.roleApplied(it, effectiveAgentId, modelId, nextModeId, effort, nextOptions, capability?.reasoningEffortConfigId) }?.role?.id
                         saveMachineSelection(effectiveAgentId, modelId, nextModeId, effort, nextPermId, nextPermVal, nextRoleId)
                     }
-                    PLAN -> { runConfigUserEdited = true; planPick = id == RUN_CONFIG_ON }
-                    FAST -> { runConfigUserEdited = true; fastPick = id == RUN_CONFIG_ON }
+                    is ComposerRunConfigAction.TogglePlan -> { runConfigUserEdited = true; planPick = action.on }
+                    is ComposerRunConfigAction.ToggleFast -> { runConfigUserEdited = true; fastPick = action.on }
+                    is ComposerRunConfigAction.PickOption -> {
+                        runConfigUserEdited = true
+                        extraOptionPicks = extraOptionPicks + (action.optionId to action.value)
+                    }
+                    is ComposerRunConfigAction.ToggleOption -> {
+                        runConfigUserEdited = true
+                        extraOptionPicks = extraOptionPicks + (action.optionId to action.on)
+                    }
                 }
             }
         }
     }
 }
 
-private const val ROLE = "role"
-private const val ROLE_NONE = "__none__"
-private const val AGENT = "agent"
-private const val MODEL = "model"
-private const val EFFORT = "effort"
-private const val MODE = "mode"
-private const val PLAN = "plan"
-private const val FAST = "fast"
 
 @Composable
 private fun ContextPanel(catalog: CatalogSnapshot, target: CreateTarget, onSearchFocus: (Boolean) -> Unit, open: String?, onOpenChange: (String?) -> Unit, onlineMachines: Set<String>?, availableMachines: Set<String>?, onChange: (CreateTarget) -> Unit) {
@@ -1169,98 +1157,6 @@ private fun BranchLine(
     }
 }
 
-/**
- * One run-config row. [toggle] makes it a switch (web's Plan / Fast) that picks "on" / "off";
- * a [locked] row shows its selected option and cannot be opened (the Agent in a conversation).
- */
-internal data class RunConfigRow(val id: String, val label: String, val options: List<PickerOption>, val toggle: Boolean? = null, val locked: Boolean = false)
-
-internal const val RUN_CONFIG_ON = "on"
-internal const val RUN_CONFIG_OFF = "off"
-
-/** Web's run-config sheet as iOS draws it: label + value rows whose options expand in place. */
-@Composable
-internal fun RunConfigSheet(
-    rows: List<RunConfigRow>,
-    defaultLabel: String,
-    title: String = stringResource(R.string.create_run_config),
-    recents: List<PickerOption> = emptyList(),
-    onRecent: (String) -> Unit = {},
-    onPick: (String, String) -> Unit,
-) {
-    val colors = LodyTheme.colors
-    var open by remember { mutableStateOf<String?>(null) }
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = LodyLayout.screenPaddingX).padding(bottom = LodySpacing.lg),
-        verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
-    ) {
-        Text(
-            title,
-            style = LodyTheme.typography.headline,
-            color = colors.textPrimary,
-            modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = LodySpacing.sm),
-        )
-        if (recents.isNotEmpty()) {
-            Text(
-                stringResource(R.string.create_run_config_recent),
-                style = LodyTheme.typography.footnote,
-                color = colors.textTertiary,
-                modifier = Modifier.padding(horizontal = LodySpacing.xs),
-            )
-            OptionList(recents, null, "", onRecent, null, expandsToContent = true)
-            HorizontalDivider(color = colors.borderSubtle, modifier = Modifier.padding(vertical = LodySpacing.xs))
-        }
-        rows.forEach { row ->
-            val current = row.options.firstOrNull { it.selected }
-            if (row.toggle != null) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = LodySize.controlLg)
-                        .clip(RoundedCornerShape(LodyRadius.md))
-                        .clickable(role = Role.Switch) { onPick(row.id, if (row.toggle) RUN_CONFIG_OFF else RUN_CONFIG_ON) }
-                        .padding(horizontal = LodySpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(row.label, style = LodyTheme.typography.subhead, color = colors.textSecondary, modifier = Modifier.weight(1f))
-                    androidx.compose.material3.Switch(checked = row.toggle, onCheckedChange = { onPick(row.id, if (it) RUN_CONFIG_ON else RUN_CONFIG_OFF) })
-                }
-                return@forEach
-            }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = LodySize.controlLg)
-                    .clip(RoundedCornerShape(LodyRadius.md))
-                    .clickable(enabled = !row.locked, role = Role.Button) { open = if (open == row.id) null else row.id }
-                    .padding(horizontal = LodySpacing.xs),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
-            ) {
-                Text(row.label, style = LodyTheme.typography.subhead, color = colors.textSecondary, modifier = Modifier.widthIn(min = RunConfigLabelWidth))
-                if (current != null) OptionMark(current, LodyIconSize.sm)
-                Text(
-                    current?.title ?: defaultLabel,
-                    style = LodyTheme.typography.body,
-                    color = if (current == null) colors.textTertiary else colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (!row.locked) PopupIndicator()
-            }
-            AnimatedVisibility(
-                open == row.id,
-                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
-            ) {
-                OptionList(row.options, null, "", { id -> open = null; onPick(row.id, id) }, null, expandsToContent = true)
-            }
-        }
-    }
-}
-
-private val RunConfigLabelWidth = LodySize.controlLg * 2
 
 /**
  * Web's mobile composer on a floating surface (Android has no Liquid Glass; the Home tab bar's
