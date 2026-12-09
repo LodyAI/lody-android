@@ -4360,6 +4360,36 @@ private fun BarCell(label: String, onClick: () -> Unit, modifier: Modifier = Mod
     )
 }
 
+internal enum class MachineHeaderTone { Secondary, Warning }
+
+internal data class MachineHeaderPresentation(
+    val icon: ImageVector,
+    val statusRes: Int,
+    val tone: MachineHeaderTone,
+    val showOfflineSuffix: Boolean,
+)
+
+internal fun machineHeaderPresentation(online: Boolean?): MachineHeaderPresentation = when (online) {
+    true -> MachineHeaderPresentation(
+        icon = LodyIcons.Check,
+        statusRes = R.string.machine_online,
+        tone = MachineHeaderTone.Secondary,
+        showOfflineSuffix = false,
+    )
+    false -> MachineHeaderPresentation(
+        icon = LodyIcons.Alert,
+        statusRes = R.string.home_offline,
+        tone = MachineHeaderTone.Warning,
+        showOfflineSuffix = true,
+    )
+    null -> MachineHeaderPresentation(
+        icon = LodyIcons.Cloud,
+        statusRes = R.string.machine_status_unknown,
+        tone = MachineHeaderTone.Secondary,
+        showOfflineSuffix = false,
+    )
+}
+
 internal data class MachinePanelData(
     val owner: app.lody.android.auth.WorkspaceMember? = null,
     val shared: Boolean? = null,
@@ -4369,24 +4399,66 @@ internal data class MachinePanelData(
 @Composable
 private fun MachineItem(name: String, online: Boolean?, load: suspend () -> MachinePanelData) {
     val colors = LodyTheme.colors
+    val presentation = machineHeaderPresentation(online)
+    val isWarning = presentation.tone == MachineHeaderTone.Warning
+    val iconTint = if (isWarning) colors.warningDefault else colors.iconSecondary
+    val textColor = if (isWarning) colors.warningDefault else colors.textSecondary
+    val statusLabel = stringResource(presentation.statusRes)
     var open by remember { mutableStateOf(false) }
-    var data by remember(name) { mutableStateOf(MachinePanelData()) }
+    var data by remember(name) { mutableStateOf(MachinePanelData(online = online)) }
     LaunchedEffect(open, name) {
-        if (open) { data = MachinePanelData(); data = load() }
+        if (open) {
+            data = MachinePanelData(online = online)
+            data = load()
+        }
     }
     Box {
-        Row(Modifier.clickable { open = true }.padding(vertical = LodySpacing.xxs), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
-            Icon(when (online) { true -> LodyIcons.Check; false -> LodyIcons.Close; null -> LodyIcons.Cloud },
-                contentDescription = stringResource(when (online) { true -> R.string.machine_online; false -> R.string.home_offline; null -> R.string.machine_status_unknown }),
-                tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
-            Text(name, style = LodyTheme.typography.footnote, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(
+            Modifier
+                .testTag("chat-header-machine")
+                .clickable { open = true }
+                .semantics {
+                    contentDescription = "$name, $statusLabel"
+                }
+                .padding(vertical = LodySpacing.xxs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+        ) {
+            Icon(
+                presentation.icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(LodyIconSize.sm),
+            )
+            Text(
+                name,
+                style = LodyTheme.typography.footnote,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (presentation.showOfflineSuffix) {
+                Text(
+                    "· $statusLabel",
+                    style = LodyTheme.typography.footnote,
+                    color = textColor,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
         DropdownMenu(open, onDismissRequest = { open = false }) {
             Column(Modifier.widthIn(max = LodyLayout.readableMaxWidth).padding(LodySpacing.lg), verticalArrangement = Arrangement.spacedBy(LodySpacing.md)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
                     Icon(LodyIcons.Desktop, contentDescription = null, modifier = Modifier.size(LodyIconSize.md))
                     Text(name, style = LodyTheme.typography.bodyEmphasis, modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(stringResource(when (data.online) { true -> R.string.machine_online; false -> R.string.home_offline; null -> R.string.machine_status_unknown }), style = LodyTheme.typography.footnote, color = colors.textSecondary)
+                    val panelPresentation = machineHeaderPresentation(data.online)
+                    Text(
+                        stringResource(panelPresentation.statusRes),
+                        style = LodyTheme.typography.footnote,
+                        color = if (panelPresentation.tone == MachineHeaderTone.Warning) colors.warningDefault else colors.textSecondary,
+                    )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
                     val ownerName = data.owner?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.machine_owner_unknown)
