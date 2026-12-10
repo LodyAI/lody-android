@@ -12,7 +12,7 @@ internal object AgentProviderJson {
             value.rows("machines").map { ProviderMachine(it.getString("id"), it.getString("name"), it.optString("os"), it.optBoolean("readOnly", true), it.optBoolean("online"), it.optBoolean("supportsSetup"), it.optBoolean("supportsCodexProfiles"), it.optBoolean("supportsAuthentication"), it.optBoolean("supportsPiExtensions")) },
             value.rows("providers").map { AgentProvider(it.getString("id"), it.getString("machineId"), it.getString("name"), it.optString("prompt"), it.getString("cliType"), it.getString("agentType"), it.optString("command"), it.strings("args"), it.optBoolean("readOnly", true)) },
             value.rows("setups").map { ProviderSetup(it.getString("id"), it.getString("machineId"), it.getString("name"), it.getString("agentType"), it.getString("status"), it.getInt("attempt"), it.optBoolean("canRetry"), it.optBoolean("canDelete"), it.optString("failureCode").takeIf { code -> code.isNotBlank() }) },
-            value.rows("catalog").map { ProviderCatalogEntry(it.getString("id"), it.getString("name"), it.getString("cliType"), it.getString("agentType")) },
+            value.rows("catalog").map { ProviderCatalogEntry(it.getString("id"), it.getString("name"), it.getString("cliType"), it.getString("agentType"), it.optString("presetId").takeIf { p -> p.isNotBlank() && p != "null" }) },
             value.optBoolean("authRequired"), ProviderDetailsJson.presets(value),
         )
     }

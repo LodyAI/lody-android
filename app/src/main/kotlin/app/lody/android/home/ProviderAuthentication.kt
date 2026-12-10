@@ -90,17 +90,24 @@ internal fun ProviderAuthenticationSheet(flow: ProviderAuthFlow, detail: Provide
     val busy = flow.busy
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = LodyTheme.colors.bgBase) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(bottom = LodySpacing.xxl), verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
-            ProviderSheetHeader(stringResource(R.string.settings_agent_auth), doneEnabled = true, onCancel = onDismiss, onDone = null)
-            if (!detail.supportsAuthentication) ProviderFootnote(stringResource(R.string.settings_agent_auth_unsupported))
+            Row(Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.xs), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(stringResource(R.string.settings_agent_auth), Modifier.weight(1f), style = LodyTheme.typography.headline, color = LodyTheme.colors.textPrimary)
+                IconButton(onClick = onDismiss) { Icon(LodyIcons.Close, stringResource(R.string.settings_agent_cancel), tint = LodyTheme.colors.iconSecondary) }
+            }
+            if (!detail.supportsAuthentication) Text(stringResource(R.string.settings_agent_auth_unsupported), Modifier.padding(horizontal = LodyLayout.screenPaddingX), style = LodyTheme.typography.footnote, color = LodyTheme.colors.textSecondary)
             else {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = LodyLayout.screenPaddingX))
-                if (flow.failed || flow.state?.status == "error") ProviderFootnote(stringResource(R.string.settings_agent_auth_failed))
+                if (flow.failed || flow.state?.status == "error") Text(stringResource(R.string.settings_agent_auth_failed), Modifier.padding(horizontal = LodyLayout.screenPaddingX), style = LodyTheme.typography.footnote, color = LodyTheme.colors.dangerDefault)
                 val state = flow.state
                 val active = flow.active
                 val methods = state?.methods?.takeIf { it.isNotEmpty() } ?: detail.capabilities.authMethods
                 if ((detail.supportsMethodSelection || state?.status == "method-required" || state?.interactionId != null) && methods.isNotEmpty())
-                    ProviderChoiceField(stringResource(R.string.settings_agent_auth_method), flow.method, methods, enabled && !busy && (!active || state?.status == "method-required")) { flow.method = it }
-                if (state?.status == "authenticated") ProviderValueRow(stringResource(R.string.settings_agent_auth), stringResource(R.string.settings_agent_authenticated), onClick = null)
+                    ProviderCardGroup {
+                        ProviderChoiceRow(stringResource(R.string.settings_agent_auth_method), LodyIcons.Key, flow.method, methods, enabled && !busy && (!active || state?.status == "method-required")) { flow.method = it }
+                    }
+                if (state?.status == "authenticated") ProviderCardGroup {
+                    ProviderNavRow(stringResource(R.string.settings_agent_auth), LodyIcons.StateDone, iconTint = LodyTheme.colors.successDefault, badge = stringResource(R.string.settings_agent_authenticated), badgeTone = ProviderBadgeTone.Success, showChevron = false, onClick = null)
+                }
                 Column(Modifier.padding(horizontal = LodyLayout.screenPaddingX), verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
                     if (!active) Button(enabled = enabled && !busy, modifier = Modifier.fillMaxWidth(), onClick = { flow.act("start") }) { Text(stringResource(R.string.settings_agent_sign_in)) }
                     if (state != null && active) {
@@ -112,7 +119,9 @@ internal fun ProviderAuthenticationSheet(flow: ProviderAuthFlow, detail: Provide
                         if (state.acceptsAuthorizationCode) OutlinedTextField(flow.code, { flow.code = it }, enabled = enabled && !busy, label = { Text(stringResource(R.string.settings_agent_authorization_code)) },
                             modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
                         state.fields.forEach { field ->
-                            if (field.type == "select") ProviderChoiceField(field.label, flow.values[field.id].orEmpty(), field.options, enabled && !busy) { flow.values = flow.values + (field.id to it) }
+                            if (field.type == "select") ProviderCardGroup {
+                                ProviderChoiceRow(field.label, LodyIcons.Settings, flow.values[field.id].orEmpty(), field.options, enabled && !busy) { flow.values = flow.values + (field.id to it) }
+                            }
                             else OutlinedTextField(flow.values[field.id].orEmpty(), { flow.values = flow.values + (field.id to it) }, enabled = enabled && !busy, label = { Text(field.label) }, modifier = Modifier.fillMaxWidth(),
                                 visualTransformation = if (field.type == "secret") PasswordVisualTransformation() else VisualTransformation.None,
                                 keyboardOptions = KeyboardOptions(keyboardType = if (field.type == "secret") KeyboardType.Password else KeyboardType.Text, autoCorrectEnabled = false))

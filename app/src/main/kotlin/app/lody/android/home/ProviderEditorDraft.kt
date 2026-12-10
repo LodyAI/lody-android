@@ -1,0 +1,307 @@
+package app.lody.android.home
+
+import androidx.compose.runtime.*
+import app.lody.android.runtime.*
+import java.util.UUID
+
+internal const val DEEPSEEK_OFFICIAL_URL = "https://api.deepseek.com/anthropic"
+internal const val CODEX_DEFAULT_URL = "https://api.openai.com/v1"
+
+/**
+ * Shared mutable draft for creating or editing a provider across Level 2 and Level 3 screens.
+ * Untouched server-owned fields stay omitted on save so stored values remain intact.
+ */
+@Stable
+internal class ProviderDraftState(
+    val machine: ProviderMachine,
+    val base: AgentProvider?,
+    selectedOption: ProviderCatalogEntry?,
+    val presets: List<ProviderPreset>,
+    val providerId: String = base?.id ?: UUID.randomUUID().toString().lowercase(),
+) {
+    var selected by mutableStateOf(selectedOption)
+    var detail by mutableStateOf<ProviderDetail?>(null)
+    var capabilities by mutableStateOf(ProviderCapabilities())
+
+    // Basics
+    var name by mutableStateOf(base?.name ?: selectedOption?.name.orEmpty())
+    var prompt by mutableStateOf(base?.prompt.orEmpty())
+    var commandLine by mutableStateOf(formatCustomCommandLine(base?.command.orEmpty(), base?.args.orEmpty()))
+
+    // Account & Connection
+    var presetModeId by mutableStateOf<String?>(presets.find { it.id == selectedOption?.presetId }?.modes?.firstOrNull()?.id)
+    var endpointValue by mutableStateOf<String?>(null)
+    var presetChanged by mutableStateOf(false)
+    var deepSeekCustomEndpoint by mutableStateOf(false)
+    var deepSeekEndpointChanged by mutableStateOf(false)
+    var credentialDraft by mutableStateOf("")
+    var codexSupported by mutableStateOf(machine.supportsCodexProfiles)
+    var codexMode by mutableStateOf("chatgpt")
+    var codexUrl by mutableStateOf(CODEX_DEFAULT_URL)
+    private val codexProfileId: String = UUID.randomUUID().toString().lowercase()
+
+    // Title generation (explicit user choices only; unset stays empty)
+    var titleValues by mutableStateOf<Map<String, Any>>(emptyMap())
+    var titleChanged by mutableStateOf(false)
+
+    // Environment (write-only patch: absent = keep, null = remove, string = replace)
+    var envKeys by mutableStateOf<List<String>>(emptyList())
+    var envPatch by mutableStateOf<Map<String, String?>>(emptyMap())
+
+    // Non-blocking refresh & load status
+    var detailLoading by mutableStateOf(false)
+    var detailFailed by mutableStateOf(false)
+    var refreshingModels by mutableStateOf(false)
+    var refreshModelName by mutableStateOf("")
+    var refreshIndex by mutableStateOf(0)
+    var refreshTotal by mutableStateOf(0)
+    var refreshError by mutableStateOf<String?>(null)
+    var authRequired by mutableStateOf(false)
+
+    val isNew: Boolean get() = base == null
+    val isReadOnly: Boolean get() = machine.readOnly || base?.readOnly == true
+    val cliType: String get() = selected?.cliType ?: base?.cliType.orEmpty()
+    val agentType: String get() = selected?.agentType ?: base?.agentType.orEmpty()
+    val preset: ProviderPreset? get() = selected?.presetId?.let { id -> presets.find { it.id == id } }
+    val activePresetMode: ProviderPresetMode? get() = preset?.let { p -> p.modes.find { it.id == presetModeId } ?: p.modes.firstOrNull() }
+    val isDeepSeek: Boolean get() = cliType == "builtin" && agentType == "deepseek"
+    val isCustom: Boolean get() = cliType == "custom"
+    val hasIsolatedCodex: Boolean get() = detail?.codexAuth != null
+    val showsCodex: Boolean get() = cliType == "builtin" && agentType == "codex" && codexSupported
+    val hasCredentials: Boolean get() = preset != null || isDeepSeek
+    val supportsAuthentication: Boolean get() = !isNew && !isReadOnly && machine.online && detail?.supportsAuthentication == true
+
+    val protectedEnvKeys: Set<String>
+        get() = when {
+            preset != null -> (preset!!.protectedEnvKeys + preset!!.tokenEnvKey).toSet()
+            isDeepSeek -> setOf("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL")
+            else -> emptySet()
+        }
+
+    val tokenEnvKey: String?
+        get() = preset?.tokenEnvKey ?: if (isDeepSeek) "DEEPSEEK_API_KEY" else null
+
+    val hasSavedCredential: Boolean
+        get() = tokenEnvKey?.let { it in envKeys } == true
+
+    val currentEndpointText: String
+        get() = when {
+            isDeepSeek -> endpointValue ?: detail?.endpoints?.get("DEEPSEEK_BASE_URL") ?: DEEPSEEK_OFFICIAL_URL
+            else -> endpointValue ?: detail?.endpoints?.get("ANTHROPIC_BASE_URL") ?: activePresetMode?.endpoint ?: activePresetMode?.endpoints?.firstOrNull()?.url.orEmpty()
+        }
+
+    fun titleOptions(modelLabel: String, modeLabel: String): List<ProviderOption> {
+        val options = capabilities.options.toMutableList()
+        if (capabilities.models.isNotEmpty() && options.none { it.id == "model" }) {
+            options.add(0, ProviderOption("model", modelLabel, "select", null, null, capabilities.models))
+        }
+        if (capabilities.modes.isNotEmpty() && options.none { it.id == "mode" }) {
+            options.add(ProviderOption("mode", modeLabel, "select", null, null, capabilities.modes))
+        }
+        return options
+    }
+
+    fun showsTitleGeneration(modelLabel: String, modeLabel: String): Boolean =
+        preset == null && !capabilities.sessionTitle && titleOptions(modelLabel, modeLabel).isNotEmpty()
+
+    val visibleEnvKeys: List<String>
+        get() = (envKeys + envPatch.keys).distinct().filterNot { it in protectedEnvKeys }.sorted()
+
+    val effectiveEnvCount: Int
+        get() = visibleEnvKeys.count { key -> if (envPatch.containsKey(key)) envPatch[key] != null else key in envKeys }
+
+    val envHasPendingChanges: Boolean
+        get() = envPatch.keys.any { it !in protectedEnvKeys }
+
+    val parsedCustomCommand: Pair<String, List<String>>?
+        get() = parseCustomCommandLine(commandLine)
+
+    val hasChanges: Boolean
+        get() {
+            if (isNew) return true
+            val orig = base ?: return true
+            if (name.trim() != orig.name) return true
+            if (prompt != orig.prompt) return true
+            if (isCustom) {
+                val parsed = parsedCustomCommand
+                if ((parsed?.first ?: "") != orig.command || (parsed?.second ?: emptyList<String>()) != orig.args) return true
+            }
+            if (credentialDraft.isNotEmpty() || presetChanged || deepSeekEndpointChanged) return true
+            if (titleChanged || envHasPendingChanges) return true
+            return false
+        }
+
+    val isValid: Boolean
+        get() {
+            if (name.trim().isEmpty() || name.length > 200) return false
+            if (isCustom && parsedCustomCommand == null) return false
+            if (isNew && hasCredentials && credentialDraft.isEmpty()) return false
+            val prefix = activePresetMode?.tokenPrefix
+            if (prefix != null && credentialDraft.isNotEmpty() && !credentialDraft.startsWith(prefix)) return false
+            if (isDeepSeek && deepSeekCustomEndpoint && currentEndpointText.trim().isEmpty()) return false
+            return cliType.isNotBlank() && agentType.isNotBlank()
+        }
+
+    fun load(loaded: ProviderDetail) {
+        detail = loaded
+        capabilities = loaded.capabilities
+        codexSupported = loaded.supportsCodexProfiles
+        envKeys = loaded.envKeys
+        titleValues = loaded.titleValues
+        titleChanged = false
+        loaded.presetId?.let { pid ->
+            presets.find { it.id == pid }?.let { p ->
+                selected = ProviderCatalogEntry(p.id, p.name, p.cliType, p.agentType, p.id)
+            }
+        }
+        loaded.codexAuth?.let { auth ->
+            codexMode = auth.mode
+            auth.baseUrl?.let { codexUrl = it }
+        }
+        val currentUrl = loaded.endpoints.values.firstOrNull()
+        if (currentUrl != null) {
+            endpointValue = currentUrl
+            if (isDeepSeek) {
+                deepSeekCustomEndpoint = currentUrl.trim().lowercase() != DEEPSEEK_OFFICIAL_URL
+            } else {
+                preset?.let { p ->
+                    presetModeId = p.modes.firstOrNull { m -> m.endpoint == currentUrl || m.endpoints.any { it.url == currentUrl } }?.id
+                        ?: p.modes.firstOrNull { it.customEndpoint }?.id
+                        ?: presetModeId
+                }
+            }
+        } else if (isDeepSeek) {
+            deepSeekCustomEndpoint = false
+        }
+        presetChanged = false
+        deepSeekEndpointChanged = false
+    }
+
+    fun updateCapabilities(next: ProviderCapabilities, needsAuth: Boolean = false) {
+        capabilities = next
+        authRequired = needsAuth
+    }
+
+    fun clearSecrets() {
+        credentialDraft = ""
+        envPatch = emptyMap()
+    }
+
+    fun titleSummary(modelLabel: String, modeLabel: String, enabledLabel: String, disabledLabel: String): String? {
+        if (!showsTitleGeneration(modelLabel, modeLabel)) return null
+        return titleOptions(modelLabel, modeLabel).mapNotNull { option ->
+            val override = titleValues[option.id] ?: return@mapNotNull null
+            when {
+                option.type == "boolean" -> (override as? Boolean)?.let { "${option.name}: ${if (it) enabledLabel else disabledLabel}" }
+                override is String && override.isNotEmpty() -> option.choices.find { it.id == override }?.name ?: override
+                else -> null
+            }
+        }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
+
+    fun buildFields(): ProviderFields {
+        val patch = envPatch.filterKeys { it !in protectedEnvKeys }.toMutableMap()
+        val endpoint = currentEndpointText.trim()
+        var outPresetId: String? = null
+        var outPresetModeId: String? = null
+        var outPresetEndpoint: String? = null
+        if (preset != null) {
+            if (detail == null || presetChanged || credentialDraft.isNotEmpty() || detail?.presetId != preset!!.id) {
+                outPresetId = preset!!.id
+                outPresetModeId = activePresetMode?.id
+                outPresetEndpoint = endpoint.takeIf { it.isNotEmpty() }
+            }
+            if (credentialDraft.isNotEmpty()) patch[preset!!.tokenEnvKey] = credentialDraft
+        } else if (isDeepSeek) {
+            if (credentialDraft.isNotEmpty()) patch["DEEPSEEK_API_KEY"] = credentialDraft
+            if (isNew || deepSeekEndpointChanged) {
+                val targetUrl = if (deepSeekCustomEndpoint) endpoint else DEEPSEEK_OFFICIAL_URL
+                patch["DEEPSEEK_BASE_URL"] = targetUrl.takeIf { it.isNotEmpty() }
+            }
+        }
+
+        val outCodexAuth = if (isNew && showsCodex) {
+            ProviderCodexAuth(codexMode, codexProfileId, if (codexMode == "api-key") codexUrl.trim() else null)
+        } else null
+
+        val outTitleValues = if (titleChanged && titleValues.isNotEmpty()) titleValues else null
+        val outClearTitle = titleChanged && titleValues.isEmpty()
+
+        val advanced = ProviderAdvanced(
+            detailRevision = detail?.revision,
+            envPatch = patch.takeIf { it.isNotEmpty() },
+            titleValues = outTitleValues,
+            clearTitleGeneration = outClearTitle,
+            codexAuth = outCodexAuth,
+            presetId = outPresetId,
+            presetModeId = outPresetModeId,
+            presetEndpoint = outPresetEndpoint,
+        )
+
+        val parsedCustom = if (isCustom) parsedCustomCommand else null
+        return ProviderFields(
+            name = name.trim(),
+            prompt = prompt,
+            cliType = cliType,
+            agentType = agentType,
+            command = parsedCustom?.first.orEmpty(),
+            args = parsedCustom?.second.orEmpty(),
+            advanced = advanced,
+        )
+    }
+}
+
+internal fun formatCustomCommandLine(command: String, args: List<String>): String {
+    val trimmed = command.trim()
+    if (trimmed.isEmpty()) return ""
+    return (listOf(trimmed) + args).joinToString(" ") { token ->
+        if (token.any { it.isWhitespace() || it == '"' || it == '\'' || it == '\\' }) {
+            "\"${token.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+        } else token
+    }
+}
+
+internal fun parseCustomCommandLine(line: String): Pair<String, List<String>>? {
+    val tokens = mutableListOf<String>()
+    val current = StringBuilder()
+    var inToken = false
+    var quote: Char? = null
+    var escaping = false
+
+    for (ch in line) {
+        if (escaping) {
+            current.append(ch)
+            inToken = true
+            escaping = false
+            continue
+        }
+        if (ch == '\\' && quote != '\'') {
+            escaping = true
+            inToken = true
+            continue
+        }
+        if (quote != null) {
+            if (ch == quote) quote = null else current.append(ch)
+            continue
+        }
+        if (ch == '"' || ch == '\'') {
+            quote = ch
+            inToken = true
+            continue
+        }
+        if (ch.isWhitespace()) {
+            if (inToken) {
+                tokens += current.toString()
+                current.setLength(0)
+                inToken = false
+            }
+            continue
+        }
+        current.append(ch)
+        inToken = true
+    }
+    if (quote != null || escaping) return null
+    if (inToken) tokens += current.toString()
+    val first = tokens.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+    return first to tokens.drop(1)
+}

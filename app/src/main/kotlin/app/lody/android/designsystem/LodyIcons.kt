@@ -562,6 +562,32 @@ object LodyIcons {
         )
     }
 
+    /** Lucide `key-round`: API keys and provider sign-in. */
+    val Key: ImageVector by lazy {
+        lodyIcon(
+            "Key",
+            "M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z",
+            "M16.5 7.5a.5.5 0 1 0 0-1a.5.5 0 1 0 0 1Z",
+        )
+    }
+
+    /** Lucide `cpu`: models and agent capabilities. */
+    val Cpu: ImageVector by lazy {
+        lodyIcon(
+            "Cpu",
+            "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z",
+            "M9 9h6v6H9Z",
+            "M15 2v2",
+            "M15 20v2",
+            "M2 15h2",
+            "M2 9h2",
+            "M20 15h2",
+            "M20 9h2",
+            "M9 2v2",
+            "M9 20v2",
+        )
+    }
+
     val User: ImageVector by lazy {
         lodyIcon(
             "User",
