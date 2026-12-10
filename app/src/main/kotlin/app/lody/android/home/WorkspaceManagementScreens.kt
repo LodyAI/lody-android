@@ -18,7 +18,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -31,13 +30,22 @@ import app.lody.android.R
 import app.lody.android.auth.Workspace
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.cloud.WorkspaceCreationAvailability
-import app.lody.android.cloud.WorkspaceDeleteBillingGuard
 import app.lody.android.designsystem.*
 import app.lody.android.runtime.RuntimeScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
+
+/** Host-provided trigger for opening [CreateWorkspaceDialog] without prop-drilling through top bars. */
+internal val LocalCreateWorkspace = staticCompositionLocalOf<(() -> Unit)?>(defaultFactory = { null })
+
+private sealed interface GeneralMutation {
+    data object Idle : GeneralMutation
+    data object SavingName : GeneralMutation
+    data object UploadingIcon : GeneralMutation
+    data object Deleting : GeneralMutation
+}
 
 /**
  * Dialog for creating a new standard workspace, matching iOS `CreateWorkspaceController` and
@@ -46,7 +54,7 @@ import java.util.Date
 @Composable
 internal fun CreateWorkspaceDialog(
     userId: String?,
-    service: WorkspaceManagementService?,
+    service: WorkspaceOrganizationService?,
     onDismiss: () -> Unit,
     onCreated: (Workspace) -> Unit = {},
 ) {
@@ -63,7 +71,7 @@ internal fun CreateWorkspaceDialog(
     var name by remember { mutableStateOf("") }
     var availability by remember { mutableStateOf<WorkspaceCreationAvailability?>(null) }
     var submitting by remember { mutableStateOf(false) }
-    var errorCode by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<WorkspaceMembersFailure?>(null) }
 
     LaunchedEffect(userId, service) {
         availability = service.creationAvailability(userId)
@@ -76,7 +84,7 @@ internal fun CreateWorkspaceDialog(
     fun submit() {
         if (!canSubmit) return
         submitting = true
-        errorCode = null
+        failure = null
         tasks.launch {
             try {
                 val created = service.createWorkspace(userId, trimmed)
@@ -84,10 +92,10 @@ internal fun CreateWorkspaceDialog(
                 onDismiss()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (failure: WorkspaceManagementFailure) {
-                errorCode = failure.code
+            } catch (error: WorkspaceMembersFailure) {
+                failure = error
             } catch (_: Exception) {
-                errorCode = "request_failed"
+                failure = WorkspaceMembersFailure("request_failed")
             } finally {
                 submitting = false
             }
@@ -123,7 +131,7 @@ internal fun CreateWorkspaceDialog(
                 } else {
                     OutlinedTextField(
                         value = name,
-                        onValueChange = { name = it.take(120); errorCode = null },
+                        onValueChange = { name = it.take(120); failure = null },
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !submitting,
                         singleLine = true,
@@ -136,8 +144,8 @@ internal fun CreateWorkspaceDialog(
                         keyboardActions = KeyboardActions(onDone = { submit() }),
                     )
                 }
-                if (errorCode != null) {
-                    val message = if (errorCode!!.contains("limit")) {
+                failure?.let { error ->
+                    val message = if (error.isFreeLimitReached) {
                         stringResource(R.string.workspace_create_free_limit_generic)
                     } else {
                         stringResource(R.string.workspace_create_failed)
@@ -174,12 +182,12 @@ internal fun CreateWorkspaceDialog(
 /**
  * Settings › General (iOS `WorkspaceEditorController` + Web Workspace General):
  * workspace icon upload, workspace rename (owner/admin), and owner-only Danger Zone › Delete Workspace
- * with billing guard and type-to-confirm protection.
+ * with atomic role + billing-guard resolution and type-to-confirm protection.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WorkspaceGeneralScreen(
-    service: WorkspaceManagementService?,
+    service: WorkspaceOrganizationService?,
     scope: RuntimeScope?,
     workspace: Workspace?,
     onBack: () -> Unit,
@@ -191,7 +199,11 @@ internal fun WorkspaceGeneralScreen(
 
     val activeWorkspaceId = workspace?.id
     val initialWorkspaceId = remember(scope?.accountId) { activeWorkspaceId }
-    LaunchedEffect(activeWorkspaceId, scope) {
+    var mutation by remember(scope) { mutableStateOf<GeneralMutation>(GeneralMutation.Idle) }
+
+    // Skip auto-pop while Delete owns the transition so `onDeleted` finishes its Toast + `onBack()`.
+    LaunchedEffect(activeWorkspaceId, scope, mutation) {
+        if (mutation is GeneralMutation.Deleting) return@LaunchedEffect
         if (scope == null || workspace == null || (initialWorkspaceId != null && activeWorkspaceId != initialWorkspaceId)) {
             onBack()
         }
@@ -199,14 +211,11 @@ internal fun WorkspaceGeneralScreen(
     if (scope == null || workspace == null) return
 
     val encrypted = workspace.contentMode == WorkspaceContentMode.E2EE
-    var role by remember(scope) { mutableStateOf<WorkspaceGeneralRole?>(null) }
-    var deleteGuard by remember(scope) { mutableStateOf<WorkspaceDeleteBillingGuard?>(null) }
+    var access by remember(scope) { mutableStateOf<WorkspaceGeneralAccess>(WorkspaceGeneralAccess.Loading) }
+    var loadRevision by remember(scope) { mutableIntStateOf(0) }
     var draftName by remember(scope, workspace.name) { mutableStateOf(workspace.name) }
-    var displayedImage by remember(scope, workspace.image) { mutableStateOf(workspace.image) }
-    var savingName by remember { mutableStateOf(false) }
-    var uploadingIcon by remember { mutableStateOf(false) }
     var showBlockedDelete by remember { mutableStateOf(false) }
-    var showConfirmDelete by remember { mutableStateOf(false) }
+    var confirmDeleteEndMillis by remember { mutableStateOf<Pair<Boolean, Long?>>(false to null) }
 
     val renameFailedMsg = stringResource(R.string.workspace_edit_rename_failed)
     val renameSavedMsg = stringResource(R.string.workspace_edit_saved)
@@ -214,24 +223,26 @@ internal fun WorkspaceGeneralScreen(
     val iconInvalidMsg = stringResource(R.string.workspace_edit_invalid_icon)
     val deletedMsg = stringResource(R.string.workspace_delete_success)
 
-    LaunchedEffect(service, scope) {
-        if (service == null) return@LaunchedEffect
-        val resolved = service.role(scope)
-        role = resolved
-        if (resolved?.canDelete == true) {
-            deleteGuard = service.deleteBillingGuard(scope)
+    LaunchedEffect(service, scope, loadRevision) {
+        if (service == null) {
+            access = WorkspaceGeneralAccess.Failed
+            return@LaunchedEffect
         }
+        access = WorkspaceGeneralAccess.Loading
+        access = service.loadGeneralAccess(scope) ?: WorkspaceGeneralAccess.Failed
     }
 
-    val busy = savingName || uploadingIcon
-    val canEdit = role?.canEdit == true
+    val busy = mutation !is GeneralMutation.Idle
+    val readyAccess = access as? WorkspaceGeneralAccess.Ready
+    val canEdit = readyAccess?.canEdit == true
+    val ownerAccess = readyAccess as? WorkspaceGeneralAccess.Ready.Owner
     val trimmedName = draftName.trim()
     val canSaveName = !busy && canEdit && trimmedName.isNotEmpty() && trimmedName != workspace.name
 
     fun saveName() {
         val svc = service ?: return
         if (!canSaveName) return
-        savingName = true
+        mutation = GeneralMutation.SavingName
         tasks.launch {
             try {
                 svc.renameWorkspace(scope, trimmedName)
@@ -241,7 +252,7 @@ internal fun WorkspaceGeneralScreen(
             } catch (_: Exception) {
                 snackbar.showSnackbar(renameFailedMsg)
             } finally {
-                savingName = false
+                mutation = GeneralMutation.Idle
             }
         }
     }
@@ -249,20 +260,19 @@ internal fun WorkspaceGeneralScreen(
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val svc = service ?: return@rememberLauncherForActivityResult
         if (uri == null || busy || !canEdit) return@rememberLauncherForActivityResult
-        uploadingIcon = true
+        mutation = GeneralMutation.UploadingIcon
         tasks.launch {
             try {
                 val bytes = WorkspaceIconCodec.encodeJpeg(context.contentResolver, uri)
-                val nextUrl = svc.uploadWorkspaceIcon(scope, bytes)
-                displayedImage = nextUrl
+                svc.uploadWorkspaceIcon(scope, bytes)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (failure: WorkspaceManagementFailure) {
+            } catch (failure: WorkspaceMembersFailure) {
                 snackbar.showSnackbar(if (failure.code == "invalid_icon") iconInvalidMsg else iconFailedMsg)
             } catch (_: Exception) {
                 snackbar.showSnackbar(iconFailedMsg)
             } finally {
-                uploadingIcon = false
+                mutation = GeneralMutation.Idle
             }
         }
     }
@@ -296,6 +306,27 @@ internal fun WorkspaceGeneralScreen(
             Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
             contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + LodySpacing.xxl),
         ) {
+            if (access is WorkspaceGeneralAccess.Loading) {
+                item(key = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            }
+            if (access is WorkspaceGeneralAccess.Failed) {
+                item(key = "failed") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+                    ) {
+                        Icon(LodyIcons.Alert, null, Modifier.size(LodyIconSize.md), tint = colors.textSecondary)
+                        Text(
+                            stringResource(R.string.workspace_members_unavailable),
+                            Modifier.weight(1f),
+                            style = LodyTheme.typography.footnote,
+                            color = colors.textSecondary,
+                        )
+                        TextButton(onClick = { loadRevision += 1 }) { Text(stringResource(R.string.chat_retry)) }
+                    }
+                }
+            }
             item(key = "icon") {
                 val changeIconLabel = stringResource(R.string.workspace_edit_change_icon)
                 Column(
@@ -322,18 +353,18 @@ internal fun WorkspaceGeneralScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Avatar(
-                            displayedImage,
+                            workspace.image,
                             draftName.trim().ifEmpty { workspace.name }.take(1).uppercase().ifEmpty { "?" },
                             96.dp,
                         )
-                        if (uploadingIcon) {
+                        if (mutation is GeneralMutation.UploadingIcon) {
                             Box(
-                                Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.4f)),
+                                Modifier.matchParentSize().background(colors.overlayScrim),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 CircularProgressIndicator(
                                     Modifier.size(28.dp),
-                                    color = Color.White,
+                                    color = colors.textOnAccent,
                                     strokeWidth = 2.5.dp,
                                 )
                             }
@@ -374,7 +405,7 @@ internal fun WorkspaceGeneralScreen(
                         Spacer(Modifier.height(LodySpacing.xs))
                         Text(
                             stringResource(
-                                if (role == WorkspaceGeneralRole.MEMBER) {
+                                if (readyAccess is WorkspaceGeneralAccess.Ready.ReadOnly) {
                                     R.string.workspace_edit_read_only_hint
                                 } else {
                                     R.string.workspace_edit_name_footer
@@ -387,7 +418,7 @@ internal fun WorkspaceGeneralScreen(
                 }
             }
 
-            if (role?.canDelete == true) {
+            if (ownerAccess != null) {
                 item(key = "danger") {
                     Spacer(Modifier.height(LodySpacing.lg))
                     SettingsGroup(stringResource(R.string.workspace_delete_section)) {
@@ -396,10 +427,10 @@ internal fun WorkspaceGeneralScreen(
                                 .fillMaxWidth()
                                 .heightIn(min = LodySize.controlLg)
                                 .clickable(enabled = !busy) {
-                                    if (deleteGuard is WorkspaceDeleteBillingGuard.ActiveSubscription) {
-                                        showBlockedDelete = true
-                                    } else {
-                                        showConfirmDelete = true
+                                    when (val policy = ownerAccess.deletePolicy) {
+                                        WorkspaceDeletePolicy.BlockedActiveSubscription -> showBlockedDelete = true
+                                        WorkspaceDeletePolicy.Allowed -> confirmDeleteEndMillis = true to null
+                                        is WorkspaceDeletePolicy.CancelScheduled -> confirmDeleteEndMillis = true to policy.endDateMillis
                                     }
                                 }
                                 .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
@@ -446,15 +477,23 @@ internal fun WorkspaceGeneralScreen(
         )
     }
 
-    if (showConfirmDelete && service != null) {
+    if (confirmDeleteEndMillis.first && service != null) {
         DeleteWorkspaceConfirmDialog(
             workspaceName = workspace.name,
             encrypted = encrypted,
-            billingGuard = deleteGuard,
-            onDismiss = { showConfirmDelete = false },
-            onConfirm = { service.deleteWorkspace(scope, encrypted) },
+            cancelScheduledEndMillis = confirmDeleteEndMillis.second,
+            onDismiss = { confirmDeleteEndMillis = false to null },
+            onConfirm = {
+                mutation = GeneralMutation.Deleting
+                try {
+                    service.deleteWorkspace(scope, encrypted)
+                } catch (error: Throwable) {
+                    mutation = GeneralMutation.Idle
+                    throw error
+                }
+            },
             onDeleted = {
-                showConfirmDelete = false
+                confirmDeleteEndMillis = false to null
                 Toast.makeText(context, deletedMsg, Toast.LENGTH_SHORT).show()
                 onBack()
             },
@@ -462,11 +501,15 @@ internal fun WorkspaceGeneralScreen(
     }
 }
 
+/**
+ * Type-to-confirm deletion dialog. Constructible only after [WorkspaceDeletePolicy] permits
+ * deletion (`Allowed` or `CancelScheduled`), never for blocked subscriptions or non-owners.
+ */
 @Composable
 internal fun DeleteWorkspaceConfirmDialog(
     workspaceName: String,
     encrypted: Boolean,
-    billingGuard: WorkspaceDeleteBillingGuard?,
+    cancelScheduledEndMillis: Long?,
     onDismiss: () -> Unit,
     onConfirm: suspend () -> Unit,
     onDeleted: () -> Unit,
@@ -475,23 +518,23 @@ internal fun DeleteWorkspaceConfirmDialog(
     val tasks = rememberCoroutineScope()
     var typed by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf(false) }
-    var errorCode by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<WorkspaceMembersFailure?>(null) }
     val matches = typed == workspaceName
 
     fun submit() {
         if (deleting || !matches) return
         deleting = true
-        errorCode = null
+        failure = null
         tasks.launch {
             try {
                 onConfirm()
                 onDeleted()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (failure: WorkspaceManagementFailure) {
-                errorCode = failure.code
+            } catch (error: WorkspaceMembersFailure) {
+                failure = error
             } catch (_: Exception) {
-                errorCode = "request_failed"
+                failure = WorkspaceMembersFailure("request_failed")
             } finally {
                 deleting = false
             }
@@ -536,10 +579,8 @@ internal fun DeleteWorkspaceConfirmDialog(
                         )
                     }
                 }
-                if (billingGuard is WorkspaceDeleteBillingGuard.CancelScheduled) {
-                    val formatted = billingGuard.endDateMillis?.let {
-                        DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it))
-                    }.orEmpty()
+                if (cancelScheduledEndMillis != null) {
+                    val formatted = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(cancelScheduledEndMillis))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -562,7 +603,7 @@ internal fun DeleteWorkspaceConfirmDialog(
                 )
                 OutlinedTextField(
                     value = typed,
-                    onValueChange = { typed = it.take(160); errorCode = null },
+                    onValueChange = { typed = it.take(160); failure = null },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !deleting,
                     singleLine = true,
@@ -573,14 +614,11 @@ internal fun DeleteWorkspaceConfirmDialog(
                     ),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
                 )
-                if (errorCode != null) {
+                failure?.let { error ->
                     val message = when {
-                        errorCode!!.contains("workspace_deletion_in_progress") ->
-                            stringResource(R.string.workspace_delete_in_progress)
-                        errorCode!!.contains("subscription") ->
-                            stringResource(R.string.workspace_delete_blocked_message)
-                        else ->
-                            stringResource(R.string.workspace_delete_failed)
+                        error.isDeletionInProgress -> stringResource(R.string.workspace_delete_in_progress)
+                        error.isActiveSubscription -> stringResource(R.string.workspace_delete_blocked_message)
+                        else -> stringResource(R.string.workspace_delete_failed)
                     }
                     Text(message, style = LodyTheme.typography.footnote, color = colors.dangerDefault)
                 }

@@ -270,7 +270,6 @@ class ControlBoundsTest {
         val preferencesLabel = context.getString(R.string.settings_preferences)
         val generalLabel = context.getString(R.string.settings_workspace_general)
         val agentsLabel = context.getString(R.string.settings_agents)
-        val workspaceHeading = context.getString(R.string.home_settings_workspace)
         val workspaces = listOf(Workspace("w1", "Baseline Workspace"), Workspace("w2", "Second Workspace"))
         val state = ChatListUiState(
             workspaceName = "Baseline Workspace",
@@ -305,7 +304,6 @@ class ControlBoundsTest {
                     SettingsHome(
                         state = state,
                         padding = PaddingValues(),
-                        onSelectWorkspace = {},
                         onSignOut = {},
                         onAgents = {},
                         onPreferences = { openedPreferences.countDown() },

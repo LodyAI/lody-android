@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import app.lody.android.R
-import app.lody.android.auth.Workspace
 import app.lody.android.create.CreationService
 import app.lody.android.designsystem.*
 import app.lody.android.navigation.BackGestureContent
@@ -32,8 +31,7 @@ class SettingsDependencies(
     val shortcutSettings: ShortcutSettingsService? = null,
     val settingsCache: SettingsSnapshotStore? = null,
     val githubSettings: GitHubSettingsService? = null,
-    val workspaceMembers: WorkspaceMembersService? = null,
-    val workspaceManagement: WorkspaceManagementService? = null,
+    val workspace: WorkspaceOrganizationService? = null,
     val projectVisibility: ProjectVisibilityService? = null,
     val usage: UsageService? = null,
 )
@@ -74,7 +72,7 @@ internal fun SettingsNavigator(
             SettingsPage.Root -> rootContent()
             SettingsPage.Preferences -> PreferencesScreen(accountId = scope?.accountId, onBack = closePage)
             SettingsPage.General -> WorkspaceGeneralScreen(
-                deps.workspaceManagement,
+                deps.workspace,
                 scope,
                 state.workspaces.firstOrNull { it.id == scope?.workspaceId },
                 onBack = closePage,
@@ -82,7 +80,7 @@ internal fun SettingsNavigator(
             SettingsPage.Shortcuts -> ShortcutsScreen(state, deps.shortcutSettings, scope, deps.settingsCache, onBack = closePage)
             SettingsPage.GitHub -> GitHubSettingsScreen(deps.githubSettings, scope, onBack = closePage)
             SettingsPage.Members -> WorkspaceMembersScreen(
-                deps.workspaceMembers,
+                deps.workspace,
                 scope,
                 state.workspaces.firstOrNull { it.id == scope?.workspaceId },
                 onBack = closePage,
@@ -105,7 +103,6 @@ private const val TEST_NOTIFICATION_ID = 1001
 internal fun SettingsHome(
     state: ChatListUiState,
     padding: PaddingValues,
-    onSelectWorkspace: (Workspace) -> Unit,
     onSignOut: () -> Unit,
     onAgents: () -> Unit,
     onPreferences: () -> Unit,
@@ -117,9 +114,9 @@ internal fun SettingsHome(
     onUsage: () -> Unit,
     onAbout: () -> Unit,
     onGeneral: () -> Unit = {},
-    onCreateWorkspace: (() -> Unit)? = null,
 ) {
     var sheet by remember { mutableStateOf<String?>(null) }
+    val onCreateWorkspace = LocalCreateWorkspace.current
     val context = LocalContext.current
     val notificationTitle = stringResource(R.string.settings_test_notification_title)
     val notificationBody = stringResource(R.string.settings_test_notification_body)

@@ -501,18 +501,29 @@ class HomeActivity : ComponentActivity() {
                         shortcutSettings = RuntimeShortcutSettingsService(app.runtimeOwner),
                         settingsCache = app.settingsCache,
                         githubSettings = LiveGitHubSettingsService(app.account),
-                        workspaceMembers = LiveWorkspaceMembersService(app.account, select = { app.cloud.select(it) }),
-                        workspaceManagement = LiveWorkspaceManagementService(app.account, app.workspaceBilling, select = { app.cloud.select(it) }),
+                        workspace = LiveWorkspaceOrganizationService(
+                            app.account,
+                            app.workspaceBilling,
+                            app.convexCloud,
+                            select = { app.cloud.select(it) },
+                        ),
                         projectVisibility = LiveProjectVisibilityService(app.account),
                         usage = LiveUsageService(app.account),
                     )
                 }
-                var creatingWorkspace by remember(user?.id) { mutableStateOf(false) }
+                var creatingWorkspace by rememberSaveable(user?.id) { mutableStateOf(false) }
+                val latestOpenCreateWorkspace by rememberUpdatedState {
+                    overlaySidebarOpen = false
+                    activeModal = null
+                    creatingWorkspace = true
+                }
+                val openCreateWorkspace = remember { { latestOpenCreateWorkspace() } }
                 val scheduleList = rememberSchedulesState(app.schedules, activeScope)
 
                 CompositionLocalProvider(
                     LocalLodyWindowMetrics provides windowMetrics,
                     LocalLodyInspector provides activeInspectorController,
+                    LocalCreateWorkspace provides openCreateWorkspace,
                 ) {
                 Box(Modifier.fillMaxSize()) {
                     if (user == null) {
@@ -790,7 +801,6 @@ class HomeActivity : ComponentActivity() {
                                 externalTodayTarget = if (hostMode is HomeListHostMode.RegularSidebar) null else externalTodayTarget,
                                 onConsumedExternalTodayTarget = { externalTodayTarget = null },
                                 hostMode = hostMode,
-                                onCreateWorkspace = { creatingWorkspace = true },
                             )
                         }
                     }
@@ -929,10 +939,8 @@ class HomeActivity : ComponentActivity() {
                                 state = homeUiState,
                                 deps = settingsDeps,
                                 scope = activeScope,
-                                onSelectWorkspace = onSelectWorkspaceAction,
                                 onSignOut = { app.account.logout() },
                                 onDismiss = { activeModal = null },
-                                onCreateWorkspace = { creatingWorkspace = true },
                             )
                             is RegularModal.ScheduleEditor -> if (scheduleList != null) {
                                 RegularModalContainer(onDismiss = { activeModal = null }, maxWidth = 720.dp) {
@@ -997,7 +1005,7 @@ class HomeActivity : ComponentActivity() {
                     if (creatingWorkspace) {
                         CreateWorkspaceDialog(
                             userId = user.id,
-                            service = settingsDeps.workspaceManagement,
+                            service = settingsDeps.workspace,
                             onDismiss = { creatingWorkspace = false },
                         )
                     }

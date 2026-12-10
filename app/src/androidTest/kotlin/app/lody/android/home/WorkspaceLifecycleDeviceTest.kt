@@ -10,11 +10,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.lody.android.R
 import app.lody.android.auth.Workspace
 import app.lody.android.auth.WorkspaceContentMode
+import app.lody.android.auth.WorkspaceRole
 import app.lody.android.cloud.WorkspaceCreationAvailability
 import app.lody.android.cloud.WorkspaceDeleteBillingGuard
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.diagnostics.ComposerMotionProbeActivity
 import app.lody.android.runtime.RuntimeScope
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -126,8 +128,37 @@ class WorkspaceLifecycleDeviceTest {
                         var creating by remember { mutableStateOf(false) }
 
                         val active = workspaces.firstOrNull { it.id == selectedId }
-                        val managementService = remember {
-                            object : WorkspaceManagementService {
+                        // Consistent role model across General and Members:
+                        // ws_1 & newly created workspaces -> OWNER; ws_2 -> MEMBER (can leave, read-only General).
+                        val organizationService = remember {
+                            object : WorkspaceOrganizationService {
+                                private fun roleFor(workspaceId: String) =
+                                    if (workspaceId == "ws_2") WorkspaceRole.MEMBER else WorkspaceRole.OWNER
+
+                                override suspend fun team(scope: RuntimeScope): WorkspaceTeam {
+                                    val myRole = roleFor(scope.workspaceId)
+                                    val members = if (myRole == WorkspaceRole.OWNER) {
+                                        listOf(WorkspaceTeamMember("m_me", "u1", "Alice", "alice@lody.ai", null, "owner"))
+                                    } else {
+                                        listOf(
+                                            WorkspaceTeamMember("m_owner", "u_other", "Owner", "owner@lody.ai", null, "owner"),
+                                            WorkspaceTeamMember("m_me", "u1", "Alice", "alice@lody.ai", null, "member"),
+                                        )
+                                    }
+                                    return WorkspaceTeam(members = members, invitations = emptyList())
+                                }
+
+                                override suspend fun invite(scope: RuntimeScope, email: String, role: WorkspaceTeamRole) {}
+                                override suspend fun cancelInvitation(scope: RuntimeScope, invitationId: String) {}
+                                override suspend fun updateRole(scope: RuntimeScope, memberId: String, role: WorkspaceTeamRole) {}
+                                override suspend fun remove(scope: RuntimeScope, memberId: String) {}
+                                override suspend fun leave(scope: RuntimeScope) {
+                                    leftIds += scope.workspaceId
+                                    val remaining = workspaces.filter { it.id != scope.workspaceId }
+                                    workspaces = remaining
+                                    selectedId = remaining.firstOrNull()?.id.orEmpty()
+                                }
+
                                 override suspend fun creationAvailability(userId: String) =
                                     WorkspaceCreationAvailability(canCreateFree = true, current = workspaces.size, limit = 5, hasPendingWorkspace = false)
 
@@ -139,10 +170,8 @@ class WorkspaceLifecycleDeviceTest {
                                     return next
                                 }
 
-                                override suspend fun role(scope: RuntimeScope) =
-                                    if (scope.workspaceId == "ws_2") WorkspaceGeneralRole.MEMBER else WorkspaceGeneralRole.OWNER
-
-                                override suspend fun deleteBillingGuard(scope: RuntimeScope): WorkspaceDeleteBillingGuard? = null
+                                override suspend fun loadGeneralAccess(scope: RuntimeScope) =
+                                    WorkspaceGeneralAccess.resolve(roleFor(scope.workspaceId), guard = null)
 
                                 override suspend fun renameWorkspace(scope: RuntimeScope, name: String) {
                                     workspaces = workspaces.map { if (it.id == scope.workspaceId) it.copy(name = name) else it }
@@ -156,27 +185,6 @@ class WorkspaceLifecycleDeviceTest {
 
                                 override suspend fun deleteWorkspace(scope: RuntimeScope, encrypted: Boolean) {
                                     deletedIds += scope.workspaceId
-                                    val remaining = workspaces.filter { it.id != scope.workspaceId }
-                                    workspaces = remaining
-                                    selectedId = remaining.firstOrNull()?.id.orEmpty()
-                                }
-                            }
-                        }
-                        val membersService = remember {
-                            object : WorkspaceMembersService {
-                                override suspend fun team(scope: RuntimeScope) = WorkspaceTeam(
-                                    members = listOf(
-                                        WorkspaceTeamMember("m_owner", "u_other", "Owner", "owner@lody.ai", null, "owner"),
-                                        WorkspaceTeamMember("m_me", "u1", "Alice", "alice@lody.ai", null, "member"),
-                                    ),
-                                    invitations = emptyList(),
-                                )
-                                override suspend fun invite(scope: RuntimeScope, email: String, role: WorkspaceTeamRole) {}
-                                override suspend fun cancelInvitation(scope: RuntimeScope, invitationId: String) {}
-                                override suspend fun updateRole(scope: RuntimeScope, memberId: String, role: WorkspaceTeamRole) {}
-                                override suspend fun remove(scope: RuntimeScope, memberId: String) {}
-                                override suspend fun leave(scope: RuntimeScope) {
-                                    leftIds += scope.workspaceId
                                     val remaining = workspaces.filter { it.id != scope.workspaceId }
                                     workspaces = remaining
                                     selectedId = remaining.firstOrNull()?.id.orEmpty()
@@ -198,32 +206,30 @@ class WorkspaceLifecycleDeviceTest {
                             workspaces = workspaces,
                             workspaceId = active?.id,
                         )
-                        val deps = SettingsDependencies(
-                            workspaceMembers = membersService,
-                            workspaceManagement = managementService,
-                        )
+                        val deps = SettingsDependencies(workspace = organizationService)
 
-                        ChatListScreen(
-                            state = state,
-                            onSelectWorkspace = { selectedId = it.id },
-                            onSignOut = {},
-                            onOpenChat = {},
-                            onNewChat = {},
-                            settingsDeps = deps,
-                            scope = active?.let { RuntimeScope("u1", it.id) },
-                            hostMode = HomeListHostMode.Compact(
-                                activeTab = activeTab,
-                                onSelectTab = { activeTab = it },
-                                settingsPage = settingsPage,
-                                onSettingsPageChange = { settingsPage = it },
-                            ),
-                            onCreateWorkspace = { creating = true },
-                        )
+                        CompositionLocalProvider(LocalCreateWorkspace provides { creating = true }) {
+                            ChatListScreen(
+                                state = state,
+                                onSelectWorkspace = { selectedId = it.id },
+                                onSignOut = {},
+                                onOpenChat = {},
+                                onNewChat = {},
+                                settingsDeps = deps,
+                                scope = active?.let { RuntimeScope("u1", it.id) },
+                                hostMode = HomeListHostMode.Compact(
+                                    activeTab = activeTab,
+                                    onSelectTab = { activeTab = it },
+                                    settingsPage = settingsPage,
+                                    onSettingsPageChange = { settingsPage = it },
+                                ),
+                            )
+                        }
 
                         if (creating) {
                             CreateWorkspaceDialog(
                                 userId = "u1",
-                                service = managementService,
+                                service = organizationService,
                                 onDismiss = { creating = false },
                             )
                         }
@@ -234,7 +240,7 @@ class WorkspaceLifecycleDeviceTest {
             assertTrue("Home composed", composed.await(5, TimeUnit.SECONDS))
             instrumentation.waitForIdleSync()
 
-            // 1. Open Workspace Switcher from normal top-bar capsule and create "Gamma Lab".
+            // 1. Open Workspace Switcher from normal top-bar capsule (LocalCreateWorkspace) and create "Gamma Lab".
             val capsule = clickableAncestor(
                 waitForNode("workspace capsule Alpha Team") {
                     it.contentDescription?.toString()?.contains("Alpha Team") == true
@@ -289,18 +295,27 @@ class WorkspaceLifecycleDeviceTest {
             waitForText(context.getString(R.string.settings_workspace_named, "Alpha Team"))
             assertEquals(listOf("ws_new_1"), deletedIds)
 
-            // 4. Open Members and verify Leave Workspace flow falls back to "Beta Team".
-            val membersRow = waitForClickableWithText(context.getString(R.string.workspace_members_title))
-            assertTrue(membersRow.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            val leaveRow = waitForClickableWithText(context.getString(R.string.workspace_members_leave))
-            assertTrue(leaveRow.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            val leaveConfirm = waitForClickableWithText(context.getString(R.string.workspace_members_leave_confirm))
-            assertTrue(leaveConfirm.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            // 4. Switch to "Beta Team" (member role) via Chats capsule, verify read-only General and Leave fallback to "Alpha Team".
+            val chatsTab = waitForNode("Chats tab") {
+                it.isClickable && it.contentDescription?.toString() == context.getString(R.string.home_tab_chats)
+            }
+            assertTrue(chatsTab.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            val alphaCapsule = clickableAncestor(
+                waitForNode("workspace capsule Alpha Team") {
+                    it.contentDescription?.toString()?.contains("Alpha Team") == true
+                },
+            )
+            assertTrue(alphaCapsule.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            val betaItem = waitForClickableWithText("Beta Team")
+            assertTrue(betaItem.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            waitForNode("capsule updated to Beta Team") {
+                it.contentDescription?.toString()?.contains("Beta Team") == true
+            }
 
-            waitForText(context.getString(R.string.settings_workspace_named, "Beta Team"))
-            assertEquals(listOf("ws_1"), leftIds)
-
-            // 5. Open General on "Beta Team" (member role) -> Delete Workspace is NOT shown and field is read-only.
+            val settingsTab2 = waitForNode("Settings tab") {
+                it.isClickable && it.contentDescription?.toString() == context.getString(R.string.home_tab_settings)
+            }
+            assertTrue(settingsTab2.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             val generalBeta = waitForClickableWithText(context.getString(R.string.settings_workspace_general))
             assertTrue(generalBeta.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             waitForText(context.getString(R.string.workspace_edit_read_only_hint))
@@ -308,23 +323,46 @@ class WorkspaceLifecycleDeviceTest {
                 "Non-owner must not see Delete Workspace",
                 rootNodes().any { it.text?.toString() == context.getString(R.string.workspace_delete_button) },
             )
+            val backFromGeneral = clickableAncestor(
+                waitForNode("back from General") {
+                    it.contentDescription?.toString() == context.getString(R.string.settings_agent_back)
+                },
+            )
+            assertTrue(backFromGeneral.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+
+            // 5. Open Members on "Beta Team" (member role) and leave -> falls back to "Alpha Team".
+            val membersRow = waitForClickableWithText(context.getString(R.string.workspace_members_title))
+            assertTrue(membersRow.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            val leaveRow = waitForClickableWithText(context.getString(R.string.workspace_members_leave))
+            assertTrue(leaveRow.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            val leaveConfirm = waitForClickableWithText(context.getString(R.string.workspace_members_leave_confirm))
+            assertTrue(leaveConfirm.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+
+            waitForText(context.getString(R.string.settings_workspace_named, "Alpha Team"))
+            assertEquals(listOf("ws_2"), leftIds)
         }
     }
 
     @Test
-    fun activeSubscriptionBlocksDeleteWithMobileMessage() {
+    fun deleteStaysHiddenUntilAccessLoadsAndActiveSubscriptionBlocksDelete() {
         val composed = CountDownLatch(1)
+        val accessGate = CompletableDeferred<WorkspaceGeneralAccess.Ready>()
         ActivityScenario.launch(ComposerMotionProbeActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
                     LodyTheme {
                         SideEffect { composed.countDown() }
                         val service = remember {
-                            object : WorkspaceManagementService {
+                            object : WorkspaceOrganizationService {
+                                override suspend fun team(scope: RuntimeScope) = WorkspaceTeam(emptyList(), emptyList())
+                                override suspend fun invite(scope: RuntimeScope, email: String, role: WorkspaceTeamRole) {}
+                                override suspend fun cancelInvitation(scope: RuntimeScope, invitationId: String) {}
+                                override suspend fun updateRole(scope: RuntimeScope, memberId: String, role: WorkspaceTeamRole) {}
+                                override suspend fun remove(scope: RuntimeScope, memberId: String) {}
+                                override suspend fun leave(scope: RuntimeScope) {}
                                 override suspend fun creationAvailability(userId: String) = null
                                 override suspend fun createWorkspace(userId: String, name: String) = error("unused")
-                                override suspend fun role(scope: RuntimeScope) = WorkspaceGeneralRole.OWNER
-                                override suspend fun deleteBillingGuard(scope: RuntimeScope) = WorkspaceDeleteBillingGuard.ActiveSubscription
+                                override suspend fun loadGeneralAccess(scope: RuntimeScope) = accessGate.await()
                                 override suspend fun renameWorkspace(scope: RuntimeScope, name: String) {}
                                 override suspend fun uploadWorkspaceIcon(scope: RuntimeScope, jpegBytes: ByteArray) = ""
                                 override suspend fun deleteWorkspace(scope: RuntimeScope, encrypted: Boolean) { fail("Must not delete") }
@@ -340,10 +378,58 @@ class WorkspaceLifecycleDeviceTest {
                 }
             }
             assertTrue(composed.await(5, TimeUnit.SECONDS))
+            instrumentation.waitForIdleSync()
+
+            // While loadGeneralAccess is still in flight, Delete must not appear (prevents billing-guard race).
+            assertFalse(
+                "Delete must remain hidden while access and billing guard load",
+                rootNodes().any { it.text?.toString() == context.getString(R.string.workspace_delete_button) },
+            )
+
+            accessGate.complete(WorkspaceGeneralAccess.resolve(WorkspaceRole.OWNER, WorkspaceDeleteBillingGuard.ActiveSubscription))
             val deleteRow = waitForClickableWithText(context.getString(R.string.workspace_delete_button))
             assertTrue(deleteRow.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             waitForText(context.getString(R.string.workspace_delete_blocked_title))
             waitForText(context.getString(R.string.workspace_delete_blocked_message))
+        }
+    }
+
+    @Test
+    fun createWorkspaceDialogShowsFreeLimitMessageWhenQuotaReached() {
+        val composed = CountDownLatch(1)
+        ActivityScenario.launch(ComposerMotionProbeActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    LodyTheme {
+                        SideEffect { composed.countDown() }
+                        val service = remember {
+                            object : WorkspaceOrganizationService {
+                                override suspend fun team(scope: RuntimeScope) = WorkspaceTeam(emptyList(), emptyList())
+                                override suspend fun invite(scope: RuntimeScope, email: String, role: WorkspaceTeamRole) {}
+                                override suspend fun cancelInvitation(scope: RuntimeScope, invitationId: String) {}
+                                override suspend fun updateRole(scope: RuntimeScope, memberId: String, role: WorkspaceTeamRole) {}
+                                override suspend fun remove(scope: RuntimeScope, memberId: String) {}
+                                override suspend fun leave(scope: RuntimeScope) {}
+                                override suspend fun creationAvailability(userId: String) =
+                                    WorkspaceCreationAvailability(canCreateFree = false, current = 2, limit = 2, hasPendingWorkspace = false)
+                                override suspend fun createWorkspace(userId: String, name: String): Workspace = error("Must not submit when quota reached")
+                                override suspend fun loadGeneralAccess(scope: RuntimeScope) = null
+                                override suspend fun renameWorkspace(scope: RuntimeScope, name: String) {}
+                                override suspend fun uploadWorkspaceIcon(scope: RuntimeScope, jpegBytes: ByteArray) = ""
+                                override suspend fun deleteWorkspace(scope: RuntimeScope, encrypted: Boolean) {}
+                            }
+                        }
+                        CreateWorkspaceDialog(
+                            userId = "u1",
+                            service = service,
+                            onDismiss = {},
+                        )
+                    }
+                }
+            }
+            assertTrue(composed.await(5, TimeUnit.SECONDS))
+            waitForText(context.getString(R.string.workspace_create_limit_title))
+            waitForText(context.getString(R.string.workspace_create_free_limit_reached, 2, 2))
         }
     }
 }

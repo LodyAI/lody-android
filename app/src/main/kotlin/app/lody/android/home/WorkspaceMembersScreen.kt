@@ -37,7 +37,7 @@ private fun roleLabel(role: String) = when (role) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun WorkspaceMembersScreen(service: WorkspaceMembersService?, scope: RuntimeScope?, workspace: Workspace?, onBack: () -> Unit) {
+internal fun WorkspaceMembersScreen(service: WorkspaceOrganizationService?, scope: RuntimeScope?, workspace: Workspace?, onBack: () -> Unit) {
     val state = remember(service, scope) { if (service != null && scope != null) WorkspaceMembersState(service, scope) else null }
     val colors = LodyTheme.colors
     val context = LocalContext.current
@@ -62,7 +62,7 @@ internal fun WorkspaceMembersScreen(service: WorkspaceMembersService?, scope: Ru
     val invited = stringResource(R.string.workspace_members_invited)
     val left = stringResource(R.string.workspace_members_left)
     LaunchedEffect(state) { state?.refresh() }
-    fun write(failure: Int, reread: Boolean = true, done: () -> Unit = {}, block: suspend (WorkspaceMembersService) -> Unit) {
+    fun write(failure: Int, reread: Boolean = true, done: () -> Unit = {}, block: suspend (WorkspaceOrganizationService) -> Unit) {
         val current = state ?: return
         tasks.launch {
             if (current.write(reread) { block(it) } == null) done()

@@ -690,10 +690,8 @@ internal fun SettingsModalHost(
     state: ChatListUiState,
     deps: SettingsDependencies,
     scope: RuntimeScope?,
-    onSelectWorkspace: (Workspace) -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit,
-    onCreateWorkspace: (() -> Unit)? = null,
 ) {
     val colors = LodyTheme.colors
 
@@ -739,7 +737,6 @@ internal fun SettingsModalHost(
                 SettingsHome(
                     state = state,
                     padding = padding,
-                    onSelectWorkspace = onSelectWorkspace,
                     onSignOut = { onDismiss(); onSignOut() },
                     onAgents = { onPageChange(SettingsPage.Agents) },
                     onPreferences = { onPageChange(SettingsPage.Preferences) },
@@ -751,7 +748,6 @@ internal fun SettingsModalHost(
                     onUsage = { onPageChange(SettingsPage.Usage) },
                     onAbout = { onPageChange(SettingsPage.About) },
                     onGeneral = { onPageChange(SettingsPage.General) },
-                    onCreateWorkspace = onCreateWorkspace?.let { action -> { onDismiss(); action() } },
                 )
             }
         }

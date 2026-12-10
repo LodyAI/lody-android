@@ -445,6 +445,24 @@ class CatalogRepositoryTest {
   repo.disconnect()
  }
 
+ @Test fun metadataOnlyWorkspaceUpdateDoesNotRestartRuntime()=runTest {
+  val store=Store(AccountContext(user,"w"))
+  val account=account(backgroundScope,store){ShortLivedGrant("short","https://streams.example.org",60)}
+  account.restore().join()
+  val runtimes=mutableListOf<Runtime>()
+  val owner=RuntimeOwner({Runtime(it).also(runtimes::add)},StandardTestDispatcher(testScheduler))
+  val repo=CatalogRepository(account,owner,backgroundScope,store){_,_->};runCurrent()
+  assertEquals(1,runtimes.size)
+  assertEquals("Work",repo.state.value.workspace?.name)
+
+  account.replaceWorkspaceMetadata(key,name="Work Renamed",image="https://cdn.lody.ai/logo.jpg")
+  runCurrent()
+  assertEquals("Work Renamed",repo.state.value.workspace?.name)
+  assertEquals("https://cdn.lody.ai/logo.jpg",repo.state.value.workspace?.image)
+  assertEquals("Metadata-only edits must not restart the runtime",1,runtimes.size)
+  repo.disconnect()
+ }
+
  private suspend fun MutableSharedFlow<RuntimeEmission>.emit(event: RuntimeEvent) { emit(RuntimeEmission(1, event)) }
 
 }

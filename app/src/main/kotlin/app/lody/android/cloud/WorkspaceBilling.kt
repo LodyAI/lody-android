@@ -1,10 +1,8 @@
 package app.lody.android.cloud
 
-import app.lody.android.BackendEnvironment
 import app.lody.android.auth.Credential
 import app.lody.android.chat.GitHubHttp
 import app.lody.android.chat.GitHubHttpClient
-import org.json.JSONArray
 import org.json.JSONObject
 
 data class WorkspaceCreationAvailability(
@@ -19,68 +17,28 @@ sealed interface WorkspaceDeleteBillingGuard {
     data class CancelScheduled(val endDateMillis: Long?) : WorkspaceDeleteBillingGuard
 }
 
-class WorkspaceBillingFailure(val code: String) : Exception(code)
-
 /**
- * iOS `WorkspaceBilling`: reads workspace billing projections over Convex with the verified
- * account's short-lived Convex JWT. Read queries fail open (return null), matching Web and iOS.
+ * iOS `WorkspaceBilling`: read-only workspace billing projections over [ConvexCloud].
+ * All queries fail open (return null on error) so backend enforcement remains final.
  */
-internal class WorkspaceBilling(
-    private val http: GitHubHttp = GitHubHttpClient(),
-    private val writes: GitHubHttp = GitHubHttpClient(retryOnConnectionFailure = false),
-) {
-    private suspend fun convexJwt(credential: Credential, client: GitHubHttp = http): String? {
-        val (authStatus, authBody) = client.request("GET", "${BackendEnvironment.site}/api/auth/convex/token", credential.token, null)
-        if (authStatus !in 200..299) return null
-        return try { JSONObject(authBody).optString("token").ifEmpty { null } } catch (_: Exception) { null }
-    }
+internal class WorkspaceBilling(private val convex: ConvexCloud = ConvexCloud()) {
+    constructor(http: GitHubHttp) : this(ConvexCloud(reads = http, writes = GitHubHttpClient(retryOnConnectionFailure = false)))
 
-    suspend fun entitlement(credential: Credential, workspaceId: String): JSONObject? {
-        val jwt = convexJwt(credential) ?: return null
-        val (status, body) = http.request("POST", "${BackendEnvironment.convex}/api/query", jwt,
-            JSONObject().put("path", "billing:getWorkspaceBillingEntitlement").put("format", "convex_encoded_json")
-                .put("args", JSONArray().put(JSONObject().put("workspaceId", workspaceId))))
-        if (status !in 200..299) return null
-        val response = try { JSONObject(body) } catch (_: Exception) { return null }
-        if (response.optString("status") != "success") return null
-        return project(response.optJSONObject("value"))
-    }
+    suspend fun entitlement(credential: Credential, workspaceId: String): JSONObject? =
+        project(convex.queryObject(credential, "billing:getWorkspaceBillingEntitlement", JSONObject().put("workspaceId", workspaceId)))
 
-    suspend fun creationAvailability(credential: Credential): WorkspaceCreationAvailability? {
-        val jwt = convexJwt(credential) ?: return null
-        val (status, body) = http.request("POST", "${BackendEnvironment.convex}/api/query", jwt,
-            JSONObject().put("path", "billing:getWorkspaceCreationAvailability").put("format", "convex_encoded_json")
-                .put("args", JSONArray().put(JSONObject())))
-        if (status !in 200..299) return null
-        val response = try { JSONObject(body) } catch (_: Exception) { return null }
-        if (response.optString("status") != "success") return null
-        return parseCreationAvailability(response.optJSONObject("value"))
-    }
+    suspend fun creationAvailability(credential: Credential): WorkspaceCreationAvailability? =
+        parseCreationAvailability(convex.queryObject(credential, "billing:getWorkspaceCreationAvailability"))
 
-    suspend fun deleteBillingGuard(credential: Credential, workspaceId: String, nowMs: Long = System.currentTimeMillis()): WorkspaceDeleteBillingGuard? {
-        val jwt = convexJwt(credential) ?: return null
-        val (status, body) = http.request("POST", "${BackendEnvironment.convex}/api/query", jwt,
-            JSONObject().put("path", "billing:getBillingOverview").put("format", "convex_encoded_json")
-                .put("args", JSONArray().put(JSONObject().put("workspaceId", workspaceId))))
-        if (status !in 200..299) return null
-        val response = try { JSONObject(body) } catch (_: Exception) { return null }
-        if (response.optString("status") != "success") return null
-        return parseDeleteBillingGuard(response.optJSONObject("value"), nowMs)
-    }
-
-    /** Deletes an E2EE workspace through Convex action `e2eeWorkspaces:deleteWorkspace` (never retried). */
-    suspend fun deleteEncryptedWorkspace(credential: Credential, workspaceId: String) {
-        val jwt = convexJwt(credential, writes) ?: throw WorkspaceBillingFailure("unauthorized")
-        val (status, body) = writes.request("POST", "${BackendEnvironment.convex}/api/action", jwt,
-            JSONObject().put("path", "e2eeWorkspaces:deleteWorkspace").put("format", "convex_encoded_json")
-                .put("args", JSONArray().put(JSONObject().put("workspaceId", workspaceId))))
-        if (status == 401) throw WorkspaceBillingFailure("unauthorized")
-        val response = try { JSONObject(body) } catch (_: Exception) { null }
-        if (status !in 200..299 || response?.optString("status") != "success") {
-            val code = extractConvexErrorCode(response) ?: "request_failed"
-            throw WorkspaceBillingFailure(code)
-        }
-    }
+    suspend fun deleteBillingGuard(
+        credential: Credential,
+        workspaceId: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): WorkspaceDeleteBillingGuard? =
+        parseDeleteBillingGuard(
+            convex.queryObject(credential, "billing:getBillingOverview", JSONObject().put("workspaceId", workspaceId)),
+            nowMs,
+        )
 
     companion object {
         /** The validated projection, or null for anything else. */
@@ -100,7 +58,7 @@ internal class WorkspaceBilling(
             return WorkspaceCreationAvailability(canCreateFree, current, limit, hasPending)
         }
 
-        /** Mirrors Web `deriveWorkspaceDeleteBillingGuard` and iOS `WorkspaceBilling.parseDeleteBillingGuard`. */
+        /** Mirrors Web `deriveWorkspaceDeleteBillingGuard` and iOS `WorkspaceDeleteBillingGuard.parse`. */
         fun parseDeleteBillingGuard(value: JSONObject?, nowMs: Long = System.currentTimeMillis()): WorkspaceDeleteBillingGuard? {
             if (value == null) return null
             val tier = value.opt("effectivePlanTier") as? String ?: return null
@@ -113,18 +71,6 @@ internal class WorkspaceBilling(
             val currentPeriodEnd = (value.opt("currentPeriodEnd") as? Number)?.toLong()
             val endMs = if (giftEndsAt != null && giftEndsAt > nowMs) giftEndsAt else currentPeriodEnd
             return WorkspaceDeleteBillingGuard.CancelScheduled(endMs)
-        }
-
-        private fun extractConvexErrorCode(response: JSONObject?): String? {
-            if (response == null) return null
-            val dataCode = response.optJSONObject("errorData")?.optString("code")?.takeIf { it.isNotBlank() }
-            if (dataCode != null) return dataCode.lowercase()
-            val rawData = (response.opt("errorData") as? String)?.takeIf { it.isNotBlank() }
-            if (rawData != null) return rawData.lowercase()
-            val message = response.optString("errorMessage", "").lowercase()
-            if ("workspace_deletion_in_progress" in message) return "workspace_deletion_in_progress"
-            if ("active_subscription" in message) return "active_subscription"
-            return null
         }
     }
 }
