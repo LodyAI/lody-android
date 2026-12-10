@@ -208,30 +208,30 @@ class WorkspaceLifecycleDeviceTest {
                         )
                         val deps = SettingsDependencies(workspace = organizationService)
 
-                        CompositionLocalProvider(LocalCreateWorkspace provides { creating = true }) {
-                            ChatListScreen(
-                                state = state,
-                                onSelectWorkspace = { selectedId = it.id },
-                                onSignOut = {},
-                                onOpenChat = {},
-                                onNewChat = {},
-                                settingsDeps = deps,
-                                scope = active?.let { RuntimeScope("u1", it.id) },
-                                hostMode = HomeListHostMode.Compact(
-                                    activeTab = activeTab,
-                                    onSelectTab = { activeTab = it },
-                                    settingsPage = settingsPage,
-                                    onSettingsPageChange = { settingsPage = it },
-                                ),
-                            )
-                        }
-
                         if (creating) {
-                            CreateWorkspaceSheet(
+                            CreateWorkspaceScreen(
                                 userId = "u1",
                                 service = organizationService,
-                                onDismiss = { creating = false },
+                                onBack = { creating = false },
                             )
+                        } else {
+                            CompositionLocalProvider(LocalCreateWorkspace provides { creating = true }) {
+                                ChatListScreen(
+                                    state = state,
+                                    onSelectWorkspace = { selectedId = it.id },
+                                    onSignOut = {},
+                                    onOpenChat = {},
+                                    onNewChat = {},
+                                    settingsDeps = deps,
+                                    scope = active?.let { RuntimeScope("u1", it.id) },
+                                    hostMode = HomeListHostMode.Compact(
+                                        activeTab = activeTab,
+                                        onSelectTab = { activeTab = it },
+                                        settingsPage = settingsPage,
+                                        onSettingsPageChange = { settingsPage = it },
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
@@ -260,7 +260,7 @@ class WorkspaceLifecycleDeviceTest {
                 it.contentDescription?.toString()?.contains("Gamma Lab") == true
             }
 
-            // 2. Open Settings tab -> General -> rename "Gamma Lab" -> "Gamma Studio".
+            // 2. Open Settings tab -> General -> verify avatar menu (no static "Change Icon" button) and rename "Gamma Lab" -> "Gamma Studio".
             val settingsTab = waitForNode("Settings tab") {
                 it.isClickable && it.contentDescription?.toString() == context.getString(R.string.home_tab_settings)
             }
@@ -269,15 +269,31 @@ class WorkspaceLifecycleDeviceTest {
             assertTrue(generalRow.performAction(AccessibilityNodeInfo.ACTION_CLICK))
 
             val renameInput = waitForNode("general name input") { it.isEditable && it.text?.toString() == "Gamma Lab" }
-            setText(renameInput, "Gamma Studio")
+            assertFalse(
+                "Change Icon must live in avatar tap menu, not as a permanent text button",
+                rootNodes().any { it.text?.toString() == context.getString(R.string.workspace_edit_change_icon_button) },
+            )
+            val avatarButton = clickableAncestor(
+                waitForNode("workspace avatar") {
+                    it.contentDescription?.toString() == context.getString(R.string.workspace_edit_change_icon)
+                },
+            )
+            assertTrue(avatarButton.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            waitForText(context.getString(R.string.workspace_edit_change_icon_button))
+            // Dismiss avatar glass menu via Back and continue renaming.
+            ui.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            instrumentation.waitForIdleSync()
+
+            val renameInputAfterMenu = waitForNode("general name input after menu") { it.isEditable && it.text?.toString() == "Gamma Lab" }
+            setText(renameInputAfterMenu, "Gamma Studio")
             val saveButton = waitForClickableWithText(context.getString(R.string.workspace_edit_save))
             assertTrue(saveButton.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             waitForText(context.getString(R.string.workspace_edit_saved))
 
-            // 3. Delete "Gamma Studio" (owner) via type-to-confirm dialog.
+            // 3. Push next-level Delete Workspace page and confirm with exact name -> unwinds straight to Settings.
             val deleteRow = waitForClickableWithText(context.getString(R.string.workspace_delete_button))
             assertTrue(deleteRow.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            waitForText(context.getString(R.string.workspace_delete_confirm_title))
+            waitForText(context.getString(R.string.workspace_delete_type_to_confirm, "Gamma Studio"))
 
             val confirmButtonLabel = context.getString(R.string.workspace_delete_confirm_button)
             val confirmBtnBefore = clickableAncestor(waitForText(confirmButtonLabel))
@@ -378,7 +394,8 @@ class WorkspaceLifecycleDeviceTest {
                 }
             }
             assertTrue(composed.await(5, TimeUnit.SECONDS))
-            instrumentation.waitForIdleSync()
+            // Avoid waitForIdleSync while the indeterminate jellyfish loader is actively animating.
+            Thread.sleep(300)
 
             // While loadGeneralAccess is still in flight, Delete must not appear (prevents billing-guard race).
             assertFalse(
@@ -419,10 +436,10 @@ class WorkspaceLifecycleDeviceTest {
                                 override suspend fun deleteWorkspace(scope: RuntimeScope, encrypted: Boolean) {}
                             }
                         }
-                        CreateWorkspaceSheet(
+                        CreateWorkspaceScreen(
                             userId = "u1",
                             service = service,
-                            onDismiss = {},
+                            onBack = {},
                         )
                     }
                 }

@@ -115,6 +115,7 @@ fun LodyGlassPageHeader(
     backLabel: String,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    navigationIcon: ImageVector = LodyIcons.Back,
     pageColor: Color = LodyTheme.colors.bgGrouped,
     backEnabled: Boolean = true,
     trailing: @Composable RowScope.() -> Unit = {},
@@ -129,7 +130,7 @@ fun LodyGlassPageHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
         ) {
-            LodyRoundGlassButton(LodyIcons.Back, backLabel, onBack, fillAlpha = LodyOpacity.glassControlFill, enabled = backEnabled)
+            LodyRoundGlassButton(navigationIcon, backLabel, onBack, fillAlpha = LodyOpacity.glassControlFill, enabled = backEnabled)
             Text(
                 title,
                 Modifier.weight(1f),
@@ -273,7 +274,7 @@ fun LodyFormTextField(
     )
 }
 
-/** Tappable row inside a [LodyFormSection] card, with an optional leading icon. */
+/** Tappable row inside a [LodyFormSection] card, with optional leading icon and push chevron. */
 @Composable
 fun LodyFormActionRow(
     title: String,
@@ -282,6 +283,7 @@ fun LodyFormActionRow(
     icon: ImageVector? = null,
     tint: Color = LodyTheme.colors.textPrimary,
     enabled: Boolean = true,
+    chevron: Boolean = false,
 ) {
     Row(
         modifier
@@ -292,8 +294,21 @@ fun LodyFormActionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
     ) {
-        if (icon != null) Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(LodyIconSize.md))
-        Text(title, style = LodyTheme.typography.body, color = if (enabled) tint else LodyTheme.colors.textDisabled)
+        if (icon != null) Icon(icon, contentDescription = null, tint = if (enabled) tint else LodyTheme.colors.iconDisabled, modifier = Modifier.size(LodyIconSize.md))
+        Text(
+            title,
+            Modifier.weight(1f),
+            style = LodyTheme.typography.body,
+            color = if (enabled) tint else LodyTheme.colors.textDisabled,
+        )
+        if (chevron) {
+            Icon(
+                LodyIcons.Forward,
+                contentDescription = null,
+                tint = LodyTheme.colors.iconTertiary,
+                modifier = Modifier.size(LodyIconSize.sm),
+            )
+        }
     }
 }
 

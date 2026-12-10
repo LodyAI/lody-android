@@ -441,6 +441,7 @@ sealed interface ScheduleEditorTarget {
 @Immutable
 sealed interface RegularModal {
     data object CreateSession : RegularModal
+    data object CreateWorkspace : RegularModal
     @Immutable
     data class Settings(val page: SettingsPage = SettingsPage.Root) : RegularModal
     @Immutable
@@ -452,6 +453,7 @@ sealed interface RegularModal {
                 when (modal) {
                     null -> ""
                     CreateSession -> "create"
+                    CreateWorkspace -> "create-workspace"
                     is Settings -> "settings:${modal.page.name}"
                     is ScheduleEditor -> when (val t = modal.target) {
                         ScheduleEditorTarget.New -> "schedule:+"
@@ -463,6 +465,7 @@ sealed interface RegularModal {
                 when {
                     raw.isEmpty() -> null
                     raw == "create" -> CreateSession
+                    raw == "create-workspace" -> CreateWorkspace
                     raw.startsWith("settings:") -> {
                         val pageName = raw.removePrefix("settings:")
                         val page = SettingsPage.entries.firstOrNull { it.name == pageName } ?: SettingsPage.Root

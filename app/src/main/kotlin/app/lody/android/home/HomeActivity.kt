@@ -320,7 +320,7 @@ class HomeActivity : ComponentActivity() {
                                 compactSettingsPage = modal.page
                             }
                             is RegularModal.ScheduleEditor -> activeModal = null
-                            RegularModal.CreateSession, null -> Unit
+                            RegularModal.CreateSession, RegularModal.CreateWorkspace, null -> Unit
                         }
                     }
                 }
@@ -511,11 +511,9 @@ class HomeActivity : ComponentActivity() {
                         usage = LiveUsageService(app.account),
                     )
                 }
-                var creatingWorkspace by rememberSaveable(user?.id) { mutableStateOf(false) }
                 val latestOpenCreateWorkspace by rememberUpdatedState {
                     overlaySidebarOpen = false
-                    activeModal = null
-                    creatingWorkspace = true
+                    activeModal = RegularModal.CreateWorkspace
                 }
                 val openCreateWorkspace = remember { { latestOpenCreateWorkspace() } }
                 val scheduleList = rememberSchedulesState(app.schedules, activeScope)
@@ -933,6 +931,13 @@ class HomeActivity : ComponentActivity() {
                                     renderCreateSession(workspace)
                                 }
                             }
+                            RegularModal.CreateWorkspace -> RegularModalContainer(onDismiss = { activeModal = null }, maxWidth = 600.dp) {
+                                CreateWorkspaceScreen(
+                                    userId = user.id,
+                                    service = settingsDeps.workspace,
+                                    onBack = { activeModal = null },
+                                )
+                            }
                             is RegularModal.Settings -> SettingsModalHost(
                                 page = modal.page,
                                 onPageChange = { activeModal = RegularModal.Settings(it) },
@@ -958,8 +963,12 @@ class HomeActivity : ComponentActivity() {
                             null -> Unit
                         }
                     } else {
-                        val creating = activeModal is RegularModal.CreateSession
-                        val route = selectedId ?: if (creating) "create" else "home"
+                        val route = when {
+                            selectedId != null -> selectedId!!
+                            activeModal is RegularModal.CreateSession -> "create"
+                            activeModal is RegularModal.CreateWorkspace -> "create-workspace"
+                            else -> "home"
+                        }
                         // Telegram's back: the system gesture shrinks the page into a card, a swipe anywhere on
                         // the page drags it; Home stays composed underneath until the page is off screen.
                         val back = rememberBackGesture(
@@ -978,7 +987,7 @@ class HomeActivity : ComponentActivity() {
                             transitionSpec = { pushTransition(popping = targetState == "home") },
                             label = "session-navigation",
                         ) { destination ->
-                            val id = destination.takeUnless { it == "create" || it == "home" }
+                            val id = destination.takeUnless { it == "create" || it == "create-workspace" || it == "home" }
                             if (id != null && workspace != null) {
                                 conversationPane(
                                     ConversationSlotArgs(
@@ -990,6 +999,12 @@ class HomeActivity : ComponentActivity() {
                             } else if (destination == "create" && workspace != null) {
                                 // Like web, new session is its own full screen over Home; back returns.
                                 renderCreateSession(workspace)
+                            } else if (destination == "create-workspace") {
+                                CreateWorkspaceScreen(
+                                    userId = user.id,
+                                    service = settingsDeps.workspace,
+                                    onBack = { activeModal = null },
+                                )
                             } else {
                                 renderChatList(
                                     HomeListHostMode.Compact(
@@ -1001,13 +1016,6 @@ class HomeActivity : ComponentActivity() {
                                 )
                             }
                         }
-                    }
-                    if (creatingWorkspace) {
-                        CreateWorkspaceSheet(
-                            userId = user.id,
-                            service = settingsDeps.workspace,
-                            onDismiss = { creatingWorkspace = false },
-                        )
                     }
                     }
                     SnackbarHost(
