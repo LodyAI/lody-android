@@ -270,22 +270,18 @@ class WorkspaceLifecycleDeviceTest {
 
             val renameInput = waitForNode("general name input") { it.isEditable && it.text?.toString() == "Gamma Lab" }
             assertFalse(
-                "Change Icon must live in avatar tap menu, not as a permanent text button",
+                "Change Icon must not appear as a permanent text button under the avatar",
                 rootNodes().any { it.text?.toString() == context.getString(R.string.workspace_edit_change_icon_button) },
             )
+            // Avatar itself is directly clickable to launch the photo picker.
             val avatarButton = clickableAncestor(
                 waitForNode("workspace avatar") {
                     it.contentDescription?.toString() == context.getString(R.string.workspace_edit_change_icon)
                 },
             )
-            assertTrue(avatarButton.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            waitForText(context.getString(R.string.workspace_edit_change_icon_button))
-            // Dismiss avatar glass menu via Back and continue renaming.
-            ui.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
-            instrumentation.waitForIdleSync()
+            assertTrue("Workspace avatar should be directly clickable", avatarButton.isClickable && avatarButton.isEnabled)
 
-            val renameInputAfterMenu = waitForNode("general name input after menu") { it.isEditable && it.text?.toString() == "Gamma Lab" }
-            setText(renameInputAfterMenu, "Gamma Studio")
+            setText(renameInput, "Gamma Studio")
             val saveButton = waitForClickableWithText(context.getString(R.string.workspace_edit_save))
             assertTrue(saveButton.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             waitForText(context.getString(R.string.workspace_edit_saved))

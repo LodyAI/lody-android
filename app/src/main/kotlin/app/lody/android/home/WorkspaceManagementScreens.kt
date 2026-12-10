@@ -35,8 +35,6 @@ import app.lody.android.auth.Workspace
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.cloud.WorkspaceCreationAvailability
 import app.lody.android.designsystem.*
-import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
-import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import app.lody.android.navigation.BackGestureContent
 import app.lody.android.navigation.pushTransition
 import app.lody.android.navigation.rememberBackGesture
@@ -208,9 +206,9 @@ internal fun CreateWorkspaceScreen(
 }
 
 /**
- * Settings › General: tappable workspace avatar with corner edit badge + glass menu, clean name
- * card with top-right glass Save check, and owner-only Delete Workspace push row leading to the
- * dedicated [DeleteWorkspaceScreen] (unwinding straight back to Settings root after deletion).
+ * Settings › General: tappable workspace avatar with corner glass edit badge (opens photo picker
+ * directly), clean name card with top-right glass Save check, and owner-only Delete Workspace push
+ * row leading to [DeleteWorkspaceScreen] (unwinding straight back to Settings root after deletion).
  */
 @Composable
 internal fun WorkspaceGeneralScreen(
@@ -376,7 +374,7 @@ internal fun WorkspaceGeneralScreen(
                             is WorkspaceGeneralAccess.Ready -> Unit
                         }
                         item(key = "icon") {
-                            WorkspaceAvatarMenu(
+                            WorkspaceAvatarPicker(
                                 image = workspace.image,
                                 initial = draftName.trim().ifEmpty { workspace.name }.take(1).uppercase().ifEmpty { "?" },
                                 canEdit = canEdit,
@@ -444,11 +442,11 @@ internal fun WorkspaceGeneralScreen(
 }
 
 /**
- * Centered workspace avatar with a compact bottom-end glass edit badge; tapping the avatar opens a
- * glass menu directly (no verbose text button underneath).
+ * Centered workspace avatar with a compact bottom-end glass edit badge; tapping the avatar opens
+ * the system photo picker directly (no intermediate menu or text button).
  */
 @Composable
-private fun WorkspaceAvatarMenu(
+private fun WorkspaceAvatarPicker(
     image: String?,
     initial: String,
     canEdit: Boolean,
@@ -458,51 +456,38 @@ private fun WorkspaceAvatarMenu(
 ) {
     val colors = LodyTheme.colors
     val changeIconLabel = stringResource(R.string.workspace_edit_change_icon)
-    var menuOpen by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxWidth().padding(top = LodySpacing.sm), contentAlignment = Alignment.Center) {
-        Box {
-            Box(
-                Modifier
-                    .size(WorkspaceIconSize)
-                    .then(if (canEdit && !busy) Modifier.clickable(role = Role.Button) { menuOpen = true } else Modifier)
-                    .semantics { if (canEdit) contentDescription = changeIconLabel },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(Modifier.matchParentSize().clip(CircleShape), contentAlignment = Alignment.Center) {
-                    Avatar(image, initial, WorkspaceIconSize)
-                    if (uploading) {
-                        Box(Modifier.matchParentSize().background(colors.overlayScrim), contentAlignment = Alignment.Center) {
-                            LodyLoadingIndicator(Modifier.size(LodySize.controlSm), color = colors.textOnAccent)
-                        }
-                    }
-                }
-                if (canEdit && !uploading) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(AvatarEditBadgeSize)
-                            .lodyFloatingCapsule(fillAlpha = LodyOpacity.glassControlFill),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            LodyIcons.Edit,
-                            contentDescription = null,
-                            tint = colors.iconPrimary,
-                            modifier = Modifier.size(LodyIconSize.sm),
-                        )
+        Box(
+            Modifier
+                .size(WorkspaceIconSize)
+                .then(if (canEdit && !busy) Modifier.clickable(role = Role.Button, onClick = onPick) else Modifier)
+                .semantics { if (canEdit) contentDescription = changeIconLabel },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.matchParentSize().clip(CircleShape), contentAlignment = Alignment.Center) {
+                Avatar(image, initial, WorkspaceIconSize)
+                if (uploading) {
+                    Box(Modifier.matchParentSize().background(colors.overlayScrim), contentAlignment = Alignment.Center) {
+                        LodyLoadingIndicator(Modifier.size(LodySize.controlSm), color = colors.textOnAccent)
                     }
                 }
             }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.workspace_edit_change_icon_button)) },
-                    leadingIcon = { Icon(LodyIcons.Image, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
-                    onClick = {
-                        menuOpen = false
-                        onPick()
-                    },
-                )
+            if (canEdit && !uploading) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(AvatarEditBadgeSize)
+                        .lodyFloatingCapsule(fillAlpha = LodyOpacity.glassControlFill),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        LodyIcons.Edit,
+                        contentDescription = null,
+                        tint = colors.iconPrimary,
+                        modifier = Modifier.size(LodyIconSize.sm),
+                    )
+                }
             }
         }
     }
