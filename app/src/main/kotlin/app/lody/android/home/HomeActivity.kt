@@ -1003,7 +1003,7 @@ class HomeActivity : ComponentActivity() {
                         }
                     }
                     if (creatingWorkspace) {
-                        CreateWorkspaceDialog(
+                        CreateWorkspaceSheet(
                             userId = user.id,
                             service = settingsDeps.workspace,
                             onDismiss = { creatingWorkspace = false },

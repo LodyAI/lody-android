@@ -70,12 +70,19 @@ internal fun WorkspaceMembersScreen(service: WorkspaceOrganizationService?, scop
         }
     }
     Scaffold(containerColor = colors.bgBase, snackbarHost = { SnackbarHost(snackbar) }, topBar = {
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = LodySpacing.sm), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(LodyIcons.Back, stringResource(R.string.settings_agent_back)) }
-            Text(stringResource(R.string.workspace_members_title), Modifier.weight(1f), style = LodyTheme.typography.headline, color = colors.textPrimary)
-            if (team?.canInvite(userId, encrypted) == true) IconButton(onClick = { inviting = true }, enabled = state.busy.not()) {
-                Icon(LodyIcons.Plus, stringResource(R.string.workspace_members_invite))
-            }
+        LodyGlassPageHeader(
+            title = stringResource(R.string.workspace_members_title),
+            backLabel = stringResource(R.string.settings_agent_back),
+            onBack = onBack,
+            pageColor = colors.bgBase,
+        ) {
+            if (team?.canInvite(userId, encrypted) == true) LodyRoundGlassButton(
+                icon = LodyIcons.Plus,
+                contentDescription = stringResource(R.string.workspace_members_invite),
+                onClick = { inviting = true },
+                fillAlpha = LodyOpacity.glassControlFill,
+                enabled = state.busy.not(),
+            )
         }
     }) { padding ->
         PullToRefreshBox(

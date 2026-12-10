@@ -227,7 +227,7 @@ class WorkspaceLifecycleDeviceTest {
                         }
 
                         if (creating) {
-                            CreateWorkspaceDialog(
+                            CreateWorkspaceSheet(
                                 userId = "u1",
                                 service = organizationService,
                                 onDismiss = { creating = false },
@@ -419,7 +419,7 @@ class WorkspaceLifecycleDeviceTest {
                                 override suspend fun deleteWorkspace(scope: RuntimeScope, encrypted: Boolean) {}
                             }
                         }
-                        CreateWorkspaceDialog(
+                        CreateWorkspaceSheet(
                             userId = "u1",
                             service = service,
                             onDismiss = {},
