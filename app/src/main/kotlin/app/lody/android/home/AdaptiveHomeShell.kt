@@ -745,6 +745,7 @@ internal fun SettingsModalHost(
                     onGitHub = { onPageChange(SettingsPage.GitHub) },
                     onProjects = { onPageChange(SettingsPage.Projects) },
                     onMembers = { onPageChange(SettingsPage.Members) },
+                    onMachines = { onPageChange(SettingsPage.Machines) },
                     onUsage = { onPageChange(SettingsPage.Usage) },
                     onAbout = { onPageChange(SettingsPage.About) },
                     onGeneral = { onPageChange(SettingsPage.General) },

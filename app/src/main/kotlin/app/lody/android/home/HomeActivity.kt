@@ -507,6 +507,7 @@ class HomeActivity : ComponentActivity() {
                             app.convexCloud,
                             select = { app.cloud.select(it) },
                         ),
+                        machines = LiveMachinesService(app.runtimeOwner, app.account),
                         projectVisibility = LiveProjectVisibilityService(app.account),
                         usage = LiveUsageService(app.account),
                     )
