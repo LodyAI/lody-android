@@ -502,10 +502,12 @@ class HomeActivity : ComponentActivity() {
                         settingsCache = app.settingsCache,
                         githubSettings = LiveGitHubSettingsService(app.account),
                         workspaceMembers = LiveWorkspaceMembersService(app.account, select = { app.cloud.select(it) }),
+                        workspaceManagement = LiveWorkspaceManagementService(app.account, app.workspaceBilling, select = { app.cloud.select(it) }),
                         projectVisibility = LiveProjectVisibilityService(app.account),
                         usage = LiveUsageService(app.account),
                     )
                 }
+                var creatingWorkspace by remember(user?.id) { mutableStateOf(false) }
                 val scheduleList = rememberSchedulesState(app.schedules, activeScope)
 
                 CompositionLocalProvider(
@@ -788,6 +790,7 @@ class HomeActivity : ComponentActivity() {
                                 externalTodayTarget = if (hostMode is HomeListHostMode.RegularSidebar) null else externalTodayTarget,
                                 onConsumedExternalTodayTarget = { externalTodayTarget = null },
                                 hostMode = hostMode,
+                                onCreateWorkspace = { creatingWorkspace = true },
                             )
                         }
                     }
@@ -929,6 +932,7 @@ class HomeActivity : ComponentActivity() {
                                 onSelectWorkspace = onSelectWorkspaceAction,
                                 onSignOut = { app.account.logout() },
                                 onDismiss = { activeModal = null },
+                                onCreateWorkspace = { creatingWorkspace = true },
                             )
                             is RegularModal.ScheduleEditor -> if (scheduleList != null) {
                                 RegularModalContainer(onDismiss = { activeModal = null }, maxWidth = 720.dp) {
@@ -990,6 +994,13 @@ class HomeActivity : ComponentActivity() {
                             }
                         }
                     }
+                    if (creatingWorkspace) {
+                        CreateWorkspaceDialog(
+                            userId = user.id,
+                            service = settingsDeps.workspaceManagement,
+                            onDismiss = { creatingWorkspace = false },
+                        )
+                    }
                     }
                     SnackbarHost(
                         hostState = routeSnackbar,
@@ -1034,12 +1045,13 @@ private fun uiState(auth: AuthState, catalog: CatalogState): ChatListUiState {
         snapshot == null -> stringResource(R.string.home_loading)
         else -> stringResource(R.string.home_empty)
     }
-    val name = workspace?.name ?: stringResource(R.string.app_name)
+    val activeWorkspace = user?.workspaces?.firstOrNull { it.id == workspace?.id } ?: workspace
+    val name = activeWorkspace?.name ?: stringResource(R.string.app_name)
     return ChatListUiState(
         workspaceName = name,
         initial = name.take(1).uppercase(),
-        // The selected workspace's logo comes from the account's list (the catalog may hold an older copy).
-        workspaceImage = user?.workspaces?.firstOrNull { it.id == workspace?.id }?.image ?: workspace?.image,
+        // The selected workspace's name and logo come from the account's live list so edits reflect immediately.
+        workspaceImage = activeWorkspace?.image,
         accountImage = user?.image,
         sync = sync,
         accountName = user?.name.orEmpty(),

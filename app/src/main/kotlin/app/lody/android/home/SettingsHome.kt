@@ -33,12 +33,13 @@ class SettingsDependencies(
     val settingsCache: SettingsSnapshotStore? = null,
     val githubSettings: GitHubSettingsService? = null,
     val workspaceMembers: WorkspaceMembersService? = null,
+    val workspaceManagement: WorkspaceManagementService? = null,
     val projectVisibility: ProjectVisibilityService? = null,
     val usage: UsageService? = null,
 )
 
 /** Active page inside Settings navigation; [Root] renders the caller's host root. */
-enum class SettingsPage { Root, Preferences, Shortcuts, GitHub, Members, Projects, Roles, Agents, Usage, About }
+enum class SettingsPage { Root, Preferences, General, Shortcuts, GitHub, Members, Projects, Roles, Agents, Usage, About }
 
 /**
  * Shared push/back Settings sub-page navigator reused by both compact `ChatListScreen` and
@@ -72,6 +73,12 @@ internal fun SettingsNavigator(
         when (destination) {
             SettingsPage.Root -> rootContent()
             SettingsPage.Preferences -> PreferencesScreen(accountId = scope?.accountId, onBack = closePage)
+            SettingsPage.General -> WorkspaceGeneralScreen(
+                deps.workspaceManagement,
+                scope,
+                state.workspaces.firstOrNull { it.id == scope?.workspaceId },
+                onBack = closePage,
+            )
             SettingsPage.Shortcuts -> ShortcutsScreen(state, deps.shortcutSettings, scope, deps.settingsCache, onBack = closePage)
             SettingsPage.GitHub -> GitHubSettingsScreen(deps.githubSettings, scope, onBack = closePage)
             SettingsPage.Members -> WorkspaceMembersScreen(
@@ -92,16 +99,33 @@ internal fun SettingsNavigator(
 /** Replaces any previous test notification instead of stacking a new one per tap. */
 private const val TEST_NOTIFICATION_ID = 1001
 
-/** iOS SettingsSections ordering, with platform-native sheets for account/workspace selection. */
+/** iOS SettingsSections ordering, with native General / Members pages and account sheet. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SettingsHome(state: ChatListUiState, padding: PaddingValues, onSelectWorkspace: (Workspace) -> Unit, onSignOut: () -> Unit, onAgents: () -> Unit, onPreferences: () -> Unit, onRoles: () -> Unit, onShortcuts: () -> Unit, onGitHub: () -> Unit, onProjects: () -> Unit, onMembers: () -> Unit, onUsage: () -> Unit, onAbout: () -> Unit) {
+internal fun SettingsHome(
+    state: ChatListUiState,
+    padding: PaddingValues,
+    onSelectWorkspace: (Workspace) -> Unit,
+    onSignOut: () -> Unit,
+    onAgents: () -> Unit,
+    onPreferences: () -> Unit,
+    onRoles: () -> Unit,
+    onShortcuts: () -> Unit,
+    onGitHub: () -> Unit,
+    onProjects: () -> Unit,
+    onMembers: () -> Unit,
+    onUsage: () -> Unit,
+    onAbout: () -> Unit,
+    onGeneral: () -> Unit = {},
+    onCreateWorkspace: (() -> Unit)? = null,
+) {
     var sheet by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val notificationTitle = stringResource(R.string.settings_test_notification_title)
     val notificationBody = stringResource(R.string.settings_test_notification_body)
     var developer by remember { mutableStateOf(RoostPreferences.developer(context)) }
     var roost by remember { mutableStateOf(RoostPreferences.experiment(context)) }
+    val hasWorkspace = state.workspaceId != null && state.workspaces.any { it.id == state.workspaceId }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
         item {
             SettingsGroup {
@@ -116,15 +140,24 @@ internal fun SettingsHome(state: ChatListUiState, padding: PaddingValues, onSele
             }
         }
         item {
-            SettingsGroup(stringResource(R.string.settings_workspace_named, state.workspaceName)) {
-                SettingsLine(stringResource(R.string.settings_workspace_general), LodyIcons.ProjectGroup, onClick = { sheet = "workspace" })
-                SettingsLine(stringResource(R.string.workspace_members_title), LodyIcons.Users, onClick = onMembers)
-                SettingsLine(stringResource(R.string.settings_agents), LodyIcons.Sparkles, onClick = onAgents)
-                SettingsLine(stringResource(R.string.settings_roles), LodyIcons.User, onClick = onRoles)
-                SettingsLine(stringResource(R.string.settings_shortcuts), LodyIcons.File, onClick = onShortcuts)
-                SettingsLine(stringResource(R.string.settings_projects), LodyIcons.Folder, onClick = onProjects)
-                SettingsLine(stringResource(R.string.settings_github), LodyIcons.Github, onClick = onGitHub)
-                SettingsLine(stringResource(R.string.settings_usage), LodyIcons.StateRunning, onClick = onUsage)
+            if (hasWorkspace) {
+                SettingsGroup(stringResource(R.string.settings_workspace_named, state.workspaceName)) {
+                    SettingsLine(stringResource(R.string.settings_workspace_general), LodyIcons.ProjectGroup, onClick = onGeneral)
+                    SettingsLine(stringResource(R.string.workspace_members_title), LodyIcons.Users, onClick = onMembers)
+                    SettingsLine(stringResource(R.string.settings_agents), LodyIcons.Sparkles, onClick = onAgents)
+                    SettingsLine(stringResource(R.string.settings_roles), LodyIcons.User, onClick = onRoles)
+                    SettingsLine(stringResource(R.string.settings_shortcuts), LodyIcons.File, onClick = onShortcuts)
+                    SettingsLine(stringResource(R.string.settings_projects), LodyIcons.Folder, onClick = onProjects)
+                    SettingsLine(stringResource(R.string.settings_github), LodyIcons.Github, onClick = onGitHub)
+                    SettingsLine(stringResource(R.string.settings_usage), LodyIcons.StateRunning, onClick = onUsage)
+                }
+            } else {
+                SettingsGroup(stringResource(R.string.home_settings_workspace)) {
+                    SettingsLine(stringResource(R.string.home_no_workspaces), LodyIcons.ProjectGroup)
+                    if (onCreateWorkspace != null) {
+                        SettingsLine(stringResource(R.string.workspace_create_title), LodyIcons.Plus, onClick = onCreateWorkspace)
+                    }
+                }
             }
         }
         item {
@@ -161,20 +194,10 @@ internal fun SettingsHome(state: ChatListUiState, padding: PaddingValues, onSele
             }
         }
     }
-    if (sheet != null) ModalBottomSheet(onDismissRequest = { sheet = null }, containerColor = LodyTheme.colors.bgBase) {
-        if (sheet == "workspace") {
-            SettingsHeading(stringResource(R.string.home_settings_workspace))
-            state.workspaces.forEach { workspace ->
-                SettingsLine(workspace.name, if (workspace.id == state.workspaceId) LodyIcons.Check else LodyIcons.ProjectGroup, onClick = {
-                    sheet = null
-                    if (workspace.id != state.workspaceId) onSelectWorkspace(workspace)
-                }, leading = { Avatar(workspace.image, workspace.name, LodySize.avatarMd) })
-            }
-        } else {
-            SettingsHeading(state.accountName)
-            TextButton(onClick = { sheet = null; onSignOut() }, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.home_sign_out), color = LodyTheme.colors.dangerDefault)
-            }
+    if (sheet == "account") ModalBottomSheet(onDismissRequest = { sheet = null }, containerColor = LodyTheme.colors.bgBase) {
+        SettingsHeading(state.accountName)
+        TextButton(onClick = { sheet = null; onSignOut() }, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.home_sign_out), color = LodyTheme.colors.dangerDefault)
         }
         Spacer(Modifier.height(LodySpacing.xxl))
     }

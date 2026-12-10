@@ -693,6 +693,7 @@ internal fun SettingsModalHost(
     onSelectWorkspace: (Workspace) -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit,
+    onCreateWorkspace: (() -> Unit)? = null,
 ) {
     val colors = LodyTheme.colors
 
@@ -749,6 +750,8 @@ internal fun SettingsModalHost(
                     onMembers = { onPageChange(SettingsPage.Members) },
                     onUsage = { onPageChange(SettingsPage.Usage) },
                     onAbout = { onPageChange(SettingsPage.About) },
+                    onGeneral = { onPageChange(SettingsPage.General) },
+                    onCreateWorkspace = onCreateWorkspace?.let { action -> { onDismiss(); action() } },
                 )
             }
         }

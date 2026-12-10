@@ -79,7 +79,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
     private var prepared: Pair<RuntimeScope, ShortLivedGrant>? = null
     private lateinit var memberCache: app.lody.android.auth.WorkspaceMemberStore
     private val machineRequestTokens by lazy { app.lody.android.cloud.MachineRequestTokens() }
-    private val workspaceBilling by lazy { app.lody.android.cloud.WorkspaceBilling() }
+    internal val workspaceBilling by lazy { app.lody.android.cloud.WorkspaceBilling() }
     protected open fun createRuntime(scope: RuntimeScope): CloudRuntime {
         val ready = prepared?.takeIf { it.first == scope }
         if (ready != null) {

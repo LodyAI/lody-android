@@ -322,8 +322,54 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
         return result
     }
     /**
-     * After the server confirmed leaving [scope]'s workspace: [before] moves the selection to the
-     * returned fallback first, then the account (and its cache) drops the workspace.
+     * After the server confirmed creating [workspace]: classifies its content mode, appends it to
+     * the signed-in account if the account and credential still match, persists the account cache,
+     * and returns the classified workspace for immediate selection.
+     */
+    suspend fun adoptCreatedWorkspace(userId: String, workspace: Workspace): Workspace? {
+        val identity = epoch
+        val token = credential ?: return null
+        if (!state.value.verified || state.value.account?.id != userId) return null
+        val classified = try {
+            api.workspaceModes(token, listOf(workspace)).firstOrNull { it.id == workspace.id } ?: workspace
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            workspace
+        }
+        currentCoroutineContext().ensureActive()
+        val current = state.value.account
+        if (epoch != identity || credential !== token || !state.value.verified || current?.id != userId) return null
+        val nextList = if (current.workspaces.any { it.id == classified.id }) {
+            current.workspaces.map { if (it.id == classified.id) classified else it }
+        } else {
+            current.workspaces + classified
+        }
+        val updated = current.copy(workspaces = nextList)
+        mutable.value = mutable.value.copy(account = updated)
+        publishAuthSnapshot()
+        cache { context?.saveAccount(updated) }
+        return classified
+    }
+
+    /**
+     * After the server confirmed updating a workspace's name or icon: updates the workspace entry
+     * in place while preserving its classified contentMode and genesisHash.
+     */
+    suspend fun replaceWorkspaceMetadata(scope: RuntimeScope, name: String? = null, image: String? = null) {
+        val current = state.value.account?.takeIf { it.id == scope.accountId } ?: return
+        val updated = current.copy(workspaces = current.workspaces.map { row ->
+            if (row.id != scope.workspaceId) row
+            else row.copy(name = name ?: row.name, image = image ?: row.image)
+        })
+        mutable.value = mutable.value.copy(account = updated)
+        publishAuthSnapshot()
+        cache { context?.saveAccount(updated) }
+    }
+
+    /**
+     * After the server confirmed leaving or deleting [scope]'s workspace: [before] moves the
+     * selection to the returned fallback first, then the account (and its cache) drops the workspace.
      */
     suspend fun forgetWorkspace(scope: RuntimeScope, before: (Workspace?) -> Unit) {
         val current = state.value.account?.takeIf { it.id == scope.accountId } ?: return

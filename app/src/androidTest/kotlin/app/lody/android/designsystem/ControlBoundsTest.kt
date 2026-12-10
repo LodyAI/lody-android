@@ -296,6 +296,7 @@ class ControlBoundsTest {
             return texts
         }
         val openedPreferences = CountDownLatch(1)
+        val openedGeneral = CountDownLatch(1)
         val composed = CountDownLatch(1)
         ActivityScenario.launch(ComposerMotionProbeActivity::class.java).use { scenario ->
             scenario.onActivity { activity -> activity.setContent {
@@ -315,6 +316,7 @@ class ControlBoundsTest {
                         onMembers = {},
                         onUsage = {},
                         onAbout = {},
+                        onGeneral = { openedGeneral.countDown() },
                     )
                 }
             } }
@@ -336,8 +338,7 @@ class ControlBoundsTest {
             assertTrue("Preferences row still triggers navigation", openedPreferences.await(5, TimeUnit.SECONDS))
 
             assertTrue(generalRow.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            waitForNode(instrumentation, ui, workspaceHeading)
-            waitForNode(instrumentation, ui, "Second Workspace")
+            assertTrue("General row triggers workspace general navigation", openedGeneral.await(5, TimeUnit.SECONDS))
         }
     }
 

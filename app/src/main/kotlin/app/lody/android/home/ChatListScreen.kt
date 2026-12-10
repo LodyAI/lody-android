@@ -304,6 +304,8 @@ fun ChatListScreen(
     onConsumedExternalTodayTarget: () -> Unit = {},
     /** Type-safe host mode: either a full compact tab host or a regular-width Chats sidebar. */
     hostMode: HomeListHostMode,
+    /** Opens the Create Workspace dialog from the switcher menu or empty-workspace Settings. */
+    onCreateWorkspace: (() -> Unit)? = null,
 ) {
     val colors = LodyTheme.colors
     val sidebarHost = hostMode as? HomeListHostMode.RegularSidebar
@@ -630,7 +632,8 @@ fun ChatListScreen(
                     )
                     // Schedules keeps the Chats header (workspace, sync, search) with its own view menu.
                     tab == HomeTab.Chats || tab == HomeTab.Schedules -> HomeHeader(
-                        state, syncShown, onSearch = { searching = true }, onSelectWorkspace = onSelectWorkspace, menuKey = tab,
+                        state, syncShown, onSearch = { searching = true }, onSelectWorkspace = onSelectWorkspace,
+                        onCreateWorkspace = onCreateWorkspace, menuKey = tab,
                         insetsSides = WindowInsetsSides.Top + topBarHorizontalSides,
                     ) { expanded, onDismiss ->
                         if (tab == HomeTab.Chats) {
@@ -769,7 +772,23 @@ fun ChatListScreen(
                 selectedSessionId = selectedSessionId,
             )
             else -> Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
-                SettingsHome(state, padding, onSelectWorkspace, onSignOut, onAgents = { setSettingsPage(SettingsPage.Agents) }, onPreferences = { setSettingsPage(SettingsPage.Preferences) }, onRoles = { setSettingsPage(SettingsPage.Roles) }, onShortcuts = { setSettingsPage(SettingsPage.Shortcuts) }, onGitHub = { setSettingsPage(SettingsPage.GitHub) }, onProjects = { setSettingsPage(SettingsPage.Projects) }, onMembers = { setSettingsPage(SettingsPage.Members) }, onUsage = { setSettingsPage(SettingsPage.Usage) }, onAbout = { setSettingsPage(SettingsPage.About) })
+                SettingsHome(
+                    state,
+                    padding,
+                    onSelectWorkspace,
+                    onSignOut,
+                    onAgents = { setSettingsPage(SettingsPage.Agents) },
+                    onPreferences = { setSettingsPage(SettingsPage.Preferences) },
+                    onRoles = { setSettingsPage(SettingsPage.Roles) },
+                    onShortcuts = { setSettingsPage(SettingsPage.Shortcuts) },
+                    onGitHub = { setSettingsPage(SettingsPage.GitHub) },
+                    onProjects = { setSettingsPage(SettingsPage.Projects) },
+                    onMembers = { setSettingsPage(SettingsPage.Members) },
+                    onUsage = { setSettingsPage(SettingsPage.Usage) },
+                    onAbout = { setSettingsPage(SettingsPage.About) },
+                    onGeneral = { setSettingsPage(SettingsPage.General) },
+                    onCreateWorkspace = onCreateWorkspace,
+                )
             }
         }
     }
@@ -817,6 +836,7 @@ internal fun HomeHeader(
     syncShown: HomeSyncShown?,
     onSearch: () -> Unit,
     onSelectWorkspace: (Workspace) -> Unit,
+    onCreateWorkspace: (() -> Unit)? = null,
     menuKey: Any = Unit,
     insetsSides: WindowInsetsSides = WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
     menu: @Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit,
@@ -844,6 +864,7 @@ internal fun HomeHeader(
             state,
             onSearch = onSearch,
             onSelectWorkspace = onSelectWorkspace,
+            onCreateWorkspace = onCreateWorkspace,
             collapsed = syncShown != null,
             workspaceMaxWidth = workspaceMaxWidth(insetsSides),
             menuKey = menuKey,
@@ -883,6 +904,7 @@ internal fun HomeTopBar(
     state: ChatListUiState,
     onSearch: () -> Unit,
     onSelectWorkspace: (Workspace) -> Unit,
+    onCreateWorkspace: (() -> Unit)? = null,
     collapsed: Boolean = false,
     workspaceMaxWidth: Dp,
     menuKey: Any = Unit,
@@ -894,7 +916,7 @@ internal fun HomeTopBar(
     TopAppBar(
         expandedHeight = LodySize.touchTarget + LodySpacing.sm,
         windowInsets = WindowInsets.safeDrawing.only(insetsSides),
-        title = { WorkspaceCapsule(state, onSelectWorkspace, collapsed = collapsed, maxWidth = workspaceMaxWidth) },
+        title = { WorkspaceCapsule(state, onSelectWorkspace, onCreateWorkspace = onCreateWorkspace, collapsed = collapsed, maxWidth = workspaceMaxWidth) },
         actions = {
             HomeBarActionCapsule(
                 onOpenMenu = { menuOpen = true },
@@ -935,6 +957,7 @@ private fun TitleTopBar(title: String, onBack: (() -> Unit)?) {
 private fun WorkspaceCapsule(
     state: ChatListUiState,
     onSelect: (Workspace) -> Unit,
+    onCreateWorkspace: (() -> Unit)? = null,
     collapsed: Boolean,
     maxWidth: Dp,
 ) {
@@ -1005,6 +1028,14 @@ private fun WorkspaceCapsule(
                         if (workspace.id == state.workspaceId) Glyph(LodyIcons.Check, colors.accentFg, LodyIconSize.sm)
                     } },
                     onClick = { open = false; if (workspace.id != state.workspaceId || workspace.contentMode != app.lody.android.auth.WorkspaceContentMode.PLAINTEXT) onSelect(workspace) },
+                )
+            }
+            if (onCreateWorkspace != null) {
+                MenuDivider()
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.workspace_create_title), style = LodyTheme.typography.body, color = colors.textPrimary) },
+                    leadingIcon = { Icon(LodyIcons.Plus, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
+                    onClick = { open = false; onCreateWorkspace() },
                 )
             }
         }
