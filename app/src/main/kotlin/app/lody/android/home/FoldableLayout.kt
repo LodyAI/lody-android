@@ -40,12 +40,12 @@ data class HingeGeometry(
 }
 
 /**
- * The four adaptive layout modes matching iOS Duo (`LodyHomeLayout.swift`):
- * - [Compact]: folded outer screen or phone (`widthDp < 600dp`), single-column with bottom tab bar.
- * - [Regular.Tall]: regular-width portrait (`widthDp >= 600dp`, `widthDp < heightDp`, non-book),
- *   overlay sidebar drawer and bottom-sheet detail panels.
- * - [Regular.Wide]: regular-width landscape (`widthDp >= 600dp`, `widthDp >= heightDp`), side-by-side
- *   Chats sidebar + Main detail (and Inspector column / optional Pinned Today column).
+ * The three adaptive layout modes:
+ * - [Compact]: phones (`widthDp < 600dp`) and portrait regular-width non-book windows
+ *   (`widthDp < heightDp`, including portrait tablets and flat portrait foldables) — full-width
+ *   single-column mobile UI with bottom tab bar and swipe-back navigation.
+ * - [Regular.Wide]: regular-width landscape/square (`widthDp >= 600dp`, `widthDp >= heightDp`),
+ *   side-by-side Chats sidebar + Main detail (and Inspector column / optional Pinned Today column).
  * - [Regular.Book]: regular-width vertical half-opened hinge, snapping two panes cleanly across the
  *   crease (`Chats | Detail`, or `Detail | Inspector` with Chats in a floating popover).
  */
@@ -58,9 +58,6 @@ sealed interface LodyHomeLayout {
 
     sealed interface Regular : LodyHomeLayout {
         val allowsPinnedToday: Boolean get() = this !is Book
-
-        @Immutable
-        data class Tall(val drawerWidthDp: Float) : Regular
 
         @Immutable
         data class Wide(
@@ -105,15 +102,12 @@ sealed interface LodyHomeLayout {
                     trailingWidthDp = widthDp - hinge.boundsRightDp,
                 )
             }
+            if (widthDp < heightDp) return Compact
             val sidebarWidth = sidebarWidthDp(widthDp)
-            return if (widthDp < heightDp) {
-                Regular.Tall(drawerWidthDp = sidebarWidth)
-            } else {
-                Regular.Wide(
-                    sidebarWidthDp = sidebarWidth,
-                    inspectorWidthDp = inspectorWidthDp(widthDp),
-                )
-            }
+            return Regular.Wide(
+                sidebarWidthDp = sidebarWidth,
+                inspectorWidthDp = inspectorWidthDp(widthDp),
+            )
         }
 
         private fun sidebarWidthDp(windowWidthDp: Float): Float {
@@ -174,7 +168,7 @@ sealed interface OverlaySidebar {
 enum class SidebarToggleMode { Inline, Overlay }
 
 /**
- * Type-safe column plan for regular-width layouts (`Tall`, `Wide`, `Book`), making illegal
+ * Type-safe column plan for regular-width layouts (`Wide`, `Book`), making illegal
  * combinations (`inlineSidebar && overlaySidebar`, `inlineSidebar && inlineInspector`, or
  * invoking the split shell in `Compact`) unrepresentable by construction.
  */
@@ -224,11 +218,6 @@ sealed interface RegularColumnPlan {
             wideSidebarShown: Boolean,
             overlaySidebarOpen: Boolean,
         ): RegularColumnPlan = when (layout) {
-            is LodyHomeLayout.Regular.Tall -> SingleDetail(
-                detailWidthDp = max(0f, windowWidthDp),
-                overlaySidebar = OverlaySidebar.Drawer(layout.drawerWidthDp, open = overlaySidebarOpen),
-                toggleMode = SidebarToggleMode.Overlay,
-            )
             is LodyHomeLayout.Regular.Wide -> when {
                 panelOpen -> DetailAndInspector(
                     detailWidthDp = max(0f, windowWidthDp - layout.inspectorWidthDp),

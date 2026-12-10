@@ -253,8 +253,8 @@ val LocalLodyInspector = compositionLocalOf<LodyInspectorController?> { null }
 
 /**
  * Hosts a conversation detail surface in the side-by-side Inspector column when
- * [LocalLodyInspector] is provided (`Wide` / `Book`), falling back to [sheetContent] on `Tall`
- * and `Compact`.
+ * [LocalLodyInspector] is provided (`Wide` / `Book`), falling back to [sheetContent] on
+ * `Compact`.
  *
  * Invariants:
  * - Never mutate `LodyInspectorController` during composition (`attach`/`detach` live in
@@ -308,7 +308,7 @@ sealed interface LodySheetStyle {
 /**
  * High-level detail panel wrapper shared by conversation sheets: renders inside the side-by-side
  * Inspector column on `Wide`/`Book` (with `Modifier.fillMaxSize()`), or inside a styled
- * `ModalBottomSheet` on `Tall`/`Compact`.
+ * `ModalBottomSheet` on `Compact`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
