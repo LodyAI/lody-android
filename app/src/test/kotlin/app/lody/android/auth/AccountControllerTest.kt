@@ -436,4 +436,63 @@ class AccountControllerTest {
   assertNull(missingStore.authSnapshot())
   assertEquals(2,degraded.size)
  }
+
+ @Test fun workspaceMutationsPreserveModesFenceAcrossLogoutAndFinishCleanupUnderCancellation()=runTest {
+  val cache=Context(null)
+  var fallbackChosen:Workspace?=Workspace("sentinel","Sentinel")
+  val persistEntered=CompletableDeferred<Unit>()
+  val releasePersist=CompletableDeferred<Unit>()
+  var holdNextSave=false
+  val suspendingCache=object:AccountContextStore {
+   override suspend fun readContext()=cache.readContext()
+   override suspend fun saveAccount(account:Account) {
+    if (holdNextSave) { holdNextSave=false; persistEntered.complete(Unit); releasePersist.await() }
+    cache.saveAccount(account)
+   }
+   override suspend fun clear()=cache.clear()
+  }
+  val api=object:Api(){
+   override suspend fun account(credential:Credential)=Account(
+    "user","Fixture",
+    listOf(Workspace("ws-a","Alpha",contentMode=WorkspaceContentMode.E2EE,genesisHash="gen-1")),
+   )
+   override suspend fun workspaceModes(credential:Credential,workspaces:List<Workspace>)=
+    workspaces.map { if (it.id=="ws-new") it.copy(contentMode=WorkspaceContentMode.PLAINTEXT) else it }
+  }
+  val controller=AccountController(api,Store(Credential("tok")),backgroundScope,suspendingCache)
+  controller.restore().join()
+
+  // adoptCreatedWorkspace classifies mode, persists account, and appends without touching existing modes.
+  val adopted=controller.adoptCreatedWorkspace("user",Workspace("ws-new","Gamma"))
+  assertEquals(WorkspaceContentMode.PLAINTEXT,adopted?.contentMode)
+  assertEquals(listOf("ws-a","ws-new"),controller.state.value.account?.workspaces?.map { it.id })
+
+  // replaceWorkspaceMetadata updates name/image while preserving contentMode and genesisHash.
+  controller.replaceWorkspaceMetadata(RuntimeScope("user","ws-a"),name="Alpha Renamed",image="https://cdn.lody.ai/a.jpg")
+  val updated=controller.state.value.account?.workspaces?.first { it.id=="ws-a" }
+  assertEquals("Alpha Renamed",updated?.name)
+  assertEquals("https://cdn.lody.ai/a.jpg",updated?.image)
+  assertEquals(WorkspaceContentMode.E2EE,updated?.contentMode)
+  assertEquals("gen-1",updated?.genesisHash)
+
+  // forgetWorkspace runs persistence under NonCancellable even when the caller coroutine is cancelled.
+  holdNextSave=true
+  val forgetJob=launch { controller.forgetWorkspace(RuntimeScope("user","ws-a")) { fallbackChosen=it } }
+  persistEntered.await()
+  forgetJob.cancel()
+  releasePersist.complete(Unit)
+  forgetJob.join()
+  assertEquals("ws-new",fallbackChosen?.id)
+  assertEquals(listOf("ws-new"),controller.state.value.account?.workspaces?.map { it.id })
+  assertEquals(listOf("ws-new"),cache.saved?.account?.workspaces?.map { it.id })
+
+  // Forgetting the last workspace notifies fallback=null.
+  controller.forgetWorkspace(RuntimeScope("user","ws-new")) { fallbackChosen=it }
+  assertNull(fallbackChosen)
+  assertTrue(controller.state.value.account?.workspaces.orEmpty().isEmpty())
+
+  // After logout, adoptCreatedWorkspace is fenced and returns null.
+  controller.logout().join()
+  assertNull(controller.adoptCreatedWorkspace("user",Workspace("ws-stale","Stale")))
+ }
 }

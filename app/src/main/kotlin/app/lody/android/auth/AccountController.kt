@@ -309,32 +309,104 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
         if (epoch != identity || credential !== token) throw AuthFailure("account_changed")
         return result
     }
-    internal suspend fun <T> withVerifiedAccount(scope: RuntimeScope, block: suspend (Credential) -> T): T {
+    internal suspend fun <T> withVerifiedAccount(scope: RuntimeScope, block: suspend (Credential) -> T): T =
+        withVerifiedWorkspace(scope, requirePlaintext = true, block = block)
+
+    /**
+     * Runs [block] only while [scope] belongs to the active verified account and workspace, fencing
+     * against account switches both before and after suspension. Pass `requirePlaintext = false` for
+     * organization metadata/role reads, edits, and E2EE deletion that do not require plaintext runtime admission.
+     */
+    internal suspend fun <T> withVerifiedWorkspace(
+        scope: RuntimeScope,
+        requirePlaintext: Boolean = true,
+        block: suspend (Credential) -> T,
+    ): T {
         val identity = epoch
         val token = credential ?: throw AuthFailure("account_changed")
         val account = state.value.account
-        if (!state.value.verified || account?.id != scope.accountId || account.workspaces.none { it.id == scope.workspaceId }) throw AuthFailure("account_changed")
-        requirePlaintext(scope)
+        if (!state.value.verified || account?.id != scope.accountId || account.workspaces.none { it.id == scope.workspaceId }) {
+            throw AuthFailure("account_changed")
+        }
+        if (requirePlaintext) requirePlaintext(scope)
         val result = block(token)
         currentCoroutineContext().ensureActive()
         if (epoch != identity || credential !== token) throw AuthFailure("account_changed")
-        requirePlaintext(scope)
+        if (requirePlaintext) requirePlaintext(scope)
         return result
     }
+
     /**
-     * After the server confirmed leaving [scope]'s workspace: [before] moves the selection to the
-     * returned fallback first, then the account (and its cache) drops the workspace.
+     * After the server confirmed creating [workspace]: classifies its content mode, appends it to
+     * the signed-in account if the account and credential still match, persists the account cache
+     * under `NonCancellable`, and returns the classified workspace for immediate selection.
+     */
+    suspend fun adoptCreatedWorkspace(userId: String, workspace: Workspace): Workspace? {
+        val identity = epoch
+        val token = credential ?: return null
+        if (!state.value.verified || state.value.account?.id != userId) return null
+        val classified = try {
+            api.workspaceModes(token, listOf(workspace)).firstOrNull { it.id == workspace.id } ?: workspace
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            workspace
+        }
+        currentCoroutineContext().ensureActive()
+        val current = state.value.account
+        if (epoch != identity || credential !== token || !state.value.verified || current?.id != userId) return null
+        val nextList = if (current.workspaces.any { it.id == classified.id }) {
+            current.workspaces.map { if (it.id == classified.id) classified else it }
+        } else {
+            current.workspaces + classified
+        }
+        val updated = current.copy(workspaces = nextList)
+        mutable.value = mutable.value.copy(account = updated)
+        publishAuthSnapshot()
+        withContext(NonCancellable) { cache { context?.saveAccount(updated) } }
+        return classified
+    }
+
+    /**
+     * After the server confirmed updating a workspace's name or icon: updates the workspace entry
+     * in place while preserving its classified `contentMode` and `genesisHash`.
+     */
+    suspend fun replaceWorkspaceMetadata(scope: RuntimeScope, name: String? = null, image: String? = null) {
+        val identity = epoch
+        val token = credential ?: return
+        val current = state.value.account?.takeIf { state.value.verified && it.id == scope.accountId } ?: return
+        if (current.workspaces.none { it.id == scope.workspaceId }) return
+        val updated = current.copy(workspaces = current.workspaces.map { row ->
+            if (row.id != scope.workspaceId) row
+            else row.copy(name = name ?: row.name, image = image ?: row.image)
+        })
+        if (epoch != identity || credential !== token) return
+        mutable.value = mutable.value.copy(account = updated)
+        publishAuthSnapshot()
+        withContext(NonCancellable) { cache { context?.saveAccount(updated) } }
+    }
+
+    /**
+     * After the server confirmed leaving or deleting [scope]'s workspace: [before] moves the
+     * selection to the returned fallback first, then the account drops the workspace and finishes
+     * cache/grant cleanup under `NonCancellable` so UI unmount cannot abort teardown.
      */
     suspend fun forgetWorkspace(scope: RuntimeScope, before: (Workspace?) -> Unit) {
-        val current = state.value.account?.takeIf { it.id == scope.accountId } ?: return
+        val identity = epoch
+        val token = credential ?: return
+        val current = state.value.account?.takeIf { state.value.verified && it.id == scope.accountId } ?: return
+        if (current.workspaces.none { it.id == scope.workspaceId }) return
         val hadPlaintext = scope.workspaceId in snapshot?.plaintextWorkspaceIds.orEmpty()
         val updated = current.copy(workspaces = current.workspaces.filter { it.id != scope.workspaceId })
+        if (epoch != identity || credential !== token) return
         before(updated.workspaces.firstOrNull())
         mutable.value = mutable.value.copy(account = updated)
         publishAuthSnapshot()
-        if (hadPlaintext) cache { onWorkspaceModeDegraded() }
-        clearCachedGrant()
-        cache { context?.saveAccount(updated) }
+        withContext(NonCancellable) {
+            if (hadPlaintext) cache { onWorkspaceModeDegraded() }
+            clearCachedGrant()
+            cache { context?.saveAccount(updated) }
+        }
     }
     fun requirePlaintext(scope: RuntimeScope) {
         val workspace = state.value.account?.takeIf { it.id == scope.accountId }?.workspaces?.firstOrNull { it.id == scope.workspaceId } ?: throw AuthFailure("account_changed")

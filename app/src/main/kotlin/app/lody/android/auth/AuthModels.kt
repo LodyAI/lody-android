@@ -2,11 +2,38 @@ package app.lody.android.auth
 
 import app.lody.android.runtime.RetryableReadFailure
 import app.lody.android.runtime.ShortLivedGrant
+import org.json.JSONObject
 
 class Credential(val token: String) {
     init { require(token.isNotBlank() && token.length <= 16384 && token.all { it in '!'..'~' }) }
     override fun toString() = "Credential(<redacted>)"
 }
+
+/** Better Auth organization role priority (`owner` > `admin` > `member` > other). */
+enum class WorkspaceRole(val wire: String) {
+    OWNER("owner"),
+    ADMIN("admin"),
+    MEMBER("member"),
+    OTHER("member");
+
+    val canEditWorkspace: Boolean get() = this == OWNER || this == ADMIN
+    val canDeleteWorkspace: Boolean get() = this == OWNER
+
+    companion object {
+        fun parse(raw: String?): WorkspaceRole? {
+            val roles = raw?.split(',')?.map { it.trim().lowercase() }?.filter { it.isNotEmpty() }?.toSet()
+                ?: return null
+            if (roles.isEmpty()) return null
+            return when {
+                "owner" in roles -> OWNER
+                "admin" in roles -> ADMIN
+                "member" in roles -> MEMBER
+                else -> OTHER
+            }
+        }
+    }
+}
+
 /** [image] is the workspace logo (HTTPS only), null when it has none. */
 /** [role] is the Better Auth organization role (comma-separated for several); null when unknown. */
 data class WorkspaceMember(val id: String, val name: String, val image: String? = null, val role: String? = null) {
@@ -14,14 +41,28 @@ data class WorkspaceMember(val id: String, val name: String, val image: String? 
      * A known role without workspace write access (Lody's write roles are owner, admin and member,
      * as `code-collab.ts`). Unknown roles are not read-only; the server still enforces writes.
      */
-    val readOnly: Boolean get() = role?.split(',')?.map { it.trim().lowercase() }?.filter { it.isNotEmpty() }
-        ?.let { roles -> roles.isNotEmpty() && roles.none { it in WRITE_ROLES } } == true
-
-    private companion object { val WRITE_ROLES = setOf("owner", "admin", "member") }
+    val readOnly: Boolean get() = WorkspaceRole.parse(role) == WorkspaceRole.OTHER
 }
 data class Workspace(val id: String, val name: String, val image: String? = null, val slug: String? = null, val contentMode: WorkspaceContentMode = WorkspaceContentMode.UNKNOWN, val genesisHash: String? = null)
 /** [image] is the user's avatar (HTTPS only), null when they have none. */
 data class Account(val id: String, val name: String, val workspaces: List<Workspace>, val image: String? = null, val email: String = "")
+
+internal val WORKSPACE_ID_PATTERN = Regex("[A-Za-z0-9_-]{1,200}")
+
+/** Canonical Better Auth organization JSON parser shared by sign-in/restore and org create/update. */
+internal fun parseOrganizationWorkspace(row: JSONObject): Workspace {
+    val id = (row.get("id") as String).also { require(it.isNotBlank() && it.length <= 16384) }
+    val name = (row.get("name") as String).also { require(it.isNotBlank() && it.length <= 16384) }
+    val logo = httpsImage(row.opt("logo") as? String)
+    val slug = (row.opt("slug") as? String)?.takeIf { it.isNotBlank() && it != "null" }
+    val genesis = (row.opt("genesisHash") as? String)?.takeIf { it.isNotBlank() && it != "null" }
+    val mode = if (row.optString("contentMode") == "e2ee" || genesis != null) {
+        WorkspaceContentMode.E2EE
+    } else {
+        WorkspaceContentMode.UNKNOWN
+    }
+    return Workspace(id = id, name = name, image = logo, slug = slug, contentMode = mode, genesisHash = genesis)
+}
 
 /** Avatar URLs are display data: keep only HTTPS, as iOS `AuthAPI.optionalHTTPS`. */
 internal fun httpsImage(value: String?): String? =

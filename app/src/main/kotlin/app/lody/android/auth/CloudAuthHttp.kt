@@ -90,9 +90,7 @@ internal class CloudAuthHttp(private val pins: WorkspaceModePins, private val tr
             Account(
                 user.text("id"),
                 user.optString("name").ifBlank { "Lody account" },
-                (0 until list.length()).map { list.getJSONObject(it).let { row -> Workspace(row.text("id"), row.text("name"), httpsImage(row.optString("logo")), row.optString("slug").takeIf { it.isNotBlank() && it != "null" },
-                    if (row.optString("contentMode") == "e2ee" || !row.isNull("genesisHash")) WorkspaceContentMode.E2EE else WorkspaceContentMode.UNKNOWN,
-                    row.optString("genesisHash").takeUnless { it.isBlank() || it == "null" }) } },
+                (0 until list.length()).map { parseOrganizationWorkspace(list.getJSONObject(it)) },
                 httpsImage(user.optString("image")),
                 user.optString("email").takeUnless { it == "null" }.orEmpty(),
             )

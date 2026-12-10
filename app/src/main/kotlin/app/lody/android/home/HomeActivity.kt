@@ -320,7 +320,7 @@ class HomeActivity : ComponentActivity() {
                                 compactSettingsPage = modal.page
                             }
                             is RegularModal.ScheduleEditor -> activeModal = null
-                            RegularModal.CreateSession, null -> Unit
+                            RegularModal.CreateSession, RegularModal.CreateWorkspace, null -> Unit
                         }
                     }
                 }
@@ -501,16 +501,27 @@ class HomeActivity : ComponentActivity() {
                         shortcutSettings = RuntimeShortcutSettingsService(app.runtimeOwner),
                         settingsCache = app.settingsCache,
                         githubSettings = LiveGitHubSettingsService(app.account),
-                        workspaceMembers = LiveWorkspaceMembersService(app.account, select = { app.cloud.select(it) }),
+                        workspace = LiveWorkspaceOrganizationService(
+                            app.account,
+                            app.workspaceBilling,
+                            app.convexCloud,
+                            select = { app.cloud.select(it) },
+                        ),
                         projectVisibility = LiveProjectVisibilityService(app.account),
                         usage = LiveUsageService(app.account),
                     )
                 }
+                val latestOpenCreateWorkspace by rememberUpdatedState {
+                    overlaySidebarOpen = false
+                    activeModal = RegularModal.CreateWorkspace
+                }
+                val openCreateWorkspace = remember { { latestOpenCreateWorkspace() } }
                 val scheduleList = rememberSchedulesState(app.schedules, activeScope)
 
                 CompositionLocalProvider(
                     LocalLodyWindowMetrics provides windowMetrics,
                     LocalLodyInspector provides activeInspectorController,
+                    LocalCreateWorkspace provides openCreateWorkspace,
                 ) {
                 Box(Modifier.fillMaxSize()) {
                     if (user == null) {
@@ -920,13 +931,19 @@ class HomeActivity : ComponentActivity() {
                                     renderCreateSession(workspace)
                                 }
                             }
+                            RegularModal.CreateWorkspace -> RegularModalContainer(onDismiss = { activeModal = null }, maxWidth = 600.dp) {
+                                CreateWorkspaceScreen(
+                                    userId = user.id,
+                                    service = settingsDeps.workspace,
+                                    onBack = { activeModal = null },
+                                )
+                            }
                             is RegularModal.Settings -> SettingsModalHost(
                                 page = modal.page,
                                 onPageChange = { activeModal = RegularModal.Settings(it) },
                                 state = homeUiState,
                                 deps = settingsDeps,
                                 scope = activeScope,
-                                onSelectWorkspace = onSelectWorkspaceAction,
                                 onSignOut = { app.account.logout() },
                                 onDismiss = { activeModal = null },
                             )
@@ -946,8 +963,12 @@ class HomeActivity : ComponentActivity() {
                             null -> Unit
                         }
                     } else {
-                        val creating = activeModal is RegularModal.CreateSession
-                        val route = selectedId ?: if (creating) "create" else "home"
+                        val route = when {
+                            selectedId != null -> selectedId!!
+                            activeModal is RegularModal.CreateSession -> "create"
+                            activeModal is RegularModal.CreateWorkspace -> "create-workspace"
+                            else -> "home"
+                        }
                         // Telegram's back: the system gesture shrinks the page into a card, a swipe anywhere on
                         // the page drags it; Home stays composed underneath until the page is off screen.
                         val back = rememberBackGesture(
@@ -966,7 +987,7 @@ class HomeActivity : ComponentActivity() {
                             transitionSpec = { pushTransition(popping = targetState == "home") },
                             label = "session-navigation",
                         ) { destination ->
-                            val id = destination.takeUnless { it == "create" || it == "home" }
+                            val id = destination.takeUnless { it == "create" || it == "create-workspace" || it == "home" }
                             if (id != null && workspace != null) {
                                 conversationPane(
                                     ConversationSlotArgs(
@@ -978,6 +999,12 @@ class HomeActivity : ComponentActivity() {
                             } else if (destination == "create" && workspace != null) {
                                 // Like web, new session is its own full screen over Home; back returns.
                                 renderCreateSession(workspace)
+                            } else if (destination == "create-workspace") {
+                                CreateWorkspaceScreen(
+                                    userId = user.id,
+                                    service = settingsDeps.workspace,
+                                    onBack = { activeModal = null },
+                                )
                             } else {
                                 renderChatList(
                                     HomeListHostMode.Compact(
@@ -1034,12 +1061,13 @@ private fun uiState(auth: AuthState, catalog: CatalogState): ChatListUiState {
         snapshot == null -> stringResource(R.string.home_loading)
         else -> stringResource(R.string.home_empty)
     }
-    val name = workspace?.name ?: stringResource(R.string.app_name)
+    val activeWorkspace = user?.workspaces?.firstOrNull { it.id == workspace?.id } ?: workspace
+    val name = activeWorkspace?.name ?: stringResource(R.string.app_name)
     return ChatListUiState(
         workspaceName = name,
         initial = name.take(1).uppercase(),
-        // The selected workspace's logo comes from the account's list (the catalog may hold an older copy).
-        workspaceImage = user?.workspaces?.firstOrNull { it.id == workspace?.id }?.image ?: workspace?.image,
+        // The selected workspace's name and logo come from the account's live list so edits reflect immediately.
+        workspaceImage = activeWorkspace?.image,
         accountImage = user?.image,
         sync = sync,
         accountName = user?.name.orEmpty(),

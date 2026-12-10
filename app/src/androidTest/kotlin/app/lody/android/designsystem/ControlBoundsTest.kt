@@ -270,7 +270,6 @@ class ControlBoundsTest {
         val preferencesLabel = context.getString(R.string.settings_preferences)
         val generalLabel = context.getString(R.string.settings_workspace_general)
         val agentsLabel = context.getString(R.string.settings_agents)
-        val workspaceHeading = context.getString(R.string.home_settings_workspace)
         val workspaces = listOf(Workspace("w1", "Baseline Workspace"), Workspace("w2", "Second Workspace"))
         val state = ChatListUiState(
             workspaceName = "Baseline Workspace",
@@ -296,6 +295,7 @@ class ControlBoundsTest {
             return texts
         }
         val openedPreferences = CountDownLatch(1)
+        val openedGeneral = CountDownLatch(1)
         val composed = CountDownLatch(1)
         ActivityScenario.launch(ComposerMotionProbeActivity::class.java).use { scenario ->
             scenario.onActivity { activity -> activity.setContent {
@@ -304,7 +304,6 @@ class ControlBoundsTest {
                     SettingsHome(
                         state = state,
                         padding = PaddingValues(),
-                        onSelectWorkspace = {},
                         onSignOut = {},
                         onAgents = {},
                         onPreferences = { openedPreferences.countDown() },
@@ -315,6 +314,7 @@ class ControlBoundsTest {
                         onMembers = {},
                         onUsage = {},
                         onAbout = {},
+                        onGeneral = { openedGeneral.countDown() },
                     )
                 }
             } }
@@ -336,8 +336,7 @@ class ControlBoundsTest {
             assertTrue("Preferences row still triggers navigation", openedPreferences.await(5, TimeUnit.SECONDS))
 
             assertTrue(generalRow.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            waitForNode(instrumentation, ui, workspaceHeading)
-            waitForNode(instrumentation, ui, "Second Workspace")
+            assertTrue("General row triggers workspace general navigation", openedGeneral.await(5, TimeUnit.SECONDS))
         }
     }
 

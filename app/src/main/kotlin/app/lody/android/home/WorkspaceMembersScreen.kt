@@ -4,16 +4,23 @@ import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
 import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import app.lody.android.R
 import app.lody.android.auth.Workspace
@@ -37,7 +44,7 @@ private fun roleLabel(role: String) = when (role) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun WorkspaceMembersScreen(service: WorkspaceMembersService?, scope: RuntimeScope?, workspace: Workspace?, onBack: () -> Unit) {
+internal fun WorkspaceMembersScreen(service: WorkspaceOrganizationService?, scope: RuntimeScope?, workspace: Workspace?, onBack: () -> Unit) {
     val state = remember(service, scope) { if (service != null && scope != null) WorkspaceMembersState(service, scope) else null }
     val colors = LodyTheme.colors
     val context = LocalContext.current
@@ -62,7 +69,7 @@ internal fun WorkspaceMembersScreen(service: WorkspaceMembersService?, scope: Ru
     val invited = stringResource(R.string.workspace_members_invited)
     val left = stringResource(R.string.workspace_members_left)
     LaunchedEffect(state) { state?.refresh() }
-    fun write(failure: Int, reread: Boolean = true, done: () -> Unit = {}, block: suspend (WorkspaceMembersService) -> Unit) {
+    fun write(failure: Int, reread: Boolean = true, done: () -> Unit = {}, block: suspend (WorkspaceOrganizationService) -> Unit) {
         val current = state ?: return
         tasks.launch {
             if (current.write(reread) { block(it) } == null) done()
@@ -70,12 +77,19 @@ internal fun WorkspaceMembersScreen(service: WorkspaceMembersService?, scope: Ru
         }
     }
     Scaffold(containerColor = colors.bgBase, snackbarHost = { SnackbarHost(snackbar) }, topBar = {
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = LodySpacing.sm), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(LodyIcons.Back, stringResource(R.string.settings_agent_back)) }
-            Text(stringResource(R.string.workspace_members_title), Modifier.weight(1f), style = LodyTheme.typography.headline, color = colors.textPrimary)
-            if (team?.canInvite(userId, encrypted) == true) IconButton(onClick = { inviting = true }, enabled = state.busy.not()) {
-                Icon(LodyIcons.Plus, stringResource(R.string.workspace_members_invite))
-            }
+        LodyGlassPageHeader(
+            title = stringResource(R.string.workspace_members_title),
+            backLabel = stringResource(R.string.settings_agent_back),
+            onBack = onBack,
+            pageColor = colors.bgBase,
+        ) {
+            if (team?.canInvite(userId, encrypted) == true) LodyRoundGlassButton(
+                icon = LodyIcons.Plus,
+                contentDescription = stringResource(R.string.workspace_members_invite),
+                onClick = { inviting = true },
+                fillAlpha = LodyOpacity.glassControlFill,
+                enabled = state.busy.not(),
+            )
         }
     }) { padding ->
         PullToRefreshBox(
@@ -184,65 +198,112 @@ internal fun WorkspaceMembersScreen(service: WorkspaceMembersService?, scope: Ru
 
 @Composable
 private fun InviteDialog(workspaceName: String, state: WorkspaceMembersState, onDismiss: () -> Unit, onInvited: () -> Unit) {
+    val colors = LodyTheme.colors
     val tasks = rememberCoroutineScope()
     var email by remember { mutableStateOf("") }
     var role by remember { mutableStateOf(WorkspaceTeamRole.MEMBER) }
     var failure by remember { mutableStateOf<String?>(null) }
     val valid = EMAIL.matches(email.trim())
-    if (failure == "free_workspace_member_limit_reached") {
-        AlertDialog(onDismissRequest = { failure = null }, containerColor = LodyTheme.colors.bgOverlay,
-            title = { Text(stringResource(R.string.workspace_members_limit_title)) },
-            text = { Text(stringResource(R.string.workspace_members_limit_message)) },
-            confirmButton = { LodyTextButton(onClick = { failure = null }) { Text(stringResource(R.string.preview_ok)) } })
-        return
+    val limitReached = failure == "free_workspace_member_limit_reached"
+
+    fun submit() {
+        if (!valid || state.busy) return
+        tasks.launch {
+            val address = email.trim()
+            val result = state.write { it.invite(state.scope, address, role) }
+            if (result == null) onInvited() else failure = result
+        }
     }
-    AlertDialog(
-        onDismissRequest = { if (!state.busy) onDismiss() },
-        containerColor = LodyTheme.colors.bgOverlay,
-        title = { Text(stringResource(R.string.workspace_members_invite_title, workspaceName)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(LodySpacing.md)) {
-                OutlinedTextField(email, { email = it.take(320); failure = null }, Modifier.fillMaxWidth(), enabled = !state.busy, singleLine = true,
-                    label = { Text(stringResource(R.string.workspace_members_email)) },
-                    placeholder = { Text(stringResource(R.string.workspace_members_email_placeholder)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-                Text(stringResource(R.string.workspace_members_role_label), style = LodyTheme.typography.footnote, color = LodyTheme.colors.textSecondary)
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    WorkspaceTeamRole.entries.forEachIndexed { index, option ->
-                        SegmentedButton(selected = role == option, onClick = { role = option }, enabled = !state.busy,
-                            shape = SegmentedButtonDefaults.itemShape(index, WorkspaceTeamRole.entries.size)) {
-                            Text(stringResource(roleLabel(option.wire)))
-                        }
-                    }
+
+    LodyGlassFormSheet(
+        title = stringResource(if (limitReached) R.string.workspace_members_limit_title else R.string.workspace_members_invite_title, workspaceName),
+        closeLabel = stringResource(R.string.settings_agent_cancel),
+        onDismiss = { if (limitReached) failure = null else onDismiss() },
+        dismissEnabled = !state.busy,
+    ) {
+        if (limitReached) {
+            LodyFormNotice(listOf(stringResource(R.string.workspace_members_limit_message)), LodyNoticeTone.Warning)
+            LodyGlassCapsuleButton(stringResource(R.string.preview_ok), { failure = null }, Modifier.fillMaxWidth())
+            return@LodyGlassFormSheet
+        }
+        LodyFormSection(header = stringResource(R.string.workspace_members_email)) {
+            LodyFormTextField(
+                value = email,
+                onValueChange = { email = it.take(320); failure = null },
+                placeholder = stringResource(R.string.workspace_members_email_placeholder),
+                enabled = !state.busy,
+                autoFocus = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(LodySize.touchTarget)
+                .lodyFloatingCapsule(fillAlpha = LodyOpacity.glassControlFill)
+                .padding(LodySpacing.xs)
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+        ) {
+            WorkspaceTeamRole.entries.forEach { option ->
+                val selected = role == option
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .then(if (selected) Modifier.lodyFloatingSelection() else Modifier)
+                        .clip(CircleShape)
+                        .selectable(selected = selected, enabled = !state.busy, role = Role.RadioButton) { role = option },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        stringResource(roleLabel(option.wire)),
+                        style = if (selected) LodyTheme.typography.bodyEmphasis else LodyTheme.typography.body,
+                        color = if (selected) colors.textPrimary else colors.textSecondary,
+                    )
                 }
-                Text(stringResource(if (role == WorkspaceTeamRole.ADMIN) R.string.workspace_members_role_hint_admin else R.string.workspace_members_role_hint_member),
-                    style = LodyTheme.typography.footnote, color = LodyTheme.colors.textSecondary)
-                if (failure != null) Text(stringResource(R.string.workspace_members_invite_failed), style = LodyTheme.typography.footnote, color = LodyTheme.colors.dangerDefault)
             }
-        },
-        confirmButton = {
-            LodyTextButton(enabled = valid && !state.busy, onClick = {
-                tasks.launch {
-                    val address = email.trim()
-                    val result = state.write { it.invite(state.scope, address, role) }
-                    if (result == null) onInvited() else failure = result
-                }
-            }) { Text(stringResource(R.string.workspace_members_invite_action)) }
-        },
-        dismissButton = { LodyTextButton(onClick = onDismiss, enabled = !state.busy) { Text(stringResource(R.string.settings_agent_cancel)) } },
-    )
+        }
+        Text(
+            stringResource(if (role == WorkspaceTeamRole.ADMIN) R.string.workspace_members_role_hint_admin else R.string.workspace_members_role_hint_member),
+            style = LodyTheme.typography.footnote,
+            color = colors.textSecondary,
+            modifier = Modifier.padding(horizontal = LodySpacing.sm),
+        )
+        if (failure != null) {
+            LodyFormNotice(listOf(stringResource(R.string.workspace_members_invite_failed)), LodyNoticeTone.Danger)
+        }
+        LodyGlassCapsuleButton(
+            text = stringResource(R.string.workspace_members_invite_action),
+            onClick = ::submit,
+            modifier = Modifier.fillMaxWidth(),
+            enabled = valid,
+            loading = state.busy,
+        )
+    }
 }
 
 @Composable
 private fun ConfirmDialog(title: String, message: String, confirm: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = LodyTheme.colors.bgOverlay,
-        title = { Text(title) },
-        text = { Text(message) },
-        confirmButton = { LodyTextButton(onClick = onConfirm) { Text(confirm, color = LodyTheme.colors.dangerDefault) } },
-        dismissButton = { LodyTextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_agent_cancel)) } },
-    )
+    LodyGlassFormSheet(
+        title = title,
+        closeLabel = stringResource(R.string.settings_agent_cancel),
+        onDismiss = onDismiss,
+    ) {
+        Text(
+            message,
+            style = LodyTheme.typography.footnote,
+            color = LodyTheme.colors.textSecondary,
+            modifier = Modifier.padding(horizontal = LodySpacing.xs),
+        )
+        LodyGlassCapsuleButton(
+            text = confirm,
+            onClick = onConfirm,
+            modifier = Modifier.fillMaxWidth(),
+            role = LodyGlassButtonRole.Destructive,
+        )
+    }
 }
 
 @Composable

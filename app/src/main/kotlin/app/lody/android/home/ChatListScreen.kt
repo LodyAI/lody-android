@@ -630,7 +630,8 @@ fun ChatListScreen(
                     )
                     // Schedules keeps the Chats header (workspace, sync, search) with its own view menu.
                     tab == HomeTab.Chats || tab == HomeTab.Schedules -> HomeHeader(
-                        state, syncShown, onSearch = { searching = true }, onSelectWorkspace = onSelectWorkspace, menuKey = tab,
+                        state, syncShown, onSearch = { searching = true }, onSelectWorkspace = onSelectWorkspace,
+                        menuKey = tab,
                         insetsSides = WindowInsetsSides.Top + topBarHorizontalSides,
                     ) { expanded, onDismiss ->
                         if (tab == HomeTab.Chats) {
@@ -769,7 +770,21 @@ fun ChatListScreen(
                 selectedSessionId = selectedSessionId,
             )
             else -> Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
-                SettingsHome(state, padding, onSelectWorkspace, onSignOut, onAgents = { setSettingsPage(SettingsPage.Agents) }, onPreferences = { setSettingsPage(SettingsPage.Preferences) }, onRoles = { setSettingsPage(SettingsPage.Roles) }, onShortcuts = { setSettingsPage(SettingsPage.Shortcuts) }, onGitHub = { setSettingsPage(SettingsPage.GitHub) }, onProjects = { setSettingsPage(SettingsPage.Projects) }, onMembers = { setSettingsPage(SettingsPage.Members) }, onUsage = { setSettingsPage(SettingsPage.Usage) }, onAbout = { setSettingsPage(SettingsPage.About) })
+                SettingsHome(
+                    state,
+                    padding,
+                    onSignOut,
+                    onAgents = { setSettingsPage(SettingsPage.Agents) },
+                    onPreferences = { setSettingsPage(SettingsPage.Preferences) },
+                    onRoles = { setSettingsPage(SettingsPage.Roles) },
+                    onShortcuts = { setSettingsPage(SettingsPage.Shortcuts) },
+                    onGitHub = { setSettingsPage(SettingsPage.GitHub) },
+                    onProjects = { setSettingsPage(SettingsPage.Projects) },
+                    onMembers = { setSettingsPage(SettingsPage.Members) },
+                    onUsage = { setSettingsPage(SettingsPage.Usage) },
+                    onAbout = { setSettingsPage(SettingsPage.About) },
+                    onGeneral = { setSettingsPage(SettingsPage.General) },
+                )
             }
         }
     }
@@ -939,6 +954,7 @@ private fun WorkspaceCapsule(
     maxWidth: Dp,
 ) {
     val colors = LodyTheme.colors
+    val onCreateWorkspace = LocalCreateWorkspace.current
     var open by remember { mutableStateOf(false) }
     val label = stringResource(R.string.home_account)
     // The circle's inset: the bar height less the avatar, as iOS `LodyMenuButtonStyle`.
@@ -1005,6 +1021,14 @@ private fun WorkspaceCapsule(
                         if (workspace.id == state.workspaceId) Glyph(LodyIcons.Check, colors.accentFg, LodyIconSize.sm)
                     } },
                     onClick = { open = false; if (workspace.id != state.workspaceId || workspace.contentMode != app.lody.android.auth.WorkspaceContentMode.PLAINTEXT) onSelect(workspace) },
+                )
+            }
+            if (onCreateWorkspace != null) {
+                MenuDivider()
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.workspace_create_title), style = LodyTheme.typography.body, color = colors.textPrimary) },
+                    leadingIcon = { Icon(LodyIcons.Plus, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
+                    onClick = { open = false; onCreateWorkspace() },
                 )
             }
         }

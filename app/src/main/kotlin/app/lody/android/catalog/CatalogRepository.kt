@@ -37,7 +37,17 @@ class CatalogRepository(private val account: AccountController, private val owne
      val selected = mutable.value.workspace?.id ?: context?.takeIf { it.account.id == user.id }?.workspaceId
      val workspace = user.workspaces.firstOrNull { it.id == selected }
      if (workspace != null) {
-      if (workspace != mutable.value.workspace || (!wasVerified && verified)) select(workspace)
+      val currentWorkspace = mutable.value.workspace
+      val metadataOnly = currentWorkspace != null &&
+       currentWorkspace.id == workspace.id &&
+       currentWorkspace.contentMode == workspace.contentMode &&
+       currentWorkspace.genesisHash == workspace.genesisHash &&
+       (wasVerified || !verified)
+      if (metadataOnly) {
+       if (workspace != currentWorkspace) mutable.value = mutable.value.copy(workspace = workspace)
+      } else if (workspace != currentWorkspace || (!wasVerified && verified)) {
+       select(workspace)
+      }
      }
      else if (mutable.value.workspace != null) disconnect()
     }

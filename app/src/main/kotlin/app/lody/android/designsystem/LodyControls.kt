@@ -291,15 +291,17 @@ fun LodyRoundGlassButton(
     outline: Boolean = true,
     surfaceAlpha: Float = 1f,
     fillAlpha: Float = 0f,
+    enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val glassPress = rememberLodyGlassPress(interaction)
+    val glassPress = rememberLodyGlassPress(interaction, enabled)
     Box(
         modifier = modifier
             .size(touchSize)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
+                enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,
             )
@@ -322,7 +324,7 @@ fun LodyRoundGlassButton(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = iconTint,
+                tint = if (enabled) iconTint else LodyTheme.colors.iconDisabled,
                 modifier = Modifier.size(iconSize),
             )
         }
