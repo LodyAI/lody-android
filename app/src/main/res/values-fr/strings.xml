@@ -1638,6 +1638,6 @@
     <string name="workspace_delete_success">Espace de travail supprimé</string>
     <string name="workspace_delete_failed">Impossible de supprimer l’espace de travail.</string>
     <string name="workspace_delete_in_progress">La suppression de l’espace de travail est déjà en cours. Réessayez dans un instant.</string>
-    <string name="workspace_delete_blocked_title">Impossible de supprimer l\'espace de travail ici</string>
-    <string name="workspace_delete_blocked_message">Gérez cet espace de travail sur le Web avant de le supprimer.</string>
+    <string name="workspace_delete_blocked_title">Abonnement actif</string>
+    <string name="workspace_delete_blocked_message">Cet espace de travail dispose d’un abonnement actif. Annulez-le sur le web avant de le supprimer.</string>
 </resources>

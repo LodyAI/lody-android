@@ -1638,6 +1638,6 @@
     <string name="workspace_delete_success">Espacio de trabajo eliminado</string>
     <string name="workspace_delete_failed">No se pudo eliminar el espacio de trabajo.</string>
     <string name="workspace_delete_in_progress">La eliminación del espacio de trabajo ya está en curso. Inténtalo de nuevo en un momento.</string>
-    <string name="workspace_delete_blocked_title">El espacio de trabajo no se puede eliminar aquí</string>
-    <string name="workspace_delete_blocked_message">Administra este espacio de trabajo en la web antes de eliminarlo.</string>
+    <string name="workspace_delete_blocked_title">Suscripción activa</string>
+    <string name="workspace_delete_blocked_message">Este espacio de trabajo tiene una suscripción activa. Cancélala en la web antes de eliminarlo.</string>
 </resources>

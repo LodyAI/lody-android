@@ -1569,6 +1569,6 @@
     <string name="workspace_delete_success">워크스페이스 삭제됨</string>
     <string name="workspace_delete_failed">워크스페이스를 삭제할 수 없습니다.</string>
     <string name="workspace_delete_in_progress">워크스페이스 삭제가 이미 진행 중입니다. 잠시 후 다시 시도해 주세요.</string>
-    <string name="workspace_delete_blocked_title">여기서는 워크스페이스를 삭제할 수 없습니다</string>
-    <string name="workspace_delete_blocked_message">삭제하기 전에 웹에서 이 워크스페이스를 관리해 주세요.</string>
+    <string name="workspace_delete_blocked_title">활성 구독이 있습니다</string>
+    <string name="workspace_delete_blocked_message">이 워크스페이스에 활성 구독이 있습니다. 삭제하기 전에 웹에서 구독을 취소하세요.</string>
 </resources>

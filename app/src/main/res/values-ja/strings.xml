@@ -1569,6 +1569,6 @@
     <string name="workspace_delete_success">ワークスペースを削除しました</string>
     <string name="workspace_delete_failed">ワークスペースを削除できませんでした。</string>
     <string name="workspace_delete_in_progress">ワークスペースの削除が進行中です。しばらくしてからもう一度お試しください。</string>
-    <string name="workspace_delete_blocked_title">ここではワークスペースを削除できません</string>
-    <string name="workspace_delete_blocked_message">削除する前に Web でこのワークスペースを管理してください。</string>
+    <string name="workspace_delete_blocked_title">有効なサブスクリプションがあります</string>
+    <string name="workspace_delete_blocked_message">このワークスペースには有効なサブスクリプションがあります。削除する前に Web で解約してください。</string>
 </resources>

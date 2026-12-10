@@ -1625,6 +1625,6 @@
     <string name="workspace_delete_success">Workspace Deleted</string>
     <string name="workspace_delete_failed">Couldn’t delete the workspace.</string>
     <string name="workspace_delete_in_progress">Workspace deletion is already in progress. Try again in a moment.</string>
-    <string name="workspace_delete_blocked_title">Workspace cannot be deleted here</string>
-    <string name="workspace_delete_blocked_message">Manage this workspace on the web before deleting it.</string>
+    <string name="workspace_delete_blocked_title">Active Subscription</string>
+    <string name="workspace_delete_blocked_message">This workspace has an active subscription. Cancel it on the web before deleting this workspace.</string>
 </resources>

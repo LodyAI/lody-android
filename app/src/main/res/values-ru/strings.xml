@@ -1674,6 +1674,6 @@
     <string name="workspace_delete_success">Рабочее пространство удалено</string>
     <string name="workspace_delete_failed">Не удалось удалить рабочее пространство.</string>
     <string name="workspace_delete_in_progress">Удаление рабочего пространства уже выполняется. Повторите попытку позже.</string>
-    <string name="workspace_delete_blocked_title">Нельзя удалить рабочее пространство здесь</string>
-    <string name="workspace_delete_blocked_message">Откройте настройки этого рабочего пространства в веб-версии перед удалением.</string>
+    <string name="workspace_delete_blocked_title">Активная подписка</string>
+    <string name="workspace_delete_blocked_message">В этом рабочем пространстве есть активная подписка. Отмените её в веб-версии перед удалением.</string>
 </resources>

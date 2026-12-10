@@ -1569,6 +1569,6 @@
     <string name="workspace_delete_success">已刪除工作區</string>
     <string name="workspace_delete_failed">無法刪除工作區。</string>
     <string name="workspace_delete_in_progress">工作區正在刪除中，請稍後再試。</string>
-    <string name="workspace_delete_blocked_title">無法在此刪除工作區</string>
-    <string name="workspace_delete_blocked_message">請先於網頁版管理此工作區，再進行刪除。</string>
+    <string name="workspace_delete_blocked_title">存在生效中的訂閱</string>
+    <string name="workspace_delete_blocked_message">此工作區目前有生效中的訂閱，請先在網頁端取消訂閱後再刪除。</string>
 </resources>
