@@ -558,11 +558,11 @@ class HomeActivity : ComponentActivity() {
                         open?.parentSessionId?.takeIf { it.isNotBlank() } ?: selectedId
                     } else null
 
-                    // Single movable conversation slot so folding/unfolding between Compact, Tall,
-                    // Wide, and Book keeps the active ChatScreen, transcript scroll, draft, and
-                    // open detail panel alive without remounting. All live host values and callbacks
-                    // flow through a single rememberUpdatedState(ConversationHostEnv) so the
-                    // remembered lambda never reads a stale frame-1 capture.
+                    // Single movable conversation slot so folding/unfolding/rotating between
+                    // Compact, Wide, and Book keeps the active ChatScreen, transcript scroll,
+                    // draft, and open detail panel alive without remounting. All live host values
+                    // and callbacks flow through a single rememberUpdatedState(ConversationHostEnv)
+                    // so the remembered lambda never reads a stale frame-1 capture.
                     val latestConversationEnv by rememberUpdatedState(
                         workspace?.let { selectedWorkspace ->
                             ConversationHostEnv(

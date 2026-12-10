@@ -11,14 +11,18 @@ import org.junit.Test
 class FoldableLayoutTest {
 
     @Test
-    fun foldablePosturesResolveFourDuoModes() {
+    fun foldableAndTabletPosturesResolveCompactWideAndBookModes() {
         assertEquals(LodyHomeLayout.Compact, LodyHomeLayout.resolve(411f, 891f, hinge = null))
         assertEquals(LodyHomeLayout.Compact, LodyHomeLayout.resolve(599f, 840f, hinge = null))
 
-        // Tall portrait regular window without a vertical separating hinge.
-        val tall = LodyHomeLayout.resolve(673f, 841f, hinge = null)
-        assertTrue(tall is LodyHomeLayout.Regular.Tall)
-        assertEquals(283f, (tall as LodyHomeLayout.Regular.Tall).drawerWidthDp, 0.01f)
+        // Portrait tablets and flat portrait foldables resolve to Compact so they keep the
+        // full-width mobile conversation list, bottom bar, and swipe-right back navigation.
+        assertEquals(LodyHomeLayout.Compact, LodyHomeLayout.resolve(673f, 841f, hinge = null))
+        assertEquals(LodyHomeLayout.Compact, LodyHomeLayout.resolve(768f, 1024f, hinge = null))
+        val portraitTablet = LodyHomeLayout.resolve(800f, 1280f, hinge = null)
+        assertEquals(LodyHomeLayout.Compact, portraitTablet)
+        assertFalse(portraitTablet.isRegular)
+        assertFalse(portraitTablet.showsInspectorColumn)
 
         // Wide landscape unfolded foldable / tablet (841 dp: 320 dp sidebar, 45% = 378 dp inspector).
         val wide = LodyHomeLayout.resolve(841f, 701f, hinge = null)
@@ -26,6 +30,10 @@ class FoldableLayoutTest {
         wide as LodyHomeLayout.Regular.Wide
         assertEquals(LodyHomeLayout.PREFERRED_SIDEBAR_DP, wide.sidebarWidthDp, 0.01f)
         assertEquals(378f, wide.inspectorWidthDp, 0.01f)
+
+        // Landscape tablet and square unfolded foldable also resolve to Regular.Wide.
+        assertTrue(LodyHomeLayout.resolve(1280f, 800f, hinge = null) is LodyHomeLayout.Regular.Wide)
+        assertTrue(LodyHomeLayout.resolve(720f, 720f, hinge = null) is LodyHomeLayout.Regular.Wide)
 
         // Vertical half-open hinge takes precedence even on a portrait aspect ratio (673x841).
         val verticalBookHinge = HingeGeometry(
@@ -44,11 +52,11 @@ class FoldableLayoutTest {
         assertEquals(13f, book.hingeGapDp, 0.01f)
         assertEquals(330f, book.trailingWidthDp, 0.01f)
 
-        // Asymmetric hinge leaving either pane below MIN_BOOK_PANE_WIDTH_DP (280 dp) falls back out of Book.
+        // Asymmetric hinge leaving either pane below MIN_BOOK_PANE_WIDTH_DP (280 dp) falls back to Compact on portrait.
         val crampedHinge = verticalBookHinge.copy(boundsLeftDp = 240f, boundsRightDp = 250f)
-        assertTrue(LodyHomeLayout.resolve(673f, 841f, crampedHinge) is LodyHomeLayout.Regular.Tall)
+        assertEquals(LodyHomeLayout.Compact, LodyHomeLayout.resolve(673f, 841f, crampedHinge))
 
-        // Horizontal half-open hinge on a tall window does not enter Book mode.
+        // Horizontal half-open hinge on a portrait window resolves to Compact while TabletopDivision still applies.
         val horizontalHinge = HingeGeometry(
             orientation = HingeOrientation.Horizontal,
             halfOpened = true,
@@ -58,7 +66,9 @@ class FoldableLayoutTest {
             boundsRightDp = 673f,
             boundsBottomDp = 426f,
         )
-        assertTrue(LodyHomeLayout.resolve(673f, 841f, horizontalHinge) is LodyHomeLayout.Regular.Tall)
+        val portraitTabletop = LodyWindowMetrics(widthDp = 673f, heightDp = 841f, hinge = horizontalHinge)
+        assertEquals(LodyHomeLayout.Compact, portraitTabletop.layout)
+        assertNotNull(portraitTabletop.tabletop)
     }
 
     @Test
@@ -127,7 +137,6 @@ class FoldableLayoutTest {
 
     @Test
     fun regularColumnPlanEnforcesMutualExclusionAcrossAllModes() {
-        val tall = LodyHomeLayout.resolve(673f, 841f, hinge = null) as LodyHomeLayout.Regular.Tall
         val wide = LodyHomeLayout.resolve(841f, 701f, hinge = null) as LodyHomeLayout.Regular.Wide
         val book = LodyHomeLayout.resolve(
             841f,
@@ -149,6 +158,11 @@ class FoldableLayoutTest {
         assertEquals(SidebarToggleMode.Inline, wideInline.toggleMode)
         assertEquals(841f - LodyHomeLayout.PREFERRED_SIDEBAR_DP - 1f, wideInline.detailWidthDp, 0.01f)
 
+        val wideHiddenSidebar = RegularColumnPlan.resolve(wide, 841f, panelOpen = false, wideSidebarShown = false, overlaySidebarOpen = false)
+        assertTrue(wideHiddenSidebar is RegularColumnPlan.SingleDetail)
+        assertEquals(SidebarToggleMode.Inline, wideHiddenSidebar.toggleMode)
+        assertEquals(841f, wideHiddenSidebar.detailWidthDp, 0.01f)
+
         val wideInspector = RegularColumnPlan.resolve(wide, 841f, panelOpen = true, wideSidebarShown = true, overlaySidebarOpen = false)
         assertTrue(wideInspector is RegularColumnPlan.DetailAndInspector)
         assertTrue(wideInspector.overlaySidebar is OverlaySidebar.Drawer)
@@ -165,7 +179,7 @@ class FoldableLayoutTest {
         assertTrue(bookInspector.sidebarCurrentlyShown)
 
         // Exhaustive invariant: inline sidebar is strictly exclusive with both overlay sidebar and inline inspector.
-        for (layout in listOf<LodyHomeLayout.Regular>(tall, wide, book)) {
+        for (layout in listOf<LodyHomeLayout.Regular>(wide, book)) {
             for (panelOpen in listOf(false, true)) {
                 for (wideShown in listOf(false, true)) {
                     for (overlayOpen in listOf(false, true)) {
