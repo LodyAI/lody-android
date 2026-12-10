@@ -22,6 +22,9 @@ import {shortcutCommands} from './shortcut-commands.mjs';
 import {scheduleCommands} from './schedule-commands.mjs';
 import {proposalCommands} from './proposal-commands.mjs';
 import {todayCommands} from './today-commands.mjs';
+import {machineCommands} from './machine-commands.mjs';
+import {openSettings} from '../vendor/cloud-runtime/src/runtime/settings.ts';
+import {stageFlockAppend} from '../vendor/cloud-runtime/src/runtime/flock-stage.ts';
 import {sessionCommands} from './session-commands.mjs';
 import {withDiffScope} from './diff-commands.mjs';
 const emit=message=>globalThis.webkit.messageHandlers.dataRuntime.postMessage(message);
@@ -34,7 +37,14 @@ globalThis.fetch=access.fetch;
 globalThis.XMLHttpRequest=undefined;globalThis.WebSocket=access.WebSocket;globalThis.EventSource=undefined;
 // The watched session's user turns carry their quote blocks (spans the shared projection drops).
 const quoted=quoteSessionEnvelopes(sessionHistory,sessionDoc);
-const runtime=contractBridge(globalThis.dataRuntime,message=>emit(quoted(message)));
+let latestPresence = {state: 'unknown', onlineMachineIds: []};
+const runtime=contractBridge(globalThis.dataRuntime,message=>{
+ if(message?.type==='machinePresence'){
+  const parsed=typeof message.presence==='string'?JSON.parse(message.presence):message;
+  latestPresence={state:parsed?.state==='live'?'live':'unknown',onlineMachineIds:Array.isArray(parsed?.onlineMachineIds)?parsed.onlineMachineIds:[]};
+ }
+ emit(quoted(message));
+});
 const core={ping:()=>runtime.ping(),probeSchema:()=>runtime.probeSchema(),setActive:active=>{access.setActive(active);return runtime.setActive(active);}};
 const cloud=cloudCommands(runtime,access,stopSessions);
 // Native answers a scoped preview proof request.
@@ -42,7 +52,7 @@ cloud.machineTokenReply=(requestId,reply)=>runtime.machineToken(requestId,reply)
 let identity;
 // The dispatcher appends its AbortSignal after the declared arguments; the grant's shard suffix
 // (5th) must reach connect too, or the runtime cannot join its rooms through the shard origins.
-const connect=cloud.connect;cloud.connect=(workspaceId,gateway,userId,readOnly,shardHostSuffix)=>{const result=connect(workspaceId,gateway,userId,readOnly,shardHostSuffix);identity={workspaceId,userId};return result;};
+const connect=cloud.connect;cloud.connect=(workspaceId,gateway,userId,readOnly,shardHostSuffix)=>{latestPresence={state:'unknown',onlineMachineIds:[]};const result=connect(workspaceId,gateway,userId,readOnly,shardHostSuffix);identity={workspaceId,userId};return result;};
 // A tool step's detail (command, output, diff) reads the watched session's local replica only.
 const detail={
  setTabClosed:(sessionId,closed)=>{if(!identity)throw Error("not_connected");return runtime.setTabClosed({workspaceId:identity.workspaceId,sessionId,closed});},
@@ -165,5 +175,5 @@ persisted => {
   projectMcpKey,
  );
 }, signal);
-globalThis.androidDispatch=createDispatcher(core,emit,{...cloud,...createCommands(runtime,sendWithReferences,()=>identity,machineRpc),...scheduleCommands(runtime,()=>identity),...proposalCommands(runtime,()=>identity),...providerCommands(runtime,()=>identity),...roleCommands(runtime,()=>identity),...shortcutCommands(runtime,()=>identity),...todayCommands(runtime,()=>identity),...detail});
-emit({type:'hostReady',protocol:HOST_PROTOCOL,capabilities:[...CORE_CAPABILITIES,'connect','grant','watchSession','closeSession','loadOlderSession','forgetPendingInput','retryPendingInput','creationOptions','createSession','sendText','turnQuota','itemDetail','createTab','turnDiff','workspaceChanges','fileDiff','listDir','readFile','conversationShareMessages','controlTurn','manageMessageQueue','respondPermission','agentRoles','mcpCatalog','mentionCatalog','localProjects','shortcutBody','projectGroups','localProjectBranches','messageAction','setTabClosed','unlinkPullRequest','archiveSession','renameSession','generateSessionTitle','setSessionOwner','deleteSession','sessionWorkspacePath','conversationMarkdown','statusViewCommand','snoozePresets','markSessionRead','markSessionUnread','schedules','scheduleDetail','scheduleCommand','sessionLiveStatus','decideProposal','inspectProposal','agentProviders','agentProviderDetail','agentProviderProbe','agentProviderAuth','agentProviderOperation','agentRoleSettings','shortcutSettings','sessionPreview','iosSimulatorControl','androidEmulatorControl','machineTokenReply','todayListDates','todayOpenPage','todayClosePage','todayCloseAll','todayGetSubtree','todayCommand','todayExtract','todayAppendSession']});
+globalThis.androidDispatch=createDispatcher(core,emit,{...cloud,...createCommands(runtime,sendWithReferences,()=>identity,machineRpc),...scheduleCommands(runtime,()=>identity),...proposalCommands(runtime,()=>identity),...providerCommands(runtime,()=>identity),...roleCommands(runtime,()=>identity),...shortcutCommands(runtime,()=>identity),...todayCommands(runtime,()=>identity),...machineCommands(runtime,()=>identity,machineRpc,()=>latestPresence,{openSettings,stageFlockAppend}),...detail});
+emit({type:'hostReady',protocol:HOST_PROTOCOL,capabilities:[...CORE_CAPABILITIES,'connect','grant','watchSession','closeSession','loadOlderSession','forgetPendingInput','retryPendingInput','creationOptions','createSession','sendText','turnQuota','itemDetail','createTab','turnDiff','workspaceChanges','fileDiff','listDir','readFile','conversationShareMessages','controlTurn','manageMessageQueue','respondPermission','agentRoles','mcpCatalog','mentionCatalog','localProjects','shortcutBody','projectGroups','localProjectBranches','messageAction','setTabClosed','unlinkPullRequest','archiveSession','renameSession','generateSessionTitle','setSessionOwner','deleteSession','sessionWorkspacePath','conversationMarkdown','statusViewCommand','snoozePresets','markSessionRead','markSessionUnread','schedules','scheduleDetail','scheduleCommand','sessionLiveStatus','decideProposal','inspectProposal','agentProviders','agentProviderDetail','agentProviderProbe','agentProviderAuth','agentProviderOperation','agentRoleSettings','shortcutSettings','machineSettings','sessionPreview','iosSimulatorControl','androidEmulatorControl','machineTokenReply','todayListDates','todayOpenPage','todayClosePage','todayCloseAll','todayGetSubtree','todayCommand','todayExtract','todayAppendSession']});

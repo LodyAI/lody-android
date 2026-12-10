@@ -32,12 +32,13 @@ class SettingsDependencies(
     val settingsCache: SettingsSnapshotStore? = null,
     val githubSettings: GitHubSettingsService? = null,
     val workspace: WorkspaceOrganizationService? = null,
+    val machines: MachinesService? = null,
     val projectVisibility: ProjectVisibilityService? = null,
     val usage: UsageService? = null,
 )
 
 /** Active page inside Settings navigation; [Root] renders the caller's host root. */
-enum class SettingsPage { Root, Preferences, General, Shortcuts, GitHub, Members, Projects, Roles, Agents, Usage, About }
+enum class SettingsPage { Root, Preferences, General, Shortcuts, GitHub, Members, Machines, Projects, Roles, Agents, Usage, About }
 
 /**
  * Shared push/back Settings sub-page navigator reused by both compact `ChatListScreen` and
@@ -85,6 +86,13 @@ internal fun SettingsNavigator(
                 state.workspaces.firstOrNull { it.id == scope?.workspaceId },
                 onBack = closePage,
             )
+            SettingsPage.Machines -> MachinesScreen(
+                deps.machines,
+                scope,
+                state.workspaces.firstOrNull { it.id == scope?.workspaceId },
+                deps.settingsCache,
+                onBack = closePage,
+            )
             SettingsPage.Projects -> ProjectGroupsScreen(state, deps.creation, scope, deps.projectVisibility, deps.settingsCache, onBack = closePage)
             SettingsPage.Roles -> RolesScreen(state, deps.roleSettings, scope, deps.settingsCache, onBack = closePage)
             SettingsPage.Agents -> AgentSettingsScreen(state, deps.agentProviders, scope, onBack = closePage)
@@ -114,6 +122,7 @@ internal fun SettingsHome(
     onUsage: () -> Unit,
     onAbout: () -> Unit,
     onGeneral: () -> Unit = {},
+    onMachines: () -> Unit = {},
 ) {
     var sheet by remember { mutableStateOf<String?>(null) }
     val onCreateWorkspace = LocalCreateWorkspace.current
@@ -141,6 +150,7 @@ internal fun SettingsHome(
                 SettingsGroup(stringResource(R.string.settings_workspace_named, state.workspaceName)) {
                     SettingsLine(stringResource(R.string.settings_workspace_general), LodyIcons.ProjectGroup, onClick = onGeneral)
                     SettingsLine(stringResource(R.string.workspace_members_title), LodyIcons.Users, onClick = onMembers)
+                    SettingsLine(stringResource(R.string.machines_title), LodyIcons.Desktop, onClick = onMachines)
                     SettingsLine(stringResource(R.string.settings_agents), LodyIcons.Sparkles, onClick = onAgents)
                     SettingsLine(stringResource(R.string.settings_roles), LodyIcons.User, onClick = onRoles)
                     SettingsLine(stringResource(R.string.settings_shortcuts), LodyIcons.File, onClick = onShortcuts)
