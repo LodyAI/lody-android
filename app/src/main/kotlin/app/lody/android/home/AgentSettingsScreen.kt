@@ -2,123 +2,507 @@ package app.lody.android.home
 
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
 import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import app.lody.android.R
 import app.lody.android.designsystem.*
+import app.lody.android.navigation.BackGestureContent
+import app.lody.android.navigation.pushTransition
+import app.lody.android.navigation.rememberBackGesture
 import app.lody.android.runtime.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.UUID
 
-@OptIn(ExperimentalMaterial3Api::class)
+private sealed interface AgentRoute {
+    data object List : AgentRoute
+    data object TypePicker : AgentRoute
+    data object Editor : AgentRoute
+    data object TitleGen : AgentRoute
+    data object Prompt : AgentRoute
+    data object EnvList : AgentRoute
+    data class EnvEdit(val key: String?) : AgentRoute
+}
+
 @Composable
 internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderService?, scope: RuntimeScope?, onBack: () -> Unit) {
     val state = remember(service, scope) { if (service != null && scope != null) AgentSettingsState(service, scope) else null }
     val tasks = rememberCoroutineScope()
     var machineId by rememberSaveable(scope) { mutableStateOf<String?>(null) }
-    var picker by remember { mutableStateOf(false) }
     val data = state?.snapshot
     val machine = data?.machines?.find { it.id == machineId } ?: data?.machines?.firstOrNull()
-    var editor by remember(scope, machine?.id) { mutableStateOf<ProviderEditor?>(null) }
+
+    var routeStack by remember(scope, machine?.id) { mutableStateOf<List<AgentRoute>>(listOf(AgentRoute.List)) }
+    var activeDraft by remember(scope, machine?.id) { mutableStateOf<ProviderDraftState?>(null) }
     var deletion by remember(scope, machine?.id) { mutableStateOf<ProviderAction?>(null) }
     var deletionName by remember { mutableStateOf("") }
     var usageFor by remember(scope, machine?.id) { mutableStateOf<AgentProvider?>(null) }
+    var showAuthSheet by remember(scope, machine?.id) { mutableStateOf(false) }
+
     val currentHome by rememberUpdatedState(home)
     LaunchedEffect(state) {
-        snapshotFlow { currentHome.sync }.collect { state?.refresh() }
+        snapshotFlow { currentHome.sync }.collect {
+            if (state != null) {
+                var attempt = 0
+                val delays = listOf(1000L, 2000L, 4000L)
+                while (true) {
+                    state.refresh()
+                    if (state.error == null || attempt >= delays.size) break
+                    delay(delays[attempt++])
+                }
+            }
+        }
     }
     LaunchedEffect(state, service, scope) {
         if (state != null && service != null && scope != null) service.changes(scope).collect { state.refresh(it) }
     }
     LaunchedEffect(state, service, scope) {
-        if (state != null && service != null && scope != null) service.refreshProgress(scope).collect { state.onRefreshProgress(it) }
-    }
-    val canManage = state?.canManage(machine) == true
-    BackHandler(enabled = editor != null) { editor = null }
-    val editing = editor
-    if (editing != null && machine != null && state != null) {
-        ProviderEditorScreen(editing, data?.catalog.orEmpty().filter { it.cliType != "builtin" || it.agentType == "deepseek" || machine.supportsSetup }, canManage,
-            busy = state.busy, error = state.error, service = service!!, scope = scope!!, machine = machine, presets = data?.presets.orEmpty(),
-            quotas = editing.base?.let { home.snapshot?.agentUsage?.get(machine.id)?.forProvider(it) }.orEmpty(),
-            onBack = { editor = null }, onSave = { fields ->
-                tasks.launch {
-                    if (state.perform(ProviderAction.Save(machine.id, editing.id, editing.base, fields))) editor = null
-                }
-            }, onDelete = {
-                // Confirmation shows over the list; the deletion itself is unchanged.
-                editing.base?.let { deletionName = it.name; deletion = ProviderAction.Delete(it); editor = null }
-            })
-        return
-    }
-    Scaffold(containerColor = LodyTheme.colors.bgBase, topBar = {
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = LodySpacing.sm), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(LodyIcons.Back, stringResource(R.string.settings_agent_back)) }
-            Text(stringResource(R.string.settings_agents), Modifier.weight(1f), style = LodyTheme.typography.headline, color = LodyTheme.colors.textPrimary)
-            IconButton(onClick = { tasks.launch { state?.refresh() } }, enabled = state != null && !state.busy) {
-                Icon(LodyIcons.Refresh, stringResource(R.string.settings_agent_refresh))
-            }
-            // A new provider on the selected computer.
-            IconButton(onClick = { editor = ProviderEditor() }, enabled = canManage && machine?.online == true) {
-                Icon(LodyIcons.Plus, stringResource(R.string.settings_agent_add))
-            }
-        }
-    }) { padding ->
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-            if (state?.busy == true) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            if (state?.error != null) item { ProviderNotice(providerError(state.error)) }
-            if (state?.authRequired == true) item { ProviderNotice(stringResource(R.string.settings_agent_auth_required)) }
-            if (machine == null) {
-                item { ProviderNotice(stringResource(if (state?.busy == true) R.string.settings_agent_loading else R.string.settings_agent_no_machines)) }
-            } else {
-                item {
-                    Column(Modifier.padding(vertical = LodySpacing.md)) {
-                        SettingsLine(machine.name.ifBlank { machine.id }, LodyIcons.Machine, machineLine(machine),
-                            onClick = { picker = true }.takeIf { data?.machines.orEmpty().size > 1 }, leading = { PresenceDot(machine.online) })
+        if (state != null && service != null && scope != null) {
+            service.refreshProgress(scope).collect { progress ->
+                state.onRefreshProgress(progress)
+                activeDraft?.let { draft ->
+                    if (draft.refreshingModels && draft.providerId == progress.id && draft.machine.id == progress.machineId) {
+                        draft.refreshModelName = progress.modelName
+                        draft.refreshIndex = progress.index
+                        draft.refreshTotal = progress.total
                     }
                 }
-                if (!machine.online || machine.readOnly) item {
-                    ProviderNotice(stringResource(if (machine.readOnly) R.string.settings_agent_read_only else R.string.settings_agent_offline_hint))
+            }
+        }
+    }
+
+    // Load provider detail with bounded auto-retry whenever editing an existing provider.
+    LaunchedEffect(activeDraft?.providerId, activeDraft?.isNew, service, scope) {
+        val draft = activeDraft ?: return@LaunchedEffect
+        if (draft.isNew || service == null || scope == null) return@LaunchedEffect
+        val delays = listOf(1000L, 2000L, 4000L)
+        var attempt = 0
+        draft.detailLoading = true
+        draft.detailFailed = false
+        while (true) {
+            try {
+                val loaded = service.detail(scope, draft.machine.id, draft.providerId)
+                draft.load(loaded)
+                draft.detailLoading = false
+                draft.detailFailed = false
+                break
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (attempt < delays.size) {
+                    delay(delays[attempt++])
+                } else {
+                    draft.detailLoading = false
+                    draft.detailFailed = true
+                    break
                 }
-                item { SettingsHeading(stringResource(R.string.settings_agent_providers)) }
-                val providers = data?.providers.orEmpty().filter { it.machineId == machine.id }
-                if (providers.isEmpty()) item { ProviderNotice(stringResource(R.string.settings_agent_empty)) }
-                items(providers, key = { "provider-${it.id}" }) { provider ->
-                    ProviderRow(provider, data?.catalog.orEmpty(), home.snapshot?.agentUsage?.get(machine.id)?.forProvider(provider).orEmpty(),
-                        subtitle = if (state?.refreshing == provider.id) refreshLine(state.refreshProgress) else null,
-                        actionsEnabled = canManage && !provider.readOnly,
-                        onEdit = { editor = ProviderEditor(provider) }, onUsage = { usageFor = provider },
-                        onRefresh = { tasks.launch { state?.refreshModels(provider) } },
-                        onDelete = { deletionName = provider.name; deletion = ProviderAction.Delete(provider) })
-                }
-                val setups = data?.setups.orEmpty().filter { it.machineId == machine.id }
-                if (setups.isNotEmpty()) item { SettingsHeading(stringResource(R.string.settings_agent_setups)) }
-                items(setups, key = { "setup-${it.id}" }) { setup ->
-                    Column {
-                        SettingsLine(setup.name, LodyIcons.Clock, setupStatus(setup.status), leading = {
-                            AgentMark("builtin", setup.agentType, LodyTheme.colors.textSecondary, Modifier.size(LodyIconSize.lg))
-                        })
-                        if (setup.failureCode != null) ProviderNotice(stringResource(R.string.settings_agent_setup_failed))
-                        Row(Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg), horizontalArrangement = Arrangement.End) {
-                            if (setup.canRetry) TextButton(enabled = canManage && machine.supportsSetup, onClick = { tasks.launch { state?.perform(ProviderAction.RetrySetup(setup)) } }) {
-                                Text(stringResource(R.string.settings_agent_retry))
+            }
+        }
+    }
+
+    val canManage = state?.canManage(machine) == true
+    val availableCatalog = remember(data?.catalog, machine?.supportsSetup) {
+        val supportsSetup = machine?.supportsSetup == true
+        val raw = data?.catalog.orEmpty().filter {
+            it.cliType != "custom" &&
+                it.presetId == null &&
+                !(it.cliType == "builtin" && it.agentType == "sorbet") &&
+                (supportsSetup || it.cliType != "builtin" || it.agentType == "deepseek")
+        }
+        val customLabel = data?.catalog.orEmpty().find { it.cliType == "custom" }?.name ?: "Custom ACP Provider"
+        raw + ProviderCatalogEntry("custom", customLabel, "custom", "custom")
+    }
+
+    fun push(route: AgentRoute) {
+        routeStack = routeStack + route
+    }
+
+    fun pop() {
+        if (routeStack.size <= 1) {
+            onBack()
+            return
+        }
+        val leaving = routeStack.last()
+        val next = routeStack.dropLast(1)
+        if (leaving == AgentRoute.Editor && next.none { it == AgentRoute.Editor }) {
+            activeDraft?.clearSecrets()
+            activeDraft = null
+            showAuthSheet = false
+        }
+        routeStack = next
+    }
+
+    fun popToList() {
+        activeDraft?.clearSecrets()
+        activeDraft = null
+        showAuthSheet = false
+        routeStack = listOf(AgentRoute.List)
+    }
+
+    fun openEditor(base: AgentProvider?, selectedOption: ProviderCatalogEntry?) {
+        val targetMachine = machine ?: return
+        val resolved = selectedOption ?: base?.let { item ->
+            availableCatalog.find { it.cliType == item.cliType && it.agentType == item.agentType && it.presetId == null }
+                ?: ProviderCatalogEntry(item.agentType, item.name, item.cliType, item.agentType)
+        } ?: availableCatalog.firstOrNull()
+        activeDraft = ProviderDraftState(targetMachine, base, resolved, data?.presets.orEmpty())
+        push(AgentRoute.Editor)
+    }
+
+    fun refreshDraftCapabilities(readModelOptions: Boolean) {
+        val draft = activeDraft ?: return
+        if (service == null || scope == null || draft.refreshingModels || draft.isNew || !draft.machine.online) return
+        tasks.launch {
+            draft.refreshingModels = true
+            draft.refreshModelName = ""
+            draft.refreshIndex = 0
+            draft.refreshTotal = 0
+            draft.refreshError = null
+            try {
+                val res = if (readModelOptions) service.refreshModels(scope, draft.machine.id, draft.providerId)
+                else service.probe(scope, draft.machine.id, draft.providerId)
+                draft.updateCapabilities(res.capabilities, needsAuth = res.authRequired)
+                if (!res.success && !res.authRequired) draft.refreshError = "Refresh failed"
+                runCatching { service.detail(scope, draft.machine.id, draft.providerId) }.getOrNull()?.let { draft.load(it) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                draft.refreshError = "Refresh failed"
+            } finally {
+                draft.refreshingModels = false
+            }
+        }
+    }
+
+    val currentRoute = routeStack.last()
+    val previousRoute = routeStack.dropLast(1).lastOrNull()
+    val canPopInternal = routeStack.size > 1
+    val back = rememberBackGesture(
+        enabled = canPopInternal,
+        pages = { previousRoute?.let { currentRoute to it } },
+        onBack = { pop() },
+    )
+    var lastDepth by remember { mutableIntStateOf(routeStack.size) }
+    val popping = routeStack.size < lastDepth
+    SideEffect { lastDepth = routeStack.size }
+
+    BackGestureContent(
+        route = currentRoute,
+        gesture = back,
+        isRoot = { it == AgentRoute.List },
+        transitionSpec = { pushTransition(popping = popping) },
+        label = "agent-settings-stack",
+    ) { destination ->
+        when (destination) {
+            AgentRoute.List -> {
+                AgentListScreen(
+                    state = state,
+                    home = home,
+                    machine = machine,
+                    canManage = canManage,
+                    onBack = onBack,
+                    onSelectMachine = { machineId = it },
+                    onAdd = { push(AgentRoute.TypePicker) },
+                    onEditProvider = { openEditor(it, null) },
+                    onUsage = { usageFor = it },
+                    onRefreshProvider = { p -> tasks.launch { state?.refreshModels(p) } },
+                    onDeleteProvider = { p -> deletionName = p.name; deletion = ProviderAction.Delete(p) },
+                    onRetrySetup = { s -> tasks.launch { state?.perform(ProviderAction.RetrySetup(s)) } },
+                    onDeleteSetup = { s -> deletionName = s.name; deletion = ProviderAction.DeleteSetup(s) },
+                )
+            }
+            AgentRoute.TypePicker -> {
+                ProviderTypePickerScreen(
+                    options = availableCatalog,
+                    onSelect = { chosen -> openEditor(null, chosen) },
+                    onBack = { pop() },
+                )
+            }
+            AgentRoute.Editor -> {
+                val draft = activeDraft
+                if (draft != null && state != null) {
+                    val quotas = draft.base?.let { home.snapshot?.agentUsage?.get(draft.machine.id)?.forProvider(it) }.orEmpty()
+                    ProviderEditorScreen(
+                        draft = draft,
+                        catalog = availableCatalog,
+                        canManage = canManage,
+                        busy = state.busy,
+                        error = state.error,
+                        quotas = quotas,
+                        onBack = { pop() },
+                        onSave = {
+                            tasks.launch {
+                                val fields = draft.buildFields()
+                                if (state.perform(ProviderAction.Save(draft.machine.id, draft.providerId, draft.base, fields))) {
+                                    popToList()
+                                }
                             }
-                            if (setup.canDelete) TextButton(enabled = canManage, onClick = { deletionName = setup.name; deletion = ProviderAction.DeleteSetup(setup) }) {
-                                Text(stringResource(R.string.settings_agent_remove), color = LodyTheme.colors.dangerDefault)
+                        },
+                        onDelete = {
+                            draft.base?.let {
+                                deletionName = it.name
+                                deletion = ProviderAction.Delete(it)
+                                popToList()
+                            }
+                        },
+                        onRefreshModels = { refreshDraftCapabilities(readModelOptions = true) },
+                        onOpenUsage = { draft.base?.let { usageFor = it } },
+                        onOpenSignIn = { showAuthSheet = true },
+                        onOpenTitleGen = { push(AgentRoute.TitleGen) },
+                        onOpenPrompt = { push(AgentRoute.Prompt) },
+                        onOpenEnvironment = { push(AgentRoute.EnvList) },
+                    )
+                }
+            }
+            AgentRoute.TitleGen -> {
+                val draft = activeDraft
+                if (draft != null) {
+                    ProviderTitleGenScreen(draft = draft, editable = canManage && !draft.isReadOnly && !draft.detailLoading, onBack = { pop() })
+                }
+            }
+            AgentRoute.Prompt -> {
+                val draft = activeDraft
+                if (draft != null) {
+                    ProviderPromptScreen(draft = draft, editable = canManage && !draft.isReadOnly, onBack = { pop() })
+                }
+            }
+            AgentRoute.EnvList -> {
+                val draft = activeDraft
+                if (draft != null) {
+                    ProviderEnvListScreen(
+                        draft = draft,
+                        editable = canManage && !draft.isReadOnly && !draft.detailLoading,
+                        onOpenVar = { key -> push(AgentRoute.EnvEdit(key)) },
+                        onBack = { pop() },
+                    )
+                }
+            }
+            is AgentRoute.EnvEdit -> {
+                val draft = activeDraft
+                if (draft != null) {
+                    ProviderEnvEditScreen(draft = draft, key = destination.key, onBack = { pop() })
+                }
+            }
+        }
+    }
+
+    // Account Sign-in Sheet (when triggered from Level 2B)
+    val authDraft = activeDraft
+    val authDetail = authDraft?.detail
+    if (showAuthSheet && authDraft != null && authDetail != null && service != null && scope != null) {
+        val flow = rememberProviderAuth(service, scope, authDraft.machine.id, authDraft.providerId, authDetail, enabled = canManage && !authDraft.isReadOnly)
+        LaunchedEffect(flow.state?.status) {
+            if (flow.state?.status == "authenticated") {
+                authDraft.authRequired = false
+                refreshDraftCapabilities(readModelOptions = false)
+            }
+        }
+        ProviderAuthenticationSheet(flow, authDetail, enabled = canManage && !authDraft.isReadOnly) {
+            showAuthSheet = false
+        }
+    }
+
+    // Usage / Quota Sheet
+    usageFor?.let { provider ->
+        val quotas = machine?.let { home.snapshot?.agentUsage?.get(it.id)?.forProvider(provider) }.orEmpty()
+        var refreshable by remember(provider.id) { mutableStateOf(false) }
+        LaunchedEffect(provider.id, canManage, machine?.online) {
+            refreshable = false
+            if (service != null && scope != null && canManage && !provider.readOnly && machine?.online == true) refreshable = try {
+                service.detail(scope, provider.machineId, provider.id).let { it.supportsRateLimitsRefresh && "rate-limits-refresh" !in it.unavailableActions }
+            } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { false }
+        }
+        ProviderQuotaSheet(
+            provider.name,
+            quotas,
+            offline = machine?.online != true,
+            refresh = if (refreshable && service != null && scope != null && canManage)
+                suspend { service.operation(scope, provider.machineId, provider.id, "rate-limits-refresh", provider.cliType, provider.agentType).success } else null,
+            onDismiss = { usageFor = null },
+        )
+    }
+
+    // Delete confirmation
+    val pending = deletion
+    if (pending != null) {
+        AlertDialog(
+            onDismissRequest = { deletion = null },
+            title = { Text(stringResource(R.string.settings_agent_delete_title, deletionName)) },
+            text = { Text(stringResource(R.string.settings_agent_delete_hint)) },
+            confirmButton = {
+                TextButton(enabled = canManage, onClick = { deletion = null; tasks.launch { state?.perform(pending) } }) {
+                    Text(stringResource(R.string.settings_agent_delete), color = LodyTheme.colors.dangerDefault)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletion = null }) { Text(stringResource(R.string.settings_agent_cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun AgentListScreen(
+    state: AgentSettingsState?,
+    home: ChatListUiState,
+    machine: ProviderMachine?,
+    canManage: Boolean,
+    onBack: () -> Unit,
+    onSelectMachine: (String) -> Unit,
+    onAdd: () -> Unit,
+    onEditProvider: (AgentProvider) -> Unit,
+    onUsage: (AgentProvider) -> Unit,
+    onRefreshProvider: (AgentProvider) -> Unit,
+    onDeleteProvider: (AgentProvider) -> Unit,
+    onRetrySetup: (ProviderSetup) -> Unit,
+    onDeleteSetup: (ProviderSetup) -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val data = state?.snapshot
+    val machines = data?.machines.orEmpty()
+
+    ProviderSubpageScaffold(
+        title = stringResource(R.string.settings_agents),
+        onBack = onBack,
+        actions = {
+            LodyRoundGlassButton(
+                icon = LodyIcons.Plus,
+                contentDescription = stringResource(R.string.settings_agent_add),
+                onClick = onAdd,
+                enabled = canManage && machine?.online == true,
+                visualSize = LodySize.controlMd,
+                fillAlpha = LodyOpacity.glassControlFill,
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding() + LodySpacing.xs,
+                bottom = padding.calculateBottomPadding() + LodySpacing.xxl,
+            ),
+            verticalArrangement = Arrangement.spacedBy(LodySpacing.lg),
+        ) {
+            if (state?.busy == true) {
+                item(key = "progress") {
+                    LinearProgressIndicator(
+                        Modifier.fillMaxWidth().padding(horizontal = LodyLayout.screenPaddingX).clip(RoundedCornerShape(LodyRadius.full)),
+                        color = colors.accentFg,
+                        trackColor = colors.fillTertiary,
+                    )
+                }
+            }
+            if (state?.error != null) {
+                item(key = "error") {
+                    Text(providerError(state.error), Modifier.padding(horizontal = LodyLayout.screenPaddingX), style = LodyTheme.typography.footnote, color = colors.dangerDefault)
+                }
+            }
+            if (state?.authRequired == true) {
+                item(key = "auth-required") {
+                    ProviderCardGroup {
+                        ProviderNavRow(
+                            title = stringResource(R.string.settings_agent_auth_required),
+                            icon = LodyIcons.Key,
+                            iconTint = colors.warningDefault,
+                            showChevron = false,
+                            onClick = null,
+                        )
+                    }
+                }
+            }
+            if (machine == null) {
+                item(key = "no-machines") {
+                    ProviderCardGroup {
+                        ProviderNavRow(
+                            title = stringResource(if (state?.busy == true) R.string.settings_agent_loading else R.string.settings_agent_no_machines),
+                            icon = LodyIcons.Machine,
+                            showChevron = false,
+                            onClick = null,
+                        )
+                    }
+                }
+            } else {
+                // Horizontal 1-tap Machine Pill Strip (icon + presence dot + name + lock, zero prose)
+                item(key = "machine-strip") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = LodyLayout.screenPaddingX),
+                        horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+                    ) {
+                        items(machines, key = { "chip-${it.id}" }) { item ->
+                            MachineChip(
+                                machine = item,
+                                selected = item.id == machine.id,
+                                onClick = { onSelectMachine(item.id) },
+                            )
+                        }
+                    }
+                }
+
+                // Providers Card (unreleased Lody Agent / sorbet hidden on mobile)
+                val providers = data?.providers.orEmpty().filter {
+                    it.machineId == machine.id && !(it.cliType == "builtin" && it.agentType == "sorbet")
+                }
+                item(key = "providers-card") {
+                    ProviderCardGroup(stringResource(R.string.settings_agent_providers)) {
+                        if (providers.isEmpty()) {
+                            ProviderNavRow(
+                                title = stringResource(R.string.settings_agent_empty),
+                                icon = if (machine.readOnly) LodyIcons.Lock else if (machine.online) LodyIcons.Plus else LodyIcons.Machine,
+                                showChevron = canManage && machine.online,
+                                enabled = canManage && machine.online,
+                                onClick = if (canManage && machine.online) onAdd else null,
+                            )
+                        } else {
+                            providers.forEachIndexed { index, provider ->
+                                ProviderRow(
+                                    provider = provider,
+                                    catalog = data?.catalog.orEmpty(),
+                                    quotas = home.snapshot?.agentUsage?.get(machine.id)?.forProvider(provider).orEmpty(),
+                                    subtitle = if (state?.refreshing == provider.id) compactRefreshLine(state.refreshProgress) else null,
+                                    refreshing = state?.refreshing == provider.id,
+                                    actionsEnabled = canManage && !provider.readOnly,
+                                    onEdit = { onEditProvider(provider) },
+                                    onUsage = { onUsage(provider) },
+                                    onRefresh = { onRefreshProvider(provider) },
+                                    onDelete = { onDeleteProvider(provider) },
+                                )
+                                if (index < providers.lastIndex) ProviderCardDivider()
+                            }
+                        }
+                    }
+                }
+
+                // Pending Setups Card
+                val setups = data?.setups.orEmpty().filter { it.machineId == machine.id && it.agentType != "sorbet" }
+                if (setups.isNotEmpty()) {
+                    item(key = "setups-card") {
+                        ProviderCardGroup(stringResource(R.string.settings_agent_setups)) {
+                            setups.forEachIndexed { index, setup ->
+                                SetupRow(
+                                    setup = setup,
+                                    canManage = canManage,
+                                    supportsSetup = machine.supportsSetup,
+                                    onRetry = { onRetrySetup(setup) },
+                                    onDelete = { onDeleteSetup(setup) },
+                                )
+                                if (index < setups.lastIndex) ProviderCardDivider()
                             }
                         }
                     }
@@ -126,47 +510,96 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
             }
         }
     }
-    if (picker) ModalBottomSheet(onDismissRequest = { picker = false }, containerColor = LodyTheme.colors.bgBase) {
-        SettingsHeading(stringResource(R.string.settings_agent_machines))
-        LazyColumn {
-            items(data?.machines.orEmpty(), key = { it.id }) { item ->
-                SettingsLine(item.name.ifBlank { item.id }, LodyIcons.Machine, machineLine(item),
-                    onClick = { machineId = item.id; picker = false }, leading = { PresenceDot(item.online) }, trailing = {
-                        if (item.id == machine?.id) Icon(LodyIcons.Check, stringResource(R.string.settings_agent_selected), tint = LodyTheme.colors.accentFg)
-                    })
-            }
-        }
-        Spacer(Modifier.height(LodySpacing.xxl))
-    }
-    usageFor?.let { provider ->
-        val quotas = machine?.let { home.snapshot?.agentUsage?.get(it.id)?.forProvider(provider) }.orEmpty()
-        // Refresh usage is offered only when the provider's detail says the operation is available.
-        var refreshable by remember(provider.id) { mutableStateOf(false) }
-        LaunchedEffect(provider.id, canManage, machine?.online) {
-            refreshable = false
-            if (service != null && scope != null && canManage && !provider.readOnly && machine?.online == true) refreshable = try {
-                service.detail(scope, provider.machineId, provider.id).let { it.supportsRateLimitsRefresh && "rate-limits-refresh" !in it.unavailableActions }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (_: Exception) { false }
-        }
-        ProviderQuotaSheet(provider.name, quotas, offline = machine?.online != true,
-            refresh = if (refreshable && service != null && scope != null && canManage)
-                suspend { service.operation(scope, provider.machineId, provider.id, "rate-limits-refresh", provider.cliType, provider.agentType).success } else null,
-            onDismiss = { usageFor = null })
-    }
-    val pending = deletion
-    if (pending != null) AlertDialog(onDismissRequest = { deletion = null },
-        title = { Text(stringResource(R.string.settings_agent_delete_title, deletionName)) },
-        text = { Text(stringResource(R.string.settings_agent_delete_hint)) },
-        confirmButton = { TextButton(enabled = canManage, onClick = { deletion = null; tasks.launch { state?.perform(pending) } }) { Text(stringResource(R.string.settings_agent_delete), color = LodyTheme.colors.dangerDefault) } },
-        dismissButton = { TextButton(onClick = { deletion = null }) { Text(stringResource(R.string.settings_agent_cancel)) } })
 }
 
-internal data class ProviderEditor(val base: AgentProvider? = null, val id: String = base?.id ?: UUID.randomUUID().toString())
+@Composable
+private fun MachineChip(
+    machine: ProviderMachine,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val bg = if (selected) colors.accentSolid else colors.bgRaised
+    val fg = if (selected) colors.textOnAccent else colors.textPrimary
+    val subtleFg = if (selected) colors.textOnAccent.copy(alpha = 0.78f) else colors.iconSecondary
+    Row(
+        Modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(LodyRadius.full))
+            .background(bg)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = LodySpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+    ) {
+        PresenceDot(machine.online)
+        Icon(machineIcon(machine), null, Modifier.size(14.dp), tint = subtleFg)
+        Text(
+            machine.name.ifBlank { machine.id },
+            style = LodyTheme.typography.footnote.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (machine.readOnly) {
+            Icon(LodyIcons.Lock, null, Modifier.size(12.dp), tint = subtleFg)
+        }
+    }
+}
 
 @Composable
-private fun machineLine(machine: ProviderMachine): String =
-    stringResource(if (machine.online) R.string.settings_agent_online else R.string.settings_agent_offline) + " · " +
-        stringResource(if (machine.readOnly) R.string.settings_agent_teammate_machine else R.string.settings_agent_own_machine)
+private fun SetupRow(
+    setup: ProviderSetup,
+    canManage: Boolean,
+    supportsSetup: Boolean,
+    onRetry: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+    ) {
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(LodyRadius.sm))
+                .background(colors.fillTertiary),
+            contentAlignment = Alignment.Center,
+        ) {
+            AgentMark("builtin", setup.agentType, colors.textSecondary, Modifier.size(20.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs)) {
+            Text(setup.name, style = LodyTheme.typography.body, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ProviderPill(
+                text = setupStatus(setup.status),
+                tone = when (setup.status) {
+                    "failed" -> ProviderBadgeTone.Destructive
+                    "awaiting-auth" -> ProviderBadgeTone.Warning
+                    else -> ProviderBadgeTone.Accent
+                },
+            )
+        }
+        if (setup.canRetry) {
+            IconButton(enabled = canManage && supportsSetup, onClick = onRetry) {
+                Icon(LodyIcons.Refresh, stringResource(R.string.settings_agent_retry), Modifier.size(LodyIconSize.sm), tint = colors.accentFg)
+            }
+        }
+        if (setup.canDelete) {
+            IconButton(enabled = canManage, onClick = onDelete) {
+                Icon(LodyIcons.Trash, stringResource(R.string.settings_agent_remove), Modifier.size(LodyIconSize.sm), tint = colors.dangerDefault)
+            }
+        }
+    }
+}
+
+@Composable
+private fun compactRefreshLine(progress: RuntimeEvent.ProviderRefreshProgress?): String =
+    if (progress == null) stringResource(R.string.settings_agent_refreshing)
+    else "${progress.index}/${progress.total} · ${progress.modelName}"
 
 /** "Reading options for <model> (3/40)" while a refresh reads models; "Refreshing…" before the first. */
 @Composable
@@ -176,12 +609,9 @@ internal fun refreshLine(progress: RuntimeEvent.ProviderRefreshProgress?): Strin
 
 @Composable
 internal fun PresenceDot(online: Boolean) {
-    Box(Modifier.size(LodySize.dot).background(if (online) LodyTheme.colors.accentFg else LodyTheme.colors.textSecondary, CircleShape))
+    Box(Modifier.size(LodySize.dot).background(if (online) LodyTheme.colors.successDefault else LodyTheme.colors.textTertiary, CircleShape))
 }
-@Composable
-private fun ProviderNotice(text: String) {
-    Text(text, Modifier.padding(horizontal = LodySpacing.xxl, vertical = LodySpacing.md), style = LodyTheme.typography.footnote, color = LodyTheme.colors.textSecondary)
-}
+
 @Composable
 private fun setupStatus(status: String): String = stringResource(when (status) {
     "queued" -> R.string.settings_agent_setup_queued
@@ -191,6 +621,7 @@ private fun setupStatus(status: String): String = stringResource(when (status) {
     "failed" -> R.string.settings_agent_setup_failed
     else -> R.string.settings_agent_setup_pending
 })
+
 @Composable
 internal fun providerError(code: String?): String = stringResource(when (code) {
     "provider_load_failed" -> R.string.settings_agent_load_failed
@@ -199,30 +630,67 @@ internal fun providerError(code: String?): String = stringResource(when (code) {
     else -> R.string.settings_agent_write_unknown
 })
 
-
-/** Agent icon, name, kind and the compact quota line; the overflow menu keeps Edit, Refresh and Delete. */
+/** Rounded brand mark, name, compact kind/progress & quota strip, plus disclosure chevron & overflow menu. */
 @Composable
-private fun ProviderRow(provider: AgentProvider, catalog: List<ProviderCatalogEntry>, quotas: List<UsageQuota>, subtitle: String?, actionsEnabled: Boolean,
-    onEdit: () -> Unit, onUsage: () -> Unit, onRefresh: () -> Unit, onDelete: () -> Unit) {
+private fun ProviderRow(
+    provider: AgentProvider,
+    catalog: List<ProviderCatalogEntry>,
+    quotas: List<UsageQuota>,
+    subtitle: String?,
+    refreshing: Boolean,
+    actionsEnabled: Boolean,
+    onEdit: () -> Unit,
+    onUsage: () -> Unit,
+    onRefresh: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = LodyTheme.colors
     var menu by remember(provider.id) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = LodySize.listRowTwoLine).clickable(onClick = onEdit)
-        .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.md)) {
-        AgentMark(provider.cliType, provider.agentType, LodyTheme.colors.textPrimary, Modifier.size(LodyIconSize.lg))
+    val kind = providerKind(provider, catalog).takeIf { it != provider.name }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = LodySize.listRowTwoLine)
+            .clickable(role = Role.Button, onClick = onEdit)
+            .padding(start = LodySpacing.lg, end = LodySpacing.sm, top = LodySpacing.md, bottom = LodySpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+    ) {
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(LodyRadius.sm))
+                .background(colors.fillTertiary),
+            contentAlignment = Alignment.Center,
+        ) {
+            AgentMark(provider.cliType, provider.agentType, colors.textPrimary, Modifier.size(20.dp))
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs)) {
-            Text(provider.name, style = LodyTheme.typography.body, color = LodyTheme.colors.textPrimary, maxLines = 1)
-            Text(subtitle ?: providerKind(provider, catalog), style = LodyTheme.typography.footnote, color = LodyTheme.colors.textSecondary, maxLines = 1)
-            ProviderQuotaLine(quotas, onClick = onUsage)
-        }
-        Box {
-            IconButton(onClick = { menu = true }, enabled = actionsEnabled) {
-                Icon(LodyIcons.More, stringResource(R.string.settings_agent_more))
+            Text(provider.name, style = LodyTheme.typography.body, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val meta = subtitle ?: kind
+            if (!meta.isNullOrBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
+                    if (refreshing) {
+                        CircularProgressIndicator(Modifier.size(12.dp), color = colors.accentFg, strokeWidth = 1.5.dp)
+                    }
+                    Text(meta, style = LodyTheme.typography.footnote, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_edit)) }, onClick = { menu = false; onEdit() })
-                DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_refresh_models)) }, onClick = { menu = false; onRefresh() })
-                DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_delete), color = LodyTheme.colors.dangerDefault) }, onClick = { menu = false; onDelete() })
+            if (quotas.isNotEmpty()) {
+                ProviderQuotaLine(quotas, onClick = onUsage)
             }
         }
+        if (actionsEnabled) {
+            Box {
+                IconButton(onClick = { menu = true }) {
+                    Icon(LodyIcons.More, stringResource(R.string.settings_agent_more), Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_refresh_models)) }, onClick = { menu = false; onRefresh() })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_delete), color = colors.dangerDefault) }, onClick = { menu = false; onDelete() })
+                }
+            }
+        }
+        Icon(LodyIcons.Forward, null, Modifier.padding(end = LodySpacing.sm).size(LodyIconSize.sm), tint = colors.iconTertiary)
     }
 }

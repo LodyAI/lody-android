@@ -6,7 +6,7 @@ data class ProviderMachine(val id: String, val name: String, val os: String, val
 }
 data class AgentProvider(val id: String, val machineId: String, val name: String, val prompt: String, val cliType: String, val agentType: String, val command: String, val args: List<String>, val readOnly: Boolean)
 data class ProviderSetup(val id: String, val machineId: String, val name: String, val agentType: String, val status: String, val attempt: Int, val canRetry: Boolean, val canDelete: Boolean, val failureCode: String?)
-data class ProviderCatalogEntry(val id: String, val name: String, val cliType: String, val agentType: String)
+data class ProviderCatalogEntry(val id: String, val name: String, val cliType: String, val agentType: String, val presetId: String? = null)
 data class AgentProviders(val machines: List<ProviderMachine>, val providers: List<AgentProvider>, val setups: List<ProviderSetup>, val catalog: List<ProviderCatalogEntry>, val authRequired: Boolean = false, val presets: List<ProviderPreset> = emptyList())
 data class ProviderFields(val name: String, val prompt: String, val cliType: String, val agentType: String, val command: String, val args: List<String>, val advanced: ProviderAdvanced? = null) {
     val valid: Boolean get() = name.trim().isNotEmpty() && name.length <= 200 && prompt.length <= 32000 &&

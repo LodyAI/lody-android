@@ -211,4 +211,48 @@ class AgentSettingsTest {
         assertEquals(2, lists)
         assertTrue(state.canManage(machine))
     }
+
+    @Test fun draftOmitsUntouchedServerFieldsParsesCustomCommandAndClearsSecrets() {
+        val detail = ProviderDetailsJson.detail(
+            org.json.JSONObject(
+                """{"id":"provider","machineId":"machine","revision":"rev-1","description":"Saved desc","env":[{"key":"API_KEY","hasValue":true}],"endpoints":[],"runtimeOverrides":{"claudeCodeExecutable":"/bin/claude"},"titleGeneration":null,"capabilities":{"models":[{"id":"m1","name":"Model 1"}],"modes":[],"sessionTitle":false,"options":[],"authMethods":[]},"supportsAuthentication":true,"supportsMethodSelection":false,"supportsCodexProfiles":false}"""
+            )
+        )
+        val draft = ProviderDraftState(
+            machine = machine,
+            base = provider.copy(cliType = "builtin", agentType = "claude"),
+            selectedOption = ProviderCatalogEntry("claude", "Claude Code", "builtin", "claude"),
+            presets = emptyList(),
+        )
+        draft.load(detail)
+        assertFalse(draft.hasChanges)
+        assertNull(draft.titleSummary("Model", "Mode", "On", "Off"))
+        draft.name = "Renamed Claude"
+        assertTrue(draft.hasChanges)
+        val renameEncoded = AgentProviderJson.request(ProviderAction.Save(machine.id, draft.providerId, draft.base, draft.buildFields())).getJSONObject("fields")
+        assertFalse(renameEncoded.has("description"))
+        assertFalse(renameEncoded.has("runtimeOverrides"))
+        assertFalse(renameEncoded.has("envPatch"))
+
+        val parsed = parseCustomCommandLine("""npx -y my-agent --dir "/tmp/my space"""")
+        assertEquals("npx", parsed?.first)
+        assertEquals(listOf("-y", "my-agent", "--dir", "/tmp/my space"), parsed?.second)
+        assertEquals("""npx -y my-agent --dir "/tmp/my space"""", formatCustomCommandLine("npx", listOf("-y", "my-agent", "--dir", "/tmp/my space")))
+        assertNull(parseCustomCommandLine("""npx "unterminated"""))
+
+        val dsDraft = ProviderDraftState(
+            machine = machine,
+            base = null,
+            selectedOption = ProviderCatalogEntry("deepseek", "DeepSeek Harness", "builtin", "deepseek"),
+            presets = emptyList(),
+        )
+        assertFalse(dsDraft.isValid)
+        dsDraft.credentialDraft = "sk-synthetic"
+        assertTrue(dsDraft.isValid)
+        val dsEnv = dsDraft.buildFields().advanced!!.envPatch!!
+        assertEquals("sk-synthetic", dsEnv["DEEPSEEK_API_KEY"])
+        assertEquals(DEEPSEEK_OFFICIAL_URL, dsEnv["DEEPSEEK_BASE_URL"])
+        dsDraft.clearSecrets()
+        assertEquals("", dsDraft.credentialDraft)
+    }
 }
