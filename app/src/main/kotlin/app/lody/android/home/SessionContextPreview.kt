@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -41,15 +40,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import app.lody.android.R
 import app.lody.android.chat.readable
@@ -226,7 +234,23 @@ internal fun SessionContextOverlay(
         listOf(chat.place, chat.branch).filter { it.isNotBlank() }.joinToString(" · ")
     }
 
+    var anchorRect by remember { mutableStateOf<IntRect?>(null) }
+    val positionProvider = remember {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset {
+                anchorRect = anchorBounds
+                return IntOffset.Zero
+            }
+        }
+    }
+
     Popup(
+        popupPositionProvider = positionProvider,
         onDismissRequest = onDismiss,
         properties = PopupProperties(
             focusable = true,
@@ -236,56 +260,89 @@ internal fun SessionContextOverlay(
         ),
     ) {
         val p = progress.value.coerceIn(0f, 1f)
+        val density = LocalDensity.current
+        val layoutDirection = LocalLayoutDirection.current
+        val safeInsets = WindowInsets.systemBars
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.36f * p))
-                .pointerInput(Unit) { detectTapGestures { onDismiss() } }
-                .windowInsetsPadding(WindowInsets.systemBars)
-                .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.lg),
-            contentAlignment = Alignment.Center,
+                .background(Color.Black.copy(alpha = 0.44f * p))
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } },
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 380.dp)
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        val s = 0.94f + 0.06f * p
-                        scaleX = s
-                        scaleY = s
-                        alpha = p
+            Layout(
+                modifier = Modifier.fillMaxSize(),
+                content = {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 380.dp)
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                val s = 0.94f + 0.06f * p
+                                scaleX = s
+                                scaleY = s
+                                transformOrigin = TransformOrigin(0.5f, 0.25f)
+                                alpha = p
+                            }
+                            .pointerInput(Unit) { detectTapGestures { } },
+                        horizontalAlignment = Alignment.Start,
+                        verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+                    ) {
+                        ConversationTailPreviewCard(
+                            title = chat.title,
+                            subtitle = subtitle,
+                            items = tailItems,
+                            loading = loading,
+                            onClick = {
+                                onDismiss()
+                                onOpenChat()
+                            },
+                        )
+                        CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides colors.bgOverlay) {
+                            SessionContextMenuCard(
+                                section = section,
+                                chat = chat,
+                                row = row,
+                                sections = sections,
+                                status = status,
+                                archivedList = archivedList,
+                                canReorder = canReorder,
+                                sectionsOpen = sectionsOpen,
+                                onToggleSections = { sectionsOpen = !sectionsOpen },
+                                onEnterReorder = {
+                                    onDismiss()
+                                    onEnterReorder()
+                                },
+                                close = onDismiss,
+                            )
+                        }
                     }
-                    .pointerInput(Unit) { detectTapGestures { } },
-                horizontalAlignment = Alignment.Start,
-                verticalArrangement = Arrangement.spacedBy(LodySpacing.md),
-            ) {
-                ConversationTailPreviewCard(
-                    title = chat.title,
-                    subtitle = subtitle,
-                    items = tailItems,
-                    loading = loading,
-                    onClick = {
-                        onDismiss()
-                        onOpenChat()
-                    },
+                },
+            ) { measurables, constraints ->
+                val edgePx = with(density) { LodySpacing.lg.roundToPx() }
+                val topSafe = safeInsets.getTop(density) + edgePx
+                val bottomSafe = safeInsets.getBottom(density) + edgePx
+                val leftSafe = safeInsets.getLeft(density, layoutDirection) + edgePx
+                val rightSafe = safeInsets.getRight(density, layoutDirection) + edgePx
+                val maxW = (constraints.maxWidth - leftSafe - rightSafe).coerceAtLeast(0)
+                val maxH = (constraints.maxHeight - topSafe - bottomSafe).coerceAtLeast(0)
+                val placeable = measurables.first().measure(
+                    constraints.copy(minWidth = 0, maxWidth = maxW, minHeight = 0, maxHeight = maxH),
                 )
-                CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides colors.bgOverlay) {
-                    SessionContextMenuCard(
-                        section = section,
-                        chat = chat,
-                        row = row,
-                        sections = sections,
-                        status = status,
-                        archivedList = archivedList,
-                        canReorder = canReorder,
-                        sectionsOpen = sectionsOpen,
-                        onToggleSections = { sectionsOpen = !sectionsOpen },
-                        onEnterReorder = {
-                            onDismiss()
-                            onEnterReorder()
-                        },
-                        close = onDismiss,
-                    )
+                val anchor = anchorRect
+                val minX = leftSafe
+                val maxX = (constraints.maxWidth - rightSafe - placeable.width).coerceAtLeast(minX)
+                val wideThresholdPx = with(density) { 600.dp.roundToPx() }
+                val x = if (anchor != null && constraints.maxWidth > wideThresholdPx) {
+                    anchor.left.coerceIn(minX, maxX)
+                } else {
+                    ((constraints.maxWidth - placeable.width) / 2).coerceIn(minX, maxX)
+                }
+                val minY = topSafe
+                val maxY = (constraints.maxHeight - bottomSafe - placeable.height).coerceAtLeast(minY)
+                val desiredY = anchor?.top ?: ((constraints.maxHeight - placeable.height) / 2)
+                val y = desiredY.coerceIn(minY, maxY)
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    placeable.placeRelative(x, y)
                 }
             }
         }
@@ -344,11 +401,11 @@ private fun ConversationTailPreviewCard(
         Box(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 112.dp, max = 224.dp),
+                .heightIn(min = 104.dp, max = 216.dp),
         ) {
             when {
                 loading -> Box(
-                    Modifier.fillMaxWidth().height(112.dp),
+                    Modifier.fillMaxWidth().height(104.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(
@@ -358,7 +415,7 @@ private fun ConversationTailPreviewCard(
                     )
                 }
                 items.isEmpty() -> Box(
-                    Modifier.fillMaxWidth().height(112.dp).padding(horizontal = LodySpacing.lg),
+                    Modifier.fillMaxWidth().height(104.dp).padding(horizontal = LodySpacing.lg),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -520,7 +577,7 @@ private fun SessionContextMenuCard(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(LodyRadius.lg))
-                            .background(colors.fillSecondary.copy(alpha = 0.65f))
+                            .background(colors.fillSecondary)
                             .clickable(role = Role.Button, onClick = tile.onClick)
                             .padding(horizontal = LodySpacing.xs, vertical = LodySpacing.sm),
                         horizontalAlignment = Alignment.CenterHorizontally,

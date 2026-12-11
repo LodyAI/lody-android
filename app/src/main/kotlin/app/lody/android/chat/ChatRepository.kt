@@ -66,7 +66,7 @@ class ChatRepository(
             size > MAX_PREVIEW_CACHE
     }
 
-    private fun recordPreview(scope: RuntimeScope, snapshot: SessionSnapshot) {
+    internal fun recordPreview(scope: RuntimeScope, snapshot: SessionSnapshot) {
         if (!snapshot.readable && snapshot.messages.isEmpty()) return
         synchronized(previewCacheLock) {
             previewCache.entries.removeIf { it.key.first != scope }
@@ -86,10 +86,14 @@ class ChatRepository(
         cachedPreview(scope, id)?.let { send(it) }
         val events = launch(start = CoroutineStart.UNDISPATCHED) {
             owner.events.collect { emission ->
-                val event = emission.event as? RuntimeEvent.SessionUpdated ?: return@collect
-                if (emission.scope == scope && emission.generation == owner.state.value.status.generation && event.snapshot.id == id) {
-                    recordPreview(scope, event.snapshot)
-                    send(event.snapshot)
+                val snapshot = when (val event = emission.event) {
+                    is RuntimeEvent.SessionUpdated -> event.snapshot
+                    is RuntimeEvent.SessionCached -> event.snapshot
+                    else -> return@collect
+                }
+                if (emission.scope == scope && emission.generation == owner.state.value.status.generation && snapshot.id == id) {
+                    recordPreview(scope, snapshot)
+                    send(snapshot)
                 }
             }
         }

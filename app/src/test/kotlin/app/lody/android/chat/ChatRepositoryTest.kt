@@ -369,7 +369,7 @@ class ChatRepositoryTest {
         assertTrue(fakeA.commands.none { it is RuntimeCommand.WatchSession || it is RuntimeCommand.CloseSession })
 
         val snap = SessionSnapshot("s1", "live", listOf(SessionMessage("u1", "user", "hello", false)))
-        fakeA.emitted.emit(RuntimeEmission(1, RuntimeEvent.SessionUpdated(snap)))
+        fakeA.emitted.emit(RuntimeEmission(1, RuntimeEvent.SessionCached(snap)))
         runCurrent()
         assertEquals(snap, peeked1.last())
 

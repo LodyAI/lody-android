@@ -857,6 +857,7 @@ sealed interface RuntimeEvent {
     data class ProviderRefreshProgress(val machineId: String, val id: String, val modelName: String, val index: Int, val total: Int) : RuntimeEvent
     data class CreationChanged(val key: String = "") : RuntimeEvent
     data class SessionUpdated(val snapshot: SessionSnapshot) : RuntimeEvent
+    data class SessionCached(val snapshot: SessionSnapshot) : RuntimeEvent
     data class TodayPageUpdated(val page: app.lody.android.today.TodayPageModel) : RuntimeEvent
     data class TodayDatesChanged(val workspaceId: String, val userId: String, val dates: List<String>) : RuntimeEvent
     data class CatalogUpdated(val snapshot: CatalogSnapshot) : RuntimeEvent

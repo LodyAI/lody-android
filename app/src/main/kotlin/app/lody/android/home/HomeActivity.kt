@@ -463,6 +463,15 @@ class HomeActivity : ComponentActivity() {
                         recoverConnection = { app.cloud.recoverConnection() },
                     )
                 }
+                LaunchedEffect(activeScope) {
+                    val scope = activeScope ?: return@LaunchedEffect
+                    app.runtimeOwner.events.collect { emission ->
+                        val cached = emission.event as? app.lody.android.runtime.RuntimeEvent.SessionCached ?: return@collect
+                        if (emission.scope == scope) {
+                            repository.recordPreview(scope, cached.snapshot)
+                        }
+                    }
+                }
                 val selectedSession = catalog.snapshot?.sessions?.firstOrNull { it.id == selectedId }
                 LaunchedEffect(selectedSession, activeScope, resumed) {
                     if (resumed && activeScope != null && selectedSession != null) {
