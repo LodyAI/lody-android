@@ -417,6 +417,16 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
             else -> throw AuthFailure("workspace_mode_unconfirmed")
         }
     }
+
+    /** Admits classified workspaces (`PLAINTEXT` or `E2EE`) when the Rust runtime switch is enabled. */
+    fun requireRuntimeAllowed(scope: RuntimeScope): WorkspaceContentMode {
+        val workspace = state.value.account?.takeIf { it.id == scope.accountId }?.workspaces?.firstOrNull { it.id == scope.workspaceId } ?: throw AuthFailure("account_changed")
+        val mode = api.workspaceMode(scope.workspaceId) ?: workspace.contentMode
+        return when (mode) {
+            WorkspaceContentMode.PLAINTEXT, WorkspaceContentMode.E2EE -> mode
+            WorkspaceContentMode.UNKNOWN -> throw AuthFailure("workspace_mode_unconfirmed")
+        }
+    }
     private suspend fun clearLocal() {
         try { browserStore?.clear() } finally {
             try { clearCachedGrant() } finally {

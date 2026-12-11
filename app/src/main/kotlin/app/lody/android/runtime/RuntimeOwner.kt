@@ -46,6 +46,25 @@ class RuntimeOwner(private val factory: (RuntimeScope) -> CloudRuntime, private 
             current?.runtime?.setActive(active)
         }
     }
+    suspend fun suspendRuntime(drainTimeoutMs: Long = 4_000L) = withContext(dispatcher) {
+        mutex.withLock {
+            (current?.runtime as? SuspendableCloudRuntime)?.suspendRuntime(drainTimeoutMs)
+        }
+    }
+    suspend fun resumeRuntime() = withContext(dispatcher) {
+        mutex.withLock {
+            (current?.runtime as? SuspendableCloudRuntime)?.resumeRuntime()
+        }
+    }
+    suspend fun trimMemory(maxBytes: Long, maxRooms: Int) = withContext(dispatcher) {
+        val runtime = mutex.withLock { current?.runtime as? SuspendableCloudRuntime }
+        runtime?.trimMemory(maxBytes, maxRooms)
+    }
+    suspend fun lockE2ee(workspaceId: String? = null, reason: String) = withContext(dispatcher) {
+        mutex.withLock {
+            (current?.runtime as? SuspendableCloudRuntime)?.lockE2ee(workspaceId, reason)
+        }
+    }
     suspend fun <T> use(scope: RuntimeScope, block: suspend (CloudRuntime) -> T): T = withContext(dispatcher) {
         admit(scope)
         val lease = current?.takeIf { it.runtime.scope == scope } ?: throw scopeChanged()

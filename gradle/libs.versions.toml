@@ -14,8 +14,10 @@ window = "1.5.0"
 reorderable = "3.1.0"
 okhttp = "5.2.1"
 coil = "3.6.3"
+jna = "5.16.0"
 
 [libraries]
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 credentials = { module = "androidx.credentials:credentials", version = "1.5.0" }
 credentials-play = { module = "androidx.credentials:credentials-play-services-auth", version = "1.5.0" }
 googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version = "1.1.1" }

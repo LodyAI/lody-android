@@ -589,6 +589,7 @@ internal object RuntimeProtocol {
                     fileId = file.optString("id"),
                     storageSessionId = (file.opt("storageSessionId") as? String)?.takeIf { it.isNotBlank() },
                     transport = (file.opt("transport") as? String)?.takeIf { it.isNotBlank() },
+                    encryption = app.lody.android.e2ee.E2eeAttachmentManifest.fromJson(file.optJSONObject("encryption")),
                 )
             }
             "system_notice" -> {
@@ -682,6 +683,7 @@ internal object RuntimeProtocol {
                         transport = (it.opt("transport") as? String)?.takeIf { value -> value.isNotBlank() },
                         sizeBytes = (it.opt("sizeBytes") as? Number)?.toLong()?.takeIf { size -> size >= 0 },
                         mimeType = (it.opt("mimeType") as? String)?.takeIf { value -> value.isNotBlank() },
+                        encryption = app.lody.android.e2ee.E2eeAttachmentManifest.fromJson(it.optJSONObject("encryption")),
                     )
                 })
             })
@@ -698,6 +700,7 @@ internal object RuntimeProtocol {
         return TurnImage(
             id, image.optString("fileName").ifBlank { "image" },
             (image.opt("storageSessionId") as? String)?.takeIf { it.isNotBlank() }, size("width"), size("height"),
+            encryption = app.lody.android.e2ee.E2eeAttachmentManifest.fromJson(image.optJSONObject("encryption")),
         )
     }
     private fun JSONObject.text(key: String) = get(key) as String

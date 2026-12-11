@@ -55,6 +55,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody
 import okio.Buffer
 import okio.BufferedSource
+import okio.FileSystem
 import okio.ForwardingSource
 import okio.Path.Companion.toOkioPath
 import okio.buffer
@@ -519,10 +520,113 @@ internal class SessionThumbnailFetcher private constructor(
     }
 }
 
+/**
+ * Coil model for encrypted session images (`lody-encrypted-attachment-v1`).
+ * Never enters `SessionAuthInterceptor` or `ImageLoader.diskCache`.
+ */
+internal data class EncryptedSessionImageRequest(
+    val workspaceId: String,
+    val sessionId: String,
+    val image: TurnImage,
+)
+
+/**
+ * In-memory AES-256-GCM decrypting fetcher for `.e2ee` session images.
+ * Decrypted bytes stay strictly in RAM (`diskCacheKey = null`, `CachePolicy.DISABLED` on disk)
+ * and fail closed whenever workspace mode is not `E2EE` or the workspace is locked.
+ */
+internal class EncryptedSessionImageFetcher(
+    private val request: EncryptedSessionImageRequest,
+    private val options: Options,
+    private val workspaceMode: (String) -> app.lody.android.auth.WorkspaceContentMode,
+    private val pins: app.lody.android.auth.WorkspaceModePins?,
+    private val e2eeReady: (String) -> Boolean,
+    private val attachmentTokenProvider: suspend (workspaceId: String, forceRefresh: Boolean) -> String?,
+    private val encryptedHttp: app.lody.android.e2ee.EncryptedAttachmentHttp,
+) : Fetcher {
+    override suspend fun fetch(): FetchResult {
+        if (options.diskCachePolicy.writeEnabled || options.diskCacheKey != null) {
+            throw PermanentImageFetchException("e2ee_disk_cache_forbidden")
+        }
+        val mode = workspaceMode(request.workspaceId)
+        if (mode != app.lody.android.auth.WorkspaceContentMode.E2EE) {
+            throw PermanentImageFetchException("workspace_not_e2ee")
+        }
+        if (!e2eeReady(request.workspaceId)) {
+            throw PermanentImageFetchException("e2ee_locked")
+        }
+        val manifest = request.image.encryption
+            ?: throw PermanentImageFetchException("e2ee_missing_manifest")
+        if (manifest.kind != app.lody.android.e2ee.E2eeAttachmentManifest.Kind.IMAGE) {
+            throw PermanentImageFetchException("e2ee_invalid_image_kind")
+        }
+        val storageSession = request.image.storageSessionId ?: request.sessionId
+        val plaintext = try {
+            encryptedHttp.downloadEncryptedBytes(
+                workspaceId = request.workspaceId,
+                sessionId = storageSession,
+                manifest = manifest,
+                pins = pins,
+                tokenProvider = { forceRefresh -> attachmentTokenProvider(request.workspaceId, forceRefresh) },
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: app.lody.android.e2ee.E2eeAttachmentException) {
+            if (!error.readRetryable) {
+                throw PermanentImageFetchException(error.code)
+            }
+            throw error
+        }
+        val buffer = Buffer()
+        try {
+            buffer.write(plaintext)
+        } finally {
+            plaintext.fill(0)
+        }
+        return SourceFetchResult(
+            source = ImageSource(
+                source = buffer,
+                fileSystem = FileSystem.SYSTEM,
+                metadata = null,
+            ),
+            mimeType = manifest.mimeType,
+            dataSource = DataSource.NETWORK,
+        )
+    }
+
+    class Factory(
+        private val workspaceMode: (String) -> app.lody.android.auth.WorkspaceContentMode,
+        private val pins: app.lody.android.auth.WorkspaceModePins?,
+        private val e2eeReady: (String) -> Boolean,
+        private val attachmentTokenProvider: suspend (workspaceId: String, forceRefresh: Boolean) -> String?,
+        private val encryptedHttp: app.lody.android.e2ee.EncryptedAttachmentHttp = app.lody.android.e2ee.EncryptedAttachmentHttp(),
+    ) : Fetcher.Factory<EncryptedSessionImageRequest> {
+        override fun create(
+            data: EncryptedSessionImageRequest,
+            options: Options,
+            imageLoader: ImageLoader,
+        ): Fetcher = EncryptedSessionImageFetcher(
+            request = data,
+            options = options,
+            workspaceMode = workspaceMode,
+            pins = pins,
+            e2eeReady = e2eeReady,
+            attachmentTokenProvider = attachmentTokenProvider,
+            encryptedHttp = encryptedHttp,
+        )
+    }
+}
+
 private val appThumbnailFailures = SessionThumbnailFailureCache()
 
 @OptIn(ExperimentalCoilApi::class)
-internal fun createLodyImageLoader(context: Context, account: AccountController): ImageLoader {
+internal fun createLodyImageLoader(
+    context: Context,
+    account: AccountController,
+    workspaceModePins: app.lody.android.auth.WorkspaceModePins? = null,
+    e2eeStore: app.lody.android.e2ee.E2eeSessionStore? = null,
+    encryptedHttp: app.lody.android.e2ee.EncryptedAttachmentHttp = app.lody.android.e2ee.EncryptedAttachmentHttp(),
+): ImageLoader {
     val appContext = context.applicationContext
     val workerUrl = BackendEnvironment.worker.toHttpUrl()
 
@@ -558,9 +662,26 @@ internal fun createLodyImageLoader(context: Context, account: AccountController)
         cacheStrategy = { LodyImageCacheStrategy(account::authSnapshot, workerUrl) },
     )
 
+    val resolvedMode: (String) -> app.lody.android.auth.WorkspaceContentMode = { workspaceId ->
+        workspaceModePins?.mode(workspaceId)
+            ?: account.state.value.account?.workspaces?.firstOrNull { it.id == workspaceId }?.contentMode
+            ?: app.lody.android.auth.WorkspaceContentMode.UNKNOWN
+    }
+
     return ImageLoader.Builder(appContext)
         .serviceLoaderEnabled(false)
         .components {
+            add(
+                EncryptedSessionImageFetcher.Factory(
+                    workspaceMode = resolvedMode,
+                    pins = workspaceModePins,
+                    e2eeReady = { wsId -> e2eeStore?.isReady(wsId) == true },
+                    attachmentTokenProvider = { wsId, forceRefresh ->
+                        e2eeStore?.resolveAttachmentToken(wsId, forceRefresh = forceRefresh)
+                    },
+                    encryptedHttp = encryptedHttp,
+                ),
+            )
             add(
                 SessionThumbnailFetcher.Factory(
                     networkFetcherFactory = networkFetcherFactory,

@@ -775,6 +775,8 @@
     <string name="settings_developer_mode">開発者モード</string>
     <string name="settings_roost_history">Roost 履歴（ベータ）</string>
     <string name="settings_roost_history_hint">選択したコンピューターが対応している場合、新しい会話で Roost を使用します。既存の会話は現在の履歴が維持されます。</string>
+    <string name="settings_rust_runtime">Rust ネイティブランタイム（試験的）</string>
+    <string name="settings_rust_runtime_hint">アプリ再起動後、暗号化ワークスペースに UniFFI Rust ランタイムを使用します。</string>
     <string name="settings_test_notification">テスト通知を送信</string>
     <string name="settings_test_notification_hint">通知の許可、チャンネル、アイコン、タップ時の動作を確認します</string>
     <string name="settings_test_notification_blocked">Lody の通知がオフになっています。システム設定でオンにしてください。</string>

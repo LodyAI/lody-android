@@ -826,6 +826,8 @@
     <string name="settings_developer_mode">Mode développeur</string>
     <string name="settings_roost_history">Historique Roost (bêta)</string>
     <string name="settings_roost_history_hint">Les nouvelles conversations utilisent Roost lorsque l’ordinateur sélectionné le prend en charge. Les conversations existantes conservent leur historique actuel.</string>
+    <string name="settings_rust_runtime">Runtime natif Rust (expérimental)</string>
+    <string name="settings_rust_runtime_hint">Utiliser le runtime UniFFI Rust pour les espaces chiffrés après redémarrage de l\'app.</string>
     <string name="settings_test_notification">Envoyer une notification de test</string>
     <string name="settings_test_notification_hint">Vérifie l\'autorisation, le canal, l\'icône et l\'action au toucher</string>
     <string name="settings_test_notification_blocked">Les notifications sont désactivées pour Lody. Activez-les dans les réglages système.</string>

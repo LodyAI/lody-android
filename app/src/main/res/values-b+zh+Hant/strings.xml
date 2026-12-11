@@ -775,6 +775,8 @@
     <string name="settings_developer_mode">開發人員模式</string>
     <string name="settings_roost_history">Roost 歷史紀錄（測試版）</string>
     <string name="settings_roost_history_hint">當所選電腦支援時，新對話將使用 Roost；現有對話會保留目前的歷史紀錄。</string>
+    <string name="settings_rust_runtime">Rust 原生執行時期（實驗性）</string>
+    <string name="settings_rust_runtime_hint">重新啟動應用程式後使用 UniFFI Rust 執行時期支援端對端加密工作區。</string>
     <string name="settings_test_notification">傳送測試通知</string>
     <string name="settings_test_notification_hint">檢查通知權限、頻道、圖示與點擊跳轉</string>
     <string name="settings_test_notification_blocked">系統已關閉 Lody 的通知，請前往系統設定開啟。</string>
