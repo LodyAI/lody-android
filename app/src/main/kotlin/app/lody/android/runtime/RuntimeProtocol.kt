@@ -17,7 +17,7 @@ internal object RuntimeProtocol {
         require(result.size <= 128 && result.all { it.length <= 80 })
         return result
     }
-    fun event(message: JSONObject): RuntimeEvent? = when (message.getString("type")) {
+    fun event(message: JSONObject): RuntimeEvent? = when (val eventType = message.getString("type")) {
         "agentProvidersChanged" -> RuntimeEvent.ProvidersChanged(message.getString("machineId"))
         "agentRolesChanged" -> RuntimeEvent.RolesChanged
         "mcpCatalogChanged" -> RuntimeEvent.McpCatalogChanged
@@ -26,7 +26,7 @@ internal object RuntimeProtocol {
         "agentProviderOperationProgress" -> RuntimeEvent.ProviderProgress(message.getString("machineId"), message.getString("id"), message.getString("status"), (message.opt("percent") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 100f))
         "machinePresence" -> RuntimeEvent.CreationChanged(message.optString("presence"))
         "creationOptionsChanged" -> RuntimeEvent.CreationChanged()
-        "session" -> {
+        "session", "sessionCache" -> {
             val envelope = JSONObject(message.getString("session"))
             require(envelope.getInt("v") == 1)
             val rawEntries = envelope.getJSONArray("entries").objects()
@@ -279,7 +279,7 @@ internal object RuntimeProtocol {
                     activity = (raw.opt("activity") as? String)?.takeIf { it.isNotBlank() },
                 )
             }
-            RuntimeEvent.SessionUpdated(SessionSnapshot(
+            val snapshot = SessionSnapshot(
                 id = message.text("sessionId"),
                 status = status,
                 messages = entries,
@@ -297,7 +297,8 @@ internal object RuntimeProtocol {
                 historyAnchorId = (message.opt("historyAnchorId") as? String)?.takeIf { it.isNotBlank() },
                 composerTurnKey = (envelope.opt("composerTurnKey") as? String)?.takeIf { it.isNotBlank() },
                 liveStatus = liveStatus,
-            ))
+            )
+            if (eventType == "sessionCache") RuntimeEvent.SessionCached(snapshot) else RuntimeEvent.SessionUpdated(snapshot)
         }
         "catalog" -> {
             val catalog = JSONObject(message.get("catalog") as String)

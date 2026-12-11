@@ -367,4 +367,31 @@ class StatusViewTest {
         assertNull(StatusMoves.section(order, "a", -1))
         assertNull(StatusMoves.section(order, "c", 1))
     }
+
+    @Test fun previewTailExtractsNewestDisplayableItemsInChronologicalOrder() {
+        val messages = listOf(
+            app.lody.android.runtime.SessionMessage("u1", "user", "First prompt", false),
+            app.lody.android.runtime.SessionMessage(
+                "a1",
+                "assistant",
+                "",
+                false,
+                items = listOf(
+                    app.lody.android.runtime.TurnItem.Thought("th1", "Checking list layout"),
+                    app.lody.android.runtime.TurnItem.Tool("t1", "edit", "completed", "Edit ChatListScreen.kt", path = "ChatListScreen.kt"),
+                    app.lody.android.runtime.TurnItem.Text("tx1", "Updated the long-press menu."),
+                ),
+            ),
+            app.lody.android.runtime.SessionMessage("u2", "user", "   ", false),
+            app.lody.android.runtime.SessionMessage("u3", "user", "Looks good!", false),
+            app.lody.android.runtime.SessionMessage("a2", "assistant", "Ready to ship.", false),
+        )
+        val snap = app.lody.android.runtime.SessionSnapshot("s1", "live", messages)
+        val tail = SessionPreviewTail.extract(snap, limit = 3)
+        assertEquals(3, tail.size)
+        assertEquals(PreviewTailItem.Assistant("a1:tx1", "Updated the long-press menu."), tail[0])
+        assertEquals(PreviewTailItem.User("u3:user", "Looks good!"), tail[1])
+        assertEquals(PreviewTailItem.Assistant("a2:text", "Ready to ship."), tail[2])
+        assertEquals(emptyList<PreviewTailItem>(), SessionPreviewTail.extract(null))
+    }
 }

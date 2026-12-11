@@ -191,7 +191,7 @@ class CatalogRepository(private val account: AccountController, private val owne
          failure = mutable.value.failure?.takeIf { it == "catalog_limit" } ?: event.reason)
        }
       }
-      is RuntimeEvent.SessionUpdated -> Unit
+      is RuntimeEvent.SessionUpdated, is RuntimeEvent.SessionCached -> Unit
       is RuntimeEvent.CreationChanged -> Unit
       is RuntimeEvent.McpCatalogChanged -> Unit
       is RuntimeEvent.TodayPageUpdated, is RuntimeEvent.TodayDatesChanged -> Unit
