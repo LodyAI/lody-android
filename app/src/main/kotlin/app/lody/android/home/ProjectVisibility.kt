@@ -9,7 +9,9 @@ import app.lody.android.chat.GitHubHttp
 import app.lody.android.chat.GitHubHttpClient
 import app.lody.android.runtime.CatalogProject
 import app.lody.android.runtime.CatalogSnapshot
+import app.lody.android.runtime.ProjectSettingsJson
 import app.lody.android.runtime.RuntimeScope
+import app.lody.android.runtime.WorktreeScriptConfig
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,11 +27,27 @@ data class VisibilityRow(
     val key: String get() = "$machineId\u0000$localProjectId"
 }
 
+/** Enabled workspace GitHub repository with optional worktree script configs. */
+data class GitHubProjectItem(
+    val repoFullName: String,
+    val name: String,
+    val private: Boolean,
+    val worktreeSetup: WorktreeScriptConfig = WorktreeScriptConfig(),
+    val worktreeCleanup: WorktreeScriptConfig = WorktreeScriptConfig(),
+) {
+    val owner: String get() = repoFullName.substringBefore('/')
+}
+
 /**
- * iOS `VisibilitySnapshot`: the registrations, the signed-in user, and the user's own computers
- * (null when the machine read failed).
+ * iOS `VisibilitySnapshot`: the registrations, the signed-in user, the user's own computers
+ * (null when the machine read failed), and enabled GitHub repositories.
  */
-data class VisibilitySnapshot(val userId: String, val rows: List<VisibilityRow>, val ownedMachineIds: Set<String>? = null) {
+data class VisibilitySnapshot(
+    val userId: String,
+    val rows: List<VisibilityRow>,
+    val ownedMachineIds: Set<String>? = null,
+    val githubRepos: List<GitHubProjectItem> = emptyList(),
+) {
     /**
      * Registrations plus, as desktop does, a private row for each catalog project on the user's own
      * computer that has no registration yet.
@@ -51,6 +69,9 @@ interface ProjectVisibilityService {
     suspend fun list(scope: RuntimeScope): VisibilitySnapshot
     /** Writes, then returns a fresh read that already shows the write. Never retried. */
     suspend fun set(scope: RuntimeScope, row: VisibilityRow, shared: Boolean): VisibilitySnapshot
+    /** Saves a GitHub repo's worktree setup or cleanup script and returns a fresh read. */
+    suspend fun setGithubWorktree(scope: RuntimeScope, repoFullName: String, phase: String, config: WorktreeScriptConfig): VisibilitySnapshot =
+        throw ProjectVisibilityFailure("unsupported")
 }
 
 /** Pure projection of Settings › Projects' local project visibility (iOS `ProjectVisibilitySections`). */
@@ -122,7 +143,9 @@ internal typealias ProjectVisibilityCall = suspend (kind: String, path: String, 
 internal object ProjectVisibilityCloud {
     suspend fun list(workspace: String, user: String, call: ProjectVisibilityCall): VisibilitySnapshot {
         val rows = rows(call("query", "localProjects:listVisibleLocalProjects", scope(workspace)))
-        return VisibilitySnapshot(user, rows, owned(workspace, user, call))
+        val owned = owned(workspace, user, call)
+        val github = enabledGithubRepos(workspace, call)
+        return VisibilitySnapshot(user, rows, owned, github)
     }
 
     suspend fun set(workspace: String, user: String, row: VisibilityRow, shared: Boolean, call: ProjectVisibilityCall): VisibilitySnapshot {
@@ -133,11 +156,53 @@ internal object ProjectVisibilityCloud {
         else if (owned?.contains(row.machineId) != true) throw ProjectVisibilityFailure("forbidden")
         val result = call("mutation", "localProjects:setLocalProjectSharedWithTeam", scope(workspace)
             .put("machineId", row.machineId).put("localProjectId", row.localProjectId).put("sharedWithTeam", shared)) as? JSONObject
-        if (result?.opt("success") != true || result?.opt("sharedWithTeam") != shared) throw ProjectVisibilityFailure("write_unknown")
+        if (result?.opt("success") != true || result.opt("sharedWithTeam") != shared) throw ProjectVisibilityFailure("write_unknown")
         val fresh = rows(call("query", "localProjects:listVisibleLocalProjects", scope(workspace)))
         if (fresh.none { it.key == row.key && it.sharedWithTeam == shared }) throw ProjectVisibilityFailure("write_unknown")
-        return VisibilitySnapshot(user, fresh, owned)
+        val github = enabledGithubRepos(workspace, call)
+        return VisibilitySnapshot(user, fresh, owned, github)
     }
+
+    suspend fun setGithubWorktree(
+        workspace: String,
+        user: String,
+        repoFullName: String,
+        phase: String,
+        config: WorktreeScriptConfig,
+        call: ProjectVisibilityCall,
+    ): VisibilitySnapshot {
+        if (!GitHubSettingsCloud.validRepository(repoFullName) || (phase != "setup" && phase != "cleanup")) {
+            throw ProjectVisibilityFailure("invalid")
+        }
+        val path = if (phase == "cleanup") "github:setRepoWorktreeCleanup" else "github:setRepoWorktreeSetup"
+        val result = call("mutation", path, scope(workspace)
+            .put("repoFullName", repoFullName)
+            .put("config", config.toWireScriptsJson())) as? JSONObject
+        if (result?.opt("updated") != true) throw ProjectVisibilityFailure("write_unknown")
+        val rows = rows(call("query", "localProjects:listVisibleLocalProjects", scope(workspace)))
+        val owned = owned(workspace, user, call)
+        val github = enabledGithubRepos(workspace, call)
+        return VisibilitySnapshot(user, rows, owned, github)
+    }
+
+    private suspend fun enabledGithubRepos(workspace: String, call: ProjectVisibilityCall): List<GitHubProjectItem> = try {
+        val raw = call("query", "github:listWorkspaceReposWithStatus", scope(workspace)) as? JSONArray ?: return emptyList()
+        (0 until raw.length()).mapNotNull { i ->
+            val obj = raw.optJSONObject(i) ?: return@mapNotNull null
+            if (obj.opt("enabled") != true) return@mapNotNull null
+            val fullName = obj.optString("repoFullName")
+            if (!GitHubSettingsCloud.validRepository(fullName)) return@mapNotNull null
+            val name = obj.optString("name").ifEmpty { fullName.substringAfter('/') }
+            GitHubProjectItem(
+                repoFullName = fullName,
+                name = name,
+                private = obj.optBoolean("private", false),
+                worktreeSetup = ProjectSettingsJson.worktreeConfig(obj.optJSONObject("worktreeSetup")),
+                worktreeCleanup = ProjectSettingsJson.worktreeConfig(obj.optJSONObject("worktreeCleanup")),
+            )
+        }
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) { emptyList() }
 
     private fun scope(workspace: String) = JSONObject().put("workspaceId", workspace)
 
@@ -177,6 +242,9 @@ internal class LiveProjectVisibilityService(
 
     override suspend fun set(scope: RuntimeScope, row: VisibilityRow, shared: Boolean): VisibilitySnapshot =
         execute(scope) { call -> ProjectVisibilityCloud.set(scope.workspaceId, scope.accountId, row, shared, call) }
+
+    override suspend fun setGithubWorktree(scope: RuntimeScope, repoFullName: String, phase: String, config: WorktreeScriptConfig): VisibilitySnapshot =
+        execute(scope) { call -> ProjectVisibilityCloud.setGithubWorktree(scope.workspaceId, scope.accountId, repoFullName, phase, config, call) }
 
     private suspend fun execute(scope: RuntimeScope, body: suspend (ProjectVisibilityCall) -> VisibilitySnapshot): VisibilitySnapshot =
         account.withVerifiedAccount(scope) { credential ->
@@ -249,6 +317,17 @@ internal class ProjectVisibilityState(private val service: ProjectVisibilityServ
         finally { writing = false }
     }
 
+    suspend fun setGithubWorktree(repoFullName: String, phase: String, config: WorktreeScriptConfig): VisibilitySnapshot {
+        val id = ++version
+        writing = true
+        loading = false
+        return try {
+            val next = service.setGithubWorktree(scope, repoFullName, phase, config)
+            if (id == version) { accept(next); failed = false }
+            next
+        } finally { writing = false }
+    }
+
     private suspend fun accept(next: VisibilitySnapshot) {
         snapshot = next
         live = true
@@ -271,10 +350,34 @@ internal object ProjectVisibilityCache {
         .put("userId", value.userId)
         .put("rows", JSONArray(value.rows.map { JSONObject().put("machineId", it.machineId).put("localProjectId", it.localProjectId)
             .put("ownerUserId", it.ownerUserId).put("sharedWithTeam", it.sharedWithTeam).put("updatedAt", it.updatedAt) }))
-        .apply { value.ownedMachineIds?.let { put("ownedMachineIds", JSONArray(it.sorted())) } }
+        .apply {
+            value.ownedMachineIds?.let { put("ownedMachineIds", JSONArray(it.sorted())) }
+            if (value.githubRepos.isNotEmpty()) {
+                put("githubRepos", JSONArray(value.githubRepos.map { repo ->
+                    JSONObject().put("repoFullName", repo.repoFullName).put("name", repo.name).put("private", repo.private)
+                        .apply {
+                            if (!repo.worktreeSetup.isEmpty) put("worktreeSetup", repo.worktreeSetup.toJson())
+                            if (!repo.worktreeCleanup.isEmpty) put("worktreeCleanup", repo.worktreeCleanup.toJson())
+                        }
+                }))
+            }
+        }
 
     fun decode(value: JSONObject): VisibilitySnapshot {
         val owned = value.optJSONArray("ownedMachineIds")?.let { ids -> (0 until ids.length()).mapTo(mutableSetOf()) { ids.getString(it) } }
-        return VisibilitySnapshot(value.getString("userId").also { require(it.isNotEmpty()) }, ProjectVisibilityCloud.rows(value.getJSONArray("rows")), owned)
+        val repos = value.optJSONArray("githubRepos")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                val full = obj.optString("repoFullName").ifEmpty { return@mapNotNull null }
+                GitHubProjectItem(
+                    repoFullName = full,
+                    name = obj.optString("name").ifEmpty { full.substringAfter('/') },
+                    private = obj.optBoolean("private", false),
+                    worktreeSetup = ProjectSettingsJson.worktreeConfig(obj.optJSONObject("worktreeSetup")),
+                    worktreeCleanup = ProjectSettingsJson.worktreeConfig(obj.optJSONObject("worktreeCleanup")),
+                )
+            }
+        }.orEmpty()
+        return VisibilitySnapshot(value.getString("userId").also { require(it.isNotEmpty()) }, ProjectVisibilityCloud.rows(value.getJSONArray("rows")), owned, repos)
     }
 }
