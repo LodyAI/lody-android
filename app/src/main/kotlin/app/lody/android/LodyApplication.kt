@@ -1,6 +1,7 @@
 package app.lody.android
 
 import android.app.Application
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.lody.android.auth.AccountController
 import app.lody.android.auth.BrowserAuthStore
@@ -45,6 +46,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
@@ -146,6 +148,14 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
     private lateinit var memberCache: WorkspaceMemberStore
     private val machineRequestTokens by lazy { app.lody.android.cloud.MachineRequestTokens() }
     internal val convexCloud by lazy { app.lody.android.cloud.ConvexCloud() }
+    internal val machinePairing by lazy {
+        app.lody.android.cloud.MachinePairing(
+            account, app.lody.android.cloud.MachinePairingCloud(convexCloud),
+            awaitForeground = {
+                ProcessLifecycleOwner.get().lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+            },
+        )
+    }
     internal val workspaceBilling by lazy { app.lody.android.cloud.WorkspaceBilling(convexCloud) }
 
     /**

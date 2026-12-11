@@ -580,6 +580,19 @@ fun ChatListScreen(
     BackHandler(enabled = archiveEditing != null) { archiveEditing?.cancel() }
     val pageColor = if (archivedPage) LodyTheme.colors.bgArchived else LodyTheme.colors.bgBase
     val backdrop = rememberLodyBackdrop(pageColor)
+    val inOnboardingTab = tab == HomeTab.Chats && !searching && !archived
+    val pairingScope = scope?.takeIf {
+        selectedWorkspace != null && it.workspaceId == selectedWorkspace.id &&
+            selectedWorkspace.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT
+    }
+    val connectMachine = LocalMachinePairing.current
+    val onboardingPairing = if (inOnboardingTab && pairingScope != null && connectMachine != null) {
+        remember(pairingScope, connectMachine) { HomeOnboardingPairing() }
+    } else null
+    // Start on a loaded, empty catalog. An active flow stays visible when the new machine
+    // enters the catalog, so registration feedback and another command remain available.
+    val emptyCatalog = state.snapshot?.let { it.machineIds.isEmpty() && it.sessions.isEmpty() } == true
+    val showOnboarding = inOnboardingTab && (emptyCatalog || onboardingPairing?.keepGuide == true)
     val todayAddedText = stringResource(R.string.today_added_toast)
     val todayOpenAction = stringResource(R.string.today_open_action)
     val todayAddFailedText = stringResource(R.string.today_error_add_failed)
@@ -862,10 +875,16 @@ fun ChatListScreen(
                     snapshot = state.snapshot,
                 )
             }
-            // First run (web `showChatOnboarding`): a loaded catalog with no computers and no chats at all,
-            // archived included, regardless of the view menu's scope. Never while loading, searching or archived.
-            tab == HomeTab.Chats && !searching && !archived && state.snapshot?.let { it.machineIds.isEmpty() && it.sessions.isEmpty() } == true ->
-                Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) { HomeOnboarding(padding) }
+            showOnboarding -> {
+                if (onboardingPairing != null && pairingScope != null && connectMachine != null && onboardingPairing.running) {
+                    LaunchedEffect(onboardingPairing, onboardingPairing.attempt) {
+                        onboardingPairing.observe(connectMachine(pairingScope))
+                    }
+                }
+                Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+                    HomeOnboarding(padding, onboardingPairing)
+                }
+            }
             searching -> HomeList(
                 ChatListModel.searchTimeline(if (archived && tab == HomeTab.Chats) archivedTimeline else state.timeline, query).map { HomeSection("bucket-${it.bucket}", HomeSection.Header.Bucket(it.bucket), it.chats) },
                 details, padding, empty = stringResource(R.string.home_search_empty, query.trim()).takeIf { query.isNotBlank() },

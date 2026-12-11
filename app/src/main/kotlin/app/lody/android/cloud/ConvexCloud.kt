@@ -11,7 +11,7 @@ class ConvexFailure(val code: String) : Exception(code)
 
 /**
  * Shared native Convex HTTP caller: acquires a short-lived Convex JWT via Better Auth, keeps
- * credentials in native memory, and separates retryable fail-open queries from non-retried actions.
+ * credentials in native memory, and separates retryable reads from non-retried writes.
  */
 internal class ConvexCloud(
     private val reads: GitHubHttp = GitHubHttpClient(),
@@ -24,7 +24,11 @@ internal class ConvexCloud(
     }
 
     /** Runs a Convex query; returns null on transport/HTTP/decode failure (fail-open projections). */
-    suspend fun queryObject(credential: Credential, path: String, args: JSONObject = JSONObject()): JSONObject? {
+    suspend fun queryObject(credential: Credential, path: String, args: JSONObject = JSONObject()): JSONObject? =
+        queryValue(credential, path, args) as? JSONObject
+
+    /** A successful null value is [JSONObject.NULL]. A failed query returns Kotlin null. */
+    suspend fun queryValue(credential: Credential, path: String, args: JSONObject): Any? {
         val token = jwt(credential, reads) ?: return null
         val (status, body) = reads.request(
             "POST",
@@ -35,15 +39,21 @@ internal class ConvexCloud(
         if (status !in 200..299) return null
         val response = try { JSONObject(body) } catch (_: Exception) { return null }
         if (response.optString("status") != "success") return null
-        return response.optJSONObject("value")
+        return response.opt("value")
     }
 
     /** Runs a non-retried Convex action; throws [ConvexFailure] with structured error code on failure. */
-    suspend fun action(credential: Credential, path: String, args: JSONObject = JSONObject()): JSONObject {
+    suspend fun action(credential: Credential, path: String, args: JSONObject = JSONObject()): JSONObject =
+        write(credential, "action", path, args)
+
+    suspend fun mutation(credential: Credential, path: String, args: JSONObject): JSONObject =
+        write(credential, "mutation", path, args)
+
+    private suspend fun write(credential: Credential, kind: String, path: String, args: JSONObject): JSONObject {
         val token = jwt(credential, writes) ?: throw ConvexFailure("unauthorized")
         val (status, body) = writes.request(
             "POST",
-            "${BackendEnvironment.convex}/api/action",
+            "${BackendEnvironment.convex}/api/$kind",
             token,
             JSONObject().put("path", path).put("format", "convex_encoded_json").put("args", JSONArray().put(args)),
         )
