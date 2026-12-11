@@ -117,6 +117,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    sourceSets {
+        getByName("main") {
+            kotlin.directories.add("build/generated/uniffi/kotlin")
+        }
+    }
 }
 
 kotlin {
@@ -151,6 +157,13 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.compose.material3)
     implementation(libs.compose.foundation)
+    implementation(libs.camerax.core)
+    implementation(libs.camerax.camera2)
+    implementation(libs.camerax.lifecycle)
+    implementation(libs.camerax.view)
+    implementation(libs.zxing.core)
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
     implementation(libs.reorderable)
     // Chat transcript: QuickJS runs the shared remend repair; Markdown renders per block.
     implementation(libs.quickjs)
@@ -159,6 +172,8 @@ dependencies {
     implementation(libs.markdown.renderer.m3)
     implementation(libs.markdown.renderer.code)
     implementation(libs.androidsvg)
+    implementation("${libs.jna.get().module}:${libs.jna.get().version}@aar")
+    testImplementation(libs.jna)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.test.core)

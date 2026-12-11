@@ -1,0 +1,158 @@
+package app.lody.android.e2ee
+
+import app.lody.android.e2ee.gate.E2eeRedaction
+import app.lody.android.e2ee.join.E2eeInviteLinks
+import app.lody.android.e2ee.pairing.CrockfordBase32
+import app.lody.android.e2ee.pairing.E2eePairingLinks
+import app.lody.android.e2ee.pairing.QrCodeMatrix
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class E2eeDeepLinkAndRedactionTest {
+    private val sampleCode = "0123456789ABCDEFGHJKMNPQRSTV" // 28 valid Crockford chars
+
+    @Test
+    fun crockfordNormalizesAmbiguousCharsAndValidatesLength() {
+        assertEquals(28, sampleCode.length)
+        assertTrue(CrockfordBase32.isValidPairingCode(sampleCode))
+
+        val groupedLower = "o123-4567-89ab-cdef-ghjk-mnpq-rstv"
+        val normalized = CrockfordBase32.normalize(groupedLower)
+        assertEquals(sampleCode, normalized)
+        assertTrue(CrockfordBase32.isValidPairingCode(groupedLower))
+        assertEquals("0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV", CrockfordBase32.formatGrouped(groupedLower))
+
+        val withLAndI = "il00-0000-0000-0000-0000-0000-0000"
+        assertEquals("1100000000000000000000000000", CrockfordBase32.normalize(withLAndI))
+        assertTrue(CrockfordBase32.isValidPairingCode(withLAndI))
+
+        assertFalse(CrockfordBase32.isValidPairingCode("0123")) // too short
+        assertFalse(CrockfordBase32.isValidPairingCode(sampleCode + "0")) // too long
+        assertFalse(CrockfordBase32.isValidPairingCode("U" + sampleCode.drop(1))) // 'U' excluded in Crockford
+    }
+
+    @Test
+    fun pairingDeepLinksParseValidateAndRedactSecrets() {
+        val grouped = CrockfordBase32.formatGrouped(sampleCode)
+        val uri1 = "lody://pair/$grouped?lookup=lk_123"
+        val parsed1 = E2eePairingLinks.parseDeepLink(uri1)
+        assertNotNull(parsed1)
+        assertEquals(sampleCode, parsed1!!.code)
+        assertEquals("lk_123", parsed1.lookupId)
+        assertFalse(parsed1.toString().contains(sampleCode))
+
+        val parsed2 = E2eePairingLinks.parseDeepLink("lody://pair?code=$sampleCode")
+        assertNotNull(parsed2)
+        assertEquals(sampleCode, parsed2!!.code)
+
+        val parsed3 = E2eePairingLinks.parseDeepLink("https://lody.ai/pair/$sampleCode")
+        assertNotNull(parsed3)
+        assertEquals(sampleCode, parsed3!!.code)
+
+        val roundTrip = E2eePairingLinks.parseDeepLink(E2eePairingLinks.buildPairingUri(sampleCode))
+        assertEquals(sampleCode, roundTrip?.code)
+
+        for (bad in listOf(
+            "lody://pair/SHORT",
+            "lody://pair/${sampleCode}EXTRA",
+            "http://lody.ai/pair/$sampleCode",
+            "https://evil.example/pair/$sampleCode",
+            "https://user:pass@lody.ai/pair/$sampleCode",
+            "https://lody.ai:443/pair/$sampleCode",
+            "lody://pair/..\n$sampleCode",
+        )) {
+            assertNull("Expected rejection for $bad", E2eePairingLinks.parseDeepLink(bad))
+        }
+
+        val redacted = E2eePairingLinks.redactForLog(uri1)
+        assertFalse(redacted.contains(sampleCode))
+        assertFalse(redacted.contains(grouped))
+    }
+
+    @Test
+    fun inviteLinksParseHashSecretAppLinksAndRedactInToStringAndLogs() {
+        val secret = "inviteCipherSecret_9876543210"
+        val url1 = "lody://invite/inv_42?workspace=ws_9&workspaceName=Alpha&inviter=Alice#s=$secret"
+        val p1 = E2eeInviteLinks.parse(url1)
+        assertNotNull(p1)
+        assertEquals("ws_9", p1!!.workspaceId)
+        assertEquals("inv_42", p1.inviteId)
+        assertEquals(secret, p1.secret)
+        assertEquals("Alpha", p1.workspaceNameHint)
+        assertEquals("Alice", p1.inviterHint)
+        assertFalse(p1.toString().contains(secret))
+
+        val pending = p1.toPendingInvite()
+        assertFalse(pending.toString().contains(secret))
+
+        val appLink = "https://lody.ai/acme-org/invite/inv_77#s=$secret&o=%7B%22k%22%3A1%7D"
+        val p2 = E2eeInviteLinks.parse(appLink)
+        assertNotNull(p2)
+        assertEquals("acme-org", p2!!.workspaceSlug)
+        assertEquals("inv_77", p2.inviteId)
+        assertEquals(secret, p2.secret)
+        assertEquals("""{"k":1}""", p2.offerJson)
+        assertFalse(p2.toString().contains(secret))
+        assertFalse(p2.toString().contains("""{"k":1}"""))
+
+        val joinLink = "https://lody.ai/join/inv_88#s=$secret"
+        val p3 = E2eeInviteLinks.parse(joinLink)
+        assertNotNull(p3)
+        assertEquals("inv_88", p3!!.inviteId)
+
+        for (bad in listOf(
+            "lody://invite/inv_1", // missing #s=
+            "lody://invite/inv_1#s=", // blank secret
+            "https://evil.example/invite/inv_1#s=$secret",
+            "http://lody.ai/invite/inv_1#s=$secret",
+            "https://lody.ai:8443/invite/inv_1#s=$secret",
+            "https://user:pass@lody.ai/invite/inv_1#s=$secret",
+            "lody://invite/..#s=$secret",
+        )) {
+            assertNull("Expected rejection for $bad", E2eeInviteLinks.parse(bad))
+        }
+
+        val sanitized = E2eeInviteLinks.redactForLog(url1)
+        assertFalse(sanitized.contains(secret))
+        assertTrue(sanitized.contains("<redacted>"))
+    }
+
+    @Test
+    fun redactionStripsSensitiveCodesFragmentsAndSafetyNumbers() {
+        val raw = "Error opening lody://pair/$sampleCode and https://lody.ai/invite/i1#s=top_secret_val safety 12345 67890"
+        val sanitized = E2eeRedaction.sanitize(raw).orEmpty()
+        assertFalse(sanitized.contains(sampleCode))
+        assertFalse(sanitized.contains("top_secret_val"))
+        assertFalse(sanitized.contains("12345 67890"))
+    }
+
+    @Test
+    fun qrCodeMatrixEncodesAndDecodesPairingUriRoundTrip() {
+        val uri = E2eePairingLinks.buildPairingUri(sampleCode)
+        val matrix = QrCodeMatrix.encode(uri, margin = 4)
+        assertNotNull(matrix)
+        val side = matrix!!.size
+        val scale = 4
+        val width = side * scale
+        val height = side * scale
+        val luminance = ByteArray(width * height) { 0xFF.toByte() }
+        for (y in 0 until side) {
+            for (x in 0 until side) {
+                val pixel = if (matrix[x, y]) 0x00.toByte() else 0xFF.toByte()
+                for (dy in 0 until scale) {
+                    for (dx in 0 until scale) {
+                        luminance[(y * scale + dy) * width + (x * scale + dx)] = pixel
+                    }
+                }
+            }
+        }
+        val decoded = QrCodeMatrix.decodeFromLuminance(luminance, width, height)
+        assertEquals(uri, decoded)
+        val parsed = E2eePairingLinks.parseQrOrManualInput(decoded)
+        assertEquals(sampleCode, parsed?.code)
+    }
+}

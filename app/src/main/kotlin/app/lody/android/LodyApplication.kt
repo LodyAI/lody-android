@@ -2,20 +2,64 @@ package app.lody.android
 
 import android.app.Application
 import androidx.lifecycle.ProcessLifecycleOwner
-import app.lody.android.runtime.*
-import app.lody.android.auth.*
-import app.lody.android.catalog.CatalogRepository
+import app.lody.android.auth.AccountController
+import app.lody.android.auth.BrowserAuthStore
+import app.lody.android.auth.CloudAuthHttp
+import app.lody.android.auth.KeystoreCredentialStore
+import app.lody.android.auth.OkHttpAuthTransport
+import app.lody.android.auth.StreamsGrantCache
+import app.lody.android.auth.WorkspaceContentMode
+import app.lody.android.auth.WorkspaceMemberStore
+import app.lody.android.auth.WorkspaceMembers
+import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.catalog.AtomicCatalogStore
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.MutableStateFlow
+import app.lody.android.catalog.CatalogRepository
+import app.lody.android.chat.ModeAwareSessionFileReader
+import app.lody.android.chat.SessionAttachmentUploads
+import app.lody.android.chat.SessionFileHttp
 import app.lody.android.cloud.NetworkAvailability
+import app.lody.android.e2ee.AndroidKeystoreKekCustody
+import app.lody.android.e2ee.AndroidPasskeyBridge
+import app.lody.android.e2ee.E2eeSessionStore
+import app.lody.android.e2ee.ForegroundActivityTracker
+import app.lody.android.runtime.BillingProvider
+import app.lody.android.runtime.CloudRuntime
+import app.lody.android.runtime.ConnectionTrace
+import app.lody.android.runtime.GrantProvider
+import app.lody.android.runtime.MachineTokenProvider
+import app.lody.android.runtime.ReadOnlyCloudRuntime
+import app.lody.android.runtime.RuntimeErrorCategory
+import app.lody.android.runtime.RuntimeException
+import app.lody.android.runtime.RuntimeFault
+import app.lody.android.runtime.RuntimeLifecycle
+import app.lody.android.runtime.RuntimeOwner
+import app.lody.android.runtime.RuntimeResult
+import app.lody.android.runtime.RuntimeScope
+import app.lody.android.runtime.RuntimeCommand
+import app.lody.android.runtime.ShortLivedGrant
+import app.lody.android.runtime.WebViewRuntime
+import app.lody.android.runtime.rust.RustCloudRuntime
+import app.lody.android.runtime.rust.RustRuntimePreferences
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
     @Volatile private var initializedImageLoader: coil3.ImageLoader? = null
 
     override fun newImageLoader(context: coil3.PlatformContext): coil3.ImageLoader =
-        app.lody.android.images.createLodyImageLoader(context, account).also { initializedImageLoader = it }
+        app.lody.android.images.createLodyImageLoader(
+            context = context,
+            account = account,
+            workspaceModePins = if (::workspaceModePins.isInitialized) workspaceModePins else null,
+            e2eeStore = if (::e2eeStore.isInitialized) e2eeStore else null,
+        ).also { initializedImageLoader = it }
+
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     /** Last accepted settings-page reads (display only), per account/workspace; cleared on logout. */
     lateinit var settingsCache: app.lody.android.home.SettingsSnapshotStore
         private set
@@ -26,6 +70,17 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
     lateinit var cloud: CatalogRepository
         private set
     lateinit var creation: app.lody.android.create.CreationService
+    internal lateinit var workspaceModePins: WorkspaceModePins
+        private set
+    internal lateinit var kekCustody: AndroidKeystoreKekCustody
+        private set
+    internal lateinit var passkeyBridge: AndroidPasskeyBridge
+        private set
+    internal lateinit var e2eeStore: E2eeSessionStore
+        private set
+    private val activityTracker = ForegroundActivityTracker()
+    private var runtimeLifecycle: RuntimeLifecycle? = null
+
     val sessionOutbox by lazy {
         app.lody.android.chat.SessionOutbox(
             this, applicationScope, cloud.state,
@@ -48,6 +103,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             },
         )
     }
+
     /** In-memory cache keeping active web and device previews alive across conversation switches; cleared on logout. */
     val previewCache by lazy { app.lody.android.chat.PreviewCache(applicationScope) }
     lateinit var pullRequests: app.lody.android.chat.PullRequestWriter
@@ -60,39 +116,61 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         private set
     lateinit var members: WorkspaceMembers
         private set
+
     /** The Projects tab's "+": add a local folder or a GitHub repository. */
     lateinit var projectAdding: app.lody.android.home.ProjectAdding
         private set
     lateinit var notifications: app.lody.android.notifications.PushNotifications
         private set
+    /** Notification subkeys of encrypted workspaces; empty until E2EE custody installs them. */
+    val sealedNotificationKeys: app.lody.android.notifications.SealedNotificationKeys by lazy { app.lody.android.notifications.KeystoreSealedNotificationKeys(this) }
     internal lateinit var liveActivities: app.lody.android.notifications.ConversationLiveActivities
         private set
     lateinit var telemetry: app.lody.android.cloud.MobileTelemetry
         private set
+
     /** Pending external or in-app conversation link waiting for auth/workspace/catalog readiness. */
     val pendingSessionLinks = MutableStateFlow<app.lody.android.home.SessionAppLink?>(null)
+
     /** The Schedules tab's reads and owner writes through the shared runtime. */
     lateinit var schedules: app.lody.android.schedules.ScheduleService
         private set
+
     /** Today daily outline notes service (plaintext workspaces only). */
     lateinit var today: app.lody.android.today.TodayService
         private set
     private lateinit var todaySnapshots: app.lody.android.today.TodaySnapshotStore
     private var prepared: Pair<RuntimeScope, ShortLivedGrant>? = null
-    private lateinit var memberCache: app.lody.android.auth.WorkspaceMemberStore
+    private lateinit var memberCache: WorkspaceMemberStore
     private val machineRequestTokens by lazy { app.lody.android.cloud.MachineRequestTokens() }
     internal val convexCloud by lazy { app.lody.android.cloud.ConvexCloud() }
     internal val workspaceBilling by lazy { app.lody.android.cloud.WorkspaceBilling(convexCloud) }
+
+    /**
+     * Backend cutover (`D1`): uses [RustCloudRuntime] by default whenever native
+     * `liblody_mobile_uniffi` is loaded and Developer WebView fallback is OFF, avoiding any
+     * startup offscreen `NetworkRuntime.html` WebView. Falls back cleanly in standalone CI
+     * (no `.so` packaged) or when the Developer fallback switch is enabled.
+     */
+    protected open fun useRustRuntime(): Boolean = RustRuntimePreferences.shouldUseRust(this)
+
     protected open fun createRuntime(scope: RuntimeScope): CloudRuntime {
+        if (useRustRuntime()) {
+            return createRustRuntime(scope)
+        }
         val ready = prepared?.takeIf { it.first == scope }
         if (ready != null) {
             prepared = null
             return ReadOnlyCloudRuntime(this, scope, ready.second, GrantProvider { key ->
                 try { account.grant(key, allowCached = false) }
-                catch (error: AuthFailure) { throw app.lody.android.runtime.RuntimeException(RuntimeFault(error.code, if (error.code == "network_unavailable") RuntimeErrorCategory.NETWORK else RuntimeErrorCategory.AUTH)) }
-            }, app.lody.android.runtime.MachineTokenProvider { key, operation, intent ->
+                catch (error: app.lody.android.auth.AuthFailure) {
+                    throw RuntimeException(
+                        RuntimeFault(error.code, if (error.code == "network_unavailable") RuntimeErrorCategory.NETWORK else RuntimeErrorCategory.AUTH),
+                    )
+                }
+            }, MachineTokenProvider { key, operation, intent ->
                 account.withVerifiedAccount(key) { credential -> machineRequestTokens.mint(credential, key, operation, intent) }
-            }, app.lody.android.runtime.BillingProvider { key ->
+            }, BillingProvider { key ->
                 account.withVerifiedAccount(key) { credential -> workspaceBilling.entitlement(credential, key.workspaceId) }
             }, workspaceReadOnly = { key ->
                 // The cached member list's own role; a role change applies from the next runtime start.
@@ -101,10 +179,47 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         }
         return createOfflineRuntime(scope)
     }
+
+    protected open fun createRustRuntime(scope: RuntimeScope): CloudRuntime = RustCloudRuntime(
+        context = this,
+        scope = scope,
+        workspaceModePins = workspaceModePins,
+        e2eeStore = e2eeStore,
+        kekCustody = kekCustody,
+        passkeyBridge = passkeyBridge,
+        activityTracker = activityTracker,
+        authTokenProvider = {
+            account.authSnapshot()?.takeIf { it.accountId == scope.accountId }?.token
+        },
+        billing = BillingProvider { key ->
+            account.withVerifiedWorkspace(key, requirePlaintext = false) { credential ->
+                workspaceBilling.entitlement(credential, key.workspaceId)
+            }
+        },
+    )
+
+    // Legacy WebView fallback boundary: retained only for standalone CI builds without `.so`
+    // and Developer fallback until 1.0 real-device Rust interoperability sign-off.
     protected open fun createOfflineRuntime(scope: RuntimeScope): CloudRuntime = WebViewRuntime(this, scope)
-    protected open fun admitRuntime(scope: RuntimeScope) { account.requirePlaintext(scope) }
+
+    protected open fun admitRuntime(scope: RuntimeScope) {
+        if (useRustRuntime()) {
+            account.requireRuntimeAllowed(scope)
+        } else {
+            account.requirePlaintext(scope)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        registerActivityLifecycleCallbacks(activityTracker)
+        workspaceModePins = WorkspaceModePins(
+            java.io.File(noBackupFilesDir, "workspace-modes" + BackendEnvironment.storageSuffix + ".json"),
+        )
+        kekCustody = AndroidKeystoreKekCustody(this)
+        passkeyBridge = AndroidPasskeyBridge()
+        e2eeStore = E2eeSessionStore(workspaceModePins)
+
         runtimeOwner = RuntimeOwner(::createRuntime, Dispatchers.Main.immediate, ::admitRuntime)
         val cache = AtomicCatalogStore(this)
         memberCache = cache
@@ -133,23 +248,49 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         pullRequestDetails = app.lody.android.chat.PullRequestDetailsReader { scope, repo, number ->
             account.withVerifiedAccount(scope) { credential -> writes.details(credential, scope.workspaceId, repo, number) }
         }
-        val uploads = app.lody.android.chat.SessionAttachmentUploads(contentResolver)
+        val uploads = SessionAttachmentUploads(contentResolver)
         attachments = app.lody.android.chat.AttachmentUploader { scope, sessionId, items ->
-            account.withVerifiedAccount(scope) { credential -> uploads.upload(credential.token, scope.workspaceId, sessionId, items) }
+            val mode = workspaceModePins.mode(scope.workspaceId)
+            uploads.uploadForWorkspace(
+                mode = mode,
+                workspace = scope.workspaceId,
+                session = sessionId,
+                items = items,
+                plaintextTokenProvider = {
+                    account.withVerifiedAccount(scope) { credential -> credential.token }
+                },
+                e2eeReady = { e2eeStore.isReady(scope.workspaceId) },
+                pins = workspaceModePins,
+                attachmentTokenProvider = { forceRefresh ->
+                    e2eeStore.resolveAttachmentToken(scope.workspaceId, forceRefresh = forceRefresh)
+                },
+            )
         }
-        val fileReads = app.lody.android.chat.SessionFileHttp()
-        sessionFiles = app.lody.android.chat.SessionFileReader { scope, sessionId, file, directory ->
-            account.withVerifiedAccount(scope) { credential -> fileReads.download(credential.token, scope.workspaceId, file.storageSessionId ?: sessionId, file, directory) }
-        }
-        val workspaceModePins = WorkspaceModePins(java.io.File(noBackupFilesDir, "workspace-modes" + BackendEnvironment.storageSuffix + ".json"))
+        sessionFiles = ModeAwareSessionFileReader(
+            workspaceMode = workspaceModePins::mode,
+            pins = workspaceModePins,
+            e2eeReady = { wsId -> e2eeStore.isReady(wsId) },
+            attachmentTokenProvider = { wsId, forceRefresh ->
+                e2eeStore.resolveAttachmentToken(wsId, forceRefresh = forceRefresh)
+            },
+            plaintextTokenProvider = { scope ->
+                account.withVerifiedAccount(scope) { credential -> credential.token }
+            },
+            plaintextHttp = SessionFileHttp(),
+        )
         val credentialStore = KeystoreCredentialStore(this)
         account = AccountController(CloudAuthHttp(workspaceModePins, OkHttpAuthTransport()), credentialStore, applicationScope, cache) {
+            // D3=3A: lock E2EE runtime on logout / account switch / expired auth; NEVER delete KEK or WorkspaceModePins.
+            try { e2eeStore.lockAll("account_changed") } catch (c: CancellationException) { throw c } catch (_: Exception) {}
+            try { runtimeOwner.lockE2ee(null, "account_changed") } catch (c: CancellationException) { throw c } catch (_: Exception) {}
+            e2eeStore.clearAll()
             if (::notifications.isInitialized) notifications.clear()
+            sealedNotificationKeys.clear()
             if (::liveActivities.isInitialized) liveActivities.clear()
             if (::telemetry.isInitialized) telemetry.clear()
             pendingSessionLinks.value = null
             app.lody.android.chat.ComposerDrafts.clear(this)
-            app.lody.android.chat.SessionAttachmentUploads.clearImports(this)
+            SessionAttachmentUploads.clearImports(this)
             app.lody.android.chat.ChatShareImageExporter.clearCache(this)
             initializedImageLoader?.memoryCache?.clear()
             app.lody.android.home.AIUsageState.clearCache()
@@ -159,6 +300,10 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             previewCache.clearAll()
             prepared = null
             cloud.disconnect()
+        }
+        e2eeStore.onHardLockRequested = { workspaceId, reason ->
+            initializedImageLoader?.memoryCache?.clear()
+            runtimeOwner.lockE2ee(workspaceId, reason)
         }
         account.onClearLocal = {
             try {
@@ -177,16 +322,23 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         app.lody.android.chat.ChatShareImageExporter.pruneStaleCache(this)
         account.browserStore = BrowserAuthStore(KeystoreCredentialStore(this, "browser-auth"))
         account.grantCache = StreamsGrantCache(KeystoreCredentialStore(this, "streams-grant"))
-        members = WorkspaceMembers(cache, account::members)
+        members = app.lody.android.auth.WorkspaceMembers(cache, account::members)
         projectAdding = app.lody.android.home.LiveProjectAdding(runtimeOwner, account, app.lody.android.chat.GitHubHttpClient())
         schedules = app.lody.android.schedules.RuntimeScheduleService(runtimeOwner, scheduleCache)
         todaySnapshots = app.lody.android.today.AtomicTodaySnapshotStore(this) { workspaceId ->
-            account.state.value.account?.workspaces?.firstOrNull { it.id == workspaceId }?.contentMode == WorkspaceContentMode.PLAINTEXT
+            workspaceModePins.allowsPlaintextOnlyFeature(workspaceId) &&
+                account.state.value.account?.workspaces?.firstOrNull { it.id == workspaceId }?.contentMode == WorkspaceContentMode.PLAINTEXT
         }
         today = app.lody.android.today.RuntimeTodayService(runtimeOwner, account, todaySnapshots)
-        cloud = CatalogRepository(account, runtimeOwner, applicationScope, cache) { scope, grant -> prepared = scope to grant }
+        cloud = CatalogRepository(
+            account = account,
+            owner = runtimeOwner,
+            tasks = applicationScope,
+            store = cache,
+            allowEncryptedRuntime = { useRustRuntime() },
+        ) { scope, grant -> prepared = scope to grant }
         // Keep the copies a restored pending turn still needs; only unreferenced ones expire.
-        app.lody.android.chat.SessionAttachmentUploads.pruneStaleImports(this, sessionOutbox.referencedImports())
+        SessionAttachmentUploads.pruneStaleImports(this, sessionOutbox.referencedImports())
         notifications = app.lody.android.notifications.PushNotifications(this, account, applicationScope)
         liveActivities = app.lody.android.notifications.ConversationLiveActivities(
             storage = app.lody.android.notifications.SharedPrefsLiveActivityStorage(this),
@@ -205,12 +357,23 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         notifications.onProviderConfirmed = { direct -> liveActivities.onConfirmedProviderChanged(direct) }
         liveActivities.startObserving()
         telemetry = app.lody.android.cloud.MobileTelemetry(this, account, applicationScope)
+        val lifecycle = RuntimeLifecycle(
+            owner = runtimeOwner,
+            tasks = applicationScope,
+            networks = NetworkAvailability(this).available,
+        ) {
+            ConnectionTrace.mark("network_validated")
+            cloud.networkAvailable()
+        }
+        runtimeLifecycle = lifecycle
         ProcessLifecycleOwner.get().lifecycle.addObserver(notifications)
         ProcessLifecycleOwner.get().lifecycle.addObserver(liveActivities)
         ProcessLifecycleOwner.get().lifecycle.addObserver(telemetry)
-        ProcessLifecycleOwner.get().lifecycle.addObserver(RuntimeLifecycle(runtimeOwner, applicationScope, NetworkAvailability(this).available) {
-            ConnectionTrace.mark("network_validated")
-            cloud.networkAvailable()
-        })
+        ProcessLifecycleOwner.get().lifecycle.addObserver(lifecycle)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        runtimeLifecycle?.onTrimMemory(level)
     }
 }

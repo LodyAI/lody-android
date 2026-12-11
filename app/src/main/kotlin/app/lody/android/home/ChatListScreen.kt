@@ -305,6 +305,11 @@ fun ChatListScreen(
     onConsumedExternalTodayTarget: () -> Unit = {},
     /** Type-safe host mode: either a full compact tab host or a regular-width Chats sidebar. */
     hostMode: HomeListHostMode,
+    e2eeWorkspaceState: app.lody.android.e2ee.E2eeWorkspaceState? = null,
+    onE2eeUnlockRecovery: () -> Unit = {},
+    onE2eePairDevice: (app.lody.android.e2ee.pairing.E2eePairingRole) -> Unit = {},
+    onE2eeReplaceCheckpoint: () -> Unit = {},
+    onE2eeRetry: () -> Unit = {},
 ) {
     val colors = LodyTheme.colors
     val sidebarHost = hostMode as? HomeListHostMode.RegularSidebar
@@ -676,7 +681,11 @@ fun ChatListScreen(
                         onOpenSettings = sidebarHost.onOpenSettings,
                         addsSchedule = addsSchedule,
                         onCreate = {
-                            if (state.workspaces.firstOrNull { it.id == state.workspaceId }?.contentMode != app.lody.android.auth.WorkspaceContentMode.PLAINTEXT) {
+                            val activeWs = state.workspaces.firstOrNull { it.id == state.workspaceId }
+                            val allowsCreate = activeWs?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT ||
+                                (activeWs?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE &&
+                                    e2eeWorkspaceState?.kind == app.lody.android.e2ee.E2eeWorkspaceStateKind.READY)
+                            if (!allowsCreate) {
                                 notice(state.placeholder)
                             } else if (addsSchedule) {
                                 sidebarHost.onNewSchedule()
@@ -698,7 +707,13 @@ fun ChatListScreen(
                             } else setTab(next)
                         },
                         adds = adds,
-                        onCreate = { if (state.workspaces.firstOrNull { it.id == state.workspaceId }?.contentMode != app.lody.android.auth.WorkspaceContentMode.PLAINTEXT) notice(state.placeholder) else if (adds) scheduleEditor = ScheduleEditorTarget.New else onNewChat() },
+                        onCreate = {
+                            val activeWs = state.workspaces.firstOrNull { it.id == state.workspaceId }
+                            val allowsCreate = activeWs?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT ||
+                                (activeWs?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE &&
+                                    e2eeWorkspaceState?.kind == app.lody.android.e2ee.E2eeWorkspaceStateKind.READY)
+                            if (!allowsCreate) notice(state.placeholder) else if (adds) scheduleEditor = ScheduleEditorTarget.New else onNewChat()
+                        },
                     )
                 }
             }
@@ -709,11 +724,41 @@ fun ChatListScreen(
         // floating over that list stays outside the source subtree and samples the list.
         when {
             tab == HomeTab.Today && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE -> {
+                val gateState = e2eeWorkspaceState ?: app.lody.android.e2ee.E2eeWorkspaceState(
+                    selectedWorkspace.id,
+                    app.lody.android.e2ee.E2eeWorkspaceStateKind.LOCKED,
+                )
                 Box(Modifier.fillMaxSize().padding(padding).lodyBackdropSource(backdrop)) {
-                    app.lody.android.today.TodayE2eeLockScreen()
+                    app.lody.android.today.TodayE2eeLockScreen(
+                        e2eeState = gateState,
+                        workspaceName = selectedWorkspace.name,
+                        onUnlockWithRecovery = onE2eeUnlockRecovery,
+                        onPairDevice = { onE2eePairDevice(app.lody.android.e2ee.pairing.E2eePairingRole.Requester) },
+                        onReplaceCheckpoint = onE2eeReplaceCheckpoint,
+                        onRetry = onE2eeRetry,
+                    )
                 }
             }
-            tab != HomeTab.Settings && selectedWorkspace?.contentMode != app.lody.android.auth.WorkspaceContentMode.PLAINTEXT -> {
+            tab != HomeTab.Settings && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE &&
+                e2eeWorkspaceState?.kind != app.lody.android.e2ee.E2eeWorkspaceStateKind.READY -> {
+                val gateState = e2eeWorkspaceState ?: app.lody.android.e2ee.E2eeWorkspaceState(
+                    selectedWorkspace.id,
+                    app.lody.android.e2ee.E2eeWorkspaceStateKind.LOCKED,
+                )
+                Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+                    app.lody.android.e2ee.gate.E2eeGateStateView(
+                        state = gateState,
+                        workspaceName = selectedWorkspace.name,
+                        contentPadding = padding,
+                        onUnlockWithRecovery = onE2eeUnlockRecovery,
+                        onPairDevice = { onE2eePairDevice(app.lody.android.e2ee.pairing.E2eePairingRole.Requester) },
+                        onReplaceCheckpoint = onE2eeReplaceCheckpoint,
+                        onRetry = onE2eeRetry,
+                    )
+                }
+            }
+            tab != HomeTab.Settings && selectedWorkspace?.contentMode != app.lody.android.auth.WorkspaceContentMode.PLAINTEXT &&
+                selectedWorkspace?.contentMode != app.lody.android.auth.WorkspaceContentMode.E2EE -> {
                 WorkspaceUnavailablePlaceholder(
                     placeholder = state.placeholder,
                     workspace = selectedWorkspace,

@@ -1270,7 +1270,27 @@ private fun TodayTopBar(
 }
 
 @Composable
-fun TodayE2eeLockScreen(colors: TodayColors = TodayPalette.current()) {
+fun TodayE2eeLockScreen(
+    colors: TodayColors = TodayPalette.current(),
+    e2eeState: app.lody.android.e2ee.E2eeWorkspaceState? = null,
+    workspaceName: String? = null,
+    onUnlockWithRecovery: () -> Unit = {},
+    onPairDevice: () -> Unit = {},
+    onReplaceCheckpoint: () -> Unit = {},
+    onRetry: () -> Unit = {},
+) {
+    if (e2eeState != null) {
+        app.lody.android.e2ee.gate.E2eeGateStateView(
+            state = e2eeState,
+            workspaceName = workspaceName,
+            todayContext = true,
+            onUnlockWithRecovery = onUnlockWithRecovery,
+            onPairDevice = onPairDevice,
+            onReplaceCheckpoint = onReplaceCheckpoint,
+            onRetry = onRetry,
+        )
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
