@@ -161,4 +161,59 @@ class MessageQuotesTest {
 
         assertNull(MessageQuotes.findSource(entries, beforeEntryId = "u-2", snapshot = "Missing passage"))
     }
+
+    @Test fun findSourceLocatesProposedPlanAndCarriedSwitchModePlan() {
+        val who = TurnIdentity("User")
+        val separatePlanMd = "## Phase 1\n\nUpdate quote navigation.\n\n## Phase 2\n\nExpand clamped plan cards."
+        val carriedPlanMd = "## Migration Plan\n\nKeep fallback sheet for missing sources."
+        val separateItems = listOf(
+            TurnItem.ProposedPlan("plan-1", separatePlanMd),
+            TurnItem.Tool("switch-1", "switch_mode", "Plan approval", "completed", plan = "Ignored duplicate plan"),
+        )
+        val planEntry = ChatEntry.Assistant(
+            id = "a-plan",
+            layout = TurnLayout.build("a-plan", separateItems, finished = true),
+            prose = mapOf(
+                "plan-1" to MarkdownBlocks(MarkdownBlockSplitter.split(separatePlanMd), streaming = false),
+            ),
+            who = who,
+        )
+        val carriedItems = listOf(
+            TurnItem.Tool("switch-2", "switch_mode", "Plan approval", "completed", plan = carriedPlanMd),
+        )
+        val switchPlanEntry = ChatEntry.Assistant(
+            id = "a-switch",
+            layout = TurnLayout.build("a-switch", carriedItems, finished = true),
+            prose = mapOf(
+                "switch-2" to MarkdownBlocks(MarkdownBlockSplitter.split(carriedPlanMd), streaming = false),
+            ),
+            who = who,
+        )
+        val after = ChatEntry.User("u-after", "Follow up", who)
+        val entries = listOf<ChatEntry>(planEntry, switchPlanEntry, after)
+
+        assertEquals(
+            MessageQuotes.SourceTarget(
+                rowKey = "a-plan:content:plan-1#3",
+                expandWorkedKey = null,
+                scrollRowKey = "a-plan:content:plan-1",
+                expandPlanKey = "a-plan:content:plan-1",
+            ),
+            MessageQuotes.findSource(entries, beforeEntryId = "u-after", snapshot = "Expand clamped plan cards."),
+        )
+
+        // When a turn has a separate ProposedPlan, the suppressed carried plan on switch_mode is skipped.
+        assertNull(MessageQuotes.findSource(entries, beforeEntryId = "u-after", snapshot = "Ignored duplicate plan"))
+
+        // Without a separate ProposedPlan, a carried switch_mode plan resolves and expands its plan card.
+        assertEquals(
+            MessageQuotes.SourceTarget(
+                rowKey = "a-switch:content:switch-2#1",
+                expandWorkedKey = null,
+                scrollRowKey = "a-switch:content:switch-2",
+                expandPlanKey = "a-switch:content:switch-2",
+            ),
+            MessageQuotes.findSource(entries, beforeEntryId = "u-after", snapshot = "Keep fallback sheet for missing sources."),
+        )
+    }
 }

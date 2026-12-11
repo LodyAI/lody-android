@@ -213,14 +213,15 @@ internal object MessageQuotes {
     /**
      * A located quote origin in the transcript: [rowKey] identifies the highlighted block or entry
      * (e.g. `turn:content:item#2`, `turn:content:item`, or a user entry id), [expandWorkedKey]
-     * names any collapsed "Worked for …" disclosure that hides it, and [scrollRowKey] gives the
-     * enclosing LazyColumn item key when a finished multi-block answer shares one `markdown-run`
-     * row (`#0`).
+     * names any collapsed "Worked for …" disclosure that hides it, [scrollRowKey] gives the
+     * enclosing LazyColumn item key when a finished multi-block answer or plan shares one row,
+     * and [expandPlanKey] names a clamped plan card to expand before aligning.
      */
     data class SourceTarget(
         val rowKey: String,
         val expandWorkedKey: String? = null,
         val scrollRowKey: String = rowKey,
+        val expandPlanKey: String? = null,
     )
 
     private val markdownLinkRegex = Regex("""\[([^\]]+)\]\([^)]+\)""")
@@ -268,32 +269,81 @@ internal object MessageQuotes {
                     fun scanBlocks(blocks: List<TurnLayout.Block>, expandWorkedKey: String?): SourceTarget? {
                         for (blockIndex in blocks.size - 1 downTo 0) {
                             val block = blocks[blockIndex] as? TurnLayout.Content ?: continue
-                            val textItem = block.item as? TurnItem.Text ?: continue
-                            val rendered = entry.prose[textItem.id]?.blocks.orEmpty()
-                            for (partIndex in rendered.size - 1 downTo 0) {
-                                if (matchesSnapshot(rendered[partIndex], needleRaw, needlePlain, isMarkdown = true)) {
-                                    return SourceTarget(
-                                        rowKey = "${block.key}#$partIndex",
-                                        expandWorkedKey = expandWorkedKey,
-                                        scrollRowKey = "${block.key}#0",
-                                    )
+                            when (val item = block.item) {
+                                is TurnItem.Text -> {
+                                    val rendered = entry.prose[item.id]?.blocks.orEmpty()
+                                    for (partIndex in rendered.size - 1 downTo 0) {
+                                        if (matchesSnapshot(rendered[partIndex], needleRaw, needlePlain, isMarkdown = true)) {
+                                            return SourceTarget(
+                                                rowKey = "${block.key}#$partIndex",
+                                                expandWorkedKey = expandWorkedKey,
+                                                scrollRowKey = "${block.key}#0",
+                                            )
+                                        }
+                                    }
+                                    if (rendered.size > 1 && matchesSnapshot(rendered.joinToString("\n\n"), needleRaw, needlePlain, isMarkdown = true)) {
+                                        return SourceTarget(
+                                            rowKey = block.key,
+                                            expandWorkedKey = expandWorkedKey,
+                                            scrollRowKey = "${block.key}#0",
+                                        )
+                                    }
+                                    if (matchesSnapshot(item.text, needleRaw, needlePlain, isMarkdown = true)) {
+                                        val rowKey = when {
+                                            rendered.size > 1 -> block.key
+                                            rendered.size == 1 -> "${block.key}#0"
+                                            else -> block.key
+                                        }
+                                        val scrollKey = if (rendered.isNotEmpty()) "${block.key}#0" else block.key
+                                        return SourceTarget(rowKey, expandWorkedKey, scrollRowKey = scrollKey)
+                                    }
                                 }
-                            }
-                            if (rendered.size > 1 && matchesSnapshot(rendered.joinToString("\n\n"), needleRaw, needlePlain, isMarkdown = true)) {
-                                return SourceTarget(
-                                    rowKey = block.key,
-                                    expandWorkedKey = expandWorkedKey,
-                                    scrollRowKey = "${block.key}#0",
-                                )
-                            }
-                            if (matchesSnapshot(textItem.text, needleRaw, needlePlain, isMarkdown = true)) {
-                                val rowKey = when {
-                                    rendered.size > 1 -> block.key
-                                    rendered.size == 1 -> "${block.key}#0"
-                                    else -> block.key
+                                is TurnItem.ProposedPlan -> {
+                                    val parts = entry.prose[item.id]?.blocks ?: listOf(item.markdown)
+                                    for (partIndex in parts.size - 1 downTo 0) {
+                                        if (matchesSnapshot(parts[partIndex], needleRaw, needlePlain, isMarkdown = true)) {
+                                            return SourceTarget(
+                                                rowKey = "${block.key}#$partIndex",
+                                                expandWorkedKey = expandWorkedKey,
+                                                scrollRowKey = block.key,
+                                                expandPlanKey = block.key,
+                                            )
+                                        }
+                                    }
+                                    if (matchesSnapshot(item.markdown, needleRaw, needlePlain, isMarkdown = true)) {
+                                        return SourceTarget(
+                                            rowKey = block.key,
+                                            expandWorkedKey = expandWorkedKey,
+                                            scrollRowKey = block.key,
+                                            expandPlanKey = block.key,
+                                        )
+                                    }
                                 }
-                                val scrollKey = if (rendered.isNotEmpty()) "${block.key}#0" else block.key
-                                return SourceTarget(rowKey, expandWorkedKey, scrollRowKey = scrollKey)
+                                is TurnItem.Tool -> {
+                                    val carriedPlan = item.plan?.takeIf {
+                                        item.kind == "switch_mode" && !entry.layout.separatePlan && it.isNotBlank()
+                                    } ?: continue
+                                    val parts = entry.prose[item.id]?.blocks ?: listOf(carriedPlan)
+                                    for (partIndex in parts.size - 1 downTo 0) {
+                                        if (matchesSnapshot(parts[partIndex], needleRaw, needlePlain, isMarkdown = true)) {
+                                            return SourceTarget(
+                                                rowKey = "${block.key}#$partIndex",
+                                                expandWorkedKey = expandWorkedKey,
+                                                scrollRowKey = block.key,
+                                                expandPlanKey = block.key,
+                                            )
+                                        }
+                                    }
+                                    if (matchesSnapshot(carriedPlan, needleRaw, needlePlain, isMarkdown = true)) {
+                                        return SourceTarget(
+                                            rowKey = block.key,
+                                            expandWorkedKey = expandWorkedKey,
+                                            scrollRowKey = block.key,
+                                            expandPlanKey = block.key,
+                                        )
+                                    }
+                                }
+                                else -> continue
                             }
                         }
                         val textBlocks = blocks.mapNotNull { block ->

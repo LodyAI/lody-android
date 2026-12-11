@@ -1,7 +1,9 @@
 package app.lody.android.chat
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,9 +32,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -52,6 +57,7 @@ import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyStroke
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.runtime.TurnItem
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 /** A history plan clamps to this height; the header opens it in full. */
@@ -125,6 +131,21 @@ private fun PlanCard(
 ) {
     val colors = LodyTheme.colors
     val shape = RoundedCornerShape(LodyRadius.xl)
+    val activeHighlight = LocalQuoteHighlightKey.current
+    val bounds = LocalQuoteSubBlockBounds.current
+    val cardHighlighted = activeHighlight == stateKey
+    val hasPartHighlight = activeHighlight?.startsWith("$stateKey#") == true
+    val cardHighlightTint by animateColorAsState(
+        targetValue = if (cardHighlighted) colors.accentSubtle else Color.Transparent,
+        animationSpec = tween(durationMillis = if (cardHighlighted) 180 else 500),
+        label = "quoteHighlightPlan",
+    )
+    var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val trackCard = if (hasPartHighlight && bounds != null) {
+        Modifier.onGloballyPositioned { cardCoords = it }
+    } else {
+        Modifier
+    }
     // Opened while the reader decided: it does not collapse under them once answered (web).
     var held by remember(stateKey) { mutableStateOf(false) }
     SideEffect { if (defaultOpen) held = true }
@@ -136,9 +157,11 @@ private fun PlanCard(
     Column(
         modifier
             .fillMaxWidth()
+            .then(trackCard)
             .padding(horizontal = TranscriptMargin)
             .padding(bottom = LodySpacing.md)
             .background(colors.bgRaised, shape)
+            .background(cardHighlightTint, shape)
             .border(LodyStroke.default, colors.borderSubtle, shape)
             .animateContentSize(),
     ) {
@@ -171,8 +194,35 @@ private fun PlanCard(
                     val parts = blocks?.blocks ?: listOf(markdown)
                     parts.forEachIndexed { index, text ->
                         val spacing = markdownBlockSpacing(parts, index, trailingBottomDp = 12)
+                        val partKey = "$stateKey#$index"
+                        val partHighlighted = activeHighlight == partKey
+                        val partHighlightTint by animateColorAsState(
+                            targetValue = if (partHighlighted) colors.accentSubtle else Color.Transparent,
+                            animationSpec = tween(durationMillis = if (partHighlighted) 180 else 500),
+                            label = "quoteHighlightPlanPart",
+                        )
+                        val trackPart = if (partHighlighted && bounds != null) {
+                            Modifier.onGloballyPositioned { coords ->
+                                val parent = cardCoords
+                                if (parent != null && parent.isAttached && coords.isAttached) {
+                                    bounds.record(
+                                        blockKey = partKey,
+                                        topInRowPx = parent.localPositionOf(coords, Offset.Zero).y.roundToInt(),
+                                        heightPx = coords.size.height,
+                                    )
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
                         key(index) {
-                            QuotableSelection(Modifier.padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)) { MarkdownBlock(text) }
+                            QuotableSelection(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .then(trackPart)
+                                    .padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)
+                                    .background(partHighlightTint, RoundedCornerShape(LodyRadius.sm)),
+                            ) { MarkdownBlock(text) }
                         }
                     }
                 }

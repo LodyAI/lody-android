@@ -789,12 +789,16 @@ fun ChatTranscript(
                 anchorRestorer.clear()
                 followState.handle(TranscriptFollowState.Event.Pause)
                 following = followState.follows
-                val needsExpandWorked = target.expandWorkedKey != null && open[target.expandWorkedKey] != true
-                if (needsExpandWorked && target.expandWorkedKey != null) open[target.expandWorkedKey] = true
-                val isUserTarget = target.expandWorkedKey == null && entriesSnapshot.any { it is ChatEntry.User && it.id == target.rowKey }
+                val workedKey = target.expandWorkedKey
+                val needsExpandWorked = workedKey != null && open[workedKey] != true
+                if (needsExpandWorked) open[workedKey] = true
+                val planKey = target.expandPlanKey
+                val needsExpandPlan = planKey != null && open[planKey] != true
+                if (needsExpandPlan) open[planKey] = true
+                val isUserTarget = target.expandWorkedKey == null && target.expandPlanKey == null && entriesSnapshot.any { it is ChatEntry.User && it.id == target.rowKey }
                 if (isUserTarget) quoteExpandTarget = target.rowKey to serial
                 historyScope.launch {
-                    if (needsExpandWorked || isUserTarget) withFrameNanos { }
+                    if (needsExpandWorked || needsExpandPlan || isUserTarget) withFrameNanos { }
                     if (quoteJumpSerial != serial) return@launch
                     fun resolveScrollRow(): Pair<Any, Int> {
                         val direct = keys.indexOf(target.rowKey)
@@ -825,13 +829,13 @@ fun ChatTranscript(
                             if (quoteJumpSerial != serial) return@launch
                             withFrameNanos { }
                             if (quoteJumpSerial != serial) return@launch
-                            if (isUserTarget) {
+                            if (isUserTarget || needsExpandPlan) {
                                 withFrameNanos { }
                                 if (quoteJumpSerial != serial) return@launch
                             }
                             layout = state.layoutInfo
                             row = layout.visibleItemsInfo.firstOrNull { it.key == resolvedKey }
-                        } else if (isSubBlock && quoteSubBlockBounds.read(target.rowKey) == null) {
+                        } else if ((isSubBlock && quoteSubBlockBounds.read(target.rowKey) == null) || isUserTarget || needsExpandPlan) {
                             withFrameNanos { }
                             if (quoteJumpSerial != serial) return@launch
                             layout = state.layoutInfo
