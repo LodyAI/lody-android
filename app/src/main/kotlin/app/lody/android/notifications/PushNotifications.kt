@@ -29,6 +29,7 @@ class PushNotifications(private val context: Context, private val account: Accou
     val status = mutableStatus.asStateFlow()
     private val mutableClick = MutableStateFlow<PushRoute?>(null)
     val click = mutableClick.asStateFlow()
+    internal var onProviderConfirmed: ((Boolean) -> Unit)? = null
     private val binding = PushBinding(object : PushDevice {
         override fun oneSignal(userId: String?) {
             if (userId == null) { OneSignal.User.pushSubscription.optOut(); OneSignal.logout() }
@@ -62,6 +63,7 @@ class PushNotifications(private val context: Context, private val account: Accou
                 .setProjectId(BuildConfig.FIREBASE_PROJECT_ID).setGcmSenderId(BuildConfig.FIREBASE_SENDER_ID).build())
         }
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("lody", "Lody", NotificationManager.IMPORTANCE_DEFAULT))
+        ensureLiveActivityChannel(context)
         OneSignal.Debug.logLevel = LogLevel.NONE
         OneSignal.initWithContext(context, BuildConfig.ONESIGNAL_APP_ID)
         binding.detach() // Never retain the previous process's identity before auth restoration.
@@ -108,6 +110,7 @@ class PushNotifications(private val context: Context, private val account: Accou
                     binding.refresh(user, cloud.session(credential))
                 }
                 mutableStatus.value = if (binding.direct) "self_hosted" else "onesignal"
+                onProviderConfirmed?.invoke(binding.direct)
             } catch (_: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 mutableStatus.value = "unavailable"

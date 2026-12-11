@@ -8,6 +8,7 @@ object AppPreferences {
     const val GUIDE = "guide"
     private const val FILE = "lody.preferences"
     private const val QUEUED = "queuedMessageBehavior"
+    private const val LIVE_ACTIVITIES = "liveActivitiesEnabled"
 
     fun queuedMessageBehavior(context: Context): String =
         if (context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(QUEUED, QUEUE) == GUIDE) GUIDE else QUEUE
@@ -15,5 +16,13 @@ object AppPreferences {
     fun saveQueuedMessageBehavior(context: Context, value: String) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
             .putString(QUEUED, if (value == GUIDE) GUIDE else QUEUE).apply()
+    }
+
+    fun liveActivitiesEnabled(context: Context): Boolean =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(LIVE_ACTIVITIES, true)
+
+    fun saveLiveActivitiesEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putBoolean(LIVE_ACTIVITIES, enabled).apply()
     }
 }

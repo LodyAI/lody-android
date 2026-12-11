@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <queries>
         <intent>
@@ -25,6 +26,8 @@
         <service android:name="app.lody.android.notifications.LodyMessagingService" android:exported="false">
             <intent-filter android:priority="10"><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
         </service>
+        <receiver android:name="app.lody.android.notifications.LiveActivityPermissionReceiver" android:exported="false" />
+        <receiver android:name="app.lody.android.notifications.LiveActivityDismissReceiver" android:exported="false" />
         <!-- Conversation images handed to Copy and Share; see res/xml/shared_images.xml. -->
         <provider
             android:name="androidx.core.content.FileProvider"

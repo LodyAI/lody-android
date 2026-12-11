@@ -17,6 +17,13 @@ class LodyMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         if (message.data.containsKey("custom")) return
         val app = application as LodyApplication
+        if (message.data["type"] == "live_activity") {
+            app.applicationScope.launch {
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return@launch
+                app.liveActivities.onRemotePush(message.data)
+            }
+            return
+        }
         app.applicationScope.launch {
             if (!app.notifications.canDisplayDirect()) return@launch
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return@launch
