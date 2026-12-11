@@ -91,6 +91,111 @@
       "result": "DeleteSessionResult",
       "timeoutMs": 45000
     },
+    "e2eeAutoPair": {
+      "params": "E2eeAutoPairParams",
+      "result": "E2eeAutoPairResult",
+      "timeoutMs": 30000
+    },
+    "e2eeCreateWorkspace": {
+      "params": "E2eeCreateWorkspaceParams",
+      "result": "E2eeCreateWorkspaceResult",
+      "timeoutMs": 90000
+    },
+    "e2eeInviteCreate": {
+      "params": "E2eeInviteCreateParams",
+      "result": "E2eeInviteCreateResult",
+      "timeoutMs": 45000
+    },
+    "e2eeInviteDecide": {
+      "params": "E2eeInviteDecideParams",
+      "result": "E2eeInviteDecideResult",
+      "timeoutMs": 60000
+    },
+    "e2eeInviteJoin": {
+      "params": "E2eeInviteJoinParams",
+      "result": "E2eeInviteJoinResult",
+      "timeoutMs": 60000
+    },
+    "e2eeInviteListPending": {
+      "params": "E2eeInviteListPendingParams",
+      "result": "E2eeInviteListPendingResult",
+      "timeoutMs": 30000
+    },
+    "e2eeInviteRevoke": {
+      "params": "E2eeInviteRevokeParams",
+      "result": "E2eeInviteRevokeResult",
+      "timeoutMs": 30000
+    },
+    "e2eeMachineOffer": {
+      "params": "E2eeMachineOfferParams",
+      "result": "E2eeMachineOfferResult",
+      "timeoutMs": 45000
+    },
+    "e2eeMachineSharingList": {
+      "params": "E2eeMachineSharingListParams",
+      "result": "E2eeMachineSharingListResult",
+      "timeoutMs": 30000
+    },
+    "e2eeMachineSharingUpdate": {
+      "params": "E2eeMachineSharingUpdateParams",
+      "result": "E2eeMachineSharingUpdateResult",
+      "timeoutMs": 60000
+    },
+    "e2eeManageAction": {
+      "params": "E2eeManageActionParams",
+      "result": "E2eeManageActionResult",
+      "timeoutMs": 90000
+    },
+    "e2eeManageList": {
+      "params": "E2eeManageListParams",
+      "result": "E2eeManageListResult",
+      "timeoutMs": 30000
+    },
+    "e2eeMemberRetire": {
+      "params": "E2eeMemberRetireParams",
+      "result": "E2eeMemberRetireResult",
+      "timeoutMs": 30000
+    },
+    "e2eePairApprove": {
+      "params": "E2eePairApproveParams",
+      "result": "E2eePairApproveResult",
+      "timeoutMs": 60000
+    },
+    "e2eePairListPending": {
+      "params": "E2eePairListPendingParams",
+      "result": "E2eePairListPendingResult",
+      "timeoutMs": 30000
+    },
+    "e2eePairPoll": {
+      "params": "E2eePairPollParams",
+      "result": "E2eePairPollResult",
+      "timeoutMs": 30000
+    },
+    "e2eePairStart": {
+      "params": "E2eePairStartParams",
+      "result": "E2eePairStartResult",
+      "timeoutMs": 45000
+    },
+    "e2eeRecovery": {
+      "params": "E2eeRecoveryParams",
+      "result": "E2eeRecoveryResult",
+      "timeoutMs": 90000
+    },
+    "e2eeRefresh": {
+      "params": "E2eeStatusParams",
+      "result": "E2eeStateEvent",
+      "timeoutMs": 60000
+    },
+    "e2eeReplaceCheckpoint": {
+      "params": "E2eeReplaceCheckpointParams",
+      "result": "E2eeReplaceCheckpointResult",
+      "timeoutMs": 90000
+    },
+    "e2eeStatus": {
+      "params": "E2eeStatusParams",
+      "result": "E2eeStateEvent",
+      "timeoutMs": 15000
+    },
     "editSession": {
       "params": "EditSessionParams",
       "result": "EditSessionResult",
@@ -156,6 +261,11 @@
       "result": "LocalProjectsResult",
       "timeoutMs": 130000
     },
+    "machineSettings": {
+      "params": "MachineSettingsParams",
+      "result": "MachineSettingsResult",
+      "timeoutMs": 45000
+    },
     "manageMessageQueue": {
       "params": "ManageMessageQueueParams",
       "result": "ManageMessageQueueResult",
@@ -201,6 +311,11 @@
       "params": "ProjectGroupsParams",
       "result": "ProjectGroupsResult",
       "timeoutMs": 45000
+    },
+    "projectSettings": {
+      "params": "ProjectSettingsParams",
+      "result": "ProjectSettingsResult",
+      "timeoutMs": 360000
     },
     "promptShortcuts": {
       "params": "PromptShortcutsParams",
@@ -365,6 +480,31 @@
     }
   },
   "hostCalls": {
+    "e2eeAttachmentBlob": {
+      "params": "E2eeAttachmentBlobParams",
+      "result": "E2eeAttachmentBlobResult",
+      "timeoutMs": 120000
+    },
+    "e2eeCloud": {
+      "params": "E2eeCloudParams",
+      "result": "E2eeCloudResult",
+      "timeoutMs": 45000
+    },
+    "e2eeCustody": {
+      "params": "E2eeCustodyParams",
+      "result": "E2eeCustodyResult",
+      "timeoutMs": 15000
+    },
+    "e2eePasskey": {
+      "params": "E2eePasskeyParams",
+      "result": "E2eePasskeyResult",
+      "timeoutMs": 120000
+    },
+    "e2eeSaveFile": {
+      "params": "E2eeSaveFileParams",
+      "result": "E2eeSaveFileResult",
+      "timeoutMs": 600000
+    },
     "githubMentions": {
       "params": "GitHubMentionsParams",
       "result": "GitHubMentionsResult",
@@ -391,6 +531,7 @@
     "catalog": "CatalogEvent",
     "creationOptionsChanged": "Empty",
     "diagnostic": "DiagnosticEvent",
+    "e2eeStateChanged": "E2eeStateEvent",
     "machinePresence": "MachinePresence",
     "mcpCatalogChanged": "Empty",
     "session": "SessionEvent",
@@ -1217,6 +1358,27 @@
         }
       ]
     },
+    "AgentSessionDefaults": {
+      "type": "object",
+      "properties": {
+        "modelId": { "type": "string" },
+        "modeId": { "type": "string" },
+        "configOptionValues": {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": {}
+        },
+        "modelConfigOptionValues": {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": {
+            "type": "object",
+            "propertyNames": { "type": "string" },
+            "additionalProperties": {}
+          }
+        }
+      }
+    },
     "AndroidEmulatorControlParams": {
       "type": "object",
       "properties": {
@@ -1392,6 +1554,15 @@
           "type": "array",
           "items": { "$ref": "ConfigOption" }
         },
+        "modelConfigOptions": {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": {
+            "type": "array",
+            "items": { "$ref": "ConfigOption" }
+          }
+        },
+        "sessionDefaults": { "$ref": "AgentSessionDefaults" },
         "steer": { "type": "boolean" }
       },
       "required": [
@@ -1745,7 +1916,12 @@
         "free_session_turn_limit_reached",
         "metadata_not_ready",
         "machine_not_ready",
-        "connection_switched"
+        "connection_switched",
+        "machine_unavailable",
+        "agent_unavailable",
+        "project_unavailable",
+        "project_group_unavailable",
+        "branch_required"
       ]
     },
     "CreateSessionResult": {
@@ -1964,6 +2140,1058 @@
         "truncated": { "type": "boolean" }
       },
       "required": ["entries", "truncated"]
+    },
+    "E2eeAccountPairingPendingSummary": {
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "minLength": 1 },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "declined", "expired"]
+        },
+        "deviceName": { "type": "string" },
+        "approximateLocation": { "type": "string" },
+        "requestedAt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expiresAt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "requestId",
+        "status",
+        "deviceName",
+        "requestedAt",
+        "expiresAt"
+      ]
+    },
+    "E2eeAttachmentBlobParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "operation": { "type": "string", "const": "upload" },
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "sessionId": { "type": "string", "minLength": 1 },
+            "localUri": { "type": "string", "minLength": 1 },
+            "kind": { "type": "string", "enum": ["image", "file"] },
+            "fileName": { "type": "string", "minLength": 1 },
+            "mimeType": { "type": "string", "minLength": 1 },
+            "attachmentToken": { "type": "string", "minLength": 1 }
+          },
+          "required": [
+            "operation",
+            "workspaceId",
+            "sessionId",
+            "localUri",
+            "kind",
+            "fileName",
+            "mimeType"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": { "type": "string", "const": "download" },
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "sessionId": { "type": "string", "minLength": 1 },
+            "manifest": { "$ref": "E2eeAttachmentManifest" },
+            "attachmentToken": { "type": "string", "minLength": 1 }
+          },
+          "required": ["operation", "workspaceId", "sessionId", "manifest"]
+        }
+      ]
+    },
+    "E2eeAttachmentBlobResult": {
+      "type": "object",
+      "properties": {
+        "manifest": { "$ref": "E2eeAttachmentManifest" },
+        "sha256": { "type": "string" },
+        "localUri": { "type": "string" }
+      }
+    },
+    "E2eeAttachmentManifest": {
+      "type": "object",
+      "properties": {
+        "v": { "type": "integer", "minimum": 1, "maximum": 1 },
+        "key": { "type": "string", "minLength": 1 },
+        "resourceId": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["image", "file"] },
+        "sizeBytes": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "parts": {
+          "minItems": 1,
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      },
+      "required": [
+        "v",
+        "key",
+        "resourceId",
+        "kind",
+        "sizeBytes",
+        "fileName",
+        "mimeType",
+        "parts"
+      ]
+    },
+    "E2eeAutoPairParams": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "enum": ["announce", "pending", "poll", "respond"]
+        },
+        "id": { "type": "string", "minLength": 1 },
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "genesisHash": { "type": "string", "minLength": 1 },
+        "deviceName": { "type": "string" },
+        "terminal": {
+          "type": "string",
+          "enum": ["approved", "declined", "cancelled"]
+        }
+      },
+      "required": ["operation"]
+    },
+    "E2eeAutoPairRecord": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "genesisHash": { "type": "string", "minLength": 1 },
+        "deviceName": { "type": "string" },
+        "expiresAt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "state": {
+          "type": "string",
+          "enum": ["pending", "approved", "declined", "cancelled"]
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "genesisHash",
+        "deviceName",
+        "expiresAt",
+        "state"
+      ]
+    },
+    "E2eeAutoPairResult": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "id": { "type": "string" },
+        "state": {
+          "type": "string",
+          "enum": ["pending", "approved", "declined", "cancelled"]
+        },
+        "records": {
+          "type": "array",
+          "items": { "$ref": "E2eeAutoPairRecord" }
+        },
+        "errorCode": { "type": "string" }
+      },
+      "required": ["ok"]
+    },
+    "E2eeCloudParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "transport": { "type": "string", "const": "convex" },
+            "kind": {
+              "type": "string",
+              "enum": ["query", "mutation", "action"]
+            },
+            "path": { "type": "string", "minLength": 1 },
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "args": {
+              "type": "object",
+              "propertyNames": { "type": "string" },
+              "additionalProperties": {}
+            }
+          },
+          "required": ["transport", "kind", "path", "args"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "transport": { "type": "string", "const": "snapshot" },
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "stateDigest": { "type": "string", "minLength": 1 },
+            "target": { "type": "string", "enum": ["manifest", "chunk"] },
+            "chunkIndex": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "credential": { "type": "string", "minLength": 1 }
+          },
+          "required": ["transport", "workspaceId", "stateDigest", "target"]
+        }
+      ]
+    },
+    "E2eeCloudResult": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "status": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "value": {},
+        "bodyBase64": { "type": "string" },
+        "contentLength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "contentEncoding": { "type": "string" },
+        "errorCode": { "type": "string" }
+      },
+      "required": ["ok"]
+    },
+    "E2eeCreateWorkspaceParams": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "slug": { "type": "string", "minLength": 1 },
+        "recoveryPassword": { "type": "string" }
+      },
+      "required": ["name"]
+    },
+    "E2eeCreateWorkspaceResult": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "genesisHash": { "type": "string", "minLength": 1 },
+        "deviceId": { "type": "string", "minLength": 1 },
+        "safetyNumber": { "type": "string", "minLength": 1 },
+        "recoveryBundleJson": { "type": "string" },
+        "recoveryFileName": { "type": "string" }
+      },
+      "required": ["workspaceId", "genesisHash", "deviceId", "safetyNumber"]
+    },
+    "E2eeCustodyParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "operation": { "type": "string", "const": "getOrCreateKek" },
+            "accountId": { "type": "string", "minLength": 1 }
+          },
+          "required": ["operation", "accountId"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": { "type": "string", "const": "readSlot" },
+            "accountId": { "type": "string", "minLength": 1 },
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "slot": { "type": "string", "minLength": 1 }
+          },
+          "required": ["operation", "accountId", "slot"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": { "type": "string", "const": "writeSlot" },
+            "accountId": { "type": "string", "minLength": 1 },
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "slot": { "type": "string", "minLength": 1 },
+            "dataBase64": { "type": "string" }
+          },
+          "required": ["operation", "accountId", "slot", "dataBase64"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": { "type": "string", "const": "deleteSlot" },
+            "accountId": { "type": "string", "minLength": 1 },
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "slot": { "type": "string", "minLength": 1 }
+          },
+          "required": ["operation", "accountId", "slot"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": { "type": "string", "const": "clearScope" },
+            "accountId": { "type": "string", "minLength": 1 },
+            "workspaceId": { "type": "string", "minLength": 1 }
+          },
+          "required": ["operation", "accountId"]
+        }
+      ]
+    },
+    "E2eeCustodyResult": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "keyBase64": { "type": "string" },
+        "dataBase64": { "type": "string" }
+      },
+      "required": ["ok"]
+    },
+    "E2eeDeviceProfile": {
+      "type": "object",
+      "properties": {
+        "client": {
+          "type": "string",
+          "enum": ["mobile", "desktop", "daemon", "web"]
+        },
+        "name": { "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1 },
+        "os": { "type": "string", "minLength": 1 },
+        "osVersion": { "type": "string", "minLength": 1 },
+        "appVersion": { "type": "string", "minLength": 1 }
+      },
+      "required": ["client"]
+    },
+    "E2eeDeviceSummary": {
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1 },
+        "accountId": { "type": "string", "minLength": 1 },
+        "label": { "type": "string" },
+        "kind": {
+          "type": "string",
+          "enum": ["desktop", "mobile", "machine", "web", "unknown"]
+        },
+        "isCurrent": { "type": "boolean" },
+        "revoked": { "type": "boolean" },
+        "safetyNumber": { "type": "string", "minLength": 1 }
+      },
+      "required": [
+        "deviceId",
+        "accountId",
+        "label",
+        "kind",
+        "isCurrent",
+        "revoked",
+        "safetyNumber"
+      ]
+    },
+    "E2eeInviteCreateParams": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["member", "admin"] }
+      },
+      "required": ["workspaceId", "role"]
+    },
+    "E2eeInviteCreateResult": {
+      "type": "object",
+      "properties": {
+        "invitationId": { "type": "string", "minLength": 1 },
+        "inviteUrl": { "type": "string", "minLength": 1 },
+        "shareSecret": { "type": "string", "minLength": 1 },
+        "expiresAt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": ["invitationId", "inviteUrl", "shareSecret", "expiresAt"]
+    },
+    "E2eeInviteDecideParams": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "requestId": { "type": "string", "minLength": 1 },
+        "approve": { "type": "boolean" },
+        "confirmedSafetyNumber": { "type": "string" }
+      },
+      "required": ["workspaceId", "requestId", "approve"]
+    },
+    "E2eeInviteDecideResult": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "status": { "type": "string", "minLength": 1 }
+      },
+      "required": ["ok", "status"]
+    },
+    "E2eeInviteJoinParams": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "inviteToken": { "type": "string", "minLength": 1 },
+        "memberOffer": { "type": "string", "minLength": 1 },
+        "shareSecret": { "type": "string", "minLength": 1 },
+        "deviceLabel": { "type": "string" }
+      }
+    },
+    "E2eeInviteJoinResult": {
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "minLength": 1 },
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "status": { "type": "string", "minLength": 1 },
+        "safetyNumber": { "type": "string" }
+      },
+      "required": ["requestId", "workspaceId", "status"]
+    },
+    "E2eeInviteListPendingParams": {
+      "type": "object",
+      "properties": { "workspaceId": { "type": "string", "minLength": 1 } },
+      "required": ["workspaceId"]
+    },
+    "E2eeInviteListPendingResult": {
+      "type": "object",
+      "properties": {
+        "requests": {
+          "type": "array",
+          "items": { "$ref": "E2eePendingJoinRequest" }
+        }
+      },
+      "required": ["requests"]
+    },
+    "E2eeInviteRevokeParams": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "token": { "type": "string", "minLength": 1 }
+      },
+      "required": ["workspaceId", "token"]
+    },
+    "E2eeInviteRevokeResult": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "revoked": { "type": "boolean" }
+      },
+      "required": ["ok", "revoked"]
+    },
+    "E2eeMachineOfferParams": {
+      "type": "object",
+      "properties": {
+        "operation": { "type": "string", "enum": ["create", "poll", "cancel"] },
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "offerId": { "type": "string", "minLength": 1 },
+        "label": { "type": "string" },
+        "deploymentUrl": { "type": "string" },
+        "ingressUrl": { "type": "string" }
+      },
+      "required": ["operation", "workspaceId"]
+    },
+    "E2eeMachineOfferResult": {
+      "type": "object",
+      "properties": {
+        "offerId": { "type": "string" },
+        "cliCommand": { "type": "string" },
+        "claimSecret": { "type": "string" },
+        "status": { "type": "string", "minLength": 1 },
+        "machineId": { "type": "string" },
+        "machineName": { "type": "string" },
+        "autoApproved": { "type": "boolean" }
+      },
+      "required": ["status"]
+    },
+    "E2eeMachineSharingListParams": {
+      "type": "object",
+      "properties": { "workspaceId": { "type": "string", "minLength": 1 } },
+      "required": ["workspaceId"]
+    },
+    "E2eeMachineSharingListResult": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "policies": {
+          "type": "array",
+          "items": { "$ref": "E2eeMachineSharingPolicySummary" }
+        }
+      },
+      "required": ["workspaceId", "policies"]
+    },
+    "E2eeMachineSharingPolicySummary": {
+      "type": "object",
+      "properties": {
+        "machineId": { "type": "string", "minLength": 1 },
+        "ownerMembershipId": { "type": "string", "minLength": 1 },
+        "isOwner": { "type": "boolean" },
+        "generation": { "type": "string", "minLength": 1 },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sharedWithTeam": { "type": "boolean" },
+        "projects": { "type": "array", "items": { "type": "string" } },
+        "signerRevoked": { "type": "boolean" },
+        "needsReSign": { "type": "boolean" },
+        "removed": { "type": "boolean" }
+      },
+      "required": [
+        "machineId",
+        "ownerMembershipId",
+        "isOwner",
+        "generation",
+        "revision",
+        "sharedWithTeam",
+        "projects",
+        "signerRevoked",
+        "needsReSign",
+        "removed"
+      ]
+    },
+    "E2eeMachineSharingUpdateParams": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "machineId": { "type": "string", "minLength": 1 },
+        "sharedWithTeam": { "type": "boolean" },
+        "projects": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["workspaceId", "machineId", "sharedWithTeam"]
+    },
+    "E2eeMachineSharingUpdateResult": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "status": { "type": "string", "minLength": 1 },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "errorCode": { "type": "string" }
+      },
+      "required": ["ok", "status"]
+    },
+    "E2eeMailboxDeliverySummary": {
+      "type": "object",
+      "properties": {
+        "installed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "pending": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "needsRepair": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": ["installed", "pending", "needsRepair"]
+    },
+    "E2eeManageActionParams": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "action": {
+          "type": "string",
+          "enum": [
+            "revoke_device",
+            "revoke_member",
+            "rotate_epoch",
+            "delete_workspace"
+          ]
+        },
+        "targetId": { "type": "string", "minLength": 1 }
+      },
+      "required": ["workspaceId", "action"]
+    },
+    "E2eeManageActionResult": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "status": { "type": "string", "minLength": 1 }
+      },
+      "required": ["ok", "status"]
+    },
+    "E2eeManageListParams": {
+      "type": "object",
+      "properties": { "workspaceId": { "type": "string", "minLength": 1 } },
+      "required": ["workspaceId"]
+    },
+    "E2eeManageListResult": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "genesisHash": { "type": "string", "minLength": 1 },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "ownDeviceId": { "type": "string", "minLength": 1 },
+        "safetyNumber": { "type": "string", "minLength": 1 },
+        "devices": {
+          "type": "array",
+          "items": { "$ref": "E2eeDeviceSummary" }
+        },
+        "members": {
+          "type": "array",
+          "items": { "$ref": "E2eeMemberSummary" }
+        },
+        "deliverySummary": { "$ref": "E2eeMailboxDeliverySummary" }
+      },
+      "required": [
+        "workspaceId",
+        "genesisHash",
+        "epoch",
+        "ownDeviceId",
+        "safetyNumber",
+        "devices",
+        "members"
+      ]
+    },
+    "E2eeMemberRetireParams": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "token": { "type": "string", "minLength": 1 },
+        "keyPackageHex": { "type": "string", "minLength": 1 }
+      },
+      "required": ["workspaceId"]
+    },
+    "E2eeMemberRetireResult": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "state": { "type": "string", "minLength": 1 }
+      },
+      "required": ["ok", "state"]
+    },
+    "E2eeMemberSummary": {
+      "type": "object",
+      "properties": {
+        "accountId": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin", "member", "guest"]
+        },
+        "deviceCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "revoked": { "type": "boolean" }
+      },
+      "required": ["accountId", "role", "deviceCount", "revoked"]
+    },
+    "E2eePairApproveParams": {
+      "type": "object",
+      "properties": {
+        "pairingSessionId": { "type": "string", "minLength": 1 },
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "approve": { "type": "boolean" },
+        "autoPairId": { "type": "string", "minLength": 1 }
+      },
+      "required": ["pairingSessionId", "approve"]
+    },
+    "E2eePairApproveResult": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "status": { "type": "string", "minLength": 1 }
+      },
+      "required": ["ok", "status"]
+    },
+    "E2eePairListPendingParams": { "type": "object", "properties": {} },
+    "E2eePairListPendingResult": {
+      "type": "object",
+      "properties": {
+        "requests": {
+          "type": "array",
+          "items": { "$ref": "E2eeAccountPairingPendingSummary" }
+        }
+      },
+      "required": ["requests"]
+    },
+    "E2eePairPollParams": {
+      "type": "object",
+      "properties": {
+        "pairingSessionId": { "type": "string", "minLength": 1 },
+        "workspaceId": { "type": "string", "minLength": 1 }
+      },
+      "required": ["pairingSessionId"]
+    },
+    "E2eePairPollResult": {
+      "type": "object",
+      "properties": {
+        "pairingSessionId": { "type": "string", "minLength": 1 },
+        "status": { "type": "string", "minLength": 1 },
+        "safetyNumber": { "type": "string" },
+        "deviceLabel": { "type": "string" },
+        "completedWorkspaceId": { "type": "string" },
+        "unfinishedWorkspaceIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "errorCode": { "type": "string" }
+      },
+      "required": ["pairingSessionId", "status"]
+    },
+    "E2eePairStartParams": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["requester", "approver"] },
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "pairingCode": { "type": "string" },
+        "deviceLabel": { "type": "string" }
+      },
+      "required": ["mode"]
+    },
+    "E2eePairStartResult": {
+      "type": "object",
+      "properties": {
+        "pairingSessionId": { "type": "string", "minLength": 1 },
+        "status": { "type": "string", "minLength": 1 },
+        "pairingCode": { "type": "string" },
+        "qrPayload": { "type": "string" },
+        "safetyNumber": { "type": "string" },
+        "deviceLabel": { "type": "string" }
+      },
+      "required": ["pairingSessionId", "status"]
+    },
+    "E2eePasskeyParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "operation": { "type": "string", "const": "available" }
+          },
+          "required": ["operation"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": { "type": "string", "const": "register" },
+            "rpId": { "type": "string", "minLength": 1 },
+            "userHandleBase64": { "type": "string", "minLength": 1 },
+            "userName": { "type": "string", "minLength": 1 },
+            "prfInputBase64": { "type": "string", "minLength": 1 },
+            "excludeCredentialIds": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          },
+          "required": [
+            "operation",
+            "rpId",
+            "userHandleBase64",
+            "userName",
+            "prfInputBase64",
+            "excludeCredentialIds"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": { "type": "string", "const": "authenticate" },
+            "rpId": { "type": "string", "minLength": 1 },
+            "prfInputBase64": { "type": "string", "minLength": 1 },
+            "allowCredentialIds": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          },
+          "required": [
+            "operation",
+            "rpId",
+            "prfInputBase64",
+            "allowCredentialIds"
+          ]
+        }
+      ]
+    },
+    "E2eePasskeyResult": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "available": { "type": "boolean" },
+        "credentialId": { "type": "string" },
+        "prfEnabled": { "type": "boolean" },
+        "userHandleBase64": { "type": "string" },
+        "userVerified": { "type": "boolean" },
+        "prfFirstBase64": { "type": "string" },
+        "errorCode": { "type": "string" }
+      },
+      "required": ["ok"]
+    },
+    "E2eePendingJoinRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "minLength": 1 },
+        "accountId": { "type": "string", "minLength": 1 },
+        "memberName": { "type": "string" },
+        "memberEmail": { "type": "string" },
+        "macStatus": {
+          "type": "string",
+          "enum": ["verified", "tampered", "unverified"]
+        },
+        "safetyNumber": { "type": "string", "minLength": 1 },
+        "createdAt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expiresAt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "requestId",
+        "accountId",
+        "macStatus",
+        "safetyNumber",
+        "createdAt",
+        "expiresAt"
+      ]
+    },
+    "E2eeRecoveryParams": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "enum": [
+            "export",
+            "verify",
+            "restore",
+            "vaultPlan",
+            "vaultSetup",
+            "vaultRestore",
+            "vaultListPasskeys",
+            "vaultAddPasskey",
+            "vaultRemovePasskey",
+            "vaultSetPassword",
+            "vaultRemovePassword",
+            "vaultSaveFile",
+            "vaultReplace",
+            "vaultContinueReplacement",
+            "vaultAbandonReplacement",
+            "vaultSecurityEvents"
+          ]
+        },
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "bundleJson": { "type": "string" },
+        "fileBase64": { "type": "string" },
+        "password": { "type": "string" },
+        "newPassword": { "type": "string" },
+        "method": { "type": "string", "enum": ["password", "file", "passkey"] },
+        "serviceLocator": { "type": "string", "minLength": 1 },
+        "passkeyLabel": { "type": "string" },
+        "entryId": { "type": "string" },
+        "compromised": { "type": "boolean" },
+        "cursor": { "type": "string" },
+        "limit": { "type": "integer", "exclusiveMinimum": 0, "maximum": 50 }
+      },
+      "required": ["operation"]
+    },
+    "E2eeRecoveryPasskeySummary": {
+      "type": "object",
+      "properties": {
+        "entryId": { "type": "string", "minLength": 1 },
+        "label": { "type": "string" }
+      },
+      "required": ["entryId", "label"]
+    },
+    "E2eeRecoveryResult": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "workspaceId": { "type": "string" },
+        "genesisHash": { "type": "string" },
+        "bundleJson": { "type": "string" },
+        "fileName": { "type": "string" },
+        "summary": { "type": "string" },
+        "errorCode": { "type": "string" },
+        "vaultPlan": { "$ref": "E2eeRecoveryVaultPlan" },
+        "restoredWorkspaceIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "backedUpWorkspaceIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "passkeys": {
+          "type": "array",
+          "items": { "$ref": "E2eeRecoveryPasskeySummary" }
+        },
+        "pendingPasskeyRemovals": {
+          "type": "array",
+          "items": { "$ref": "E2eeRecoveryPasskeySummary" }
+        },
+        "securityEvents": {
+          "type": "array",
+          "items": { "$ref": "E2eeSecurityEventSummary" }
+        },
+        "securityEventsDisabled": { "type": "boolean" },
+        "replacementOutcome": { "type": "string" },
+        "missingWorkspaceNames": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "required": ["ok"]
+    },
+    "E2eeRecoveryVaultPlan": {
+      "type": "object",
+      "properties": {
+        "hasVault": { "type": "boolean" },
+        "replacing": { "type": "boolean" },
+        "hasPassword": { "type": "boolean" },
+        "hasFile": { "type": "boolean" },
+        "passkeyCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "passkeyUnconfirmed": { "type": "boolean" },
+        "passkeySupported": { "type": "boolean" },
+        "vaultId": { "type": "string" },
+        "workspaces": {
+          "type": "array",
+          "items": { "$ref": "E2eeRecoveryVaultWorkspaceStatus" }
+        }
+      },
+      "required": [
+        "hasVault",
+        "replacing",
+        "hasPassword",
+        "hasFile",
+        "passkeyCount",
+        "workspaces"
+      ]
+    },
+    "E2eeRecoveryVaultWorkspaceStatus": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "genesisHash": { "type": "string" },
+        "covered": { "type": "boolean" },
+        "backedUp": { "type": "boolean" },
+        "backupMissing": { "type": "boolean" }
+      },
+      "required": ["workspaceId", "name", "covered", "backedUp"]
+    },
+    "E2eeReplaceCheckpointParams": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "pairingCode": { "type": "string" },
+        "recoveryBundleJson": { "type": "string" },
+        "password": { "type": "string" }
+      },
+      "required": ["workspaceId"]
+    },
+    "E2eeReplaceCheckpointResult": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "state": { "$ref": "E2eeWorkspaceStateKind" },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": ["ok", "state"]
+    },
+    "E2eeSaveFileParams": {
+      "type": "object",
+      "properties": {
+        "fileName": { "type": "string", "minLength": 1 },
+        "dataBase64": { "type": "string", "minLength": 1 }
+      },
+      "required": ["fileName", "dataBase64"]
+    },
+    "E2eeSaveFileResult": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "errorCode": { "type": "string" }
+      },
+      "required": ["ok"]
+    },
+    "E2eeSecurityEventSummary": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "personal_device_recovered",
+            "vault_replacement_reserved",
+            "vault_replacement_finished"
+          ]
+        },
+        "occurredAt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": ["kind", "occurredAt"]
+    },
+    "E2eeStateEvent": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "state": { "$ref": "E2eeWorkspaceStateKind" },
+        "genesisHash": { "type": "string" },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "deviceId": { "type": "string" },
+        "safetyNumber": { "type": "string" },
+        "reason": { "type": "string" },
+        "requiresRecovery": { "type": "boolean" }
+      },
+      "required": ["workspaceId", "state"]
+    },
+    "E2eeStatusParams": {
+      "type": "object",
+      "properties": { "workspaceId": { "type": "string", "minLength": 1 } },
+      "required": ["workspaceId"]
+    },
+    "E2eeWorkspaceStateKind": {
+      "type": "string",
+      "enum": [
+        "plaintext",
+        "unlocked",
+        "locked",
+        "awaiting_approval",
+        "awaiting_keys",
+        "revoked",
+        "upgrade_required",
+        "error"
+      ]
     },
     "EditAttachment": {
       "oneOf": [
@@ -2728,6 +3956,126 @@
       },
       "required": ["otherKeys", "capabilities"]
     },
+    "MachineSettingsAgent": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "cliType": { "type": "string" },
+        "agentType": { "type": "string" }
+      },
+      "required": ["id", "name"]
+    },
+    "MachineSettingsItem": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "os": { "type": "string" },
+        "cliVersion": { "type": "string" },
+        "ownerUserId": { "type": "string" },
+        "hostType": { "type": "string", "enum": ["personal", "cloud"] },
+        "online": { "type": "boolean" },
+        "projects": {
+          "type": "array",
+          "items": { "$ref": "MachineSettingsProject" }
+        },
+        "agents": {
+          "type": "array",
+          "items": { "$ref": "MachineSettingsAgent" }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "os",
+        "cliVersion",
+        "ownerUserId",
+        "hostType",
+        "online",
+        "projects",
+        "agents"
+      ]
+    },
+    "MachineSettingsParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "userId": { "type": "string" },
+            "action": { "type": "string", "const": "list" }
+          },
+          "required": ["workspaceId", "userId", "action"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "userId": { "type": "string" },
+            "action": { "type": "string", "const": "rename" },
+            "machineId": { "type": "string", "minLength": 1 },
+            "expectedName": { "type": "string" },
+            "name": { "type": "string", "minLength": 1, "maxLength": 200 }
+          },
+          "required": [
+            "workspaceId",
+            "userId",
+            "action",
+            "machineId",
+            "expectedName",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "userId": { "type": "string" },
+            "action": { "type": "string", "const": "remove" },
+            "machineId": { "type": "string", "minLength": 1 },
+            "allowAdmin": { "type": "boolean" }
+          },
+          "required": ["workspaceId", "userId", "action", "machineId"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "userId": { "type": "string" },
+            "action": { "type": "string", "const": "ping" },
+            "machineId": { "type": "string", "minLength": 1 }
+          },
+          "required": ["workspaceId", "userId", "action", "machineId"]
+        }
+      ]
+    },
+    "MachineSettingsProject": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "localProjectId": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "rootPath": { "type": "string" }
+      },
+      "required": ["id", "localProjectId", "name", "rootPath"]
+    },
+    "MachineSettingsResult": {
+      "type": "object",
+      "properties": {
+        "machines": {
+          "type": "array",
+          "items": { "$ref": "MachineSettingsItem" }
+        },
+        "presenceState": { "type": "string", "enum": ["live", "unknown"] },
+        "latencyMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": ["machines", "presenceState"]
+    },
     "ManageMessageQueueParams": {
       "oneOf": [
         {
@@ -3010,6 +4358,43 @@
       },
       "required": ["id", "machineId", "name", "rootPath"]
     },
+    "ProjectDefaultMcpServer": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "transport": { "type": "string", "enum": ["stdio", "http"] },
+        "description": { "type": "string" },
+        "connectionSummary": { "type": "string" },
+        "enabledByDefault": { "type": "boolean" },
+        "configured": { "type": "boolean" }
+      },
+      "required": ["id", "name", "transport", "enabledByDefault", "configured"]
+    },
+    "ProjectDefaultMcpState": {
+      "type": "object",
+      "properties": {
+        "servers": {
+          "type": "array",
+          "items": { "$ref": "ProjectDefaultMcpServer" }
+        },
+        "selectedIds": { "type": "array", "items": { "type": "string" } },
+        "customized": { "type": "boolean" },
+        "inheritingMachineDefault": { "type": "boolean" },
+        "canManage": { "type": "boolean" },
+        "readOnlyReason": {
+          "type": "string",
+          "enum": ["signed_out", "not_owner", "not_in_workspace", "no_project"]
+        }
+      },
+      "required": [
+        "servers",
+        "selectedIds",
+        "customized",
+        "inheritingMachineDefault",
+        "canManage"
+      ]
+    },
     "ProjectGroupItem": {
       "type": "object",
       "properties": {
@@ -3059,6 +4444,349 @@
         "groups": { "type": "array", "items": { "$ref": "ProjectGroupItem" } }
       },
       "required": ["groups"]
+    },
+    "ProjectHistoryItem": {
+      "type": "object",
+      "properties": {
+        "acpSessionId": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "importedSessionId": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["available", "imported", "sync_conflict"]
+        }
+      },
+      "required": ["acpSessionId", "title", "status"]
+    },
+    "ProjectHistoryProviderRef": {
+      "type": "object",
+      "properties": {
+        "cliType": { "type": "string", "minLength": 1 },
+        "agentType": { "type": "string", "minLength": 1 },
+        "agentConfigId": { "type": "string", "minLength": 1 }
+      },
+      "required": ["cliType", "agentType"]
+    },
+    "ProjectHistoryProviderState": {
+      "type": "object",
+      "properties": {
+        "providerKey": { "type": "string", "minLength": 1 },
+        "provider": { "$ref": "ProjectHistoryProviderRef" },
+        "label": { "type": "string" },
+        "canSync": { "type": "boolean" },
+        "lastListedAt": { "type": "number" },
+        "sessions": {
+          "type": "array",
+          "items": { "$ref": "ProjectHistoryItem" }
+        }
+      },
+      "required": ["providerKey", "provider", "label", "canSync", "sessions"]
+    },
+    "ProjectHistorySyncSummary": {
+      "type": "object",
+      "properties": {
+        "listed": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "imported": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "refreshed": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "conflicted": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "failures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "acpSessionId": { "type": "string" },
+              "message": { "type": "string" }
+            },
+            "required": ["acpSessionId", "message"]
+          }
+        }
+      },
+      "required": [
+        "listed",
+        "imported",
+        "refreshed",
+        "skipped",
+        "conflicted",
+        "failed",
+        "failures"
+      ]
+    },
+    "ProjectSettingsParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "userId": { "type": "string" },
+            "action": { "type": "string", "const": "getWorktree" },
+            "machineId": { "type": "string", "minLength": 1 },
+            "localProjectId": { "type": "string", "minLength": 1 }
+          },
+          "required": [
+            "workspaceId",
+            "userId",
+            "action",
+            "machineId",
+            "localProjectId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "userId": { "type": "string" },
+            "action": { "type": "string", "const": "setWorktree" },
+            "machineId": { "type": "string", "minLength": 1 },
+            "localProjectId": { "type": "string", "minLength": 1 },
+            "phase": { "type": "string", "enum": ["setup", "cleanup"] },
+            "config": { "$ref": "WorktreeScriptConfig" }
+          },
+          "required": [
+            "workspaceId",
+            "userId",
+            "action",
+            "machineId",
+            "localProjectId",
+            "phase",
+            "config"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "userId": { "type": "string" },
+            "action": { "type": "string", "const": "getDefaultMcp" },
+            "projectKind": { "type": "string", "enum": ["local", "github"] },
+            "machineId": { "type": "string" },
+            "localProjectId": { "type": "string" },
+            "repoFullName": { "type": "string" }
+          },
+          "required": ["workspaceId", "userId", "action", "projectKind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "userId": { "type": "string" },
+            "action": { "type": "string", "const": "setDefaultMcp" },
+            "projectKind": { "type": "string", "enum": ["local", "github"] },
+            "machineId": { "type": "string" },
+            "localProjectId": { "type": "string" },
+            "repoFullName": { "type": "string" },
+            "serverIds": { "type": "array", "items": { "type": "string" } }
+          },
+          "required": [
+            "workspaceId",
+            "userId",
+            "action",
+            "projectKind",
+            "serverIds"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "userId": { "type": "string" },
+            "action": { "type": "string", "const": "getHistory" },
+            "machineId": { "type": "string", "minLength": 1 },
+            "localProjectId": { "type": "string", "minLength": 1 }
+          },
+          "required": [
+            "workspaceId",
+            "userId",
+            "action",
+            "machineId",
+            "localProjectId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "userId": { "type": "string" },
+            "action": { "type": "string", "const": "syncHistory" },
+            "machineId": { "type": "string", "minLength": 1 },
+            "localProjectId": { "type": "string", "minLength": 1 },
+            "provider": { "$ref": "ProjectHistoryProviderRef" }
+          },
+          "required": [
+            "workspaceId",
+            "userId",
+            "action",
+            "machineId",
+            "localProjectId",
+            "provider"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "userId": { "type": "string" },
+            "action": { "type": "string", "const": "importHistory" },
+            "machineId": { "type": "string", "minLength": 1 },
+            "localProjectId": { "type": "string", "minLength": 1 },
+            "provider": { "$ref": "ProjectHistoryProviderRef" },
+            "acpSessionIds": {
+              "maxItems": 500,
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            }
+          },
+          "required": [
+            "workspaceId",
+            "userId",
+            "action",
+            "machineId",
+            "localProjectId",
+            "provider",
+            "acpSessionIds"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "userId": { "type": "string" },
+            "action": { "type": "string", "const": "resolveHistoryConflict" },
+            "machineId": { "type": "string", "minLength": 1 },
+            "localProjectId": { "type": "string", "minLength": 1 },
+            "provider": { "$ref": "ProjectHistoryProviderRef" },
+            "sessionId": { "type": "string", "minLength": 1 },
+            "acpSessionId": { "type": "string", "minLength": 1 }
+          },
+          "required": [
+            "workspaceId",
+            "userId",
+            "action",
+            "machineId",
+            "localProjectId",
+            "provider",
+            "sessionId",
+            "acpSessionId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "userId": { "type": "string" },
+            "action": { "type": "string", "const": "deleteLocalProject" },
+            "machineId": { "type": "string", "minLength": 1 },
+            "localProjectId": { "type": "string", "minLength": 1 },
+            "projectName": { "type": "string" },
+            "originalRootPath": { "type": "string" }
+          },
+          "required": [
+            "workspaceId",
+            "userId",
+            "action",
+            "machineId",
+            "localProjectId"
+          ]
+        }
+      ]
+    },
+    "ProjectSettingsResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "outcome": { "type": "string", "const": "worktree" },
+            "shell": { "type": "string", "enum": ["bash", "powershell"] },
+            "setup": { "$ref": "WorktreeScriptConfig" },
+            "cleanup": { "$ref": "WorktreeScriptConfig" }
+          },
+          "required": ["outcome", "shell", "setup", "cleanup"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outcome": { "type": "string", "const": "worktreeSaved" },
+            "phase": { "type": "string", "enum": ["setup", "cleanup"] },
+            "config": { "$ref": "WorktreeScriptConfig" }
+          },
+          "required": ["outcome", "phase", "config"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outcome": { "type": "string", "const": "defaultMcp" },
+            "state": { "$ref": "ProjectDefaultMcpState" }
+          },
+          "required": ["outcome", "state"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outcome": { "type": "string", "const": "history" },
+            "providers": {
+              "type": "array",
+              "items": { "$ref": "ProjectHistoryProviderState" }
+            }
+          },
+          "required": ["outcome", "providers"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outcome": { "type": "string", "const": "historySynced" },
+            "provider": { "$ref": "ProjectHistoryProviderState" }
+          },
+          "required": ["outcome", "provider"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outcome": { "type": "string", "const": "historyImported" },
+            "provider": { "$ref": "ProjectHistoryProviderState" },
+            "summary": { "$ref": "ProjectHistorySyncSummary" }
+          },
+          "required": ["outcome", "provider", "summary"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outcome": { "type": "string", "const": "historyConflictResolved" },
+            "provider": { "$ref": "ProjectHistoryProviderState" }
+          },
+          "required": ["outcome", "provider"]
+        },
+        {
+          "type": "object",
+          "properties": { "outcome": { "type": "string", "const": "deleted" } },
+          "required": ["outcome"]
+        }
+      ]
     },
     "PromptDiffLine": {
       "type": "object",
@@ -4992,7 +6720,11 @@
           "additionalProperties": { "type": "string" }
         },
         "workspaceReadOnly": { "type": "boolean" },
-        "nativeRepoStorage": { "type": "boolean" }
+        "nativeRepoStorage": { "type": "boolean" },
+        "workspaceMode": { "type": "string", "enum": ["plaintext", "e2ee"] },
+        "genesisHash": { "type": "string", "minLength": 1 },
+        "deviceProfile": { "$ref": "E2eeDeviceProfile" },
+        "serviceLocator": { "type": "string", "minLength": 1 }
       },
       "required": ["workspaceId", "userId", "active"]
     },
@@ -5904,6 +7636,18 @@
         "scope": { "$ref": "DiffScope" }
       },
       "required": ["sessionId"]
+    },
+    "WorktreeScriptConfig": {
+      "type": "object",
+      "properties": {
+        "bash": { "type": "string" },
+        "powershell": { "type": "string" },
+        "timeoutMs": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
     }
   }
 }

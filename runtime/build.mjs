@@ -45,6 +45,7 @@ for (const [location, info] of Object.entries(lock.packages)) {
  // These Loro Team packages declare MIT but their npm tarballs omit the text;
  // these are the canonical notices for those reviewed upstream packages.
  const fallbackLicenses = {
+   '@ipld/dag-cbor@10.0.2': path.join(root, 'vendor/licenses/ipld-dag-cbor-10.0.2-LICENSE.txt'),
    'loro-adaptors@0.6.1': path.join(root, 'vendor/licenses/loro-adaptors-0.6.1-LICENSE.txt'),
    'loro-mirror@2.3.2': path.join(root, 'vendor/licenses/loro-mirror-2.3.2-LICENSE.txt'),
    'loro-protocol@0.3.0': path.join(root, 'vendor/licenses/loro-protocol-0.3.0-LICENSE.txt'),

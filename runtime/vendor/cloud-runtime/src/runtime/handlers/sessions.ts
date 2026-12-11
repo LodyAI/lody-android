@@ -45,6 +45,8 @@ import {
   releaseDeletedSessions,
   respondPermission,
   sendTurn,
+  type PermissionIntentSigner,
+  type TurnIntentSigner,
 } from '../session';
 import { wakeSessionReads } from '../session-read';
 import {
@@ -52,6 +54,11 @@ import {
   type MetaReplica,
   type RuntimeContext,
 } from './context.ts';
+import {
+  computeContentDigestHex,
+  computePermissionResponseSubject,
+  computeTurnExecutionDigest,
+} from '../e2ee-transport.ts';
 import type { registerMentions } from './mentions.ts';
 
 const cleared = (value?: { value: string | null }) =>
@@ -63,7 +70,97 @@ export function registerSessions(
 ) {
   const { channel, state, getGrant } = ctx;
   let creating = false;
+  function requireWritableWorkspace(workspaceId: string) {
+    if (state.workspaceMode === 'e2ee') {
+      ctx.e2ee?.requireUnlocked(workspaceId);
+    }
+  }
+  async function signE2eeIntent(input: {
+    workspaceId: string;
+    targetMachineId: string;
+    scope: string;
+    messageId: string;
+    payload: unknown;
+    kind?: 1 | 2 | 3 | 4;
+  }): Promise<string | undefined> {
+    if (state.workspaceMode !== 'e2ee') return undefined;
+    requireWritableWorkspace(input.workspaceId);
+    if (!ctx.signIntent) {
+      throw new Error('e2ee_intent_signer_unavailable');
+    }
+    return ctx.signIntent({
+      workspaceId: input.workspaceId,
+      targetMachineId: input.targetMachineId,
+      scope: input.scope,
+      messageId: input.messageId,
+      contentDigest: computeContentDigestHex(
+        typeof input.payload === 'string'
+          ? input.payload
+          : JSON.stringify(input.payload),
+      ),
+      kind: input.kind,
+    });
+  }
+  const signTurnIntent: TurnIntentSigner = async (input) => {
+    if (state.workspaceMode !== 'e2ee') return undefined;
+    requireWritableWorkspace(input.workspaceId);
+    if (!ctx.signIntent) {
+      throw new Error('e2ee_intent_signer_unavailable');
+    }
+    const targetMachineId = input.targetMachineId.trim();
+    if (!targetMachineId) {
+      throw new Error('e2ee_intent_machine_missing');
+    }
+    const contentDigest = await computeTurnExecutionDigest({
+      inputConfig: input.inputConfig,
+      derivedFrom: input.derivedFrom,
+      scheduleRun: input.scheduleRun,
+    });
+    const signed = await ctx.signIntent({
+      workspaceId: input.workspaceId,
+      targetMachineId,
+      scope: input.sessionId,
+      messageId: input.userTurnId,
+      contentDigest,
+      kind: 1,
+    });
+    if (!signed) {
+      throw new Error('e2ee_intent_sign_failed');
+    }
+    return signed;
+  };
+  const signPermissionIntent: PermissionIntentSigner = async (input) => {
+    if (state.workspaceMode !== 'e2ee') return undefined;
+    requireWritableWorkspace(input.workspaceId);
+    if (!ctx.signIntent) {
+      throw new Error('e2ee_intent_signer_unavailable');
+    }
+    const targetMachineId = input.targetMachineId.trim();
+    if (!targetMachineId) {
+      throw new Error('e2ee_intent_machine_missing');
+    }
+    const subject = await computePermissionResponseSubject({
+      targetMachineId,
+      sessionId: input.sessionId,
+      requestId: input.requestId,
+      outcome: input.outcome,
+      toolCall: input.toolCall,
+    });
+    const signed = await ctx.signIntent({
+      workspaceId: input.workspaceId,
+      targetMachineId: subject.targetMachineId,
+      scope: subject.scope,
+      messageId: subject.messageId,
+      contentDigest: subject.contentDigest,
+      kind: subject.kind,
+    });
+    if (!signed) {
+      throw new Error('e2ee_intent_sign_failed');
+    }
+    return signed;
+  };
   function metaWrite(args: { workspaceId: string }, healthy = false) {
+    requireWritableWorkspace(args.workspaceId);
     if (
       args.workspaceId !== state.workspace ||
       !state.metaReplica ||
@@ -190,11 +287,23 @@ export function registerSessions(
     if (!target || target === args.sourceSessionId)
       return { state: 'rejected', reason: 'turn_unavailable' as const };
     const key = `${state.workspace}:${target}`;
+    const e2eeIntent = await signE2eeIntent({
+      workspaceId: state.workspace,
+      targetMachineId: meta!.machineId,
+      scope: target,
+      messageId: args.sourceTurnId,
+      payload: {
+        sourceSessionId: args.sourceSessionId,
+        sourceTurnId: args.sourceTurnId,
+        targetSessionId: target,
+      },
+    });
     const request = {
       sourceSessionId: args.sourceSessionId,
       sourceTurnId: args.sourceTurnId,
       targetSessionId: target,
       requestedByUserId: state.userId,
+      ...(e2eeIntent ? { e2eeIntent } : {}),
     };
     return forkOnce(forkAttempts, key, request, () =>
       machineRpc(
@@ -313,6 +422,31 @@ export function registerSessions(
   const transientCreateError = (error: unknown) =>
     error instanceof Error &&
     ['network_error', 'timeout', 'rate_limited'].includes(error.message);
+  const mapCreateError = (error: unknown) => {
+    if (error instanceof Error) {
+      if (error.message === 'session_already_exists')
+        return { state: 'unknown' as const };
+      if (error.message === 'project_unavailable')
+        return {
+          state: 'rejected' as const,
+          reason: 'project_unavailable' as const,
+        };
+      if (
+        error.message === 'project_machine_mismatch' ||
+        error.message === 'multi_repo_unsupported'
+      )
+        return {
+          state: 'rejected' as const,
+          reason: 'project_group_unavailable' as const,
+        };
+    }
+    if (transientCreateError(error))
+      return {
+        state: 'rejected' as const,
+        reason: 'metadata_not_ready' as const,
+      };
+    return { state: 'rejected' as const };
+  };
   channel.handle('createTab', async (args) => {
     const first = await readyMeta(args.workspaceId, {
       wait: true,
@@ -350,6 +484,7 @@ export function registerSessions(
               a.agentType === session.agentType),
       );
       if (!agent) return { state: 'rejected' };
+      requireWritableWorkspace(args.workspaceId);
       const result = await createSession(
         {
           workspaceId: args.workspaceId,
@@ -357,7 +492,9 @@ export function registerSessions(
           machineId: agent.machineId,
           agentConfigId: agent.id,
           userId: state.userId,
-          preferRoost: args.preferRoost,
+          preferRoost:
+            state.workspaceMode === 'e2ee' ? false : args.preferRoost,
+          forceLoroHistoryBackend: state.workspaceMode === 'e2ee',
           title: args.title,
           billingEntitlement: args.billingEntitlement,
           tabContext,
@@ -375,11 +512,7 @@ export function registerSessions(
       }
       return result;
     } catch (error) {
-      if (error instanceof Error && error.message === 'session_already_exists')
-        return { state: 'unknown' };
-      if (transientCreateError(error))
-        return { state: 'rejected', reason: 'metadata_not_ready' };
-      return { state: 'rejected' };
+      return mapCreateError(error);
     } finally {
       creating = false;
     }
@@ -398,6 +531,8 @@ export function registerSessions(
     const replica = rechecked.replica;
     if (!isMachineReady(replica, args.machineId))
       return { state: 'rejected', reason: 'machine_not_ready' };
+    if (replica.flock.get(['e', `machine-${args.machineId}`]) !== true)
+      return { state: 'rejected', reason: 'machine_unavailable' };
     creating = true;
     try {
       const resolvedTab = args.parentSessionId
@@ -425,17 +560,30 @@ export function registerSessions(
               )
             ).find((project) => project.id === args.projectGroupId)
           : undefined;
-      if (
-        !tabContext &&
-        args.projectGroupId &&
-        (!group || state.workspace !== workspace)
-      )
-        return { state: 'rejected' };
+      if (!tabContext && args.projectGroupId && state.workspace !== workspace)
+        return { state: 'rejected', reason: 'connection_switched' };
+      if (!tabContext && args.projectGroupId && !group)
+        return { state: 'rejected', reason: 'project_group_unavailable' };
       const options = creationOptions(
         tabContext || group ? undefined : args.projectId,
         replica.flock,
         state.machineReplicas,
       );
+      if (
+        !options.agents.some(
+          (a) => a.id === args.agentConfigId && a.machineId === args.machineId,
+        )
+      )
+        return { state: 'rejected', reason: 'agent_unavailable' };
+      if (
+        !tabContext &&
+        !group &&
+        options.project?.id.startsWith('github:') === true &&
+        (typeof args.branch !== 'string' ||
+          !args.branch.trim() ||
+          args.branch.length > 255)
+      )
+        return { state: 'rejected', reason: 'branch_required' };
       const sources = tabContext ? undefined : ctx.statusSources?.();
       const [order] = sources
         ? planCommand(sources, {
@@ -443,17 +591,33 @@ export function registerSessions(
             sessionId: args.sessionId,
           })
         : [];
+      requireWritableWorkspace(args.workspaceId);
+      const forceLoro = state.workspaceMode === 'e2ee';
       const result = await createSession(
         tabContext
           ? {
               ...args,
+              ...(forceLoro
+                ? { preferRoost: false, forceLoroHistoryBackend: true }
+                : {}),
               projectId: undefined,
               branch: undefined,
               tabContext,
             }
           : group
-            ? { ...args, projectId: undefined }
-            : args,
+            ? {
+                ...args,
+                ...(forceLoro
+                  ? { preferRoost: false, forceLoroHistoryBackend: true }
+                  : {}),
+                projectId: undefined,
+              }
+            : {
+                ...args,
+                ...(forceLoro
+                  ? { preferRoost: false, forceLoroHistoryBackend: true }
+                  : {}),
+              },
         options,
         replica,
         getGrant,
@@ -467,11 +631,7 @@ export function registerSessions(
       }
       return result;
     } catch (error) {
-      if (error instanceof Error && error.message === 'session_already_exists')
-        return { state: 'unknown' };
-      if (transientCreateError(error))
-        return { state: 'rejected', reason: 'metadata_not_ready' };
-      return { state: 'rejected' };
+      return mapCreateError(error);
     } finally {
       creating = false;
     }
@@ -725,8 +885,18 @@ export function registerSessions(
       messages,
     };
   });
-  channel.handle('respondPermission', respondPermission);
-  channel.handle('controlTurn', (args) => {
+  channel.handle('respondPermission', async (args) => {
+    requireWritableWorkspace(state.workspace);
+    const meta = state.metaReplica
+      ? metaOf(state.metaReplica.flock, `session-${args.sessionId}`)
+      : undefined;
+    return respondPermission(args, {
+      targetMachineId: text(meta?.machineId) || undefined,
+      signPermissionIntent,
+    });
+  });
+  channel.handle('controlTurn', async (args) => {
+    requireWritableWorkspace(state.workspace);
     const flock = state.metaReplica?.flock;
     const capabilities = flock
       ? machineMeta(flock, args.machineId).protocolCapabilities
@@ -735,11 +905,21 @@ export function registerSessions(
       !!capabilities &&
       typeof capabilities === 'object' &&
       Number((capabilities as Record<string, unknown>).operationInbox) >= 1;
-    return controlTurn(args, { supportsOperationInbox });
+    return controlTurn(args, {
+      supportsOperationInbox,
+      signTurnIntent,
+    });
   });
   channel.handle('manageMessageQueue', (wire) => {
+    requireWritableWorkspace(state.workspace);
     if (wire.action !== 'save') {
-      return manageMessageQueue(wire);
+      return manageMessageQueue(
+        wire,
+        undefined,
+        undefined,
+        undefined,
+        wire.action === 'send' ? signTurnIntent : undefined,
+      );
     }
     if (!state.metaReplica) {
       return { state: 'rejected' as const, reason: 'metadata_not_ready' };
@@ -808,6 +988,7 @@ export function registerSessions(
         state.workspace === sourceWorkspace
           ? state.workspaceReplica
           : undefined,
+      signTurnIntent,
     );
   });
   channel.handle('checkTurnQuota', checkTurnQuota);
@@ -826,9 +1007,10 @@ export function registerSessions(
       .get(meta.machineId)
       ?.get(['acpCapability', meta.agentConfigId]) as
       Record<string, any> | undefined;
-    return editSession(args, meta, capability);
+    return editSession(args, meta, capability, signTurnIntent);
   });
-  channel.handle('sendTurn', (wire) => {
+  channel.handle('sendTurn', async (wire) => {
+    requireWritableWorkspace(state.workspace);
     if (!state.metaReplica)
       return { state: 'not_sent', reason: 'metadata_not_ready' };
     // A Role binds the session's own Agent Config, read from metadata, never the wire.
@@ -849,6 +1031,7 @@ export function registerSessions(
         typeof meta?.agentConfigId === 'string'
           ? meta.agentConfigId
           : undefined,
+      signTurnIntent,
     };
     const sourceWorkspace = state.workspace;
     const source = {

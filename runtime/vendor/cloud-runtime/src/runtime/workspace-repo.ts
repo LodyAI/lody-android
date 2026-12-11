@@ -1,5 +1,6 @@
 import type { Flock } from '@loro-dev/flock-wasm/base64';
 import type { LoroDoc } from 'loro-crdt/base64';
+import { StreamsClient } from '@loro-dev/streams-client';
 import {
   IndexedDbRemoteCursorStore,
   InMemoryRemoteCursorStore,
@@ -24,9 +25,15 @@ import {
   StreamsTransportAdapter,
   createRepoStreamsPersistence,
   type StreamsReplicaPersistence,
+  type StreamsRoomPayloadProtectionResolver,
 } from 'loro-repo/transport/streams';
 import { z } from 'zod';
 import type { Grant } from '../contract/methods.ts';
+import type { WorkspaceId } from '../protocol/lody-shared/ids.ts';
+import {
+  getLoroTodayStreamId,
+  parseTodayDocId,
+} from '../protocol/lody-shared/today-types.ts';
 import {
   streamsWebSocketEnabled,
   workspaceSocketPoolKey,
@@ -51,7 +58,7 @@ export {
 
 declare const LODY_MOBILE_STORAGE_SUFFIX: string;
 
-const LORO_STREAMS_BUCKET_ID = 'lody';
+import { resolveStreamsBucketId } from './streams-bucket.ts';
 const DEFAULT_REMOTE_CURSOR_STORE_TIMEOUT_MS = 4_000;
 const DEFAULT_REMOTE_CURSOR_COOLDOWN_MS = 30_000;
 const DEFAULT_REMOTE_CURSOR_MAX_FAILURES = 3;
@@ -76,7 +83,13 @@ const SHARD_HOST_SUFFIX_PATTERN =
   /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd] as const;
 
-export type GrantSource = (() => Promise<Grant>) & {
+export type WorkspaceRepoGrant = Grant & {
+  bucketId?: string;
+  attachmentToken?: string;
+  encrypted?: boolean;
+};
+
+export type GrantSource = (() => Promise<WorkspaceRepoGrant>) & {
   invalidate?: (failedToken?: string) => void;
 };
 
@@ -1006,6 +1019,7 @@ export type WorkspaceRepoSession = {
   readonly accountId: string;
   readonly workspaceId: string;
   readonly gatewayBaseUrl: string;
+  readonly bucketId: string;
   readonly storageBackend: 'native_sqlite' | 'indexeddb';
   readonly repo: LoroRepo;
   readonly transport: StreamsTransportAdapter;
@@ -1014,6 +1028,7 @@ export type WorkspaceRepoSession = {
   getRoomFailure: (roomKey: string) => WorkspaceRepoRoomFailure | undefined;
   clearRoomFailure: (roomKey: string) => void;
   joinMeta: () => Promise<{ flock: Flock; subscription: RepoRoomSubscription }>;
+  provisionMetaStream: () => Promise<boolean>;
   syncMetaOnce: (
     signal?: AbortSignal,
   ) => Promise<{ flock: Flock; result: TransportSyncResult }>;
@@ -1056,6 +1071,8 @@ export async function openWorkspaceRepo(options: {
   workspaceId: string;
   getGrant: GrantSource;
   nativeStorage?: NativeRepoStorageCall;
+  payloadProtection?: StreamsRoomPayloadProtectionResolver;
+  payloadProtectionNamespace?: string;
   webSocketEnabled?: boolean;
   storageSuffix?: string;
   authPoolKey?: string;
@@ -1183,7 +1200,7 @@ export async function openWorkspaceRepo(options: {
     await destroyOpenedRepo();
     signal.throwIfAborted();
   }
-  let initialGrant: Grant;
+  let initialGrant: WorkspaceRepoGrant;
   try {
     initialGrant = await grantPromise;
   } catch (error) {
@@ -1195,6 +1212,16 @@ export async function openWorkspaceRepo(options: {
     signal.throwIfAborted();
   }
   const gatewayBaseUrl = initialGrant.gatewayBaseUrl.replace(/\/+$/g, '');
+  let bucketId: string;
+  try {
+    bucketId = resolveStreamsBucketId(
+      initialGrant,
+      Boolean(options.payloadProtection),
+    );
+  } catch (error) {
+    await destroyOpenedRepo();
+    throw error;
+  }
 
   let lastToken: string | undefined = initialGrant.token;
   const auth: StreamsAuthProvider = async (context) => {
@@ -1215,7 +1242,7 @@ export async function openWorkspaceRepo(options: {
     initialGrant.shardHostSuffix,
   );
 
-  const docStreamBasePrefix = `${gatewayBaseUrl}/ds/${encodeURIComponent(LORO_STREAMS_BUCKET_ID)}/`;
+  const docStreamBasePrefix = `${gatewayBaseUrl}/ds/${encodeURIComponent(bucketId)}/`;
   const sessionStreamPrefix = `${workspaceId}:s:`;
   const roomKeyForDocStreamUrl = (streamUrl: string): string => {
     const encoded = streamUrl.startsWith(docStreamBasePrefix)
@@ -1238,15 +1265,28 @@ export async function openWorkspaceRepo(options: {
     flushRoom,
     flushAllRooms,
   } = wrapAdapterPersistence(
-    (persistence) =>
-      new StreamsTransportAdapter({
-        bucketId: LORO_STREAMS_BUCKET_ID,
+    (persistence) => {
+      const baseOptions = {
+        bucketId,
         metaStreamId: `${workspaceId}:meta`,
-        docStreamId: (docId) =>
-          docId.startsWith('session-')
-            ? `${workspaceId}:s:${docId.slice('session-'.length)}`
-            : docId,
-        flockDocStreamId: (flockDocId) => flockDocId,
+        docStreamId: (docId: string) => {
+          if (docId.startsWith('session-')) {
+            return `${workspaceId}:s:${docId.slice('session-'.length)}`;
+          }
+          if (docId.startsWith('schedule-')) {
+            return `${workspaceId}:schedule:${docId.slice('schedule-'.length)}`;
+          }
+          const today = parseTodayDocId(docId);
+          if (today) {
+            return getLoroTodayStreamId(
+              workspaceId as WorkspaceId,
+              today.userId,
+              today.date,
+            );
+          }
+          return docId;
+        },
+        flockDocStreamId: (flockDocId: string) => flockDocId,
         auth,
         baseUrl: gatewayBaseUrl,
         shardUrls,
@@ -1255,7 +1295,11 @@ export async function openWorkspaceRepo(options: {
         createStreamIfMissing: false,
         incompleteRecoveryScope,
         incompleteRecoveryStore,
-        diagnostics: (event) => {
+        diagnostics: (event: {
+          error?: unknown;
+          roomKind?: string;
+          roomId?: string;
+        }) => {
           if (!event.error) return;
           let roomKey = 'meta';
           if (event.roomKind === 'doc' && event.roomId) {
@@ -1287,7 +1331,7 @@ export async function openWorkspaceRepo(options: {
                 probe: false,
                 url: gatewayBaseUrl,
                 authPoolKey: poolKey,
-                auth: async ({ reason }) => {
+                auth: async ({ reason }: { reason: string }) => {
                   const previous = lastToken;
                   if (reason === 'reauth') {
                     getGrant.invalidate?.(previous);
@@ -1310,7 +1354,16 @@ export async function openWorkspaceRepo(options: {
             }
           : {}),
         persistence,
-      }),
+      };
+      if (options.payloadProtection && options.payloadProtectionNamespace) {
+        return new StreamsTransportAdapter({
+          ...baseOptions,
+          payloadProtection: options.payloadProtection,
+          payloadProtectionNamespace: options.payloadProtectionNamespace,
+        });
+      }
+      return new StreamsTransportAdapter(baseOptions);
+    },
     {
       auth,
       coalesceMs: options.cursorPersistCoalesceMs,
@@ -1405,6 +1458,7 @@ export async function openWorkspaceRepo(options: {
     accountId,
     workspaceId,
     gatewayBaseUrl,
+    bucketId,
     storageBackend,
     repo,
     transport,
@@ -1416,6 +1470,22 @@ export async function openWorkspaceRepo(options: {
       const flock = repo.getMeta() as unknown as Flock;
       const subscription = await repo.joinMetaRoom();
       return { flock, subscription };
+    },
+    async provisionMetaStream() {
+      const client = new StreamsClient({
+        url: `${gatewayBaseUrl}/ds/${encodeURIComponent(bucketId)}/${encodeURIComponent(`${workspaceId}:meta`)}`,
+        auth: () => auth(),
+        retry: { maxAttempts: 1 },
+        timeout: {
+          connectTimeoutMs: 15000,
+          uploadTimeoutMs: 15000,
+          pollTimeoutMs: 15000,
+        },
+      });
+      const created = await client.create({
+        contentType: 'application/octet-stream',
+      });
+      return created.ok || created.result.code === 'conflict';
     },
     async syncMetaOnce(syncSignal) {
       const flock = repo.getMeta();
@@ -1460,6 +1530,7 @@ export async function openWorkspaceRepo(options: {
         if (syncSignal?.aborted || isDestroyed || repo.destroyed) {
           throw syncSignal?.reason ?? new Error('aborted');
         }
+        const versionBefore = handle.doc.oplogVersion().encode();
         const result = await transport.syncDoc(docId, handle.doc, {
           signal: syncSignal,
           ...(syncOptions?.timeoutMs !== undefined
@@ -1472,7 +1543,14 @@ export async function openWorkspaceRepo(options: {
           !isDestroyed &&
           !repo.destroyed
         ) {
-          await repo.persistDocNow(docId, handle.doc);
+          const versionAfter = handle.doc.oplogVersion().encode();
+          const changed =
+            versionBefore.byteLength !== versionAfter.byteLength ||
+            versionBefore.some((byte, idx) => byte !== versionAfter[idx]);
+          if (changed) {
+            await repo.persistDocNow(docId, handle.doc);
+          }
+          await flushRoom(`doc:${docId}`);
         }
         return result;
       } finally {

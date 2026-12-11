@@ -13,7 +13,7 @@ const realStreamsClientPath = fileURLToPath(
 const bundle = await build({
   stdin: {
     contents:
-      "export * from './session.ts'; export { openPayload, sealPayload } from './machine-rpc.ts'; export { createUpstreamRoostHistory, suspendAllMobileRoostReplicas } from './upstream-roost-history.ts';",
+      "export * from './session.ts'; export { openPayload, sealPayload, resetSharedRpcReplies } from './machine-rpc.ts'; export { createUpstreamRoostHistory, suspendAllMobileRoostReplicas } from './upstream-roost-history.ts';",
     resolveDir: new URL(
       '../vendor/cloud-runtime/src/runtime/',
       import.meta.url,
@@ -503,6 +503,8 @@ async function fixture({
     reopen,
     async close() {
       runtime.stopSessions();
+      // One reply stream is shared per machine; each fixture counts its own.
+      runtime.resetSharedRpcReplies();
       doc.free();
       delete globalThis.__androidStream;
       globalThis.indexedDB = prevIdb;
@@ -533,7 +535,7 @@ for (const [failure, expected, rpcAccepted] of [
         failure === 'history'
           ? ['history']
           : failure === 'dispatch-pointer'
-            ? ['history', 'dispatch-pointer']
+            ? ['history', 'dispatch-pointer', 'reply-stream']
             : ['history', 'dispatch-pointer', 'reply-stream', 'rpc'];
       assert.deepEqual(f.calls, expectedCalls);
     } finally {

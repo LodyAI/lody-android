@@ -20,6 +20,58 @@ import {
   HelloResult,
 } from './core.ts';
 import { ProbeSchemaParams, ProbeSchemaReport } from './debug.ts';
+import {
+  E2eeAttachmentBlobParams,
+  E2eeAttachmentBlobResult,
+  E2eeCloudParams,
+  E2eeCloudResult,
+  E2eeCreateWorkspaceParams,
+  E2eeCreateWorkspaceResult,
+  E2eeCustodyParams,
+  E2eeCustodyResult,
+  E2eeInviteCreateParams,
+  E2eeInviteCreateResult,
+  E2eeInviteDecideParams,
+  E2eeInviteDecideResult,
+  E2eeInviteJoinParams,
+  E2eeInviteJoinResult,
+  E2eeInviteListPendingParams,
+  E2eeInviteListPendingResult,
+  E2eeMachineOfferParams,
+  E2eeMachineOfferResult,
+  E2eeManageActionParams,
+  E2eeManageActionResult,
+  E2eeManageListParams,
+  E2eeManageListResult,
+  E2eePairApproveParams,
+  E2eePairApproveResult,
+  E2eePairPollParams,
+  E2eePairPollResult,
+  E2eePairStartParams,
+  E2eePairStartResult,
+  E2eeRecoveryParams,
+  E2eeRecoveryResult,
+  E2eeReplaceCheckpointParams,
+  E2eeReplaceCheckpointResult,
+  E2eeAutoPairParams,
+  E2eeAutoPairResult,
+  E2eeInviteRevokeParams,
+  E2eeInviteRevokeResult,
+  E2eeMachineSharingListParams,
+  E2eeMachineSharingListResult,
+  E2eeMachineSharingUpdateParams,
+  E2eeMachineSharingUpdateResult,
+  E2eeMemberRetireParams,
+  E2eeMemberRetireResult,
+  E2eePairListPendingParams,
+  E2eePairListPendingResult,
+  E2eePasskeyParams,
+  E2eePasskeyResult,
+  E2eeSaveFileParams,
+  E2eeSaveFileResult,
+  E2eeStateEvent,
+  E2eeStatusParams,
+} from './e2ee.ts';
 import { GitHubMentionsParams, GitHubMentionsResult } from './github.ts';
 import { MentionCatalog, MentionCatalogParams } from './mentions.ts';
 import {
@@ -62,6 +114,8 @@ import {
   AgentProvidersResult,
   AgentRoleSnapshot,
   AgentRolesParams,
+  MachineSettingsParams,
+  MachineSettingsResult,
   McpCatalogParams,
   McpCatalogResult,
   RemoteSettingsParams,
@@ -225,6 +279,11 @@ export const runtimeCalls = {
   remoteSettings: {
     params: RemoteSettingsParams,
     result: RemoteSettingsResult,
+    timeoutMs: 45_000,
+  },
+  machineSettings: {
+    params: MachineSettingsParams,
+    result: MachineSettingsResult,
     timeoutMs: 45_000,
   },
   agentProviderOperation: {
@@ -528,6 +587,112 @@ export const runtimeCalls = {
     result: TodayAppendSessionResult,
     timeoutMs: 30_000,
   },
+  e2eeStatus: {
+    params: E2eeStatusParams,
+    result: E2eeStateEvent,
+    timeoutMs: 15_000,
+  },
+  /** Tries again to unlock a waiting or failed workspace and returns the outcome. */
+  e2eeRefresh: {
+    params: E2eeStatusParams,
+    result: E2eeStateEvent,
+    timeoutMs: 60_000,
+  },
+  e2eeCreateWorkspace: {
+    params: E2eeCreateWorkspaceParams,
+    result: E2eeCreateWorkspaceResult,
+    timeoutMs: 90_000,
+  },
+  e2eePairStart: {
+    params: E2eePairStartParams,
+    result: E2eePairStartResult,
+    timeoutMs: 45_000,
+  },
+  e2eePairPoll: {
+    params: E2eePairPollParams,
+    result: E2eePairPollResult,
+    timeoutMs: 30_000,
+  },
+  e2eePairApprove: {
+    params: E2eePairApproveParams,
+    result: E2eePairApproveResult,
+    timeoutMs: 60_000,
+  },
+  e2eeMachineOffer: {
+    params: E2eeMachineOfferParams,
+    result: E2eeMachineOfferResult,
+    timeoutMs: 45_000,
+  },
+  e2eeInviteCreate: {
+    params: E2eeInviteCreateParams,
+    result: E2eeInviteCreateResult,
+    timeoutMs: 45_000,
+  },
+  e2eeInviteJoin: {
+    params: E2eeInviteJoinParams,
+    result: E2eeInviteJoinResult,
+    timeoutMs: 60_000,
+  },
+  e2eeInviteListPending: {
+    params: E2eeInviteListPendingParams,
+    result: E2eeInviteListPendingResult,
+    timeoutMs: 30_000,
+  },
+  e2eeInviteDecide: {
+    params: E2eeInviteDecideParams,
+    result: E2eeInviteDecideResult,
+    timeoutMs: 60_000,
+  },
+  e2eeManageList: {
+    params: E2eeManageListParams,
+    result: E2eeManageListResult,
+    timeoutMs: 30_000,
+  },
+  e2eeManageAction: {
+    params: E2eeManageActionParams,
+    result: E2eeManageActionResult,
+    timeoutMs: 90_000,
+  },
+  e2eeRecovery: {
+    params: E2eeRecoveryParams,
+    result: E2eeRecoveryResult,
+    timeoutMs: 90_000,
+  },
+  e2eeReplaceCheckpoint: {
+    params: E2eeReplaceCheckpointParams,
+    result: E2eeReplaceCheckpointResult,
+    timeoutMs: 90_000,
+  },
+  e2eeMachineSharingList: {
+    params: E2eeMachineSharingListParams,
+    result: E2eeMachineSharingListResult,
+    timeoutMs: 30_000,
+  },
+  e2eeMachineSharingUpdate: {
+    params: E2eeMachineSharingUpdateParams,
+    result: E2eeMachineSharingUpdateResult,
+    timeoutMs: 60_000,
+  },
+  e2eeAutoPair: {
+    params: E2eeAutoPairParams,
+    result: E2eeAutoPairResult,
+    timeoutMs: 30_000,
+  },
+  e2eeInviteRevoke: {
+    params: E2eeInviteRevokeParams,
+    result: E2eeInviteRevokeResult,
+    timeoutMs: 30_000,
+  },
+  e2eeMemberRetire: {
+    params: E2eeMemberRetireParams,
+    result: E2eeMemberRetireResult,
+    timeoutMs: 30_000,
+  },
+  e2eePairListPending: {
+    params: E2eePairListPendingParams,
+    result: E2eePairListPendingResult,
+    timeoutMs: 30_000,
+  },
 } satisfies Record<string, CallSpec>;
 
 export const hostCalls = {
@@ -547,6 +712,31 @@ export const hostCalls = {
     result: RepoStorageResult,
     timeoutMs: 15_000,
   },
+  e2eeCustody: {
+    params: E2eeCustodyParams,
+    result: E2eeCustodyResult,
+    timeoutMs: 15_000,
+  },
+  e2eeCloud: {
+    params: E2eeCloudParams,
+    result: E2eeCloudResult,
+    timeoutMs: 45_000,
+  },
+  e2eeAttachmentBlob: {
+    params: E2eeAttachmentBlobParams,
+    result: E2eeAttachmentBlobResult,
+    timeoutMs: 120_000,
+  },
+  e2eePasskey: {
+    params: E2eePasskeyParams,
+    result: E2eePasskeyResult,
+    timeoutMs: 120_000,
+  },
+  e2eeSaveFile: {
+    params: E2eeSaveFileParams,
+    result: E2eeSaveFileResult,
+    timeoutMs: 600_000,
+  },
 } satisfies Record<string, CallSpec>;
 
 export const runtimeEvents = {
@@ -561,6 +751,7 @@ export const runtimeEvents = {
   catalog: CatalogEvent,
   shareProgress: ShareProgressEvent,
   creationOptionsChanged: Empty,
+  e2eeStateChanged: E2eeStateEvent,
   machinePresence: MachinePresence,
   synced: SyncedEvent,
   syncError: SyncErrorEvent,
