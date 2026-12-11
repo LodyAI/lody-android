@@ -1805,6 +1805,7 @@
     <string name="live_activity_action_reject">Refuser</string>
     <string name="live_activity_completed_title">Terminées · %1$d non lu</string>
     <string name="live_activity_more_count">+%1$d de plus</string>
+    <string name="preferences_sealed_lock_screen">Afficher le contenu des notifications chiffrées sur l’écran de verrouillage</string>
     <string name="e2ee_continue">Continuer</string>
     <string name="e2ee_copied">Copié</string>
     <string name="e2ee_copy">Copier</string>

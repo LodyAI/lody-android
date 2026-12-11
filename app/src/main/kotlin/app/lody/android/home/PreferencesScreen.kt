@@ -44,6 +44,7 @@ internal fun PreferencesScreen(accountId: String?, onBack: () -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     var behavior by remember { mutableStateOf(AppPreferences.queuedMessageBehavior(context)) }
     var liveActivitiesEnabled by remember { mutableStateOf(AppPreferences.liveActivitiesEnabled(context)) }
+    var sealedLockScreen by remember { mutableStateOf(AppPreferences.sealedLockScreenContent(context)) }
     var menu by remember { mutableStateOf(false) }
     val open = { intent: Intent ->
         runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure {
@@ -82,6 +83,19 @@ internal fun PreferencesScreen(accountId: String?, onBack: () -> Unit) {
                                     liveActivitiesEnabled = enabled
                                     AppPreferences.saveLiveActivitiesEnabled(context, enabled)
                                     app?.liveActivities?.onPreferenceChanged(enabled)
+                                },
+                            )
+                        },
+                    )
+                    SettingsLine(
+                        title = stringResource(R.string.preferences_sealed_lock_screen),
+                        icon = LodyIcons.Bell,
+                        trailing = {
+                            Switch(
+                                checked = sealedLockScreen,
+                                onCheckedChange = { enabled ->
+                                    sealedLockScreen = enabled
+                                    AppPreferences.saveSealedLockScreenContent(context, enabled)
                                 },
                             )
                         },

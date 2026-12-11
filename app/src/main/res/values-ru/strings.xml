@@ -1841,6 +1841,7 @@
     <string name="live_activity_action_reject">Отклонить</string>
     <string name="live_activity_completed_title">Завершено · непрочитанных: %1$d</string>
     <string name="live_activity_more_count">Ещё %1$d</string>
+    <string name="preferences_sealed_lock_screen">Показывать содержимое зашифрованных уведомлений на экране блокировки</string>
     <string name="e2ee_continue">Продолжить</string>
     <string name="e2ee_copied">Скопировано</string>
     <string name="e2ee_copy">Копировать</string>

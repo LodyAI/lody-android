@@ -1736,6 +1736,7 @@
     <string name="live_activity_action_reject">拒否</string>
     <string name="live_activity_completed_title">完了 · 未読 %1$d 件</string>
     <string name="live_activity_more_count">他 %1$d 件</string>
+    <string name="preferences_sealed_lock_screen">暗号化された通知の内容をロック画面に表示</string>
     <string name="e2ee_continue">続行</string>
     <string name="e2ee_copied">コピーしました</string>
     <string name="e2ee_copy">コピー</string>

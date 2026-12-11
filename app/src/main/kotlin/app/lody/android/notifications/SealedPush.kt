@@ -1,0 +1,36 @@
+package app.lody.android.notifications
+
+import java.util.Base64
+
+/** What to display for one sealed push; `decrypted` false means the generic fallback. */
+internal data class SealedDisplay(
+    val title: String,
+    val body: String,
+    val route: String?,
+    val decrypted: Boolean,
+    /** Generic text for the lock screen when the user hides content there. */
+    val publicTitle: String,
+    val publicBody: String,
+)
+
+/**
+ * Resolve a direct-FCM data message of `type=sealed`. Returns null only when the message is not
+ * addressed to the verified account (never display it). Any decryption problem yields the
+ * fallback text the relay supplied, never nothing and never partial plaintext.
+ */
+internal fun resolveSealedPush(data: Map<String, String>, accountId: String?, keys: SealedNotificationKeys): SealedDisplay? {
+    val recipient = data["recipientUserId"]
+    if (recipient.isNullOrBlank() || recipient != accountId) return null
+    val fallbackTitle = data["fallbackTitle"] ?: "Lody"
+    val fallbackBody = data["fallbackBody"] ?: "New activity in an encrypted workspace"
+    val route = data["route"]?.takeIf { PushRoute.fromPath(it) != null }
+    fun fallback() = SealedDisplay(fallbackTitle, fallbackBody, route, false, fallbackTitle, fallbackBody)
+    val eventId = data["eventId"] ?: return fallback()
+    val frame = try { Base64.getUrlDecoder().decode(data["lodySealed"] ?: return fallback()) } catch (_: Exception) { return fallback() }
+    val epoch = SealedNotification.epochOf(frame) ?: return fallback()
+    for ((genesis, key) in keys.candidates(epoch)) {
+        val content = SealedNotification.open(key, genesis, frame, recipient, eventId) ?: continue
+        return SealedDisplay(content.title, content.body, route, true, fallbackTitle, fallbackBody)
+    }
+    return fallback()
+}

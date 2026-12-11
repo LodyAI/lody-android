@@ -1736,6 +1736,7 @@
     <string name="live_activity_action_reject">拒絕</string>
     <string name="live_activity_completed_title">已完成 · %1$d 則未讀</string>
     <string name="live_activity_more_count">還有 %1$d 項</string>
+    <string name="preferences_sealed_lock_screen">在鎖定畫面顯示加密通知內容</string>
     <string name="e2ee_continue">繼續</string>
     <string name="e2ee_copied">已複製</string>
     <string name="e2ee_copy">複製</string>

@@ -122,6 +122,8 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         private set
     lateinit var notifications: app.lody.android.notifications.PushNotifications
         private set
+    /** Notification subkeys of encrypted workspaces; empty until E2EE custody installs them. */
+    val sealedNotificationKeys: app.lody.android.notifications.SealedNotificationKeys by lazy { app.lody.android.notifications.KeystoreSealedNotificationKeys(this) }
     internal lateinit var liveActivities: app.lody.android.notifications.ConversationLiveActivities
         private set
     lateinit var telemetry: app.lody.android.cloud.MobileTelemetry
@@ -283,6 +285,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             try { runtimeOwner.lockE2ee(null, "account_changed") } catch (c: CancellationException) { throw c } catch (_: Exception) {}
             e2eeStore.clearAll()
             if (::notifications.isInitialized) notifications.clear()
+            sealedNotificationKeys.clear()
             if (::liveActivities.isInitialized) liveActivities.clear()
             if (::telemetry.isInitialized) telemetry.clear()
             pendingSessionLinks.value = null

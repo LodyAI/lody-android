@@ -1805,6 +1805,7 @@
     <string name="live_activity_action_reject">Rechazar</string>
     <string name="live_activity_completed_title">Completadas · %1$d sin leer</string>
     <string name="live_activity_more_count">+%1$d más</string>
+    <string name="preferences_sealed_lock_screen">Mostrar contenido de notificaciones cifradas en la pantalla de bloqueo</string>
     <string name="e2ee_continue">Continuar</string>
     <string name="e2ee_copied">Copiado</string>
     <string name="e2ee_copy">Copiar</string>
