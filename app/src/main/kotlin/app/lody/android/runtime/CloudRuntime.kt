@@ -863,6 +863,10 @@ sealed interface RuntimeEvent {
     data object GrantRequested : RuntimeEvent
     /** The runtime asks the native host to mint a preview proof's request token for [intent] (JSON). */
     data class MachineTokenRequested(val requestId: String, val operation: String, val intent: String) : RuntimeEvent
+    /** The runtime asks the native host for key custody, cloud access, a passkey or a save sheet; [params] is JSON. */
+    data class E2eeHostRequested(val requestId: String, val method: String, val params: String) : RuntimeEvent
+    /** A workspace's end-to-end encryption state changed (unlocked, waiting for keys, revoked, ...). */
+    data class E2eeStateChanged(val state: app.lody.android.e2ee.E2eeWorkspaceState) : RuntimeEvent
 }
 /** Stamped at source receipt, before any coroutine buffering. */
 data class RuntimeEmission(val generation: Long, val event: RuntimeEvent)

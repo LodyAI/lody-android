@@ -506,6 +506,7 @@ class HomeActivity : ComponentActivity() {
                             app.workspaceBilling,
                             app.convexCloud,
                             select = { app.cloud.select(it) },
+                            onEncryptedWorkspaceDeleted = { app.e2eeCustody.clearScope(it.accountId, it.workspaceId) },
                         ),
                         machines = LiveMachinesService(app.runtimeOwner, app.account),
                         projectVisibility = LiveProjectVisibilityService(app.account),

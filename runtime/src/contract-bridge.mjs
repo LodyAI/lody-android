@@ -2,6 +2,11 @@
 export function contractBridge(runtime, emit) {
  const pending=new Map(), grants=new Map(), tokens=new Map(), localGrants=new Set(), reserves=new Map(); let serial=0, workspace='', user='', cachedGrant=null, prefetchedGrant=null;
  const tokenOperations=new Set(['previewToken']);
+ // E2EE host calls (custody, cloud, passkey, save file, attachments) are answered by native code; the
+ // runtime never holds a credential or a long-lived key. One request, one bounded reply, no replay.
+ const e2eeHostMethods=new Set(['e2eeCustody','e2eeCloud','e2eePasskey','e2eeSaveFile','e2eeAttachmentBlob']);
+ const hostRequests=new Map(), hostReplyParts=new Map();
+ const MAX_HOST_REQUESTS=16, MAX_HOST_REPLY_CHARS=12*1024*1024, MAX_HOST_REPLY_PART=65536;
  const receive=envelope=>runtime.receive(JSON.stringify(envelope));
  function contractError(code){
   const normalized=typeof code==='string'&&code?code:'runtime_error';
@@ -10,7 +15,7 @@ export function contractBridge(runtime, emit) {
  function call(method,payload={}) {
   const id=`android-${++serial}`;
   return new Promise((resolve,reject)=>{
-   const timer=setTimeout(()=>{pending.delete(id);reject(contractError('runtime_timeout'));},method==='agentProviderOperation' ? 355000 : method==='agentProviderAuth' ? 65000 : method==='agentProviderProbe' ? 1225000 : method==='agentProviders' ? 140000 : method==='editSession' || method==='forkSession' || method==='promptShortcuts' || method==='decideProposal' ? 130000 : method==='manageMessageQueue' ? 95000 : method==='scheduleCommand' || method==='generateSessionTitle' ? 75000 : method==='retryPendingInput' ? 65000 : method==='sessionPreview' ? 335000 : method==='iosSimulatorControl' || method==='androidEmulatorControl' ? 105000 : 45000);
+   const timer=setTimeout(()=>{pending.delete(id);reject(contractError('runtime_timeout'));},method==='agentProviderOperation' ? 355000 : method==='agentProviderAuth' ? 65000 : method==='agentProviderProbe' ? 1225000 : method==='agentProviders' ? 140000 : method==='editSession' || method==='forkSession' || method==='promptShortcuts' || method==='decideProposal' ? 130000 : method==='manageMessageQueue' ? 95000 : method==='scheduleCommand' || method==='generateSessionTitle' ? 75000 : method==='retryPendingInput' ? 65000 : method==='e2eeRefresh' ? 65000 : method==='sessionPreview' ? 335000 : method==='iosSimulatorControl' || method==='androidEmulatorControl' ? 105000 : 45000);
    pending.set(id,{resolve,reject,timer,method});
    receive({v:1,gen:1,kind:'request',id,method,payload});
   });
@@ -39,8 +44,45 @@ export function contractBridge(runtime, emit) {
     tokens.set(e.id,{e,timer:setTimeout(()=>machineToken(e.id,null),60000)});
     emit({type:'machineToken',requestId:e.id,operation:e.payload.operation,intent:JSON.stringify(e.payload.args.intent)});
    }
+   else if(e2eeHostMethods.has(e.method)) {
+    if(hostRequests.size>=MAX_HOST_REQUESTS){receive({...e,kind:'error',payload:undefined,error:{code:'e2ee_host_busy',retryable:true}});return true;}
+    const timer=setTimeout(()=>e2eeHostFail(e.id),610000);timer.unref?.();
+    hostRequests.set(e.id,{e,timer});
+    emit({type:'e2eeHost',requestId:e.id,method:e.method,params:JSON.stringify(e.payload??{})});
+   }
    else receive({...e,kind:'error',payload:undefined,error:{code:'unsupported_method',retryable:false}});
   }
+  return true;
+ }
+ function takeHostRequest(requestId){
+  const item=hostRequests.get(requestId);if(!item)return undefined;
+  hostRequests.delete(requestId);clearTimeout(item.timer);hostReplyParts.delete(requestId);
+  return item.e;
+ }
+ // Native could not answer: the runtime sees one retryable error, never a partial value.
+ function e2eeHostFail(requestId){
+  const e=takeHostRequest(requestId);if(!e)return false;
+  receive({...e,kind:'error',payload:undefined,error:{code:'e2ee_host_unavailable',retryable:true}});
+  return true;
+ }
+ // The native reply arrives in ordered parts (a snapshot chunk exceeds one bridge command); the
+ // value is parsed only when every part is present and is then validated by the shared contract.
+ function e2eeHostReply(requestId,index,total,data){
+  if(typeof requestId!=='string'||!Number.isInteger(index)||!Number.isInteger(total)||typeof data!=='string'||total<1||index<0||index>=total||data.length>MAX_HOST_REPLY_PART)return false;
+  const item=hostRequests.get(requestId);if(!item)return false;
+  let assembly=hostReplyParts.get(requestId);
+  if(!assembly){
+   if(index!==0){e2eeHostFail(requestId);return false;}
+   assembly={total,next:0,size:0,parts:[]};hostReplyParts.set(requestId,assembly);
+  }
+  assembly.size+=data.length;
+  if(assembly.total!==total||assembly.next!==index||assembly.size>MAX_HOST_REPLY_CHARS){e2eeHostFail(requestId);return false;}
+  assembly.parts.push(data);assembly.next+=1;
+  if(assembly.next<assembly.total)return true;
+  let value;
+  try{value=JSON.parse(assembly.parts.join(''));}catch{e2eeHostFail(requestId);return false;}
+  const e=takeHostRequest(requestId);
+  receive({...e,kind:'result',payload:value});
   return true;
  }
  // The native reply to one machine token request: {value} (the token, or {status} for an HTTP refusal), null on any failure.
@@ -162,6 +204,11 @@ export function contractBridge(runtime, emit) {
   decideProposal:args=>invoke('decideProposal',args),
   inspectProposal:args=>invoke('inspectProposal',args),
   machineToken,
+  e2eeHostReply,
+  e2eeHostFail,
+  // Per-workspace E2EE state and a retry of a waiting or failed workspace.
+  e2eeStatus:args=>invoke('e2eeStatus',args),
+  e2eeRefresh:args=>invoke('e2eeRefresh',args),
   grant(value){
    if(value && typeof value==='object' && typeof value.token==='string' && typeof value.gatewayBaseUrl==='string') {
     const expiresIn=typeof value.expiresIn==='number' && Number.isFinite(value.expiresIn) ? value.expiresIn : 300;

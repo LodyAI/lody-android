@@ -17,6 +17,8 @@ internal class ReadOnlyCloudRuntime(
     private val billing: BillingProvider? = null,
     /** The member's workspace is read-only (a viewer role): the runtime then offers no Status view writes. */
     private val workspaceReadOnly: suspend (RuntimeScope) -> Boolean = { false },
+    /** Native key custody and cloud access for end-to-end encrypted workspaces; null refuses every E2EE host call. */
+    private val e2eeHost: app.lody.android.e2ee.E2eeHostService? = null,
 ) : CloudRuntime {
     private val access = StreamAccess(scope.workspaceId, initialGrant.gatewayBaseUrl, initialGrant.shardHostSuffix)
     private val runtime = WebViewRuntime(scope, WebViewCloudRuntime(context, "NetworkRuntime.html", access))
@@ -41,6 +43,7 @@ internal class ReadOnlyCloudRuntime(
                 val requested = event.event
                 if (requested == RuntimeEvent.GrantRequested) requestGrant()
                 else if (requested is RuntimeEvent.MachineTokenRequested) mint(requested, event.generation)
+                else if (requested is RuntimeEvent.E2eeHostRequested) answerE2eeHost(requested, event.generation)
                 else mutableEvents.emit(event)
             }
         }
@@ -162,6 +165,28 @@ internal class ReadOnlyCloudRuntime(
             }
             if (state.value.generation != generation) return@launch
             runCatching { runtime.call("machineTokenReply", JSONArray().put(request.requestId).put(value ?: JSONObject.NULL)) }
+        }
+    }
+    /** Answers one E2EE host call for the current generation; a failure is reported once and never retried here. */
+    private fun answerE2eeHost(request: RuntimeEvent.E2eeHostRequested, generation: Long) {
+        val host = e2eeHost
+        lifetime?.launch {
+            val reply = try {
+                host?.call(scope, request.method, JSONObject(request.params))
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
+            if (state.value.generation != generation) return@launch
+            try {
+                if (reply == null) runtime.call("e2eeHostFail", JSONArray().put(request.requestId))
+                else {
+                    val parts = app.lody.android.e2ee.E2eeReplyParts.split(reply.toString())
+                    parts.forEachIndexed { index, part ->
+                        if (state.value.generation != generation) return@launch
+                        runtime.call("e2eeHostReply", JSONArray().put(request.requestId).put(index).put(parts.size).put(part))
+                    }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { runCatching { runtime.call("e2eeHostFail", JSONArray().put(request.requestId)) } }
         }
     }
     override suspend fun setActive(active: Boolean) = withContext(Dispatchers.Main.immediate) {

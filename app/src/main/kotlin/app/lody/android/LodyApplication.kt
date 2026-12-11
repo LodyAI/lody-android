@@ -82,6 +82,13 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
     private lateinit var memberCache: app.lody.android.auth.WorkspaceMemberStore
     private val machineRequestTokens by lazy { app.lody.android.cloud.MachineRequestTokens() }
     internal val convexCloud by lazy { app.lody.android.cloud.ConvexCloud() }
+    /** Device-bound keys of end-to-end encrypted workspaces; sealed by a non-exportable Keystore key. */
+    internal val e2eeCustody by lazy { app.lody.android.e2ee.E2eeCustody(this) }
+    private val e2eeHost by lazy {
+        app.lody.android.e2ee.AndroidE2eeHost(e2eeCustody, app.lody.android.e2ee.E2eeCloudExecutor(convexCloud)) { scope, block ->
+            account.withVerifiedAccount(scope) { credential -> block(credential) }
+        }
+    }
     internal val workspaceBilling by lazy { app.lody.android.cloud.WorkspaceBilling(convexCloud) }
     protected open fun createRuntime(scope: RuntimeScope): CloudRuntime {
         val ready = prepared?.takeIf { it.first == scope }
@@ -97,7 +104,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             }, workspaceReadOnly = { key ->
                 // The cached member list's own role; a role change applies from the next runtime start.
                 memberCache.readMembers(key)?.firstOrNull { it.id == key.accountId }?.readOnly == true
-            })
+            }, e2eeHost = e2eeHost)
         }
         return createOfflineRuntime(scope)
     }

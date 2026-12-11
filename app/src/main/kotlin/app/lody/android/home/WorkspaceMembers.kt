@@ -274,6 +274,8 @@ internal class LiveWorkspaceOrganizationService(
     private val writes: GitHubHttp = GitHubHttpClient(retryOnConnectionFailure = false),
     private val iconUploader: WorkspaceIconHttpClient = WorkspaceIconHttpClient(),
     private val uploadIconBytes: (suspend (token: String, workspaceId: String, jpegBytes: ByteArray) -> String)? = null,
+    /** Called once the cloud confirmed an encrypted workspace's deletion, so its device keys are wiped too. */
+    private val onEncryptedWorkspaceDeleted: (RuntimeScope) -> Unit = {},
 ) : WorkspaceOrganizationService {
     override suspend fun team(scope: RuntimeScope) = account.withVerifiedWorkspace(scope, requirePlaintext = false) { credential ->
         WorkspaceMembersCloud.team(scope.workspaceId) { method, path, body -> send(reads, method, path, credential.token, body) }
@@ -345,6 +347,7 @@ internal class LiveWorkspaceOrganizationService(
                     throw WorkspaceMembersFailure(failure.code)
                 }
                 if (result.opt("deleted") != true) throw WorkspaceMembersFailure("invalid")
+                onEncryptedWorkspaceDeleted(scope)
             } else {
                 WorkspaceMembersCloud.deleteWorkspace(scope.workspaceId) { method, path, body -> send(writes, method, path, credential.token, body) }
             }

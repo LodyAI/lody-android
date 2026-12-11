@@ -324,6 +324,8 @@ internal object RuntimeProtocol {
         // pill on "Connecting" until a later catalog revision, long after the read recovered.
         "grant" -> RuntimeEvent.GrantRequested
         "machineToken" -> RuntimeEvent.MachineTokenRequested(message.getString("requestId"), message.getString("operation"), message.getString("intent"))
+        "e2eeHost" -> RuntimeEvent.E2eeHostRequested(message.getString("requestId"), message.getString("method"), message.getString("params"))
+        "e2eeStateChanged" -> RuntimeEvent.E2eeStateChanged(app.lody.android.e2ee.E2eeWorkspaceState.parse(message))
         "todayPageUpdated" -> RuntimeEvent.TodayPageUpdated(TodayJson.page(message))
         "todayDatesChanged" -> RuntimeEvent.TodayDatesChanged(
             message.getString("workspaceId"),

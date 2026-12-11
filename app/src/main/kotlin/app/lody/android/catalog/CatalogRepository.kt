@@ -193,6 +193,7 @@ class CatalogRepository(private val account: AccountController, private val owne
       RuntimeEvent.RolesChanged -> Unit
       RuntimeEvent.GrantRequested -> Unit
       is RuntimeEvent.MachineTokenRequested -> Unit
+      is RuntimeEvent.E2eeHostRequested, is RuntimeEvent.E2eeStateChanged -> Unit
      }
     }
    }
