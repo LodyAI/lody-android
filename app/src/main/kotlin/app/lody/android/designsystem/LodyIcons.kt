@@ -166,6 +166,16 @@ object LodyIcons {
         )
     }
 
+    /** Three-bar reorder handle matching iOS `line.3.horizontal`. */
+    val Grip: ImageVector by lazy {
+        lodyIcon(
+            "Grip",
+            "M4 7h16",
+            "M4 12h16",
+            "M4 17h16",
+        )
+    }
+
     val Plus: ImageVector by lazy {
         lodyIcon(
             "Plus",

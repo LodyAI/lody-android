@@ -114,6 +114,8 @@ import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Scale
+import coil3.size.Size
+import coil3.toBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -358,21 +360,34 @@ private fun ImageCard(
     val sizeResolver = rememberConstraintsSizeResolver()
     var retryAttempt by remember(image.id, sessionCtx, load) { mutableIntStateOf(0) }
 
-    val currentTargetUrl: String?
+    val currentTargetData: Any?
     val painter: AsyncImagePainter?
     val painterState: AsyncImagePainter.State?
     if (sessionCtx != null && load) {
-        val thumbUrl = remember(image.id, sessionCtx) { sessionCtx.thumbnailUrl(image) }
-        val thumbMemKey = remember(image.id, sessionCtx) { sessionCtx.thumbnailMemoryKey(image) }
-        val thumbDiskKey = remember(image.id, sessionCtx) { sessionCtx.thumbnailDiskKey(image) }
-        val request = remember(image.id, sessionCtx, thumbUrl, context, sizeResolver) {
+        val encrypted = image.isEncrypted
+        val targetData: Any = remember(image, sessionCtx) {
+            if (encrypted) sessionCtx.encryptedRequest(image) else sessionCtx.thumbnailUrl(image)
+        }
+        val thumbMemKey = remember(image.id, sessionCtx, encrypted) {
+            if (encrypted) null else sessionCtx.thumbnailMemoryKey(image)
+        }
+        val thumbDiskKey = remember(image.id, sessionCtx, encrypted) {
+            if (encrypted) null else sessionCtx.thumbnailDiskKey(image)
+        }
+        val request = remember(image, sessionCtx, targetData, context, sizeResolver) {
             ImageRequest.Builder(context)
-                .data(thumbUrl)
+                .data(targetData)
                 .size(sizeResolver)
-                // Always key decoded bitmap under thumbMemKey so ZoomablePage hits frame-1 placeholder;
-                // SessionThumbnailFetcher transparently reuses/falls back to originalDiskKey on disk/network.
+                // Always key decoded plaintext bitmap under thumbMemKey; encrypted images bypass
+                // disk cache completely so plaintext never touches disk.
                 .memoryCacheKey(thumbMemKey)
                 .diskCacheKey(thumbDiskKey)
+                .apply {
+                    if (encrypted) {
+                        diskCachePolicy(CachePolicy.DISABLED)
+                        memoryCachePolicy(CachePolicy.DISABLED)
+                    }
+                }
                 .build()
         }
         val activePainter = rememberAsyncImagePainter(
@@ -381,10 +396,10 @@ private fun ImageCard(
             contentScale = scale,
         )
         val activeState by activePainter.state.collectAsState()
-        LaunchedEffect(activeState, thumbUrl) {
+        LaunchedEffect(activeState, targetData) {
             when (val state = activeState) {
                 is AsyncImagePainter.State.Success -> retryAttempt = 0
-                is AsyncImagePainter.State.Error -> if (state.result.request.data == thumbUrl) {
+                is AsyncImagePainter.State.Error -> if (state.result.request.data == targetData) {
                     when (val action = nextImageErrorAction(state.result.throwable, retryAttempt)) {
                         is ImageLoadErrorAction.RetryAfter -> {
                             delay(action.delayMs)
@@ -397,17 +412,17 @@ private fun ImageCard(
                 else -> Unit
             }
         }
-        currentTargetUrl = thumbUrl
+        currentTargetData = targetData
         painter = activePainter
         painterState = activeState
     } else {
-        currentTargetUrl = null
+        currentTargetData = null
         painter = null
         painterState = null
     }
 
     val errorState = (painterState as? AsyncImagePainter.State.Error)
-        ?.takeIf { it.result.request.data == currentTargetUrl }
+        ?.takeIf { it.result.request.data == currentTargetData }
     val errorAction = errorState?.let { nextImageErrorAction(it.result.throwable, retryAttempt) }
     OnForegroundReturn {
         if (load && sessionCtx != null && errorAction is ImageLoadErrorAction.Fail && errorAction.retryable) {
@@ -489,20 +504,40 @@ internal fun ImageViewer(images: List<TurnImage>, start: Int, onDismiss: (Int) -
     val sessionCtx = LocalSessionImageContext.current
     val items = remember(images, sessionCtx) {
         images.map { image ->
+            val encrypted = image.isEncrypted
             object : ViewerImage {
                 override val id: String = image.id
                 override val fileName: String = image.fileName
                 override val available: Boolean = sessionCtx != null
                 override val allowSave: Boolean = true
                 override val autoRetry: Boolean = true
-                override val declaredMime: String? = null
-                override val data: Any? = sessionCtx?.originalUrl(image)
-                override val memoryCacheKey: String? = sessionCtx?.originalMemoryKey(image)
-                override val placeholderMemoryCacheKey: String? = sessionCtx?.thumbnailMemoryKey(image)
-                override val diskCacheKey: String? = sessionCtx?.originalDiskKey(image)
-                override val diskCachePolicy: CachePolicy = CachePolicy.ENABLED
+                override val declaredMime: String? = image.encryption?.mimeType
+                override val data: Any? = sessionCtx?.let { ctx ->
+                    if (encrypted) ctx.encryptedRequest(image) else ctx.originalUrl(image)
+                }
+                override val memoryCacheKey: String? = if (encrypted) null else sessionCtx?.originalMemoryKey(image)
+                override val placeholderMemoryCacheKey: String? = if (encrypted) null else sessionCtx?.thumbnailMemoryKey(image)
+                override val diskCacheKey: String? = if (encrypted) null else sessionCtx?.originalDiskKey(image)
+                override val diskCachePolicy: CachePolicy = if (encrypted) CachePolicy.DISABLED else CachePolicy.ENABLED
                 override suspend fun original(context: Context, imageLoader: ImageLoader): ByteArray? {
                     val ctx = sessionCtx ?: return null
+                    if (encrypted) {
+                        val request = ImageRequest.Builder(context.applicationContext)
+                            .data(ctx.encryptedRequest(image))
+                            .size(Size.ORIGINAL)
+                            .memoryCachePolicy(CachePolicy.DISABLED)
+                            .diskCachePolicy(CachePolicy.DISABLED)
+                            .build()
+                        val result = imageLoader.execute(request)
+                        if (result !is coil3.request.SuccessResult) return null
+                        return withContext(Dispatchers.Default) {
+                            val bitmap = result.image.toBitmap()
+                            java.io.ByteArrayOutputStream().use { out ->
+                                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                                out.toByteArray()
+                            }
+                        }
+                    }
                     return readCachedOriginalBytes(
                         context = context,
                         imageLoader = imageLoader,

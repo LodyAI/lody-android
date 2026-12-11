@@ -20,6 +20,7 @@ data class CatalogState(
 class CatalogRepository(private val account: AccountController, private val owner: RuntimeOwner,
  private val tasks: CoroutineScope, private val store: CatalogStore,
  private val persistIntervalMs: Long = 15_000L,
+ private val allowEncryptedRuntime: () -> Boolean = { false },
  private val prepare: (RuntimeScope, ShortLivedGrant) -> Unit) {
  private val mutable = MutableStateFlow(CatalogState())
  val state: StateFlow<CatalogState> = mutable.asStateFlow()
@@ -69,12 +70,17 @@ class CatalogRepository(private val account: AccountController, private val owne
    if (user.workspaces.none { it.id == workspace.id }) return@launch
    val scope = RuntimeScope(user.id, workspace.id)
    cached { store.select(scope) }
-   try { account.requirePlaintext(scope) }
-   catch (error: AuthFailure) {
+   val resolvedMode = try {
+    if (allowEncryptedRuntime()) account.requireRuntimeAllowed(scope)
+    else {
+     account.requirePlaintext(scope)
+     WorkspaceContentMode.PLAINTEXT
+    }
+   } catch (error: AuthFailure) {
     mutable.value = CatalogState(workspace, ConnectionPhase.UNAVAILABLE, failure = error.code)
     return@launch
    }
-   val saved = cached { store.read(scope) }
+   val saved = if (resolvedMode == WorkspaceContentMode.PLAINTEXT) cached { store.read(scope) } else null
    ensureActive()
    if (identity != epoch) return@launch
    mutable.value = mutable.value.copy(snapshot = saved?.snapshot, syncedAt = saved?.syncedAt, cached = saved != null)
@@ -83,13 +89,15 @@ class CatalogRepository(private val account: AccountController, private val owne
     return@launch
    }
    try {
-    if (!allowCachedGrant) account.clearCachedGrant()
-    val grant = account.grant(scope, allowCached = allowCachedGrant)
-    ensureActive()
-    if (identity != epoch) return@launch
-    app.lody.android.cloud.StreamAccess(scope.workspaceId, grant.gatewayBaseUrl, grant.shardHostSuffix)
-    prepare(scope, grant)
-    observe(scope, identity)
+    if (resolvedMode == WorkspaceContentMode.PLAINTEXT) {
+     if (!allowCachedGrant) account.clearCachedGrant()
+     val grant = account.grant(scope, allowCached = allowCachedGrant)
+     ensureActive()
+     if (identity != epoch) return@launch
+     app.lody.android.cloud.StreamAccess(scope.workspaceId, grant.gatewayBaseUrl, grant.shardHostSuffix)
+     prepare(scope, grant)
+    }
+    observe(scope, identity, persistSnapshots = resolvedMode == WorkspaceContentMode.PLAINTEXT)
     owner.activate(scope)
    } catch (cancelled: CancellationException) { throw cancelled }
    catch (error: Exception) {
@@ -97,7 +105,7 @@ class CatalogRepository(private val account: AccountController, private val owne
    }
   }.also { selection = it }
  }
- private fun observe(scope: RuntimeScope, identity: Long) {
+ private fun observe(scope: RuntimeScope, identity: Long, persistSnapshots: Boolean = true) {
   subscription = tasks.launch(start = CoroutineStart.UNDISPATCHED) {
    val writes = Channel<SavedCatalog>(Channel.CONFLATED)
    var pendingWrite: SavedCatalog? = null
@@ -170,7 +178,7 @@ class CatalogRepository(private val account: AccountController, private val owne
        confirmed = saved
        syncPhase = ConnectionPhase.LIVE
        mutable.value = mutable.value.copy(snapshot = snapshot, syncedAt = saved.syncedAt, cached = false, phase = projectedPhase(owner.state.value.status.phase), streams = event.streams, failure = null)
-       if (!unchanged || mutable.value.cacheFailure) {
+       if (persistSnapshots && (!unchanged || mutable.value.cacheFailure)) {
         scheduleWrite(saved, immediate = mutable.value.cacheFailure || owner.state.value.status.phase == RuntimePhase.SUSPENDED)
        }
       }
@@ -183,7 +191,7 @@ class CatalogRepository(private val account: AccountController, private val owne
          failure = mutable.value.failure?.takeIf { it == "catalog_limit" } ?: event.reason)
        }
       }
-      is RuntimeEvent.SessionUpdated -> Unit
+      is RuntimeEvent.SessionUpdated, is RuntimeEvent.SessionCached -> Unit
       is RuntimeEvent.CreationChanged -> Unit
       is RuntimeEvent.McpCatalogChanged -> Unit
       is RuntimeEvent.TodayPageUpdated, is RuntimeEvent.TodayDatesChanged -> Unit
@@ -222,7 +230,7 @@ class CatalogRepository(private val account: AccountController, private val owne
   }
   if (requireUnavailablePhase && mutable.value.phase != ConnectionPhase.UNAVAILABLE) return
   mutable.value.workspace?.let { workspace ->
-   if (workspace.contentMode == WorkspaceContentMode.E2EE) return
+   if (workspace.contentMode == WorkspaceContentMode.E2EE && !allowEncryptedRuntime()) return
    val runtime = owner.state.value
    val usableLease = runtime.scope == RuntimeScope(auth.account?.id ?: return, workspace.id) &&
     runtime.status.phase in setOf(RuntimePhase.READY, RuntimePhase.STARTING, RuntimePhase.SUSPENDED)

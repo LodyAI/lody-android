@@ -1,0 +1,1940 @@
+package app.lody.android.runtime.rust
+
+import android.content.Context
+import app.lody.android.BackendEnvironment
+import app.lody.android.auth.WorkspaceContentMode
+import app.lody.android.auth.WorkspaceModePins
+import app.lody.android.e2ee.AndroidKeystoreKekCustody
+import app.lody.android.e2ee.AndroidPasskeyBridge
+import app.lody.android.e2ee.CustodyException
+import app.lody.android.e2ee.E2eeAttachmentToken
+import app.lody.android.e2ee.E2eeCommandFailure
+import app.lody.android.e2ee.E2eeCommandGateway
+import app.lody.android.e2ee.E2eeCreateVaultRequest
+import app.lody.android.e2ee.E2eeCreateVaultResult
+import app.lody.android.e2ee.E2eeDeviceInfo
+import app.lody.android.e2ee.E2eeMachineOffer
+import app.lody.android.e2ee.E2eeMemberSecurityInfo
+import app.lody.android.e2ee.E2eePairingCodeResult
+import app.lody.android.e2ee.E2eePairingSubmitResult
+import app.lody.android.e2ee.E2eePendingInvite
+import app.lody.android.e2ee.E2eePendingJoinRequest
+import app.lody.android.e2ee.E2eeRecoveryVaultSummary
+import app.lody.android.e2ee.E2eeSessionStore
+import app.lody.android.e2ee.E2eeWorkspaceState
+import app.lody.android.e2ee.E2eeWorkspaceStateKind
+import app.lody.android.e2ee.ForegroundActivityTracker
+import app.lody.android.e2ee.PasskeyError
+import app.lody.android.e2ee.PasskeyException
+import app.lody.android.e2ee.settings.E2eeCreatedInvite
+import app.lody.android.e2ee.settings.E2eeExtendedGateway
+import app.lody.android.e2ee.settings.E2eeInviteRecord
+import app.lody.android.e2ee.settings.E2eeMachineSharingPolicy
+import app.lody.android.e2ee.settings.E2eeMachineSharingPolicyUpdate
+import app.lody.android.e2ee.settings.E2eePasskeyVaultItem
+import app.lody.android.e2ee.settings.E2eeSecurityEventItem
+import app.lody.android.e2ee.settings.MachineSharingAccessMode
+import app.lody.android.e2ee.settings.MachineSharingRule
+import app.lody.android.runtime.BillingProvider
+import app.lody.android.runtime.CloudRuntime
+import app.lody.android.runtime.RuntimeCommand
+import app.lody.android.runtime.RuntimeEmission
+import app.lody.android.runtime.RuntimeErrorCategory
+import app.lody.android.runtime.RuntimeEvent
+import app.lody.android.runtime.RuntimeException as LodyRuntimeException
+import app.lody.android.runtime.RuntimeFault
+import app.lody.android.runtime.RuntimePhase
+import app.lody.android.runtime.RuntimeProtocol
+import app.lody.android.runtime.RuntimeResult
+import app.lody.android.runtime.RuntimeScope
+import app.lody.android.runtime.RuntimeStatus
+import app.lody.android.runtime.SuspendableCloudRuntime
+import app.lody.android.today.TodayAppendResult
+import app.lody.android.today.TodayBreadcrumbItem
+import app.lody.android.today.TodayCommandInput
+import app.lody.android.today.TodayCommandOutcome
+import app.lody.android.today.TodayExtractOutput
+import app.lody.android.today.TodayFocusTarget
+import app.lody.android.today.TodayMentionRef
+import app.lody.android.today.TodayNodeRow
+import app.lody.android.today.TodayPageModel
+import app.lody.android.today.TodayPasteKind
+import app.lody.android.today.TodaySubtreeModel
+import app.lody.android.today.TodaySyncStatus
+import app.lody.android.today.TodayTodo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.CharBuffer
+import java.util.Arrays
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Rust/UniFFI implementation of [CloudRuntime] backed by `lody-mobile-uniffi`.
+ *
+ * Isolates all native persistence inside `noBackupFilesDir/rust-repo<suffix>/`, wires host
+ * authentication, [AndroidKeystoreKekCustody], [AndroidPasskeyBridge], [E2eeSessionStore],
+ * zero-WebView native Today (`MobileLodyClient.today_*`), and all 22 `LoroE2eeRuntimeEngine`
+ * actions behind [CloudRuntime] / [E2eeCommandGateway] / [E2eeExtendedGateway].
+ */
+internal class RustCloudRuntime internal constructor(
+    override val scope: RuntimeScope,
+    internal val rustDataDir: File,
+    private val workspaceModePins: WorkspaceModePins,
+    private val e2eeStore: E2eeSessionStore,
+    private val kekCustody: AndroidKeystoreKekCustody,
+    private val passkeyBridge: AndroidPasskeyBridge?,
+    private val activityTracker: ForegroundActivityTracker?,
+    private val authTokenProvider: () -> String?,
+    private val billing: BillingProvider? = null,
+    private val clientFactory: NativeLodyClientFactory = UniFfiMobileClientFactory,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val serverId: String = "",
+) : CloudRuntime, SuspendableCloudRuntime, E2eeCommandGateway, E2eeExtendedGateway {
+
+    constructor(
+        context: Context,
+        scope: RuntimeScope,
+        workspaceModePins: WorkspaceModePins,
+        e2eeStore: E2eeSessionStore,
+        kekCustody: AndroidKeystoreKekCustody,
+        passkeyBridge: AndroidPasskeyBridge?,
+        activityTracker: ForegroundActivityTracker?,
+        authTokenProvider: () -> String?,
+        billing: BillingProvider? = null,
+    ) : this(
+        scope = scope,
+        rustDataDir = rustRepoDirectory(context),
+        workspaceModePins = workspaceModePins,
+        e2eeStore = e2eeStore,
+        kekCustody = kekCustody,
+        passkeyBridge = passkeyBridge,
+        activityTracker = activityTracker,
+        authTokenProvider = authTokenProvider,
+        billing = billing,
+    )
+
+    private val lifecycleMutex = Mutex()
+    private var nativeClient: NativeLodyClient? = null
+    private var asyncScope: CoroutineScope? = null
+    private var generation = 0L
+    private var lastEventSeq = 0L
+
+    private val vaultIdsByWorkspace = ConcurrentHashMap<String, String>()
+    private val cachedPasskeysByWorkspace = ConcurrentHashMap<String, List<E2eePasskeyVaultItem>>()
+    private val cachedPasswordExistsByWorkspace = ConcurrentHashMap<String, Boolean>()
+    private val cachedInvitesByWorkspace = ConcurrentHashMap<String, List<E2eeInviteRecord>>()
+    private val cachedMachineOffersByWorkspace = ConcurrentHashMap<String, List<E2eeMachineOffer>>()
+    private val cachedSharingPoliciesByWorkspace = ConcurrentHashMap<String, E2eeMachineSharingPolicy>()
+    private val cachedSecurityEventsByWorkspace = ConcurrentHashMap<String, MutableList<E2eeSecurityEventItem>>()
+
+    private val mutableState = MutableStateFlow(RuntimeStatus())
+    override val state: StateFlow<RuntimeStatus> = mutableState.asStateFlow()
+
+    private val mutableEvents = MutableSharedFlow<RuntimeEmission>(extraBufferCapacity = 64)
+    override val events: Flow<RuntimeEmission> = mutableEvents.asSharedFlow()
+
+    override suspend fun start() {
+        lifecycleMutex.withLock {
+            if (nativeClient != null) return
+            workspaceModePins.requireRuntimeAllowed(scope.workspaceId)
+            val nextGeneration = ++generation
+            lastEventSeq = 0L
+            mutableState.value = RuntimeStatus(phase = RuntimePhase.STARTING, generation = nextGeneration)
+            val callbackScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+
+            val client = withContext(ioDispatcher) {
+                if (!rustDataDir.isDirectory && !rustDataDir.mkdirs()) {
+                    throw LodyRuntimeException(RuntimeFault("rust_data_dir_unavailable", RuntimeErrorCategory.RUNTIME))
+                }
+                val created = try {
+                    clientFactory.create(
+                        MobileClientConfig(
+                            serverId = serverId,
+                            baseDataDir = rustDataDir.absolutePath,
+                            initialWorkspaceId = scope.workspaceId,
+                            readOnlyOffline = false,
+                        ),
+                    )
+                } catch (runtime: LodyRuntimeException) {
+                    throw runtime
+                } catch (error: Throwable) {
+                    throw mapRustException(error)
+                }
+
+                try {
+                    created.start(
+                        authBridge = HostAuthBridge(),
+                        kekCustody = HostKekCustodyBridge(),
+                        passkeyBridge = passkeyBridge?.let { HostPasskeyBridge(it) },
+                        eventListener = HostEventListener(nextGeneration),
+                    )
+                    created.setTodayEventListener(HostTodayEventListener(nextGeneration, callbackScope))
+                    if (workspaceModePins.mode(scope.workspaceId) == WorkspaceContentMode.PLAINTEXT) {
+                        created.verifyPlaintextWorkspace(scope.workspaceId)
+                    }
+                    created
+                } catch (error: Throwable) {
+                    runCatching { created.setTodayEventListener(null) }
+                    runCatching { created.stop() }
+                    callbackScope.cancel()
+                    throw mapRustException(error)
+                }
+            }
+
+            asyncScope = callbackScope
+            nativeClient = client
+            e2eeStore.commandGateway = this
+            val ready = mapClientStatus(client.status(), nextGeneration)
+            mutableState.value = ready
+
+            if (workspaceModePins.mode(scope.workspaceId) == WorkspaceContentMode.E2EE) {
+                runCatching { syncWorkspaceState(scope.workspaceId) }
+            }
+        }
+    }
+
+    override suspend fun setActive(active: Boolean) {
+        val client = nativeClient ?: return
+        withContext(ioDispatcher) {
+            runCatching { client.setActive(active) }
+        }
+    }
+
+    override suspend fun suspendRuntime(drainTimeoutMs: Long) {
+        lifecycleMutex.withLock {
+            val client = nativeClient ?: return
+            withContext(ioDispatcher) {
+                try {
+                    client.suspend(drainTimeoutMs)
+                    mutableState.value = mapClientStatus(client.status(), generation)
+                } catch (error: Throwable) {
+                    throw mapRustException(error)
+                }
+            }
+        }
+    }
+
+    override suspend fun resumeRuntime() {
+        lifecycleMutex.withLock {
+            val client = nativeClient ?: return
+            withContext(ioDispatcher) {
+                try {
+                    client.resume()
+                    mutableState.value = mapClientStatus(client.status(), generation)
+                } catch (error: Throwable) {
+                    throw mapRustException(error)
+                }
+            }
+        }
+    }
+
+    override suspend fun trimMemory(maxBytes: Long, maxRooms: Int) {
+        val client = nativeClient ?: return
+        withContext(ioDispatcher) {
+            runCatching { client.trimMemory() }
+        }
+    }
+
+    override suspend fun lockE2ee(workspaceId: String?, reason: String) {
+        if (nativeClient == null) return
+        if (workspaceId != null) {
+            runCatching { lockWorkspace(workspaceId, reason) }
+        } else {
+            runCatching { lockAll(reason) }
+        }
+    }
+
+    override suspend fun stop() {
+        lifecycleMutex.withLock {
+            val client = nativeClient ?: run {
+                mutableState.value = RuntimeStatus(phase = RuntimePhase.STOPPED, generation = generation)
+                return
+            }
+            nativeClient = null
+            asyncScope?.cancel()
+            asyncScope = null
+            if (e2eeStore.commandGateway === this) {
+                e2eeStore.commandGateway = null
+            }
+            withContext(ioDispatcher) {
+                runCatching { client.setTodayEventListener(null) }
+                runCatching { client.todayCloseAll() }
+                runCatching { client.stop() }
+            }
+            mutableState.value = RuntimeStatus(phase = RuntimePhase.STOPPED, generation = generation)
+        }
+    }
+
+    override suspend fun execute(command: RuntimeCommand): RuntimeResult {
+        val client = nativeClient ?: throw LodyRuntimeException(
+            RuntimeFault("runtime_stopped", RuntimeErrorCategory.CANCELLED),
+        )
+        when (command) {
+            is RuntimeCommand.Ping -> {
+                val status = withContext(ioDispatcher) { client.status() }
+                return RuntimeResult.Pong(status is MobileClientStatus.Ready)
+            }
+            is RuntimeCommand.WorkspacePlan -> {
+                val ent = runCatching { billing?.entitlement(scope) }.getOrNull()
+                return RuntimeResult.Plan(ent?.optString("effectivePlanTier")?.ifBlank { null })
+            }
+            is RuntimeCommand.TodayListDates -> {
+                ensurePlaintextTodayAllowed()
+                val res = callNative(ioDispatcher) { client.todayListDates(scope.workspaceId, command.userId) }
+                return RuntimeResult.TodayDates(res.dates)
+            }
+            is RuntimeCommand.TodayOpenPage -> {
+                ensurePlaintextTodayAllowed()
+                val res = callNative(ioDispatcher) {
+                    client.todayOpenPage(scope.workspaceId, command.userId, command.date, command.cachedSnapshotBase64)
+                }
+                return RuntimeResult.TodayPage(mapTodayPage(res))
+            }
+            is RuntimeCommand.TodayClosePage -> {
+                callNative(ioDispatcher) { client.todayClosePage(scope.workspaceId, command.userId, command.date) }
+                return RuntimeResult.Accepted
+            }
+            is RuntimeCommand.TodayCloseAll -> {
+                callNative(ioDispatcher) { client.todayCloseAll() }
+                return RuntimeResult.Accepted
+            }
+            is RuntimeCommand.TodayGetSubtree -> {
+                ensurePlaintextTodayAllowed()
+                val res = callNative(ioDispatcher) {
+                    client.todayGetSubtree(scope.workspaceId, command.userId, command.date, command.rootId)
+                }
+                return RuntimeResult.TodaySubtree(mapTodaySubtree(res))
+            }
+            is RuntimeCommand.TodayCommandCall -> {
+                ensurePlaintextTodayAllowed()
+                val nativeCmd = mapTodayCommand(command.command)
+                val res = callNative(ioDispatcher) {
+                    client.todayCommand(scope.workspaceId, command.userId, command.date, nativeCmd)
+                }
+                return RuntimeResult.TodayCommandOutcome(
+                    TodayCommandOutcome(
+                        changed = res.changed,
+                        page = mapTodayPage(res.page),
+                        otherPage = res.otherPage?.let(::mapTodayPage),
+                    ),
+                )
+            }
+            is RuntimeCommand.TodayExtract -> {
+                ensurePlaintextTodayAllowed()
+                val res = callNative(ioDispatcher) {
+                    client.todayExtract(scope.workspaceId, command.userId, command.date, command.ids, command.includeAncestors)
+                }
+                return RuntimeResult.TodayExtracted(
+                    TodayExtractOutput(
+                        fragmentsJson = res.fragmentsJson,
+                        markdown = res.markdown,
+                        markdownWithAncestors = res.markdownWithAncestors,
+                    ),
+                )
+            }
+            is RuntimeCommand.TodayAppendSession -> {
+                ensurePlaintextTodayAllowed()
+                val res = callNative(ioDispatcher) {
+                    client.todayAppendSession(
+                        workspaceId = scope.workspaceId,
+                        userId = command.userId,
+                        date = command.date,
+                        sessionId = command.sessionId,
+                        cachedSnapshotBase64 = command.cachedSnapshotBase64,
+                    )
+                }
+                return RuntimeResult.TodayAppended(
+                    TodayAppendResult(nodeId = res.nodeId, snapshotBase64 = res.snapshotBase64),
+                )
+            }
+            else -> Unit
+        }
+
+        val commandJson = encodeRuntimeCommand(command)
+        val rawReply = withContext(ioDispatcher) {
+            try {
+                client.executeJson(commandJson)
+            } catch (error: Throwable) {
+                throw mapRustException(error)
+            }
+        }
+        return decodeRuntimeResult(command, rawReply)
+    }
+
+    private suspend inline fun <T> callNative(
+        dispatcher: CoroutineDispatcher,
+        crossinline block: () -> T,
+    ): T = withContext(dispatcher) {
+        try {
+            block()
+        } catch (error: Throwable) {
+            throw mapRustException(error)
+        }
+    }
+
+    private fun ensurePlaintextTodayAllowed() {
+        if (!workspaceModePins.allowsPlaintextOnlyFeature(scope.workspaceId)) {
+            throw LodyRuntimeException(
+                RuntimeFault("e2ee_today_not_available", RuntimeErrorCategory.UNSUPPORTED),
+            )
+        }
+        val wsState = e2eeStore.state(scope.workspaceId)
+        if (wsState != null && wsState.kind != E2eeWorkspaceStateKind.PLAINTEXT) {
+            throw LodyRuntimeException(
+                RuntimeFault("e2ee_today_not_available", RuntimeErrorCategory.UNSUPPORTED),
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // 22 LoroE2eeRuntimeEngine actions via E2eeCommandGateway & E2eeExtendedGateway
+    // ---------------------------------------------------------------------------------------------
+
+    override suspend fun syncWorkspaceState(workspaceId: String): E2eeWorkspaceState {
+        val data = executeE2eeAction("get_state", workspaceId)
+        return projectStateResponse(workspaceId, data)
+    }
+
+    suspend fun syncLedger(workspaceId: String, genesisHash: String? = null): JSONObject {
+        val payload = JSONObject().apply {
+            genesisHash?.takeIf { it.isNotBlank() }?.let { put("genesisHash", it) }
+        }
+        val data = executeE2eeAction("sync_ledger", workspaceId, payload)
+        data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+        return data
+    }
+
+    suspend fun syncEnvelopes(workspaceId: String): JSONObject {
+        val data = executeE2eeAction("sync_envelopes", workspaceId)
+        data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+        return data
+    }
+
+    override suspend fun startPairing(workspaceId: String): E2eePairingCodeResult {
+        val payload = JSONObject().apply {
+            e2eeStore.state(workspaceId)?.genesisHash?.let { put("genesisHash", it) }
+            put("deviceName", "Android")
+        }
+        val data = executeE2eeAction("pair_initiate", workspaceId, payload)
+        data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+        recordSecurityEvent(workspaceId, "pair_initiated", "Device pairing started")
+        val code = data.optString("pairingCode")
+            .ifBlank { data.optString("formattedCode") }
+            .ifBlank { data.optString("code") }
+        val lookupId = data.optString("channelId")
+            .ifBlank { data.optString("lookupId") }
+            .ifBlank { null }
+        val expiresAtMs = (data.opt("expiresAtMs") as? Number)?.toLong()
+        return E2eePairingCodeResult(code = code, lookupId = lookupId, expiresAtMs = expiresAtMs)
+    }
+
+    override suspend fun submitPairingCode(code: String): E2eePairingSubmitResult {
+        val targetWs = scope.workspaceId
+        val payload = JSONObject().put("pairingCode", code)
+        val data = executeE2eeAction("pair_approve", targetWs, payload)
+        val resolvedWs = data.optString("workspaceId", targetWs).ifBlank { targetWs }
+        data.optJSONObject("state")?.let { projectStateResponse(resolvedWs, it) }
+        val approvedDev = data.optString("approvedDeviceId")
+            .ifBlank { data.optString("requestId") }
+            .ifBlank { null }
+        val safetyNumber = (data.opt("safetyNumber") as? String)?.ifBlank { null }
+        recordSecurityEvent(resolvedWs, "device_approved", "Pairing request approved")
+        return E2eePairingSubmitResult(
+            workspaceId = resolvedWs,
+            requestId = approvedDev,
+            safetyNumber = safetyNumber,
+            completed = data.optBoolean("completed", approvedDev != null),
+        )
+    }
+
+    override suspend fun completePairing(workspaceId: String): E2eeWorkspaceState {
+        val data = executeE2eeAction("pair_complete", workspaceId)
+        val stateObj = data.optJSONObject("state") ?: data
+        return projectStateResponse(workspaceId, stateObj)
+    }
+
+    override suspend fun cancelPairing(workspaceId: String) {
+        val state = syncWorkspaceState(workspaceId)
+        if (!state.isReady) {
+            e2eeStore.applyState(state.copy(kind = E2eeWorkspaceStateKind.LOCKED, lookupId = null, requestId = null))
+        }
+    }
+
+    override suspend fun checkRecoveryVault(workspaceId: String?): E2eeRecoveryVaultSummary {
+        val targetWs = resolveWorkspaceId(workspaceId)
+        val data = executeE2eeAction("get_state", targetWs)
+        val projected = projectStateResponse(targetWs, data)
+        val passkeys = parsePasskeys(data, cachedPasskeysByWorkspace[targetWs].orEmpty())
+        cachedPasskeysByWorkspace[targetWs] = passkeys
+        val hasPassword = data.optBoolean("hasPassword", cachedPasswordExistsByWorkspace[targetWs] ?: false)
+        val hasRecoveryFile = data.optBoolean("hasRecoveryFile", false)
+        val configured = data.optBoolean("exists", data.optBoolean("configured", projected.genesisHash != null && (hasPassword || passkeys.isNotEmpty() || hasRecoveryFile)))
+        val vaultId = (data.opt("vaultId") as? String)?.ifBlank { null } ?: vaultIdsByWorkspace[targetWs]
+        vaultId?.let { vaultIdsByWorkspace[targetWs] = it }
+        return E2eeRecoveryVaultSummary(
+            exists = configured,
+            hasPasskey = passkeys.isNotEmpty() || data.optBoolean("hasPasskey", false),
+            hasRecoveryFile = hasRecoveryFile,
+            hasPassword = hasPassword,
+            vaultId = vaultId,
+        )
+    }
+
+    override suspend fun unlockWithPasskey(
+        workspaceId: String?,
+        credentialId: String,
+        userHandle: ByteArray?,
+        prfFirst: ByteArray,
+    ) {
+        val targetWs = resolveWorkspaceId(workspaceId)
+        val vaultId = resolveVaultId(targetWs)
+        try {
+            val prfB64 = Base64.getEncoder().encodeToString(prfFirst)
+            val passkeyJson = JSONObject()
+                .put("credentialId", credentialId)
+                .put("userVerified", true)
+                .put("prfFirstB64", prfB64)
+            userHandle?.let { passkeyJson.put("userHandleB64", Base64.getEncoder().encodeToString(it)) }
+            val payload = JSONObject()
+                .put("vaultId", vaultId)
+                .put("passkey", passkeyJson)
+            val data = executeE2eeAction("vault_unlock", targetWs, payload)
+            data.optJSONObject("state")?.let { projectStateResponse(targetWs, it) }
+            runCatching { unlockWorkspace(targetWs) }
+            recordSecurityEvent(targetWs, "vault_unlocked", "Vault unlocked with passkey")
+        } finally {
+            Arrays.fill(prfFirst, 0.toByte())
+        }
+    }
+
+    override suspend fun unlockWithRecoveryFile(workspaceId: String?, fileBytes: ByteArray) {
+        val targetWs = resolveWorkspaceId(workspaceId)
+        val vaultId = resolveVaultId(targetWs)
+        val encoded = Base64.getEncoder().encodeToString(fileBytes)
+        val payload = JSONObject()
+            .put("vaultId", vaultId)
+            .put("recoveryFileB64", encoded)
+        val data = executeE2eeAction("vault_unlock", targetWs, payload)
+        data.optJSONObject("state")?.let { projectStateResponse(targetWs, it) }
+        runCatching { unlockWorkspace(targetWs) }
+        recordSecurityEvent(targetWs, "vault_unlocked", "Vault unlocked with recovery file")
+    }
+
+    override suspend fun unlockWithPassword(workspaceId: String?, password: CharArray) {
+        val targetWs = resolveWorkspaceId(workspaceId)
+        val vaultId = resolveVaultId(targetWs)
+        val byteBuf = Charsets.UTF_8.encode(CharBuffer.wrap(password))
+        val pwString = String(password)
+        try {
+            val payload = JSONObject()
+                .put("vaultId", vaultId)
+                .put("password", pwString)
+            val data = executeE2eeAction("vault_unlock", targetWs, payload)
+            data.optJSONObject("state")?.let { projectStateResponse(targetWs, it) }
+            runCatching { unlockWorkspace(targetWs) }
+            recordSecurityEvent(targetWs, "vault_unlocked", "Vault unlocked with password")
+        } finally {
+            Arrays.fill(password, '\u0000')
+            if (byteBuf.hasArray()) Arrays.fill(byteBuf.array(), 0.toByte())
+        }
+    }
+
+    override suspend fun createRecoveryVault(request: E2eeCreateVaultRequest): E2eeCreateVaultResult {
+        val targetWs = resolveWorkspaceId(request.workspaceId)
+        var resolvedVaultId = ""
+        var recoveryFileBytes: ByteArray? = null
+
+        val password = request.password
+        if (password != null && password.isNotEmpty()) {
+            val payload = JSONObject()
+                .put("kind", "password")
+                .put("password", String(password))
+            val data = try {
+                executeE2eeAction("vault_create", targetWs, payload)
+            } finally {
+                Arrays.fill(password, '\u0000')
+            }
+            resolvedVaultId = data.optString("vaultId", resolvedVaultId)
+            cachedPasswordExistsByWorkspace[targetWs] = true
+            data.optJSONObject("state")?.let { projectStateResponse(targetWs, it) }
+        } else {
+            val fileData = executeE2eeAction("vault_create", targetWs, JSONObject().put("kind", "file"))
+            resolvedVaultId = fileData.optString("vaultId", resolvedVaultId)
+            val fileB64 = (fileData.opt("recoveryFileB64") as? String)?.ifBlank { null }
+            recoveryFileBytes = fileB64?.let { Base64.getDecoder().decode(it) }
+            fileData.optJSONObject("state")?.let { projectStateResponse(targetWs, it) }
+        }
+
+        if (resolvedVaultId.isNotBlank()) {
+            vaultIdsByWorkspace[targetWs] = resolvedVaultId
+        }
+
+        val credId = request.passkeyCredentialId
+        val prfBytes = request.passkeyPrfOutput
+        if (!credId.isNullOrBlank() && prfBytes != null) {
+            addRecoveryPasskey(targetWs, "Passkey", credId, prfBytes)
+        }
+
+        recordSecurityEvent(targetWs, "vault_created", "Recovery vault configured")
+        return E2eeCreateVaultResult(
+            vaultId = resolvedVaultId,
+            recoveryFileBytes = recoveryFileBytes ?: ByteArray(0),
+        )
+    }
+
+    override suspend fun listPendingApprovals(workspaceId: String): List<E2eePendingJoinRequest> {
+        val data = executeE2eeAction("get_state", workspaceId)
+        projectStateResponse(workspaceId, data)
+        val arr = data.optJSONArray("pendingApprovals") ?: JSONArray()
+        val parsed = (0 until arr.length()).mapNotNull { idx ->
+            val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+            val devId = obj.optString("deviceId").ifBlank { obj.optString("requestId") }
+            E2eePendingJoinRequest(
+                requestId = obj.optString("requestId").ifBlank { devId },
+                deviceId = devId,
+                deviceName = obj.optString("deviceName").ifBlank { "Device" },
+                platform = (obj.opt("platform") as? String)?.ifBlank { null },
+                safetyNumber = (obj.opt("safetyNumber") as? String)?.ifBlank { null },
+                createdAtMs = (obj.opt("createdAtMs") as? Number)?.toLong(),
+                machineStatus = (obj.opt("machineStatus") as? String)?.ifBlank { null },
+            )
+        }
+        return parsed
+    }
+
+    override suspend fun decideApproval(
+        workspaceId: String,
+        requestId: String,
+        approve: Boolean,
+        verified: Boolean,
+    ) {
+        if (approve) {
+            val data = executeE2eeAction(
+                action = "pair_approve",
+                workspaceId = workspaceId,
+                payload = JSONObject()
+                    .put("pairingCode", requestId)
+                    .put("verified", verified),
+            )
+            data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+            recordSecurityEvent(workspaceId, "device_approved", "Pending device approved")
+        } else {
+            runCatching {
+                executeE2eeAction("revoke_device", workspaceId, JSONObject().put("targetDeviceId", requestId))
+            }
+            syncWorkspaceState(workspaceId)
+            recordSecurityEvent(workspaceId, "device_rejected", "Pending device request rejected")
+        }
+    }
+
+    suspend fun admitMember(
+        workspaceId: String,
+        membershipId: String?,
+        userId: String?,
+        requestId: String?,
+        evidenceCborB64: String,
+        keyBundle: JSONObject,
+        expiresAt: Long? = null,
+    ): JSONObject {
+        val payload = JSONObject()
+            .put("evidenceCborB64", evidenceCborB64)
+            .put("keyBundle", keyBundle)
+        membershipId?.let { payload.put("membershipId", it) }
+        userId?.let { payload.put("userId", it) }
+        requestId?.let { payload.put("requestId", it) }
+        expiresAt?.let { payload.put("expiresAt", it) }
+        val data = executeE2eeAction("admit_member", workspaceId, payload)
+        data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+        recordSecurityEvent(workspaceId, "member_admitted", "Workspace member admitted")
+        return data
+    }
+
+    override suspend fun listDevices(workspaceId: String): List<E2eeDeviceInfo> {
+        val data = executeE2eeAction("get_state", workspaceId)
+        projectStateResponse(workspaceId, data)
+        val selfDeviceId = (data.opt("deviceId") as? String)?.ifBlank { null }
+        val arr = data.optJSONArray("activeDevices")
+            ?: data.optJSONArray("devices")
+            ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { idx ->
+            val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+            val deviceId = obj.optString("deviceId").ifBlank { return@mapNotNull null }
+            val machineId = (obj.opt("machineId") as? String)?.ifBlank { null }
+            E2eeDeviceInfo(
+                deviceId = deviceId,
+                name = obj.optString("name").ifBlank { machineId ?: "Device ${deviceId.take(6)}" },
+                platform = (obj.opt("platform") as? String)?.ifBlank { null },
+                isCurrentDevice = obj.optBoolean("isCurrentDevice", obj.optBoolean("isCurrent", selfDeviceId != null && selfDeviceId == deviceId)),
+                isMachine = obj.optBoolean("isMachine", machineId != null),
+                safetyNumber = (obj.opt("safetyNumber") as? String)?.ifBlank { null },
+                lastSeenAtMs = (obj.opt("lastSeenAtMs") as? Number)?.toLong() ?: (obj.opt("lastSeenMs") as? Number)?.toLong(),
+                revoked = obj.optBoolean("revoked", false),
+            )
+        }
+    }
+
+    override suspend fun revokeDevice(workspaceId: String, deviceId: String) {
+        val data = executeE2eeAction(
+            action = "revoke_device",
+            workspaceId = workspaceId,
+            payload = JSONObject().put("targetDeviceId", deviceId),
+        )
+        data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+        recordSecurityEvent(workspaceId, "device_revoked", "Device revoked (${deviceId.take(8)})")
+    }
+
+    override suspend fun listSecurityMembers(workspaceId: String): List<E2eeMemberSecurityInfo> {
+        val data = executeE2eeAction("get_state", workspaceId)
+        projectStateResponse(workspaceId, data)
+        val selfMemberId = (data.opt("memberId") as? String)?.ifBlank { null }
+        val arr = data.optJSONArray("activeMembers")
+            ?: data.optJSONArray("members")
+            ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { idx ->
+            val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+            val memberId = obj.optString("membershipId").ifBlank { obj.optString("userId") }
+            if (memberId.isBlank()) return@mapNotNull null
+            E2eeMemberSecurityInfo(
+                userId = memberId,
+                displayName = obj.optString("displayName").ifBlank { memberId.take(12) },
+                role = obj.optString("role").ifBlank { "member" },
+                deviceCount = obj.optInt("deviceCount", 1),
+                verified = obj.optBoolean("verified", true),
+                isCurrentUser = obj.optBoolean("isCurrentUser", selfMemberId != null && selfMemberId == memberId),
+            )
+        }
+    }
+
+    override suspend fun removeSecurityMember(workspaceId: String, userId: String) {
+        val data = executeE2eeAction(
+            action = "remove_member",
+            workspaceId = workspaceId,
+            payload = JSONObject().put("membershipId", userId),
+        )
+        data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+        recordSecurityEvent(workspaceId, "member_removed", "Member removed (${userId.take(8)})")
+    }
+
+    override suspend fun rotateEpochKey(workspaceId: String): Int {
+        val data = executeE2eeAction(
+            action = "rotate_epoch",
+            workspaceId = workspaceId,
+            payload = JSONObject().put("kind", "publish_epoch"),
+        )
+        data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+        recordSecurityEvent(workspaceId, "epoch_rotated", "Epoch key rotated")
+        return data.optInt("epoch", 1)
+    }
+
+    override suspend fun resumePendingRotations(workspaceId: String): List<Int> {
+        val data = executeE2eeAction("resume_pending_rotations", workspaceId)
+        data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+        val completed = data.optJSONArray("completedEpochs") ?: return emptyList()
+        return (0 until completed.length()).mapNotNull { idx ->
+            (completed.opt(idx) as? Number)?.toInt()
+        }
+    }
+
+    override suspend fun listMachineOffers(workspaceId: String): List<E2eeMachineOffer> {
+        val data = executeE2eeAction("get_state", workspaceId)
+        projectStateResponse(workspaceId, data)
+        val explicitOffers = data.optJSONArray("offers")
+        if (explicitOffers != null) {
+            val items = (0 until explicitOffers.length()).mapNotNull { idx ->
+                val obj = explicitOffers.optJSONObject(idx) ?: return@mapNotNull null
+                E2eeMachineOffer(
+                    machineId = obj.optString("machineId"),
+                    name = obj.optString("name").ifBlank { "Machine" },
+                    status = obj.optString("status").ifBlank { "pending" },
+                    fingerprint = (obj.opt("fingerprint") as? String)?.ifBlank { null },
+                    createdAtMs = (obj.opt("createdAtMs") as? Number)?.toLong(),
+                )
+            }
+            cachedMachineOffersByWorkspace[workspaceId] = items
+            return items
+        }
+
+        val devices = data.optJSONArray("activeDevices")
+        val machineOffers = if (devices != null) {
+            (0 until devices.length()).mapNotNull { idx ->
+                val obj = devices.optJSONObject(idx) ?: return@mapNotNull null
+                val machineId = (obj.opt("machineId") as? String)?.ifBlank { null } ?: return@mapNotNull null
+                val deviceId = obj.optString("deviceId").ifBlank { machineId }
+                E2eeMachineOffer(
+                    machineId = deviceId,
+                    name = machineId,
+                    status = "approved",
+                    fingerprint = deviceId.take(12),
+                )
+            }
+        } else {
+            emptyList()
+        }
+        val extra = cachedMachineOffersByWorkspace[workspaceId].orEmpty()
+        return (machineOffers + extra).distinctBy { it.machineId }
+    }
+
+    override suspend fun decideMachineOffer(workspaceId: String, machineId: String, approve: Boolean) {
+        if (approve) {
+            val data = executeE2eeAction("pair_approve", workspaceId, JSONObject().put("pairingCode", machineId))
+            data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+            cachedMachineOffersByWorkspace[workspaceId] = cachedMachineOffersByWorkspace[workspaceId]
+                .orEmpty()
+                .map { if (it.machineId == machineId) it.copy(status = "approved") else it }
+            recordSecurityEvent(workspaceId, "machine_approved", "Machine offer approved")
+        } else {
+            val data = executeE2eeAction(
+                action = "revoke_device",
+                workspaceId = workspaceId,
+                payload = JSONObject()
+                    .put("targetDeviceId", machineId)
+                    .put("cloudMachine", true),
+            )
+            data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+            cachedMachineOffersByWorkspace[workspaceId] = cachedMachineOffersByWorkspace[workspaceId]
+                .orEmpty()
+                .filterNot { it.machineId == machineId }
+            recordSecurityEvent(workspaceId, "machine_revoked", "Machine revoked")
+        }
+    }
+
+    override suspend fun lockWorkspace(workspaceId: String, reason: String) {
+        val data = executeE2eeAction("lock", workspaceId)
+        val stateObj = data.optJSONObject("state")
+        if (stateObj != null) {
+            projectStateResponse(workspaceId, stateObj)
+        } else {
+            e2eeStore.applyState(
+                E2eeWorkspaceState(
+                    workspaceId = workspaceId,
+                    kind = E2eeWorkspaceStateKind.LOCKED,
+                    genesisHash = e2eeStore.state(workspaceId)?.genesisHash,
+                    reason = reason,
+                ),
+            )
+        }
+        recordSecurityEvent(workspaceId, "workspace_locked", reason)
+    }
+
+    override suspend fun lockAll(reason: String) {
+        val candidateIds = LinkedHashSet<String>()
+        e2eeStore.states.value.keys.forEach { candidateIds += it }
+        candidateIds += scope.workspaceId
+        var lockedAny = false
+        for (wsId in candidateIds) {
+            if (workspaceModePins.mode(wsId) == WorkspaceContentMode.PLAINTEXT) continue
+            runCatching {
+                executeE2eeAction("lock", wsId)
+                e2eeStore.applyState(
+                    E2eeWorkspaceState(
+                        workspaceId = wsId,
+                        kind = E2eeWorkspaceStateKind.LOCKED,
+                        genesisHash = e2eeStore.state(wsId)?.genesisHash,
+                        reason = reason,
+                    ),
+                )
+                lockedAny = true
+            }
+        }
+        if (!lockedAny && workspaceModePins.mode(scope.workspaceId) == WorkspaceContentMode.E2EE) {
+            lockWorkspace(scope.workspaceId, reason)
+        }
+    }
+
+    override suspend fun unlockWorkspace(workspaceId: String): E2eeWorkspaceState {
+        val payload = JSONObject().apply {
+            e2eeStore.state(workspaceId)?.genesisHash?.let { put("genesisHash", it) }
+        }
+        val data = executeE2eeAction("unlock", workspaceId, payload)
+        val stateObj = data.optJSONObject("state") ?: data
+        return projectStateResponse(workspaceId, stateObj)
+    }
+
+    override suspend fun completePendingWipe(workspaceId: String) {
+        val data = executeE2eeAction("complete_pending_wipe", workspaceId)
+        val stateObj = data.optJSONObject("state")
+        if (stateObj != null) {
+            projectStateResponse(workspaceId, stateObj)
+        } else {
+            e2eeStore.applyState(
+                E2eeWorkspaceState(
+                    workspaceId = workspaceId,
+                    kind = E2eeWorkspaceStateKind.REVOKED,
+                    pendingWipe = false,
+                ),
+            )
+        }
+    }
+
+    override suspend fun rewrapKek(workspaceId: String, newKeyId: String, providerId: String?) {
+        val payload = JSONObject().put("newKeyId", newKeyId).apply {
+            providerId?.takeIf { it.isNotBlank() }?.let { put("providerId", it) }
+        }
+        val data = executeE2eeAction("rewrap_kek", workspaceId, payload)
+        data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+    }
+
+    override suspend fun acceptInvite(invite: E2eePendingInvite): String {
+        val targetWs = invite.workspaceId?.takeIf { it.isNotBlank() } ?: scope.workspaceId
+        val parsed = invite.offerJson?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+        val genesisHash = (parsed.opt("genesisHash") as? String)?.ifBlank { null }
+        val resolvedWs = (parsed.opt("workspaceId") as? String)?.ifBlank { null } ?: targetWs
+        workspaceModePins.observe(resolvedWs, WorkspaceContentMode.E2EE, genesisHash)
+
+        val pairingCode = (parsed.opt("pairingCode") as? String)?.ifBlank { null }
+        val evidence = (parsed.opt("evidenceCborB64") as? String)?.ifBlank { null }
+        val keyBundle = parsed.optJSONObject("keyBundle")
+        if (pairingCode != null) {
+            val data = executeE2eeAction("pair_approve", resolvedWs, JSONObject().put("pairingCode", pairingCode))
+            data.optJSONObject("state")?.let { projectStateResponse(resolvedWs, it) }
+        } else if (evidence != null && keyBundle != null) {
+            admitMember(
+                workspaceId = resolvedWs,
+                membershipId = (parsed.opt("membershipId") as? String)?.ifBlank { null },
+                userId = (parsed.opt("userId") as? String)?.ifBlank { null },
+                requestId = invite.inviteId,
+                evidenceCborB64 = evidence,
+                keyBundle = keyBundle,
+            )
+        } else {
+            runCatching { syncLedger(resolvedWs, genesisHash) }
+            runCatching { syncEnvelopes(resolvedWs) }
+            runCatching { syncWorkspaceState(resolvedWs) }
+        }
+        recordSecurityEvent(resolvedWs, "invite_accepted", "Workspace invite accepted")
+        return resolvedWs
+    }
+
+    override suspend fun createEncryptedWorkspace(name: String): String {
+        val workspaceId = scope.workspaceId.takeIf {
+            it.isNotBlank() && workspaceModePins.mode(it) != WorkspaceContentMode.PLAINTEXT
+        } ?: "ws-e2ee-${UUID.randomUUID().toString().take(8)}"
+
+        val payload = JSONObject().put("userId", scope.accountId)
+        val data = executeE2eeAction("create_group", workspaceId, payload)
+        val genesisHash = (data.opt("genesisHash") as? String)?.ifBlank { null }
+        workspaceModePins.observe(workspaceId, WorkspaceContentMode.E2EE, genesisHash)
+        val stateObj = data.optJSONObject("state")
+        if (stateObj != null) {
+            projectStateResponse(workspaceId, stateObj)
+        } else {
+            e2eeStore.applyState(
+                E2eeWorkspaceState(
+                    workspaceId = workspaceId,
+                    kind = E2eeWorkspaceStateKind.READY,
+                    genesisHash = genesisHash,
+                    epoch = data.optInt("epoch", 0),
+                    deviceId = (data.opt("deviceId") as? String)?.ifBlank { null },
+                ),
+            )
+        }
+        recordSecurityEvent(workspaceId, "group_created", "Encrypted workspace group created")
+        return workspaceId
+    }
+
+    override suspend fun refreshAttachmentToken(workspaceId: String): E2eeAttachmentToken? {
+        val data = runCatching { executeE2eeAction("get_state", workspaceId) }.getOrNull() ?: return null
+        val token = (data.opt("attachmentToken") as? String)?.ifBlank { null } ?: return null
+        val expiresAtMs = (data.opt("expiresAtMs") as? Number)?.toLong() ?: (System.currentTimeMillis() + 300_000L)
+        return E2eeAttachmentToken(token = token, expiresAtMs = expiresAtMs)
+    }
+
+    override suspend fun listRecoveryPasskeys(workspaceId: String?): List<E2eePasskeyVaultItem> {
+        val targetWs = resolveWorkspaceId(workspaceId)
+        val data = executeE2eeAction("get_state", targetWs)
+        projectStateResponse(targetWs, data)
+        val parsed = parsePasskeys(data, cachedPasskeysByWorkspace[targetWs].orEmpty())
+        cachedPasskeysByWorkspace[targetWs] = parsed
+        return parsed
+    }
+
+    override suspend fun addRecoveryPasskey(
+        workspaceId: String?,
+        label: String?,
+        credentialId: String,
+        prfFirst: ByteArray,
+    ) {
+        val targetWs = resolveWorkspaceId(workspaceId)
+        try {
+            val prfB64 = Base64.getEncoder().encodeToString(prfFirst)
+            val payload = JSONObject()
+                .put("kind", "passkey")
+                .put("label", label ?: "Passkey")
+                .put("credentialId", credentialId)
+                .put("prfEnabled", true)
+                .put("userVerified", true)
+                .put("prfFirstB64", prfB64)
+            val data = executeE2eeAction("vault_add_slot", targetWs, payload)
+            data.optJSONObject("state")?.let { projectStateResponse(targetWs, it) }
+            val current = cachedPasskeysByWorkspace[targetWs].orEmpty().filterNot { it.credentialId == credentialId }
+            cachedPasskeysByWorkspace[targetWs] = current + E2eePasskeyVaultItem(
+                credentialId = credentialId,
+                label = label?.ifBlank { null } ?: "Passkey",
+                createdAtMs = System.currentTimeMillis(),
+            )
+            recordSecurityEvent(targetWs, "passkey_added", "Recovery passkey added")
+        } finally {
+            Arrays.fill(prfFirst, 0.toByte())
+        }
+    }
+
+    override suspend fun removeRecoveryPasskey(workspaceId: String?, credentialId: String) {
+        val targetWs = resolveWorkspaceId(workspaceId)
+        val data = executeE2eeAction(
+            action = "vault_remove_slot",
+            workspaceId = targetWs,
+            payload = JSONObject()
+                .put("slotKind", "passkey")
+                .put("credentialId", credentialId),
+        )
+        data.optJSONObject("state")?.let { projectStateResponse(targetWs, it) }
+        cachedPasskeysByWorkspace[targetWs] = cachedPasskeysByWorkspace[targetWs]
+            .orEmpty()
+            .filterNot { it.credentialId == credentialId }
+        recordSecurityEvent(targetWs, "passkey_removed", "Recovery passkey removed")
+    }
+
+    override suspend fun exportRecoveryFile(workspaceId: String?): ByteArray {
+        val targetWs = resolveWorkspaceId(workspaceId)
+        val data = executeE2eeAction("vault_create", targetWs, JSONObject().put("kind", "file"))
+        data.optString("vaultId").ifBlank { null }?.let { vaultIdsByWorkspace[targetWs] = it }
+        data.optJSONObject("state")?.let { projectStateResponse(targetWs, it) }
+        val encoded = data.optString("recoveryFileB64").ifBlank { data.optString("fileBase64") }
+        if (encoded.isBlank()) throw E2eeCommandFailure("recovery_file_missing")
+        recordSecurityEvent(targetWs, "recovery_file_exported", "Recovery file exported")
+        return Base64.getDecoder().decode(encoded)
+    }
+
+    override suspend fun listSecurityEvents(workspaceId: String?): List<E2eeSecurityEventItem> {
+        val targetWs = resolveWorkspaceId(workspaceId)
+        val data = executeE2eeAction("get_state", targetWs)
+        projectStateResponse(targetWs, data)
+        val arr = data.optJSONArray("events")
+        val remote = if (arr != null) {
+            (0 until arr.length()).mapNotNull { idx ->
+                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                E2eeSecurityEventItem(
+                    id = obj.optString("id"),
+                    kind = obj.optString("kind").ifBlank { "event" },
+                    summary = obj.optString("summary").ifBlank { obj.optString("kind") },
+                    actorName = (obj.opt("actorName") as? String)?.ifBlank { null },
+                    deviceName = (obj.opt("deviceName") as? String)?.ifBlank { null },
+                    timestampMs = (obj.opt("timestampMs") as? Number)?.toLong() ?: 0L,
+                )
+            }
+        } else {
+            emptyList()
+        }
+        val local = cachedSecurityEventsByWorkspace[targetWs].orEmpty()
+        return (remote + local).distinctBy { it.id }
+    }
+
+    override suspend fun listPendingInvites(workspaceId: String): List<E2eeInviteRecord> {
+        val data = executeE2eeAction("get_state", workspaceId)
+        projectStateResponse(workspaceId, data)
+        val arr = data.optJSONArray("invites")
+        if (arr != null) {
+            val remote = (0 until arr.length()).mapNotNull { idx ->
+                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                E2eeInviteRecord(
+                    inviteId = obj.optString("inviteId"),
+                    role = obj.optString("role").ifBlank { "member" },
+                    createdAtMs = (obj.opt("createdAtMs") as? Number)?.toLong(),
+                    expiresAtMs = (obj.opt("expiresAtMs") as? Number)?.toLong(),
+                    status = obj.optString("status").ifBlank { "pending" },
+                )
+            }
+            cachedInvitesByWorkspace[workspaceId] = remote
+            return remote
+        }
+        return cachedInvitesByWorkspace[workspaceId].orEmpty()
+    }
+
+    override suspend fun createInviteLink(workspaceId: String, role: String): E2eeCreatedInvite {
+        val payload = JSONObject().put("mode", "link")
+        val data = executeE2eeAction("invite_member", workspaceId, payload)
+        data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+        val inviteId = data.optString("tokenHex").ifBlank { UUID.randomUUID().toString() }
+        val bundle = JSONObject()
+            .put("workspaceId", workspaceId)
+            .put("genesisHash", data.optString("genesisHash"))
+            .put("tokenHex", inviteId)
+            .put("offerCborB64", data.optString("offerCborB64"))
+            .put("signatureB64", data.optString("signatureB64"))
+        val secretPayload = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(bundle.toString().toByteArray(Charsets.UTF_8))
+        val link = "lody://e2ee/join#s=$secretPayload"
+        val charBuf = link.toCharArray()
+        val expiresAtMs = (data.opt("expiresAtMs") as? Number)?.toLong()
+        val existing = cachedInvitesByWorkspace[workspaceId].orEmpty()
+        cachedInvitesByWorkspace[workspaceId] = existing + E2eeInviteRecord(
+            inviteId = inviteId,
+            role = role,
+            createdAtMs = System.currentTimeMillis(),
+            expiresAtMs = expiresAtMs,
+            status = "pending",
+        )
+        recordSecurityEvent(workspaceId, "invite_created", "Member invite offer created")
+        return E2eeCreatedInvite(
+            inviteId = inviteId,
+            urlChars = charBuf,
+        )
+    }
+
+    override suspend fun revokeInvite(workspaceId: String, inviteId: String) {
+        rotateEpochKey(workspaceId)
+        cachedInvitesByWorkspace[workspaceId] = cachedInvitesByWorkspace[workspaceId]
+            .orEmpty()
+            .filterNot { it.inviteId == inviteId }
+        recordSecurityEvent(workspaceId, "invite_revoked", "Invite revoked via epoch rotation")
+    }
+
+    override suspend fun verifySafetyNumber(
+        workspaceId: String,
+        peerId: String?,
+        deviceId: String?,
+        safetyNumber: String,
+    ): Boolean {
+        val payload = JSONObject().put("scannedCode", safetyNumber).apply {
+            peerId?.takeIf { it.isNotBlank() }?.let { put("peerId", it) }
+            deviceId?.takeIf { it.isNotBlank() }?.let { put("deviceId", it) }
+        }
+        val data = executeE2eeAction("security_code", workspaceId, payload)
+        val comparison = data.optJSONObject("comparison")
+        val verified = when {
+            comparison != null && comparison.has("matches") -> comparison.optBoolean("matches", false)
+            comparison != null && comparison.has("verified") -> comparison.optBoolean("verified", false)
+            data.has("verified") -> data.optBoolean("verified", false)
+            else -> false
+        }
+        if (verified) {
+            recordSecurityEvent(workspaceId, "safety_verified", "Safety code verified")
+        }
+        return verified
+    }
+
+    override suspend fun submitMachineOfferCode(workspaceId: String, offerCode: String): E2eeMachineOffer {
+        val cleanCode = offerCode.substringAfter("code=").substringBefore('&').trim().ifBlank { offerCode.trim() }
+        val data = executeE2eeAction(
+            action = "pair_approve",
+            workspaceId = workspaceId,
+            payload = JSONObject().put("pairingCode", cleanCode),
+        )
+        data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+        val deviceId = data.optString("approvedDeviceId").ifBlank { cleanCode.take(12) }
+        val offer = E2eeMachineOffer(
+            machineId = deviceId,
+            name = data.optString("name").ifBlank { "CLI Machine (${deviceId.take(6)})" },
+            status = "approved",
+            fingerprint = deviceId.take(12),
+            createdAtMs = System.currentTimeMillis(),
+        )
+        cachedMachineOffersByWorkspace[workspaceId] =
+            cachedMachineOffersByWorkspace[workspaceId].orEmpty().filterNot { it.machineId == deviceId } + offer
+        recordSecurityEvent(workspaceId, "machine_paired", "CLI machine offer approved")
+        return offer
+    }
+
+    override suspend fun getMachineSharingPolicy(workspaceId: String): E2eeMachineSharingPolicy {
+        val stateData = executeE2eeAction("get_state", workspaceId)
+        projectStateResponse(workspaceId, stateData)
+        return cachedSharingPoliciesByWorkspace[workspaceId]
+            ?: parseMachineSharingPolicy(workspaceId, stateData)
+    }
+
+    override suspend fun updateMachineSharingPolicy(
+        workspaceId: String,
+        update: E2eeMachineSharingPolicyUpdate,
+    ): E2eeMachineSharingPolicy {
+        executeE2eeAction("get_state", workspaceId)
+        val updated = E2eeMachineSharingPolicy(
+            version = E2eeMachineSharingPolicy.POLICY_VERSION_V4,
+            workspaceId = workspaceId,
+            defaultAccess = update.defaultAccess,
+            autoShareNewMachines = update.autoShareNewMachines,
+            allowMemberMachineCreation = update.allowMemberMachineCreation,
+            machineRules = update.machineRules,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+        cachedSharingPoliciesByWorkspace[workspaceId] = updated
+        recordSecurityEvent(workspaceId, "sharing_policy_updated", "Machine sharing policy updated")
+        return updated
+    }
+
+    private fun parseMachineSharingPolicy(workspaceId: String, data: JSONObject): E2eeMachineSharingPolicy {
+        val rulesArr = data.optJSONArray("machineRules")
+        val rules = if (rulesArr != null) {
+            (0 until rulesArr.length()).mapNotNull { idx ->
+                val obj = rulesArr.optJSONObject(idx) ?: return@mapNotNull null
+                val machineId = obj.optString("machineId")
+                if (machineId.isBlank()) return@mapNotNull null
+                MachineSharingRule(
+                    machineId = machineId,
+                    machineName = obj.optString("machineName").ifBlank { machineId },
+                    sharedWithWorkspace = obj.optBoolean("sharedWithWorkspace", false),
+                    allowAgentExecution = obj.optBoolean("allowAgentExecution", true),
+                )
+            }
+        } else {
+            val devicesArr = data.optJSONArray("activeDevices")
+            if (devicesArr != null) {
+                (0 until devicesArr.length()).mapNotNull { idx ->
+                    val obj = devicesArr.optJSONObject(idx) ?: return@mapNotNull null
+                    val machineId = (obj.opt("machineId") as? String)?.ifBlank { null } ?: return@mapNotNull null
+                    MachineSharingRule(
+                        machineId = machineId,
+                        machineName = machineId,
+                        sharedWithWorkspace = true,
+                        allowAgentExecution = true,
+                    )
+                }
+            } else {
+                emptyList()
+            }
+        }
+        return E2eeMachineSharingPolicy(
+            version = data.optInt("version", E2eeMachineSharingPolicy.POLICY_VERSION_V4),
+            workspaceId = workspaceId,
+            defaultAccess = MachineSharingAccessMode.fromWire(data.opt("defaultAccess") as? String),
+            autoShareNewMachines = data.optBoolean("autoShareNewMachines", false),
+            allowMemberMachineCreation = data.optBoolean("allowMemberMachineCreation", true),
+            machineRules = rules,
+            updatedAtMs = (data.opt("updatedAtMs") as? Number)?.toLong(),
+        )
+    }
+
+    private fun parsePasskeys(data: JSONObject, fallback: List<E2eePasskeyVaultItem>): List<E2eePasskeyVaultItem> {
+        val passkeysArray = data.optJSONArray("passkeys") ?: data.optJSONArray("recoveryPasskeys")
+            ?: return fallback
+        return (0 until passkeysArray.length()).mapNotNull { idx ->
+            val obj = passkeysArray.optJSONObject(idx) ?: return@mapNotNull null
+            E2eePasskeyVaultItem(
+                credentialId = obj.optString("credentialId"),
+                label = obj.optString("label").ifBlank { "Passkey" },
+                createdAtMs = (obj.opt("createdAtMs") as? Number)?.toLong() ?: (obj.opt("addedAtMs") as? Number)?.toLong(),
+                lastUsedAtMs = (obj.opt("lastUsedAtMs") as? Number)?.toLong(),
+                prfEnabled = obj.optBoolean("prfEnabled", true),
+            )
+        }
+    }
+
+    private fun projectStateResponse(workspaceId: String, data: JSONObject): E2eeWorkspaceState {
+        val phase = data.optString("phase").ifBlank {
+            when {
+                data.optBoolean("pendingWipe", false) -> "pending_wipe"
+                data.optBoolean("revoked", false) -> "revoked"
+                data.optBoolean("upgradeRequired", false) -> "upgrade_required"
+                data.optBoolean("awaitingApproval", false) -> "awaiting_approval"
+                data.optBoolean("locked", false) -> "locked"
+                data.optBoolean("sealingHeld", false) -> "sealing_held"
+                data.optBoolean("awaitingKeys", false) -> "awaiting_keys"
+                data.optBoolean("initialized", false) -> "unlocked"
+                else -> "locked"
+            }
+        }
+        val kind = if (workspaceModePins.mode(workspaceId) == WorkspaceContentMode.PLAINTEXT || phase == "plaintext") {
+            E2eeWorkspaceStateKind.PLAINTEXT
+        } else {
+            E2eeWorkspaceStateKind.fromWire(phase)
+        }
+        val safetyCodePayload = data.optJSONObject("securityCode")?.optString("payload")?.ifBlank { null }
+        val projected = E2eeWorkspaceState(
+            workspaceId = data.optString("workspaceId", workspaceId).ifBlank { workspaceId },
+            kind = kind,
+            genesisHash = (data.opt("genesisHash") as? String)?.ifBlank { null },
+            epoch = (data.opt("epoch") as? Number)?.toInt(),
+            deviceId = (data.opt("deviceId") as? String)?.ifBlank { null },
+            safetyNumber = safetyCodePayload,
+            reason = (data.opt("wipeReason") as? String)?.ifBlank { null },
+            sealingHeld = data.optBoolean("sealingHeld", phase == "sealing_held"),
+            pendingWipe = data.optBoolean("pendingWipe", phase == "pending_wipe"),
+        )
+        e2eeStore.applyState(projected)
+        return projected
+    }
+
+    private fun resolveWorkspaceId(explicit: String?): String =
+        explicit?.takeIf { it.isNotBlank() } ?: scope.workspaceId
+
+    private fun resolveVaultId(workspaceId: String): String =
+        vaultIdsByWorkspace[workspaceId] ?: "default"
+
+    private fun recordSecurityEvent(workspaceId: String, kind: String, summary: String) {
+        val list = cachedSecurityEventsByWorkspace.getOrPut(workspaceId) { mutableListOf() }
+        synchronized(list) {
+            list.add(
+                0,
+                E2eeSecurityEventItem(
+                    id = "${System.currentTimeMillis()}-${list.size}",
+                    kind = kind,
+                    summary = summary,
+                    timestampMs = System.currentTimeMillis(),
+                ),
+            )
+            if (list.size > 50) {
+                list.removeAt(list.lastIndex)
+            }
+        }
+    }
+
+    private suspend fun executeE2eeAction(
+        action: String,
+        workspaceId: String,
+        payload: JSONObject = JSONObject(),
+    ): JSONObject {
+        val client = nativeClient ?: throw E2eeCommandFailure("e2ee_runtime_unavailable")
+        val envelope = JSONObject()
+            .put("schemaVersion", MOBILE_JSON_SCHEMA_VERSION)
+            .put(
+                "command",
+                JSONObject()
+                    .put("domain", "e2ee")
+                    .put("action", action)
+                    .put("workspace_id", workspaceId)
+                    .put("payload", payload),
+            )
+        val rawReply = withContext(ioDispatcher) {
+            try {
+                client.executeJson(envelope.toString())
+            } catch (error: MobileClientException) {
+                throw E2eeCommandFailure(error.code, error.message, error)
+            } catch (error: Throwable) {
+                throw E2eeCommandFailure("e2ee_command_failed", error.message, error)
+            }
+        }
+        val replyJson = JSONObject(rawReply)
+        val reply = replyJson.optJSONObject("reply") ?: return JSONObject()
+        return reply.optJSONObject("data") ?: reply
+    }
+
+    private inner class HostAuthBridge : MobileAuthBridge {
+        override fun currentAuthToken(serverId: String): String? = authTokenProvider()
+    }
+
+    private inner class HostKekCustodyBridge : MobileKekCustodyBridge {
+        override fun wrapKek(namespace: String, keyId: String, plaintextKek: ByteArray): ByteArray {
+            val aad = scopeAad(namespace, keyId)
+            return try {
+                kekCustody.ensureKek(scope.accountId)
+                kekCustody.wrap(scope.accountId, aad, plaintextKek)
+            } catch (error: CustodyException) {
+                throw MobileClientException(error.error.code, error.message.orEmpty(), error)
+            }
+        }
+
+        override fun unwrapKek(namespace: String, keyId: String, wrappedKek: ByteArray): ByteArray {
+            val aad = scopeAad(namespace, keyId)
+            return try {
+                kekCustody.unwrap(scope.accountId, aad, wrappedKek)
+            } catch (error: CustodyException) {
+                throw MobileClientException(error.error.code, error.message.orEmpty(), error)
+            }
+        }
+
+        override fun deleteKek(namespace: String, keyId: String) {
+            try {
+                kekCustody.deleteKek(scope.accountId)
+            } catch (error: CustodyException) {
+                throw MobileClientException(error.error.code, error.message.orEmpty(), error)
+            }
+        }
+
+        private fun scopeAad(namespace: String, keyId: String): ByteArray {
+            val out = ByteArrayOutputStream()
+            out.write("lody-e2ee/mobile-kek/v1\u0000".toByteArray(Charsets.UTF_8))
+            out.write(namespace.toByteArray(Charsets.UTF_8))
+            out.write(0)
+            out.write(keyId.toByteArray(Charsets.UTF_8))
+            return out.toByteArray()
+        }
+    }
+
+    private inner class HostPasskeyBridge(
+        private val bridge: AndroidPasskeyBridge,
+    ) : MobilePasskeyBridge {
+        override fun createCredential(challenge: ByteArray, rpId: String, userId: String): ByteArray {
+            val activity = activityTracker?.current()
+                ?: throw MobileClientException(PasskeyError.NoForegroundActivity.code, "no_foreground_activity")
+            return try {
+                val result = runBlocking {
+                    bridge.createCredential(
+                        activity = activity,
+                        rpId = rpId,
+                        userHandle = userId.toByteArray(Charsets.UTF_8),
+                        userName = "Lody recovery vault",
+                        challenge = challenge,
+                    )
+                }
+                result.use { reg ->
+                    val json = JSONObject()
+                        .put("credentialId", reg.credentialId)
+                        .put("prfEnabled", reg.prfEnabled)
+                    reg.prfFirst?.let {
+                        json.put("prfFirstBase64", Base64.getEncoder().encodeToString(it))
+                    }
+                    json.toString().toByteArray(Charsets.UTF_8)
+                }
+            } catch (error: PasskeyException) {
+                throw MobileClientException(error.error.code, error.message.orEmpty(), error)
+            }
+        }
+
+        override fun getAssertion(
+            challenge: ByteArray,
+            rpId: String,
+            allowCredentialIds: List<ByteArray>,
+        ): ByteArray {
+            val activity = activityTracker?.current()
+                ?: throw MobileClientException(PasskeyError.NoForegroundActivity.code, "no_foreground_activity")
+            val allowB64 = allowCredentialIds.map { AndroidPasskeyBridge.base64UrlEncode(it) }
+            return try {
+                val result = runBlocking {
+                    bridge.getAssertion(
+                        activity = activity,
+                        rpId = rpId,
+                        allowCredentialIds = allowB64,
+                        challenge = challenge,
+                    )
+                }
+                result.use { assertion ->
+                    val json = JSONObject()
+                        .put("credentialId", assertion.credentialId)
+                        .put("userVerified", assertion.userVerified)
+                        .put("prfFirstBase64", Base64.getEncoder().encodeToString(assertion.prfFirst))
+                    assertion.userHandle?.let {
+                        json.put("userHandleBase64", Base64.getEncoder().encodeToString(it))
+                    }
+                    json.toString().toByteArray(Charsets.UTF_8)
+                }
+            } catch (error: PasskeyException) {
+                throw MobileClientException(error.error.code, error.message.orEmpty(), error)
+            }
+        }
+    }
+
+    private inner class HostEventListener(
+        private val eventGeneration: Long,
+    ) : MobileEventListener {
+        override fun onClientEvent(event: MobileClientEvent) {
+            if (eventGeneration != generation) return
+            if (event.seq <= lastEventSeq) return
+            lastEventSeq = event.seq
+
+            when (val kind = event.kind) {
+                is MobileClientEventKind.Status -> {
+                    mutableState.value = mapClientStatus(kind.status, eventGeneration)
+                }
+                is MobileClientEventKind.E2ee -> {
+                    val mapped = mapE2eeState(kind.state)
+                    e2eeStore.applyState(mapped)
+                    if (mapped.kind == E2eeWorkspaceStateKind.REVOKED) {
+                        // D3=3A: confirmed revocation triggers immediate E2eeRuntime::lock() + wipe finalization.
+                        asyncScope?.launch {
+                            runCatching { lockWorkspace(mapped.workspaceId, mapped.reason ?: "device_revoked") }
+                            if (mapped.pendingWipe) {
+                                runCatching { completePendingWipe(mapped.workspaceId) }
+                            }
+                        }
+                    }
+                }
+                is MobileClientEventKind.Catalog -> {
+                    when (val cat = kind.event) {
+                        is MobileCatalogEvent.WorkspaceAttached -> {
+                            when (val mode = cat.securityMode) {
+                                is MobileWorkspaceSecurityMode.Plaintext ->
+                                    workspaceModePins.observe(cat.workspaceId, WorkspaceContentMode.PLAINTEXT)
+                                is MobileWorkspaceSecurityMode.Encrypted ->
+                                    workspaceModePins.observe(cat.workspaceId, WorkspaceContentMode.E2EE, mode.genesisHash)
+                                MobileWorkspaceSecurityMode.Unknown -> Unit
+                            }
+                        }
+                        is MobileCatalogEvent.WorkspaceDetached -> Unit
+                        is MobileCatalogEvent.SessionListUpdated -> {
+                            if (cat.workspaceId == scope.workspaceId) {
+                                mutableEvents.tryEmit(RuntimeEmission(eventGeneration, RuntimeEvent.Synced(event.seq, 0)))
+                            }
+                        }
+                    }
+                }
+                is MobileClientEventKind.Session -> {
+                    when (val ses = kind.event) {
+                        is MobileSessionEvent.ActivityChanged -> {
+                            mutableEvents.tryEmit(RuntimeEmission(eventGeneration, RuntimeEvent.Synced(event.seq, 0)))
+                        }
+                        is MobileSessionEvent.HistoryAppended -> {
+                            mutableEvents.tryEmit(RuntimeEmission(eventGeneration, RuntimeEvent.Synced(event.seq, 0)))
+                        }
+                    }
+                }
+            }
+        }
+
+        override fun onExternalDocUpdate(update: MobileExternalDocUpdate) {
+            // Today external doc updates remain routed through MobileTodayState / plaintext gate.
+        }
+    }
+
+    private inner class HostTodayEventListener(
+        private val eventGeneration: Long,
+        private val callbackScope: CoroutineScope,
+    ) : MobileTodayEventListener {
+        override fun onTodayEvent(event: MobileTodayEvent) {
+            if (eventGeneration != generation) return
+            when (event) {
+                is MobileTodayEvent.TodayPageUpdated -> {
+                    mutableEvents.tryEmit(
+                        RuntimeEmission(
+                            eventGeneration,
+                            RuntimeEvent.TodayPageUpdated(mapTodayPage(event.payload)),
+                        ),
+                    )
+                }
+                is MobileTodayEvent.TodayDatesChanged -> {
+                    callbackScope.launch {
+                        val dates = runCatching {
+                            nativeClient?.todayListDates(event.event.workspaceId, event.event.userId)?.dates
+                        }.getOrNull().orEmpty()
+                        mutableEvents.tryEmit(
+                            RuntimeEmission(
+                                eventGeneration,
+                                RuntimeEvent.TodayDatesChanged(
+                                    workspaceId = event.event.workspaceId,
+                                    userId = event.event.userId,
+                                    dates = dates,
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun mapClientStatus(status: MobileClientStatus, gen: Long): RuntimeStatus = when (status) {
+        MobileClientStatus.Stopped -> RuntimeStatus(phase = RuntimePhase.STOPPED, generation = gen)
+        MobileClientStatus.Starting -> RuntimeStatus(phase = RuntimePhase.STARTING, generation = gen)
+        is MobileClientStatus.Ready -> RuntimeStatus(phase = RuntimePhase.READY, generation = gen)
+        MobileClientStatus.Suspended -> RuntimeStatus(phase = RuntimePhase.SUSPENDED, generation = gen)
+        is MobileClientStatus.Degraded -> RuntimeStatus(phase = RuntimePhase.FAILED, generation = gen, failure = status.reason)
+    }
+
+    private fun mapE2eeState(state: MobileE2eeState): E2eeWorkspaceState = when (state) {
+        is MobileE2eeState.Locked -> E2eeWorkspaceState(
+            workspaceId = state.workspaceId,
+            kind = E2eeWorkspaceStateKind.LOCKED,
+        )
+        is MobileE2eeState.Unlocked -> E2eeWorkspaceState(
+            workspaceId = state.workspaceId,
+            kind = E2eeWorkspaceStateKind.READY,
+            genesisHash = state.genesisHash,
+        )
+        is MobileE2eeState.Pairing -> E2eeWorkspaceState(
+            workspaceId = state.workspaceId,
+            kind = E2eeWorkspaceStateKind.AWAITING_APPROVAL,
+            lookupId = state.lookupId,
+        )
+        is MobileE2eeState.PendingApproval -> E2eeWorkspaceState(
+            workspaceId = state.workspaceId,
+            kind = E2eeWorkspaceStateKind.AWAITING_APPROVAL,
+            requestId = state.requestId,
+        )
+        is MobileE2eeState.UpgradeBlocked -> E2eeWorkspaceState(
+            workspaceId = state.workspaceId,
+            kind = E2eeWorkspaceStateKind.UPGRADE_REQUIRED,
+            requiredAtMs = state.requiredAtMs,
+            reason = state.reason,
+        )
+        is MobileE2eeState.PinRejected -> mapPinRejectedState(state.workspaceId, state.reason)
+    }
+
+    private fun mapPinRejectedState(workspaceId: String, rawReason: String): E2eeWorkspaceState {
+        return when {
+            rawReason.startsWith(REASON_UPGRADE_REQUIRED) -> E2eeWorkspaceState(
+                workspaceId = workspaceId,
+                kind = E2eeWorkspaceStateKind.UPGRADE_REQUIRED,
+                reason = rawReason.removePrefix(REASON_UPGRADE_REQUIRED),
+            )
+            rawReason.startsWith(REASON_PENDING_WIPE) -> E2eeWorkspaceState(
+                workspaceId = workspaceId,
+                kind = E2eeWorkspaceStateKind.REVOKED,
+                reason = rawReason.removePrefix(REASON_PENDING_WIPE),
+                pendingWipe = true,
+            )
+            rawReason.startsWith(REASON_REVOKED) -> E2eeWorkspaceState(
+                workspaceId = workspaceId,
+                kind = E2eeWorkspaceStateKind.REVOKED,
+                reason = rawReason.removePrefix(REASON_REVOKED),
+            )
+            rawReason.startsWith(REASON_SEALING_HELD) -> E2eeWorkspaceState(
+                workspaceId = workspaceId,
+                kind = E2eeWorkspaceStateKind.AWAITING_KEYS,
+                reason = rawReason.removePrefix(REASON_SEALING_HELD),
+                sealingHeld = true,
+            )
+            rawReason.startsWith(REASON_PAIRING) -> E2eeWorkspaceState(
+                workspaceId = workspaceId,
+                kind = E2eeWorkspaceStateKind.AWAITING_APPROVAL,
+                lookupId = rawReason.removePrefix(REASON_PAIRING).ifBlank { null },
+            )
+            rawReason.startsWith(REASON_AWAITING_APPROVAL) -> E2eeWorkspaceState(
+                workspaceId = workspaceId,
+                kind = E2eeWorkspaceStateKind.AWAITING_APPROVAL,
+                requestId = rawReason.removePrefix(REASON_AWAITING_APPROVAL).ifBlank { null },
+            )
+            rawReason.startsWith(REASON_AWAITING_KEYS) -> E2eeWorkspaceState(
+                workspaceId = workspaceId,
+                kind = E2eeWorkspaceStateKind.AWAITING_KEYS,
+                reason = rawReason.removePrefix(REASON_AWAITING_KEYS),
+            )
+            else -> E2eeWorkspaceState(
+                workspaceId = workspaceId,
+                kind = E2eeWorkspaceStateKind.ERROR,
+                reason = rawReason,
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Native Today (MobileLodyClient <-> TodayModels)
+    // ---------------------------------------------------------------------------------------------
+
+    private fun mapTodayPage(raw: MobileTodayPageSnapshotPayload): TodayPageModel = TodayPageModel(
+        workspaceId = raw.workspaceId,
+        userId = raw.userId,
+        date = raw.date,
+        visible = raw.visible.map(::mapTodayRow),
+        isEmpty = raw.isEmpty,
+        canUndo = raw.canUndo,
+        canRedo = raw.canRedo,
+        syncState = mapTodaySyncState(raw.syncState),
+        revision = raw.revision.toInt(),
+        focusIntent = raw.focusIntent?.let(::mapTodayFocusIntent),
+        snapshotBase64 = raw.snapshotBase64,
+    )
+
+    private fun mapTodaySubtree(raw: MobileTodaySubtreePayload): TodaySubtreeModel = TodaySubtreeModel(
+        workspaceId = raw.workspaceId,
+        userId = raw.userId,
+        date = raw.date,
+        rootId = raw.rootId,
+        exists = raw.exists,
+        root = raw.root?.let(::mapTodayRow),
+        breadcrumbs = raw.breadcrumbs.map { bc ->
+            TodayBreadcrumbItem(
+                id = bc.id,
+                text = bc.text,
+                mentions = bc.mentions.map(::mapTodayMention),
+            )
+        },
+        visible = raw.visible.map(::mapTodayRow),
+        isEmpty = raw.isEmpty,
+        canUndo = raw.canUndo,
+        canRedo = raw.canRedo,
+        syncState = mapTodaySyncState(raw.syncState),
+        revision = raw.revision.toInt(),
+    )
+
+    private fun mapTodayRow(row: MobileTodayRow): TodayNodeRow = TodayNodeRow(
+        id = row.id,
+        parentId = row.parentId,
+        depth = row.depth,
+        text = row.text,
+        mentions = row.mentions.map(::mapTodayMention),
+        collapsed = row.collapsed,
+        hasChildren = row.hasChildren,
+        descendantCount = row.descendantCount,
+        todo = when (row.todo) {
+            MobileTodayTodoState.TODO -> TodayTodo.Todo
+            MobileTodayTodoState.DONE -> TodayTodo.Done
+            null -> null
+        },
+    )
+
+    private fun mapTodayMention(mention: MobileTodayMention): TodayMentionRef =
+        TodayMentionRef(start = mention.start, kind = mention.kind, id = mention.id)
+
+    private fun mapTodaySyncState(syncState: MobileTodaySyncState): TodaySyncStatus = when (syncState) {
+        MobileTodaySyncState.IDLE -> TodaySyncStatus.Idle
+        MobileTodaySyncState.SYNCING -> TodaySyncStatus.Syncing
+        MobileTodaySyncState.LIVE -> TodaySyncStatus.Live
+        MobileTodaySyncState.OFFLINE -> TodaySyncStatus.Offline
+    }
+
+    private fun mapTodayFocusIntent(intent: MobileTodayFocusIntent): TodayFocusTarget = when (intent) {
+        is MobileTodayFocusIntent.Caret -> TodayFocusTarget.Caret(
+            nodeId = intent.nodeId,
+            offset = intent.offset,
+            toEnd = intent.toEnd,
+        )
+        is MobileTodayFocusIntent.BlockSelect -> TodayFocusTarget.BlockSelect(intent.nodeIds)
+    }
+
+    private fun mapTodayCommand(cmd: TodayCommandInput): MobileTodayCommand {
+        fun nativeMentions(mentions: List<TodayMentionRef>): List<MobileTodayMention> =
+            mentions.map { MobileTodayMention(start = it.start, kind = it.kind, id = it.id) }
+
+        fun pasteKind(kind: TodayPasteKind): MobileTodayPasteKind = when (kind) {
+            TodayPasteKind.PageStart -> MobileTodayPasteKind.PAGE_START
+            TodayPasteKind.PageEnd -> MobileTodayPasteKind.PAGE_END
+            TodayPasteKind.After -> MobileTodayPasteKind.AFTER
+            TodayPasteKind.Text -> MobileTodayPasteKind.TEXT
+        }
+
+        return when (cmd) {
+            is TodayCommandInput.SetSelection -> MobileTodayCommand.SetSelection(
+                nodeId = cmd.nodeId.orEmpty(),
+                anchor = cmd.anchor,
+                focus = cmd.focus,
+                blockSelect = cmd.blockSelect,
+            )
+            is TodayCommandInput.EditText -> MobileTodayCommand.EditText(
+                nodeId = cmd.nodeId,
+                text = cmd.text,
+                mentions = nativeMentions(cmd.mentions),
+                caretOffset = cmd.caretOffset,
+            )
+            is TodayCommandInput.InsertFirst -> MobileTodayCommand.InsertFirst(
+                text = cmd.text.orEmpty(),
+                parentId = cmd.parentId,
+            )
+            is TodayCommandInput.Split -> MobileTodayCommand.Split(
+                nodeId = cmd.nodeId,
+                offset = cmd.offset,
+                intoChildren = cmd.intoChildren,
+            )
+            is TodayCommandInput.EnterOnEmpty -> MobileTodayCommand.EnterOnEmpty(cmd.nodeId, cmd.within)
+            is TodayCommandInput.MergeWithPrevious -> MobileTodayCommand.MergeWithPrevious(cmd.nodeId, cmd.within)
+            is TodayCommandInput.MergeWithNext -> MobileTodayCommand.MergeWithNext(cmd.nodeId, cmd.within)
+            is TodayCommandInput.Indent -> MobileTodayCommand.Indent(cmd.ids)
+            is TodayCommandInput.Outdent -> MobileTodayCommand.Outdent(cmd.ids, cmd.within)
+            is TodayCommandInput.MoveUp -> MobileTodayCommand.MoveUp(cmd.ids)
+            is TodayCommandInput.MoveDown -> MobileTodayCommand.MoveDown(cmd.ids)
+            is TodayCommandInput.MoveTo -> MobileTodayCommand.MoveTo(cmd.ids, cmd.parentId, cmd.index)
+            is TodayCommandInput.MoveAcross -> MobileTodayCommand.MoveAcross(
+                ids = cmd.ids,
+                targetDate = cmd.targetDate,
+                parentId = cmd.parentId,
+                index = cmd.index,
+                within = cmd.within,
+            )
+            is TodayCommandInput.CycleTodo -> MobileTodayCommand.CycleTodo(cmd.ids)
+            is TodayCommandInput.SetTodo -> MobileTodayCommand.SetTodo(
+                ids = cmd.ids,
+                state = when (cmd.state.trim().lowercase()) {
+                    "todo" -> MobileTodaySetTodoState.TODO
+                    "done" -> MobileTodaySetTodoState.DONE
+                    else -> MobileTodaySetTodoState.NONE
+                },
+            )
+            is TodayCommandInput.SetCollapsed -> MobileTodayCommand.SetCollapsed(cmd.nodeId, cmd.collapsed)
+            is TodayCommandInput.DeleteNodes -> MobileTodayCommand.DeleteNodes(cmd.ids, cmd.within)
+            is TodayCommandInput.InsertMention -> MobileTodayCommand.InsertMention(
+                nodeId = cmd.nodeId,
+                offset = cmd.offset,
+                deleteCount = cmd.deleteCount,
+                kind = cmd.kind,
+                id = cmd.id,
+            )
+            is TodayCommandInput.InsertMentionNode -> MobileTodayCommand.InsertMentionNode(
+                parentId = cmd.parentId,
+                index = cmd.index,
+                kind = cmd.kind,
+                id = cmd.id,
+            )
+            is TodayCommandInput.ConvertToMention -> MobileTodayCommand.ConvertToMention(
+                nodeId = cmd.nodeId,
+                kind = cmd.kind,
+                id = cmd.id,
+                expectedText = cmd.expectedText,
+                expectedMentions = nativeMentions(cmd.expectedMentions),
+            )
+            is TodayCommandInput.PasteText -> MobileTodayCommand.PasteText(
+                positionKind = pasteKind(cmd.positionKind),
+                nodeId = cmd.nodeId,
+                offset = cmd.offset,
+                text = cmd.text,
+            )
+            is TodayCommandInput.PasteFragments -> MobileTodayCommand.PasteFragments(
+                positionKind = pasteKind(cmd.positionKind),
+                nodeId = cmd.nodeId,
+                offset = cmd.offset,
+                fragmentsJson = cmd.fragmentsJson,
+            )
+            TodayCommandInput.Undo -> MobileTodayCommand.Undo
+            TodayCommandInput.Redo -> MobileTodayCommand.Redo
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // General RuntimeCommand JSON bridge
+    // ---------------------------------------------------------------------------------------------
+
+    private fun encodeRuntimeCommand(command: RuntimeCommand): String {
+        val (domain, action, workspaceScoped, payload) = when (command) {
+            is RuntimeCommand.SendText -> Quad(
+                "session",
+                "send_turn",
+                true,
+                JSONObject()
+                    .put("sessionId", command.request.sessionId)
+                    .put("turnId", command.request.turnId)
+                    .put("text", command.request.text)
+                    .put("machineId", command.request.machineId)
+                    .put("cliType", command.request.cliType)
+                    .put("agentType", command.request.agentType)
+                    .put("queue", command.request.queue)
+                    .put("guide", command.request.guide),
+            )
+            is RuntimeCommand.CreateSession -> Quad(
+                "session",
+                "create",
+                true,
+                JSONObject()
+                    .put("sessionId", command.request.sessionId)
+                    .put("turnId", command.request.turnId)
+                    .put("machineId", command.request.machineId)
+                    .put("projectId", command.request.projectId)
+                    .put("agentConfigId", command.request.agentConfigId)
+                    .put("text", command.request.text),
+            )
+            is RuntimeCommand.WatchSession -> Quad(
+                "session",
+                "watch",
+                true,
+                JSONObject()
+                    .put("sessionId", command.id)
+                    .apply {
+                        command.historyStart?.let { put("historyStart", it) }
+                        command.historyAnchorId?.let { put("historyAnchorId", it) }
+                    },
+            )
+            is RuntimeCommand.CloseSession -> Quad(
+                "session",
+                "close",
+                true,
+                JSONObject().put("sessionId", command.id),
+            )
+            is RuntimeCommand.StopTurn -> Quad(
+                "session",
+                "control_turn",
+                true,
+                JSONObject()
+                    .put("sessionId", command.sessionId)
+                    .put("machineId", command.machineId)
+                    .put("turnId", command.turnId)
+                    .put("action", "stop"),
+            )
+            is RuntimeCommand.RespondPermission -> Quad(
+                "session",
+                "respond_permission",
+                true,
+                JSONObject()
+                    .put("sessionId", command.sessionId)
+                    .put("entryId", command.entryId)
+                    .put("itemId", command.itemId)
+                    .put("requestId", command.requestId)
+                    .put("optionId", command.optionId),
+            )
+            else -> Quad(
+                "extended",
+                command.javaClass.simpleName,
+                true,
+                JSONObject().put("commandType", command.javaClass.simpleName),
+            )
+        }
+        val cmdObj = JSONObject()
+            .put("domain", domain)
+            .put("action", action)
+            .put("payload", payload)
+        if (workspaceScoped) {
+            cmdObj.put("workspace_id", scope.workspaceId)
+        }
+        return JSONObject()
+            .put("schemaVersion", MOBILE_JSON_SCHEMA_VERSION)
+            .put("command", cmdObj)
+            .toString()
+    }
+
+    private fun decodeRuntimeResult(command: RuntimeCommand, rawReply: String): RuntimeResult {
+        val envelope = JSONObject(rawReply)
+        val reply = envelope.optJSONObject("reply") ?: JSONObject()
+        val data = reply.optJSONObject("data") ?: reply
+        return when (command) {
+            is RuntimeCommand.SendText -> RuntimeResult.Sent(
+                state = data.optString("state", "sent"),
+                reason = (data.opt("reason") as? String)?.ifBlank { null },
+                rpcAccepted = data.opt("rpcAccepted") as? Boolean,
+            )
+            is RuntimeCommand.StopTurn, is RuntimeCommand.SteerTurn -> RuntimeResult.TurnControlled(
+                state = data.optString("state", "accepted"),
+                reason = (data.opt("reason") as? String)?.ifBlank { null },
+            )
+            is RuntimeCommand.RespondPermission -> RuntimeResult.PermissionAnswered(
+                state = data.optString("state", "accepted"),
+            )
+            is RuntimeCommand.WatchSession -> {
+                if (data.has("snapshot")) {
+                    val event = RuntimeProtocol.event(
+                        JSONObject().put("type", "session").put("session", data.getJSONObject("snapshot")),
+                    )
+                    if (event != null) {
+                        mutableEvents.tryEmit(RuntimeEmission(generation, event))
+                    }
+                }
+                RuntimeResult.Accepted
+            }
+            else -> RuntimeResult.Accepted
+        }
+    }
+
+    private fun mapRustException(error: Throwable): LodyRuntimeException {
+        if (error is LodyRuntimeException) return error
+        val code = (error as? MobileClientException)?.code ?: "rust_runtime_error"
+        val category = when (code) {
+            "unauthorized", "forbidden" -> RuntimeErrorCategory.AUTH
+            "capability_unavailable", "unsupported" -> RuntimeErrorCategory.UNSUPPORTED
+            "timeout", "upstream_unavailable", "rate_limited" -> RuntimeErrorCategory.NETWORK
+            "conflict" -> RuntimeErrorCategory.CANCELLED
+            else -> RuntimeErrorCategory.RUNTIME
+        }
+        return LodyRuntimeException(RuntimeFault(code, category))
+    }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
+    companion object {
+        const val MOBILE_JSON_SCHEMA_VERSION = 1
+
+        private const val REASON_UPGRADE_REQUIRED = "upgrade_required:"
+        private const val REASON_PENDING_WIPE = "pending_wipe:"
+        private const val REASON_REVOKED = "revoked:"
+        private const val REASON_SEALING_HELD = "sealing_held:"
+        private const val REASON_PAIRING = "pairing:"
+        private const val REASON_AWAITING_APPROVAL = "awaiting_approval:"
+        private const val REASON_AWAITING_KEYS = "awaiting_keys:"
+
+        fun rustRepoDirectory(context: Context): File =
+            File(context.noBackupFilesDir, "rust-repo${BackendEnvironment.storageSuffix}")
+    }
+}

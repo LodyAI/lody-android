@@ -14,6 +14,14 @@ interface CloudRuntime {
     suspend fun stop()
 }
 
+/** Optional lifecycle & memory-pressure capability implemented by native Rust runtimes. */
+internal interface SuspendableCloudRuntime {
+    suspend fun suspendRuntime(drainTimeoutMs: Long = 4_000L)
+    suspend fun resumeRuntime()
+    suspend fun trimMemory(maxBytes: Long, maxRooms: Int)
+    suspend fun lockE2ee(workspaceId: String? = null, reason: String)
+}
+
 data class RuntimeScope(val accountId: String, val workspaceId: String) {
     init { require(accountId.isNotBlank() && workspaceId.isNotBlank()); require(accountId.length <= 128 && workspaceId.length <= 128) }
 }
@@ -109,6 +117,8 @@ sealed interface RuntimeCommand {
     /** The free-plan turn quota alone (upstream `checkTurnQuota`), before attachments upload; answers [RuntimeResult.Sent]. Read only. */
     data class TurnQuota(val sessionId: String, val billing: org.json.JSONObject? = null) : RuntimeCommand
     data class WatchSession(val id: String, val historyStart: Int? = null, val historyAnchorId: String? = null) : RuntimeCommand
+    data class EnsureSession(val id: String) : RuntimeCommand
+    data class ReleaseReserve(val id: String) : RuntimeCommand
     data class LoadOlderSession(val id: String) : RuntimeCommand
     data class RetryPendingInput(val sessionId: String, val inputId: String) : RuntimeCommand
     data class ForgetPendingInput(val sessionId: String, val inputId: String) : RuntimeCommand
@@ -548,8 +558,17 @@ data class SessionMessage(
  * One item of a turn, after upstream's session entry summary. Assistant turns render these as
  * prose, folded thought / tool groups and never-folded plans and notices (web `MessageContent`).
  */
-/** One session image: read with the account bearer from the Worker's session-images endpoint. */
-data class TurnImage(val id: String, val fileName: String, val storageSessionId: String?, val width: Int?, val height: Int?)
+/** One session image: read with the account bearer from the Worker's session-images endpoint, or decrypted in RAM when [encryption] is present. */
+data class TurnImage(
+    val id: String,
+    val fileName: String,
+    val storageSessionId: String?,
+    val width: Int?,
+    val height: Int?,
+    val encryption: app.lody.android.e2ee.E2eeAttachmentManifest? = null,
+) {
+    val isEncrypted: Boolean get() = encryption != null
+}
 
 sealed interface TurnItem {
     val id: String
@@ -600,8 +619,9 @@ sealed interface TurnItem {
     data class File(
         override val id: String, val fileName: String, val mimeType: String? = null, val sizeBytes: Long? = null,
         val fileId: String = "", val storageSessionId: String? = null, val transport: String? = null,
+        val encryption: app.lody.android.e2ee.E2eeAttachmentManifest? = null,
     ) : TurnItem {
-        val ref: app.lody.android.chat.SessionFileRef get() = app.lody.android.chat.SessionFileRef(fileId, fileName, storageSessionId, transport, sizeBytes, mimeType)
+        val ref: app.lody.android.chat.SessionFileRef get() = app.lody.android.chat.SessionFileRef(fileId, fileName, storageSessionId, transport, sizeBytes, mimeType, encryption)
     }
     /** A failure or notice the turn ended with; never folded. */
     data class Notice(override val id: String, val text: String, val failure: Boolean) : TurnItem
@@ -855,6 +875,7 @@ sealed interface RuntimeEvent {
     data class ProviderRefreshProgress(val machineId: String, val id: String, val modelName: String, val index: Int, val total: Int) : RuntimeEvent
     data class CreationChanged(val key: String = "") : RuntimeEvent
     data class SessionUpdated(val snapshot: SessionSnapshot) : RuntimeEvent
+    data class SessionCached(val snapshot: SessionSnapshot) : RuntimeEvent
     data class TodayPageUpdated(val page: app.lody.android.today.TodayPageModel) : RuntimeEvent
     data class TodayDatesChanged(val workspaceId: String, val userId: String, val dates: List<String>) : RuntimeEvent
     data class CatalogUpdated(val snapshot: CatalogSnapshot) : RuntimeEvent

@@ -98,8 +98,10 @@ data class SessionFileRef(
     val transport: String? = null,
     val sizeBytes: Long? = null,
     val mimeType: String? = null,
+    val encryption: app.lody.android.e2ee.E2eeAttachmentManifest? = null,
 ) {
     val downloadable: Boolean get() = id.isNotEmpty() && (transport == null || transport == "r2")
+    val isEncrypted: Boolean get() = encryption != null
     val markdown: Boolean get() = ProjectFiles.isMarkdown(fileName)
     val video: Boolean get() = SessionFiles.isVideo(this)
     internal fun asPreviewable(): PreviewableSessionFile? =
@@ -135,6 +137,67 @@ class SessionFileFailure(val error: SessionFileError) : Exception(error.code), R
 /** Downloads one session file into [directory] with the verified account. */
 fun interface SessionFileReader {
     suspend fun download(scope: RuntimeScope, sessionId: String, file: SessionFileRef, directory: File): File
+}
+
+/**
+ * Mode-isolated [SessionFileReader] routing:
+ * - `PLAINTEXT`: rejects encrypted manifests and downloads via [SessionFileHttp] with the account bearer.
+ * - `E2EE`: fails closed unless the workspace is unlocked in [e2eeStore] and [SessionFileRef.encryption]
+ *   is valid, then streams & decrypts 4 MiB AES-256-GCM chunks via [EncryptedAttachmentHttp] into the
+ *   caller-scoped ephemeral [directory] (never into `noBackupFilesDir` or shared disk caches).
+ * - `UNKNOWN`: fails closed.
+ */
+internal class ModeAwareSessionFileReader(
+    private val workspaceMode: (String) -> app.lody.android.auth.WorkspaceContentMode,
+    private val pins: app.lody.android.auth.WorkspaceModePins?,
+    private val e2eeReady: (String) -> Boolean,
+    private val attachmentTokenProvider: suspend (workspaceId: String, forceRefresh: Boolean) -> String?,
+    private val plaintextTokenProvider: suspend (RuntimeScope) -> String,
+    private val plaintextHttp: SessionFileHttp = SessionFileHttp(),
+    private val encryptedHttp: app.lody.android.e2ee.EncryptedAttachmentHttp = app.lody.android.e2ee.EncryptedAttachmentHttp(),
+) : SessionFileReader {
+    override suspend fun download(scope: RuntimeScope, sessionId: String, file: SessionFileRef, directory: File): File {
+        val storageSession = file.storageSessionId ?: sessionId
+        return when (workspaceMode(scope.workspaceId)) {
+            app.lody.android.auth.WorkspaceContentMode.PLAINTEXT -> {
+                if (file.encryption != null) throw SessionFileFailure(SessionFileError.Invalid)
+                val token = plaintextTokenProvider(scope)
+                plaintextHttp.download(token, scope.workspaceId, storageSession, file, directory)
+            }
+            app.lody.android.auth.WorkspaceContentMode.E2EE -> {
+                if (!e2eeReady(scope.workspaceId)) throw SessionFileFailure(SessionFileError.Permission)
+                val manifest = file.encryption ?: throw SessionFileFailure(SessionFileError.Invalid)
+                try {
+                    encryptedHttp.downloadEncryptedToFile(
+                        workspaceId = scope.workspaceId,
+                        sessionId = storageSession,
+                        manifest = manifest,
+                        directory = directory,
+                        pins = pins,
+                        tokenProvider = { forceRefresh -> attachmentTokenProvider(scope.workspaceId, forceRefresh) },
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: SessionFileFailure) {
+                    throw failure
+                } catch (error: app.lody.android.e2ee.E2eeAttachmentException) {
+                    val mapped = when {
+                        error.code == "e2ee_attachment_http_401" || error.code == "e2ee_attachment_http_403" || error.code == "e2ee_attachment_unavailable" ->
+                            SessionFileError.Permission
+                        error.code == "e2ee_attachment_http_404" || error.code == "e2ee_attachment_http_410" ->
+                            SessionFileError.Unavailable
+                        error.code == "e2ee_attachment_invalid_manifest" || error.code == "e2ee_attachment_decrypt_failed" ->
+                            SessionFileError.Invalid
+                        error.readRetryable -> SessionFileError.Download
+                        else -> SessionFileError.Invalid
+                    }
+                    throw SessionFileFailure(mapped)
+                }
+            }
+            app.lody.android.auth.WorkspaceContentMode.UNKNOWN ->
+                throw SessionFileFailure(SessionFileError.Permission)
+        }
+    }
 }
 
 /**

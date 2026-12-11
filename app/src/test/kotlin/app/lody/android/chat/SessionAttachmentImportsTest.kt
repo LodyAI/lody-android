@@ -121,6 +121,31 @@ class SessionAttachmentImportsTest {
         assertEquals(2, imports.listFiles()?.size)
     }
 
+    @Test fun describeUsesFallbackMimeAndRejectsEmptyStreamsWhenImporting() = runTest {
+        val rawImage = source("blob", ByteArray(10) { 7 })
+        val described = SessionAttachmentUploads.describe(
+            resolver,
+            Uri.fromFile(rawImage),
+            image = true,
+            imports = imports,
+            fallbackMime = "image/png",
+        )!!
+        assertTrue(described.image)
+        assertEquals("image/png", described.mime)
+        assertEquals(10L, described.size)
+
+        val empty = source("empty.bin", ByteArray(0))
+        assertNull(
+            SessionAttachmentUploads.describe(
+                resolver,
+                Uri.fromFile(empty),
+                image = false,
+                imports = imports,
+                fallbackMime = "application/pdf",
+            ),
+        )
+    }
+
     @Test fun restoredDocumentKeepsItsBytesAfterThePickerGrantIsGone() = runTest {
         val original = source("contract.txt", "signed".toByteArray())
         val document = SessionAttachmentUploads.describe(resolver, Uri.fromFile(original), image = false, imports = imports)!!

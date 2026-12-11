@@ -580,6 +580,11 @@ internal fun SchedulesDetailPane(
     onSelectWorkspace: (Workspace) -> Unit,
     onOpenScheduleEditor: (ScheduleEditorTarget) -> Unit,
     onOpenSession: (String) -> Unit,
+    e2eeWorkspaceState: app.lody.android.e2ee.E2eeWorkspaceState? = null,
+    onE2eeUnlockRecovery: () -> Unit = {},
+    onE2eePairDevice: (app.lody.android.e2ee.pairing.E2eePairingRole) -> Unit = {},
+    onE2eeReplaceCheckpoint: () -> Unit = {},
+    onE2eeRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = LodyTheme.colors
@@ -650,7 +655,27 @@ internal fun SchedulesDetailPane(
                 }
             },
         ) { padding ->
-            if (selectedWorkspace?.contentMode != WorkspaceContentMode.PLAINTEXT) {
+            if (selectedWorkspace?.contentMode == WorkspaceContentMode.E2EE &&
+                e2eeWorkspaceState?.kind != app.lody.android.e2ee.E2eeWorkspaceStateKind.READY
+            ) {
+                val gateState = e2eeWorkspaceState ?: app.lody.android.e2ee.E2eeWorkspaceState(
+                    selectedWorkspace.id,
+                    app.lody.android.e2ee.E2eeWorkspaceStateKind.LOCKED,
+                )
+                Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+                    app.lody.android.e2ee.gate.E2eeGateStateView(
+                        state = gateState,
+                        workspaceName = selectedWorkspace.name,
+                        contentPadding = padding,
+                        onUnlockWithRecovery = onE2eeUnlockRecovery,
+                        onPairDevice = { onE2eePairDevice(app.lody.android.e2ee.pairing.E2eePairingRole.Requester) },
+                        onReplaceCheckpoint = onE2eeReplaceCheckpoint,
+                        onRetry = onE2eeRetry,
+                    )
+                }
+            } else if (selectedWorkspace?.contentMode != WorkspaceContentMode.PLAINTEXT &&
+                selectedWorkspace?.contentMode != WorkspaceContentMode.E2EE
+            ) {
                 WorkspaceUnavailablePlaceholder(
                     placeholder = state.placeholder,
                     workspace = selectedWorkspace,

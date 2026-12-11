@@ -3,6 +3,7 @@ package app.lody.android.chat
 import android.graphics.ImageDecoder
 import android.os.Build
 import androidx.compose.runtime.staticCompositionLocalOf
+import app.lody.android.images.EncryptedSessionImageRequest
 import app.lody.android.images.SessionImageUrls
 import app.lody.android.runtime.ReadBackoffPolicy
 import app.lody.android.runtime.RetryableReadFailure
@@ -20,6 +21,9 @@ internal data class SessionImageContext(
     val workspaceId: String,
     val sessionId: String,
 ) {
+    fun encryptedRequest(image: TurnImage): EncryptedSessionImageRequest =
+        EncryptedSessionImageRequest(workspaceId = workspaceId, sessionId = sessionId, image = image)
+
     fun thumbnailUrl(image: TurnImage): String =
         SessionImageUrls.thumbnail(workspaceId, sessionId, image)
 

@@ -110,17 +110,17 @@ No service credentials persist in the app.
 Android 13+ asks notification permission once after verified sign-in. The `lody`
 channel handles direct FCM background alerts; foreground delivery uses the native
 service. The silent `lody_live_activity` channel (`IMPORTANCE_DEFAULT`, sound and
-vibration disabled) renders Android 16 Live Updates (`POST_PROMOTED_NOTIFICATIONS`,
-`setRequestPromotedOngoing(true)`, `setShortCriticalText`, standard templates without
-custom `RemoteViews`) and falls back to a silent ongoing notification on Android 15 and
-earlier. Live Updates reconcile from the active plaintext workspace catalog while the app
-is foregrounded, accept direct FCM `data`-only messages (`type: "live_activity"`,
-`version: "1"`) in foreground/background/killed states after verifying `recipientUserId`
-and `WorkspaceModePins` (E2EE workspaces fail closed), and expose one-tap Allow / Reject
-actions posted to `/api/live-activity/permission-response` with the BetterAuth Bearer
-session token. Settings › Preferences includes a Live updates toggle (enabled by default)
-and, on Android 16+, links to system Live update promotion settings when not yet granted.
-The backend FCM v1 alert payload contains both `notification: {title, body}` and
+vibration disabled) renders a custom dark `RemoteViews` Live Activity card matching
+iOS `LodyLiveActivityWidget` (Lody jellyfish header, glowing status dots, Agent
+badges, per-row conversation deep links, compact relative timestamps, inline Allow /
+Reject permission buttons, and swipeable completed summaries). Live Activities
+reconcile from the active plaintext workspace catalog while the app is foregrounded,
+accept direct FCM `data`-only messages (`type: "live_activity"`, `version: "1"`) in
+foreground/background/killed states after verifying `recipientUserId` and
+`WorkspaceModePins` (E2EE workspaces fail closed), and post one-tap permission
+responses to `/api/live-activity/permission-response` with the BetterAuth Bearer
+session token. Settings › Preferences includes a Live updates toggle (enabled by
+default). The backend FCM v1 alert payload contains both `notification: {title, body}` and
 `data` (including `route` and raw `recipientUserId`), plus Android
 priority `high`, TTL `300s`, channel ID `lody` and an event-derived notification
 tag. Firebase renders the notification payload in background and passes its data
