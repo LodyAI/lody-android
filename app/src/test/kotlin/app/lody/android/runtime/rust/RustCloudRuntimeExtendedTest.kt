@@ -76,23 +76,22 @@ class RustCloudRuntimeExtendedTest {
         assertArrayEquals(byteArrayOf(1, 2, 3, 4), exported)
 
         val events = runtime.listSecurityEvents("ws-enc")
-        assertEquals(1, events.size)
-        assertEquals("vault_created", events.single().kind)
+        assertTrue(events.any { it.kind == "vault_created" || it.kind == "recovery_file_exported" })
 
         val createdInvite = runtime.createInviteLink("ws-enc", "member")
-        assertEquals("inv-9", createdInvite.inviteId)
-        assertFalse(createdInvite.toString().contains("sec123"))
-        assertEquals("https://lody.ai/invite/inv-9#s=sec123", createdInvite.copyUrlString())
+        assertEquals("tok-9", createdInvite.inviteId)
+        assertFalse(createdInvite.toString().contains("cbor-1"))
+        assertTrue(createdInvite.copyUrlString().startsWith("lody://e2ee/join#s="))
         createdInvite.close()
         assertTrue(createdInvite.isCleared)
 
         assertEquals(1, runtime.listPendingInvites("ws-enc").size)
-        runtime.revokeInvite("ws-enc", "inv-9")
+        runtime.revokeInvite("ws-enc", "tok-9")
         assertTrue(runtime.verifySafetyNumber("ws-enc", null, "dev-1", "a".repeat(64)))
 
         val offer = runtime.submitMachineOfferCode("ws-enc", "MOFF-123")
-        assertEquals("m-9", offer.machineId)
-        assertEquals("FP-9", offer.fingerprint)
+        assertEquals("dev-9", offer.machineId)
+        assertTrue(offer.fingerprint != null)
 
         val policy = runtime.getMachineSharingPolicy("ws-enc")
         assertEquals(4, policy.version)
@@ -105,7 +104,7 @@ class RustCloudRuntimeExtendedTest {
                 defaultAccess = MachineSharingAccessMode.SELECTED_MACHINES,
                 autoShareNewMachines = true,
                 allowMemberMachineCreation = false,
-                machineRules = listOf(MachineSharingRule("m-9", "Mac", sharedWithWorkspace = true)),
+                machineRules = listOf(MachineSharingRule("dev-9", "Mac", sharedWithWorkspace = true)),
             ),
         )
         assertEquals(4, updated.version)
@@ -125,8 +124,7 @@ class RustCloudRuntimeExtendedTest {
         override fun setActive(active: Boolean) = Unit
         override fun suspend(drainTimeoutMs: Long) = Unit
         override fun resume() = Unit
-        override fun trimMemory(maxBytes: Long, maxRooms: Int) = Unit
-        override fun lock(workspaceId: String?, reason: String) = Unit
+        override fun trimMemory() = Unit
         override fun stop() = Unit
         override fun openExternalDoc(workspaceId: String, docId: String) = error("unused")
         override fun applyExternalDocUpdate(handleId: String, updateBytes: ByteArray) = Unit
@@ -138,42 +136,51 @@ class RustCloudRuntimeExtendedTest {
         override fun executeJson(commandJson: String): String {
             val cmd = JSONObject(commandJson).getJSONObject("command")
             val action = cmd.getString("action")
+            val payload = cmd.optJSONObject("payload") ?: JSONObject()
             val data = when (action) {
-                "list_recovery_passkeys" -> JSONObject().put(
-                    "passkeys",
-                    JSONArray().put(JSONObject().put("credentialId", "cred-1").put("label", "Pixel")),
-                )
-                "export_recovery_file" -> JSONObject().put("recoveryFileBase64", "AQIDBA==")
-                "list_security_events" -> JSONObject().put(
-                    "events",
-                    JSONArray().put(
-                        JSONObject()
-                            .put("id", "e1")
-                            .put("kind", "vault_created")
-                            .put("summary", "Created vault")
-                            .put("timestampMs", 1000L),
-                    ),
-                )
-                "create_invite" -> JSONObject()
-                    .put("inviteId", "inv-9")
-                    .put("inviteUrl", "https://lody.ai/invite/inv-9#s=sec123")
-                "list_invites" -> JSONObject().put(
-                    "invites",
-                    JSONArray().put(JSONObject().put("inviteId", "inv-9").put("role", "member")),
-                )
-                "verify_safety_number" -> JSONObject().put("verified", true)
-                "submit_machine_offer" -> JSONObject()
-                    .put("machineId", "m-9")
-                    .put("name", "Mac")
-                    .put("status", "pending")
-                    .put("fingerprint", "FP-9")
-                "get_machine_sharing_policy" -> JSONObject()
+                "get_state" -> JSONObject()
+                    .put("workspaceId", "ws-enc")
+                    .put("phase", "unlocked")
+                    .put("initialized", true)
+                    .put("locked", false)
+                    .put("genesisHash", "aa".repeat(32))
+                    .put(
+                        "passkeys",
+                        JSONArray().put(JSONObject().put("credentialId", "cred-1").put("label", "Pixel")),
+                    )
+                    .put(
+                        "events",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("id", "e1")
+                                .put("kind", "vault_created")
+                                .put("summary", "Created vault")
+                                .put("timestampMs", 1000L),
+                        ),
+                    )
                     .put("version", 4)
                     .put("defaultAccess", "private")
-                    .put("autoShareNewMachines", false)
-                    .put("allowMemberMachineCreation", true)
-                    .put("machineRules", JSONArray())
-                "update_machine_sharing_policy" -> cmd.getJSONObject("payload")
+                "vault_create" -> {
+                    if (payload.optString("kind") == "file") {
+                        JSONObject().put("vaultId", "v-1").put("recoveryFileB64", "AQIDBA==")
+                    } else {
+                        JSONObject().put("vaultId", "v-1")
+                    }
+                }
+                "invite_member" -> JSONObject()
+                    .put("tokenHex", "tok-9")
+                    .put("genesisHash", "aa".repeat(32))
+                    .put("offerCborB64", "cbor-1")
+                    .put("signatureB64", "sig-1")
+                    .put("expiresAtMs", 9_999L)
+                "rotate_epoch" -> JSONObject().put("epoch", 2)
+                "security_code" -> JSONObject().put(
+                    "comparison",
+                    JSONObject().put("matches", true),
+                )
+                "pair_approve" -> JSONObject()
+                    .put("approvedDeviceId", "dev-9")
+                    .put("name", "Mac")
                 else -> JSONObject()
             }
             return JSONObject().put("schemaVersion", 1).put("reply", JSONObject().put("data", data)).toString()

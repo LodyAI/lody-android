@@ -855,6 +855,8 @@
     <string name="settings_roost_history_hint">Новые диалоги используют Roost, если выбранный компьютер его поддерживает. Существующие диалоги сохраняют текущую историю.</string>
     <string name="settings_rust_runtime">Нативная среда Rust (экспериментально)</string>
     <string name="settings_rust_runtime_hint">Использовать среду UniFFI Rust для зашифрованных рабочих пространств после перезапуска.</string>
+    <string name="settings_webview_fallback">Резервная среда WebView</string>
+    <string name="settings_webview_fallback_hint">Вернуться со стандартной нативной среды Rust к устаревшей среде WebView после перезапуска.</string>
     <string name="settings_test_notification">Отправить тестовое уведомление</string>
     <string name="settings_test_notification_hint">Проверяет разрешение, канал, значок и действие при нажатии</string>
     <string name="settings_test_notification_blocked">Уведомления для Lody отключены. Включите их в системных настройках.</string>

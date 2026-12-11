@@ -576,6 +576,7 @@ class HomeActivity : ComponentActivity() {
                         projectSettings = RuntimeProjectSettingsService(app.runtimeOwner),
                         usage = LiveUsageService(app.account),
                         e2eeStore = app.e2eeStore,
+                        e2eeExtendedGateway = app.e2eeStore.extendedGateway,
                         passkeyBridge = app.passkeyBridge,
                         accountController = app.account,
                         workspaceBilling = app.workspaceBilling,

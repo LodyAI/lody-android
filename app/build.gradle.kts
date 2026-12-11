@@ -117,6 +117,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    sourceSets {
+        getByName("main") {
+            kotlin.directories.add("build/generated/uniffi/kotlin")
+        }
+    }
 }
 
 kotlin {
