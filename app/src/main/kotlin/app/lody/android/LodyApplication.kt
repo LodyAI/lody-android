@@ -64,6 +64,8 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
     lateinit var projectAdding: app.lody.android.home.ProjectAdding
         private set
     lateinit var notifications: app.lody.android.notifications.PushNotifications
+    /** Notification subkeys of encrypted workspaces; empty until E2EE custody installs them. */
+    val sealedNotificationKeys: app.lody.android.notifications.SealedNotificationKeys by lazy { app.lody.android.notifications.KeystoreSealedNotificationKeys(this) }
         private set
     internal lateinit var liveActivities: app.lody.android.notifications.ConversationLiveActivities
         private set
@@ -145,6 +147,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         val credentialStore = KeystoreCredentialStore(this)
         account = AccountController(CloudAuthHttp(workspaceModePins, OkHttpAuthTransport()), credentialStore, applicationScope, cache) {
             if (::notifications.isInitialized) notifications.clear()
+            sealedNotificationKeys.clear()
             if (::liveActivities.isInitialized) liveActivities.clear()
             if (::telemetry.isInitialized) telemetry.clear()
             pendingSessionLinks.value = null

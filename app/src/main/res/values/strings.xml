@@ -1788,4 +1788,5 @@
     <string name="live_activity_action_reject">Reject</string>
     <string name="live_activity_completed_title">Completed · %1$d unread</string>
     <string name="live_activity_more_count">+%1$d more</string>
+    <string name="preferences_sealed_lock_screen">Show encrypted notification content on lock screen</string>
 </resources>

@@ -1754,4 +1754,5 @@
     <string name="live_activity_action_reject">拒绝</string>
     <string name="live_activity_completed_title">已完成 · %1$d 条未读</string>
     <string name="live_activity_more_count">还有 %1$d 项</string>
+    <string name="preferences_sealed_lock_screen">在锁屏上显示加密通知内容</string>
 </resources>
