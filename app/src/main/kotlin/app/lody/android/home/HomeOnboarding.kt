@@ -83,10 +83,12 @@ internal class HomeOnboardingPairing {
     var attempt by mutableIntStateOf(0)
         private set
 
-    suspend fun observe(states: Flow<MachinePairingState>) {
+    suspend fun observe(observedAttempt: Int, states: Flow<MachinePairingState>) {
         states.collect { next ->
-            if (next is MachinePairingState.Waiting || next == MachinePairingState.Connected) keepGuide = true
-            state = next
+            if (running && observedAttempt == attempt) {
+                if (next is MachinePairingState.Waiting || next == MachinePairingState.Connected) keepGuide = true
+                state = next
+            }
         }
     }
 
@@ -112,7 +114,7 @@ internal fun HomeOnboarding(padding: PaddingValues, pairing: HomeOnboardingPairi
     val context = LocalContext.current
     val clipboard = context.getSystemService(ClipboardManager::class.java)
     val downloadUrl = stringResource(R.string.home_onboarding_download_url)
-    var copied by remember { mutableStateOf<Copied?>(null) }
+    var copied by remember(pairing?.attempt) { mutableStateOf<Copied?>(null) }
     LaunchedEffect(copied) { if (copied != null) { delay(2000); copied = null } }
     fun copy(label: String, text: String, kind: Copied, sensitive: Boolean = false) {
         val clip = ClipData.newPlainText(label, text)

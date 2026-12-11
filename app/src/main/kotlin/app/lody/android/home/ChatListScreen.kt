@@ -877,8 +877,9 @@ fun ChatListScreen(
             }
             showOnboarding -> {
                 if (onboardingPairing != null && pairingScope != null && connectMachine != null && onboardingPairing.running) {
-                    LaunchedEffect(onboardingPairing, onboardingPairing.attempt) {
-                        onboardingPairing.observe(connectMachine(pairingScope))
+                    val attempt = onboardingPairing.attempt
+                    LaunchedEffect(onboardingPairing, attempt) {
+                        onboardingPairing.observe(attempt, connectMachine(pairingScope))
                     }
                 }
                 Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
