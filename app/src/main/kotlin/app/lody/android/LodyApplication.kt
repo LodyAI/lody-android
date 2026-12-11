@@ -65,6 +65,8 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         private set
     lateinit var notifications: app.lody.android.notifications.PushNotifications
         private set
+    internal lateinit var liveActivities: app.lody.android.notifications.ConversationLiveActivities
+        private set
     lateinit var telemetry: app.lody.android.cloud.MobileTelemetry
         private set
     /** Pending external or in-app conversation link waiting for auth/workspace/catalog readiness. */
@@ -139,8 +141,11 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         sessionFiles = app.lody.android.chat.SessionFileReader { scope, sessionId, file, directory ->
             account.withVerifiedAccount(scope) { credential -> fileReads.download(credential.token, scope.workspaceId, file.storageSessionId ?: sessionId, file, directory) }
         }
-        account = AccountController(CloudAuthHttp(WorkspaceModePins(java.io.File(noBackupFilesDir, "workspace-modes" + BackendEnvironment.storageSuffix + ".json")), OkHttpAuthTransport()), KeystoreCredentialStore(this), applicationScope, cache) {
+        val workspaceModePins = WorkspaceModePins(java.io.File(noBackupFilesDir, "workspace-modes" + BackendEnvironment.storageSuffix + ".json"))
+        val credentialStore = KeystoreCredentialStore(this)
+        account = AccountController(CloudAuthHttp(workspaceModePins, OkHttpAuthTransport()), credentialStore, applicationScope, cache) {
             if (::notifications.isInitialized) notifications.clear()
+            if (::liveActivities.isInitialized) liveActivities.clear()
             if (::telemetry.isInitialized) telemetry.clear()
             pendingSessionLinks.value = null
             app.lody.android.chat.ComposerDrafts.clear(this)
@@ -165,6 +170,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
         }
         account.onWorkspaceModeDegraded = {
+            if (::liveActivities.isInitialized) liveActivities.onWorkspaceModeDegraded()
             initializedImageLoader?.memoryCache?.clear()
             app.lody.android.images.clearLodyImageCaches(this)
         }
@@ -182,8 +188,25 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         // Keep the copies a restored pending turn still needs; only unreferenced ones expire.
         app.lody.android.chat.SessionAttachmentUploads.pruneStaleImports(this, sessionOutbox.referencedImports())
         notifications = app.lody.android.notifications.PushNotifications(this, account, applicationScope)
+        liveActivities = app.lody.android.notifications.ConversationLiveActivities(
+            storage = app.lody.android.notifications.SharedPrefsLiveActivityStorage(this),
+            presenter = app.lody.android.notifications.SystemLiveActivityPresenter(this),
+            permissionResponder = app.lody.android.notifications.LiveActivityPermissionClient(),
+            isPreferenceEnabled = { app.lody.android.home.AppPreferences.liveActivitiesEnabled(this) },
+            isDirectPushActive = { notifications.canDisplayDirect() },
+            workspaceModePin = { id -> workspaceModePins.mode(id) },
+            readStoredAccountContext = { cache.readContext() },
+            readStoredCredential = { credentialStore.read() },
+            authState = account.state,
+            authSnapshot = { account.authSnapshot() },
+            catalogState = cloud.state,
+            scope = applicationScope,
+        )
+        notifications.onProviderConfirmed = { direct -> liveActivities.onConfirmedProviderChanged(direct) }
+        liveActivities.startObserving()
         telemetry = app.lody.android.cloud.MobileTelemetry(this, account, applicationScope)
         ProcessLifecycleOwner.get().lifecycle.addObserver(notifications)
+        ProcessLifecycleOwner.get().lifecycle.addObserver(liveActivities)
         ProcessLifecycleOwner.get().lifecycle.addObserver(telemetry)
         ProcessLifecycleOwner.get().lifecycle.addObserver(RuntimeLifecycle(runtimeOwner, applicationScope, NetworkAvailability(this).available) {
             ConnectionTrace.mark("network_validated")
