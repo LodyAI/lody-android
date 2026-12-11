@@ -23,6 +23,37 @@ val backendJson = providers.exec {
 }.standardOutput.asText.get()
 val backends = groovy.json.JsonSlurper().parseText(backendJson) as Map<*, *>
 
+val mobileVersionName = providers.gradleProperty("mobileVersionName")
+    .orElse(providers.environmentVariable("MOBILE_VERSION_NAME"))
+    .orElse("0.1.0")
+    .get()
+    .trim()
+require(mobileVersionName.isNotEmpty()) { "mobileVersionName must not be empty" }
+
+val rawMobileVersionCode = providers.gradleProperty("mobileVersionCode")
+    .orElse(providers.environmentVariable("MOBILE_VERSION_CODE"))
+    .orElse("1")
+    .get()
+    .trim()
+val mobileVersionCode = rawMobileVersionCode.toIntOrNull()
+    ?.takeIf { it in 1..2_100_000_000 }
+    ?: error("Invalid mobileVersionCode: $rawMobileVersionCode")
+
+val androidKeystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull?.trim().orEmpty()
+val androidKeystorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull.orEmpty()
+val androidKeyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull?.trim().orEmpty()
+val androidKeyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull.orEmpty()
+val signingInputs = listOf(androidKeystorePath, androidKeystorePassword, androidKeyAlias, androidKeyPassword)
+val hasAndroidSigning = signingInputs.all { it.isNotEmpty() }
+require(hasAndroidSigning || signingInputs.all { it.isEmpty() }) {
+    "ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD must either all be set or all be unset"
+}
+if (hasAndroidSigning) {
+    require(File(androidKeystorePath).isFile) {
+        "ANDROID_KEYSTORE_PATH does not point to an existing file"
+    }
+}
+
 android {
     namespace = "app.lody.android"
     compileSdk = 37
@@ -41,8 +72,8 @@ android {
         buildConfigField("boolean", "STREAMS_WEBSOCKET", (backends["LORO_STREAMS_WS_ENABLED"] == "1").toString())
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = mobileVersionCode
+        versionName = mobileVersionName
         buildConfigField("String", "ONESIGNAL_APP_ID", "\"${providers.gradleProperty("LODY_ONESIGNAL_APP_ID").getOrElse("930dcd5c-3534-46aa-805d-f279f008f80b")}\"")
         // Public Firebase client options, never a service-account key.
         for (key in listOf("APP_ID", "API_KEY", "PROJECT_ID", "SENDER_ID")) {
@@ -55,6 +86,17 @@ android {
 
     testOptions { unitTests.isIncludeAndroidResources = true }
 
+    signingConfigs {
+        if (hasAndroidSigning) {
+            create("release") {
+                storeFile = File(androidKeystorePath)
+                storePassword = androidKeystorePassword
+                keyAlias = androidKeyAlias
+                keyPassword = androidKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         create("m3e") {
             initWith(getByName("debug"))
@@ -63,6 +105,9 @@ android {
             matchingFallbacks += listOf("debug")
         }
         release {
+            if (hasAndroidSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
