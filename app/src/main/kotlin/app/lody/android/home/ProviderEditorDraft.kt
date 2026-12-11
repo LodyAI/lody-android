@@ -134,7 +134,8 @@ internal class ProviderDraftState(
     val isValid: Boolean
         get() {
             if (name.trim().isEmpty() || name.length > 200) return false
-            if (isCustom && parsedCustomCommand == null) return false
+            // The machine does not publish a launch command, so an existing Agent may leave it blank to keep it.
+            if (isCustom && parsedCustomCommand == null && (isNew || commandLine.isNotBlank())) return false
             if (isNew && hasCredentials && credentialDraft.isEmpty()) return false
             val prefix = activePresetMode?.tokenPrefix
             if (prefix != null && credentialDraft.isNotEmpty() && !credentialDraft.startsWith(prefix)) return false

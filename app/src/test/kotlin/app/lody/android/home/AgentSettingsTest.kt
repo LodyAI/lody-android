@@ -83,6 +83,42 @@ class AgentSettingsTest {
         assertEquals(emptyList<AgentProvider>(), state.snapshot?.providers)
     }
 
+    @Test fun machineThatRefusesAgentChangesStillAllowsRefreshButNeverReceivesWrites() = runTest {
+        for (block in listOf("outdated", "encrypted", "not-owner")) {
+            val blocked = machine.copy(agentBlock = block)
+            val state = AgentSettingsState(object : AgentProviderService {
+                override suspend fun perform(scope: RuntimeScope, action: ProviderAction): AgentProviders {
+                    check(action == ProviderAction.List || action is ProviderAction.Refresh) { "write sent to a machine that refuses Agent changes" }
+                    return snapshot(blocked)
+                }
+            }, scope)
+            state.refresh()
+            assertFalse(state.canChange(blocked))
+            assertTrue(state.canManage(blocked))
+            assertFalse(state.perform(ProviderAction.Delete(provider)))
+            assertFalse(state.perform(ProviderAction.Save(machine.id, provider.id, provider, ProviderFields("New", "", "builtin", "codex", "", emptyList()))))
+            assertEquals(listOf(provider), state.snapshot?.providers)
+        }
+    }
+    @Test fun publishedMachineKeepsOnlyKnownAgentBlocks() {
+        fun parsed(block: String?) = AgentProviderJson.result(org.json.JSONObject(
+            """{"machines":[{"id":"m","name":"M","os":"darwin","readOnly":false,"online":true,"supportsSetup":true${block?.let { ""","agentBlock":"$it"""" } ?: ""}}],"providers":[],"setups":[],"catalog":[]}"""
+        )).machines.single().agentBlock
+        assertEquals("outdated", parsed("outdated"))
+        assertNull(parsed(null))
+        assertNull(parsed("anything-else"))
+    }
+    @Test fun existingCustomAgentMayKeepItsStoredLaunchCommand() {
+        val custom = provider.copy(cliType = "custom", agentType = "custom-provider")
+        val existing = ProviderDraftState(machine = machine, base = custom, selectedOption = null, presets = emptyList())
+        existing.name = "Renamed"
+        assertTrue(existing.isValid)
+        existing.commandLine = "\"unterminated"
+        assertFalse(existing.isValid)
+        val created = ProviderDraftState(machine = machine, base = null, selectedOption = ProviderCatalogEntry("custom", "Custom", "custom", "custom-provider"), presets = emptyList())
+        created.name = "New"
+        assertFalse(created.isValid)
+    }
     @Test fun providerSnapshotAndCommandsPreserveOpaqueArgumentsAndConflictBase() {
         val custom = provider.copy(cliType = "custom", agentType = "custom-provider", command = "agent", args = listOf("--path", "/a folder", ""))
         val fields = ProviderFields("New name", custom.prompt, custom.cliType, custom.agentType, custom.command, custom.args)

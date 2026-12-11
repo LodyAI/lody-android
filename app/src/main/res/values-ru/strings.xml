@@ -969,6 +969,16 @@
     <string name="settings_agent_delete_title">Удалить %1$s?</string>
     <string name="settings_agent_delete_hint">Провайдер или его настройка будут удалены с компьютера. Существующие диалоги сохранятся.</string>
     <string name="settings_agent_conflict">Этот провайдер был изменён в другом месте. Вернитесь назад и обновите данные перед повторным редактированием.</string>
+    <string name="settings_agent_not_owner">Добавлять и менять агентов этой машины может только её владелец. Попросите его или используйте свою машину.</string>
+    <string name="settings_agent_blocked_outdated">Обновите Lody на этой машине, чтобы управлять её агентами. Выполните там «lody upgrade» или обновите настольное приложение.</string>
+    <string name="settings_agent_blocked_encrypted">Агентов в рабочем пространстве со сквозным шифрованием пока нельзя менять в этом приложении. Используйте Lody на компьютере.</string>
+    <string name="settings_agent_offline_write">Эта машина не в сети. Её агенты хранятся на ней, поэтому для изменений она должна быть онлайн.</string>
+    <string name="settings_agent_invalid_settings">Машина не приняла эти настройки. Проверьте значения и повторите попытку.</string>
+    <string name="settings_agent_invalid_env">Переменная окружения не принята. Проверьте имена и значения и повторите попытку.</string>
+    <string name="settings_agent_invalid_credential">Машина не приняла этот ключ или токен. Проверьте его и повторите попытку.</string>
+    <string name="settings_agent_invalid_preset">Этот пресет или режим недоступен для данного провайдера. Выберите другой и повторите попытку.</string>
+    <string name="settings_agent_invalid_endpoint">URL конечной точки не принят. Проверьте адрес и повторите попытку.</string>
+    <string name="settings_agent_refresh_failed">Не удалось получить модели от этого провайдера. Проверьте вход и повторите попытку.</string>
     <string name="settings_agent_write_unknown">Не удалось подтвердить результат. Вернитесь назад и обновите данные для проверки перед следующим изменением.</string>
     <string name="settings_agent_command">Команда</string>
     <string name="settings_agent_arguments">Аргументы</string>

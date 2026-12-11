@@ -118,6 +118,7 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
     }
 
     val canManage = state?.canManage(machine) == true
+    val canChange = state?.canChange(machine) == true
     val availableCatalog = remember(data?.catalog, machine?.supportsSetup) {
         val supportsSetup = machine?.supportsSetup == true
         val raw = data?.catalog.orEmpty().filter {
@@ -216,7 +217,7 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
                     state = state,
                     home = home,
                     machine = machine,
-                    canManage = canManage,
+                    canChange = canChange,
                     onBack = onBack,
                     onSelectMachine = { machineId = it },
                     onAdd = { push(AgentRoute.TypePicker) },
@@ -243,6 +244,7 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
                         draft = draft,
                         catalog = availableCatalog,
                         canManage = canManage,
+                        canChange = canChange,
                         busy = state.busy,
                         error = state.error,
                         quotas = quotas,
@@ -274,13 +276,13 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
             AgentRoute.TitleGen -> {
                 val draft = activeDraft
                 if (draft != null) {
-                    ProviderTitleGenScreen(draft = draft, editable = canManage && !draft.isReadOnly && !draft.detailLoading, onBack = { pop() })
+                    ProviderTitleGenScreen(draft = draft, editable = canChange && !draft.isReadOnly && !draft.detailLoading, onBack = { pop() })
                 }
             }
             AgentRoute.Prompt -> {
                 val draft = activeDraft
                 if (draft != null) {
-                    ProviderPromptScreen(draft = draft, editable = canManage && !draft.isReadOnly, onBack = { pop() })
+                    ProviderPromptScreen(draft = draft, editable = canChange && !draft.isReadOnly, onBack = { pop() })
                 }
             }
             AgentRoute.EnvList -> {
@@ -288,7 +290,7 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
                 if (draft != null) {
                     ProviderEnvListScreen(
                         draft = draft,
-                        editable = canManage && !draft.isReadOnly && !draft.detailLoading,
+                        editable = canChange && !draft.isReadOnly && !draft.detailLoading,
                         onOpenVar = { key -> push(AgentRoute.EnvEdit(key)) },
                         onBack = { pop() },
                     )
@@ -363,7 +365,7 @@ private fun AgentListScreen(
     state: AgentSettingsState?,
     home: ChatListUiState,
     machine: ProviderMachine?,
-    canManage: Boolean,
+    canChange: Boolean,
     onBack: () -> Unit,
     onSelectMachine: (String) -> Unit,
     onAdd: () -> Unit,
@@ -386,7 +388,7 @@ private fun AgentListScreen(
                 icon = LodyIcons.Plus,
                 contentDescription = stringResource(R.string.settings_agent_add),
                 onClick = onAdd,
-                enabled = canManage && machine?.online == true,
+                enabled = canChange,
                 visualSize = LodySize.controlMd,
                 fillAlpha = LodyOpacity.glassControlFill,
             )
@@ -461,13 +463,18 @@ private fun AgentListScreen(
                 }
                 item(key = "providers-card") {
                     ProviderCardGroup(stringResource(R.string.settings_agent_providers)) {
+                        // The machine keeps every launch field itself; say why this device may not change them.
+                        agentBlockMessage(machine)?.let { message ->
+                            ProviderNavRow(title = message, icon = LodyIcons.Lock, showChevron = false, onClick = null)
+                            ProviderCardDivider()
+                        }
                         if (providers.isEmpty()) {
                             ProviderNavRow(
                                 title = stringResource(R.string.settings_agent_empty),
                                 icon = if (machine.readOnly) LodyIcons.Lock else if (machine.online) LodyIcons.Plus else LodyIcons.Machine,
-                                showChevron = canManage && machine.online,
-                                enabled = canManage && machine.online,
-                                onClick = if (canManage && machine.online) onAdd else null,
+                                showChevron = canChange,
+                                enabled = canChange,
+                                onClick = if (canChange) onAdd else null,
                             )
                         } else {
                             providers.forEachIndexed { index, provider ->
@@ -477,7 +484,8 @@ private fun AgentListScreen(
                                     quotas = home.snapshot?.agentUsage?.get(machine.id)?.forProvider(provider).orEmpty(),
                                     subtitle = if (state?.refreshing == provider.id) compactRefreshLine(state.refreshProgress) else null,
                                     refreshing = state?.refreshing == provider.id,
-                                    actionsEnabled = canManage && !provider.readOnly,
+                                    actionsEnabled = state?.canManage(machine) == true && !provider.readOnly,
+                                    canDelete = canChange,
                                     onEdit = { onEditProvider(provider) },
                                     onUsage = { onUsage(provider) },
                                     onRefresh = { onRefreshProvider(provider) },
@@ -497,7 +505,7 @@ private fun AgentListScreen(
                             setups.forEachIndexed { index, setup ->
                                 SetupRow(
                                     setup = setup,
-                                    canManage = canManage,
+                                    canManage = canChange,
                                     supportsSetup = machine.supportsSetup,
                                     onRetry = { onRetrySetup(setup) },
                                     onDelete = { onDeleteSetup(setup) },
@@ -541,7 +549,7 @@ private fun MachineChip(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (machine.readOnly) {
+        if (machine.readOnly && (machine.agentBlock ?: "not-owner") == "not-owner") {
             Icon(LodyIcons.Lock, null, Modifier.size(12.dp), tint = subtleFg)
         }
     }
@@ -622,11 +630,30 @@ private fun setupStatus(status: String): String = stringResource(when (status) {
     else -> R.string.settings_agent_setup_pending
 })
 
+/** Why this device may not add, change or remove the machine's Agents, from the runtime's `agentBlock`. */
+@Composable
+private fun agentBlockMessage(machine: ProviderMachine): String? = when (machine.agentBlock) {
+    "not-owner" -> stringResource(R.string.settings_agent_not_owner)
+    "outdated" -> stringResource(R.string.settings_agent_blocked_outdated)
+    "encrypted" -> stringResource(R.string.settings_agent_blocked_encrypted)
+    else -> null
+}
+
 @Composable
 internal fun providerError(code: String?): String = stringResource(when (code) {
     "provider_load_failed" -> R.string.settings_agent_load_failed
-    "setting_conflict", "provider_conflict" -> R.string.settings_agent_conflict
+    "setting_conflict", "provider_conflict", "provider_not_found" -> R.string.settings_agent_conflict
     "setting_read_only", "provider_read_only", "provider_not_owner" -> R.string.settings_agent_read_only
+    "machine_outdated" -> R.string.settings_agent_blocked_outdated
+    "agent_config_channel_unavailable" -> R.string.settings_agent_blocked_encrypted
+    "machine_unavailable" -> R.string.settings_agent_offline_write
+    "invalid_provider_env" -> R.string.settings_agent_invalid_env
+    "invalid_provider_credential" -> R.string.settings_agent_invalid_credential
+    "invalid_provider_preset" -> R.string.settings_agent_invalid_preset
+    "invalid_provider_endpoint" -> R.string.settings_agent_invalid_endpoint
+    "provider_refresh_failed" -> R.string.settings_agent_refresh_failed
+    "invalid_provider", "invalid_provider_command", "provider_not_supported", "provider_setup_unsupported",
+    "provider_title_managed", "provider_identity_immutable" -> R.string.settings_agent_invalid_settings
     else -> R.string.settings_agent_write_unknown
 })
 
@@ -639,6 +666,7 @@ private fun ProviderRow(
     subtitle: String?,
     refreshing: Boolean,
     actionsEnabled: Boolean,
+    canDelete: Boolean,
     onEdit: () -> Unit,
     onUsage: () -> Unit,
     onRefresh: () -> Unit,
@@ -687,7 +715,7 @@ private fun ProviderRow(
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_refresh_models)) }, onClick = { menu = false; onRefresh() })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_delete), color = colors.dangerDefault) }, onClick = { menu = false; onDelete() })
+                    if (canDelete) DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_delete), color = colors.dangerDefault) }, onClick = { menu = false; onDelete() })
                 }
             }
         }

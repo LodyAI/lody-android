@@ -447,3 +447,11 @@ test('contract bridge reference-counts session reserves across concurrent holds 
   assert.deepEqual(released(),['s2','s1','s3']);
  } finally {delete globalThis.androidRuntimeMessage;}
 });
+test('an Agent change refused by the machine keeps its reason and hides every other diagnostic',async()=>{
+ for (const code of ['machine_outdated','machine_unavailable','invalid_provider_env','invalid_provider_credential','invalid_provider_preset','invalid_provider_endpoint','provider_refresh_failed','provider_conflict','provider_title_managed','agent_config_channel_unavailable']) {
+  const adapter=providerCommands({async agentProviders(){throw Error(code);}},()=>({workspaceId:'workspace',userId:'user'}));
+  assert.deepEqual(await adapter.agentProviders({action:'save',id:'a',machineId:'m',base:null,fields:{}}),{error:code});
+ }
+ const adapter=providerCommands({async agentProviders(){throw Error('machine said: secret-token');}},()=>({workspaceId:'workspace',userId:'user'}));
+ assert.deepEqual(await adapter.agentProviders({action:'save',id:'a',machineId:'m',base:null,fields:{}}),{error:'provider_write_unknown'});
+});

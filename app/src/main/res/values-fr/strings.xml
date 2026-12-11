@@ -942,6 +942,16 @@
     <string name="settings_agent_delete_title">Supprimer %1$s ?</string>
     <string name="settings_agent_delete_hint">Cette action supprime ce fournisseur ou cette configuration de l’ordinateur. Les conversations existantes sont conservées.</string>
     <string name="settings_agent_conflict">Ce fournisseur a été modifié ailleurs. Revenez en arrière et actualisez avant de le modifier à nouveau.</string>
+    <string name="settings_agent_not_owner">Seul le propriétaire de cette machine peut ajouter ou modifier ses agents. Demandez-lui, ou utilisez une machine à vous.</string>
+    <string name="settings_agent_blocked_outdated">Mettez à jour Lody sur cette machine pour gérer ses agents. Exécutez « lody upgrade » sur place ou mettez à jour l’app de bureau.</string>
+    <string name="settings_agent_blocked_encrypted">Les agents d’un espace de travail chiffré de bout en bout ne peuvent pas encore être modifiés depuis cette app. Utilisez Lody sur un ordinateur.</string>
+    <string name="settings_agent_offline_write">Cette machine est hors ligne. Ses agents y sont stockés ; elle doit être en ligne pour les modifier.</string>
+    <string name="settings_agent_invalid_settings">La machine n’a pas accepté ces réglages. Vérifiez les valeurs et réessayez.</string>
+    <string name="settings_agent_invalid_env">Une variable d\'environnement n\'a pas été acceptée. Vérifiez les noms et les valeurs, puis réessayez.</string>
+    <string name="settings_agent_invalid_credential">La machine n\'a pas accepté cette clé ou ce jeton. Vérifiez-le, puis réessayez.</string>
+    <string name="settings_agent_invalid_preset">Ce préréglage ou ce mode n\'est pas disponible pour ce fournisseur. Choisissez-en un autre, puis réessayez.</string>
+    <string name="settings_agent_invalid_endpoint">L\'URL du point de terminaison n\'a pas été acceptée. Vérifiez l\'adresse, puis réessayez.</string>
+    <string name="settings_agent_refresh_failed">Impossible de lire les modèles de ce fournisseur. Vérifiez sa connexion, puis réessayez.</string>
     <string name="settings_agent_write_unknown">Impossible de confirmer le résultat. Revenez en arrière et actualisez pour vérifier avant d’effectuer une autre modification.</string>
     <string name="settings_agent_command">Commande</string>
     <string name="settings_agent_arguments">Arguments</string>

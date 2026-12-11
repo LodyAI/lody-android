@@ -20,7 +20,8 @@ export function providerCommands(runtime, identity) {
    } catch (error) {
     // Keep a closed vocabulary; never forward backend text or credential-bearing diagnostics.
     const code = String(error?.message ?? '');
-    const known = new Set(['setting_conflict','setting_read_only','provider_conflict','provider_read_only','provider_not_owner','provider_offline','provider_setup_unsupported','invalid_provider','provider_not_found']);
+    // Agents live on the machine, so its refusals (not the owner, too old, offline, rejected values) stay distinguishable.
+    const known = new Set(['setting_conflict','setting_read_only','provider_conflict','provider_read_only','provider_not_owner','provider_offline','provider_setup_unsupported','invalid_provider','invalid_provider_command','invalid_provider_env','invalid_provider_credential','invalid_provider_preset','invalid_provider_endpoint','provider_refresh_failed','provider_not_found','provider_not_supported','provider_title_managed','provider_identity_immutable','agent_config_channel_unavailable','machine_outdated','machine_unavailable']);
     return {error:known.has(code) ? code : input.action === 'list' ? 'provider_load_failed' : 'provider_write_unknown'};
    }
   },

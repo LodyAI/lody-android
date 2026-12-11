@@ -891,6 +891,16 @@
     <string name="settings_agent_delete_title">%1$s を削除しますか？</string>
     <string name="settings_agent_delete_hint">このプロバイダーまたはセットアップをコンピューターから削除します。既存の会話は保持されます。</string>
     <string name="settings_agent_conflict">このプロバイダーは別の場所で変更されました。戻って更新してからもう一度編集してください。</string>
+    <string name="settings_agent_not_owner">このマシンのエージェントを追加・変更できるのは所有者だけです。所有者に依頼するか、ご自身のマシンを使用してください。</string>
+    <string name="settings_agent_blocked_outdated">このマシンのエージェントを管理するには、マシン上の Lody を更新してください。そこで「lody upgrade」を実行するか、デスクトップアプリを更新します。</string>
+    <string name="settings_agent_blocked_encrypted">エンドツーエンド暗号化ワークスペースのエージェントは、このアプリではまだ変更できません。コンピュータ上の Lody をご利用ください。</string>
+    <string name="settings_agent_offline_write">このマシンはオフラインです。エージェントはマシン上に保存されているため、変更するにはオンラインである必要があります。</string>
+    <string name="settings_agent_invalid_settings">マシンがこの設定を受け付けませんでした。値を確認してもう一度お試しください。</string>
+    <string name="settings_agent_invalid_env">環境変数が受け付けられませんでした。名前と値を確認してもう一度お試しください。</string>
+    <string name="settings_agent_invalid_credential">このキーまたはトークンはマシンに受け付けられませんでした。確認してもう一度お試しください。</string>
+    <string name="settings_agent_invalid_preset">このプロバイダーではこのプリセットまたはモードを利用できません。別のものを選んでもう一度お試しください。</string>
+    <string name="settings_agent_invalid_endpoint">エンドポイント URL が受け付けられませんでした。アドレスを確認してもう一度お試しください。</string>
+    <string name="settings_agent_refresh_failed">このプロバイダーからモデルを読み取れませんでした。サインイン状態を確認してもう一度お試しください。</string>
     <string name="settings_agent_write_unknown">結果を確認できませんでした。別の変更を行う前に、戻って更新して状態を確認してください。</string>
     <string name="settings_agent_command">コマンド</string>
     <string name="settings_agent_arguments">引数</string>

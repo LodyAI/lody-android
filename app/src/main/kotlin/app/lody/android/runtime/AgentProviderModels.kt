@@ -1,8 +1,16 @@
 package app.lody.android.runtime
 
 /** Native display/edit projection of agentProviders. Environment values never enter native UI. */
-data class ProviderMachine(val id: String, val name: String, val os: String, val readOnly: Boolean, val online: Boolean, val supportsSetup: Boolean, val supportsCodexProfiles: Boolean = false, val supportsAuthentication: Boolean = false, val supportsPiExtensions: Boolean = false) {
+data class ProviderMachine(
+    val id: String, val name: String, val os: String, val readOnly: Boolean, val online: Boolean, val supportsSetup: Boolean,
+    val supportsCodexProfiles: Boolean = false, val supportsAuthentication: Boolean = false, val supportsPiExtensions: Boolean = false,
+    /** Why this device cannot add, change or remove the machine's Agents: `not-owner`, `outdated` or `encrypted`. */
+    val agentBlock: String? = null,
+) {
+    /** Refreshing models and signing in need only ownership and a live machine. */
     val canManage: Boolean get() = !readOnly && online
+    /** Agents live on the machine, so changing them also needs the machine to accept the request. */
+    val canChange: Boolean get() = canManage && agentBlock == null
 }
 data class AgentProvider(val id: String, val machineId: String, val name: String, val prompt: String, val cliType: String, val agentType: String, val command: String, val args: List<String>, val readOnly: Boolean)
 data class ProviderSetup(val id: String, val machineId: String, val name: String, val agentType: String, val status: String, val attempt: Int, val canRetry: Boolean, val canDelete: Boolean, val failureCode: String?)
