@@ -775,6 +775,8 @@
     <string name="settings_developer_mode">개발자 모드</string>
     <string name="settings_roost_history">Roost 기록 (베타)</string>
     <string name="settings_roost_history_hint">선택한 컴퓨터에서 지원하는 경우 새 대화에 Roost를 사용합니다. 기존 대화는 현재 기록을 유지합니다.</string>
+    <string name="settings_rust_runtime">Rust 네이티브 런타임 (실험적)</string>
+    <string name="settings_rust_runtime_hint">앱을 다시 시작한 후 암호화된 워크스페이스에 UniFFI Rust 런타임을 사용합니다.</string>
     <string name="settings_test_notification">테스트 알림 보내기</string>
     <string name="settings_test_notification_hint">알림 권한, 채널, 아이콘 및 탭 동작을 확인합니다</string>
     <string name="settings_test_notification_blocked">Lody 알림이 꺼져 있습니다. 시스템 설정에서 켜 주세요.</string>
