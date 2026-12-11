@@ -350,4 +350,50 @@ class ChatRepositoryTest {
         assertTrue(RuntimeException(RuntimeFault("timeout", RuntimeErrorCategory.NETWORK)).readRetryable)
         assertTrue(RuntimeException(RuntimeFault("runtime_command_failed:transient_io", RuntimeErrorCategory.RUNTIME)).readRetryable)
     }
+
+    @Test fun peekUsesEnsureAndReleaseWithoutDisruptingForegroundWatchAndCachesPerScope() = runTest {
+        val scopeA = RuntimeScope("account", "ws-a")
+        val scopeB = RuntimeScope("account", "ws-b")
+        val fakeA = Fake(scopeA)
+        val fakeB = Fake(scopeB)
+        val owner = RuntimeOwner({ if (it == scopeA) fakeA else fakeB }, StandardTestDispatcher(testScheduler))
+        owner.activate(scopeA); runCurrent()
+        val repository = ChatRepository(owner)
+
+        val peeked1 = mutableListOf<SessionSnapshot?>()
+        val job1 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.peek(scopeA, "s1").toList(peeked1)
+        }
+        runCurrent()
+        assertEquals(listOf(RuntimeCommand.EnsureSession("s1")), fakeA.commands)
+        assertTrue(fakeA.commands.none { it is RuntimeCommand.WatchSession || it is RuntimeCommand.CloseSession })
+
+        val snap = SessionSnapshot("s1", "live", listOf(SessionMessage("u1", "user", "hello", false)))
+        fakeA.emitted.emit(RuntimeEmission(1, RuntimeEvent.SessionUpdated(snap)))
+        runCurrent()
+        assertEquals(snap, peeked1.last())
+
+        job1.cancelAndJoin(); runCurrent()
+        assertEquals(RuntimeCommand.ReleaseReserve("s1"), fakeA.commands.last())
+        assertTrue(fakeA.commands.none { it is RuntimeCommand.CloseSession })
+
+        // Second peek in the same scope replays the cached snapshot immediately before live updates arrive.
+        val peeked2 = mutableListOf<SessionSnapshot?>()
+        val job2 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.peek(scopeA, "s1").toList(peeked2)
+        }
+        runCurrent()
+        assertEquals(snap, peeked2.first())
+        job2.cancelAndJoin(); runCurrent()
+
+        // Switching scope clears cached snapshots from the previous workspace.
+        owner.activate(scopeB); runCurrent()
+        val peekedB = mutableListOf<SessionSnapshot?>()
+        val jobB = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.peek(scopeB, "s1").toList(peekedB)
+        }
+        runCurrent()
+        assertTrue(peekedB.isEmpty())
+        jobB.cancelAndJoin(); owner.clear()
+    }
 }

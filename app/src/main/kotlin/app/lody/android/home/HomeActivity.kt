@@ -798,6 +798,13 @@ class HomeActivity : ComponentActivity() {
                                     }
                                     write
                                 },
+                                peekSession = workspace?.takeIf { it.contentMode == WorkspaceContentMode.PLAINTEXT }?.let { selected ->
+                                    val peekScope = RuntimeScope(user.id, selected.id)
+                                    val peek: (String) -> kotlinx.coroutines.flow.Flow<app.lody.android.runtime.SessionSnapshot?> = { sessionId ->
+                                        repository.peek(peekScope, sessionId)
+                                    }
+                                    peek
+                                },
                                 externalTodayTarget = if (hostMode is HomeListHostMode.RegularSidebar) null else externalTodayTarget,
                                 onConsumedExternalTodayTarget = { externalTodayTarget = null },
                                 hostMode = hostMode,

@@ -1258,6 +1258,10 @@
     <string name="status_action_unpin">取消置顶</string>
     <string name="status_action_move_section">移动到分组</string>
     <string name="status_action_move_top">移到顶部</string>
+    <string name="status_action_reorder">移动排序</string>
+    <string name="status_reorder_done">完成</string>
+    <string name="status_drag_handle">拖动排序</string>
+    <string name="home_preview_empty">暂无消息</string>
     <string name="status_action_move_up">上移</string>
     <string name="status_action_move_down">下移</string>
     <string name="status_preset_one_hour">1 小时后</string>

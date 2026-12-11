@@ -109,6 +109,8 @@ sealed interface RuntimeCommand {
     /** The free-plan turn quota alone (upstream `checkTurnQuota`), before attachments upload; answers [RuntimeResult.Sent]. Read only. */
     data class TurnQuota(val sessionId: String, val billing: org.json.JSONObject? = null) : RuntimeCommand
     data class WatchSession(val id: String, val historyStart: Int? = null, val historyAnchorId: String? = null) : RuntimeCommand
+    data class EnsureSession(val id: String) : RuntimeCommand
+    data class ReleaseReserve(val id: String) : RuntimeCommand
     data class LoadOlderSession(val id: String) : RuntimeCommand
     data class RetryPendingInput(val sessionId: String, val inputId: String) : RuntimeCommand
     data class ForgetPendingInput(val sessionId: String, val inputId: String) : RuntimeCommand

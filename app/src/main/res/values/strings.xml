@@ -1286,6 +1286,10 @@
     <string name="status_action_unpin">Unpin</string>
     <string name="status_action_move_section">Move to section</string>
     <string name="status_action_move_top">Move to top</string>
+    <string name="status_action_reorder">Reorder</string>
+    <string name="status_reorder_done">Done</string>
+    <string name="status_drag_handle">Drag to reorder</string>
+    <string name="home_preview_empty">No messages yet</string>
     <string name="status_action_move_up">Move up</string>
     <string name="status_action_move_down">Move down</string>
     <string name="status_preset_one_hour">In 1 hour</string>

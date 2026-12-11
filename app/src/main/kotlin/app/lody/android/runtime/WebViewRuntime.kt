@@ -336,6 +336,14 @@ open class WebViewRuntime internal constructor(
             call("loadOlderSession", JSONArray().put(command.id), CommandDeadline.QUERY)
             RuntimeResult.Accepted
         }
+        is RuntimeCommand.EnsureSession -> {
+            call("ensureSession", JSONArray().put(command.id), CommandDeadline.QUERY)
+            RuntimeResult.Accepted
+        }
+        is RuntimeCommand.ReleaseReserve -> {
+            call("releaseReserve", JSONArray().put(command.id))
+            RuntimeResult.Accepted
+        }
         is RuntimeCommand.CloseSession -> {
             call("closeSession", JSONArray().put(command.id))
             RuntimeResult.Accepted

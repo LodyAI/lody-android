@@ -1236,6 +1236,10 @@
     <string name="status_action_unpin">고정 해제</string>
     <string name="status_action_move_section">섹션으로 이동</string>
     <string name="status_action_move_top">맨 위로 이동</string>
+    <string name="status_action_reorder">순서 변경</string>
+    <string name="status_reorder_done">완료</string>
+    <string name="status_drag_handle">드래그하여 순서 변경</string>
+    <string name="home_preview_empty">아직 메시지가 없습니다</string>
     <string name="status_action_move_up">위로 이동</string>
     <string name="status_action_move_down">아래로 이동</string>
     <string name="status_preset_one_hour">1시간 후</string>

@@ -60,6 +60,63 @@ class ChatRepository(
     private val recoverConnection: () -> Unit = {},
     private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) {
+    private val previewCacheLock = Any()
+    private val previewCache = object : LinkedHashMap<Pair<RuntimeScope, String>, SessionSnapshot>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<RuntimeScope, String>, SessionSnapshot>?): Boolean =
+            size > MAX_PREVIEW_CACHE
+    }
+
+    private fun recordPreview(scope: RuntimeScope, snapshot: SessionSnapshot) {
+        if (!snapshot.readable && snapshot.messages.isEmpty()) return
+        synchronized(previewCacheLock) {
+            previewCache.entries.removeIf { it.key.first != scope }
+            previewCache[scope to snapshot.id] = snapshot
+        }
+    }
+
+    private fun cachedPreview(scope: RuntimeScope, id: String): SessionSnapshot? = synchronized(previewCacheLock) {
+        previewCache[scope to id]
+    }
+
+    /**
+     * Non-disruptively loads a conversation's latest window for a Home context-menu tail preview
+     * without replacing the foreground watched session or sending read receipts.
+     */
+    fun peek(scope: RuntimeScope, id: String): Flow<SessionSnapshot?> = channelFlow {
+        cachedPreview(scope, id)?.let { send(it) }
+        val events = launch(start = CoroutineStart.UNDISPATCHED) {
+            owner.events.collect { emission ->
+                val event = emission.event as? RuntimeEvent.SessionUpdated ?: return@collect
+                if (emission.scope == scope && emission.generation == owner.state.value.status.generation && event.snapshot.id == id) {
+                    recordPreview(scope, event.snapshot)
+                    send(event.snapshot)
+                }
+            }
+        }
+        var reserved = false
+        try {
+            try {
+                owner.use(scope) { it.execute(RuntimeCommand.EnsureSession(id)) }
+                reserved = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Fall back to any cached snapshot or empty state when offline/unavailable.
+                if (cachedPreview(scope, id) == null) {
+                    send(SessionSnapshot(id, "offline", emptyList()))
+                }
+            }
+            awaitCancellation()
+        } finally {
+            events.cancel()
+            if (reserved) {
+                withContext(NonCancellable) {
+                    try { owner.use(scope) { it.execute(RuntimeCommand.ReleaseReserve(id)) } }
+                    catch (_: Exception) { /* Replaced/suspended runtime already cleared reserves. */ }
+                }
+            }
+        }
+    }.conflate()
     /** Uploads a turn's attachments natively; only the returned references reach the runtime. */
     suspend fun upload(scope: RuntimeScope, sessionId: String, items: List<PendingAttachment>): List<org.json.JSONObject> =
         if (items.isEmpty()) emptyList() else attachments.upload(scope, sessionId, items)
@@ -386,6 +443,7 @@ class ChatRepository(
                 val event = emission.event as? RuntimeEvent.SessionUpdated ?: return@collect
                 if (emission.scope == scope && emission.generation == owner.state.value.status.generation && event.snapshot.id == id) {
                     latest = event.snapshot
+                    recordPreview(scope, event.snapshot)
                     if (event.snapshot.status == "live") {
                         reconnectAttempt = 0
                         immediateReconnectOnForeground = false
@@ -455,6 +513,10 @@ class ChatRepository(
             }
         }
     }.conflate()
+
+    private companion object {
+        private const val MAX_PREVIEW_CACHE = 24
+    }
 }
 
 val SessionSnapshot.readable: Boolean get() = status == "live" || controlReady

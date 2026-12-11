@@ -1293,6 +1293,10 @@
     <string name="status_action_unpin">Dejar de fijar</string>
     <string name="status_action_move_section">Mover a sección</string>
     <string name="status_action_move_top">Mover al principio</string>
+    <string name="status_action_reorder">Reordenar</string>
+    <string name="status_reorder_done">Listo</string>
+    <string name="status_drag_handle">Arrastrar para reordenar</string>
+    <string name="home_preview_empty">Aún no hay mensajes</string>
     <string name="status_action_move_up">Subir</string>
     <string name="status_action_move_down">Bajar</string>
     <string name="status_preset_one_hour">En 1 hora</string>

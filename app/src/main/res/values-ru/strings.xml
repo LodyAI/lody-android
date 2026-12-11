@@ -1323,6 +1323,10 @@
     <string name="status_action_unpin">Открепить</string>
     <string name="status_action_move_section">Перенести в раздел</string>
     <string name="status_action_move_top">Переместить в начало</string>
+    <string name="status_action_reorder">Изменить порядок</string>
+    <string name="status_reorder_done">Готово</string>
+    <string name="status_drag_handle">Перетащите для сортировки</string>
+    <string name="home_preview_empty">Пока нет сообщений</string>
     <string name="status_action_move_up">Переместить выше</string>
     <string name="status_action_move_down">Переместить ниже</string>
     <string name="status_preset_one_hour">Через 1 час</string>
