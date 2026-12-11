@@ -22,6 +22,8 @@ class SealedNotificationTest {
     private class Keys(private val rows: List<Triple<String, Long, ByteArray>>) : SealedNotificationKeys {
         override fun candidates(epoch: Long) = rows.filter { it.second == epoch }.map { it.first to it.third }
         override fun put(genesisHex: String, epoch: Long, key: ByteArray) = Unit
+        override fun replace(genesisHex: String, keys: Map<Long, ByteArray>) = Unit
+        override fun remove(genesisHex: String) = Unit
         override fun clear() = Unit
     }
 

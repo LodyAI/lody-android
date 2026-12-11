@@ -15,6 +15,10 @@ interface SealedNotificationKeys {
     /** Every installed key for `epoch`; the frame header carries no workspace, so callers try each. */
     fun candidates(epoch: Long): List<Pair<String, ByteArray>>
     fun put(genesisHex: String, epoch: Long, key: ByteArray)
+    /** Makes `keys` (epoch to subkey; the newest two or three epochs) the workspace's whole set, dropping its other epochs. */
+    fun replace(genesisHex: String, keys: Map<Long, ByteArray>)
+    /** The workspace was revoked or deleted: forget its keys. */
+    fun remove(genesisHex: String)
     /** Account teardown: forget every key. */
     fun clear()
 }
@@ -54,6 +58,20 @@ class KeystoreSealedNotificationKeys(context: Context) : SealedNotificationKeys 
         require(key.size == 32 && Regex("[0-9a-f]{64}").matches(genesisHex))
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, wrappingKey()) }
         prefs.edit().putString("$genesisHex:$epoch", Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(key))).apply()
+    }
+
+    @Synchronized override fun replace(genesisHex: String, keys: Map<Long, ByteArray>) {
+        keys.forEach { (epoch, key) -> put(genesisHex, epoch, key) }
+        val keep = keys.keys.map { "$genesisHex:$it" }.toSet()
+        val edit = prefs.edit()
+        prefs.all.keys.filter { it.startsWith("$genesisHex:") && it !in keep }.forEach { edit.remove(it) }
+        edit.apply()
+    }
+
+    @Synchronized override fun remove(genesisHex: String) {
+        val edit = prefs.edit()
+        prefs.all.keys.filter { it.startsWith("$genesisHex:") }.forEach { edit.remove(it) }
+        edit.apply()
     }
 
     @Synchronized override fun clear() { prefs.edit().clear().apply() }
