@@ -282,8 +282,7 @@ internal fun SessionContextOverlay(
                                 scaleY = s
                                 transformOrigin = TransformOrigin(0.5f, 0.25f)
                                 alpha = p
-                            }
-                            .pointerInput(Unit) { detectTapGestures { } },
+                            },
                         horizontalAlignment = Alignment.Start,
                         verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
                     ) {
@@ -562,6 +561,7 @@ private fun SessionContextMenuCard(
             .heightIn(max = 360.dp)
             .lodyFloatingSurface(shape = shape, elevation = LodyElevations.lg)
             .clip(shape)
+            .pointerInput(Unit) { detectTapGestures { } }
             .verticalScroll(scroll)
             .padding(vertical = LodySpacing.xs),
     ) {
