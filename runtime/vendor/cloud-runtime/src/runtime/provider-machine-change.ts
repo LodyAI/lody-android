@@ -2,6 +2,7 @@ import type { z } from 'zod/v4';
 import type {
   AgentProvidersParams,
   ProviderItem,
+  ProviderReview,
   ProviderSetup,
 } from '../contract/settings.ts';
 import { registryProviderCatalog } from '../protocol/provider-catalog';
@@ -19,6 +20,7 @@ import { applyProviderAdvanced } from './provider-detail';
 
 type Request = z.infer<typeof AgentProvidersParams>;
 type Item = z.infer<typeof ProviderItem>;
+type Review = z.infer<typeof ProviderReview>;
 type Setup = z.infer<typeof ProviderSetup>;
 type Obj = Record<string, unknown>;
 const object = (value: unknown): Obj =>
@@ -59,6 +61,9 @@ export type AgentChange = {
   setup?: Setup;
   removeProvider?: string;
   removeSetup?: string;
+  /** The Agent was kept after review: it no longer waits for it. */
+  kept?: string;
+  review?: Review;
 };
 
 type Args = {
@@ -124,43 +129,80 @@ export async function changeThroughMachine(args: Args): Promise<AgentChange> {
     return view;
   };
 
+  if (request.action === 'reviewRead') {
+    const listed = accept(await call({ action: 'list' }));
+    const view = listed.pendingReview?.find((item) => item.id === request.id);
+    // Decided on another device meanwhile.
+    if (!view) throw new Error('provider_conflict');
+    return { review: reviewOf(view) };
+  }
+  if (request.action === 'review') {
+    const key = `review:${request.workspaceId}:${machine.id}:${request.id}`;
+    const fingerprint = JSON.stringify([request.revision, request.decision]);
+    // A lost answer keeps this operation: pressing the button again repeats it.
+    const again = pending(key, fingerprint) ?? {
+      fingerprint,
+      change:
+        request.decision === 'keep'
+          ? { kept: request.id }
+          : { removeProvider: request.id },
+      operation: {
+        action: 'review' as const,
+        operationId: operationId(),
+        id: request.id,
+        expectedRevision: request.revision,
+        decision: request.decision,
+      },
+    };
+    unansweredChanges.set(key, again);
+    await settle(key, again.operation);
+    return again.change;
+  }
   if (request.action === 'retrySetup' || request.action === 'deleteSetup') {
     if (!machine.supportsSetup) throw new Error('provider_setup_unsupported');
     const { setup } = request;
-    if (request.action === 'retrySetup') {
-      const current = args.rows.setups.find((item) => item.id === setup.id);
-      if (
-        !current ||
-        !current.canRetry ||
-        current.attempt !== setup.attempt ||
-        current.status !== setup.status
-      )
-        throw new Error('provider_conflict');
-      accept(
-        await call({
-          action: 'setup-retry',
+    const retry = request.action === 'retrySetup';
+    const key = `${retry ? 'setup-retry' : 'setup-cancel'}:${request.workspaceId}:${machine.id}:${setup.id}`;
+    const fingerprint = JSON.stringify(setup);
+    let again = pending(key, fingerprint);
+    if (!again) {
+      let change: AgentChange = {
+        removeSetup: setup.id,
+        removeProvider: setup.id,
+      };
+      if (retry) {
+        const current = args.rows.setups.find((item) => item.id === setup.id);
+        if (
+          !current ||
+          !current.canRetry ||
+          current.attempt !== setup.attempt ||
+          current.status !== setup.status
+        )
+          throw new Error('provider_conflict');
+        const { failureCode: _failure, ...kept } = current;
+        change = {
+          setup: {
+            ...kept,
+            status: 'queued',
+            attempt: current.attempt + 1,
+            canRetry: false,
+          },
+        };
+      }
+      // A lost answer keeps this operation: pressing the button again repeats it.
+      again = {
+        fingerprint,
+        change,
+        operation: {
+          action: retry ? 'setup-retry' : 'setup-cancel',
           operationId: operationId(),
           id: setup.id,
-        }),
-      );
-      const { failureCode: _failure, ...kept } = current;
-      return {
-        setup: {
-          ...kept,
-          status: 'queued',
-          attempt: current.attempt + 1,
-          canRetry: false,
         },
       };
+      unansweredChanges.set(key, again);
     }
-    accept(
-      await call({
-        action: 'setup-cancel',
-        operationId: operationId(),
-        id: setup.id,
-      }),
-    );
-    return { removeSetup: setup.id, removeProvider: setup.id };
+    await settle(key, again.operation);
+    return again.change;
   }
 
   if (request.action === 'delete') {
@@ -207,7 +249,10 @@ export async function changeThroughMachine(args: Args): Promise<AgentChange> {
       JSON.stringify({ base, fields }),
     );
     if (earlier) {
-      await settle(`edit:${request.workspaceId}:${machine.id}:${id}`, earlier.operation);
+      await settle(
+        `edit:${request.workspaceId}:${machine.id}:${id}`,
+        earlier.operation,
+      );
       return earlier.change;
     }
     view = await find(id);
@@ -371,4 +416,45 @@ function sameProvider(view: AgentConfigView, base: Item) {
         JSON.stringify(launch.args ?? []) !== JSON.stringify(base.args)))
   )
     throw new Error('provider_conflict');
+}
+
+/** What the Agent would run, for the owner's decision. Values of environment variables stay hidden. */
+function reviewOf(view: AgentConfigView): Review {
+  const launch = object(view.customAcp);
+  const codex = object(view.codexAuth);
+  const runtime = Object.entries(object(view.runtimeOverrides)).map(
+    ([name, value]) =>
+      typeof value === 'string'
+        ? `${name}: ${value}`
+        : `${name}: ${JSON.stringify(value)}`,
+  );
+  return {
+    id: view.id,
+    name: view.name,
+    revision: view.revision,
+    cliType: view.cliType,
+    agentType: view.agentType,
+    ...(text(launch.command)
+      ? {
+          command: [
+            text(launch.command),
+            ...(Array.isArray(launch.args)
+              ? launch.args.filter((item) => typeof item === 'string')
+              : []),
+          ].join(' '),
+        }
+      : {}),
+    runtime,
+    ...(codex.mode === 'api-key' && text(codex.baseUrl)
+      ? { endpoint: text(codex.baseUrl) }
+      : {}),
+    ...(text(view.magpieGatewayUrl)
+      ? { gateway: text(view.magpieGatewayUrl) }
+      : {}),
+    env: Object.entries(view.env).map(([name, entry]) => ({
+      name,
+      ...(typeof entry.value === 'string' ? { value: entry.value } : {}),
+    })),
+    ...(text(view.prompt) ? { prompt: text(view.prompt) } : {}),
+  };
 }
