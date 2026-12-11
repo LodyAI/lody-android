@@ -31,6 +31,10 @@ import {
   type SessionPrefetchCoordinator,
   type SessionPrefetchOutcome,
 } from './session-prefetch.ts';
+import {
+  attemptProvisionMissingMetaStream,
+  resolveStreamsBucketId,
+} from './streams-bucket.ts';
 import { setSettingsWorkspaceRepo } from './settings';
 import {
   isStreamNotFoundError,
@@ -94,12 +98,36 @@ import { registerProposals } from './handlers/proposals.ts';
 import { registerSharing } from './handlers/sharing.ts';
 import { registerStatusView } from './handlers/status-view.ts';
 import { registerToday } from './handlers/today.ts';
+import { registerE2ee } from './handlers/e2ee.ts';
+import { createE2eeMachineSharingController } from './e2ee-machine-sharing.ts';
+import { createE2eeManagementController } from './e2ee-management.ts';
+import { createRuntimeMemberHandlers } from './e2ee-members.ts';
+import { createE2eeOnboardingController } from './e2ee-onboarding.ts';
+import { E2eeSessionController, type E2eeHostBridge } from './e2ee-session.ts';
+import {
+  setE2eeRpcSession,
+  sendE2eeMachineRpc,
+  resetE2eeRpcState,
+} from './e2ee-rpc.ts';
+import { registerE2eeRpcHandler } from './machine-rpc';
+import {
+  createCiphertextRepoStorageCall,
+  createStreamsPayloadProtectionResolver,
+  encryptedWorkspaceNamespace,
+  signWorkspaceExecutionIntent,
+  streamIdToStreamsRoomIdentity,
+  wrapProtectedStreamsClient,
+} from './e2ee-transport.ts';
 import {
   createTailReader,
   streamsWebSocket,
   streamsWebSocketEnabled,
   streamsWebSocketFor,
 } from './live-read.ts';
+import {
+  installFetchIngressMeter,
+  NetworkIngressMeter,
+} from './network-ingress.ts';
 const host = (globalThis as any).webkit.messageHandlers.dataRuntime;
 const send = (message: object) => host.postMessage(message);
 const channel = createChannel(
@@ -113,6 +141,32 @@ const channel = createChannel(
   },
 );
 setSessionTraceSink((event) => channel.emit('sessionTrace', event));
+const networkIngress = new NetworkIngressMeter();
+installFetchIngressMeter(networkIngress);
+let networkIngressTimer: ReturnType<typeof setInterval> | undefined;
+function flushNetworkIngress(minBytesPerBucket = 64 * 1024) {
+  for (const item of networkIngress.drain(minBytesPerBucket)) {
+    const kb = Math.max(1, Math.round(item.bytes / 1024));
+    channel.emit('diagnostic', {
+      stage: 'network_ingress',
+      stream: item.bucket,
+      code: `kb_${kb}`,
+    });
+  }
+}
+function updateNetworkIngressTimer(active: boolean) {
+  if (networkIngressTimer !== undefined) {
+    clearInterval(networkIngressTimer);
+    networkIngressTimer = undefined;
+  }
+  if (active) {
+    networkIngressTimer = setInterval(() => {
+      flushNetworkIngress(64 * 1024);
+    }, 60_000);
+  } else {
+    flushNetworkIngress(16 * 1024);
+  }
+}
 function emitSession(event: SessionRuntimeEvent) {
   if (event.type === 'session') {
     const { type, ...payload } = event;
@@ -142,20 +196,61 @@ const publishSubscriptions = () =>
     ids: retainedSessionIds(),
     reserved: reservedSessionIds(),
   });
-let grant: Grant | undefined,
+type RuntimeGrant = Grant & {
+  bucketId?: string;
+  attachmentToken?: string;
+  encrypted?: boolean;
+  protectStreamsClient?: (
+    streamId: string,
+    client: StreamsClient,
+  ) => StreamsClient;
+};
+let grant: RuntimeGrant | undefined,
   expiresAt = 0;
-let grantPending: Promise<Grant> | undefined;
+let lastRejectedToken: string | undefined;
+let grantPending: Promise<RuntimeGrant> | undefined;
 function invalidateGrant(failedToken?: string) {
   if (!failedToken || grant?.token === failedToken) {
+    lastRejectedToken = failedToken;
     grant = undefined;
     expiresAt = 0;
+    if (!failedToken) {
+      grantPending = undefined;
+    }
   }
 }
 const getGrant = Object.assign(
-  async function getGrant() {
+  async function getGrant(): Promise<RuntimeGrant> {
     if (grant && Date.now() < expiresAt) return grant;
-    grantPending ??= channel
-      .request('grant', {})
+    const workspaceId = state.workspace;
+    const isEncrypted =
+      state.workspaceMode === 'e2ee' || e2eeSession.currentMode === 'e2ee';
+    grantPending ??= (
+      isEncrypted
+        ? e2eeSession
+            .fetchContentStreamsToken(workspaceId, lastRejectedToken)
+            .then((value): RuntimeGrant => {
+              lastRejectedToken = undefined;
+              const bucketId = resolveStreamsBucketId(value, true);
+              return {
+                token: value.token,
+                gatewayBaseUrl: value.gatewayBaseUrl,
+                expiresIn: value.expiresIn,
+                bucketId,
+                encrypted: true,
+                protectStreamsClient: (streamId, client) =>
+                  wrapProtectedStreamsClient(client, {
+                    session: e2eeSession,
+                    workspaceId,
+                    room: streamIdToStreamsRoomIdentity(workspaceId, streamId),
+                  }),
+                ...(value.attachmentToken
+                  ? { attachmentToken: value.attachmentToken }
+                  : {}),
+              };
+            })
+        : channel.request('grant', {})
+    )
       .then((value) => {
         grant = value;
         expiresAt = Date.now() + Math.max(1, value.expiresIn - 30) * 1000;
@@ -184,11 +279,48 @@ const delay = (ms: number, signal: AbortSignal) =>
     }, ms);
     signal.addEventListener('abort', abort, { once: true });
   });
+const e2eeBridge: E2eeHostBridge = {
+  custody: (params) => channel.request('e2eeCustody', params),
+  cloud: (params) => channel.request('e2eeCloud', params),
+  passkey: (params) => channel.request('e2eePasskey', params),
+  repoStorage: (params) => channel.request('repoStorage', params),
+  trace: (stage, milliseconds) =>
+    channel.emit('diagnostic', {
+      stage: 'e2ee_open',
+      stream: stage,
+      code: `ms_${Math.round(milliseconds)}`,
+    }),
+  saveFile: (params) => channel.request('e2eeSaveFile', params),
+  emitState: (event) => {
+    invalidateGrant();
+    channel.emit('e2eeStateChanged', event);
+  },
+};
+const e2eeSession = new E2eeSessionController(e2eeBridge);
+setE2eeRpcSession(e2eeSession);
+registerE2eeRpcHandler({
+  isWorkspaceEncrypted: (workspaceId) =>
+    e2eeSession.isWorkspaceEncrypted(workspaceId),
+  send: (options) =>
+    sendE2eeMachineRpc({
+      session: e2eeSession,
+      ...options,
+      onTiming: (stage, ms) =>
+        channel.emit('diagnostic', {
+          stage: `e2ee_rpc_${stage}`,
+          stream: 'machine',
+          code: `ms_${ms}`,
+        }),
+    }),
+  reset: () => resetE2eeRpcState(),
+});
 const state: RuntimeState = {
   workspace: '',
   userId: '',
   workspaceReadOnly: false,
   nativeRepoStorage: false,
+  workspaceMode: 'plaintext',
+  genesisHash: undefined,
   metaReplica: undefined,
   presence: unknownPresence,
   knownProjects: [],
@@ -255,6 +387,7 @@ setSessionWorkspaceRepo(async (workspaceId, signal) => {
 });
 
 async function resetWorkspaceRepo() {
+  invalidateGrant();
   stopSessionPrefetch();
   workspaceRepoGen += 1;
   workspaceRepoCooldownUntil = 0;
@@ -350,10 +483,27 @@ async function ensureWorkspaceRepo(
           accountId,
           workspaceId,
           getGrant: scopedGrant,
+          ...(state.workspaceMode === 'e2ee'
+            ? {
+                payloadProtectionNamespace: encryptedWorkspaceNamespace(
+                  e2eeSession.requireUnlocked(workspaceId).genesisHash,
+                ),
+                payloadProtection: createStreamsPayloadProtectionResolver(
+                  e2eeSession,
+                  workspaceId,
+                ),
+              }
+            : {}),
           ...(useNativeStorage
             ? {
-                nativeStorage: (params) =>
-                  channel.request('repoStorage', params),
+                nativeStorage:
+                  state.workspaceMode === 'e2ee'
+                    ? createCiphertextRepoStorageCall(
+                        e2eeSession,
+                        workspaceId,
+                        (params) => channel.request('repoStorage', params),
+                      )
+                    : (params) => channel.request('repoStorage', params),
               }
             : {}),
         });
@@ -1082,6 +1232,7 @@ function watch(mode: string) {
   };
   void (async () => {
     let failures = 0;
+    let metaProvisionAttempted = false;
     let providerSignature = '';
     let roleSignature = '';
     let mcpSignature = '';
@@ -1239,6 +1390,7 @@ function watch(mode: string) {
           | undefined;
         let unsubFlock: (() => void) | undefined;
         let unsubStatus: (() => void) | undefined;
+        let activeRepoSession: WorkspaceRepoSession | undefined;
         let errorGraceTimer: ReturnType<typeof setTimeout> | undefined;
         let applyTimer: ReturnType<typeof setTimeout> | undefined;
         const clearErrorGrace = () => {
@@ -1269,6 +1421,7 @@ function watch(mode: string) {
         };
         try {
           const repoSession = await ensureWorkspaceRepo(signal);
+          activeRepoSession = repoSession;
           if (signal.aborted) return;
           if (mode !== 'meta' && !workspaceStream)
             releaseBootstrap = await acquireCatalogBootstrap(
@@ -1279,8 +1432,8 @@ function watch(mode: string) {
             );
           const stream = streamNameFor();
           const roomKey = mode === 'meta' ? 'meta' : `flock:${stream}`;
-          const client = new StreamsClient({
-            url: `${repoSession.gatewayBaseUrl}/ds/lody/${encodeURIComponent(stream)}`,
+          const rawClient = new StreamsClient({
+            url: `${repoSession.gatewayBaseUrl}/ds/${encodeURIComponent(repoSession.bucketId)}/${encodeURIComponent(stream)}`,
             auth: async () => (await getGrant()).token,
             ...streamsWebSocketFor(
               getGrant,
@@ -1294,6 +1447,14 @@ function watch(mode: string) {
               pollTimeoutMs: 35000,
             },
           });
+          const client =
+            state.workspaceMode === 'e2ee'
+              ? wrapProtectedStreamsClient(rawClient, {
+                  session: e2eeSession,
+                  workspaceId: state.workspace,
+                  room: streamIdToStreamsRoomIdentity(state.workspace, stream),
+                })
+              : rawClient;
           channel.emit('diagnostic', { stage: 'repo_join', stream: mode });
           const joinPromise =
             mode === 'meta'
@@ -1457,6 +1618,7 @@ function watch(mode: string) {
           }
           channel.emit('diagnostic', { stage: 'repo_synced', stream: mode });
           syncedOnce = true;
+          metaProvisionAttempted = false;
           applyCurrent();
           if (
             subscription.status === 'joined' &&
@@ -1497,8 +1659,12 @@ function watch(mode: string) {
             const stream = `${state.workspace}:wf:workspace`;
             handleMissingWorkspace(() => {
               if (!authorization) return undefined;
-              return new StreamsClient({
-                url: `${authorization.gatewayBaseUrl.replace(/\/$/, '')}/ds/lody/${encodeURIComponent(stream)}`,
+              const bucket = resolveStreamsBucketId(
+                authorization,
+                state.workspaceMode === 'e2ee',
+              );
+              const rawClient = new StreamsClient({
+                url: `${authorization.gatewayBaseUrl.replace(/\/$/, '')}/ds/${encodeURIComponent(bucket)}/${encodeURIComponent(stream)}`,
                 auth: async () => (await getGrant()).token,
                 ...streamsWebSocketFor(
                   getGrant,
@@ -1512,6 +1678,16 @@ function watch(mode: string) {
                   pollTimeoutMs: 35000,
                 },
               });
+              return state.workspaceMode === 'e2ee'
+                ? wrapProtectedStreamsClient(rawClient, {
+                    session: e2eeSession,
+                    workspaceId: state.workspace,
+                    room: streamIdToStreamsRoomIdentity(
+                      state.workspace,
+                      stream,
+                    ),
+                  })
+                : rawClient;
             });
             try {
               await delay(30000, signal);
@@ -1528,6 +1704,28 @@ function watch(mode: string) {
               return;
             }
             continue;
+          }
+          if (
+            isStreamNotFoundError(error) &&
+            mode === 'meta' &&
+            activeRepoSession
+          ) {
+            const targetRepoSession = activeRepoSession;
+            const provisionOutcome = await attemptProvisionMissingMetaStream({
+              mode,
+              readOnly: state.workspaceReadOnly,
+              alreadyAttempted: metaProvisionAttempted,
+              provision: () => targetRepoSession.provisionMetaStream(),
+            });
+            metaProvisionAttempted = provisionOutcome.attempted;
+            if (signal.aborted) return;
+            if (provisionOutcome.recovered) {
+              channel.emit('diagnostic', {
+                stage: 'meta_stream_provisioned',
+                stream: mode,
+              });
+              continue;
+            }
           }
           markUnhealthy();
           endCatchUp();
@@ -1557,8 +1755,12 @@ function watch(mode: string) {
         const authorization = await getGrant();
         if (signal.aborted) return;
         const stream = streamNameFor();
-        const client = new StreamsClient({
-          url: `${authorization.gatewayBaseUrl.replace(/\/$/, '')}/ds/lody/${encodeURIComponent(stream)}`,
+        const bucket = resolveStreamsBucketId(
+          authorization,
+          state.workspaceMode === 'e2ee',
+        );
+        const rawClient = new StreamsClient({
+          url: `${authorization.gatewayBaseUrl.replace(/\/$/, '')}/ds/${encodeURIComponent(bucket)}/${encodeURIComponent(stream)}`,
           auth: async () => (await getGrant()).token,
           ...streamsWebSocketFor(
             getGrant,
@@ -1573,17 +1775,27 @@ function watch(mode: string) {
             pollTimeoutMs: 35000,
           },
         });
+        const client =
+          state.workspaceMode === 'e2ee'
+            ? wrapProtectedStreamsClient(rawClient, {
+                session: e2eeSession,
+                workspaceId: state.workspace,
+                room: streamIdToStreamsRoomIdentity(state.workspace, stream),
+              })
+            : rawClient;
         // Without the build switch every read stays exactly as before.
-        const reader = (tail = streamsWebSocketEnabled
-          ? createTailReader(
-              client,
-              streamsWebSocket(
-                getGrant,
-                authorization.gatewayBaseUrl,
-                state.workspace,
-              ),
-            )
-          : undefined);
+        // Encrypted streams bypass raw WS tailReader so reads pass through protected client.readOnce.
+        const reader = (tail =
+          streamsWebSocketEnabled && state.workspaceMode !== 'e2ee'
+            ? createTailReader(
+                client,
+                streamsWebSocket(
+                  getGrant,
+                  authorization.gatewayBaseUrl,
+                  state.workspace,
+                ),
+              )
+            : undefined);
         if (mode !== 'meta' && !workspaceStream)
           releaseBootstrap = await acquireCatalogBootstrap(
             signal,
@@ -1618,8 +1830,31 @@ function watch(mode: string) {
             await delay(30000, signal);
             continue;
           }
+          if (initial.result.code === 'not_found' && mode === 'meta') {
+            const provisionOutcome = await attemptProvisionMissingMetaStream({
+              mode,
+              readOnly: state.workspaceReadOnly,
+              alreadyAttempted: metaProvisionAttempted,
+              provision: async () => {
+                const created = await client.create({
+                  contentType: 'application/octet-stream',
+                });
+                return created.ok || created.result.code === 'conflict';
+              },
+            });
+            metaProvisionAttempted = provisionOutcome.attempted;
+            if (signal.aborted) return;
+            if (provisionOutcome.recovered) {
+              channel.emit('diagnostic', {
+                stage: 'meta_stream_provisioned',
+                stream: mode,
+              });
+              continue;
+            }
+          }
           throw streamErrorFrom(initial.result);
         }
+        metaProvisionAttempted = false;
         const flock = new Flock(`lody-ios-${crypto.randomUUID()}`);
         const data = initial.result;
         const snapshotBytes = data.snapshot?.body.length ?? 0;
@@ -1870,7 +2105,19 @@ async function prefetchSessionOnce(
     ) {
       return 'skipped';
     }
-    const repo = canUseWorkspaceRepo() ? currentWorkspaceRepo() : undefined;
+    // Roost transcript history lives in the Roost stream (`:sh:<id>`). Only warm the
+    // Loro control doc (`:s:<id>`) during prefetch while the session is actively running
+    // or requesting permission; idle unread Roost sessions join `:s:<id>` on demand.
+    const statusType =
+      meta.status && typeof meta.status === 'object'
+        ? (meta.status as { type?: unknown }).type
+        : undefined;
+    const isActiveRoost =
+      statusType === 'running' || statusType === 'requestPermission';
+    const repo =
+      isActiveRoost && canUseWorkspaceRepo()
+        ? currentWorkspaceRepo()
+        : undefined;
     if (repo && repo.workspaceId === workspaceId && !repo.destroyed()) {
       await repo
         .syncSessionDocOnce(sessionId, {
@@ -2012,6 +2259,7 @@ const ctx: RuntimeContext = {
   setForeground(active) {
     foreground = active;
     if (!active) scheduleStatusRefresh(null);
+    updateNetworkIngressTimer(active);
     sessionPrefetch?.coordinator.refresh();
   },
   cancelSessionPrefetch(sessionId) {
@@ -2028,6 +2276,11 @@ const ctx: RuntimeContext = {
     stopPresence = undefined;
     state.getLiveSessionPresence = undefined;
   },
+  e2ee: e2eeSession,
+  signIntent: async (input) => {
+    if (state.workspaceMode !== 'e2ee') return undefined;
+    return signWorkspaceExecutionIntent(e2eeSession, input);
+  },
 };
 registerLifecycle(ctx);
 registerSettings(ctx);
@@ -2038,6 +2291,28 @@ registerProposals(ctx);
 registerSharing(ctx);
 registerStatusView(ctx);
 const today = registerToday(ctx);
+const e2eeOnboarding = createE2eeOnboardingController({
+  session: e2eeSession,
+  bridge: e2eeBridge,
+  getAccountId: () => state.userId,
+});
+const e2eeManagement = createE2eeManagementController({
+  session: e2eeSession,
+  bridge: e2eeBridge,
+  getAccountId: () => state.userId,
+});
+const e2eeMachineSharing = createE2eeMachineSharingController({
+  session: e2eeSession,
+  bridge: e2eeBridge,
+  getAccountId: () => state.userId,
+});
+registerE2ee(ctx, {
+  ...e2eeOnboarding.handlers,
+  ...createRuntimeMemberHandlers(ctx),
+  ...e2eeManagement.handlers,
+  e2eeMachineSharingList: e2eeMachineSharing.e2eeMachineSharingList,
+  e2eeMachineSharingUpdate: e2eeMachineSharing.e2eeMachineSharingUpdate,
+});
 ctx.closeTodayPages = () => today.closeAll();
 registerContent(ctx);
 registerSessions(ctx, getMentions);

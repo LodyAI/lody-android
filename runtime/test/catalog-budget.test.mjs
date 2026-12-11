@@ -15,6 +15,11 @@ const LIVE_READ={
  createTailReader,streamsWebSocket,streamsWebSocketFor,streamsWebSocketEnabled:false,
  canUseWorkspaceRepo:()=>false,
  isStreamNotFoundError:()=>false,
+ resolveStreamsBucketId:()=>'lody',
+ attemptProvisionMissingMetaStream:async({alreadyAttempted})=>({attempted:alreadyAttempted,recovered:false}),
+ wrapProtectedStreamsClient:client=>client,
+ streamIdToStreamsRoomIdentity:(_workspace,stream)=>stream,
+ e2eeSession:undefined,
  streamErrorFrom:streamErrorFromResult,
  retryAfterOf:error=>(error && typeof error==='object' && typeof error.retryAfterMs==='number' && error.retryAfterMs>0 ? error.retryAfterMs : 0),
 };

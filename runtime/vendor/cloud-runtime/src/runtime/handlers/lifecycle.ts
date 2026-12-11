@@ -18,8 +18,12 @@ import {
   setWorkspaceSocketGrant,
   streamsWebSocketEnabled,
 } from '../live-read.ts';
+import { resetSharedRpcReplies } from '../machine-rpc';
 import { sessionActionMeta } from '../fork-session';
 import { machineSupportsSessionHistoryProtocol } from '../upstream-roost.js';
+
+/** Below the `start` call's 10 s limit. */
+const E2EE_START_WAIT_MS = 7_000;
 
 export function registerLifecycle(ctx: RuntimeContext) {
   const { channel, state, getGrant, emitSession, markDispatch } = ctx;
@@ -109,6 +113,55 @@ export function registerLifecycle(ctx: RuntimeContext) {
     return {};
   });
   let scopeStartVersion = 0;
+  let catalogStartedForScope = '';
+  let isForegroundActive = false;
+  const scopeKeyFor = (
+    workspaceId: string,
+    userId: string,
+    mode: string | undefined,
+  ) => `${workspaceId}:${userId}:${mode ?? 'plaintext'}`;
+  const startCatalogForActiveScope = (
+    workspaceId: string,
+    userId: string,
+    mode: string | undefined,
+    forceRefresh: boolean,
+    active: boolean,
+  ) => {
+    const key = scopeKeyFor(workspaceId, userId, mode);
+    if (catalogStartedForScope === key) return;
+    catalogStartedForScope = key;
+    if (forceRefresh && streamsWebSocketEnabled)
+      setWorkspaceSocketGrant(
+        workspaceId,
+        scopedWorkspaceGrant(ctx, workspaceId, userId),
+        userId,
+      );
+    ctx.watch('meta');
+    if (forceRefresh) ctx.refreshWorkspace();
+    refreshClock();
+    if (active) ctx.startPresence();
+  };
+  ctx.e2ee?.onStateChange((event) => {
+    if (event.workspaceId === state.workspace && event.state !== 'unlocked') {
+      catalogStartedForScope = '';
+    }
+  });
+  ctx.e2ee?.onUnlocked((unlockedWorkspaceId) => {
+    if (
+      unlockedWorkspaceId !== state.workspace ||
+      state.workspaceMode !== 'e2ee' ||
+      !state.userId
+    ) {
+      return;
+    }
+    startCatalogForActiveScope(
+      state.workspace,
+      state.userId,
+      state.workspaceMode,
+      true,
+      isForegroundActive,
+    );
+  });
   channel.handle(
     'start',
     async ({
@@ -118,13 +171,27 @@ export function registerLifecycle(ctx: RuntimeContext) {
       knownRepos,
       workspaceReadOnly,
       nativeRepoStorage,
+      workspaceMode,
+      genesisHash,
+      deviceProfile,
+      serviceLocator,
     }) => {
+      if (deviceProfile) {
+        ctx.e2ee?.setDeviceProfile(deviceProfile);
+      }
+      if (serviceLocator !== undefined) {
+        ctx.e2ee?.setServiceLocator(serviceLocator);
+      }
+      const nextMode = workspaceMode ?? 'plaintext';
+      // Enforce no-downgrade invariant before mutating any workspace state.
+      ctx.e2ee?.assertModeAllowed(workspaceId, nextMode, genesisHash);
       const version = ++scopeStartVersion;
       const nextNativeRepoStorage = nativeRepoStorage === true;
       if (
         workspaceId !== state.workspace ||
         userId !== state.userId ||
-        nextNativeRepoStorage !== state.nativeRepoStorage
+        nextNativeRepoStorage !== state.nativeRepoStorage ||
+        nextMode !== (state.workspaceMode ?? 'plaintext')
       ) {
         forgetSettings();
         forgetShortcuts();
@@ -135,31 +202,54 @@ export function registerLifecycle(ctx: RuntimeContext) {
       }
       if (version !== scopeStartVersion) return {};
       const scopeChanged =
-        workspaceId !== state.workspace || userId !== state.userId;
+        workspaceId !== state.workspace ||
+        userId !== state.userId ||
+        nextMode !== (state.workspaceMode ?? 'plaintext');
       if (scopeChanged) {
+        catalogStartedForScope = '';
         stopSessions();
+        resetSharedRpcReplies();
         ctx.closeTodayPages?.();
         state.workspaceReplica = undefined;
         state.pinSections = { sections: [], loaded: false };
       }
+      ctx.e2ee?.onScopeChange(workspaceId, userId, nextMode, genesisHash);
       state.workspace = workspaceId;
       state.userId = userId;
       state.nativeRepoStorage = nextNativeRepoStorage;
-      if (scopeChanged && streamsWebSocketEnabled)
-        setWorkspaceSocketGrant(
-          workspaceId,
-          scopedWorkspaceGrant(ctx, workspaceId, userId),
-          userId,
-        );
+      state.workspaceMode = nextMode;
+      state.genesisHash = genesisHash;
       state.workspaceReadOnly = workspaceReadOnly === true;
       state.knownProjects = Object.entries(knownRepos ?? {}).map(
         ([id, repoFullName]) => ({ id, repoFullName }),
       );
+      isForegroundActive = active;
       ctx.setForeground?.(active);
-      ctx.watch('meta');
-      if (scopeChanged) ctx.refreshWorkspace();
-      refreshClock();
-      if (active) ctx.startPresence();
+      ctx.e2ee?.setForeground(active);
+      if (nextMode === 'e2ee') {
+        // A slow network must not fail `start`, or the host restarts the runtime until
+        // it gives up. A later unlock starts the catalog through `onUnlocked`.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const e2eeState = await Promise.race([
+          ctx.e2ee?.activateWorkspace(workspaceId, userId, genesisHash, {
+            localFirst: true,
+          }),
+          new Promise<undefined>((resolve) => {
+            timer = setTimeout(resolve, E2EE_START_WAIT_MS, undefined);
+          }),
+        ]).finally(() => clearTimeout(timer));
+        if (version !== scopeStartVersion) return {};
+        if (e2eeState?.state !== 'unlocked') {
+          return {};
+        }
+      }
+      startCatalogForActiveScope(
+        workspaceId,
+        userId,
+        nextMode,
+        scopeChanged,
+        active,
+      );
       return {};
     },
   );
@@ -169,6 +259,8 @@ export function registerLifecycle(ctx: RuntimeContext) {
       if (accepted) ctx.publish();
     });
   channel.handle('setActive', ({ active }) => {
+    isForegroundActive = active;
+    ctx.e2ee?.setForeground(active);
     if (!state.workspace) return {};
     ctx.setForeground?.(active);
     if (active) {

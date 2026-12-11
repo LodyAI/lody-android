@@ -6,7 +6,34 @@ import {
   streamsWebSocketEnabled,
 } from './live-read.ts';
 
-type Grant = () => Promise<{ token: string; gatewayBaseUrl: string }>;
+type Grant = () => Promise<{
+  token: string;
+  gatewayBaseUrl: string;
+  bucketId?: string;
+  encrypted?: boolean;
+  attachmentToken?: string;
+}>;
+
+export type E2eeMachineRpcHandler = {
+  isWorkspaceEncrypted: (workspaceId: string) => boolean;
+  send: (options: {
+    workspaceId: string;
+    machineId: string;
+    method: string;
+    params: unknown;
+    getGrant: Grant;
+    signal: AbortSignal;
+  }) => Promise<RpcReply>;
+  reset: () => void;
+};
+
+let e2eeRpcHandler: E2eeMachineRpcHandler | undefined;
+
+export function registerE2eeRpcHandler(
+  handler: E2eeMachineRpcHandler | undefined,
+): void {
+  e2eeRpcHandler = handler;
+}
 
 export type RpcReply = {
   result?: unknown;
@@ -14,8 +41,10 @@ export type RpcReply = {
 };
 
 export class MachineRpcTransportError extends Error {
-  constructor(readonly code: 'timeout' | 'network_error') {
+  readonly code: 'timeout' | 'network_error';
+  constructor(code: 'timeout' | 'network_error') {
     super(code);
+    this.code = code;
   }
 }
 
@@ -30,39 +59,382 @@ export type PreparedRpcReply = {
   response: Awaited<ReturnType<typeof clientFor>>;
 };
 
-async function prepareReply(
+const SHARED_REPLY_TTL_SECONDS = 24 * 60 * 60;
+const MAX_SHARED_REPLY_CHANNELS = 32;
+const TRANSIENT_READ_RETRY_MS = [500, 1000, 2000];
+
+type RpcWaiter = {
+  method: string;
+  grant: Grant;
+  onProgress?: (progress: Record<string, unknown>) => void;
+  resolve: (reply: RpcReply) => void;
+  reject: (error: Error) => void;
+  cleanup: () => void;
+};
+
+type SharedReplyChannel = {
+  key: string;
+  workspaceId: string;
+  machineId: string;
+  replyTo: string;
+  response: Awaited<ReturnType<typeof clientFor>>;
+  fallbackGrant: Grant;
+  offset: string;
+  waiters: Map<string, RpcWaiter>;
+  readerAbort: AbortController | null;
+  readerLoop: Promise<void> | null;
+  lastUsedAt: number;
+};
+
+type ChannelEntry =
+  | { status: 'creating'; promise: Promise<SharedReplyChannel> }
+  | { status: 'ready'; channel: SharedReplyChannel };
+
+const channels = new Map<string, ChannelEntry>();
+
+export function resetSharedRpcReplies() {
+  e2eeRpcHandler?.reset();
+  const err = new Error('workspace_changed');
+  for (const entry of channels.values()) {
+    if (entry.status !== 'ready') continue;
+    const { channel } = entry;
+    const pending = [...channel.waiters.values()];
+    channel.waiters.clear();
+    channel.readerAbort?.abort();
+    channel.readerAbort = null;
+    for (const waiter of pending) waiter.reject(err);
+  }
+  channels.clear();
+}
+
+function evictChannel(channel: SharedReplyChannel) {
+  const entry = channels.get(channel.key);
+  if (entry?.status === 'ready' && entry.channel === channel) {
+    channels.delete(channel.key);
+  }
+}
+
+function pruneIdleChannels() {
+  if (channels.size <= MAX_SHARED_REPLY_CHANNELS) return;
+  let oldest: SharedReplyChannel | undefined;
+  for (const entry of channels.values()) {
+    if (entry.status !== 'ready' || entry.channel.waiters.size > 0) continue;
+    if (!oldest || entry.channel.lastUsedAt < oldest.lastUsedAt)
+      oldest = entry.channel;
+  }
+  if (oldest) evictChannel(oldest);
+}
+
+function abortError(signal: AbortSignal): Error {
+  if (signal.reason instanceof Error) return signal.reason;
+  const error = new Error('This operation was aborted');
+  error.name = 'AbortError';
+  return error;
+}
+
+function raceSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(abortError(signal));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError(signal));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function createReplyStream(
+  workspaceId: string,
+  machineId: string,
+  grant: Grant,
+  ttlSeconds: number,
+): Promise<PreparedRpcReply> {
+  const replyTo = `${workspaceId}:rpc:res:${machineId}:${crypto.randomUUID()}`;
+  const response = await clientFor(replyTo, grant);
+  const created = await response.create({
+    contentType: 'application/json',
+    ttlSeconds,
+  });
+  if (!created.ok) throw rpcStreamError(created.result);
+  return { replyTo, response };
+}
+
+/**
+ * Resolves a grant for the shared reader by trying live waiters' grants in
+ * reverse insertion order before falling back to the channel's last grant, so
+ * one cancelled/closed session's grant cannot poison unrelated concurrent RPCs.
+ */
+async function resolveChannelGrant(channel: SharedReplyChannel): Promise<{
+  token: string;
+  gatewayBaseUrl: string;
+  bucketId?: string;
+  attachmentToken?: string;
+}> {
+  const candidates = [...channel.waiters.values()]
+    .reverse()
+    .map((w) => w.grant);
+  if (!candidates.length) candidates.push(channel.fallbackGrant);
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    try {
+      return await candidate();
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('grant_unavailable');
+}
+
+async function createSharedReplyChannel(
+  key: string,
+  workspaceId: string,
+  machineId: string,
+  grant: Grant,
+  timeoutMs: number,
+): Promise<SharedReplyChannel> {
+  const ttlSeconds = Math.max(
+    SHARED_REPLY_TTL_SECONDS,
+    Math.ceil(timeoutMs / 1000) + 60,
+  );
+  const { replyTo, response } = await createReplyStream(
+    workspaceId,
+    machineId,
+    grant,
+    ttlSeconds,
+  );
+  return {
+    key,
+    workspaceId,
+    machineId,
+    replyTo,
+    response,
+    fallbackGrant: grant,
+    offset: '-1',
+    waiters: new Map(),
+    readerAbort: null,
+    readerLoop: null,
+    lastUsedAt: Date.now(),
+  };
+}
+
+async function getSharedReplyChannel(
+  workspaceId: string,
+  machineId: string,
+  getGrant: Grant,
+  signal: AbortSignal,
+  timeoutMs: number,
+): Promise<SharedReplyChannel> {
+  signal.throwIfAborted();
+  const key = `${workspaceId}\0${machineId}`;
+  const existing = channels.get(key);
+  if (existing?.status === 'ready') {
+    existing.channel.fallbackGrant = getGrant;
+    existing.channel.lastUsedAt = Date.now();
+    return existing.channel;
+  }
+  let entry: Extract<ChannelEntry, { status: 'creating' }>;
+  if (existing?.status === 'creating') {
+    entry = existing;
+  } else {
+    entry = {
+      status: 'creating',
+      promise: createSharedReplyChannel(
+        key,
+        workspaceId,
+        machineId,
+        getGrant,
+        timeoutMs,
+      ).then(
+        (channel) => {
+          // Only promote to 'ready' if no resetSharedRpcReplies() superseded this creation.
+          if (channels.get(key) === entry) {
+            channels.set(key, { status: 'ready', channel });
+            pruneIdleChannels();
+          }
+          return channel;
+        },
+        (error) => {
+          if (channels.get(key) === entry) channels.delete(key);
+          throw error;
+        },
+      ),
+    };
+    channels.set(key, entry);
+  }
+  const channel = await raceSignal(entry.promise, signal);
+  signal.throwIfAborted();
+  channel.fallbackGrant = getGrant;
+  channel.lastUsedAt = Date.now();
+  return channel;
+}
+
+function isProgressReply(
+  method: string,
+  reply: RpcReply & { id?: string },
+): Record<string, unknown> | undefined {
+  const progress = reply.result as Record<string, unknown> | undefined;
+  if (
+    (progress?.type === 'machine/acp-binary-progress' &&
+      [
+        'machine/acp-capabilities-refresh',
+        'machine/acp-binary-install',
+        'machine/acp-binary-status',
+      ].includes(method)) ||
+    (method === 'machine/acp-authenticate' &&
+      progress?.type === 'machine/acp-authentication-progress')
+  ) {
+    return progress;
+  }
+  return undefined;
+}
+
+function stopChannelReaderIfIdle(channel: SharedReplyChannel) {
+  if (channel.waiters.size > 0) return;
+  channel.readerAbort?.abort();
+  channel.readerAbort = null;
+}
+
+function ensureChannelReader(channel: SharedReplyChannel) {
+  if (channel.readerLoop || channel.waiters.size === 0) return;
+  const abort = new AbortController();
+  channel.readerAbort = abort;
+  const channelGrant: Grant = () => resolveChannelGrant(channel);
+  let loop: Promise<void> | null = null;
+  loop = (async () => {
+    let tail: Awaited<ReturnType<typeof replyReader>> | undefined;
+    let transientErrors = 0;
+    try {
+      const response = await clientFor(channel.replyTo, channelGrant);
+      if (abort.signal.aborted) return;
+      channel.response = response;
+      tail = streamsWebSocketEnabled
+        ? await replyReader(response, channel.workspaceId, channelGrant)
+        : undefined;
+      while (!abort.signal.aborted && channel.waiters.size > 0) {
+        const read = tail
+          ? await tail.read({ offset: channel.offset, signal: abort.signal })
+          : await response.readOnce({
+              offset: channel.offset,
+              live: 'long-poll',
+              signal: abort.signal,
+            });
+        if (!read.ok) {
+          const { code } = read.result;
+          // Transient poll timeouts / network blips must not fail slow or newly-sent
+          // concurrent waiters; each waiter enforces its own AbortSignal deadline.
+          if (code === 'timeout') {
+            transientErrors = 0;
+            continue;
+          }
+          if (code === 'network_error') {
+            const delay =
+              TRANSIENT_READ_RETRY_MS[
+                Math.min(transientErrors++, TRANSIENT_READ_RETRY_MS.length - 1)
+              ];
+            await sleepAbortable(delay, abort.signal);
+            continue;
+          }
+          if (code === 'not_found' || code === 'gone') evictChannel(channel);
+          throw rpcStreamError(read.result);
+        }
+        transientErrors = 0;
+        channel.offset = read.result.nextOffset;
+        channel.lastUsedAt = Date.now();
+        if (read.result.payload) {
+          for (const reply of decodeReplies(read.result.payload.body)) {
+            if (!reply.id) continue;
+            const waiter = channel.waiters.get(reply.id);
+            if (!waiter) continue;
+            const progress = isProgressReply(waiter.method, reply);
+            if (progress) {
+              waiter.onProgress?.(progress);
+              continue;
+            }
+            channel.waiters.delete(reply.id);
+            waiter.resolve(reply);
+          }
+        }
+        if (read.result.closed) {
+          evictChannel(channel);
+          if (channel.waiters.size > 0) throw new Error('closed');
+          break;
+        }
+      }
+    } catch (error) {
+      if (abort.signal.aborted) return;
+      const err = error instanceof Error ? error : new Error(String(error));
+      const pending = [...channel.waiters.values()];
+      channel.waiters.clear();
+      for (const waiter of pending) waiter.reject(err);
+    } finally {
+      tail?.close();
+      if (channel.readerAbort === abort) channel.readerAbort = null;
+      if (channel.readerLoop === loop) channel.readerLoop = null;
+      if (channel.waiters.size > 0) ensureChannelReader(channel);
+    }
+  })();
+  channel.readerLoop = loop;
+}
+
+/** Dedicated one-shot reply stream (used by `subscribeMachineHistory`). */
+async function prepareDedicatedReply(
   workspaceId: string,
   machineId: string,
   grant: Grant,
   signal: AbortSignal,
   timeoutMs: number,
 ): Promise<PreparedRpcReply> {
-  const replyTo = `${workspaceId}:rpc:res:${machineId}:${crypto.randomUUID()}`;
-  const response = await clientFor(replyTo, grant);
   signal.throwIfAborted();
-  const created = await response.create({
-    contentType: 'application/json',
-    ttlSeconds: Math.max(300, Math.ceil(timeoutMs / 1000) + 60),
-  });
-  if (!created.ok) throw rpcStreamError(created.result);
+  const prepared = await createReplyStream(
+    workspaceId,
+    machineId,
+    grant,
+    Math.max(300, Math.ceil(timeoutMs / 1000) + 60),
+  );
   signal.throwIfAborted();
-  return { replyTo, response };
+  return prepared;
 }
 
-export function prepareRpcReply(
+export async function prepareRpcReply(
   workspaceId: string,
   machineId: string,
   getGrant: Grant,
   signal: AbortSignal,
   timeoutMs = 30000,
 ): Promise<PreparedRpcReply> {
-  return prepareReply(
+  const channel = await getSharedReplyChannel(
     workspaceId,
     machineId,
-    scopedGrant(getGrant, signal),
+    getGrant,
     signal,
     timeoutMs,
   );
+  return { replyTo: channel.replyTo, response: channel.response };
 }
 
 function scopedGrant(getGrant: Grant, signal: AbortSignal): Grant {
@@ -84,6 +456,7 @@ async function appendRequest(args: {
   timeoutMs: number;
   grant: Grant;
   signal: AbortSignal;
+  e2eeIntent?: string;
 }) {
   const {
     workspaceId,
@@ -95,6 +468,7 @@ async function appendRequest(args: {
     timeoutMs,
     grant,
     signal,
+    e2eeIntent,
   } = args;
   const client = await clientFor(`${workspaceId}:rpc:req:${machineId}`, grant);
   signal.throwIfAborted();
@@ -113,6 +487,7 @@ async function appendRequest(args: {
         expiresAt: now + timeoutMs,
         method,
         params,
+        ...(e2eeIntent ? { e2eeIntent } : {}),
       }),
     },
   });
@@ -148,57 +523,105 @@ export async function machineRpc(
   timeoutMs = 30000,
   id: string = crypto.randomUUID(),
   preparedReply?: Promise<PreparedRpcReply>,
+  e2eeIntent?: string,
 ): Promise<RpcReply> {
   const grant = scopedGrant(getGrant, signal);
-  const { replyTo, response } = await (preparedReply ??
-    prepareReply(workspaceId, machineId, grant, signal, timeoutMs));
-  signal.throwIfAborted();
-  await appendRequest({
+  if (e2eeRpcHandler?.isWorkspaceEncrypted(workspaceId)) {
+    return await e2eeRpcHandler.send({
+      workspaceId,
+      machineId,
+      method,
+      params,
+      getGrant: grant,
+      signal,
+    });
+  }
+  const initialGrant = await grant();
+  if (initialGrant?.encrypted) {
+    if (!e2eeRpcHandler) {
+      const error = new Error('e2ee_workspace_locked') as Error & {
+        code?: string;
+      };
+      error.code = 'e2ee_workspace_locked';
+      throw error;
+    }
+    return await e2eeRpcHandler.send({
+      workspaceId,
+      machineId,
+      method,
+      params,
+      getGrant: grant,
+      signal,
+    });
+  }
+  if (preparedReply) {
+    await preparedReply;
+    signal.throwIfAborted();
+  }
+  const channel = await getSharedReplyChannel(
     workspaceId,
     machineId,
-    method,
-    params,
-    replyTo,
-    id,
-    timeoutMs,
-    grant,
+    getGrant,
     signal,
+    timeoutMs,
+  );
+  signal.throwIfAborted();
+  const replyPromise = new Promise<RpcReply>((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      channel.waiters.delete(id);
+      stopChannelReaderIfIdle(channel);
+      reject(new Error('cancelled'));
+    };
+    const cleanup = () => {
+      signal.removeEventListener('abort', onAbort);
+    };
+    channel.waiters.set(id, {
+      method,
+      grant: getGrant,
+      onProgress,
+      cleanup,
+      resolve: (reply) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        stopChannelReaderIfIdle(channel);
+        resolve(reply);
+      },
+      reject: (error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      },
+    });
+    signal.addEventListener('abort', onAbort, { once: true });
   });
-  const tail = streamsWebSocketEnabled
-    ? await replyReader(response, workspaceId, grant)
-    : undefined;
   try {
-    let offset = '-1';
-    while (!signal.aborted) {
-      const read = tail
-        ? await tail.read({ offset, signal })
-        : await response.readOnce({ offset, live: 'long-poll', signal });
-      if (!read.ok) throw rpcStreamError(read.result);
-      offset = read.result.nextOffset;
-      if (!read.result.payload) continue;
-      for (const reply of decodeReplies(read.result.payload.body)) {
-        if (reply.id !== id) continue;
-        const progress = reply.result as Record<string, unknown> | undefined;
-        if (
-          (progress?.type === 'machine/acp-binary-progress' &&
-            [
-              'machine/acp-capabilities-refresh',
-              'machine/acp-binary-install',
-              'machine/acp-binary-status',
-            ].includes(method)) ||
-          (method === 'machine/acp-authenticate' &&
-            progress?.type === 'machine/acp-authentication-progress')
-        ) {
-          onProgress?.(progress);
-          continue;
-        }
-        return reply;
-      }
-    }
-    throw new Error('cancelled');
-  } finally {
-    tail?.close();
+    await appendRequest({
+      workspaceId,
+      machineId,
+      method,
+      params,
+      replyTo: channel.replyTo,
+      id,
+      timeoutMs,
+      grant,
+      signal,
+      ...(e2eeIntent ? { e2eeIntent } : {}),
+    });
+  } catch (error) {
+    const waiter = channel.waiters.get(id);
+    channel.waiters.delete(id);
+    waiter?.cleanup();
+    stopChannelReaderIfIdle(channel);
+    replyPromise.catch(() => {});
+    throw error;
   }
+  ensureChannelReader(channel);
+  return replyPromise;
 }
 
 export async function subscribeMachineHistory(options: {
@@ -214,7 +637,23 @@ export async function subscribeMachineHistory(options: {
   const { workspaceId, machineId, getGrant, signal, timeoutMs, params } =
     options;
   const grant = scopedGrant(getGrant, signal);
-  const { replyTo, response } = await prepareReply(
+  const failEncrypted = (): never => {
+    const error = new Error('e2ee_rpc_unsupported') as Error & {
+      code?: string;
+      retryable?: boolean;
+    };
+    error.code = 'e2ee_rpc_unsupported';
+    error.retryable = false;
+    throw error;
+  };
+  if (e2eeRpcHandler?.isWorkspaceEncrypted(workspaceId)) {
+    failEncrypted();
+  }
+  const initialGrant = await grant();
+  if (initialGrant?.encrypted) {
+    failEncrypted();
+  }
+  const { replyTo, response } = await prepareDedicatedReply(
     workspaceId,
     machineId,
     grant,

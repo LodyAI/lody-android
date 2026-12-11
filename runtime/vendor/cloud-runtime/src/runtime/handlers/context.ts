@@ -6,11 +6,26 @@ import type { PinSection } from '../../contract/status-view.ts';
 import type { Grant, SessionRuntimeEvent } from '../../contract/methods.ts';
 import type { createChannel } from '../channel.ts';
 import type { FileContext } from '../files';
+import type { E2eeSessionController } from '../e2ee-session.ts';
+import type { ExecutionIntentInput } from '../e2ee-transport.ts';
 import { sessionFileRootMounts } from '../../protocol/session-file-roots.ts';
 
+export type RuntimeGrant = Grant & {
+  /** Scoped Streams bucket id (`'lody'` for plaintext, `LORO_STREAMS_E2EE_CONTENT_BUCKET_ID` for `.e2ee`). */
+  bucketId?: string;
+  /** Short-lived attachment-only grant returned by `e2eeContent:contentStreamsToken`. */
+  attachmentToken?: string;
+  /** True when the workspace is in `.e2ee` mode. */
+  encrypted?: boolean;
+  /** Wraps a direct `StreamsClient` with fail-closed LSCE v2 payload protection for `.e2ee` workspaces. */
+  protectStreamsClient?: (
+    streamId: string,
+    client: StreamsClient,
+  ) => StreamsClient;
+};
 export type RuntimeChannel = ReturnType<typeof createChannel>;
 export type MetaReplica = { flock: Flock; client: StreamsClient };
-export type GrantProvider = (() => Promise<Grant>) & {
+export type GrantProvider = (() => Promise<RuntimeGrant>) & {
   invalidate?: (failedToken?: string) => void;
 };
 
@@ -21,6 +36,10 @@ export type RuntimeState = {
   workspaceReadOnly: boolean;
   /** From `start`: the host provides native SQLite-backed LoroRepo storage. */
   nativeRepoStorage: boolean;
+  /** From `start`: verified workspace content mode (`plaintext` or `e2ee`). */
+  workspaceMode?: 'plaintext' | 'e2ee';
+  /** Pinned genesis hash when `workspaceMode === 'e2ee'`. */
+  genesisHash?: string;
   metaReplica: MetaReplica | undefined;
   presence: MachinePresence;
   getLiveSessionPresence?: (
@@ -102,6 +121,10 @@ export type RuntimeContext = {
   refreshSessionPrefetch?: () => void;
   /** Stops and clears the workspace background prefetch coordinator on scope change. */
   stopSessionPrefetch?: () => void;
+  /** Per-runtime E2EE 0.21 session state machine and key custody controller. */
+  e2ee?: E2eeSessionController;
+  /** Signs an execution intent v2 on unlocked E2EE workspaces; returns undefined on plaintext. */
+  signIntent?: (input: ExecutionIntentInput) => Promise<string | undefined>;
 };
 
 export function scopedWorkspaceGrant(
