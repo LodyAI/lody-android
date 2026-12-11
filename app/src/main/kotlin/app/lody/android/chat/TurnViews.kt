@@ -6,6 +6,7 @@ import app.lody.android.designsystem.LodyIconButton as IconButton
 import app.lody.android.designsystem.lodyFloatingCapsule
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -14,6 +15,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import app.lody.android.designsystem.LodyRadius
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.togetherWith
@@ -271,13 +276,48 @@ private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondar
     val parsedBlocks = markdown.resolvedParsedBlocks()
     if (quotable && !markdown.streaming && parsedBlocks.size > 1) {
         item(key = "$key#0", contentType = "markdown-run") {
-            QuotableSelection(Modifier.padding(horizontal = TranscriptMargin)) {
+            val colors = LodyTheme.colors
+            val activeHighlight = LocalQuoteHighlightKey.current
+            val bounds = LocalQuoteSubBlockBounds.current
+            val runHighlighted = activeHighlight == key
+            val runHighlightTint by animateColorAsState(
+                targetValue = if (runHighlighted) colors.accentSubtle else Color.Transparent,
+                animationSpec = tween(durationMillis = if (runHighlighted) 180 else 500),
+                label = "quoteHighlightRun",
+            )
+            QuotableSelection(
+                Modifier
+                    .padding(horizontal = TranscriptMargin)
+                    .background(runHighlightTint, RoundedCornerShape(LodyRadius.sm)),
+            ) {
                 Column {
                     parsedBlocks.forEachIndexed { index, parsed ->
                         val spacing = markdownBlockSpacing(parsedBlocks, index, trailingBottomDp = 12)
+                        val blockKey = "$key#$index"
+                        val blockHighlighted = activeHighlight == blockKey
+                        val blockHighlightTint by animateColorAsState(
+                            targetValue = if (blockHighlighted) colors.accentSubtle else Color.Transparent,
+                            animationSpec = tween(durationMillis = if (blockHighlighted) 180 else 500),
+                            label = "quoteHighlightBlock",
+                        )
+                        val trackBounds = if (blockHighlighted && bounds != null) {
+                            Modifier.onGloballyPositioned { coords ->
+                                bounds.record(
+                                    blockKey = blockKey,
+                                    topInRowPx = coords.positionInParent().y.roundToInt(),
+                                    heightPx = coords.size.height,
+                                )
+                            }
+                        } else {
+                            Modifier
+                        }
                         MarkdownBlock(
                             parsed,
-                            Modifier.fillMaxWidth().padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp),
+                            Modifier
+                                .fillMaxWidth()
+                                .then(trackBounds)
+                                .padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)
+                                .background(blockHighlightTint, RoundedCornerShape(LodyRadius.sm)),
                             secondary = secondary,
                         )
                     }
@@ -289,10 +329,20 @@ private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondar
     parsedBlocks.forEachIndexed { index, parsed ->
         val spacing = markdownBlockSpacing(parsedBlocks, index, trailingBottomDp = 12)
         val type = if (secondary) "${parsed.contentType}-sec" else parsed.contentType
-        item(key = "$key#$index", contentType = type) {
+        val rowKey = "$key#$index"
+        item(key = rowKey, contentType = type) {
+            val colors = LodyTheme.colors
+            val activeHighlight = LocalQuoteHighlightKey.current
+            val highlighted = activeHighlight == rowKey || activeHighlight == key
+            val highlightTint by animateColorAsState(
+                targetValue = if (highlighted) colors.accentSubtle else Color.Transparent,
+                animationSpec = tween(durationMillis = if (highlighted) 180 else 500),
+                label = "quoteHighlight",
+            )
             val modifier = Modifier
                 .padding(horizontal = TranscriptMargin)
                 .padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)
+                .background(highlightTint, RoundedCornerShape(LodyRadius.sm))
             if (quotable) QuotableSelection(modifier) { MarkdownBlock(parsed, secondary = secondary) }
             else MarkdownBlock(parsed, modifier, secondary = secondary)
         }

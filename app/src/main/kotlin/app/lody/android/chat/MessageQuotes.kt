@@ -81,6 +81,7 @@ import app.lody.android.designsystem.LodyTheme
 import app.lody.android.runtime.MessageQuoteBlock
 import app.lody.android.runtime.MessageQuoteCard
 import app.lody.android.runtime.MessageReference
+import app.lody.android.runtime.TurnItem
 
 /**
  * Message quotes with comments, as Web sends them (`@lody/shared` message-quote.ts): the
@@ -190,10 +191,13 @@ internal object MessageQuotes {
         fun plain(from: Int, to: Int) {
             var start = from
             var end = to
-            while (start < end && text[start].isWhitespace()) start++
-            while (end > start && text[end - 1].isWhitespace()) end--
+            val inSlice = references.filter { it.start >= from && it.end <= to }
+            val minStart = inSlice.minOfOrNull { it.start } ?: end
+            val maxEnd = inSlice.maxOfOrNull { it.end } ?: start
+            while (start < minStart && text[start].isWhitespace()) start++
+            while (end > maxOf(start, maxEnd) && text[end - 1].isWhitespace()) end--
             if (start >= end) return
-            val inside = references.filter { it.start >= start && it.end <= end }.map { MessageReference(it.start - start, it.end - start) }
+            val inside = inSlice.map { MessageReference(it.start - start, it.end - start) }
             result += Segment.Plain(text.substring(start, end), inside, result.lastOrNull() is Segment.Quote)
         }
         var cursor = 0
@@ -205,7 +209,170 @@ internal object MessageQuotes {
         plain(cursor, text.length)
         return result
     }
+
+    /**
+     * A located quote origin in the transcript: [rowKey] identifies the highlighted block or entry
+     * (e.g. `turn:content:item#2`, `turn:content:item`, or a user entry id), [expandWorkedKey]
+     * names any collapsed "Worked for …" disclosure that hides it, and [scrollRowKey] gives the
+     * enclosing LazyColumn item key when a finished multi-block answer shares one `markdown-run`
+     * row (`#0`).
+     */
+    data class SourceTarget(
+        val rowKey: String,
+        val expandWorkedKey: String? = null,
+        val scrollRowKey: String = rowKey,
+    )
+
+    private val markdownLinkRegex = Regex("""\[([^\]]+)\]\([^)]+\)""")
+    private val markdownFenceRegex = Regex("""(?m)^`{3,}[^\n]*$""")
+    private val markdownPrefixRegex = Regex("""(?m)^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)""")
+    private val markdownSyntaxRegex = Regex("""[*_~`]+""")
+
+    private fun normalizeMatch(text: String): String =
+        text.replace("\r\n", "\n").replace('\r', '\n').replace(Regex("\\s+"), " ").trim()
+
+    private fun stripMarkdown(text: String): String =
+        normalizeMatch(
+            text
+                .replace(markdownLinkRegex, "$1")
+                .replace(markdownFenceRegex, " ")
+                .replace(markdownPrefixRegex, "")
+                .replace(markdownSyntaxRegex, ""),
+        )
+
+    private fun matchesSnapshot(haystack: String, needleRaw: String, needlePlain: String, isMarkdown: Boolean): Boolean {
+        val hayRaw = normalizeMatch(haystack)
+        if (hayRaw.isEmpty()) return false
+        if (needleRaw.isNotEmpty() && hayRaw.contains(needleRaw, ignoreCase = true)) return true
+        if (needlePlain.isNotEmpty() && hayRaw.contains(needlePlain, ignoreCase = true)) return true
+        if (isMarkdown && needlePlain.isNotEmpty()) {
+            val hayPlain = stripMarkdown(haystack)
+            if (hayPlain.isNotEmpty() && hayPlain.contains(needlePlain, ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    /**
+     * Reverse-search earlier transcript entries to locate the original passage for a tapped quote.
+     * Skips quote blocks inside earlier user bubbles so re-quoted text jumps to its true origin.
+     */
+    fun findSource(entries: List<ChatEntry>, beforeEntryId: String, snapshot: String): SourceTarget? {
+        val needleRaw = normalizeMatch(snapshot)
+        val needlePlain = stripMarkdown(snapshot)
+        if (needleRaw.isEmpty() && needlePlain.isEmpty()) return null
+
+        val endIndex = entries.indexOfFirst { it.id == beforeEntryId }.let { if (it >= 0) it else entries.size }
+        for (index in endIndex - 1 downTo 0) {
+            when (val entry = entries[index]) {
+                is ChatEntry.Assistant -> {
+                    fun scanBlocks(blocks: List<TurnLayout.Block>, expandWorkedKey: String?): SourceTarget? {
+                        for (blockIndex in blocks.size - 1 downTo 0) {
+                            val block = blocks[blockIndex] as? TurnLayout.Content ?: continue
+                            val textItem = block.item as? TurnItem.Text ?: continue
+                            val rendered = entry.prose[textItem.id]?.blocks.orEmpty()
+                            for (partIndex in rendered.size - 1 downTo 0) {
+                                if (matchesSnapshot(rendered[partIndex], needleRaw, needlePlain, isMarkdown = true)) {
+                                    return SourceTarget(
+                                        rowKey = "${block.key}#$partIndex",
+                                        expandWorkedKey = expandWorkedKey,
+                                        scrollRowKey = "${block.key}#0",
+                                    )
+                                }
+                            }
+                            if (rendered.size > 1 && matchesSnapshot(rendered.joinToString("\n\n"), needleRaw, needlePlain, isMarkdown = true)) {
+                                return SourceTarget(
+                                    rowKey = block.key,
+                                    expandWorkedKey = expandWorkedKey,
+                                    scrollRowKey = "${block.key}#0",
+                                )
+                            }
+                            if (matchesSnapshot(textItem.text, needleRaw, needlePlain, isMarkdown = true)) {
+                                val rowKey = when {
+                                    rendered.size > 1 -> block.key
+                                    rendered.size == 1 -> "${block.key}#0"
+                                    else -> block.key
+                                }
+                                val scrollKey = if (rendered.isNotEmpty()) "${block.key}#0" else block.key
+                                return SourceTarget(rowKey, expandWorkedKey, scrollRowKey = scrollKey)
+                            }
+                        }
+                        val textBlocks = blocks.mapNotNull { block ->
+                            val content = block as? TurnLayout.Content ?: return@mapNotNull null
+                            val textItem = content.item as? TurnItem.Text ?: return@mapNotNull null
+                            content to textItem
+                        }
+                        if (textBlocks.size > 1) {
+                            val combined = textBlocks.joinToString("\n\n") { (_, item) ->
+                                entry.prose[item.id]?.blocks?.joinToString("\n\n")?.takeIf { it.isNotBlank() } ?: item.text
+                            }
+                            if (matchesSnapshot(combined, needleRaw, needlePlain, isMarkdown = true)) {
+                                val (firstBlock, firstItem) = textBlocks.first()
+                                val rendered = entry.prose[firstItem.id]?.blocks.orEmpty()
+                                val rowKey = when {
+                                    rendered.size > 1 -> firstBlock.key
+                                    rendered.size == 1 -> "${firstBlock.key}#0"
+                                    else -> firstBlock.key
+                                }
+                                val scrollKey = if (rendered.isNotEmpty()) "${firstBlock.key}#0" else firstBlock.key
+                                return SourceTarget(rowKey, expandWorkedKey, scrollRowKey = scrollKey)
+                            }
+                        }
+                        return null
+                    }
+                    scanBlocks(entry.layout.visible, expandWorkedKey = null)?.let { return it }
+                    if (entry.layout.folded) {
+                        scanBlocks(entry.layout.folding, expandWorkedKey = "${entry.id}#worked")?.let { return it }
+                    }
+                }
+                is ChatEntry.User -> {
+                    val nonQuoteText = segments(entry.text, entry.references, entry.quotes)
+                        .filterIsInstance<Segment.Plain>()
+                        .joinToString("\n\n") { it.text }
+                    if (matchesSnapshot(nonQuoteText, needleRaw, needlePlain, isMarkdown = false)) {
+                        return SourceTarget(entry.id)
+                    }
+                }
+                is ChatEntry.Operations -> Unit
+            }
+        }
+        return null
+    }
 }
+
+/** Row key currently highlighted after tapping a quote in a user message. */
+internal val LocalQuoteHighlightKey = compositionLocalOf<String?> { null }
+
+/** One-shot `(entryId, jumpSerial)` requesting a collapsed user bubble to expand on quote jump. */
+internal val LocalQuoteExpandTarget = compositionLocalOf<Pair<String, Int>?> { null }
+
+/**
+ * Mutable coordinate holder reporting a highlighted sub-block's `(topInRowPx, heightPx)` inside a
+ * finished multi-block `markdown-run` row so quote jumps can align deep paragraphs without adding
+ * layout observers to ordinary rows.
+ */
+@Stable
+internal class QuoteSubBlockBounds {
+    private var key: String? = null
+    private var topPx: Int = 0
+    private var heightPx: Int = 0
+
+    fun record(blockKey: String, topInRowPx: Int, heightPx: Int) {
+        key = blockKey
+        topPx = topInRowPx
+        heightPx = heightPx
+    }
+
+    fun read(blockKey: String): Pair<Int, Int>? =
+        if (key == blockKey && heightPx > 0) topPx to heightPx else null
+
+    fun clear() {
+        key = null
+        topPx = 0
+        heightPx = 0
+    }
+}
+
+internal val LocalQuoteSubBlockBounds = staticCompositionLocalOf<QuoteSubBlockBounds?> { null }
 
 /**
  * The transcript's one live selection. Each selectable answer surface owns its own

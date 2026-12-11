@@ -2,13 +2,17 @@ package app.lody.android.chat
 
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
 import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.background
@@ -747,6 +751,119 @@ fun ChatTranscript(
         if (tasks.isNotEmpty()) TasksSheet(id, tasks, details) { shownTasks = null }
     }
 
+    // Transient jump-to-source highlight when tapping a quote inside a user bubble.
+    var quoteHighlightKey by remember(state) { mutableStateOf<String?>(null) }
+    var quoteHighlightSerial by remember(state) { mutableIntStateOf(0) }
+    var quoteJumpSerial by remember(state) { mutableIntStateOf(0) }
+    var quoteExpandTarget by remember(state) { mutableStateOf<Pair<String, Int>?>(null) }
+    var fallbackQuote by remember(state) { mutableStateOf<String?>(null) }
+    val quoteSubBlockBounds = remember(state) { QuoteSubBlockBounds() }
+    LaunchedEffect(state, quoteHighlightSerial) {
+        if (quoteHighlightSerial == 0) return@LaunchedEffect
+        delay(2_200)
+        quoteHighlightKey = null
+        quoteExpandTarget = null
+        quoteSubBlockBounds.clear()
+    }
+    fallbackQuote?.let { snapshot -> QuoteSnapshotSheet(snapshot) { fallbackQuote = null } }
+    val latestDisplayedEntries by rememberUpdatedState(displayedEntries)
+    val onQuoteClick: (String, String) -> Unit = remember(
+        state,
+        open,
+        followState,
+        unreadAnchor,
+        anchorRestorer,
+        keys,
+        historyScope,
+        quoteSubBlockBounds,
+    ) {
+        { fromEntryId, snapshot ->
+            val serial = quoteJumpSerial + 1
+            quoteJumpSerial = serial
+            val entriesSnapshot = latestDisplayedEntries
+            val target = MessageQuotes.findSource(entriesSnapshot, fromEntryId, snapshot)
+            if (target == null) {
+                fallbackQuote = snapshot
+            } else {
+                unreadAnchor.cancel()
+                anchorRestorer.clear()
+                followState.handle(TranscriptFollowState.Event.Pause)
+                following = followState.follows
+                val needsExpandWorked = target.expandWorkedKey != null && open[target.expandWorkedKey] != true
+                if (needsExpandWorked && target.expandWorkedKey != null) open[target.expandWorkedKey] = true
+                val isUserTarget = target.expandWorkedKey == null && entriesSnapshot.any { it is ChatEntry.User && it.id == target.rowKey }
+                if (isUserTarget) quoteExpandTarget = target.rowKey to serial
+                historyScope.launch {
+                    if (needsExpandWorked || isUserTarget) withFrameNanos { }
+                    if (quoteJumpSerial != serial) return@launch
+                    fun resolveScrollRow(): Pair<Any, Int> {
+                        val direct = keys.indexOf(target.rowKey)
+                        if (direct >= 0) return target.rowKey to direct
+                        if (target.scrollRowKey != target.rowKey) {
+                            val fallback = keys.indexOf(target.scrollRowKey)
+                            if (fallback >= 0) return target.scrollRowKey to fallback
+                        }
+                        return target.rowKey to -1
+                    }
+                    var (resolvedKey, index) = resolveScrollRow()
+                    if (index < 0 && needsExpandWorked) {
+                        withFrameNanos { }
+                        if (quoteJumpSerial != serial) return@launch
+                        val retried = resolveScrollRow()
+                        resolvedKey = retried.first
+                        index = retried.second
+                    }
+                    if (index >= 0) {
+                        quoteSubBlockBounds.clear()
+                        quoteHighlightKey = target.rowKey
+                        quoteHighlightSerial += 1
+                        val isSubBlock = target.rowKey != resolvedKey
+                        var layout = state.layoutInfo
+                        var row = layout.visibleItemsInfo.firstOrNull { it.key == resolvedKey }
+                        if (row == null) {
+                            state.scrollToItem(index, 0)
+                            if (quoteJumpSerial != serial) return@launch
+                            withFrameNanos { }
+                            if (quoteJumpSerial != serial) return@launch
+                            if (isUserTarget) {
+                                withFrameNanos { }
+                                if (quoteJumpSerial != serial) return@launch
+                            }
+                            layout = state.layoutInfo
+                            row = layout.visibleItemsInfo.firstOrNull { it.key == resolvedKey }
+                        } else if (isSubBlock && quoteSubBlockBounds.read(target.rowKey) == null) {
+                            withFrameNanos { }
+                            if (quoteJumpSerial != serial) return@launch
+                            layout = state.layoutInfo
+                            row = layout.visibleItemsInfo.firstOrNull { it.key == resolvedKey }
+                        }
+                        if (row != null && layout.viewportEndOffset > layout.afterContentPadding) {
+                            val visibleHeight = layout.viewportEndOffset - layout.afterContentPadding
+                            val sub = if (isSubBlock) quoteSubBlockBounds.read(target.rowKey) else null
+                            val targetOffsetPx = if (sub != null) row.offset + row.size - sub.first - sub.second else row.offset
+                            val targetSizePx = sub?.second ?: row.size
+                            val alreadyVisible = BottomAnchoredTranscriptGeometry.isFullyVisible(
+                                rowOffsetPx = targetOffsetPx,
+                                rowSizePx = targetSizePx,
+                                visibleHeightPx = visibleHeight,
+                            )
+                            if (!alreadyVisible) {
+                                val topInset = minOf(visibleHeight / 5, maxOf(0, visibleHeight - targetSizePx))
+                                val desiredOffset = visibleHeight - topInset - targetSizePx
+                                val delta = (targetOffsetPx - desiredOffset).toFloat()
+                                if (delta != 0f) state.scrollBy(delta)
+                            }
+                        }
+                        if (quoteJumpSerial != serial) return@launch
+                        quoteHighlightSerial += 1
+                    } else {
+                        fallbackQuote = snapshot
+                    }
+                }
+            }
+        }
+    }
+
     // Hoist Markdown theme/component locals ONCE above the LazyColumn so individual Markdown
     // blocks never allocate styles or CompositionLocalProviders during fast scrolling.
     val primaryMarkdown = rememberLodyMarkdownStyleBundle(secondary = false)
@@ -757,6 +874,9 @@ fun ChatTranscript(
         LocalLodyMarkdownBundlePrimary provides primaryMarkdown,
         LocalLodyMarkdownBundleSecondary provides secondaryMarkdown,
         LocalTranscriptTapExclusion provides tapExclusion,
+        LocalQuoteHighlightKey provides quoteHighlightKey,
+        LocalQuoteExpandTarget provides quoteExpandTarget,
+        LocalQuoteSubBlockBounds provides quoteSubBlockBounds,
     ) {
         ProvideLodyMarkdownLocals(primaryMarkdown) {
             LazyColumn(
@@ -791,7 +911,7 @@ fun ChatTranscript(
                         displayedEntries, open, toggle, details, openTasks, openFiles, actions, currentSessionId,
                         relatedSessions, navigateSession, onForgetPending, onRetryPending, retryablePendingIds, meId, decideProposal,
                         inspectProposal, openSchedule, proposalReads, failureActions, respondPermission, shareSelection, liveStatusLabel,
-                        quotableEnabled, onPlainTap,
+                        quotableEnabled, onPlainTap, onQuoteClick,
                     )
                     if ((liveStatusLabel != null || pendingReplyStartMs != null) && displayedEntries.isNotEmpty() && displayedEntries.none { it is ChatEntry.Assistant && it.working }) {
                         item(key = "session#live-status", contentType = "live") {
@@ -938,6 +1058,7 @@ private fun KeyRecorder.transcriptRows(
     liveStatusLabel: String?,
     quotableEnabled: Boolean,
     onPlainTap: (() -> Unit)? = null,
+    onQuoteClick: (String, String) -> Unit = { _, _ -> },
 ) {
         entries.forEach { entry ->
             activeStreamingEntryId = (entry as? ChatEntry.Assistant)?.takeIf { it.working }?.id
@@ -969,6 +1090,7 @@ private fun KeyRecorder.transcriptRows(
                             relatedSessions = relatedSessions,
                             navigateSession = navigateSession,
                             onPlainTap = onPlainTap,
+                            onQuoteClick = onQuoteClick,
                         )
                     }
                     is ChatEntry.Assistant -> {
@@ -1037,11 +1159,26 @@ private fun UserTurn(
     relatedSessions: List<app.lody.android.runtime.CatalogSession> = emptyList(),
     navigateSession: (String) -> Unit = {},
     onPlainTap: (() -> Unit)? = null,
+    onQuoteClick: (String, String) -> Unit = { _, _ -> },
 ) {
     val colors = LodyTheme.colors
-    var expanded by androidx.compose.runtime.saveable.rememberSaveable(entry.id) { mutableStateOf(false) }
+    var expanded by rememberSaveable(entry.id) { mutableStateOf(false) }
+    var lastQuoteExpandSerial by rememberSaveable(entry.id) { mutableIntStateOf(0) }
+    val quoteExpandTarget = LocalQuoteExpandTarget.current
+    LaunchedEffect(quoteExpandTarget) {
+        if (quoteExpandTarget != null && quoteExpandTarget.first == entry.id && quoteExpandTarget.second != lastQuoteExpandSerial) {
+            lastQuoteExpandSerial = quoteExpandTarget.second
+            if (!expanded) expanded = true
+        }
+    }
     var overflowing by remember(entry.text) { mutableStateOf(false) }
     var menu by remember(entry.id) { mutableStateOf(false) }
+    val highlighted = LocalQuoteHighlightKey.current == entry.id
+    val highlightTint by animateColorAsState(
+        targetValue = if (highlighted) colors.accentSubtle else Color.Transparent,
+        animationSpec = tween(durationMillis = if (highlighted) 180 else 500),
+        label = "quoteHighlight",
+    )
     val agentAuthor = entry.who.agent
     val sourceSession = remember(agentAuthor?.sessionId, currentSessionId, relatedSessions) {
         agentAuthor?.sessionId?.takeIf { it.isNotBlank() && it != currentSessionId }?.let { SessionRelations.target(it, relatedSessions) }
@@ -1055,11 +1192,8 @@ private fun UserTurn(
             .mapIndexedNotNull { index, attachment -> attachment.localPicture(index) }
     }
     var localViewer by rememberSaveable(entry.id) { mutableStateOf<Int?>(null) }
-    // One quote block's full snapshot in a sheet, selectable and copyable.
-    var selecting by remember(entry.id) { mutableStateOf<String?>(null) }
     val segments = remember(entry.text, entry.references, entry.quotes) { MessageQuotes.segments(entry.text, entry.references, entry.quotes) }
     val clipboard = LocalClipboardManager.current
-    selecting?.let { snapshot -> QuoteSnapshotSheet(snapshot) { selecting = null } }
     BoxWithConstraints {
         // iOS measures the whole user label at the width the bubble actually gets; the row's
         // horizontal insets, the avatar and one gap come off the window width first, so a phone
@@ -1071,6 +1205,7 @@ private fun UserTurn(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(highlightTint, RoundedCornerShape(LodyRadius.md))
                 .padding(horizontal = LodySpacing.sm)
                 .padding(top = LodySpacing.lg, bottom = LodySpacing.xl),
             horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm, Alignment.End),
@@ -1227,7 +1362,7 @@ private fun UserTurn(
                                 is MessageQuotes.Segment.Plain -> ReferenceText(segment.text, segment.references, cap, { if (!expanded && it) overflowing = true }, gap)
                                 is MessageQuotes.Segment.Quote -> QuoteSnapshot(
                                     MessageQuotes.preview(segment.snapshot),
-                                    gap.clip(RoundedCornerShape(LodyRadius.sm)).combinedClickable(onClick = { selecting = segment.snapshot }, onLongClick = { menu = true }),
+                                    gap.clip(RoundedCornerShape(LodyRadius.sm)).combinedClickable(onClick = { onQuoteClick(entry.id, segment.snapshot) }, onLongClick = { menu = true }),
                                     maxLines = cap,
                                     linked = true,
                                     onOverflow = { if (!expanded && it) overflowing = true },

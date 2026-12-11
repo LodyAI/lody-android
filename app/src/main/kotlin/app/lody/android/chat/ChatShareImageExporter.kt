@@ -278,13 +278,29 @@ internal object ChatShareImageExporter {
         val diagrams = MermaidDiagrams.get(context)
         val rendered = LinkedHashMap<String, MermaidDiagram>()
         for (message in messages) {
-            if (message.role != "assistant") continue
-            for (block in MarkdownBlockSplitter.split(message.text)) {
-                val source = mermaidSource(block) ?: continue
-                val key = palette.key + source
-                if (key in rendered) continue
-                val diagram = diagrams.cached(source, palette) ?: diagrams.render(source, palette)
-                if (diagram != null) rendered[key] = diagram
+            val markdownTexts = if (message.role == "assistant") {
+                listOf(message.text)
+            } else {
+                message.references
+                    .filter { it.kind == "quote" || it.kind == "message_quote" }
+                    .mapNotNull { ref ->
+                        if (ref.kind == "quote" && ref.label.isNotBlank()) return@mapNotNull ref.label
+                        if (ref.start >= 0 && ref.end <= message.text.length && ref.end > ref.start) {
+                            val slice = message.text.substring(ref.start, ref.end)
+                            (MessageQuotes.snapshotFromBlock(slice) ?: slice).takeIf { it.isNotBlank() }
+                        } else {
+                            ref.label.takeIf { it.isNotBlank() }
+                        }
+                    }
+            }
+            for (markdown in markdownTexts) {
+                for (block in MarkdownBlockSplitter.split(markdown)) {
+                    val source = mermaidSource(block) ?: continue
+                    val key = palette.key + source
+                    if (key in rendered) continue
+                    val diagram = diagrams.cached(source, palette) ?: diagrams.render(source, palette)
+                    if (diagram != null) rendered[key] = diagram
+                }
             }
         }
         return rendered

@@ -80,6 +80,43 @@ class ChatShareImageTest {
     }
 
     @Test
+    fun decodesCloudRuntimeMessageQuoteAndTypedMentions() {
+        val text = "Check @ChatScreen.kt\n\nLine **one**\nLine two\n\nFollow-up"
+        val quoteStart = text.indexOf("Line **one**")
+        val quoteEnd = quoteStart + "Line **one**\nLine two".length
+        val raw = JSONObject(
+            """
+            {
+              "title": "Quoted share",
+              "createdAt": 1731650400000,
+              "messages": [
+                {
+                  "id": "u1",
+                  "role": "user",
+                  "text": "Check @ChatScreen.kt\n\nLine **one**\nLine two\n\nFollow-up",
+                  "references": [
+                    {"start": 6, "end": 20, "kind": "file", "label": "ChatScreen.kt"},
+                    {"start": $quoteStart, "end": $quoteEnd, "kind": "message_quote", "label": "[Line one…]", "quote": "Line **one**\nLine two"}
+                  ],
+                  "estimatedTokens": 18
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+
+        val decoded = RuntimeProtocol.conversationShare(raw)
+        assertEquals(1, decoded.messages.size)
+        assertEquals(
+            listOf(
+                ShareCardReference(6, 20, "mention", "ChatScreen.kt"),
+                ShareCardReference(quoteStart, quoteEnd, "quote", "Line **one**\nLine two"),
+            ),
+            decoded.messages[0].references,
+        )
+    }
+
+    @Test
     fun selectionPreservesChronologicalOrderAndTracksLoadedTranscriptWindow() {
         val data = ConversationShareData(
             messages = listOf(

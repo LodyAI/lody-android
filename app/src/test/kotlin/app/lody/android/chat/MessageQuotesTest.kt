@@ -1,7 +1,9 @@
 package app.lody.android.chat
 
 import app.lody.android.runtime.MessageQuoteCard
+import app.lody.android.runtime.TurnItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class MessageQuotesTest {
@@ -79,5 +81,84 @@ class MessageQuotesTest {
 
     @Test fun collapsedLineCapsKeepContentThatFits() {
         assertEquals(listOf(2, 3), MessageQuotes.collapsedLineCaps(listOf(2, 3)))
+    }
+
+    @Test fun segmentsPreservesMentionsTouchingEdgeWhitespace() {
+        val quoteStart = " @file ".length
+        val text = " @file Quoted passage"
+        val refs = listOf(app.lody.android.runtime.MessageReference(0, 7))
+        val quotes = listOf(app.lody.android.runtime.MessageQuoteBlock(quoteStart, text.length, "Quoted passage"))
+        assertEquals(
+            listOf(
+                MessageQuotes.Segment.Plain(" @file ", listOf(app.lody.android.runtime.MessageReference(0, 7)), comment = false),
+                MessageQuotes.Segment.Quote("Quoted passage"),
+            ),
+            MessageQuotes.segments(text, refs, quotes),
+        )
+    }
+
+    @Test fun findSourceMatchesAssistantFoldedWorkMultiBlockAndSkipsEarlierUserQuotes() {
+        val who = TurnIdentity("User")
+        val finalMarkdown = "First **paragraph** of answer.\n\nFinal visible answer with [a guide](https://example.com)."
+        val foldedItems = listOf(
+            TurnItem.Text("t-early", "Early **progress** note before tool calls."),
+            TurnItem.Tool("tool-1", "read", "Read file", "completed"),
+            TurnItem.Text("t-final", finalMarkdown),
+        )
+        val assistant = ChatEntry.Assistant(
+            id = "a-1",
+            layout = TurnLayout.build("a-1", foldedItems, finished = true),
+            prose = mapOf(
+                "t-early" to MarkdownBlocks(MarkdownBlockSplitter.split("Early **progress** note before tool calls."), streaming = false),
+                "t-final" to MarkdownBlocks(MarkdownBlockSplitter.split(finalMarkdown), streaming = false),
+            ),
+            who = who,
+        )
+        val (userText, quoteBlocks) = MessageQuotes.compose(
+            "Re-asking about the guide",
+            listOf(MessageQuoteCard("q-1", "Final visible answer with a guide", "Check this")),
+        )
+        val user1 = ChatEntry.User("u-1", userText, who, quotes = quoteBlocks)
+        val user2 = ChatEntry.User("u-2", "Second follow-up", who)
+        val entries = listOf<ChatEntry>(assistant, user1, user2)
+
+        // Plain-text quote matches formatted Markdown in block #1 of a-1 (pointing scrollRowKey to
+        // markdown-run #0) and skips u-1's earlier quote block.
+        assertEquals(
+            MessageQuotes.SourceTarget(
+                rowKey = "a-1:content:t-final#1",
+                expandWorkedKey = null,
+                scrollRowKey = "a-1:content:t-final#0",
+            ),
+            MessageQuotes.findSource(entries, beforeEntryId = "u-2", snapshot = "Final visible answer with a guide"),
+        )
+
+        // Cross-paragraph quote highlights the whole markdown run and scrolls to its #0 row.
+        assertEquals(
+            MessageQuotes.SourceTarget(
+                rowKey = "a-1:content:t-final",
+                expandWorkedKey = null,
+                scrollRowKey = "a-1:content:t-final#0",
+            ),
+            MessageQuotes.findSource(
+                entries,
+                beforeEntryId = "u-2",
+                snapshot = "First paragraph of answer.\n\nFinal visible answer with a guide",
+            ),
+        )
+
+        // Passage folded inside "Worked for …" reports its disclosure key so the UI expands it first.
+        assertEquals(
+            MessageQuotes.SourceTarget("a-1:content:t-early#0", expandWorkedKey = "a-1#worked"),
+            MessageQuotes.findSource(entries, beforeEntryId = "u-2", snapshot = "Early progress note before tool calls."),
+        )
+
+        // User prose outside quote blocks still resolves to u-1.
+        assertEquals(
+            MessageQuotes.SourceTarget("u-1", expandWorkedKey = null),
+            MessageQuotes.findSource(entries, beforeEntryId = "u-2", snapshot = "Re-asking about the guide"),
+        )
+
+        assertNull(MessageQuotes.findSource(entries, beforeEntryId = "u-2", snapshot = "Missing passage"))
     }
 }
