@@ -1010,5 +1010,19 @@
       "src/runtime/project-settings.ts"
     ],
     "note": "Selectively mirrors projectSettings (Worktree setup/cleanup scripts, Default MCP server selection, local conversation history sync/import/conflict resolution, and local project removal) from companion lody-ios cloud-runtime changes."
+  },
+  "machineAgentConfig": {
+    "source": "LodyAI/lody-ios #359 (ios-agent-config-rpc, 6583dafb)",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/settings.ts",
+      "src/runtime/agent-config.ts",
+      "src/runtime/machine-rpc.ts",
+      "src/runtime/provider-detail.ts",
+      "src/runtime/provider-machine-change.ts",
+      "src/runtime/provider-settings.ts",
+      "src/runtime/settings.ts"
+    ],
+    "note": "Agent changes go to the machine's machine/agent-config request instead of the shared workspace document. Applied on top of the 83fd3658 snapshot; replace with the merged iOS commit when #359 lands."
   }
 }

@@ -942,6 +942,11 @@
     <string name="settings_agent_delete_title">¿Eliminar %1$s?</string>
     <string name="settings_agent_delete_hint">Esto elimina este proveedor o configuración del equipo. Las conversaciones existentes se conservan.</string>
     <string name="settings_agent_conflict">Este proveedor cambió en otro lugar. Vuelve atrás y actualiza antes de editarlo de nuevo.</string>
+    <string name="settings_agent_not_owner">Solo el propietario de este equipo puede añadir o cambiar sus agentes. Pídeselo o usa un equipo propio.</string>
+    <string name="settings_agent_blocked_outdated">Actualiza Lody en este equipo para gestionar sus agentes. Ejecuta «lody upgrade» allí o actualiza la app de escritorio.</string>
+    <string name="settings_agent_blocked_encrypted">Los agentes de un espacio de trabajo con cifrado de extremo a extremo aún no se pueden cambiar desde esta app. Usa Lody en un ordenador.</string>
+    <string name="settings_agent_offline_write">Este equipo está sin conexión. Sus agentes se guardan allí, así que debe estar en línea para cambiarlos.</string>
+    <string name="settings_agent_invalid_settings">El equipo no aceptó estos ajustes. Revisa los valores e inténtalo de nuevo.</string>
     <string name="settings_agent_write_unknown">No se pudo confirmar el resultado. Vuelve atrás y actualiza para comprobarlo antes de realizar otro cambio.</string>
     <string name="settings_agent_command">Comando</string>
     <string name="settings_agent_arguments">Argumentos</string>

@@ -30,6 +30,7 @@ internal fun ProviderEditorScreen(
     draft: ProviderDraftState,
     catalog: List<ProviderCatalogEntry>,
     canManage: Boolean,
+    canChange: Boolean,
     busy: Boolean,
     error: String?,
     quotas: List<UsageQuota>,
@@ -45,8 +46,10 @@ internal fun ProviderEditorScreen(
 ) {
     val colors = LodyTheme.colors
     val manageable = !draft.isReadOnly
-    val editable = canManage && manageable && !busy && !draft.detailLoading && !draft.detailFailed
-    val canOperate = editable && draft.machine.online && !draft.isNew
+    // Refreshing and signing in need only ownership; changing configuration also needs the machine to accept it.
+    val operable = canManage && manageable && !busy && !draft.detailLoading && !draft.detailFailed
+    val editable = operable && canChange
+    val canOperate = operable && draft.machine.online && !draft.isNew
     val canSave = editable && draft.isValid && draft.hasChanges && (draft.isNew || draft.detail != null)
 
     val modelLabel = stringResource(R.string.settings_agent_model)
@@ -351,7 +354,7 @@ internal fun ProviderEditorScreen(
             }
 
             // 5. Danger zone
-            if (!draft.isNew && manageable) {
+            if (!draft.isNew && manageable && draft.machine.agentBlock == null) {
                 ProviderCardGroup {
                     ProviderNavRow(
                         title = stringResource(R.string.settings_agent_delete),
@@ -432,7 +435,7 @@ private fun ProviderHeaderCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (draft.machine.readOnly) {
+                    if (draft.machine.readOnly && (draft.machine.agentBlock ?: "not-owner") == "not-owner") {
                         Icon(LodyIcons.Lock, null, Modifier.size(12.dp), tint = colors.iconTertiary)
                     }
                 }

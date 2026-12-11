@@ -935,6 +935,11 @@
     <string name="settings_agent_delete_title">Delete %1$s?</string>
     <string name="settings_agent_delete_hint">This removes this provider or setup from the computer. Existing conversations are preserved.</string>
     <string name="settings_agent_conflict">This provider changed elsewhere. Go back and refresh before editing again.</string>
+    <string name="settings_agent_not_owner">Only the owner of this machine can add or change its Agents. Ask them, or use a machine of your own.</string>
+    <string name="settings_agent_blocked_outdated">Update Lody on this machine to manage its Agents. Run “lody upgrade” there, or update the desktop app.</string>
+    <string name="settings_agent_blocked_encrypted">Agents in an end-to-end encrypted workspace can’t be changed from this app yet. Use Lody on a computer.</string>
+    <string name="settings_agent_offline_write">This machine is offline. Its Agents are stored there, so it must be online to change them.</string>
+    <string name="settings_agent_invalid_settings">The machine did not accept these settings. Check the values and try again.</string>
     <string name="settings_agent_write_unknown">The result could not be confirmed. Go back and refresh to check before making another change.</string>
     <string name="settings_agent_command">Command</string>
     <string name="settings_agent_arguments">Arguments</string>

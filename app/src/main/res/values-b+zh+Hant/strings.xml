@@ -891,6 +891,11 @@
     <string name="settings_agent_delete_title">確定要刪除 %1$s 嗎？</string>
     <string name="settings_agent_delete_hint">這會從電腦移除此提供者或設定項目，現有對話將會保留。</string>
     <string name="settings_agent_conflict">此提供者已在其他位置變更，請返回並重新整理後再編輯。</string>
+    <string name="settings_agent_not_owner">只有這台主機的擁有者才能新增或變更其 Agent。請聯絡對方，或使用你自己的主機。</string>
+    <string name="settings_agent_blocked_outdated">請先更新這台主機上的 Lody 才能管理其 Agent。在該處執行「lody upgrade」，或更新桌面應用程式。</string>
+    <string name="settings_agent_blocked_encrypted">端對端加密工作區中的 Agent 目前無法在此 App 中變更。請在電腦上使用 Lody。</string>
+    <string name="settings_agent_offline_write">這台主機已離線。其 Agent 儲存在主機上，必須在線才能變更。</string>
+    <string name="settings_agent_invalid_settings">主機未接受這些設定。請檢查填寫的值後再試。</string>
     <string name="settings_agent_write_unknown">無法確認操作結果，請返回並重新整理確認後，再進行其他變更。</string>
     <string name="settings_agent_command">指令</string>
     <string name="settings_agent_arguments">參數</string>

@@ -891,6 +891,11 @@
     <string name="settings_agent_delete_title">%1$s을(를) 삭제하시겠습니까?</string>
     <string name="settings_agent_delete_hint">이 작업은 컴퓨터에서 해당 프로바이더 또는 설정을 제거합니다. 기존 대화는 보존됩니다.</string>
     <string name="settings_agent_conflict">이 프로바이더가 다른 곳에서 변경되었습니다. 뒤로 이동하여 새로고침한 후 다시 편집하세요.</string>
+    <string name="settings_agent_not_owner">이 기기의 소유자만 에이전트를 추가하거나 변경할 수 있습니다. 소유자에게 요청하거나 본인의 기기를 사용하세요.</string>
+    <string name="settings_agent_blocked_outdated">이 기기의 에이전트를 관리하려면 기기의 Lody를 업데이트하세요. 해당 기기에서 “lody upgrade”를 실행하거나 데스크톱 앱을 업데이트하세요.</string>
+    <string name="settings_agent_blocked_encrypted">종단 간 암호화 워크스페이스의 에이전트는 아직 이 앱에서 변경할 수 없습니다. 컴퓨터에서 Lody를 사용하세요.</string>
+    <string name="settings_agent_offline_write">이 기기는 오프라인입니다. 에이전트는 기기에 저장되므로 변경하려면 온라인이어야 합니다.</string>
+    <string name="settings_agent_invalid_settings">기기가 이 설정을 받아들이지 않았습니다. 값을 확인한 후 다시 시도하세요.</string>
     <string name="settings_agent_write_unknown">결과를 확인할 수 없습니다. 다른 변경을 하기 전에 뒤로 이동하여 새로고침해 확인하세요.</string>
     <string name="settings_agent_command">명령어</string>
     <string name="settings_agent_arguments">인수</string>

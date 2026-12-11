@@ -78,6 +78,8 @@ internal class AgentSettingsState(private val service: AgentProviderService, pri
         finally { busy = false }
     }
     fun canManage(machine: ProviderMachine?) = live && !busy && machine?.canManage == true
+    /** Adding, editing and removing Agents or their setups; the machine may refuse these though it is online. */
+    fun canChange(machine: ProviderMachine?) = live && !busy && machine?.canChange == true
     suspend fun perform(action: ProviderAction): Boolean {
         if (busy || !live || action == ProviderAction.List) return false
         val machineId = when (action) {
@@ -88,7 +90,8 @@ internal class AgentSettingsState(private val service: AgentProviderService, pri
             is ProviderAction.DeleteSetup -> action.setup.machineId
             ProviderAction.List, is ProviderAction.ListMachine -> return false
         }
-        if (!canManage(snapshot?.machines?.find { it.id == machineId })) return false
+        val target = snapshot?.machines?.find { it.id == machineId }
+        if (!(if (action is ProviderAction.Refresh) canManage(target) else canChange(target))) return false
         if (!operations.tryLock()) return false
         busy = true; error = null
         val previous = snapshot
