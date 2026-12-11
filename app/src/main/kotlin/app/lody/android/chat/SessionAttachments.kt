@@ -59,9 +59,155 @@ fun interface AttachmentUploader {
  * 2048); files up to 100 MiB upload whole, or in 16 MiB parts above that (aborted on failure).
  * Nothing is retried: a failed upload fails the send before any turn is written.
  */
-internal class SessionAttachmentUploads(private val resolver: ContentResolver) {
+internal class SessionAttachmentUploads(
+    private val resolver: ContentResolver,
+    private val encryptedHttp: app.lody.android.e2ee.EncryptedAttachmentHttp = app.lody.android.e2ee.EncryptedAttachmentHttp(),
+) {
     private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).writeTimeout(120, TimeUnit.SECONDS).build()
+
+    /**
+     * Mode-isolated attachment upload:
+     * - `PLAINTEXT`: uploads unencrypted bytes with the verified account bearer.
+     * - `E2EE`: requires verified readiness and scoped attachment token, encrypts 4 MiB AES-256-GCM
+     *   chunks client-side (`lody-encrypted-attachment-v1`), and never sends plaintext bytes.
+     * - `UNKNOWN`: fails closed.
+     */
+    suspend fun uploadForWorkspace(
+        mode: app.lody.android.auth.WorkspaceContentMode,
+        workspace: String,
+        session: String,
+        items: List<PendingAttachment>,
+        plaintextTokenProvider: suspend () -> String,
+        e2eeReady: () -> Boolean,
+        pins: app.lody.android.auth.WorkspaceModePins?,
+        attachmentTokenProvider: suspend (forceRefresh: Boolean) -> String?,
+    ): List<JSONObject> = when (mode) {
+        app.lody.android.auth.WorkspaceContentMode.PLAINTEXT ->
+            upload(plaintextTokenProvider(), workspace, session, items)
+        app.lody.android.auth.WorkspaceContentMode.E2EE -> {
+            if (!e2eeReady()) throw AttachmentFailure("e2ee_locked")
+            uploadEncrypted(workspace, session, items, pins, attachmentTokenProvider)
+        }
+        app.lody.android.auth.WorkspaceContentMode.UNKNOWN ->
+            throw AttachmentFailure("workspace_mode_unconfirmed")
+    }
+
+    private suspend fun uploadEncrypted(
+        workspace: String,
+        session: String,
+        items: List<PendingAttachment>,
+        pins: app.lody.android.auth.WorkspaceModePins?,
+        attachmentTokenProvider: suspend (forceRefresh: Boolean) -> String?,
+    ): List<JSONObject> = withContext(Dispatchers.IO) {
+        if (items.size > 16 || items.count { it.image } > 8 || items.count { !it.image } > 8) {
+            throw AttachmentFailure("limit")
+        }
+        items.map { item ->
+            coroutineContext.ensureActive()
+            if (item.image) uploadEncryptedImage(workspace, session, item, pins, attachmentTokenProvider)
+            else uploadEncryptedFile(workspace, session, item, pins, attachmentTokenProvider)
+        }
+    }
+
+    private suspend fun uploadEncryptedImage(
+        workspace: String,
+        session: String,
+        item: PendingAttachment,
+        pins: app.lody.android.auth.WorkspaceModePins?,
+        attachmentTokenProvider: suspend (forceRefresh: Boolean) -> String?,
+    ): JSONObject {
+        var name = item.name
+        val type: String
+        var width: Int? = null
+        var height: Int? = null
+        val bytes: ByteArray
+        val directMime = directImageMime(item.mime, item.name)
+        if (directMime != null && item.size in 1..IMAGE_LIMIT) {
+            bytes = read(item.uri, IMAGE_LIMIT)
+            type = directMime
+        } else {
+            val bitmap = LocalAttachmentImages.decodeBitmap(resolver, item.uri, 2048)
+                ?: throw AttachmentFailure("image_read")
+            width = bitmap.width
+            height = bitmap.height
+            bytes = try {
+                ByteArrayOutputStream().use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                    out.toByteArray()
+                }
+            } finally {
+                bitmap.recycle()
+            }
+            type = "image/jpeg"
+            name = name.substringBeforeLast('.', name) + ".jpg"
+        }
+        if (bytes.isEmpty()) throw AttachmentFailure("empty")
+        if (bytes.size > IMAGE_LIMIT) throw AttachmentFailure("image_too_large")
+        val outcome = try {
+            encryptedHttp.uploadEncryptedStream(
+                workspaceId = workspace,
+                sessionId = session,
+                kind = app.lody.android.e2ee.E2eeAttachmentManifest.Kind.IMAGE,
+                fileName = name,
+                mimeType = type,
+                sizeBytes = bytes.size.toLong(),
+                inputProvider = { bytes.inputStream() },
+                pins = pins,
+                tokenProvider = attachmentTokenProvider,
+            )
+        } finally {
+            bytes.fill(0)
+        }
+        val firstPartId = outcome.manifest.parts.firstOrNull() ?: throw AttachmentFailure("invalid_response")
+        return JSONObject()
+            .put("type", "image")
+            .put("imageId", firstPartId)
+            .put("mimeType", type)
+            .put("fileName", name)
+            .put("sizeBytes", outcome.manifest.sizeBytes)
+            .put("transport", "r2")
+            .put("encryption", outcome.manifest.toJson())
+            .apply {
+                width?.let { put("width", it) }
+                height?.let { put("height", it) }
+            }
+    }
+
+    private suspend fun uploadEncryptedFile(
+        workspace: String,
+        session: String,
+        item: PendingAttachment,
+        pins: app.lody.android.auth.WorkspaceModePins?,
+        attachmentTokenProvider: suspend (forceRefresh: Boolean) -> String?,
+    ): JSONObject {
+        if (item.size <= 0) throw AttachmentFailure("empty")
+        if (item.size > FILE_LIMIT) throw AttachmentFailure("too_large")
+        val prefix = open(item.uri).use { readUpTo(it, 8192) }
+        val mime = item.mime.ifBlank { "application/octet-stream" }
+        val outcome = encryptedHttp.uploadEncryptedStream(
+            workspaceId = workspace,
+            sessionId = session,
+            kind = app.lody.android.e2ee.E2eeAttachmentManifest.Kind.FILE,
+            fileName = item.name,
+            mimeType = mime,
+            sizeBytes = item.size,
+            inputProvider = { open(item.uri) },
+            pins = pins,
+            tokenProvider = attachmentTokenProvider,
+        )
+        val firstPartId = outcome.manifest.parts.firstOrNull() ?: throw AttachmentFailure("invalid_response")
+        return JSONObject()
+            .put("type", "file")
+            .put("fileId", firstPartId)
+            .put("fileName", item.name)
+            .put("mimeType", mime)
+            .put("sizeBytes", outcome.manifest.sizeBytes)
+            .put("sha256", outcome.sha256Hex)
+            .put("textPreview", textPreview(prefix))
+            .put("transport", "r2")
+            .put("encryption", outcome.manifest.toJson())
+    }
 
     suspend fun upload(token: String, workspace: String, session: String, items: List<PendingAttachment>): List<JSONObject> = withContext(Dispatchers.IO) {
         if (items.size > 16 || items.count { it.image } > 8 || items.count { !it.image } > 8) throw AttachmentFailure("limit")

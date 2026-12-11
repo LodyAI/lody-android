@@ -70,6 +70,15 @@ import app.lody.android.auth.AuthState
 import app.lody.android.catalog.CatalogState
 import app.lody.android.catalog.ConnectionPhase
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.e2ee.E2eePendingInvite
+import app.lody.android.e2ee.E2eeWorkspaceState
+import app.lody.android.e2ee.E2eeWorkspaceStateKind
+import app.lody.android.e2ee.join.E2eeCheckpointReplaceScreen
+import app.lody.android.e2ee.join.E2eeInviteJoinScreen
+import app.lody.android.e2ee.join.E2eeInviteLinks
+import app.lody.android.e2ee.pairing.E2eePairingLinks
+import app.lody.android.e2ee.pairing.E2eePairingRole
+import app.lody.android.e2ee.pairing.E2eePairingScreen
 import app.lody.android.today.TodayDateHelper
 import app.lody.android.today.TodayDeepLink
 import app.lody.android.today.TodayExternalTarget
@@ -78,24 +87,49 @@ import app.lody.android.today.appendSessionToLocalToday
 /** Launcher: sign-in when there is no account, otherwise the Home chat list. Reads app-owned state only. */
 class HomeActivity : ComponentActivity() {
     private var pushIntent by mutableStateOf<Intent?>(null)
+    // Display-only invite metadata keyed by inviteId (never persists secrets to disk/SavedStateHandle).
+    private var pendingInviteHints by mutableStateOf<Map<String, Pair<String?, String?>>>(emptyMap())
     private val notificationPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
         (application as LodyApplication).notifications.refresh()
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        ingestSessionLinkIntent(intent)
+        ingestIncomingLinkIntent(intent)
         pushIntent = intent
     }
 
-    private fun ingestSessionLinkIntent(incoming: Intent?) {
+    private fun ingestIncomingLinkIntent(incoming: Intent?) {
         if (incoming?.action != Intent.ACTION_VIEW) return
         val raw = incoming.dataString ?: return
+        val e2eeStore = (application as LodyApplication).e2eeStore
+
+        E2eeInviteLinks.parse(raw)?.let { invite ->
+            if (invite.workspaceNameHint != null || invite.inviterHint != null || invite.workspaceSlug != null) {
+                val label = invite.workspaceNameHint ?: invite.workspaceSlug
+                pendingInviteHints = pendingInviteHints + (invite.inviteId to (label to invite.inviterHint))
+            }
+            e2eeStore.receivePendingInvite(
+                workspaceId = invite.workspaceId ?: invite.workspaceSlug,
+                inviteId = invite.inviteId,
+                offerJson = invite.offerJson,
+                secret = invite.secret,
+            )
+            incoming.data = null
+            return
+        }
+
+        E2eePairingLinks.parseDeepLink(raw)?.let { pairing ->
+            e2eeStore.receivePendingPairing(pairing.code)
+            incoming.data = null
+            return
+        }
+
         val parsed = SessionAppLinks.parse(raw)
         if (parsed != null) {
             (application as LodyApplication).pendingSessionLinks.value = parsed
             incoming.data = null
-        } else if (SessionAppLinks.isWebFallbackCandidate(raw)) {
+        } else if (TodayDateHelper.parseDeepLink(raw) == null && SessionAppLinks.isWebFallbackCandidate(raw)) {
             incoming.data = null
             openInExternalBrowser(raw)
         }
@@ -127,7 +161,7 @@ class HomeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) ingestSessionLinkIntent(intent)
+        if (savedInstanceState == null) ingestIncomingLinkIntent(intent)
         pushIntent = intent
         val app = application as LodyApplication
         val auth = app.account.state.value
@@ -174,10 +208,40 @@ class HomeActivity : ComponentActivity() {
                 val user = account.account
                 val pushClick by app.notifications.click.collectAsState()
                 val pendingSessionLink by app.pendingSessionLinks.collectAsState()
+                val e2eeStates by app.e2eeStore.states.collectAsState()
+                val pendingInvite by app.e2eeStore.pendingInvite.collectAsState()
+                val pendingPairing by app.e2eeStore.pendingPairing.collectAsState()
                 val activityScope = rememberCoroutineScope()
                 val routeSnackbar = remember { SnackbarHostState() }
                 var pendingTodayDeepLink by remember { mutableStateOf<TodayDeepLink?>(null) }
                 var externalTodayTarget by remember { mutableStateOf<TodayExternalTarget?>(null) }
+                // Held strictly in-memory (`remember`, never `rememberSaveable`) so `#s=` and pairing codes never touch SavedStateHandle.
+                var activeE2eeFlow by remember(user?.id) { mutableStateOf<E2eeFlowDestination?>(null) }
+                LaunchedEffect(pendingInvite, account.verified, user?.id) {
+                    if (!account.verified || user == null) return@LaunchedEffect
+                    if (pendingInvite == null) return@LaunchedEffect
+                    val invite = app.e2eeStore.consumePendingInvite() ?: return@LaunchedEffect
+                    val hints = pendingInviteHints[invite.inviteId]
+                    pendingInviteHints = pendingInviteHints - invite.inviteId
+                    activeE2eeFlow = E2eeFlowDestination.InviteJoin(
+                        invite = invite,
+                        workspaceLabel = hints?.first ?: invite.workspaceId,
+                        inviterHint = hints?.second,
+                    )
+                }
+                LaunchedEffect(pendingPairing, account.verified, user?.id, catalog.workspace?.id) {
+                    if (!account.verified || user == null) return@LaunchedEffect
+                    if (pendingPairing == null) return@LaunchedEffect
+                    val pairing = app.e2eeStore.consumePendingPairing() ?: return@LaunchedEffect
+                    val targetWsId = catalog.workspace?.id
+                        ?: user.workspaces.firstOrNull { it.contentMode == WorkspaceContentMode.E2EE }?.id
+                        ?: user.workspaces.firstOrNull()?.id.orEmpty()
+                    activeE2eeFlow = E2eeFlowDestination.Pairing(
+                        workspaceId = targetWsId,
+                        role = E2eePairingRole.Approver,
+                        prefilledCode = pairing.code,
+                    )
+                }
                 fun showSessionRouteFailure(failure: SessionRouteFailure, fallbackUrl: String?) {
                     val message = when (failure) {
                         SessionRouteFailure.ENCRYPTED_WORKSPACE -> getString(R.string.workspace_e2ee_unsupported)
@@ -511,6 +575,12 @@ class HomeActivity : ComponentActivity() {
                         projectVisibility = LiveProjectVisibilityService(app.account),
                         projectSettings = RuntimeProjectSettingsService(app.runtimeOwner),
                         usage = LiveUsageService(app.account),
+                        e2eeStore = app.e2eeStore,
+                        e2eeExtendedGateway = app.e2eeStore.extendedGateway,
+                        passkeyBridge = app.passkeyBridge,
+                        accountController = app.account,
+                        workspaceBilling = app.workspaceBilling,
+                        onSelectWorkspace = { app.cloud.select(it) },
                     )
                 }
                 val latestOpenCreateWorkspace by rememberUpdatedState {
@@ -530,6 +600,57 @@ class HomeActivity : ComponentActivity() {
                         NativeSignInScreen(account, app.account, this@HomeActivity)
                     } else {
                     val workspace = catalog.workspace
+                    val activeE2eeState = workspace?.takeIf { it.contentMode == WorkspaceContentMode.E2EE }?.let { ws ->
+                        e2eeStates[ws.id] ?: E2eeWorkspaceState(ws.id, E2eeWorkspaceStateKind.LOCKED)
+                    }
+                    LaunchedEffect(workspace?.id, activeE2eeState?.kind) {
+                        if (workspace?.contentMode == WorkspaceContentMode.E2EE &&
+                            activeE2eeState != null &&
+                            !activeE2eeState.kind.allowsContent &&
+                            selectedId != null
+                        ) {
+                            inspectorController.closeAll()
+                            selectedId = null
+                        }
+                    }
+                    val onE2eeUnlockRecovery: () -> Unit = {
+                        workspace?.let { ws ->
+                            app.e2eeStore.requestUnlock(ws.id)
+                            overlaySidebarOpen = false
+                            activeE2eeFlow = null
+                            if (regularLayout != null) {
+                                activeModal = RegularModal.Settings(SettingsPage.RecoveryVault)
+                            } else {
+                                activeModal = null
+                                selectedId = null
+                                homeTab = HomeTab.Settings
+                                compactSettingsPage = SettingsPage.RecoveryVault
+                            }
+                        }
+                    }
+                    val onE2eePairDevice: (E2eePairingRole) -> Unit = { role ->
+                        workspace?.let { ws ->
+                            activeModal = null
+                            overlaySidebarOpen = false
+                            activeE2eeFlow = E2eeFlowDestination.Pairing(ws.id, role)
+                        }
+                    }
+                    val onE2eeReplaceCheckpoint: () -> Unit = {
+                        workspace?.let { ws ->
+                            activeModal = null
+                            overlaySidebarOpen = false
+                            activeE2eeFlow = E2eeFlowDestination.CheckpointReplace(ws.id, ws.name)
+                        }
+                    }
+                    val onE2eeRetry: () -> Unit = {
+                        workspace?.let { ws ->
+                            if (ws.contentMode == WorkspaceContentMode.UNKNOWN) {
+                                app.account.refreshWorkspaceModes()
+                            } else {
+                                app.cloud.select(ws)
+                            }
+                        }
+                    }
                     val memberMap = members + listOfNotNull(user.let { it.id to (members[it.id] ?: WorkspaceMember(it.id, it.name, it.image)) }).toMap()
                     val homeUiState = uiState(account, catalog).copy(members = memberMap)
                     val readOnly = members[user.id]?.readOnly == true
@@ -698,6 +819,7 @@ class HomeActivity : ComponentActivity() {
                         TodayHostEnv(
                             scope = activeScope,
                             workspace = workspace,
+                            e2eeState = activeE2eeState,
                             placeholder = homeUiState.placeholder,
                             snapshot = catalog.snapshot,
                             members = memberMap,
@@ -710,13 +832,24 @@ class HomeActivity : ComponentActivity() {
                             onSubmitConvertedTask = { req ->
                                 activeScope?.let { app.sessionOutbox.submitCreation(it, req) }
                             },
+                            onE2eeUnlockRecovery = onE2eeUnlockRecovery,
+                            onE2eePairDevice = onE2eePairDevice,
+                            onE2eeReplaceCheckpoint = onE2eeReplaceCheckpoint,
+                            onE2eeRetry = onE2eeRetry,
                         ),
                     )
                     val regularTodayPane = remember(user.id, workspace?.id) {
                         movableContentOf<TodaySlotArgs> { args ->
                             val env = latestTodayEnv
                             when (env.workspace?.contentMode) {
-                                WorkspaceContentMode.E2EE -> TodayE2eeLockScreen()
+                                WorkspaceContentMode.E2EE -> TodayE2eeLockScreen(
+                                    e2eeState = env.e2eeState ?: E2eeWorkspaceState(env.workspace.id, E2eeWorkspaceStateKind.LOCKED),
+                                    workspaceName = env.workspace.name,
+                                    onUnlockWithRecovery = env.onE2eeUnlockRecovery,
+                                    onPairDevice = { env.onE2eePairDevice(E2eePairingRole.Requester) },
+                                    onReplaceCheckpoint = env.onE2eeReplaceCheckpoint,
+                                    onRetry = env.onE2eeRetry,
+                                )
                                 WorkspaceContentMode.PLAINTEXT -> env.scope?.let { scope ->
                                     TodayTabHost(
                                         scope = scope,
@@ -801,6 +934,59 @@ class HomeActivity : ComponentActivity() {
                                 externalTodayTarget = if (hostMode is HomeListHostMode.RegularSidebar) null else externalTodayTarget,
                                 onConsumedExternalTodayTarget = { externalTodayTarget = null },
                                 hostMode = hostMode,
+                                e2eeWorkspaceState = activeE2eeState,
+                                onE2eeUnlockRecovery = onE2eeUnlockRecovery,
+                                onE2eePairDevice = onE2eePairDevice,
+                                onE2eeReplaceCheckpoint = onE2eeReplaceCheckpoint,
+                                onE2eeRetry = onE2eeRetry,
+                            )
+                        }
+                    }
+
+                    val renderE2eeFlow: @Composable (E2eeFlowDestination) -> Unit = { flow ->
+                        when (flow) {
+                            is E2eeFlowDestination.Pairing -> E2eePairingScreen(
+                                store = app.e2eeStore,
+                                workspaceId = flow.workspaceId,
+                                workspaces = user.workspaces,
+                                initialRole = flow.role,
+                                initialPairingCode = flow.prefilledCode,
+                                onBack = { activeE2eeFlow = null },
+                                onCompleted = { completedWsId ->
+                                    activeE2eeFlow = null
+                                    user.workspaces.firstOrNull { it.id == completedWsId }?.let { app.cloud.select(it) }
+                                },
+                            )
+                            is E2eeFlowDestination.InviteJoin -> E2eeInviteJoinScreen(
+                                store = app.e2eeStore,
+                                invite = flow.invite,
+                                workspaceLabel = flow.workspaceLabel,
+                                inviterHint = flow.inviterHint,
+                                onClose = { activeE2eeFlow = null },
+                                onOpenWorkspace = { joinedWsId ->
+                                    activeE2eeFlow = null
+                                    user.workspaces.firstOrNull { it.id == joinedWsId }?.let { app.cloud.select(it) }
+                                        ?: app.account.restore()
+                                },
+                            )
+                            is E2eeFlowDestination.CheckpointReplace -> E2eeCheckpointReplaceScreen(
+                                store = app.e2eeStore,
+                                workspaceId = flow.workspaceId,
+                                workspaceName = flow.workspaceName,
+                                onBack = { activeE2eeFlow = null },
+                                onStartPairing = {
+                                    activeE2eeFlow = E2eeFlowDestination.Pairing(
+                                        workspaceId = flow.workspaceId,
+                                        role = E2eePairingRole.Requester,
+                                    )
+                                },
+                                onOpenRecovery = {
+                                    activeE2eeFlow = null
+                                    onE2eeUnlockRecovery()
+                                },
+                                onIdentityReset = { resetWsId ->
+                                    app.runtimeOwner.lockE2ee(resetWsId, "checkpoint_replace")
+                                },
                             )
                         }
                     }
@@ -916,6 +1102,11 @@ class HomeActivity : ComponentActivity() {
                                                 onSelectWorkspace = onSelectWorkspaceAction,
                                                 onOpenScheduleEditor = { activeModal = RegularModal.ScheduleEditor(it) },
                                                 onOpenSession = { sid -> openConversation(sid) },
+                                                e2eeWorkspaceState = activeE2eeState,
+                                                onE2eeUnlockRecovery = onE2eeUnlockRecovery,
+                                                onE2eePairDevice = onE2eePairDevice,
+                                                onE2eeReplaceCheckpoint = onE2eeReplaceCheckpoint,
+                                                onE2eeRetry = onE2eeRetry,
                                             )
                                             else -> DetailPlaceholder(
                                                 sidebarToggle = mainSidebarToggle,
@@ -964,9 +1155,15 @@ class HomeActivity : ComponentActivity() {
                             }
                             null -> Unit
                         }
+                        activeE2eeFlow?.let { flow ->
+                            RegularModalContainer(onDismiss = { activeE2eeFlow = null }, maxWidth = 600.dp) {
+                                renderE2eeFlow(flow)
+                            }
+                        }
                     } else {
                         val route = when {
                             selectedId != null -> selectedId!!
+                            activeE2eeFlow != null -> "e2ee-flow"
                             activeModal is RegularModal.CreateSession -> "create"
                             activeModal is RegularModal.CreateWorkspace -> "create-workspace"
                             else -> "home"
@@ -981,6 +1178,8 @@ class HomeActivity : ComponentActivity() {
                                 if (open != null) {
                                     if (draftTab?.id == open) draftTab = null
                                     selectedId = null
+                                } else if (activeE2eeFlow != null) {
+                                    activeE2eeFlow = null
                                 } else activeModal = null
                             },
                         )
@@ -989,7 +1188,7 @@ class HomeActivity : ComponentActivity() {
                             transitionSpec = { pushTransition(popping = targetState == "home") },
                             label = "session-navigation",
                         ) { destination ->
-                            val id = destination.takeUnless { it == "create" || it == "create-workspace" || it == "home" }
+                            val id = destination.takeUnless { it == "create" || it == "create-workspace" || it == "e2ee-flow" || it == "home" }
                             if (id != null && workspace != null) {
                                 conversationPane(
                                     ConversationSlotArgs(
@@ -998,6 +1197,8 @@ class HomeActivity : ComponentActivity() {
                                         horizontalSides = WindowInsetsSides.Horizontal,
                                     ),
                                 )
+                            } else if (destination == "e2ee-flow") {
+                                activeE2eeFlow?.let { renderE2eeFlow(it) }
                             } else if (destination == "create" && workspace != null) {
                                 // Like web, new session is its own full screen over Home; back returns.
                                 renderCreateSession(workspace)
@@ -1146,6 +1347,7 @@ private data class ConversationSlotArgs(
 private class TodayHostEnv(
     val scope: RuntimeScope?,
     val workspace: app.lody.android.auth.Workspace?,
+    val e2eeState: E2eeWorkspaceState?,
     val placeholder: String,
     val snapshot: app.lody.android.runtime.CatalogSnapshot?,
     val members: Map<String, WorkspaceMember>,
@@ -1156,7 +1358,30 @@ private class TodayHostEnv(
     val onToggleSessionRead: (String, Boolean) -> Unit,
     val onOpenSession: (String) -> Unit,
     val onSubmitConvertedTask: (app.lody.android.runtime.CreateRequest) -> Unit,
+    val onE2eeUnlockRecovery: () -> Unit,
+    val onE2eePairDevice: (E2eePairingRole) -> Unit,
+    val onE2eeReplaceCheckpoint: () -> Unit,
+    val onE2eeRetry: () -> Unit,
 )
+
+private sealed interface E2eeFlowDestination {
+    data class Pairing(
+        val workspaceId: String,
+        val role: E2eePairingRole,
+        val prefilledCode: String? = null,
+    ) : E2eeFlowDestination
+
+    data class InviteJoin(
+        val invite: E2eePendingInvite,
+        val workspaceLabel: String?,
+        val inviterHint: String?,
+    ) : E2eeFlowDestination
+
+    data class CheckpointReplace(
+        val workspaceId: String,
+        val workspaceName: String?,
+    ) : E2eeFlowDestination
+}
 
 /** Minimal slot-specific parameters for the movable Today host shared between pinned and unpinned slots. */
 @Immutable

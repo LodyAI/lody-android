@@ -14,8 +14,12 @@ window = "1.5.0"
 reorderable = "3.1.0"
 okhttp = "5.2.1"
 coil = "3.6.3"
+jna = "5.16.0"
+camerax = "1.4.2"
+zxingCore = "3.5.3"
 
 [libraries]
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 credentials = { module = "androidx.credentials:credentials", version = "1.5.0" }
 credentials-play = { module = "androidx.credentials:credentials-play-services-auth", version = "1.5.0" }
 googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version = "1.1.1" }
@@ -51,6 +55,13 @@ compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeB
 compose-runtime = { module = "androidx.compose.runtime:runtime" }
 compose-material3 = { module = "androidx.compose.material3:material3", version.ref = "material3" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
+compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+camerax-core = { module = "androidx.camera:camera-core", version.ref = "camerax" }
+camerax-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
+camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
+camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxingCore" }
 reorderable = { module = "sh.calvin.reorderable:reorderable", version.ref = "reorderable" }
 junit = { module = "junit:junit", version = "4.13.2" }
 robolectric = { module = "org.robolectric:robolectric", version = "4.15.1" }

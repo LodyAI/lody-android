@@ -15,3 +15,7 @@ node_modules/
 # Local acceptance evidence and generated reports
 verification/evidence/
 verification/reports/
+
+# Prebuilt Rust UniFFI shared libraries (built via scripts/build-rust-uniffi.sh)
+app/src/main/jniLibs/**/*.so
+app/src/main/jniLibs/**/*.a

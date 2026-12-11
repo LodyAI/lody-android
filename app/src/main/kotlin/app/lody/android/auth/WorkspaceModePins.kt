@@ -34,12 +34,38 @@ internal class WorkspaceModePins(private val file: File? = null, private val wri
         if (id in encrypted) return@synchronized WorkspaceContentMode.E2EE
         try { current(id, retained()) } catch (_: Exception) { WorkspaceContentMode.UNKNOWN }
     }
+    /** True for classified workspaces admitted to the data runtime (`PLAINTEXT` or `E2EE`); `UNKNOWN` fails closed. */
+    fun allowsRuntime(id: String): Boolean = when (mode(id)) {
+        WorkspaceContentMode.PLAINTEXT, WorkspaceContentMode.E2EE -> true
+        WorkspaceContentMode.UNKNOWN -> false
+    }
+    /** True strictly for `PLAINTEXT` workspaces (caches, Today, Live Activities, plaintext endpoints). */
+    fun allowsPlaintextOnlyFeature(id: String): Boolean = mode(id) == WorkspaceContentMode.PLAINTEXT
+    fun requireRuntimeAllowed(id: String) {
+        if (!allowsRuntime(id)) throw AuthFailure("workspace_mode_unconfirmed")
+    }
+    fun requirePlaintext(id: String) {
+        when (mode(id)) {
+            WorkspaceContentMode.PLAINTEXT -> Unit
+            WorkspaceContentMode.E2EE -> throw AuthFailure("workspace_e2ee_unsupported")
+            WorkspaceContentMode.UNKNOWN -> throw AuthFailure("workspace_mode_unconfirmed")
+        }
+    }
+    fun genesisHash(id: String): String? = synchronized(lock) {
+        val raw = try { retained()[id] } catch (_: Exception) { null } ?: return@synchronized null
+        if (!raw.startsWith("e2ee:")) return@synchronized null
+        raw.removePrefix("e2ee:").takeIf { it.isNotEmpty() }
+    }
     fun observe(id: String, mode: WorkspaceContentMode, genesis: String? = null): WorkspaceContentMode = synchronized(lock) {
         if (mode == WorkspaceContentMode.E2EE) { encrypted.add(id); verifiedPlaintext.remove(id) }
         val values = retained()
         if (mode == WorkspaceContentMode.E2EE) {
             val pins = values.filterValues { it != "plaintext" }.toMutableMap()
-            pins.putIfAbsent(id, "e2ee:" + (genesis ?: ""))
+            val normalizedGenesis = genesis.orEmpty()
+            val existing = pins[id]
+            if (existing == null || (existing == "e2ee:" && normalizedGenesis.isNotEmpty())) {
+                pins[id] = "e2ee:$normalizedGenesis"
+            }
             if (file != null) write(file, JSONObject(pins as Map<*, *>).toString())
             return@synchronized WorkspaceContentMode.E2EE
         }
