@@ -511,6 +511,11 @@ class HomeActivity : ComponentActivity() {
                         projectVisibility = LiveProjectVisibilityService(app.account),
                         projectSettings = RuntimeProjectSettingsService(app.runtimeOwner),
                         usage = LiveUsageService(app.account),
+                        e2eeStore = app.e2eeStore,
+                        passkeyBridge = app.passkeyBridge,
+                        accountController = app.account,
+                        workspaceBilling = app.workspaceBilling,
+                        onSelectWorkspace = { app.cloud.select(it) },
                     )
                 }
                 val latestOpenCreateWorkspace by rememberUpdatedState {

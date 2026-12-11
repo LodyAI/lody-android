@@ -1,0 +1,223 @@
+package app.lody.android.e2ee.settings
+
+import android.app.Application
+import app.lody.android.auth.WorkspaceModePins
+import app.lody.android.e2ee.E2eeApprovalState
+import app.lody.android.e2ee.E2eeAttachmentToken
+import app.lody.android.e2ee.E2eeCommandGateway
+import app.lody.android.e2ee.E2eeCreateVaultRequest
+import app.lody.android.e2ee.E2eeCreateVaultResult
+import app.lody.android.e2ee.E2eeDeviceInfo
+import app.lody.android.e2ee.E2eeMachineOffer
+import app.lody.android.e2ee.E2eeMemberSecurityInfo
+import app.lody.android.e2ee.E2eePairingCodeResult
+import app.lody.android.e2ee.E2eePairingSubmitResult
+import app.lody.android.e2ee.E2eePendingInvite
+import app.lody.android.e2ee.E2eePendingJoinRequest
+import app.lody.android.e2ee.E2eeRecoveryVaultSummary
+import app.lody.android.e2ee.E2eeRotationState
+import app.lody.android.e2ee.E2eeSessionStore
+import app.lody.android.e2ee.E2eeWorkspaceState
+import app.lody.android.e2ee.E2eeWorkspaceStateKind
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [34])
+class SecuritySettingsStateHolderTest {
+
+    @Test
+    fun safetyNumber64CharFormatterAndComparatorHandleGroupsAndQrPayloads() {
+        val code64 = "1234567890abcdef".repeat(4)
+        val rows = SafetyNumberFormatter.formatGroupedRows(code64)
+        assertEquals(4, rows.size)
+        assertTrue(rows.all { it.size == 4 && it.all { g -> g.length == 4 } })
+
+        assertEquals(SafetyNumberComparison.Empty, SafetyNumberFormatter.compare(code64, "   "))
+        assertEquals(
+            SafetyNumberComparison.Incomplete(8, 64),
+            SafetyNumberFormatter.compare(code64, "1234 5678"),
+        )
+        assertEquals(
+            SafetyNumberComparison.Match,
+            SafetyNumberFormatter.compare(code64, "lody://verify?safetyNumber=$code64"),
+        )
+        assertEquals(
+            SafetyNumberComparison.Match,
+            SafetyNumberFormatter.compare(code64, """{"safetyNumber":"${code64.uppercase()}"}"""),
+        )
+        assertEquals(
+            SafetyNumberComparison.Mismatch,
+            SafetyNumberFormatter.compare(code64, "0".repeat(64)),
+        )
+    }
+
+    @Test
+    fun lastPersonalDeviceRevocationEnforcesTwoStepHighRiskConfirmationAndTriggersD3Lock() = runTest {
+        val store = E2eeSessionStore(WorkspaceModePins())
+        val gateway = FakeSecurityGateway()
+        store.commandGateway = gateway
+        store.applyState(
+            E2eeWorkspaceState(
+                workspaceId = "ws-1",
+                kind = E2eeWorkspaceStateKind.READY,
+                genesisHash = "gen-1",
+                epoch = 3,
+                deviceId = "dev-phone",
+                safetyNumber = "a".repeat(64),
+            ),
+        )
+
+        val phone = E2eeDeviceInfo("dev-phone", "Pixel 9", "android", isCurrentDevice = true, isMachine = false, safetyNumber = "a".repeat(64))
+        val desktop = E2eeDeviceInfo("dev-mac", "Mac Studio", "darwin", isCurrentDevice = false, isMachine = true, safetyNumber = "b".repeat(64))
+        gateway.devices = mutableListOf(phone, desktop)
+
+        val holder = SecuritySettingsStateHolder(store, "ws-1") { gateway }
+        holder.refreshAll()
+
+        // Machine revocation only needs standard single-step confirmation.
+        holder.requestDeviceRevoke(desktop, gateway.devices)
+        assertTrue(holder.revokeDialogState is DeviceRevokeDialogState.StandardConfirm)
+        holder.dismissRevokeDialog()
+
+        // Last active personal device (even though a machine exists!) requires 2-stage high-risk confirmation.
+        assertTrue(DeviceRevocationPolicy.isLastPersonalDevice(phone, gateway.devices))
+        holder.requestDeviceRevoke(phone, gateway.devices)
+        assertTrue(holder.revokeDialogState is DeviceRevokeDialogState.LastPersonalFirstWarning)
+
+        // Calling confirmDeviceRevoke() at stage 1 MUST advance to stage 2 without revoking yet!
+        holder.confirmDeviceRevoke()
+        assertTrue(holder.revokeDialogState is DeviceRevokeDialogState.LastPersonalHighRiskFinal)
+        assertTrue("Stage 1 must NOT revoke device", gateway.revokedDevices.isEmpty())
+
+        // Confirming stage 2 executes revocation and triggers D3=3A REVOKED state.
+        holder.confirmDeviceRevoke()
+        assertNull(holder.revokeDialogState)
+        assertEquals(listOf("dev-phone"), gateway.revokedDevices)
+        assertEquals(E2eeWorkspaceStateKind.REVOKED, store.state("ws-1")?.kind)
+    }
+
+    @Test
+    fun inviteLinksRedactSecretsAndClearMemoryOnCopyAndApprovalsAndRotationWork() = runTest {
+        val store = E2eeSessionStore(WorkspaceModePins())
+        val gateway = FakeSecurityGateway()
+        store.commandGateway = gateway
+        val localSafety = "1234567890abcdef".repeat(4)
+        store.applyState(
+            E2eeWorkspaceState("ws-1", E2eeWorkspaceStateKind.READY, genesisHash = "g1", epoch = 2, deviceId = "d1", safetyNumber = localSafety),
+        )
+
+        val holder = SecuritySettingsStateHolder(store, "ws-1") { gateway }
+        holder.refreshAll()
+
+        // Invite creation redacts #s= secret in toString() and clears CharArray on copy.
+        holder.createInviteLink("member")
+        val created = holder.createdInvite
+        assertNotNull(created)
+        assertFalse(created.toString().contains("secret-token"))
+        var copiedText: String? = null
+        holder.copyAndClearInviteLink { copiedText = it }
+        assertEquals("https://lody.ai/invite/inv-2#s=secret-token", copiedText)
+        assertTrue(created!!.isCleared)
+        assertNull(holder.createdInvite)
+
+        // Revoke invite.
+        holder.revokeInvite("inv-1")
+        assertEquals(listOf("inv-1"), gateway.revokedInvites)
+
+        // Explicit approval & rejection.
+        val pending = (store.approvalState.value as E2eeApprovalState.Ready).requests.first()
+        holder.decideApproval(pending, approve = true, verified = true)
+        assertEquals(listOf(Triple(pending.requestId, true, true)), gateway.decidedApprovals)
+
+        // Safety number verification.
+        holder.markSafetyNumberVerified(localSafety, localSafety)
+        assertTrue(holder.safetyNumberVerified)
+
+        // Manual epoch rotation.
+        holder.rotateEpochKeys()
+        assertEquals(E2eeRotationState.Completed("ws-1", 3), store.rotationState.value)
+
+        // Member removal.
+        val teammate = gateway.members.first { !it.isCurrentUser }
+        holder.removeMember(teammate)
+        assertEquals(listOf(teammate.userId), gateway.removedMembers)
+    }
+
+    private class FakeSecurityGateway : E2eeCommandGateway, E2eeExtendedGateway {
+        var devices = mutableListOf<E2eeDeviceInfo>()
+        var members = mutableListOf(
+            E2eeMemberSecurityInfo("u-self", "Alice", "owner", 1, true, isCurrentUser = true),
+            E2eeMemberSecurityInfo("u-bob", "Bob", "member", 1, false, isCurrentUser = false),
+        )
+        var approvals = mutableListOf(
+            E2eePendingJoinRequest("req-1", "dev-bob", "Bob iPhone", "ios", "11112222", 100L),
+        )
+        var invites = mutableListOf(E2eeInviteRecord("inv-1", "member", "Alice", 50L, 9999L))
+        var epoch = 2
+        val revokedDevices = mutableListOf<String>()
+        val revokedInvites = mutableListOf<String>()
+        val removedMembers = mutableListOf<String>()
+        val decidedApprovals = mutableListOf<Triple<String, Boolean, Boolean>>()
+
+        override suspend fun listDevices(workspaceId: String) = devices.toList()
+        override suspend fun revokeDevice(workspaceId: String, deviceId: String) {
+            revokedDevices.add(deviceId)
+        }
+        override suspend fun listPendingApprovals(workspaceId: String) = approvals.toList()
+        override suspend fun decideApproval(workspaceId: String, requestId: String, approve: Boolean, verified: Boolean) {
+            decidedApprovals.add(Triple(requestId, approve, verified))
+            approvals.removeAll { it.requestId == requestId }
+        }
+        override suspend fun listSecurityMembers(workspaceId: String) = members.toList()
+        override suspend fun removeSecurityMember(workspaceId: String, userId: String) {
+            removedMembers.add(userId)
+            members.removeAll { it.userId == userId }
+        }
+        override suspend fun rotateEpochKey(workspaceId: String): Int = ++epoch
+        override suspend fun listPendingInvites(workspaceId: String) = invites.toList()
+        override suspend fun createInviteLink(workspaceId: String, role: String): E2eeCreatedInvite {
+            invites.add(E2eeInviteRecord("inv-2", role, "Alice", 100L, 9999L))
+            return E2eeCreatedInvite("inv-2", "https://lody.ai/invite/inv-2#s=secret-token".toCharArray())
+        }
+        override suspend fun revokeInvite(workspaceId: String, inviteId: String) {
+            revokedInvites.add(inviteId)
+            invites.removeAll { it.inviteId == inviteId }
+        }
+        override suspend fun verifySafetyNumber(workspaceId: String, peerId: String?, deviceId: String?, safetyNumber: String) = true
+
+        override suspend fun startPairing(workspaceId: String) = error("unused")
+        override suspend fun submitPairingCode(code: String) = error("unused")
+        override suspend fun cancelPairing(workspaceId: String) = Unit
+        override suspend fun checkRecoveryVault(workspaceId: String?) = E2eeRecoveryVaultSummary(true, false, true, false)
+        override suspend fun unlockWithPasskey(workspaceId: String?, credentialId: String, userHandle: ByteArray?, prfFirst: ByteArray) = Unit
+        override suspend fun unlockWithRecoveryFile(workspaceId: String?, fileBytes: ByteArray) = Unit
+        override suspend fun unlockWithPassword(workspaceId: String?, password: CharArray) = Unit
+        override suspend fun createRecoveryVault(request: E2eeCreateVaultRequest) = E2eeCreateVaultResult("v1", byteArrayOf(1))
+        override suspend fun listMachineOffers(workspaceId: String) = emptyList<E2eeMachineOffer>()
+        override suspend fun decideMachineOffer(workspaceId: String, machineId: String, approve: Boolean) = Unit
+        override suspend fun lockWorkspace(workspaceId: String, reason: String) = Unit
+        override suspend fun lockAll(reason: String) = Unit
+        override suspend fun acceptInvite(invite: E2eePendingInvite) = "ws-1"
+        override suspend fun createEncryptedWorkspace(name: String) = "ws-new"
+        override suspend fun refreshAttachmentToken(workspaceId: String): E2eeAttachmentToken? = null
+        override suspend fun listRecoveryPasskeys(workspaceId: String?) = emptyList<E2eePasskeyVaultItem>()
+        override suspend fun addRecoveryPasskey(workspaceId: String?, label: String?, credentialId: String, prfFirst: ByteArray) = Unit
+        override suspend fun removeRecoveryPasskey(workspaceId: String?, credentialId: String) = Unit
+        override suspend fun exportRecoveryFile(workspaceId: String?) = byteArrayOf(1)
+        override suspend fun listSecurityEvents(workspaceId: String?) = emptyList<E2eeSecurityEventItem>()
+        override suspend fun submitMachineOfferCode(workspaceId: String, offerCode: String) = error("unused")
+        override suspend fun getMachineSharingPolicy(workspaceId: String) =
+            E2eeMachineSharingPolicy(4, workspaceId, MachineSharingAccessMode.PRIVATE, false, true, emptyList())
+        override suspend fun updateMachineSharingPolicy(workspaceId: String, update: E2eeMachineSharingPolicyUpdate) =
+            E2eeMachineSharingPolicy(4, workspaceId, update.defaultAccess, update.autoShareNewMachines, update.allowMemberMachineCreation, update.machineRules)
+    }
+}
