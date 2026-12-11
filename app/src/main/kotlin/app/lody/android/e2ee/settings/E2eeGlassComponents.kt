@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.lody.android.R
+import app.lody.android.runtime.rust.UniFfiMobileClientFactory
 import app.lody.android.designsystem.LocalLodyBackdrop
 import app.lody.android.designsystem.LocalLodyGlassPage
 import app.lody.android.designsystem.LodyElevations
@@ -245,7 +246,15 @@ internal fun rememberQrScanLauncher(onScanned: (String) -> Unit): QrScanLauncher
 @Composable
 internal fun e2eeErrorMessage(code: String?): String {
     return when (code?.lowercase()) {
-        "e2ee_runtime_unavailable" -> stringResource(R.string.e2ee_error_runtime_unavailable)
+        UniFfiMobileClientFactory.RUST_NATIVE_UNAVAILABLE_CODE ->
+            stringResource(R.string.workspace_e2ee_native_unavailable)
+        "e2ee_runtime_unavailable" -> stringResource(
+            if (!UniFfiMobileClientFactory.isNativeLibraryAvailable()) {
+                R.string.workspace_e2ee_native_unavailable
+            } else {
+                R.string.e2ee_error_runtime_unavailable
+            },
+        )
         "e2ee_recovery_prf_unavailable" -> stringResource(R.string.e2ee_recovery_prf_unavailable_message)
         "last_method", "e2ee_recovery_last_method" -> stringResource(R.string.e2ee_recovery_last_method_blocked)
         "invalid_password", "e2ee_invalid_password" -> stringResource(R.string.e2ee_recovery_password_invalid)

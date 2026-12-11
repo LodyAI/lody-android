@@ -11,6 +11,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class E2eeDeepLinkAndRedactionTest {
     private val sampleCode = "0123456789ABCDEFGHJKMNPQRSTV" // 28 valid Crockford chars
@@ -154,5 +155,45 @@ class E2eeDeepLinkAndRedactionTest {
         assertEquals(uri, decoded)
         val parsed = E2eePairingLinks.parseQrOrManualInput(decoded)
         assertEquals(sampleCode, parsed?.code)
+    }
+
+    @Test
+    fun canonicalE2eeJoinLinkRoundTripsAndIsDeclaredInManifest() {
+        val link = E2eeInviteLinks.buildBundleJoinLink(
+            workspaceId = "ws-enc-42",
+            genesisHash = "ab".repeat(32),
+            inviteId = "tok-abc-123",
+            offerCborB64 = "cbor-offer-payload",
+            signatureB64 = "sig-payload",
+        )
+        assertTrue(link.startsWith("lody://e2ee/join#s="))
+
+        val parsed = E2eeInviteLinks.parse(link)
+        assertNotNull(parsed)
+        assertEquals("ws-enc-42", parsed!!.workspaceId)
+        assertEquals("tok-abc-123", parsed.inviteId)
+        assertNotNull(parsed.offerJson)
+        assertTrue(parsed.offerJson!!.contains("cbor-offer-payload"))
+        assertTrue(parsed.offerJson!!.contains("sig-payload"))
+        assertFalse(parsed.toString().contains("cbor-offer-payload"))
+        assertFalse(parsed.toString().contains(parsed.secret))
+
+        val pending = parsed.toPendingInvite()
+        assertEquals("ws-enc-42", pending.workspaceId)
+        assertEquals("tok-abc-123", pending.inviteId)
+        assertEquals(parsed.offerJson, pending.offerJson)
+        assertEquals(parsed.secret, pending.secret)
+
+        // Invalid e2ee/join links without inviteId or valid bundle must fail closed.
+        assertNull(E2eeInviteLinks.parse("lody://e2ee/join#s=not_a_json_bundle"))
+        assertNull(E2eeInviteLinks.parse("lody://e2ee/unknown#s=${parsed.secret}"))
+
+        val manifest = listOf(File("app/src/main/AndroidManifest.xml"), File("src/main/AndroidManifest.xml"))
+            .first { it.isFile }
+            .readText()
+        assertTrue(
+            "AndroidManifest.xml must accept lody://e2ee deep links",
+            manifest.contains("""android:host="e2ee""""),
+        )
     }
 }

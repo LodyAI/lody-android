@@ -2,8 +2,10 @@ package app.lody.android.e2ee.join
 
 import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.gate.E2eeRedaction
+import org.json.JSONObject
 import java.net.URI
 import java.net.URLDecoder
+import java.util.Base64
 
 /**
  * In-memory parsed E2EE workspace invitation from `lody://...#s=` or `https://lody.ai/...#s=`.
@@ -30,11 +32,14 @@ data class E2eeParsedInviteLink(
 }
 
 /**
- * Parser for E2EE invite links carrying `#s=<secret>` fragments:
+ * Parser and canonical builder for E2EE invite links carrying `#s=<secret>` fragments:
+ * - `lody://e2ee/join#s=<base64urlBundle>` (canonical app-generated format)
+ * - `lody://e2ee/invite#s=<base64urlBundle>`
  * - `lody://invite/<inviteId>#s=<secret>`
  * - `lody://join/<inviteId>#s=<secret>`
  * - `lody://<workspaceSlug>/invite/<inviteId>#s=<secret>`
  * - `lody://workspace/<workspaceId>/invite/<inviteId>#s=<secret>`
+ * - `https://lody.ai/e2ee/join#s=<base64urlBundle>`
  * - `https://lody.ai/invite/<inviteId>#s=<secret>`
  * - `https://lody.ai/join/<inviteId>#s=<secret>`
  * - `https://lody.ai/<workspaceSlug>/invite/<inviteId>#s=<secret>`
@@ -42,6 +47,32 @@ data class E2eeParsedInviteLink(
  */
 object E2eeInviteLinks {
     private const val MAX_LENGTH = 8192
+
+    fun buildBundleJoinLink(
+        workspaceId: String,
+        genesisHash: String,
+        inviteId: String,
+        offerCborB64: String,
+        signatureB64: String,
+    ): String {
+        val bundle = JSONObject()
+            .put("workspaceId", workspaceId)
+            .put("genesisHash", genesisHash)
+            .put("tokenHex", inviteId)
+            .put("offerCborB64", offerCborB64)
+            .put("signatureB64", signatureB64)
+        val secretPayload = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(bundle.toString().toByteArray(Charsets.UTF_8))
+        return "lody://e2ee/join#s=$secretPayload"
+    }
+
+    internal fun decodeSecretBundle(secret: String?): JSONObject? {
+        val raw = secret?.takeIf { it.isNotBlank() } ?: return null
+        val decoded = runCatching { Base64.getUrlDecoder().decode(raw) }.getOrNull() ?: return null
+        val text = runCatching { decoded.toString(Charsets.UTF_8) }.getOrNull() ?: return null
+        if (!text.trimStart().startsWith("{")) return null
+        return runCatching { JSONObject(text) }.getOrNull()
+    }
 
     fun parse(raw: String?): E2eeParsedInviteLink? {
         if (raw.isNullOrBlank() || raw.length > MAX_LENGTH) return null
@@ -56,8 +87,9 @@ object E2eeInviteLinks {
             ?: return null
 
         val queryParams = parseKeyValues(uri.rawQuery)
-        val offerJson = (fragmentParams["offer"] ?: fragmentParams["o"] ?: queryParams["offer"])
+        var offerJson = (fragmentParams["offer"] ?: fragmentParams["o"] ?: queryParams["offer"])
             ?.takeIf { it.isNotBlank() }
+        val secretBundle = decodeSecretBundle(secret)
 
         val rawPath = uri.rawPath.orEmpty().trim('/')
         val segments = if (rawPath.isEmpty()) emptyList() else rawPath.split('/')
@@ -74,9 +106,22 @@ object E2eeInviteLinks {
             uri.host.equals("lody.ai", ignoreCase = true)
         if (!isLody && !isHttpsLody) return null
 
+        var bundleEnabled = false
         if (isLody) {
             val host = uri.host?.lowercase() ?: return null
             when {
+                host == "e2ee" -> {
+                    when {
+                        segments.size == 1 && (segments[0] == "join" || segments[0] == "invite") -> {
+                            bundleEnabled = true
+                        }
+                        segments.size == 2 && (segments[0] == "join" || segments[0] == "invite") && isSafeId(segments[1]) -> {
+                            bundleEnabled = true
+                            inviteId = inviteId ?: segments[1]
+                        }
+                        else -> return null
+                    }
+                }
                 host == "invite" || host == "join" -> {
                     if (segments.size == 1 && isSafeId(segments[0])) {
                         inviteId = inviteId ?: segments[0]
@@ -101,6 +146,9 @@ object E2eeInviteLinks {
             }
         } else {
             when {
+                segments.size == 2 && segments[0] == "e2ee" && (segments[1] == "join" || segments[1] == "invite") -> {
+                    bundleEnabled = true
+                }
                 segments.size == 2 && (segments[0] == "invite" || segments[0] == "join") -> {
                     if (!isSafeId(segments[1])) return null
                     inviteId = inviteId ?: segments[1]
@@ -112,6 +160,18 @@ object E2eeInviteLinks {
                     inviteId = inviteId ?: segments[2]
                 }
                 else -> return null
+            }
+        }
+
+        if (bundleEnabled && secretBundle != null) {
+            val bundleInviteId = (secretBundle.opt("tokenHex") as? String)?.takeIf { isSafeId(it) }
+                ?: (secretBundle.opt("inviteId") as? String)?.takeIf { isSafeId(it) }
+                ?: (secretBundle.opt("id") as? String)?.takeIf { isSafeId(it) }
+            val bundleWorkspaceId = (secretBundle.opt("workspaceId") as? String)?.takeIf { isSafeId(it) }
+            inviteId = inviteId ?: bundleInviteId
+            workspaceId = workspaceId ?: bundleWorkspaceId
+            if (offerJson == null) {
+                offerJson = secretBundle.toString()
             }
         }
 

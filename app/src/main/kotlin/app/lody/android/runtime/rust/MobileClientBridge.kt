@@ -403,6 +403,10 @@ internal object UniFfiMobileClientFactory : NativeLodyClientFactory {
     private const val UNIFFI_PKG = "uniffi.lody_mobile_uniffi"
     private const val NATIVE_LIB_NAME = "lody_mobile_uniffi"
 
+    const val RUST_NATIVE_UNAVAILABLE_CODE = "rust_native_unavailable"
+    const val RUST_NATIVE_UNAVAILABLE_MESSAGE =
+        "Current build does not include the Rust encryption engine (liblody_mobile_uniffi.so), so encrypted workspaces cannot be opened."
+
     @Volatile
     private var nativeLibLoaded: Boolean? = null
 
@@ -425,7 +429,7 @@ internal object UniFfiMobileClientFactory : NativeLodyClientFactory {
         if (!isNativeLibraryAvailable()) {
             throw app.lody.android.runtime.RuntimeException(
                 app.lody.android.runtime.RuntimeFault(
-                    code = "rust_native_unavailable",
+                    code = RUST_NATIVE_UNAVAILABLE_CODE,
                     category = app.lody.android.runtime.RuntimeErrorCategory.UNSUPPORTED,
                 ),
             )

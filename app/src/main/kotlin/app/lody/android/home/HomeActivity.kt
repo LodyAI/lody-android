@@ -3,6 +3,7 @@ package app.lody.android.home
 import app.lody.android.auth.WorkspaceContentMode
 
 import app.lody.android.BackendEnvironment
+import app.lody.android.BuildConfig
 
 import app.lody.android.auth.WorkspaceMember
 
@@ -54,6 +55,8 @@ import app.lody.android.navigation.rememberBackGesture
 import app.lody.android.runtime.CatalogSession
 import app.lody.android.runtime.RuntimeScope
 import app.lody.android.runtime.StatusViewScope
+import app.lody.android.runtime.rust.RustRuntimePreferences
+import app.lody.android.runtime.rust.UniFfiMobileClientFactory
 import app.lody.android.schedules.ScheduleEditorScreen
 import app.lody.android.schedules.rememberSchedulesState
 import app.lody.android.today.TodayE2eeLockScreen
@@ -698,7 +701,11 @@ class HomeActivity : ComponentActivity() {
                         NativeSignInScreen(account, app.account, this@HomeActivity)
                     } else {
                     val workspace = catalog.workspace
-                    val activeE2eeState = workspace?.takeIf { it.contentMode == WorkspaceContentMode.E2EE }?.let { ws ->
+                    val e2eeRuntimeAvailable = app.isEncryptedRuntimeAvailable() &&
+                        catalog.failure != UniFfiMobileClientFactory.RUST_NATIVE_UNAVAILABLE_CODE
+                    val activeE2eeState = workspace?.takeIf {
+                        it.contentMode == WorkspaceContentMode.E2EE && e2eeRuntimeAvailable
+                    }?.let { ws ->
                         e2eeStates[ws.id] ?: E2eeWorkspaceState(ws.id, E2eeWorkspaceStateKind.LOCKED)
                     }
                     LaunchedEffect(workspace?.id, activeE2eeState?.kind) {
@@ -918,6 +925,7 @@ class HomeActivity : ComponentActivity() {
                             scope = activeScope,
                             workspace = workspace,
                             e2eeState = activeE2eeState,
+                            e2eeRuntimeAvailable = e2eeRuntimeAvailable,
                             placeholder = homeUiState.placeholder,
                             snapshot = catalog.snapshot,
                             members = memberMap,
@@ -940,14 +948,22 @@ class HomeActivity : ComponentActivity() {
                         movableContentOf<TodaySlotArgs> { args ->
                             val env = latestTodayEnv
                             when (env.workspace?.contentMode) {
-                                WorkspaceContentMode.E2EE -> TodayE2eeLockScreen(
-                                    e2eeState = env.e2eeState ?: E2eeWorkspaceState(env.workspace.id, E2eeWorkspaceStateKind.LOCKED),
-                                    workspaceName = env.workspace.name,
-                                    onUnlockWithRecovery = env.onE2eeUnlockRecovery,
-                                    onPairDevice = { env.onE2eePairDevice(E2eePairingRole.Requester) },
-                                    onReplaceCheckpoint = env.onE2eeReplaceCheckpoint,
-                                    onRetry = env.onE2eeRetry,
-                                )
+                                WorkspaceContentMode.E2EE -> if (env.e2eeRuntimeAvailable) {
+                                    TodayE2eeLockScreen(
+                                        e2eeState = env.e2eeState ?: E2eeWorkspaceState(env.workspace.id, E2eeWorkspaceStateKind.LOCKED),
+                                        workspaceName = env.workspace.name,
+                                        onUnlockWithRecovery = env.onE2eeUnlockRecovery,
+                                        onPairDevice = { env.onE2eePairDevice(E2eePairingRole.Requester) },
+                                        onReplaceCheckpoint = env.onE2eeReplaceCheckpoint,
+                                        onRetry = env.onE2eeRetry,
+                                    )
+                                } else {
+                                    WorkspaceUnavailablePlaceholder(
+                                        placeholder = env.placeholder,
+                                        workspace = env.workspace,
+                                        onRetry = env.onSelectWorkspace,
+                                    )
+                                }
                                 WorkspaceContentMode.PLAINTEXT -> env.scope?.let { scope ->
                                     TodayTabHost(
                                         scope = scope,
@@ -1054,6 +1070,7 @@ class HomeActivity : ComponentActivity() {
                                 onConsumedExternalTodayTarget = { externalTodayTarget = null },
                                 hostMode = hostMode,
                                 e2eeWorkspaceState = activeE2eeState,
+                                e2eeRuntimeAvailable = e2eeRuntimeAvailable,
                                 onE2eeUnlockRecovery = onE2eeUnlockRecovery,
                                 onE2eePairDevice = onE2eePairDevice,
                                 onE2eeReplaceCheckpoint = onE2eeReplaceCheckpoint,
@@ -1222,6 +1239,7 @@ class HomeActivity : ComponentActivity() {
                                                 onOpenScheduleEditor = { activeModal = RegularModal.ScheduleEditor(it) },
                                                 onOpenSession = { sid -> openConversation(sid) },
                                                 e2eeWorkspaceState = activeE2eeState,
+                                                e2eeRuntimeAvailable = e2eeRuntimeAvailable,
                                                 onE2eeUnlockRecovery = onE2eeUnlockRecovery,
                                                 onE2eePairDevice = onE2eePairDevice,
                                                 onE2eeReplaceCheckpoint = onE2eeReplaceCheckpoint,
@@ -1379,7 +1397,17 @@ private fun uiState(auth: AuthState, catalog: CatalogState): ChatListUiState {
     // Only actionable connection state reaches the sync pill; a live list shows none.
     val sync = homeSyncState(auth, catalog)
     val placeholder = when {
-        workspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE -> stringResource(R.string.workspace_e2ee_unsupported)
+        workspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE -> {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val showMissingNative = !UniFfiMobileClientFactory.isNativeLibraryAvailable() &&
+                (BuildConfig.DEBUG ||
+                    RustRuntimePreferences.isExposureGateOpen(context) ||
+                    catalog.failure == UniFfiMobileClientFactory.RUST_NATIVE_UNAVAILABLE_CODE)
+            stringResource(
+                if (showMissingNative) R.string.workspace_e2ee_native_unavailable
+                else R.string.workspace_e2ee_unsupported,
+            )
+        }
         workspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.UNKNOWN -> stringResource(R.string.workspace_mode_unconfirmed)
         snapshot == null && catalog.phase in setOf(ConnectionPhase.UNAVAILABLE, ConnectionPhase.PAUSED) -> stringResource(R.string.home_offline)
         snapshot == null && user?.workspaces?.isEmpty() == true -> stringResource(R.string.home_no_workspaces)
@@ -1470,6 +1498,7 @@ private class TodayHostEnv(
     val scope: RuntimeScope?,
     val workspace: app.lody.android.auth.Workspace?,
     val e2eeState: E2eeWorkspaceState?,
+    val e2eeRuntimeAvailable: Boolean,
     val placeholder: String,
     val snapshot: app.lody.android.runtime.CatalogSnapshot?,
     val members: Map<String, WorkspaceMember>,

@@ -6,7 +6,11 @@ import app.lody.android.BackendEnvironment
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.AndroidKeystoreKekCustody
+import app.lody.android.e2ee.CustodyError
+import app.lody.android.e2ee.CustodyException
 import app.lody.android.e2ee.CustodyStatus
+import app.lody.android.e2ee.E2eeCommandFailure
+import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
 import app.lody.android.runtime.RuntimeCommand
@@ -48,7 +52,7 @@ class RustCloudRuntimeTest {
     }
 
     @Test
-    fun missingNativeLibraryFailsGracefullyWithUnsupportedFault() {
+    fun missingNativeLibraryFailsGracefullyWithUnsupportedFaultAndExplicitE2eeError() = runTest {
         assertFalse(UniFfiMobileClientFactory.isNativeLibraryAvailable())
         try {
             UniFfiMobileClientFactory.create(MobileClientConfig("", "/tmp/rust-repo"))
@@ -56,6 +60,47 @@ class RustCloudRuntimeTest {
         } catch (ex: LodyRuntimeException) {
             assertEquals("rust_native_unavailable", ex.fault.code)
             assertEquals(RuntimeErrorCategory.UNSUPPORTED, ex.fault.category)
+        }
+
+        // Opening an encrypted workspace via RustCloudRuntime without .so surfaces clear diagnostic error.
+        val pins = WorkspaceModePins(File(tempFolder.root, "pins-missing-so.json"))
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
+        val e2eeStore = E2eeSessionStore(pins)
+        val custody = AndroidKeystoreKekCustody(
+            storageDir = tempFolder.newFolder("custody-missing-so"),
+            storageSuffix = "",
+            isUserUnlocked = { true },
+            keyBackend = InMemoryCustodyKeyBackend(),
+        )
+        val runtime = RustCloudRuntime(
+            scope = RuntimeScope("acct-1", "ws-enc"),
+            rustDataDir = tempFolder.newFolder("rust-missing-so"),
+            workspaceModePins = pins,
+            e2eeStore = e2eeStore,
+            kekCustody = custody,
+            passkeyBridge = null,
+            activityTracker = null,
+            authTokenProvider = { "tok" },
+            clientFactory = UniFfiMobileClientFactory,
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        try {
+            runtime.start()
+            fail("Expected rust_native_unavailable on start")
+        } catch (ex: LodyRuntimeException) {
+            assertEquals(UniFfiMobileClientFactory.RUST_NATIVE_UNAVAILABLE_CODE, ex.fault.code)
+        }
+        assertEquals(RuntimePhase.FAILED, runtime.state.value.phase)
+        assertEquals(UniFfiMobileClientFactory.RUST_NATIVE_UNAVAILABLE_CODE, runtime.state.value.failure)
+        assertEquals(E2eeWorkspaceStateKind.ERROR, e2eeStore.state("ws-enc")?.kind)
+        assertEquals(UniFfiMobileClientFactory.RUST_NATIVE_UNAVAILABLE_MESSAGE, e2eeStore.state("ws-enc")?.reason)
+
+        try {
+            runtime.acceptInvite(E2eePendingInvite("ws-new", "inv-1", """{"workspaceId":"ws-new"}""", "sec"))
+            fail("Expected E2eeCommandFailure(rust_native_unavailable)")
+        } catch (ex: E2eeCommandFailure) {
+            assertEquals(UniFfiMobileClientFactory.RUST_NATIVE_UNAVAILABLE_CODE, ex.code)
+            assertEquals(WorkspaceContentMode.UNKNOWN, pins.mode("ws-new"))
         }
     }
 
@@ -92,12 +137,19 @@ class RustCloudRuntimeTest {
         assertEquals("bearer-tok-1", fakeNative.authBridge?.currentAuthToken("lody-cloud"))
         assertNotNull(e2eeStore.commandGateway)
 
-        // HostKekCustodyBridge delegates wrap/unwrap to AndroidKeystoreKekCustody without exposing KEK.
+        // HostKekCustodyBridge delegates wrap/unwrap/deleteKek scoped by (namespace, keyId) without wiping other keys.
         val kekBridge = fakeNative.kekBridge!!
-        val wrapped = kekBridge.wrapKek("lody-cloud", "device-seed", byteArrayOf(10, 20, 30, 40))
-        assertEquals(0x01.toByte(), wrapped[0])
-        assertArrayEquals(byteArrayOf(10, 20, 30, 40), kekBridge.unwrapKek("lody-cloud", "device-seed", wrapped))
+        val wrappedOld = kekBridge.wrapKek("ws-A", "old-key", byteArrayOf(10, 20, 30, 40))
+        val wrappedNew = kekBridge.wrapKek("ws-A", "new-key", byteArrayOf(50, 60, 70, 80))
+        val wrappedOtherWs = kekBridge.wrapKek("ws-B", "key-b", byteArrayOf(1, 2, 3, 4))
+        assertEquals(0x01.toByte(), wrappedOld[0])
+        assertArrayEquals(byteArrayOf(10, 20, 30, 40), kekBridge.unwrapKek("ws-A", "old-key", wrappedOld))
         assertTrue(custody.status("acct-1") is CustodyStatus.Available)
+        val installId = custody.installationId("acct-1")
+        kekBridge.deleteKek("ws-A", "old-key")
+        assertArrayEquals(byteArrayOf(50, 60, 70, 80), kekBridge.unwrapKek("ws-A", "new-key", wrappedNew))
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4), kekBridge.unwrapKek("ws-B", "key-b", wrappedOtherWs))
+        assertEquals(installId, custody.installationId("acct-1"))
 
         // E2EE unlocked event maps to READY state in E2eeSessionStore.
         fakeNative.listener?.onClientEvent(

@@ -1305,6 +1305,7 @@
     <string name="github_settings_authorization_hint">Войдите в веб-версию Lody под тем же аккаунтом Lody и предоставьте или обновите личный доступ к GitHub. Затем вернитесь сюда и повторите подключение GitHub App. Включать параметр «Действовать от вашего имени» не требуется.</string>
     <string name="github_settings_authorize_in_web">Открыть веб-версию Lody</string>
     <string name="workspace_e2ee_unsupported">Мобильное приложение пока не поддерживает рабочие пространства со сквозным шифрованием. Откройте это рабочее пространство в Lody Desktop.</string>
+    <string name="workspace_e2ee_native_unavailable">Эта сборка для разработки не содержит движок шифрования Rust, поэтому зашифрованные рабочие пространства нельзя открыть.</string>
     <string name="workspace_mode_unconfirmed">Не удалось подтвердить статус шифрования рабочего пространства. Повторите попытку.</string>
     <string name="workspace_mode_retry">Повторить</string>
     <string name="quote_action">Цитировать</string>

@@ -1218,6 +1218,7 @@
     <string name="github_settings_authorization_hint">請使用同一個 Lody 帳號登入 Lody 網頁版，授權或續期個人 GitHub 存取權限，再返回此處重試連結 GitHub App。無須開啟「以你的身分操作」偏好設定。</string>
     <string name="github_settings_authorize_in_web">開啟 Lody 網頁版</string>
     <string name="workspace_e2ee_unsupported">行動版目前尚不支援端對端加密工作區，請使用 Lody 桌面版開啟此工作區。</string>
+    <string name="workspace_e2ee_native_unavailable">目前開發版本未包含 Rust 加密引擎，無法開啟加密工作區。</string>
     <string name="workspace_mode_unconfirmed">無法確認工作區加密狀態，請重試。</string>
     <string name="workspace_mode_retry">重試</string>
     <string name="quote_action">引用</string>

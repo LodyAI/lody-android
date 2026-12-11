@@ -55,6 +55,7 @@ import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
 import app.lody.android.e2ee.gate.E2eeRedaction
+import app.lody.android.runtime.rust.UniFfiMobileClientFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -397,10 +398,15 @@ internal fun E2eeInviteJoinScreen(
                     }
 
                     is E2eeInviteJoinStep.Failed -> {
+                        val errorText = when {
+                            current.code == UniFfiMobileClientFactory.RUST_NATIVE_UNAVAILABLE_CODE ||
+                                (current.code == "e2ee_runtime_unavailable" && !UniFfiMobileClientFactory.isNativeLibraryAvailable()) ->
+                                stringResource(R.string.workspace_e2ee_native_unavailable)
+                            current.sanitizedMessage != null -> current.sanitizedMessage
+                            else -> stringResource(R.string.e2ee_invite_failed_message)
+                        }
                         LodyFormNotice(
-                            lines = listOf(
-                                current.sanitizedMessage ?: stringResource(R.string.e2ee_invite_failed_message),
-                            ),
+                            lines = listOf(errorText),
                             tone = LodyNoticeTone.Danger,
                             modifier = Modifier.testTag("e2ee-invite-error"),
                         )

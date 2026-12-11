@@ -463,6 +463,28 @@ class CatalogRepositoryTest {
   repo.disconnect()
  }
 
+ @Test fun encryptedSelectionPreservesRustNativeUnavailableFaultCode()=runTest {
+  val secretWorkspace=Workspace("secret","Secret",contentMode=WorkspaceContentMode.E2EE)
+  user=user.copy(workspaces=user.workspaces+secretWorkspace)
+  val store=Store(AccountContext(user))
+  val account=account(backgroundScope,store){ShortLivedGrant("short","https://streams.example.org",60)}
+  account.restore().join()
+  val owner=RuntimeOwner(
+   { scope ->
+    if (scope.workspaceId == "secret") {
+     throw RuntimeException(RuntimeFault("rust_native_unavailable", RuntimeErrorCategory.UNSUPPORTED))
+    }
+    Runtime(scope)
+   },
+   StandardTestDispatcher(testScheduler),
+  )
+  val repo=CatalogRepository(account,owner,backgroundScope,store,allowEncryptedRuntime={ true }){_,_->}
+  repo.select(secretWorkspace).join();runCurrent()
+  assertEquals(ConnectionPhase.UNAVAILABLE,repo.state.value.phase)
+  assertEquals("rust_native_unavailable",repo.state.value.failure)
+  repo.disconnect()
+ }
+
  private suspend fun MutableSharedFlow<RuntimeEmission>.emit(event: RuntimeEvent) { emit(RuntimeEmission(1, event)) }
 
 }

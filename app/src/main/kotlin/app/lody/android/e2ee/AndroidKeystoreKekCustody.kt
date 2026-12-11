@@ -14,6 +14,7 @@ import android.security.keystore.UserNotAuthenticatedException
 import android.util.AtomicFile
 import app.lody.android.BackendEnvironment
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -73,7 +74,9 @@ class CustodyException(
  * - Never sets `setUnlockedDeviceRequired(true)` or per-use biometric requirements.
  * - Prefers StrongBox on API 28+ when `FEATURE_STRONGBOX_KEYSTORE` is present, falling back to TEE
  *   on `StrongBoxUnavailableException`, followed by readback and a wrap/unwrap self-check probe.
- * - `deleteKek` is strictly for explicit scoped hard reset / revocation, never logout.
+ * - `deleteKek(accountId, namespace, keyId)` deletes ONLY the scoped Keystore entry for
+ *   `(env, accountId, namespace, keyId)`, never touching the account-level installation marker or
+ *   legacy alias. Account-wide reset uses [deleteAccountCustody] (never called on logout).
  */
 internal class AndroidKeystoreKekCustody internal constructor(
     private val storageDir: File,
@@ -162,84 +165,88 @@ internal class AndroidKeystoreKekCustody internal constructor(
         if (!isUserUnlocked()) return CustodyStatus.LockedBeforeFirstUnlock
 
         return synchronized(lockFor(accountId)) {
-            if (!isUserUnlocked()) return@synchronized CustodyStatus.LockedBeforeFirstUnlock
-            val alias = keyAlias(accountId)
-            val existingRecord = readInstallationRecord(accountId, alias)
-            val hasKey = try {
-                keyBackend.containsAlias(alias)
-            } catch (error: Throwable) {
-                return@synchronized classifyStatusFailure(error)
-            }
+            ensureKekLocked(accountId)
+        }
+    }
 
-            when {
-                existingRecord is RecordRead.Corrupt -> return@synchronized CustodyStatus.InstallationMismatch
-                existingRecord is RecordRead.Missing && hasKey -> return@synchronized CustodyStatus.InstallationMismatch
-                existingRecord is RecordRead.Valid && !hasKey -> {
-                    return@synchronized CustodyStatus.KeyMissing(existingRecord.record.installationId)
+    private fun ensureKekLocked(accountId: String): CustodyStatus {
+        if (!isUserUnlocked()) return CustodyStatus.LockedBeforeFirstUnlock
+        val alias = keyAlias(accountId)
+        val existingRecord = readInstallationRecord(accountId, alias)
+        val hasKey = try {
+            keyBackend.containsAlias(alias)
+        } catch (error: Throwable) {
+            return classifyStatusFailure(error)
+        }
+
+        when {
+            existingRecord is RecordRead.Corrupt -> return CustodyStatus.InstallationMismatch
+            existingRecord is RecordRead.Missing && hasKey -> return CustodyStatus.InstallationMismatch
+            existingRecord is RecordRead.Valid && !hasKey -> {
+                return CustodyStatus.KeyMissing(existingRecord.record.installationId)
+            }
+            existingRecord is RecordRead.Valid && hasKey -> {
+                val key = try {
+                    keyBackend.getKey(alias)
+                } catch (error: Throwable) {
+                    return classifyStatusFailure(error)
+                } ?: return CustodyStatus.KeyMissing(existingRecord.record.installationId)
+                return try {
+                    runSelfCheckProbe(key)
+                    val strongBox = keyBackend.isInsideStrongBox(key) ?: existingRecord.record.strongBoxBacked
+                    CustodyStatus.Available(existingRecord.record.installationId, strongBox)
+                } catch (error: Throwable) {
+                    classifyStatusFailure(error)
                 }
-                existingRecord is RecordRead.Valid && hasKey -> {
-                    val key = try {
-                        keyBackend.getKey(alias)
-                    } catch (error: Throwable) {
-                        return@synchronized classifyStatusFailure(error)
-                    } ?: return@synchronized CustodyStatus.KeyMissing(existingRecord.record.installationId)
-                    return@synchronized try {
-                        runSelfCheckProbe(key)
-                        val strongBox = keyBackend.isInsideStrongBox(key) ?: existingRecord.record.strongBoxBacked
-                        CustodyStatus.Available(existingRecord.record.installationId, strongBox)
-                    } catch (error: Throwable) {
-                        classifyStatusFailure(error)
-                    }
+            }
+        }
+
+        // Fresh installation: persist installation_id before creating Keystore material so
+        // interrupted generation never creates an untraceable key without an installation record.
+        val installationId = generateInstallationIdHex()
+        val placeholderRecord = InstallationRecord(
+            accountId = accountId,
+            alias = alias,
+            installationId = installationId,
+            strongBoxBacked = false,
+        )
+        try {
+            writeInstallationRecord(accountId, placeholderRecord)
+        } catch (error: Throwable) {
+            return CustodyStatus.TransientFailure(error.javaClass.simpleName)
+        }
+
+        val generated = try {
+            keyBackend.generateAes256GcmKey(alias)
+        } catch (error: Throwable) {
+            // Only roll back the newly written installation marker if Keystore confirms no key exists.
+            val existsAfterFailure = runCatching { keyBackend.containsAlias(alias) }.getOrDefault(true)
+            if (!existsAfterFailure) {
+                runCatching { installationFile(accountId).delete() }
+            }
+            return classifyStatusFailure(error)
+        }
+
+        val readBackKey = try {
+            keyBackend.getKey(alias)
+        } catch (error: Throwable) {
+            return classifyStatusFailure(error)
+        } ?: return CustodyStatus.KeyMissing(installationId)
+
+        return try {
+            runSelfCheckProbe(readBackKey)
+            val actualStrongBox = keyBackend.isInsideStrongBox(readBackKey) ?: generated.strongBoxBacked
+            if (actualStrongBox != placeholderRecord.strongBoxBacked) {
+                runCatching {
+                    writeInstallationRecord(
+                        accountId,
+                        placeholderRecord.copy(strongBoxBacked = actualStrongBox),
+                    )
                 }
             }
-
-            // Fresh installation: persist installation_id before creating Keystore material so
-            // interrupted generation never creates an untraceable key without an installation record.
-            val installationId = generateInstallationIdHex()
-            val placeholderRecord = InstallationRecord(
-                accountId = accountId,
-                alias = alias,
-                installationId = installationId,
-                strongBoxBacked = false,
-            )
-            try {
-                writeInstallationRecord(accountId, placeholderRecord)
-            } catch (error: Throwable) {
-                return@synchronized CustodyStatus.TransientFailure(error.javaClass.simpleName)
-            }
-
-            val generated = try {
-                keyBackend.generateAes256GcmKey(alias)
-            } catch (error: Throwable) {
-                // Only roll back the newly written installation marker if Keystore confirms no key exists.
-                val existsAfterFailure = runCatching { keyBackend.containsAlias(alias) }.getOrDefault(true)
-                if (!existsAfterFailure) {
-                    runCatching { installationFile(accountId).delete() }
-                }
-                return@synchronized classifyStatusFailure(error)
-            }
-
-            val readBackKey = try {
-                keyBackend.getKey(alias)
-            } catch (error: Throwable) {
-                return@synchronized classifyStatusFailure(error)
-            } ?: return@synchronized CustodyStatus.KeyMissing(installationId)
-
-            return@synchronized try {
-                runSelfCheckProbe(readBackKey)
-                val actualStrongBox = keyBackend.isInsideStrongBox(readBackKey) ?: generated.strongBoxBacked
-                if (actualStrongBox != placeholderRecord.strongBoxBacked) {
-                    runCatching {
-                        writeInstallationRecord(
-                            accountId,
-                            placeholderRecord.copy(strongBoxBacked = actualStrongBox),
-                        )
-                    }
-                }
-                CustodyStatus.Available(installationId, actualStrongBox)
-            } catch (error: Throwable) {
-                classifyStatusFailure(error)
-            }
+            CustodyStatus.Available(installationId, actualStrongBox)
+        } catch (error: Throwable) {
+            classifyStatusFailure(error)
         }
     }
 
@@ -302,11 +309,101 @@ internal class AndroidKeystoreKekCustody internal constructor(
     }
 
     /**
-     * Explicitly deletes the Keystore KEK and CE installation marker for [accountId].
-     * Must ONLY be called on explicit hard reset / confirmed device revocation — NEVER on logout.
+     * Wraps [plaintext] under the scoped Keystore KEK `(env, accountId, namespace, keyId)` and [aad]
+     * in local v1 format `0x01 || nonce[12] || ciphertext || tag[16]`. Never deletes keys or files on failure.
      */
     @Throws(CustodyException::class)
-    fun deleteKek(accountId: String) {
+    fun wrap(
+        accountId: String,
+        namespace: String,
+        keyId: String,
+        aad: ByteArray,
+        plaintext: ByteArray,
+    ): ByteArray {
+        validateAccountId(accountId)
+        validateScopePart(namespace)
+        validateScopePart(keyId)
+        if (plaintext.size > LocalCustodyWrapV1.MAX_PLAINTEXT_BYTES) {
+            throw CustodyException(CustodyError.PayloadTooLarge)
+        }
+        if (!isUserUnlocked()) {
+            throw CustodyException(CustodyError.LockedBeforeFirstUnlock)
+        }
+        return synchronized(lockFor(accountId)) {
+            requireAvailableInstallationLocked(accountId)
+            val key = resolveOrCreateScopedKeyLocked(accountId, namespace, keyId)
+            try {
+                cipherEngine.wrap(key, aad, plaintext)
+            } catch (error: Throwable) {
+                throw CustodyException(classifyCryptoFailure(error), error)
+            }
+        }
+    }
+
+    /**
+     * Unwraps [wrapped] (`0x01 || nonce[12] || ciphertext || tag[16]`) under the scoped Keystore KEK
+     * `(env, accountId, namespace, keyId)` and [aad], falling back read-only to the legacy account-level
+     * alias when no scoped entry exists. Non-destructive: NEVER deletes key or local files on AEAD or IPC errors.
+     */
+    @Throws(CustodyException::class)
+    fun unwrap(
+        accountId: String,
+        namespace: String,
+        keyId: String,
+        aad: ByteArray,
+        wrapped: ByteArray,
+    ): ByteArray {
+        validateAccountId(accountId)
+        validateScopePart(namespace)
+        validateScopePart(keyId)
+        if (!isUserUnlocked()) {
+            throw CustodyException(CustodyError.LockedBeforeFirstUnlock)
+        }
+        if (wrapped.size < LocalCustodyWrapV1.MIN_BLOB_BYTES || wrapped[0] != LocalCustodyWrapV1.VERSION) {
+            throw CustodyException(CustodyError.InvalidBlob)
+        }
+        return synchronized(lockFor(accountId)) {
+            val key = resolveScopedOrLegacyKeyForUnwrapLocked(accountId, namespace, keyId)
+            try {
+                cipherEngine.unwrap(key, aad, wrapped)
+            } catch (error: Throwable) {
+                throw CustodyException(classifyCryptoFailure(error), error)
+            }
+        }
+    }
+
+    /**
+     * Explicitly deletes ONLY the scoped Keystore entry `(env, accountId, namespace, keyId)`.
+     * Never deletes the legacy account-level Keystore entry or account installation marker.
+     */
+    @Throws(CustodyException::class)
+    fun deleteKek(accountId: String, namespace: String, keyId: String) {
+        validateAccountId(accountId)
+        validateScopePart(namespace)
+        validateScopePart(keyId)
+        if (!isUserUnlocked()) {
+            throw CustodyException(CustodyError.LockedBeforeFirstUnlock)
+        }
+        synchronized(lockFor(accountId)) {
+            if (!isUserUnlocked()) {
+                throw CustodyException(CustodyError.LockedBeforeFirstUnlock)
+            }
+            val alias = keyAlias(accountId, namespace, keyId)
+            try {
+                keyBackend.deleteEntry(alias)
+            } catch (error: Throwable) {
+                throw CustodyException(classifyCryptoFailure(error), error)
+            }
+        }
+    }
+
+    /**
+     * Explicitly deletes the account-level Keystore KEK and CE installation marker for [accountId].
+     * Must ONLY be called on explicit account-wide hard reset / confirmed device revocation — NEVER on logout
+     * or single-workspace key rotation.
+     */
+    @Throws(CustodyException::class)
+    fun deleteAccountCustody(accountId: String) {
         validateAccountId(accountId)
         if (!isUserUnlocked()) {
             throw CustodyException(CustodyError.LockedBeforeFirstUnlock)
@@ -327,6 +424,88 @@ internal class AndroidKeystoreKekCustody internal constructor(
             }
             AtomicFile(file).delete()
         }
+    }
+
+    private fun requireAvailableInstallationLocked(accountId: String) {
+        when (val status = ensureKekLocked(accountId)) {
+            is CustodyStatus.Available -> Unit
+            CustodyStatus.LockedBeforeFirstUnlock -> throw CustodyException(CustodyError.LockedBeforeFirstUnlock)
+            CustodyStatus.InstallationMismatch -> throw CustodyException(CustodyError.InstallationMismatch)
+            is CustodyStatus.KeyMissing -> throw CustodyException(CustodyError.KeyMissing)
+            CustodyStatus.PermanentlyInvalidated -> throw CustodyException(CustodyError.PermanentlyInvalidated)
+            is CustodyStatus.TransientFailure -> throw CustodyException(CustodyError.TransientFailure(status.code))
+            CustodyStatus.Missing -> throw CustodyException(CustodyError.NotInitialized)
+        }
+    }
+
+    private fun resolveOrCreateScopedKeyLocked(
+        accountId: String,
+        namespace: String,
+        keyId: String,
+    ): SecretKey {
+        if (!isUserUnlocked()) {
+            throw CustodyException(CustodyError.LockedBeforeFirstUnlock)
+        }
+        val scopedAlias = keyAlias(accountId, namespace, keyId)
+        val hasScopedKey = try {
+            keyBackend.containsAlias(scopedAlias)
+        } catch (error: Throwable) {
+            throw CustodyException(classifyCryptoFailure(error), error)
+        }
+        if (hasScopedKey) {
+            return try {
+                keyBackend.getKey(scopedAlias) ?: throw CustodyException(CustodyError.KeyMissing)
+            } catch (custody: CustodyException) {
+                throw custody
+            } catch (error: Throwable) {
+                throw CustodyException(classifyCryptoFailure(error), error)
+            }
+        }
+        try {
+            keyBackend.generateAes256GcmKey(scopedAlias)
+        } catch (error: Throwable) {
+            throw CustodyException(classifyCryptoFailure(error), error)
+        }
+        val readBackKey = try {
+            keyBackend.getKey(scopedAlias) ?: throw CustodyException(CustodyError.KeyMissing)
+        } catch (custody: CustodyException) {
+            throw custody
+        } catch (error: Throwable) {
+            throw CustodyException(classifyCryptoFailure(error), error)
+        }
+        try {
+            runSelfCheckProbe(readBackKey)
+        } catch (error: Throwable) {
+            throw CustodyException(classifyCryptoFailure(error), error)
+        }
+        return readBackKey
+    }
+
+    private fun resolveScopedOrLegacyKeyForUnwrapLocked(
+        accountId: String,
+        namespace: String,
+        keyId: String,
+    ): SecretKey {
+        if (!isUserUnlocked()) {
+            throw CustodyException(CustodyError.LockedBeforeFirstUnlock)
+        }
+        val scopedAlias = keyAlias(accountId, namespace, keyId)
+        val hasScopedKey = try {
+            keyBackend.containsAlias(scopedAlias)
+        } catch (error: Throwable) {
+            throw CustodyException(classifyCryptoFailure(error), error)
+        }
+        if (hasScopedKey) {
+            return try {
+                keyBackend.getKey(scopedAlias) ?: throw CustodyException(CustodyError.KeyMissing)
+            } catch (custody: CustodyException) {
+                throw custody
+            } catch (error: Throwable) {
+                throw CustodyException(classifyCryptoFailure(error), error)
+            }
+        }
+        // Backward-compatible read-only fallback to the legacy account-level alias.
+        return resolveVerifiedKey(accountId)
     }
 
     private fun resolveVerifiedKey(accountId: String): SecretKey {
@@ -380,8 +559,31 @@ internal class AndroidKeystoreKekCustody internal constructor(
         }
     }
 
+    private fun validateScopePart(part: String) {
+        if (part.isBlank() || part.length > 512) {
+            throw CustodyException(CustodyError.InvalidScope)
+        }
+    }
+
     internal fun keyAlias(accountId: String): String =
         "ai.lody.android.e2ee.kek$storageSuffix.${sha256Hex(accountId.toByteArray(Charsets.UTF_8))}"
+
+    internal fun keyAlias(accountId: String, namespace: String, keyId: String): String {
+        val out = ByteArrayOutputStream()
+        fun writeLenPrefixed(value: String) {
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            out.write((bytes.size ushr 24) and 0xFF)
+            out.write((bytes.size ushr 16) and 0xFF)
+            out.write((bytes.size ushr 8) and 0xFF)
+            out.write(bytes.size and 0xFF)
+            out.write(bytes)
+        }
+        writeLenPrefixed(storageSuffix)
+        writeLenPrefixed(accountId)
+        writeLenPrefixed(namespace)
+        writeLenPrefixed(keyId)
+        return "ai.lody.android.e2ee.kek$storageSuffix.s.${sha256Hex(out.toByteArray())}"
+    }
 
     private fun installationFile(accountId: String): File {
         val hash = sha256Hex(accountId.toByteArray(Charsets.UTF_8))

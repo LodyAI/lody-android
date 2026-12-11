@@ -1218,6 +1218,7 @@
     <string name="github_settings_authorization_hint">同じ Lody アカウントで Lody Web にサインインし、個人の GitHub アクセスを認可または更新してください。その後ここに戻り、GitHub App の接続を再試行してください。「自分として操作」設定を有効にする必要はありません。</string>
     <string name="github_settings_authorize_in_web">Lody Web を開く</string>
     <string name="workspace_e2ee_unsupported">モバイル版はエンドツーエンド暗号化ワークスペースにまだ対応していません。Lody Desktop でこのワークスペースを開いてください。</string>
+    <string name="workspace_e2ee_native_unavailable">この開発ビルドには Rust 暗号化エンジンが含まれていないため、暗号化ワークスペースを開けません。</string>
     <string name="workspace_mode_unconfirmed">ワークスペースの暗号化状態を確認できませんでした。再試行してください。</string>
     <string name="workspace_mode_retry">再試行</string>
     <string name="quote_action">引用</string>

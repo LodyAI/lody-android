@@ -1275,6 +1275,7 @@
     <string name="github_settings_authorization_hint">Connectez-vous à Lody web avec le même compte Lody et autorisez ou renouvelez votre accès personnel à GitHub. Revenez ensuite ici et réessayez de connecter la GitHub App. Votre préférence « Agir en votre nom » n’a pas besoin d’être activée.</string>
     <string name="github_settings_authorize_in_web">Ouvrir Lody web</string>
     <string name="workspace_e2ee_unsupported">La version mobile ne prend pas encore en charge les espaces de travail chiffrés de bout en bout. Veuillez ouvrir cet espace de travail dans Lody Desktop.</string>
+    <string name="workspace_e2ee_native_unavailable">Cette version de développement n’inclut pas le moteur de chiffrement Rust ; impossible d’ouvrir les espaces de travail chiffrés.</string>
     <string name="workspace_mode_unconfirmed">Impossible de confirmer le chiffrement de l’espace de travail. Veuillez réessayer.</string>
     <string name="workspace_mode_retry">Réessayer</string>
     <string name="quote_action">Citer</string>
