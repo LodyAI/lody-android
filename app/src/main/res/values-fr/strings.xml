@@ -2065,4 +2065,5 @@
     <string name="e2ee_checkpoint_replaced_title">Checkpoint remplacé</string>
     <string name="e2ee_checkpoint_replaced_message">L’identité révoquée a été effacée. Jumelez avec un autre appareil ou déverrouillez par récupération.</string>
     <string name="e2ee_checkpoint_failed_message">Impossible de remplacer le Checkpoint. Réessayez.</string>
+    <string name="share_read_only_workspace">Cet espace de travail est en lecture seule, vous ne pouvez donc pas créer de nouvelles conversations ici.</string>
 </resources>

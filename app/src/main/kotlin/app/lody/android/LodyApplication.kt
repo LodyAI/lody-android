@@ -131,6 +131,8 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
 
     /** Pending external or in-app conversation link waiting for auth/workspace/catalog readiness. */
     val pendingSessionLinks = MutableStateFlow<app.lody.android.home.SessionAppLink?>(null)
+    /** Pending system share (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`) waiting for auth and plaintext workspace readiness. */
+    val pendingIncomingShare = MutableStateFlow<app.lody.android.home.IncomingShare?>(null)
 
     /** The Schedules tab's reads and owner writes through the shared runtime. */
     lateinit var schedules: app.lody.android.schedules.ScheduleService
@@ -289,6 +291,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             if (::liveActivities.isInitialized) liveActivities.clear()
             if (::telemetry.isInitialized) telemetry.clear()
             pendingSessionLinks.value = null
+            pendingIncomingShare.value = null
             app.lody.android.chat.ComposerDrafts.clear(this)
             SessionAttachmentUploads.clearImports(this)
             app.lody.android.chat.ChatShareImageExporter.clearCache(this)

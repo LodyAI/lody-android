@@ -1996,4 +1996,5 @@
     <string name="e2ee_checkpoint_replaced_title">Checkpoint 교체됨</string>
     <string name="e2ee_checkpoint_replaced_message">취소된 기기 신원이 정리되었습니다. 다른 기기와 페어링하거나 복구 방법으로 잠금을 해제하세요.</string>
     <string name="e2ee_checkpoint_failed_message">기기 Checkpoint를 교체할 수 없습니다. 다시 시도하세요.</string>
+    <string name="share_read_only_workspace">이 워크스페이스는 읽기 전용이므로 새 대화를 만들 수 없습니다.</string>
 </resources>

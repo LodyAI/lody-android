@@ -1996,4 +1996,5 @@
     <string name="e2ee_checkpoint_replaced_title">Checkpoint 已替換</string>
     <string name="e2ee_checkpoint_replaced_message">已清除此裝置的撤銷身分。請立即與其他裝置配對或使用復原方式解鎖。</string>
     <string name="e2ee_checkpoint_failed_message">無法替換裝置 Checkpoint，請重試。</string>
+    <string name="share_read_only_workspace">目前工作區為唯讀，無法在此建立新對話。</string>
 </resources>

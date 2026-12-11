@@ -96,7 +96,17 @@ class HomeActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         ingestIncomingLinkIntent(intent)
+        ingestIncomingShareIntent(intent)
         pushIntent = intent
+    }
+
+    private fun ingestIncomingShareIntent(incoming: Intent?) {
+        if (!IncomingShares.isShareIntent(incoming) || incoming == null) return
+        val parsed = IncomingShares.parse(incoming)
+        IncomingShares.clear(incoming)
+        if (parsed != null) {
+            (application as LodyApplication).pendingIncomingShare.value = parsed
+        }
     }
 
     private fun ingestIncomingLinkIntent(incoming: Intent?) {
@@ -161,7 +171,10 @@ class HomeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) ingestIncomingLinkIntent(intent)
+        if (savedInstanceState == null) {
+            ingestIncomingLinkIntent(intent)
+            ingestIncomingShareIntent(intent)
+        }
         pushIntent = intent
         val app = application as LodyApplication
         val auth = app.account.state.value
@@ -211,6 +224,7 @@ class HomeActivity : ComponentActivity() {
                 val e2eeStates by app.e2eeStore.states.collectAsState()
                 val pendingInvite by app.e2eeStore.pendingInvite.collectAsState()
                 val pendingPairing by app.e2eeStore.pendingPairing.collectAsState()
+                val pendingIncomingShare by app.pendingIncomingShare.collectAsState()
                 val activityScope = rememberCoroutineScope()
                 val routeSnackbar = remember { SnackbarHostState() }
                 var pendingTodayDeepLink by remember { mutableStateOf<TodayDeepLink?>(null) }
@@ -241,6 +255,19 @@ class HomeActivity : ComponentActivity() {
                         role = E2eePairingRole.Approver,
                         prefilledCode = pairing.code,
                     )
+                }
+                fun showIncomingShareFailure(failure: IncomingShareFailure) {
+                    val message = when (failure) {
+                        IncomingShareFailure.NO_WORKSPACE -> getString(R.string.home_no_workspaces)
+                        IncomingShareFailure.ENCRYPTED_WORKSPACE -> getString(R.string.workspace_e2ee_unsupported)
+                        IncomingShareFailure.WORKSPACE_UNCONFIRMED -> getString(R.string.workspace_mode_unconfirmed)
+                        IncomingShareFailure.READ_ONLY_WORKSPACE -> getString(R.string.share_read_only_workspace)
+                        IncomingShareFailure.UNREADABLE -> getString(R.string.chat_attach_unreadable)
+                    }
+                    activityScope.launch {
+                        routeSnackbar.currentSnackbarData?.dismiss()
+                        routeSnackbar.showSnackbar(message = message, duration = SnackbarDuration.Long)
+                    }
                 }
                 fun showSessionRouteFailure(failure: SessionRouteFailure, fallbackUrl: String?) {
                     val message = when (failure) {
@@ -288,6 +315,7 @@ class HomeActivity : ComponentActivity() {
                 var activeModal by rememberSaveable(user?.id, catalog.workspace?.id, stateSaver = RegularModal.NullableSaver) {
                     mutableStateOf<RegularModal?>(null)
                 }
+                var sharedDraft by remember(user?.id, catalog.workspace?.id) { mutableStateOf<IncomingShare?>(null) }
                 val windowMetrics = rememberLodyWindowMetrics(this@HomeActivity)
                 val layout = windowMetrics.layout
                 val regularLayout = layout as? LodyHomeLayout.Regular
@@ -401,6 +429,7 @@ class HomeActivity : ComponentActivity() {
                     if (selectedId != id) inspectorController.closeAll()
                     selectedId = id
                     selectedTitle = title
+                    sharedDraft = null
                     activeModal = null
                     overlaySidebarOpen = false
                     if (layout.isRegular) homeTab = HomeTab.Chats
@@ -425,6 +454,7 @@ class HomeActivity : ComponentActivity() {
                 // Local unsent Tab (Web draftTabs): kept in memory until the first message creates the session.
                 var draftTab by remember(user?.id, catalog.workspace?.id) { mutableStateOf<CatalogSession?>(null) }
                 fun openToday(target: TodayExternalTarget?, closingConversationId: String? = null) {
+                    sharedDraft = null
                     activeModal = null
                     overlaySidebarOpen = false
                     val keepMainForPinnedToday = wouldShowPinnedTodayAfterClosingInspector()
@@ -514,6 +544,65 @@ class HomeActivity : ComponentActivity() {
                     if (app.pendingSessionLinks.value?.requestId == link.requestId) {
                         app.pendingSessionLinks.value = null
                         showSessionRouteFailure(SessionRouteFailure.SESSION_MISSING, link.fallbackUrl)
+                    }
+                }
+                var refreshedShareModeRequestId by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(pendingIncomingShare, account.verified, account.busy, user, catalog.workspace, members) {
+                    val share = pendingIncomingShare ?: return@LaunchedEffect
+                    val signedInUser = user ?: return@LaunchedEffect
+                    if (!account.verified) return@LaunchedEffect
+                    val liveWorkspace = catalog.workspace?.let { selected ->
+                        signedInUser.workspaces.firstOrNull { it.id == selected.id } ?: selected
+                    }
+                    if (liveWorkspace?.contentMode == WorkspaceContentMode.UNKNOWN && !account.busy && refreshedShareModeRequestId != share.requestId) {
+                        refreshedShareModeRequestId = share.requestId
+                        app.account.refreshWorkspaceModes()
+                    }
+                    val decision = IncomingShareResolver.resolve(
+                        share = share,
+                        context = IncomingShareResolver.Context(
+                            ready = !account.busy,
+                            workspaces = signedInUser.workspaces,
+                            selectedWorkspace = liveWorkspace,
+                            readOnly = members[signedInUser.id]?.readOnly == true,
+                        ),
+                    )
+                    when (decision) {
+                        IncomingShareDecision.Wait -> Unit
+                        is IncomingShareDecision.OpenCreate -> {
+                            app.pendingIncomingShare.value = null
+                            overlaySidebarOpen = false
+                            activeE2eeFlow = null
+                            if (!layout.isRegular && selectedId != null) {
+                                inspectorController.closeAll()
+                                if (draftTab?.id == selectedId) draftTab = null
+                                selectedId = null
+                                selectedTitle = ""
+                            }
+                            sharedDraft = share
+                            activeModal = RegularModal.CreateSession
+                        }
+                        is IncomingShareDecision.Discard -> {
+                            app.pendingIncomingShare.value = null
+                            showIncomingShareFailure(decision.failure)
+                        }
+                    }
+                }
+                LaunchedEffect(pendingIncomingShare?.requestId, account.verified) {
+                    val share = pendingIncomingShare ?: return@LaunchedEffect
+                    if (!account.verified) return@LaunchedEffect
+                    delay(15_000L)
+                    if (app.pendingIncomingShare.value?.requestId == share.requestId) {
+                        app.pendingIncomingShare.value = null
+                        val selected = catalog.workspace?.let { ws ->
+                            user?.workspaces?.firstOrNull { it.id == ws.id } ?: ws
+                        }
+                        val failure = when {
+                            user?.workspaces.isNullOrEmpty() -> IncomingShareFailure.NO_WORKSPACE
+                            selected?.contentMode == WorkspaceContentMode.E2EE -> IncomingShareFailure.ENCRYPTED_WORKSPACE
+                            else -> IncomingShareFailure.WORKSPACE_UNCONFIRMED
+                        }
+                        showIncomingShareFailure(failure)
                     }
                 }
                 val repository = remember {
@@ -887,17 +976,31 @@ class HomeActivity : ComponentActivity() {
                     }
 
                     val renderCreateSession: @Composable (app.lody.android.auth.Workspace) -> Unit = { selectedWorkspace ->
-                        CreateSessionScreen(
-                            catalog.snapshot,
-                            creator,
-                            RuntimeScope(user.id, selectedWorkspace.id),
-                            onSubmit = { request ->
-                                app.sessionOutbox.submitCreation(RuntimeScope(user.id, selectedWorkspace.id), request)
-                                openConversation(request.sessionId, request.optimisticTitle.take(200))
-                            },
-                            onBack = { activeModal = null },
-                            persistDraft = selectedWorkspace.contentMode == WorkspaceContentMode.PLAINTEXT,
-                        )
+                        val share = sharedDraft
+                        val plaintext = selectedWorkspace.contentMode == WorkspaceContentMode.PLAINTEXT
+                        key(share?.requestId) {
+                            CreateSessionScreen(
+                                catalog.snapshot,
+                                creator,
+                                RuntimeScope(user.id, selectedWorkspace.id),
+                                onSubmit = { request ->
+                                    sharedDraft = null
+                                    app.sessionOutbox.submitCreation(RuntimeScope(user.id, selectedWorkspace.id), request)
+                                    openConversation(request.sessionId, request.optimisticTitle.take(200))
+                                },
+                                onBack = {
+                                    sharedDraft = null
+                                    activeModal = null
+                                },
+                                persistDraft = plaintext && share == null,
+                                initialPrompt = share?.prompt,
+                                initialShareUris = share?.uris.orEmpty(),
+                                initialShareMimeType = share?.mimeType,
+                                initialShareHasUnsafeUris = share?.droppedUnsafeUris == true,
+                                shareSeedKey = share?.requestId,
+                                allowPlaintextAttachmentCache = plaintext,
+                            )
+                        }
                     }
 
                     val renderChatList: @Composable (HomeListHostMode) -> Unit = { hostMode ->
@@ -910,7 +1013,7 @@ class HomeActivity : ComponentActivity() {
                                 onSelectWorkspace = onSelectWorkspaceAction,
                                 onSignOut = { app.account.logout() },
                                 onOpenChat = onOpenChatRow,
-                                onNewChat = { overlaySidebarOpen = false; activeModal = RegularModal.CreateSession },
+                                onNewChat = { overlaySidebarOpen = false; sharedDraft = null; activeModal = RegularModal.CreateSession },
                                 schedules = app.schedules,
                                 scheduleList = scheduleList,
                                 settingsDeps = settingsDeps,
@@ -1136,7 +1239,7 @@ class HomeActivity : ComponentActivity() {
 
                         when (val modal = activeModal) {
                             RegularModal.CreateSession -> if (workspace != null) {
-                                RegularModalContainer(onDismiss = { activeModal = null }, maxWidth = 600.dp) {
+                                RegularModalContainer(onDismiss = { sharedDraft = null; activeModal = null }, maxWidth = 600.dp) {
                                     renderCreateSession(workspace)
                                 }
                             }
@@ -1196,7 +1299,10 @@ class HomeActivity : ComponentActivity() {
                                     selectedId = null
                                 } else if (activeE2eeFlow != null) {
                                     activeE2eeFlow = null
-                                } else activeModal = null
+                                } else {
+                                    sharedDraft = null
+                                    activeModal = null
+                                }
                             },
                         )
                         BackGestureContent(

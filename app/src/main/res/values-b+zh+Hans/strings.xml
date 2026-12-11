@@ -2018,4 +2018,5 @@
     <string name="e2ee_checkpoint_replaced_title">Checkpoint 已替换</string>
     <string name="e2ee_checkpoint_replaced_message">已清除此设备的撤销身份。请立即与其他设备配对，或使用恢复方式解锁。</string>
     <string name="e2ee_checkpoint_failed_message">无法替换设备 Checkpoint，请重试。</string>
+    <string name="share_read_only_workspace">当前工作区为只读，无法在此创建新对话。</string>
 </resources>

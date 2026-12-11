@@ -2052,4 +2052,5 @@
     <string name="e2ee_checkpoint_replaced_title">Checkpoint replaced</string>
     <string name="e2ee_checkpoint_replaced_message">This device’s revoked identity has been cleared. Pair with another device or unlock using your recovery method.</string>
     <string name="e2ee_checkpoint_failed_message">Could not replace device checkpoint. Try again.</string>
+    <string name="share_read_only_workspace">This workspace is read-only, so new conversations can\'t be created here.</string>
 </resources>
