@@ -19,12 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.lody.android.R
 import app.lody.android.designsystem.*
-import app.lody.android.notifications.canPostPromotedLiveUpdates
 import java.util.Locale
 
 internal fun formatDisplayLanguage(locale: Locale): String {
@@ -45,21 +41,10 @@ internal fun formatDisplayLanguage(locale: Locale): String {
 internal fun PreferencesScreen(accountId: String?, onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as? LodyApplication
-    val lifecycleOwner = LocalLifecycleOwner.current
     val locale = LocalConfiguration.current.locales[0]
     var behavior by remember { mutableStateOf(AppPreferences.queuedMessageBehavior(context)) }
     var liveActivitiesEnabled by remember { mutableStateOf(AppPreferences.liveActivitiesEnabled(context)) }
-    var promotedAllowed by remember { mutableStateOf(canPostPromotedLiveUpdates(context)) }
     var menu by remember { mutableStateOf(false) }
-    DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                promotedAllowed = canPostPromotedLiveUpdates(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
     val open = { intent: Intent ->
         runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure {
             context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
@@ -87,16 +72,9 @@ internal fun PreferencesScreen(accountId: String?, onBack: () -> Unit) {
                     SettingsLine(stringResource(R.string.preferences_notifications), LodyIcons.Bell, onClick = {
                         open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
                     })
-                    val showPromotionAction = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && liveActivitiesEnabled && !promotedAllowed
                     SettingsLine(
                         title = stringResource(R.string.preferences_live_activities),
                         icon = LodyIcons.Activity,
-                        subtitle = if (showPromotionAction) stringResource(R.string.preferences_live_activities_promote_hint) else null,
-                        onClick = if (showPromotionAction) ({
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-                                open(Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-                            }
-                        }) else null,
                         trailing = {
                             Switch(
                                 checked = liveActivitiesEnabled,
