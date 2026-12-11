@@ -306,6 +306,7 @@ fun ChatListScreen(
     /** Type-safe host mode: either a full compact tab host or a regular-width Chats sidebar. */
     hostMode: HomeListHostMode,
     e2eeWorkspaceState: app.lody.android.e2ee.E2eeWorkspaceState? = null,
+    e2eeRuntimeAvailable: Boolean = true,
     onE2eeUnlockRecovery: () -> Unit = {},
     onE2eePairDevice: (app.lody.android.e2ee.pairing.E2eePairingRole) -> Unit = {},
     onE2eeReplaceCheckpoint: () -> Unit = {},
@@ -724,20 +725,38 @@ fun ChatListScreen(
         // floating over that list stays outside the source subtree and samples the list.
         when {
             tab == HomeTab.Today && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE -> {
-                val gateState = e2eeWorkspaceState ?: app.lody.android.e2ee.E2eeWorkspaceState(
-                    selectedWorkspace.id,
-                    app.lody.android.e2ee.E2eeWorkspaceStateKind.LOCKED,
-                )
-                Box(Modifier.fillMaxSize().padding(padding).lodyBackdropSource(backdrop)) {
-                    app.lody.android.today.TodayE2eeLockScreen(
-                        e2eeState = gateState,
-                        workspaceName = selectedWorkspace.name,
-                        onUnlockWithRecovery = onE2eeUnlockRecovery,
-                        onPairDevice = { onE2eePairDevice(app.lody.android.e2ee.pairing.E2eePairingRole.Requester) },
-                        onReplaceCheckpoint = onE2eeReplaceCheckpoint,
-                        onRetry = onE2eeRetry,
+                if (e2eeRuntimeAvailable) {
+                    val gateState = e2eeWorkspaceState ?: app.lody.android.e2ee.E2eeWorkspaceState(
+                        selectedWorkspace.id,
+                        app.lody.android.e2ee.E2eeWorkspaceStateKind.LOCKED,
+                    )
+                    Box(Modifier.fillMaxSize().padding(padding).lodyBackdropSource(backdrop)) {
+                        app.lody.android.today.TodayE2eeLockScreen(
+                            e2eeState = gateState,
+                            workspaceName = selectedWorkspace.name,
+                            onUnlockWithRecovery = onE2eeUnlockRecovery,
+                            onPairDevice = { onE2eePairDevice(app.lody.android.e2ee.pairing.E2eePairingRole.Requester) },
+                            onReplaceCheckpoint = onE2eeReplaceCheckpoint,
+                            onRetry = onE2eeRetry,
+                        )
+                    }
+                } else {
+                    WorkspaceUnavailablePlaceholder(
+                        placeholder = state.placeholder,
+                        workspace = selectedWorkspace,
+                        onRetry = onSelectWorkspace,
+                        modifier = Modifier.padding(padding).lodyBackdropSource(backdrop),
                     )
                 }
+            }
+            tab != HomeTab.Settings && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE &&
+                !e2eeRuntimeAvailable -> {
+                WorkspaceUnavailablePlaceholder(
+                    placeholder = state.placeholder,
+                    workspace = selectedWorkspace,
+                    onRetry = onSelectWorkspace,
+                    modifier = Modifier.padding(padding).lodyBackdropSource(backdrop),
+                )
             }
             tab != HomeTab.Settings && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE &&
                 e2eeWorkspaceState?.kind != app.lody.android.e2ee.E2eeWorkspaceStateKind.READY -> {

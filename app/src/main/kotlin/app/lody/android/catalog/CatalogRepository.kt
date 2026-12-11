@@ -101,7 +101,10 @@ class CatalogRepository(private val account: AccountController, private val owne
     owner.activate(scope)
    } catch (cancelled: CancellationException) { throw cancelled }
    catch (error: Exception) {
-    if (identity == epoch) mutable.value = mutable.value.copy(phase = ConnectionPhase.UNAVAILABLE, failure = (error as? AuthFailure)?.code ?: "connection_failed")
+    val failureCode = (error as? AuthFailure)?.code
+     ?: (error as? app.lody.android.runtime.RuntimeException)?.fault?.code
+     ?: "connection_failed"
+    if (identity == epoch) mutable.value = mutable.value.copy(phase = ConnectionPhase.UNAVAILABLE, failure = failureCode)
    }
   }.also { selection = it }
  }

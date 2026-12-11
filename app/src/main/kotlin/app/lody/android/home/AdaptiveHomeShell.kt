@@ -581,6 +581,7 @@ internal fun SchedulesDetailPane(
     onOpenScheduleEditor: (ScheduleEditorTarget) -> Unit,
     onOpenSession: (String) -> Unit,
     e2eeWorkspaceState: app.lody.android.e2ee.E2eeWorkspaceState? = null,
+    e2eeRuntimeAvailable: Boolean = true,
     onE2eeUnlockRecovery: () -> Unit = {},
     onE2eePairDevice: (app.lody.android.e2ee.pairing.E2eePairingRole) -> Unit = {},
     onE2eeReplaceCheckpoint: () -> Unit = {},
@@ -655,7 +656,14 @@ internal fun SchedulesDetailPane(
                 }
             },
         ) { padding ->
-            if (selectedWorkspace?.contentMode == WorkspaceContentMode.E2EE &&
+            if (selectedWorkspace?.contentMode == WorkspaceContentMode.E2EE && !e2eeRuntimeAvailable) {
+                WorkspaceUnavailablePlaceholder(
+                    placeholder = state.placeholder,
+                    workspace = selectedWorkspace,
+                    onRetry = onSelectWorkspace,
+                    modifier = Modifier.padding(padding).lodyBackdropSource(backdrop),
+                )
+            } else if (selectedWorkspace?.contentMode == WorkspaceContentMode.E2EE &&
                 e2eeWorkspaceState?.kind != app.lody.android.e2ee.E2eeWorkspaceStateKind.READY
             ) {
                 val gateState = e2eeWorkspaceState ?: app.lody.android.e2ee.E2eeWorkspaceState(

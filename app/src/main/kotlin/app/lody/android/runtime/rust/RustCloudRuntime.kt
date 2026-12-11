@@ -24,6 +24,7 @@ import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.E2eeWorkspaceState
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
 import app.lody.android.e2ee.ForegroundActivityTracker
+import app.lody.android.e2ee.join.E2eeInviteLinks
 import app.lody.android.e2ee.PasskeyError
 import app.lody.android.e2ee.PasskeyException
 import app.lody.android.e2ee.settings.E2eeCreatedInvite
@@ -165,6 +166,7 @@ internal class RustCloudRuntime internal constructor(
 
             val client = withContext(ioDispatcher) {
                 if (!rustDataDir.isDirectory && !rustDataDir.mkdirs()) {
+                    callbackScope.cancel()
                     throw LodyRuntimeException(RuntimeFault("rust_data_dir_unavailable", RuntimeErrorCategory.RUNTIME))
                 }
                 val created = try {
@@ -177,9 +179,34 @@ internal class RustCloudRuntime internal constructor(
                         ),
                     )
                 } catch (runtime: LodyRuntimeException) {
+                    callbackScope.cancel()
+                    mutableState.value = RuntimeStatus(
+                        phase = RuntimePhase.FAILED,
+                        generation = nextGeneration,
+                        failure = runtime.fault.code,
+                    )
+                    if (runtime.fault.code == UniFfiMobileClientFactory.RUST_NATIVE_UNAVAILABLE_CODE &&
+                        workspaceModePins.mode(scope.workspaceId) == WorkspaceContentMode.E2EE
+                    ) {
+                        e2eeStore.applyState(
+                            E2eeWorkspaceState(
+                                workspaceId = scope.workspaceId,
+                                kind = E2eeWorkspaceStateKind.ERROR,
+                                genesisHash = workspaceModePins.genesisHash(scope.workspaceId),
+                                reason = UniFfiMobileClientFactory.RUST_NATIVE_UNAVAILABLE_MESSAGE,
+                            ),
+                        )
+                    }
                     throw runtime
                 } catch (error: Throwable) {
-                    throw mapRustException(error)
+                    callbackScope.cancel()
+                    val mapped = mapRustException(error)
+                    mutableState.value = RuntimeStatus(
+                        phase = RuntimePhase.FAILED,
+                        generation = nextGeneration,
+                        failure = mapped.fault.code,
+                    )
+                    throw mapped
                 }
 
                 try {
@@ -896,20 +923,37 @@ internal class RustCloudRuntime internal constructor(
     }
 
     override suspend fun acceptInvite(invite: E2eePendingInvite): String {
-        val targetWs = invite.workspaceId?.takeIf { it.isNotBlank() } ?: scope.workspaceId
-        val parsed = invite.offerJson?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+        val rawOffer = invite.offerJson?.takeIf { it.isNotBlank() }
+        val parsed = when {
+            rawOffer != null -> runCatching { JSONObject(rawOffer) }.getOrNull()
+                ?: throw E2eeCommandFailure("invalid_invite_offer")
+            !invite.secret.isNullOrBlank() -> E2eeInviteLinks.decodeSecretBundle(invite.secret) ?: JSONObject()
+            else -> JSONObject()
+        }
+        val parsedWs = (parsed.opt("workspaceId") as? String)?.ifBlank { null }
+        val explicitWs = invite.workspaceId?.takeIf { it.isNotBlank() }
+        if (parsedWs != null && explicitWs != null && parsedWs != explicitWs) {
+            throw E2eeCommandFailure("invalid_invite_workspace")
+        }
+        val resolvedWs = parsedWs ?: explicitWs ?: scope.workspaceId
+        if (resolvedWs.isBlank()) {
+            throw E2eeCommandFailure("invalid_invite_workspace")
+        }
         val genesisHash = (parsed.opt("genesisHash") as? String)?.ifBlank { null }
-        val resolvedWs = (parsed.opt("workspaceId") as? String)?.ifBlank { null } ?: targetWs
-        workspaceModePins.observe(resolvedWs, WorkspaceContentMode.E2EE, genesisHash)
 
         val pairingCode = (parsed.opt("pairingCode") as? String)?.ifBlank { null }
         val evidence = (parsed.opt("evidenceCborB64") as? String)?.ifBlank { null }
         val keyBundle = parsed.optJSONObject("keyBundle")
+        var confirmedGenesis = genesisHash
         if (pairingCode != null) {
             val data = executeE2eeAction("pair_approve", resolvedWs, JSONObject().put("pairingCode", pairingCode))
-            data.optJSONObject("state")?.let { projectStateResponse(resolvedWs, it) }
+            confirmedGenesis = (data.opt("genesisHash") as? String)?.ifBlank { null } ?: confirmedGenesis
+            data.optJSONObject("state")?.let { stateObj ->
+                val projected = projectStateResponse(resolvedWs, stateObj)
+                confirmedGenesis = projected.genesisHash ?: confirmedGenesis
+            }
         } else if (evidence != null && keyBundle != null) {
-            admitMember(
+            val data = admitMember(
                 workspaceId = resolvedWs,
                 membershipId = (parsed.opt("membershipId") as? String)?.ifBlank { null },
                 userId = (parsed.opt("userId") as? String)?.ifBlank { null },
@@ -917,11 +961,25 @@ internal class RustCloudRuntime internal constructor(
                 evidenceCborB64 = evidence,
                 keyBundle = keyBundle,
             )
+            confirmedGenesis = (data.opt("genesisHash") as? String)?.ifBlank { null } ?: confirmedGenesis
         } else {
-            runCatching { syncLedger(resolvedWs, genesisHash) }
-            runCatching { syncEnvelopes(resolvedWs) }
-            runCatching { syncWorkspaceState(resolvedWs) }
+            val ledgerData = executeE2eeAction(
+                action = "sync_ledger",
+                workspaceId = resolvedWs,
+                payload = JSONObject().apply {
+                    genesisHash?.let { put("genesisHash", it) }
+                },
+            )
+            val envData = executeE2eeAction("sync_envelopes", resolvedWs)
+            val stateData = executeE2eeAction("get_state", resolvedWs)
+            val stateObj = stateData.optJSONObject("state") ?: stateData
+            val projected = projectStateResponse(resolvedWs, stateObj)
+            confirmedGenesis = projected.genesisHash
+                ?: (envData.opt("genesisHash") as? String)?.ifBlank { null }
+                ?: (ledgerData.opt("genesisHash") as? String)?.ifBlank { null }
+                ?: confirmedGenesis
         }
+        workspaceModePins.observe(resolvedWs, WorkspaceContentMode.E2EE, confirmedGenesis)
         recordSecurityEvent(resolvedWs, "invite_accepted", "Workspace invite accepted")
         return resolvedWs
     }
@@ -1076,15 +1134,13 @@ internal class RustCloudRuntime internal constructor(
         val data = executeE2eeAction("invite_member", workspaceId, payload)
         data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
         val inviteId = data.optString("tokenHex").ifBlank { UUID.randomUUID().toString() }
-        val bundle = JSONObject()
-            .put("workspaceId", workspaceId)
-            .put("genesisHash", data.optString("genesisHash"))
-            .put("tokenHex", inviteId)
-            .put("offerCborB64", data.optString("offerCborB64"))
-            .put("signatureB64", data.optString("signatureB64"))
-        val secretPayload = Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(bundle.toString().toByteArray(Charsets.UTF_8))
-        val link = "lody://e2ee/join#s=$secretPayload"
+        val link = E2eeInviteLinks.buildBundleJoinLink(
+            workspaceId = workspaceId,
+            genesisHash = data.optString("genesisHash"),
+            inviteId = inviteId,
+            offerCborB64 = data.optString("offerCborB64"),
+            signatureB64 = data.optString("signatureB64"),
+        )
         val charBuf = link.toCharArray()
         val expiresAtMs = (data.opt("expiresAtMs") as? Number)?.toLong()
         val existing = cachedInvitesByWorkspace[workspaceId].orEmpty()
@@ -1303,7 +1359,16 @@ internal class RustCloudRuntime internal constructor(
         workspaceId: String,
         payload: JSONObject = JSONObject(),
     ): JSONObject {
-        val client = nativeClient ?: throw E2eeCommandFailure("e2ee_runtime_unavailable")
+        val client = nativeClient ?: if (clientFactory === UniFfiMobileClientFactory &&
+            !UniFfiMobileClientFactory.isNativeLibraryAvailable()
+        ) {
+            throw E2eeCommandFailure(
+                UniFfiMobileClientFactory.RUST_NATIVE_UNAVAILABLE_CODE,
+                UniFfiMobileClientFactory.RUST_NATIVE_UNAVAILABLE_MESSAGE,
+            )
+        } else {
+            throw E2eeCommandFailure("e2ee_runtime_unavailable")
+        }
         val envelope = JSONObject()
             .put("schemaVersion", MOBILE_JSON_SCHEMA_VERSION)
             .put(
@@ -1336,8 +1401,7 @@ internal class RustCloudRuntime internal constructor(
         override fun wrapKek(namespace: String, keyId: String, plaintextKek: ByteArray): ByteArray {
             val aad = scopeAad(namespace, keyId)
             return try {
-                kekCustody.ensureKek(scope.accountId)
-                kekCustody.wrap(scope.accountId, aad, plaintextKek)
+                kekCustody.wrap(scope.accountId, namespace, keyId, aad, plaintextKek)
             } catch (error: CustodyException) {
                 throw MobileClientException(error.error.code, error.message.orEmpty(), error)
             }
@@ -1346,7 +1410,7 @@ internal class RustCloudRuntime internal constructor(
         override fun unwrapKek(namespace: String, keyId: String, wrappedKek: ByteArray): ByteArray {
             val aad = scopeAad(namespace, keyId)
             return try {
-                kekCustody.unwrap(scope.accountId, aad, wrappedKek)
+                kekCustody.unwrap(scope.accountId, namespace, keyId, aad, wrappedKek)
             } catch (error: CustodyException) {
                 throw MobileClientException(error.error.code, error.message.orEmpty(), error)
             }
@@ -1354,7 +1418,7 @@ internal class RustCloudRuntime internal constructor(
 
         override fun deleteKek(namespace: String, keyId: String) {
             try {
-                kekCustody.deleteKek(scope.accountId)
+                kekCustody.deleteKek(scope.accountId, namespace, keyId)
             } catch (error: CustodyException) {
                 throw MobileClientException(error.error.code, error.message.orEmpty(), error)
             }

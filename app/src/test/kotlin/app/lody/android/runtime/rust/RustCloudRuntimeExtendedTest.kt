@@ -4,7 +4,12 @@ import android.app.Application
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.AndroidKeystoreKekCustody
+import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eeSessionStore
+import app.lody.android.e2ee.E2eeWorkspaceStateKind
+import app.lody.android.e2ee.join.E2eeInviteJoinController
+import app.lody.android.e2ee.join.E2eeInviteJoinStep
+import app.lody.android.e2ee.join.E2eeInviteLinks
 import app.lody.android.e2ee.settings.E2eeMachineSharingPolicyUpdate
 import app.lody.android.e2ee.settings.MachineSharingAccessMode
 import app.lody.android.e2ee.settings.MachineSharingRule
@@ -16,7 +21,9 @@ import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -81,7 +88,14 @@ class RustCloudRuntimeExtendedTest {
         val createdInvite = runtime.createInviteLink("ws-enc", "member")
         assertEquals("tok-9", createdInvite.inviteId)
         assertFalse(createdInvite.toString().contains("cbor-1"))
-        assertTrue(createdInvite.copyUrlString().startsWith("lody://e2ee/join#s="))
+        val inviteUrl = createdInvite.copyUrlString()
+        assertTrue(inviteUrl.startsWith("lody://e2ee/join#s="))
+        val parsedInvite = E2eeInviteLinks.parse(inviteUrl)
+        assertNotNull(parsedInvite)
+        assertEquals("ws-enc", parsedInvite!!.workspaceId)
+        assertEquals("tok-9", parsedInvite.inviteId)
+        val acceptedWs = runtime.acceptInvite(parsedInvite.toPendingInvite())
+        assertEquals("ws-enc", acceptedWs)
         createdInvite.close()
         assertTrue(createdInvite.isCleared)
 
@@ -114,7 +128,71 @@ class RustCloudRuntimeExtendedTest {
         runtime.stop()
     }
 
-    private class FakeExtendedNativeClient : NativeLodyClient {
+    @Test
+    fun acceptInviteFailureDoesNotSwallowErrorOrWriteWrongWorkspacePin() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val rustDir = tempFolder.newFolder("rust-repo-fail")
+        val custodyDir = tempFolder.newFolder("custody-fail")
+        val pins = WorkspaceModePins(File(tempFolder.root, "pins-fail.json"))
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
+        val e2eeStore = E2eeSessionStore(pins)
+        val custody = AndroidKeystoreKekCustody(
+            storageDir = custodyDir,
+            storageSuffix = "",
+            isUserUnlocked = { true },
+            keyBackend = InMemoryKeyBackend(),
+        )
+        val failingNative = FakeExtendedNativeClient(failOnAction = "sync_envelopes")
+        val runtime = RustCloudRuntime(
+            scope = RuntimeScope("acct-1", "ws-enc"),
+            rustDataDir = rustDir,
+            workspaceModePins = pins,
+            e2eeStore = e2eeStore,
+            kekCustody = custody,
+            passkeyBridge = null,
+            activityTracker = null,
+            authTokenProvider = { "tok" },
+            clientFactory = NativeLodyClientFactory { failingNative },
+            ioDispatcher = dispatcher,
+        )
+
+        runtime.start()
+        val inviteLink = E2eeInviteLinks.buildBundleJoinLink(
+            workspaceId = "ws-target",
+            genesisHash = "bb".repeat(32),
+            inviteId = "tok-fail",
+            offerCborB64 = "cbor-fail",
+            signatureB64 = "sig-fail",
+        )
+        val pending = E2eeInviteLinks.parse(inviteLink)!!.toPendingInvite()
+
+        val controller = E2eeInviteJoinController(
+            store = e2eeStore,
+            initialInvite = pending,
+            workspaceLabel = "Target Org",
+        )
+        controller.submitJoinRequest()
+
+        assertTrue(controller.step.value is E2eeInviteJoinStep.Failed)
+        assertEquals("invite_sync_rejected", (controller.step.value as E2eeInviteJoinStep.Failed).code)
+        // Must NOT pin ws-target as E2EE when acceptInvite fails.
+        assertEquals(WorkspaceContentMode.UNKNOWN, pins.mode("ws-target"))
+
+        try {
+            runtime.acceptInvite(pending)
+            fail("Expected E2eeCommandFailure when sync_envelopes fails")
+        } catch (err: E2eeCommandFailure) {
+            assertEquals("invite_sync_rejected", err.code)
+        }
+        assertEquals(WorkspaceContentMode.UNKNOWN, pins.mode("ws-target"))
+        assertFalse(e2eeStore.state("ws-target")?.kind == E2eeWorkspaceStateKind.READY)
+
+        runtime.stop()
+    }
+
+    private class FakeExtendedNativeClient(
+        private val failOnAction: String? = null,
+    ) : NativeLodyClient {
         override fun start(
             authBridge: MobileAuthBridge,
             kekCustody: MobileKekCustodyBridge?,
@@ -136,6 +214,9 @@ class RustCloudRuntimeExtendedTest {
         override fun executeJson(commandJson: String): String {
             val cmd = JSONObject(commandJson).getJSONObject("command")
             val action = cmd.getString("action")
+            if (action == failOnAction) {
+                throw MobileClientException("invite_sync_rejected", "Simulated invite failure")
+            }
             val payload = cmd.optJSONObject("payload") ?: JSONObject()
             val data = when (action) {
                 "get_state" -> JSONObject()

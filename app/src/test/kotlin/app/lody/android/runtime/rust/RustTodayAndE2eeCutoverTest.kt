@@ -50,25 +50,41 @@ class RustTodayAndE2eeCutoverTest {
     @After
     fun tearDown() {
         UniFfiMobileClientFactory.resetProbeForTests()
+        RustRuntimePreferences.resetForTests()
         val app = RuntimeEnvironment.getApplication()
         RoostPreferences.setDeveloper(app, false)
+        RustRuntimePreferences.setRustExposureEnabled(app, false)
         RustRuntimePreferences.setWebViewFallback(app, false)
     }
 
     @Test
-    fun `default cutover uses Rust when native library is ready unless Developer fallback is ON`() {
+    fun `exposure guardrail blocks Rust cutover by default even when native library is packaged`() {
         val app: Application = RuntimeEnvironment.getApplication()
+        // Default state: exposure guardrail is OFF, so transitional builds with .so NEVER cut over production traffic.
+        assertFalse(RustRuntimePreferences.isExposureGateOpen(app))
         assertFalse(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = false))
-        assertTrue(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = true))
+        assertFalse(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = true))
 
+        // Enabling Developer mode alone still keeps the guardrail closed until explicit opt-in.
         RoostPreferences.setDeveloper(app, true)
+        assertFalse(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = true))
+
+        // Explicit opt-in + nativeAvailable enables Rust runtime unless WebView fallback is ON.
+        RustRuntimePreferences.setRustExposureEnabled(app, true)
         assertTrue(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = true))
+        assertFalse(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = false))
 
         RustRuntimePreferences.setWebViewFallback(app, true)
         assertFalse(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = true))
 
+        // Turning Developer mode OFF closes the guardrail immediately.
         RoostPreferences.setDeveloper(app, false)
+        assertFalse(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = true))
+
+        // Unit tests can also explicitly open the guardrail via override.
+        RustRuntimePreferences.exposureEnabledOverride = true
         assertTrue(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = true))
+        assertFalse(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = false))
     }
 
     @Test

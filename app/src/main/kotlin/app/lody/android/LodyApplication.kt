@@ -156,6 +156,8 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
      */
     protected open fun useRustRuntime(): Boolean = RustRuntimePreferences.shouldUseRust(this)
 
+    internal fun isEncryptedRuntimeAvailable(): Boolean = useRustRuntime()
+
     protected open fun createRuntime(scope: RuntimeScope): CloudRuntime {
         if (useRustRuntime()) {
             return createRustRuntime(scope)

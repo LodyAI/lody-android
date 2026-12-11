@@ -176,7 +176,7 @@ class AndroidKeystoreKekCustodyTest {
             custody.unwrap("acct-bfu", "aad".toByteArray(), wrapped)
         }
         assertCustodyError(CustodyError.LockedBeforeFirstUnlock) {
-            custody.deleteKek("acct-bfu")
+            custody.deleteAccountCustody("acct-bfu")
         }
         // Keystore was never touched while locked, and key/installation remain intact after unlock.
         assertEquals(callsBeforeLock, backend.totalCalls)
@@ -276,8 +276,8 @@ class AndroidKeystoreKekCustodyTest {
         assertEquals(ready.installationId, (custody.status("acct-nd") as CustodyStatus.Available).installationId)
         assertArrayEquals("payload-bytes".toByteArray(), custody.unwrap("acct-nd", aad, wrapped))
 
-        // Explicit deleteKek removes both Keystore alias and CE file.
-        custody.deleteKek("acct-nd")
+        // Explicit deleteAccountCustody removes both account Keystore alias and CE file.
+        custody.deleteAccountCustody("acct-nd")
         assertFalse(backend.containsAlias(alias))
         assertNull(custody.installationId("acct-nd"))
         assertEquals(CustodyStatus.Missing, custody.status("acct-nd"))
@@ -294,7 +294,129 @@ class AndroidKeystoreKekCustodyTest {
         val prodStatus = prod.ensureKek("acct-1") as CustodyStatus.Available
         val devStatus = dev.ensureKek("acct-1") as CustodyStatus.Available
         assertFalse(prod.keyAlias("acct-1") == dev.keyAlias("acct-1"))
+        assertFalse(prod.keyAlias("acct-1", "ns", "k1") == dev.keyAlias("acct-1", "ns", "k1"))
         assertFalse(prodStatus.installationId == devStatus.installationId)
+    }
+
+    @Test
+    fun scopedKeyRotationAndDeletionAcrossTwoWorkspacesKeepsOtherWorkspaceAndInstallationIntact() {
+        val dir = tempFolder.newFolder("custody-multi-ws")
+        val backend = FakeCustodyKeyBackend()
+        val custody = AndroidKeystoreKekCustody(
+            storageDir = dir,
+            storageSuffix = "",
+            isUserUnlocked = { true },
+            keyBackend = backend,
+        )
+
+        // Length-prefixed SHA-256 alias prevents boundary collisions and stays fixed-length.
+        assertFalse(
+            custody.keyAlias("acct-1", "ab", "c") == custody.keyAlias("acct-1", "a", "bc"),
+        )
+        assertFalse(
+            custody.keyAlias("acct-1", "ws-A", "k1") == custody.keyAlias("acct-1"),
+        )
+
+        val aadA1 = "aad-wsA-old".toByteArray()
+        val aadA2 = "aad-wsA-new".toByteArray()
+        val aadB = "aad-wsB".toByteArray()
+        val secretA1 = "secret-wsA-old".toByteArray()
+        val secretA2 = "secret-wsA-new".toByteArray()
+        val secretB = "secret-wsB".toByteArray()
+
+        val wrappedA1 = custody.wrap("acct-multi", "ws-A", "oldKeyId", aadA1, secretA1)
+        val wrappedB = custody.wrap("acct-multi", "ws-B", "keyB", aadB, secretB)
+        val initialInstallationId = custody.installationId("acct-multi")
+        assertNotNull(initialInstallationId)
+
+        // Rotate workspace A to newKeyId, then delete oldKeyId.
+        val wrappedA2 = custody.wrap("acct-multi", "ws-A", "newKeyId", aadA2, secretA2)
+        custody.deleteKek("acct-multi", "ws-A", "oldKeyId")
+
+        // A's newKeyId and B's keyB both still unwrap; account installation marker is intact.
+        assertArrayEquals(secretA2, custody.unwrap("acct-multi", "ws-A", "newKeyId", aadA2, wrappedA2))
+        assertArrayEquals(secretB, custody.unwrap("acct-multi", "ws-B", "keyB", aadB, wrappedB))
+        assertEquals(initialInstallationId, custody.installationId("acct-multi"))
+        assertTrue(custody.status("acct-multi") is CustodyStatus.Available)
+        assertFalse(backend.containsAlias(custody.keyAlias("acct-multi", "ws-A", "oldKeyId")))
+        assertTrue(backend.containsAlias(custody.keyAlias("acct-multi")))
+
+        // Deleting oldKeyId makes old scoped blob unrecoverable without harming anything else.
+        try {
+            custody.unwrap("acct-multi", "ws-A", "oldKeyId", aadA1, wrappedA1)
+            fail("Expected unwrap of deleted oldKeyId to fail")
+        } catch (ex: CustodyException) {
+            assertTrue(
+                ex.error == CustodyError.AuthenticationFailed || ex.error == CustodyError.KeyMissing,
+            )
+        }
+
+        // Delete ALL scoped aliases of workspace A; workspace B and account installation remain intact!
+        custody.deleteKek("acct-multi", "ws-A", "newKeyId")
+        assertFalse(backend.containsAlias(custody.keyAlias("acct-multi", "ws-A", "newKeyId")))
+        assertArrayEquals(secretB, custody.unwrap("acct-multi", "ws-B", "keyB", aadB, wrappedB))
+        assertEquals(initialInstallationId, custody.installationId("acct-multi"))
+        assertTrue(custody.status("acct-multi") is CustodyStatus.Available)
+        assertTrue(dir.listFiles()?.any { it.name.endsWith(".installation.json") } == true)
+    }
+
+    @Test
+    fun unwrapFallsBackReadOnlyToLegacyAccountAliasAndScopedDeleteNeverDeletesLegacyAlias() {
+        val dir = tempFolder.newFolder("custody-legacy-fallback")
+        val backend = FakeCustodyKeyBackend()
+        val custody = AndroidKeystoreKekCustody(
+            storageDir = dir,
+            storageSuffix = "",
+            isUserUnlocked = { true },
+            keyBackend = backend,
+        )
+
+        // Legacy wrap under account-level alias only.
+        val ready = custody.ensureKek("acct-leg") as CustodyStatus.Available
+        val legacyAad = "legacy-aad".toByteArray()
+        val legacySecret = "legacy-kek-bytes".toByteArray()
+        val legacyWrapped = custody.wrap("acct-leg", legacyAad, legacySecret)
+
+        // Scoped unwrap without scoped alias falls back read-only to legacy account alias.
+        assertArrayEquals(
+            legacySecret,
+            custody.unwrap("acct-leg", "ws-B", "legacy-key", legacyAad, legacyWrapped),
+        )
+
+        // Scoped delete of missing scoped alias does NOT delete legacy alias or installation marker.
+        custody.deleteKek("acct-leg", "ws-A", "legacy-key")
+        assertTrue(backend.containsAlias(custody.keyAlias("acct-leg")))
+        assertEquals(ready.installationId, custody.installationId("acct-leg"))
+        assertArrayEquals(
+            legacySecret,
+            custody.unwrap("acct-leg", "ws-B", "legacy-key", legacyAad, legacyWrapped),
+        )
+    }
+
+    @Test
+    fun scopedDeleteWhenLockedBeforeFirstUnlockFailsNonDestructively() {
+        val dir = tempFolder.newFolder("custody-scoped-bfu")
+        val unlocked = AtomicBoolean(true)
+        val backend = FakeCustodyKeyBackend()
+        val custody = AndroidKeystoreKekCustody(
+            storageDir = dir,
+            storageSuffix = "",
+            isUserUnlocked = { unlocked.get() },
+            keyBackend = backend,
+        )
+        val aad = "aad-s".toByteArray()
+        val wrapped = custody.wrap("acct-1", "ws-A", "k1", aad, "secret".toByteArray())
+        val callsBeforeLock = backend.totalCalls
+
+        unlocked.set(false)
+        assertCustodyError(CustodyError.LockedBeforeFirstUnlock) {
+            custody.deleteKek("acct-1", "ws-A", "k1")
+        }
+        assertEquals(callsBeforeLock, backend.totalCalls)
+        assertTrue(backend.containsAlias(custody.keyAlias("acct-1", "ws-A", "k1")))
+
+        unlocked.set(true)
+        assertArrayEquals("secret".toByteArray(), custody.unwrap("acct-1", "ws-A", "k1", aad, wrapped))
     }
 
     private fun assertCustodyError(expected: CustodyError, block: () -> Unit) {
@@ -340,8 +462,11 @@ class AndroidKeystoreKekCustodyTest {
             return keys[alias]?.first
         }
 
+        private var keySeq = 0
+
         override fun generateAes256GcmKey(alias: String): AndroidKeystoreKekCustody.GeneratedKey {
             totalCalls++
+            val seq = ++keySeq
             if (throwStrongBoxUnavailable) {
                 strongBoxAttempts++
                 // Simulate StrongBoxUnavailableException caught & falling back to TEE.
@@ -350,12 +475,12 @@ class AndroidKeystoreKekCustodyTest {
                 } catch (_: StrongBoxUnavailableException) {
                     teeAttempts++
                 }
-                val key = SecretKeySpec(ByteArray(32) { (it + 1).toByte() }, "AES")
+                val key = SecretKeySpec(ByteArray(32) { (it + seq).toByte() }, "AES")
                 keys[alias] = key to false
                 return AndroidKeystoreKekCustody.GeneratedKey(key, strongBoxBacked = false)
             }
             strongBoxAttempts++
-            val key = SecretKeySpec(ByteArray(32) { (it + 7).toByte() }, "AES")
+            val key = SecretKeySpec(ByteArray(32) { (it + 7 + seq * 13).toByte() }, "AES")
             keys[alias] = key to true
             return AndroidKeystoreKekCustody.GeneratedKey(key, strongBoxBacked = true)
         }

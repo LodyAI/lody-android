@@ -86,6 +86,12 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="lody" android:host="e2ee" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="lody" android:host="invite" />
             </intent-filter>
             <intent-filter>
@@ -103,6 +109,8 @@
                 <data android:pathPattern="/.*/sessions/.*" />
                 <data android:pathPrefix="/invite" />
                 <data android:pathPrefix="/join" />
+                <data android:pathPrefix="/e2ee/invite" />
+                <data android:pathPrefix="/e2ee/join" />
                 <data android:pathPattern="/.*/invite/.*" />
                 <data android:pathPattern="/.*/join/.*" />
             </intent-filter>
