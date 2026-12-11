@@ -947,6 +947,11 @@
     <string name="settings_agent_blocked_encrypted">Los agentes de un espacio de trabajo con cifrado de extremo a extremo aún no se pueden cambiar desde esta app. Usa Lody en un ordenador.</string>
     <string name="settings_agent_offline_write">Este equipo está sin conexión. Sus agentes se guardan allí, así que debe estar en línea para cambiarlos.</string>
     <string name="settings_agent_invalid_settings">El equipo no aceptó estos ajustes. Revisa los valores e inténtalo de nuevo.</string>
+    <string name="settings_agent_invalid_env">No se aceptó una variable de entorno. Revisa los nombres y valores e inténtalo de nuevo.</string>
+    <string name="settings_agent_invalid_credential">La máquina no aceptó esta clave o token. Revísalo e inténtalo de nuevo.</string>
+    <string name="settings_agent_invalid_preset">Este ajuste o modo no está disponible para este proveedor. Elige otro e inténtalo de nuevo.</string>
+    <string name="settings_agent_invalid_endpoint">No se aceptó la URL del endpoint. Revisa la dirección e inténtalo de nuevo.</string>
+    <string name="settings_agent_refresh_failed">No se pudieron leer los modelos de este proveedor. Revisa su inicio de sesión e inténtalo de nuevo.</string>
     <string name="settings_agent_write_unknown">No se pudo confirmar el resultado. Vuelve atrás y actualiza para comprobarlo antes de realizar otro cambio.</string>
     <string name="settings_agent_command">Comando</string>
     <string name="settings_agent_arguments">Argumentos</string>

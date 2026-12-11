@@ -940,6 +940,11 @@
     <string name="settings_agent_blocked_encrypted">Agents in an end-to-end encrypted workspace can’t be changed from this app yet. Use Lody on a computer.</string>
     <string name="settings_agent_offline_write">This machine is offline. Its Agents are stored there, so it must be online to change them.</string>
     <string name="settings_agent_invalid_settings">The machine did not accept these settings. Check the values and try again.</string>
+    <string name="settings_agent_invalid_env">An environment variable was not accepted. Check the names and values and try again.</string>
+    <string name="settings_agent_invalid_credential">The machine did not accept this key or token. Check it and try again.</string>
+    <string name="settings_agent_invalid_preset">This preset or mode is not available for this provider. Choose another and try again.</string>
+    <string name="settings_agent_invalid_endpoint">The endpoint URL was not accepted. Check the address and try again.</string>
+    <string name="settings_agent_refresh_failed">The models could not be read from this provider. Check its sign-in and try again.</string>
     <string name="settings_agent_write_unknown">The result could not be confirmed. Go back and refresh to check before making another change.</string>
     <string name="settings_agent_command">Command</string>
     <string name="settings_agent_arguments">Arguments</string>

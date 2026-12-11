@@ -1023,6 +1023,7 @@
       "src/runtime/provider-settings.ts",
       "src/runtime/settings.ts"
     ],
-    "note": "Agent changes go to the machine's machine/agent-config request instead of the shared workspace document. Applied on top of the 83fd3658 snapshot; replace with the merged iOS commit when #359 lands."
+    "note": "Agent changes go to the machine's machine/agent-config request instead of the shared workspace document. Applied on top of the 83fd3658 snapshot; replace with the merged iOS commit when #359 lands.",
+    "localDeviation": "src/runtime/provider-machine-change.ts keeps an edit's or removal's operation when its answer was lost and repeats it on the next press, instead of checking the Agent against the user's older view. Remove this note once lody-ios carries the same fix and the snapshot is replaced."
   }
 }

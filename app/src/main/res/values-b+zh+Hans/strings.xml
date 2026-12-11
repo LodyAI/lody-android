@@ -915,6 +915,11 @@
     <string name="settings_agent_blocked_encrypted">端到端加密工作区中的 Agent 暂时无法在此 App 中更改。请在电脑上使用 Lody。</string>
     <string name="settings_agent_offline_write">这台机器已离线。其 Agent 保存在机器上，必须在线才能更改。</string>
     <string name="settings_agent_invalid_settings">机器未接受这些设置。请检查填写的值后重试。</string>
+    <string name="settings_agent_invalid_env">有环境变量未被接受。请检查名称和值后重试。</string>
+    <string name="settings_agent_invalid_credential">机器未接受此密钥或令牌。请检查后重试。</string>
+    <string name="settings_agent_invalid_preset">此提供方不支持该预设或模式。请选择其他选项后重试。</string>
+    <string name="settings_agent_invalid_endpoint">端点 URL 未被接受。请检查地址后重试。</string>
+    <string name="settings_agent_refresh_failed">无法从此提供方读取模型。请检查其登录状态后重试。</string>
     <string name="settings_agent_write_unknown">无法确认操作结果。请返回并刷新检查，再进行其他修改。</string>
     <string name="settings_agent_command">命令</string>
     <string name="settings_agent_arguments">参数</string>

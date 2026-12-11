@@ -165,7 +165,7 @@
   "src/runtime/project.ts": "1e51bee5e7741ef5adc85a59b77a1e211f26d9ebd7658227458384524fd43996",
   "src/runtime/prompt-shortcuts.ts": "034651a48418875b7b6f668dc7640bd561cfadc97b7261b1fb0b007b1a35128b",
   "src/runtime/provider-detail.ts": "51a4f90f3900f38153bf06c5a5cd55567eae01938e3c2d3840a9e39fdcc05cf6",
-  "src/runtime/provider-machine-change.ts": "39f27d6916315cae125bc5748c5f489ec9a379c08518543695f53f6a8640e14a",
+  "src/runtime/provider-machine-change.ts": "02b799eb8aa377379948426a8add5bfca9981bff75a5cba64dba9e0b72c9570c",
   "src/runtime/provider-rpc.ts": "9c75a41dcf53a33391c4f1a09ec8ce70ca6b4cdce4f8be7d0f8e456a59ac7068",
   "src/runtime/provider-settings.ts": "05fc8a9c4990a971b39d70afd140b9b06cd5ce78a90d7690315b0d87d88ca6c9",
   "src/runtime/role-settings.ts": "443b7388b5e2806e350a50c410beb1a54e3867927eda5c3814c1678d3a7a9ed3",

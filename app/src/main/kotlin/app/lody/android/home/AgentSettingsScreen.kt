@@ -647,6 +647,11 @@ internal fun providerError(code: String?): String = stringResource(when (code) {
     "machine_outdated" -> R.string.settings_agent_blocked_outdated
     "agent_config_channel_unavailable" -> R.string.settings_agent_blocked_encrypted
     "machine_unavailable" -> R.string.settings_agent_offline_write
+    "invalid_provider_env" -> R.string.settings_agent_invalid_env
+    "invalid_provider_credential" -> R.string.settings_agent_invalid_credential
+    "invalid_provider_preset" -> R.string.settings_agent_invalid_preset
+    "invalid_provider_endpoint" -> R.string.settings_agent_invalid_endpoint
+    "provider_refresh_failed" -> R.string.settings_agent_refresh_failed
     "invalid_provider", "invalid_provider_command", "provider_not_supported", "provider_setup_unsupported",
     "provider_title_managed", "provider_identity_immutable" -> R.string.settings_agent_invalid_settings
     else -> R.string.settings_agent_write_unknown
