@@ -5,7 +5,6 @@
 package app.lody.android.home
 
 import android.content.ClipData
-import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.PersistableBundle
@@ -107,6 +106,9 @@ internal class HomeOnboardingPairing {
 
 private enum class Copied { Command, Link }
 
+// Compatibility key for ClipDescription.EXTRA_IS_SENSITIVE, introduced in API 33.
+private const val SENSITIVE_CLIPBOARD_EXTRA = "android.content.extra.IS_SENSITIVE"
+
 @Composable
 internal fun HomeOnboarding(padding: PaddingValues, pairing: HomeOnboardingPairing?) {
     val colors = LodyTheme.colors
@@ -119,7 +121,7 @@ internal fun HomeOnboarding(padding: PaddingValues, pairing: HomeOnboardingPairi
     fun copy(label: String, text: String, kind: Copied, sensitive: Boolean = false) {
         val clip = ClipData.newPlainText(label, text)
         if (sensitive) {
-            clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+            clip.description.extras = PersistableBundle().apply { putBoolean(SENSITIVE_CLIPBOARD_EXTRA, true) }
         }
         clipboard?.setPrimaryClip(clip)
         copied = kind
