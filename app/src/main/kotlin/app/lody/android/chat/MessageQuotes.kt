@@ -357,9 +357,9 @@ internal class QuoteSubBlockBounds {
     private var heightPx: Int = 0
 
     fun record(blockKey: String, topInRowPx: Int, heightPx: Int) {
-        key = blockKey
-        topPx = topInRowPx
-        heightPx = heightPx
+        this.key = blockKey
+        this.topPx = topInRowPx
+        this.heightPx = heightPx
     }
 
     fun read(blockKey: String): Pair<Int, Int>? =
