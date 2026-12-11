@@ -12,8 +12,19 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import app.lody.android.R
+import app.lody.android.auth.AccountController
+import app.lody.android.auth.Workspace
+import app.lody.android.auth.WorkspaceContentMode
+import app.lody.android.cloud.WorkspaceBilling
 import app.lody.android.create.CreationService
 import app.lody.android.designsystem.*
+import app.lody.android.e2ee.AndroidPasskeyBridge
+import app.lody.android.e2ee.E2eeSessionStore
+import app.lody.android.e2ee.create.CreateEncryptedWorkspaceScreen
+import app.lody.android.e2ee.machines.E2eeMachinesScreen
+import app.lody.android.e2ee.recovery.RecoveryVaultScreen
+import app.lody.android.e2ee.settings.E2eeExtendedGateway
+import app.lody.android.e2ee.settings.SecuritySettingsScreen
 import app.lody.android.navigation.BackGestureContent
 import app.lody.android.navigation.pushTransition
 import app.lody.android.navigation.rememberBackGesture
@@ -36,10 +47,82 @@ class SettingsDependencies(
     val projectVisibility: ProjectVisibilityService? = null,
     val projectSettings: ProjectSettingsService? = null,
     val usage: UsageService? = null,
-)
+) {
+    internal var e2eeStore: E2eeSessionStore? = null
+        private set
+    internal var passkeyBridge: AndroidPasskeyBridge? = null
+        private set
+    internal var e2eeExtendedGateway: E2eeExtendedGateway? = null
+        private set
+    internal var accountController: AccountController? = null
+        private set
+    internal var workspaceBilling: WorkspaceBilling? = null
+        private set
+    internal var onSelectWorkspace: ((Workspace) -> Unit)? = null
+        private set
+
+    internal constructor(
+        creation: CreationService? = null,
+        agentProviders: AgentProviderService? = null,
+        roleSettings: RoleSettingsService? = null,
+        shortcutSettings: ShortcutSettingsService? = null,
+        settingsCache: SettingsSnapshotStore? = null,
+        githubSettings: GitHubSettingsService? = null,
+        workspace: WorkspaceOrganizationService? = null,
+        machines: MachinesService? = null,
+        projectVisibility: ProjectVisibilityService? = null,
+        projectSettings: ProjectSettingsService? = null,
+        usage: UsageService? = null,
+        e2eeStore: E2eeSessionStore? = null,
+        passkeyBridge: AndroidPasskeyBridge? = null,
+        e2eeExtendedGateway: E2eeExtendedGateway? = null,
+        accountController: AccountController? = null,
+        workspaceBilling: WorkspaceBilling? = null,
+        onSelectWorkspace: ((Workspace) -> Unit)? = null,
+    ) : this(
+        creation = creation,
+        agentProviders = agentProviders,
+        roleSettings = roleSettings,
+        shortcutSettings = shortcutSettings,
+        settingsCache = settingsCache,
+        githubSettings = githubSettings,
+        workspace = workspace,
+        machines = machines,
+        projectVisibility = projectVisibility,
+        projectSettings = projectSettings,
+        usage = usage,
+    ) {
+        this.e2eeStore = e2eeStore
+        this.passkeyBridge = passkeyBridge
+        this.e2eeExtendedGateway = e2eeExtendedGateway
+        this.accountController = accountController
+        this.workspaceBilling = workspaceBilling
+        this.onSelectWorkspace = onSelectWorkspace
+    }
+}
 
 /** Active page inside Settings navigation; [Root] renders the caller's host root. */
-enum class SettingsPage { Root, Preferences, General, Shortcuts, GitHub, Members, Machines, Projects, Roles, Agents, Usage, About }
+enum class SettingsPage {
+    Root,
+    Preferences,
+    General,
+    Shortcuts,
+    GitHub,
+    Members,
+    Machines,
+    Projects,
+    Roles,
+    Agents,
+    Usage,
+    About,
+    Security,
+    RecoveryVault,
+    CreateEncryptedWorkspace,
+    MachineOffers,
+}
+
+/** Shared navigation trigger injected by [SettingsNavigator] so all Settings roots can push E2EE pages. */
+internal val LocalSettingsNavigate = staticCompositionLocalOf<((SettingsPage) -> Unit)?>(defaultFactory = { null })
 
 /**
  * Shared push/back Settings sub-page navigator reused by both compact `ChatListScreen` and
@@ -56,20 +139,48 @@ internal fun SettingsNavigator(
     label: String = "settings-navigation",
     rootContent: @Composable () -> Unit,
 ) {
+    val accountState = deps.accountController?.state?.collectAsState()?.value
     val closePage = { onPageChange(SettingsPage.Root) }
+    var returnToSecurity by remember { mutableStateOf(false) }
+    LaunchedEffect(page) {
+        if (page == SettingsPage.Root || page == SettingsPage.Security) {
+            returnToSecurity = false
+        }
+    }
+    val navigateTo: (SettingsPage) -> Unit = { target ->
+        returnToSecurity = (page == SettingsPage.Security) &&
+            (target == SettingsPage.RecoveryVault || target == SettingsPage.MachineOffers)
+        onPageChange(target)
+    }
+    val closeSubOrRoot = {
+        if (returnToSecurity) {
+            returnToSecurity = false
+            onPageChange(SettingsPage.Security)
+        } else {
+            closePage()
+        }
+    }
+    val backTarget = if (returnToSecurity && (page == SettingsPage.RecoveryVault || page == SettingsPage.MachineOffers)) {
+        SettingsPage.Security
+    } else {
+        SettingsPage.Root
+    }
     val back = rememberBackGesture(
         enabled = page != SettingsPage.Root,
-        pages = { page.takeIf { it != SettingsPage.Root }?.let { it to SettingsPage.Root } },
-        onBack = closePage,
+        pages = { page.takeIf { it != SettingsPage.Root }?.let { it to backTarget } },
+        onBack = closeSubOrRoot,
     )
+    CompositionLocalProvider(LocalSettingsNavigate provides navigateTo) {
     BackGestureContent(
         page,
         back,
         isRoot = { it == SettingsPage.Root },
         modifier = modifier,
-        transitionSpec = { pushTransition(popping = targetState == SettingsPage.Root) },
+        transitionSpec = { pushTransition(popping = targetState == SettingsPage.Root || targetState == backTarget) },
         label = label,
     ) { destination ->
+        val activeWorkspace = state.workspaces.firstOrNull { it.id == (scope?.workspaceId ?: state.workspaceId) }
+        val isEncrypted = activeWorkspace?.contentMode == WorkspaceContentMode.E2EE
         when (destination) {
             SettingsPage.Root -> rootContent()
             SettingsPage.Preferences -> PreferencesScreen(accountId = scope?.accountId, onBack = closePage)
@@ -99,7 +210,45 @@ internal fun SettingsNavigator(
             SettingsPage.Agents -> AgentSettingsScreen(state, deps.agentProviders, scope, onBack = closePage)
             SettingsPage.Usage -> AIUsageScreen(deps.usage, scope, onBack = closePage)
             SettingsPage.About -> AboutScreen(onBack = closePage)
+            SettingsPage.Security -> SecuritySettingsScreen(
+                e2eeStore = deps.e2eeStore,
+                workspaceId = activeWorkspace?.id ?: scope?.workspaceId,
+                workspaceName = activeWorkspace?.name ?: state.workspaceName,
+                isEncryptedWorkspace = isEncrypted,
+                extendedGateway = deps.e2eeExtendedGateway,
+                onOpenRecoveryVault = { navigateTo(SettingsPage.RecoveryVault) },
+                onOpenMachineOffers = { navigateTo(SettingsPage.MachineOffers) },
+                onOpenCreateEncrypted = { navigateTo(SettingsPage.CreateEncryptedWorkspace) },
+                onBack = closePage,
+            )
+            SettingsPage.RecoveryVault -> RecoveryVaultScreen(
+                e2eeStore = deps.e2eeStore,
+                passkeyBridge = deps.passkeyBridge,
+                workspaceId = activeWorkspace?.id ?: scope?.workspaceId,
+                userId = scope?.accountId ?: state.accountEmail,
+                userDisplayName = state.accountName.ifBlank { state.accountEmail },
+                extendedGateway = deps.e2eeExtendedGateway,
+                onBack = closeSubOrRoot,
+            )
+            SettingsPage.CreateEncryptedWorkspace -> CreateEncryptedWorkspaceScreen(
+                e2eeStore = deps.e2eeStore,
+                passkeyBridge = deps.passkeyBridge,
+                userId = scope?.accountId ?: accountState?.account?.id,
+                userDisplayName = state.accountName.ifBlank { state.accountEmail },
+                accountController = deps.accountController,
+                workspaceBilling = deps.workspaceBilling,
+                onSelectWorkspace = deps.onSelectWorkspace,
+                onBack = closePage,
+            )
+            SettingsPage.MachineOffers -> E2eeMachinesScreen(
+                e2eeStore = deps.e2eeStore,
+                workspaceId = activeWorkspace?.id ?: scope?.workspaceId,
+                isEncryptedWorkspace = isEncrypted,
+                extendedGateway = deps.e2eeExtendedGateway,
+                onBack = closeSubOrRoot,
+            )
         }
+    }
     }
 }
 
@@ -124,16 +273,27 @@ internal fun SettingsHome(
     onAbout: () -> Unit,
     onGeneral: () -> Unit = {},
     onMachines: () -> Unit = {},
+    onSecurity: (() -> Unit)? = null,
+    onRecoveryVault: (() -> Unit)? = null,
+    onCreateEncryptedWorkspace: (() -> Unit)? = null,
+    onMachineOffers: (() -> Unit)? = null,
 ) {
     var sheet by remember { mutableStateOf<String?>(null) }
     val onCreateWorkspace = LocalCreateWorkspace.current
+    val settingsNavigate = LocalSettingsNavigate.current
+    val openSecurity: () -> Unit = onSecurity ?: { settingsNavigate?.let { it(SettingsPage.Security) } }
+    val openRecoveryVault: () -> Unit = onRecoveryVault ?: { settingsNavigate?.let { it(SettingsPage.RecoveryVault) } }
+    val openCreateEncrypted: () -> Unit = onCreateEncryptedWorkspace ?: { settingsNavigate?.let { it(SettingsPage.CreateEncryptedWorkspace) } }
+    val openMachineOffers: () -> Unit = onMachineOffers ?: { settingsNavigate?.let { it(SettingsPage.MachineOffers) } }
     val context = LocalContext.current
     val notificationTitle = stringResource(R.string.settings_test_notification_title)
     val notificationBody = stringResource(R.string.settings_test_notification_body)
     var developer by remember { mutableStateOf(RoostPreferences.developer(context)) }
     var roost by remember { mutableStateOf(RoostPreferences.experiment(context)) }
     var rustRuntime by remember { mutableStateOf(app.lody.android.runtime.rust.RustRuntimePreferences.experiment(context)) }
-    val hasWorkspace = state.workspaceId != null && state.workspaces.any { it.id == state.workspaceId }
+    val currentWorkspace = state.workspaces.firstOrNull { it.id == state.workspaceId }
+    val hasWorkspace = state.workspaceId != null && currentWorkspace != null
+    val isEncrypted = currentWorkspace?.contentMode == WorkspaceContentMode.E2EE
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
         item {
             SettingsGroup {
@@ -145,12 +305,18 @@ internal fun SettingsHome(
         item {
             SettingsGroup(stringResource(R.string.settings_personal)) {
                 SettingsLine(stringResource(R.string.settings_preferences), LodyIcons.Settings, onClick = onPreferences)
+                SettingsLine(stringResource(R.string.e2ee_recovery_vault_title), LodyIcons.Key, onClick = openRecoveryVault)
+                SettingsLine(stringResource(R.string.e2ee_create_workspace_title), LodyIcons.Lock, onClick = openCreateEncrypted)
             }
         }
         item {
             if (hasWorkspace) {
                 SettingsGroup(stringResource(R.string.settings_workspace_named, state.workspaceName)) {
                     SettingsLine(stringResource(R.string.settings_workspace_general), LodyIcons.ProjectGroup, onClick = onGeneral)
+                    SettingsLine(stringResource(R.string.e2ee_security_title), LodyIcons.PermissionDefault, onClick = openSecurity)
+                    if (isEncrypted) {
+                        SettingsLine(stringResource(R.string.e2ee_machines_title), LodyIcons.Desktop, onClick = openMachineOffers)
+                    }
                     SettingsLine(stringResource(R.string.workspace_members_title), LodyIcons.Users, onClick = onMembers)
                     SettingsLine(stringResource(R.string.machines_title), LodyIcons.Desktop, onClick = onMachines)
                     SettingsLine(stringResource(R.string.settings_agents), LodyIcons.Sparkles, onClick = onAgents)

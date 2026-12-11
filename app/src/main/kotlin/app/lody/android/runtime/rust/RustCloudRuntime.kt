@@ -28,6 +28,15 @@ import app.lody.android.e2ee.E2eeWorkspaceStateKind
 import app.lody.android.e2ee.ForegroundActivityTracker
 import app.lody.android.e2ee.PasskeyError
 import app.lody.android.e2ee.PasskeyException
+import app.lody.android.e2ee.settings.E2eeCreatedInvite
+import app.lody.android.e2ee.settings.E2eeExtendedGateway
+import app.lody.android.e2ee.settings.E2eeInviteRecord
+import app.lody.android.e2ee.settings.E2eeMachineSharingPolicy
+import app.lody.android.e2ee.settings.E2eeMachineSharingPolicyUpdate
+import app.lody.android.e2ee.settings.E2eePasskeyVaultItem
+import app.lody.android.e2ee.settings.E2eeSecurityEventItem
+import app.lody.android.e2ee.settings.MachineSharingAccessMode
+import app.lody.android.e2ee.settings.MachineSharingRule
 import app.lody.android.runtime.BillingProvider
 import app.lody.android.runtime.CatalogJson
 import app.lody.android.runtime.CloudRuntime
@@ -81,7 +90,7 @@ internal class RustCloudRuntime internal constructor(
     private val clientFactory: NativeLodyClientFactory = UniFfiMobileClientFactory,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val serverId: String = "",
-) : CloudRuntime, SuspendableCloudRuntime, E2eeCommandGateway {
+) : CloudRuntime, SuspendableCloudRuntime, E2eeCommandGateway, E2eeExtendedGateway {
 
     constructor(
         context: Context,
@@ -463,6 +472,202 @@ internal class RustCloudRuntime internal constructor(
         val expiresAtMs = data.optLong("expiresAtMs", 0L)
         if (token.isBlank() || expiresAtMs <= 0L) return null
         return E2eeAttachmentToken(token, expiresAtMs)
+    }
+
+    // --- E2eeExtendedGateway ---
+
+    override suspend fun listRecoveryPasskeys(workspaceId: String?): List<E2eePasskeyVaultItem> {
+        val data = executeE2eeAction("list_recovery_passkeys", workspaceId ?: scope.workspaceId)
+        val rows = data.optJSONArray("passkeys") ?: return emptyList()
+        return (0 until rows.length()).mapNotNull { i ->
+            val obj = rows.optJSONObject(i) ?: return@mapNotNull null
+            val id = obj.optString("credentialId")
+            if (id.isBlank()) return@mapNotNull null
+            E2eePasskeyVaultItem(
+                credentialId = id,
+                label = obj.optString("label").ifBlank { "Passkey" },
+                createdAtMs = (obj.opt("createdAtMs") as? Number)?.toLong(),
+                lastUsedAtMs = (obj.opt("lastUsedAtMs") as? Number)?.toLong(),
+                prfEnabled = obj.optBoolean("prfEnabled", true),
+            )
+        }
+    }
+
+    override suspend fun addRecoveryPasskey(
+        workspaceId: String?,
+        label: String?,
+        credentialId: String,
+        prfFirst: ByteArray,
+    ) {
+        try {
+            val payload = JSONObject()
+                .put("credentialId", credentialId)
+                .put("prfFirstBase64", Base64.encodeToString(prfFirst, Base64.NO_WRAP))
+                .apply {
+                    if (!label.isNullOrBlank()) put("label", label.trim())
+                }
+            executeE2eeAction("add_recovery_passkey", workspaceId ?: scope.workspaceId, payload)
+        } finally {
+            prfFirst.fill(0)
+        }
+    }
+
+    override suspend fun removeRecoveryPasskey(workspaceId: String?, credentialId: String) {
+        executeE2eeAction(
+            "remove_recovery_passkey",
+            workspaceId ?: scope.workspaceId,
+            JSONObject().put("credentialId", credentialId),
+        )
+    }
+
+    override suspend fun exportRecoveryFile(workspaceId: String?): ByteArray {
+        val data = executeE2eeAction("export_recovery_file", workspaceId ?: scope.workspaceId)
+        val b64 = data.optString("recoveryFileBase64")
+        if (b64.isBlank()) throw E2eeCommandFailure("invalid_recovery_file")
+        return Base64.decode(b64, Base64.DEFAULT)
+    }
+
+    override suspend fun listSecurityEvents(workspaceId: String?): List<E2eeSecurityEventItem> {
+        val data = executeE2eeAction("list_security_events", workspaceId ?: scope.workspaceId)
+        val rows = data.optJSONArray("events") ?: return emptyList()
+        return (0 until rows.length()).mapNotNull { i ->
+            val obj = rows.optJSONObject(i) ?: return@mapNotNull null
+            E2eeSecurityEventItem(
+                id = obj.optString("id").ifBlank { "ev-$i" },
+                kind = obj.optString("kind").ifBlank { "event" },
+                summary = obj.optString("summary"),
+                actorName = (obj.opt("actorName") as? String)?.ifBlank { null },
+                deviceName = (obj.opt("deviceName") as? String)?.ifBlank { null },
+                timestampMs = (obj.opt("timestampMs") as? Number)?.toLong() ?: 0L,
+            )
+        }
+    }
+
+    override suspend fun listPendingInvites(workspaceId: String): List<E2eeInviteRecord> {
+        val data = executeE2eeAction("list_invites", workspaceId)
+        val rows = data.optJSONArray("invites") ?: return emptyList()
+        return (0 until rows.length()).mapNotNull { i ->
+            val obj = rows.optJSONObject(i) ?: return@mapNotNull null
+            val inviteId = obj.optString("inviteId")
+            if (inviteId.isBlank()) return@mapNotNull null
+            E2eeInviteRecord(
+                inviteId = inviteId,
+                role = obj.optString("role").ifBlank { "member" },
+                createdByName = (obj.opt("createdByName") as? String)?.ifBlank { null },
+                createdAtMs = (obj.opt("createdAtMs") as? Number)?.toLong(),
+                expiresAtMs = (obj.opt("expiresAtMs") as? Number)?.toLong(),
+                status = obj.optString("status").ifBlank { "pending" },
+            )
+        }
+    }
+
+    override suspend fun createInviteLink(workspaceId: String, role: String): E2eeCreatedInvite {
+        val data = executeE2eeAction("create_invite", workspaceId, JSONObject().put("role", role))
+        val inviteId = data.optString("inviteId")
+        val url = data.optString("inviteUrl").ifBlank { data.optString("url") }
+        if (url.isBlank()) throw E2eeCommandFailure("invite_generation_failed")
+        return E2eeCreatedInvite(inviteId = inviteId, urlChars = url.toCharArray())
+    }
+
+    override suspend fun revokeInvite(workspaceId: String, inviteId: String) {
+        executeE2eeAction("revoke_invite", workspaceId, JSONObject().put("inviteId", inviteId))
+    }
+
+    override suspend fun verifySafetyNumber(
+        workspaceId: String,
+        peerId: String?,
+        deviceId: String?,
+        safetyNumber: String,
+    ): Boolean {
+        val payload = JSONObject().put("safetyNumber", safetyNumber).apply {
+            if (!peerId.isNullOrBlank()) put("peerId", peerId)
+            if (!deviceId.isNullOrBlank()) put("deviceId", deviceId)
+        }
+        val data = executeE2eeAction("verify_safety_number", workspaceId, payload)
+        return data.optBoolean("verified", true)
+    }
+
+    override suspend fun submitMachineOfferCode(workspaceId: String, offerCode: String): E2eeMachineOffer {
+        val data = executeE2eeAction(
+            "submit_machine_offer",
+            workspaceId,
+            JSONObject().put("code", offerCode),
+        )
+        return E2eeMachineOffer(
+            machineId = data.optString("machineId"),
+            name = data.optString("name").ifBlank { "Machine" },
+            status = data.optString("status").ifBlank { "pending" },
+            fingerprint = (data.opt("fingerprint") as? String)?.ifBlank { null },
+            createdAtMs = (data.opt("createdAtMs") as? Number)?.toLong(),
+        )
+    }
+
+    override suspend fun getMachineSharingPolicy(workspaceId: String): E2eeMachineSharingPolicy {
+        val data = executeE2eeAction("get_machine_sharing_policy", workspaceId)
+        return parseMachineSharingPolicy(workspaceId, data)
+    }
+
+    override suspend fun updateMachineSharingPolicy(
+        workspaceId: String,
+        update: E2eeMachineSharingPolicyUpdate,
+    ): E2eeMachineSharingPolicy {
+        val rulesJson = JSONArray()
+        for (rule in update.machineRules) {
+            rulesJson.put(
+                JSONObject()
+                    .put("machineId", rule.machineId)
+                    .put("machineName", rule.machineName)
+                    .put("sharedWithWorkspace", rule.sharedWithWorkspace)
+                    .put("allowAgentExecution", rule.allowAgentExecution),
+            )
+        }
+        val payload = JSONObject()
+            .put("version", E2eeMachineSharingPolicy.POLICY_VERSION_V4)
+            .put("defaultAccess", update.defaultAccess.wire)
+            .put("autoShareNewMachines", update.autoShareNewMachines)
+            .put("allowMemberMachineCreation", update.allowMemberMachineCreation)
+            .put("machineRules", rulesJson)
+        val data = executeE2eeAction("update_machine_sharing_policy", workspaceId, payload)
+        return if (data.has("defaultAccess") || data.has("version")) {
+            parseMachineSharingPolicy(workspaceId, data)
+        } else {
+            E2eeMachineSharingPolicy(
+                version = E2eeMachineSharingPolicy.POLICY_VERSION_V4,
+                workspaceId = workspaceId,
+                defaultAccess = update.defaultAccess,
+                autoShareNewMachines = update.autoShareNewMachines,
+                allowMemberMachineCreation = update.allowMemberMachineCreation,
+                machineRules = update.machineRules,
+            )
+        }
+    }
+
+    private fun parseMachineSharingPolicy(workspaceId: String, data: JSONObject): E2eeMachineSharingPolicy {
+        val rulesArr = data.optJSONArray("machineRules")
+        val rules = if (rulesArr != null) {
+            (0 until rulesArr.length()).mapNotNull { idx ->
+                val obj = rulesArr.optJSONObject(idx) ?: return@mapNotNull null
+                val machineId = obj.optString("machineId")
+                if (machineId.isBlank()) return@mapNotNull null
+                MachineSharingRule(
+                    machineId = machineId,
+                    machineName = obj.optString("machineName").ifBlank { machineId },
+                    sharedWithWorkspace = obj.optBoolean("sharedWithWorkspace", false),
+                    allowAgentExecution = obj.optBoolean("allowAgentExecution", true),
+                )
+            }
+        } else {
+            emptyList()
+        }
+        return E2eeMachineSharingPolicy(
+            version = data.optInt("version", E2eeMachineSharingPolicy.POLICY_VERSION_V4),
+            workspaceId = workspaceId,
+            defaultAccess = MachineSharingAccessMode.fromWire(data.opt("defaultAccess") as? String),
+            autoShareNewMachines = data.optBoolean("autoShareNewMachines", false),
+            allowMemberMachineCreation = data.optBoolean("allowMemberMachineCreation", true),
+            machineRules = rules,
+            updatedAtMs = (data.opt("updatedAtMs") as? Number)?.toLong(),
+        )
     }
 
     private suspend fun executeE2eeAction(
