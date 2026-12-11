@@ -127,7 +127,7 @@
   "src/runtime/e2ee-transport.ts": "1461ac8258e89adc3839e3d81d58c85ed8b47cc692fbcca246288e16cc213aea",
   "src/runtime/edit-session.ts": "22b1aee190ebcd9a5bec3549126b70045a9780d29b42211b82cab102e00f1de6",
   "src/runtime/execution.ts": "448961a2bb45f54ac6e59473ad0dbd0a9b04a03a43c0157fe5f5945080a8e84d",
-  "src/runtime/files.ts": "75f06a09fad5d46704793aa4d5c58c56e2aae4b288a8479b79ab4adaf6147b96",
+  "src/runtime/files.ts": "f94ed49c9bf4a114056242e7f971ecfc3f66638c733bbcee30ec4f33ae74c15f",
   "src/runtime/flock-stage.ts": "937d46a54bc85d87216bfaaeadade3404e33ad283122369b6830b26f64f6fc17",
   "src/runtime/fork-session.ts": "8ab33532520321d4ea383f6c9d166be23ccefa74ca190f65ae3d79d4aa9e78df",
   "src/runtime/generate-session-title.ts": "c81b31f357832dbb48fa1d6184170c2d3a7deeba3271da6e4040b03b9b206c2d",

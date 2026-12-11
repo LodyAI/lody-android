@@ -1010,5 +1010,14 @@
       "src/runtime/project-settings.ts"
     ],
     "note": "Selectively mirrors projectSettings (Worktree setup/cleanup scripts, Default MCP server selection, local conversation history sync/import/conflict resolution, and local project removal) from companion lody-ios cloud-runtime changes."
+  },
+  "filePreviewMaxBytes5MiB": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "2a66196f22106978c47ec614cb372146cccdd1fc",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/366",
+    "files": [
+      "src/runtime/files.ts"
+    ],
+    "note": "Mirrors raising READ_FILE_MAX_BYTES from 2 MiB to 5 MiB (matching Machine file/preview v3 maxBinaryBytes) verbatim from LodyAI/lody-ios#366. Android's runtime/src/network.mjs bounds serialized readFile replies to the 8 MiB WebView bridge budget. Contract, dependencies and licenses are unchanged."
   }
 }
