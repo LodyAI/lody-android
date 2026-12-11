@@ -2101,4 +2101,5 @@
     <string name="e2ee_checkpoint_replaced_title">Checkpoint заменён</string>
     <string name="e2ee_checkpoint_replaced_message">Отозванная идентичность очищена. Выполните сопряжение с другим устройством или разблокируйте восстановлением.</string>
     <string name="e2ee_checkpoint_failed_message">Не удалось заменить Checkpoint. Повторите попытку.</string>
+    <string name="share_read_only_workspace">Это рабочее пространство доступно только для чтения, поэтому здесь нельзя создавать новые диалоги.</string>
 </resources>

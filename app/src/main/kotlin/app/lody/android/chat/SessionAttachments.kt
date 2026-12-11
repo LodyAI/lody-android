@@ -446,6 +446,12 @@ internal class SessionAttachmentUploads(
         fun readable(resolver: ContentResolver, uri: Uri): Boolean =
             runCatching { resolver.openInputStream(uri)?.use { it.read() >= 0 } == true }.getOrDefault(false)
 
+        private sealed interface ImportOutcome {
+            data class Copied(val file: File) : ImportOutcome
+            data object TooLarge : ImportOutcome
+            data object Unreadable : ImportOutcome
+        }
+
         /**
          * A picked document's display name, size and type, or null when it cannot be read. With
          * [imports], every pick is copied there first and the copy is kept, so a sent turn still
@@ -453,37 +459,91 @@ internal class SessionAttachmentUploads(
          * `ChatAttachment.store` writes every pick into the temporary directory). Images use the
          * copy for their waiting thumbnail; documents and videos use it to retry the upload.
          */
-        suspend fun describe(resolver: ContentResolver, uri: Uri, image: Boolean, imports: File? = null): PendingAttachment? {
+        suspend fun describe(
+            resolver: ContentResolver,
+            uri: Uri,
+            image: Boolean,
+            imports: File? = null,
+            fallbackMime: String = "",
+        ): PendingAttachment? {
             var name = ""
             var size = -1L
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    name = cursor.getString(0).orEmpty()
-                    if (!cursor.isNull(1)) size = cursor.getLong(1)
+            try {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        name = cursor.getString(0).orEmpty()
+                        if (!cursor.isNull(1)) size = cursor.getLong(1)
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Some share providers deny query() while still supporting openInputStream().
+            }
+            val normalizedFallback = fallbackMime.substringBefore(';').trim().takeUnless { it.isEmpty() || it.contains('*') }.orEmpty()
+            val mime = resolver.getType(uri).orEmpty().ifBlank { normalizedFallback }
+            if (name.isBlank()) {
+                val segment = uri.lastPathSegment?.substringAfterLast('/').orEmpty()
+                name = if (segment.isNotBlank()) {
+                    segment
+                } else {
+                    val base = if (image || mime.startsWith("image/", ignoreCase = true)) "image" else "file"
+                    val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime.lowercase())
+                    if (!ext.isNullOrBlank()) "$base.$ext" else base
                 }
             }
-            val mime = resolver.getType(uri).orEmpty()
-            if (name.isBlank()) name = uri.lastPathSegment?.substringAfterLast('/').orEmpty().ifBlank { if (image) "image" else "file" }
             // Images picked from Photos or Files upload as images; videos upload as files (matching iOS).
             val asImage = isImage(mime, name)
-            val stored = if (imports != null) import(resolver, uri, name, imports) else null
+            if (size > FILE_LIMIT && !asImage) {
+                return PendingAttachment(java.util.UUID.randomUUID().toString(), uri, name, mime, size, image = false)
+            }
+            if (imports != null) {
+                return when (val outcome = importDetailed(resolver, uri, name, imports)) {
+                    is ImportOutcome.Copied -> PendingAttachment(
+                        java.util.UUID.randomUUID().toString(),
+                        Uri.fromFile(outcome.file),
+                        name,
+                        mime,
+                        if (size <= 0) outcome.file.length() else size,
+                        asImage,
+                    )
+                    ImportOutcome.TooLarge -> PendingAttachment(
+                        java.util.UUID.randomUUID().toString(),
+                        uri,
+                        name,
+                        mime,
+                        FILE_LIMIT + 1,
+                        image = false,
+                    )
+                    ImportOutcome.Unreadable -> null
+                }
+            }
             return PendingAttachment(
                 java.util.UUID.randomUUID().toString(),
-                stored?.let(Uri::fromFile) ?: uri,
+                uri,
                 name,
                 mime,
-                if (size <= 0) stored?.length() ?: size else size,
+                size,
                 asImage,
             )
         }
 
         /** Copies a pick into [directory] under a unique name; null when it is unreadable or over [limit]. */
-        suspend fun import(resolver: ContentResolver, uri: Uri, name: String, directory: File, limit: Long = FILE_LIMIT): File? {
-            if (!directory.isDirectory && !directory.mkdirs()) return null
+        suspend fun import(resolver: ContentResolver, uri: Uri, name: String, directory: File, limit: Long = FILE_LIMIT): File? =
+            (importDetailed(resolver, uri, name, directory, limit) as? ImportOutcome.Copied)?.file
+
+        private suspend fun importDetailed(
+            resolver: ContentResolver,
+            uri: Uri,
+            name: String,
+            directory: File,
+            limit: Long = FILE_LIMIT,
+        ): ImportOutcome {
+            if (!directory.isDirectory && !directory.mkdirs()) return ImportOutcome.Unreadable
             val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120).ifBlank { "attachment" }
             val target = File(directory, java.util.UUID.randomUUID().toString() + "-" + safe)
             return try {
-                val input = resolver.openInputStream(uri) ?: return null
+                val input = resolver.openInputStream(uri) ?: return ImportOutcome.Unreadable
                 input.use { source ->
                     target.outputStream().use { output ->
                         val buffer = ByteArray(64 * 1024)
@@ -498,13 +558,20 @@ internal class SessionAttachmentUploads(
                         }
                     }
                 }
-                if (target.length() > 0) target else { target.delete(); null }
+                if (target.length() > 0) ImportOutcome.Copied(target)
+                else {
+                    target.delete()
+                    ImportOutcome.Unreadable
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 target.delete()
                 throw cancelled
+            } catch (failure: AttachmentFailure) {
+                target.delete()
+                if (failure.code == "too_large") ImportOutcome.TooLarge else ImportOutcome.Unreadable
             } catch (_: Exception) {
                 target.delete()
-                null
+                ImportOutcome.Unreadable
             }
         }
 

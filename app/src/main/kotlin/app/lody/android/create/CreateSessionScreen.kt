@@ -160,6 +160,11 @@ fun CreateSessionScreen(
     promptSeedKey: Int = 0,
     titleOverride: String? = null,
     headerContent: (@Composable () -> Unit)? = null,
+    initialShareUris: List<android.net.Uri> = emptyList(),
+    initialShareMimeType: String? = null,
+    initialShareHasUnsafeUris: Boolean = false,
+    shareSeedKey: String? = null,
+    allowPlaintextAttachmentCache: Boolean = persistDraft,
 ) {
     val dismissKeyboard = rememberKeyboardDismissal()
     val colors = LodyTheme.colors
@@ -222,22 +227,50 @@ fun CreateSessionScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val application = context.applicationContext as app.lody.android.LodyApplication
     var attachments by remember(runtimeScope) { mutableStateOf<List<PendingAttachment>>(emptyList()) }
+    var importingShare by remember(shareSeedKey) { mutableStateOf(initialShareUris.isNotEmpty()) }
     val uploadFailed = stringResource(R.string.chat_attach_failed)
+    val attachUnreadable = stringResource(R.string.chat_attach_unreadable)
     val draftTitle = stringResource(R.string.create_title)
     val resources = androidx.compose.ui.platform.LocalResources.current
     val attachLimit = stringResource(R.string.chat_attach_limit)
     var attachMenu by remember { mutableStateOf(false) }
     // Only a plaintext composer keeps picked pictures on disk for its waiting bubble (iOS temp copy).
-    val attachmentImports = remember(context, persistDraft) {
-        if (persistDraft) SessionAttachmentUploads.importsDir(context) else null
+    val attachmentImports = remember(context, allowPlaintextAttachmentCache) {
+        if (allowPlaintextAttachmentCache) SessionAttachmentUploads.importsDir(context) else null
     }
-    val addAttachments: (List<android.net.Uri>, Boolean) -> Unit = { uris, image ->
-        scope.launch {
-            val picked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val latestAttachments = androidx.compose.runtime.rememberUpdatedState(attachments)
+    val latestSubmitted = androidx.compose.runtime.rememberUpdatedState(draftSubmitted)
+    androidx.compose.runtime.DisposableEffect(attachmentImports) {
+        onDispose {
+            val dir = attachmentImports ?: return@onDispose
+            if (!latestSubmitted.value && latestAttachments.value.isNotEmpty()) {
+                val leftovers = latestAttachments.value
+                application.applicationScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    SessionAttachmentUploads.discard(leftovers, dir)
+                }
+            }
+        }
+    }
+    suspend fun ingestAttachmentUris(
+        uris: List<android.net.Uri>,
+        image: Boolean,
+        fallbackMime: String = "",
+        hadUnsafeUris: Boolean = false,
+    ) {
+        val picked = if (uris.isEmpty()) {
+            emptyList()
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val described = mutableListOf<PendingAttachment>()
                 for (uri in uris) {
                     try {
-                        SessionAttachmentUploads.describe(context.contentResolver, uri, image, imports = attachmentImports)?.let(described::add)
+                        SessionAttachmentUploads.describe(
+                            context.contentResolver,
+                            uri,
+                            image,
+                            imports = attachmentImports,
+                            fallbackMime = fallbackMime,
+                        )?.let(described::add)
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
@@ -245,16 +278,45 @@ fun CreateSessionScreen(
                 }
                 described
             }
-            val oversized = picked.filter(SessionAttachmentUploads::oversized)
-            val merged = attachments + (picked - oversized.toSet())
-            val kept = merged.filter { it.image }.take(8) + merged.filter { !it.image }.take(8)
-            val keptIds = kept.mapTo(mutableSetOf()) { it.id }
-            val dropped = picked.filterNot { it.id in keptIds }
-            attachmentImports?.let { dir -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { SessionAttachmentUploads.discard(dropped, dir) } }
-            attachments = merged.filter { it in kept }
-            if (oversized.isNotEmpty()) snackbar.showSnackbar(resources.getString(R.string.chat_attach_too_large, SessionAttachmentUploads.FILE_LIMIT_MB, oversized.first().name))
-            else if (kept.size < merged.size) snackbar.showSnackbar(attachLimit)
-            else if (picked.size < uris.size) snackbar.showSnackbar(uploadFailed)
+        }
+        val oversized = picked.filter(SessionAttachmentUploads::oversized)
+        val merged = attachments + (picked - oversized.toSet())
+        val kept = merged.filter { it.image }.take(8) + merged.filter { !it.image }.take(8)
+        val keptIds = kept.mapTo(mutableSetOf()) { it.id }
+        val dropped = picked.filterNot { it.id in keptIds }
+        attachmentImports?.let { dir ->
+            application.applicationScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                SessionAttachmentUploads.discard(dropped, dir)
+            }
+        }
+        attachments = merged.filter { it in kept }
+        if (oversized.isNotEmpty()) {
+            snackbar.showSnackbar(resources.getString(R.string.chat_attach_too_large, SessionAttachmentUploads.FILE_LIMIT_MB, oversized.first().name))
+        } else if (kept.size < merged.size) {
+            snackbar.showSnackbar(attachLimit)
+        } else if (picked.size < uris.size || hadUnsafeUris) {
+            snackbar.showSnackbar(attachUnreadable)
+        }
+    }
+    val addAttachments: (List<android.net.Uri>, Boolean) -> Unit = { uris, image ->
+        scope.launch { ingestAttachmentUris(uris, image) }
+    }
+    LaunchedEffect(shareSeedKey) {
+        if (shareSeedKey == null) return@LaunchedEffect
+        if (initialShareUris.isEmpty() && !initialShareHasUnsafeUris) {
+            importingShare = false
+            return@LaunchedEffect
+        }
+        importingShare = initialShareUris.isNotEmpty()
+        try {
+            ingestAttachmentUris(
+                uris = initialShareUris,
+                image = initialShareMimeType?.startsWith("image/", ignoreCase = true) == true,
+                fallbackMime = initialShareMimeType.orEmpty(),
+                hadUnsafeUris = initialShareHasUnsafeUris,
+            )
+        } finally {
+            importingShare = false
         }
     }
     val photoPicker = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -453,7 +515,7 @@ fun CreateSessionScreen(
         localWorktree -> !branchListingPossible || branches.page?.let { !it.git || branches.choices.isEmpty() || branch.isNotBlank() } == true
         else -> true
     }
-    val canSend = optionsFresh && agent != null && !attempted && !busy && branchReady
+    val canSend = optionsFresh && agent != null && !attempted && !busy && !importingShare && branchReady
     val waitingText = stringResource(R.string.create_agent)
     LaunchedEffect(runtimeScope, target.machineId) {
         // A Role binds one machine's agent exactly, so another computer clears it (web).
@@ -726,7 +788,7 @@ fun CreateSessionScreen(
                             attachments = attachments.filterNot { it.id == id }
                         }
                     },
-                    busy = busy,
+                    busy = busy || importingShare,
                     onAttach = { if (!busy) attachMenu = true },
                     onRunConfig = { dismissKeyboard(); if (!attempted) runConfig = true },
                     onSend = send,

@@ -1996,4 +1996,5 @@
     <string name="e2ee_checkpoint_replaced_title">Checkpoint を置き換えました</string>
     <string name="e2ee_checkpoint_replaced_message">無効化されたデバイスIDを消去しました。他のデバイスとペアリングするか、リカバリーでロック解除してください。</string>
     <string name="e2ee_checkpoint_failed_message">デバイス Checkpoint を置き換えられませんでした。再試行してください。</string>
+    <string name="share_read_only_workspace">このワークスペースは読み取り専用のため、新しい会話を作成できません。</string>
 </resources>

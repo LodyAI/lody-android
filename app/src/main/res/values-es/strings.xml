@@ -2065,4 +2065,5 @@
     <string name="e2ee_checkpoint_replaced_title">Checkpoint reemplazado</string>
     <string name="e2ee_checkpoint_replaced_message">Se limpió la identidad revocada. Emparéjalo con otro dispositivo o desbloquea con recuperación.</string>
     <string name="e2ee_checkpoint_failed_message">No se pudo reemplazar el Checkpoint. Inténtalo de nuevo.</string>
+    <string name="share_read_only_workspace">Este espacio de trabajo es de solo lectura, por lo que no se pueden crear nuevas conversaciones aquí.</string>
 </resources>
