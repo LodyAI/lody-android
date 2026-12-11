@@ -17,6 +17,7 @@ import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -118,11 +119,12 @@ class RustCloudRuntimeTest {
         assertEquals(RuntimePhase.READY, runtime.state.value.phase)
 
         runtime.trimMemory(8L * 1024 * 1024, 4)
-        assertEquals(listOf((8L * 1024 * 1024) to 4), fakeNative.trimCalls)
+        assertEquals(1, fakeNative.trimCalls)
 
-        // D3=3A: lockE2ee forwards to native client.
+        // D3=3A: initial get_state + lockE2ee dispatches real `e2ee:lock` JSON command and marks workspace locked.
         runtime.lockE2ee("ws-enc", "user_locked")
-        assertEquals(listOf("ws-enc" to "user_locked"), fakeNative.lockCalls)
+        assertEquals(listOf("get_state" to "ws-enc", "lock" to "ws-enc"), fakeNative.e2eeActions.map { it.first to it.second })
+        assertEquals(E2eeWorkspaceStateKind.LOCKED, e2eeStore.state("ws-enc")?.kind)
 
         // execute() serializes schemaVersion=1 envelope and parses reply.
         val pong = runtime.execute(RuntimeCommand.Ping) as RuntimeResult.Pong
@@ -155,8 +157,8 @@ class RustCloudRuntimeTest {
         var activeFlag = false
         val suspendTimeouts = mutableListOf<Long>()
         var resumeCalls = 0
-        val trimCalls = mutableListOf<Pair<Long, Int>>()
-        val lockCalls = mutableListOf<Pair<String?, String>>()
+        var trimCalls = 0
+        val e2eeActions = mutableListOf<Triple<String, String, JSONObject>>()
         var lastCommandJson: String? = null
 
         override fun start(
@@ -183,11 +185,20 @@ class RustCloudRuntimeTest {
             activeFlag = true
             currentStatus = MobileClientStatus.Ready("ws-enc")
         }
-        override fun trimMemory(maxBytes: Long, maxRooms: Int) { trimCalls.add(maxBytes to maxRooms) }
-        override fun lock(workspaceId: String?, reason: String) { lockCalls.add(workspaceId to reason) }
+        override fun trimMemory() { trimCalls++ }
         override fun stop() { activeFlag = false; currentStatus = MobileClientStatus.Stopped }
         override fun executeJson(commandJson: String): String {
             lastCommandJson = commandJson
+            val cmd = org.json.JSONObject(commandJson).getJSONObject("command")
+            if (cmd.optString("domain") == "e2ee") {
+                val action = cmd.getString("action")
+                val wsId = cmd.optString("workspace_id")
+                val payload = cmd.optJSONObject("payload") ?: org.json.JSONObject()
+                e2eeActions.add(Triple(action, wsId, payload))
+                if (action == "lock") {
+                    return """{"schemaVersion":1,"reply":{"data":{"workspaceId":"$wsId","locked":true,"state":{"workspaceId":"$wsId","phase":"locked"}}}}"""
+                }
+            }
             return """{"schemaVersion":1,"reply":{"data":{"state":"sent"}}}"""
         }
         override fun openExternalDoc(workspaceId: String, docId: String) = error("unused")

@@ -1,17 +1,19 @@
 package app.lody.android.runtime.rust
 
-import app.lody.android.runtime.RuntimeErrorCategory
-import app.lody.android.runtime.RuntimeException
-import app.lody.android.runtime.RuntimeFault
+import androidx.annotation.VisibleForTesting
+import java.lang.reflect.Constructor
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
+import java.lang.reflect.Proxy
 
 /**
- * Kotlin contract matching `apps/cli-rs/crates/lody-mobile-uniffi` (`#4148`, UniFFI 0.32.2).
+ * Pure-Kotlin mirror of UniFFI types from `lody-mobile-uniffi` (`uniffi.lody_mobile_uniffi`).
  *
- * When `liblody_mobile_uniffi.so` and generated `uniffi.lody_mobile_uniffi` bindings are staged
- * via `scripts/build-rust-uniffi.sh`, [UniFfiMobileClientFactory] binds to them dynamically.
- * Without prebuilt `.so` binaries in git, the app still compiles and passes all tests cleanly,
- * failing closed with `rust_native_unavailable` if Rust runtime is invoked without `.so` artifacts.
+ * Keeps `app` compiling cleanly in standalone CI even when the Rust `.so` and UniFFI bindings
+ * have not been generated yet. When native `.so` + UniFFI bindings are generated via
+ * `scripts/build-rust-android.sh`, [UniFfiMobileClientFactory] binds to them dynamically.
  */
+
 data class MobileClientConfig(
     val serverId: String,
     val baseDataDir: String,
@@ -68,24 +70,228 @@ data class MobileClientEvent(
 
 data class MobileOpenedDoc(
     val handleId: String,
-    val workspaceId: String,
-    val docId: String,
     val snapshotBytes: ByteArray,
-)
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is MobileOpenedDoc && handleId == other.handleId && snapshotBytes.contentEquals(other.snapshotBytes))
+
+    override fun hashCode(): Int = 31 * handleId.hashCode() + snapshotBytes.contentHashCode()
+}
 
 data class MobileExternalDocUpdate(
     val handleId: String,
-    val workspaceId: String,
-    val docId: String,
-    val seq: Long,
     val updateBytes: ByteArray,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is MobileExternalDocUpdate && handleId == other.handleId && updateBytes.contentEquals(other.updateBytes))
+
+    override fun hashCode(): Int = 31 * handleId.hashCode() + updateBytes.contentHashCode()
+}
+
+enum class MobileTodayTodoState {
+    TODO,
+    DONE,
+}
+
+enum class MobileTodaySetTodoState {
+    TODO,
+    DONE,
+    NONE,
+}
+
+enum class MobileTodaySyncState {
+    IDLE,
+    SYNCING,
+    LIVE,
+    OFFLINE,
+}
+
+enum class MobileTodayPasteKind {
+    PAGE_START,
+    PAGE_END,
+    AFTER,
+    TEXT,
+}
+
+data class MobileTodayMention(
+    val start: Int,
+    val kind: String,
+    val id: String,
 )
+
+data class MobileTodayRow(
+    val id: String,
+    val parentId: String?,
+    val depth: Int,
+    val text: String,
+    val mentions: List<MobileTodayMention>,
+    val collapsed: Boolean,
+    val hasChildren: Boolean,
+    val descendantCount: Int,
+    val todo: MobileTodayTodoState?,
+)
+
+sealed interface MobileTodayFocusIntent {
+    data class Caret(val nodeId: String, val offset: Int?, val toEnd: Boolean) : MobileTodayFocusIntent
+    data class BlockSelect(val nodeIds: List<String>) : MobileTodayFocusIntent
+}
+
+data class MobileTodayBreadcrumb(
+    val id: String,
+    val text: String,
+    val mentions: List<MobileTodayMention>,
+)
+
+data class MobileTodayPageSnapshotPayload(
+    val workspaceId: String,
+    val userId: String,
+    val date: String,
+    val visible: List<MobileTodayRow>,
+    val isEmpty: Boolean,
+    val canUndo: Boolean,
+    val canRedo: Boolean,
+    val syncState: MobileTodaySyncState,
+    val revision: Long,
+    val focusIntent: MobileTodayFocusIntent?,
+    val snapshotBase64: String?,
+)
+
+data class MobileTodaySubtreePayload(
+    val workspaceId: String,
+    val userId: String,
+    val date: String,
+    val rootId: String,
+    val exists: Boolean,
+    val root: MobileTodayRow?,
+    val breadcrumbs: List<MobileTodayBreadcrumb>,
+    val visible: List<MobileTodayRow>,
+    val isEmpty: Boolean,
+    val canUndo: Boolean,
+    val canRedo: Boolean,
+    val syncState: MobileTodaySyncState,
+    val revision: Long,
+)
+
+data class MobileTodayListDatesResult(
+    val workspaceId: String,
+    val userId: String,
+    val dates: List<String>,
+)
+
+data class MobileTodayDatesChangedEvent(
+    val workspaceId: String,
+    val userId: String,
+)
+
+sealed interface MobileTodayCommand {
+    data class SetSelection(
+        val nodeId: String,
+        val anchor: Int?,
+        val focus: Int?,
+        val blockSelect: List<String>?,
+    ) : MobileTodayCommand
+
+    data class EditText(
+        val nodeId: String,
+        val text: String,
+        val mentions: List<MobileTodayMention>,
+        val caretOffset: Int?,
+    ) : MobileTodayCommand
+
+    data class InsertFirst(val text: String, val parentId: String?) : MobileTodayCommand
+    data class Split(val nodeId: String, val offset: Int, val intoChildren: Boolean?) : MobileTodayCommand
+    data class EnterOnEmpty(val nodeId: String, val within: String?) : MobileTodayCommand
+    data class MergeWithPrevious(val nodeId: String, val within: String?) : MobileTodayCommand
+    data class MergeWithNext(val nodeId: String, val within: String?) : MobileTodayCommand
+    data class Indent(val ids: List<String>) : MobileTodayCommand
+    data class Outdent(val ids: List<String>, val within: String?) : MobileTodayCommand
+    data class MoveUp(val ids: List<String>) : MobileTodayCommand
+    data class MoveDown(val ids: List<String>) : MobileTodayCommand
+    data class MoveTo(val ids: List<String>, val parentId: String?, val index: Int) : MobileTodayCommand
+    data class MoveAcross(
+        val ids: List<String>,
+        val targetDate: String,
+        val parentId: String?,
+        val index: Int?,
+        val within: String?,
+    ) : MobileTodayCommand
+
+    data class CycleTodo(val ids: List<String>) : MobileTodayCommand
+    data class SetTodo(val ids: List<String>, val state: MobileTodaySetTodoState) : MobileTodayCommand
+    data class SetCollapsed(val nodeId: String, val collapsed: Boolean) : MobileTodayCommand
+    data class DeleteNodes(val ids: List<String>, val within: String?) : MobileTodayCommand
+    data class InsertMention(
+        val nodeId: String,
+        val offset: Int,
+        val deleteCount: Int,
+        val kind: String,
+        val id: String,
+    ) : MobileTodayCommand
+
+    data class InsertMentionNode(
+        val parentId: String?,
+        val index: Int,
+        val kind: String,
+        val id: String,
+    ) : MobileTodayCommand
+
+    data class ConvertToMention(
+        val nodeId: String,
+        val kind: String,
+        val id: String,
+        val expectedText: String,
+        val expectedMentions: List<MobileTodayMention>,
+    ) : MobileTodayCommand
+
+    data class PasteText(
+        val positionKind: MobileTodayPasteKind,
+        val nodeId: String?,
+        val offset: Int?,
+        val text: String,
+    ) : MobileTodayCommand
+
+    data class PasteFragments(
+        val positionKind: MobileTodayPasteKind,
+        val nodeId: String?,
+        val offset: Int?,
+        val fragmentsJson: String,
+    ) : MobileTodayCommand
+
+    data object Undo : MobileTodayCommand
+    data object Redo : MobileTodayCommand
+}
+
+data class MobileTodayCommandResult(
+    val changed: Boolean,
+    val page: MobileTodayPageSnapshotPayload,
+    val otherPage: MobileTodayPageSnapshotPayload?,
+)
+
+data class MobileTodayExtractResult(
+    val fragmentsJson: String,
+    val markdown: String,
+    val markdownWithAncestors: String?,
+)
+
+data class MobileTodayAppendSessionResult(
+    val nodeId: String,
+    val snapshotBase64: String?,
+)
+
+sealed interface MobileTodayEvent {
+    data class TodayPageUpdated(val payload: MobileTodayPageSnapshotPayload) : MobileTodayEvent
+    data class TodayDatesChanged(val event: MobileTodayDatesChangedEvent) : MobileTodayEvent
+}
+
+fun interface MobileTodayEventListener {
+    fun onTodayEvent(event: MobileTodayEvent)
+}
 
 class MobileClientException(
     val code: String,
     override val message: String,
     cause: Throwable? = null,
-) : Exception("$code: $message", cause)
+) : RuntimeException(message, cause)
 
 interface MobileAuthBridge {
     fun currentAuthToken(serverId: String): String?
@@ -119,8 +325,7 @@ interface NativeLodyClient {
     fun setActive(active: Boolean)
     fun suspend(drainTimeoutMs: Long)
     fun resume()
-    fun trimMemory(maxBytes: Long, maxRooms: Int)
-    fun lock(workspaceId: String?, reason: String)
+    fun trimMemory()
     fun stop()
     fun executeJson(commandJson: String): String
     fun openExternalDoc(workspaceId: String, docId: String): MobileOpenedDoc
@@ -129,6 +334,61 @@ interface NativeLodyClient {
     fun status(): MobileClientStatus
     fun isActive(): Boolean
     fun verifyPlaintextWorkspace(workspaceId: String)
+
+    fun serverId(): String = ""
+    fun officialCloudServerId(): String = ""
+    fun baseDataDir(): String = ""
+
+    fun setTodayEventListener(listener: MobileTodayEventListener?) {}
+
+    fun todayListDates(workspaceId: String, userId: String): MobileTodayListDatesResult =
+        throw MobileClientException("capability_unavailable", "todayListDates not available")
+
+    fun todayOpenPage(
+        workspaceId: String,
+        userId: String,
+        date: String,
+        cachedSnapshotBase64: String?,
+    ): MobileTodayPageSnapshotPayload =
+        throw MobileClientException("capability_unavailable", "todayOpenPage not available")
+
+    fun todayClosePage(workspaceId: String, userId: String, date: String) {}
+
+    fun todayCloseAll() {}
+
+    fun todayGetSubtree(
+        workspaceId: String,
+        userId: String,
+        date: String,
+        rootId: String,
+    ): MobileTodaySubtreePayload =
+        throw MobileClientException("capability_unavailable", "todayGetSubtree not available")
+
+    fun todayCommand(
+        workspaceId: String,
+        userId: String,
+        date: String,
+        command: MobileTodayCommand,
+    ): MobileTodayCommandResult =
+        throw MobileClientException("capability_unavailable", "todayCommand not available")
+
+    fun todayExtract(
+        workspaceId: String,
+        userId: String,
+        date: String,
+        ids: List<String>,
+        includeAncestors: Boolean,
+    ): MobileTodayExtractResult =
+        throw MobileClientException("capability_unavailable", "todayExtract not available")
+
+    fun todayAppendSession(
+        workspaceId: String,
+        userId: String,
+        date: String,
+        sessionId: String,
+        cachedSnapshotBase64: String?,
+    ): MobileTodayAppendSessionResult =
+        throw MobileClientException("capability_unavailable", "todayAppendSession not available")
 }
 
 fun interface NativeLodyClientFactory {
@@ -137,51 +397,66 @@ fun interface NativeLodyClientFactory {
 
 /**
  * Default [NativeLodyClientFactory] loading `liblody_mobile_uniffi.so` and UniFFI-generated
- * `uniffi.lody_mobile_uniffi` bindings when present; fails closed with `rust_native_unavailable`
- * when prebuilt Rust binaries are not staged.
+ * classes via reflection when present, or failing cleanly when unavailable.
  */
 internal object UniFfiMobileClientFactory : NativeLodyClientFactory {
-    private const val LIB_NAME = "lody_mobile_uniffi"
     private const val UNIFFI_PKG = "uniffi.lody_mobile_uniffi"
+    private const val NATIVE_LIB_NAME = "lody_mobile_uniffi"
 
     @Volatile
-    private var nativeLoaded: Boolean = false
+    private var nativeLibLoaded: Boolean? = null
+
+    @VisibleForTesting
+    internal var libraryLoadedOverride: Boolean? = null
+
+    @VisibleForTesting
+    internal var clientClassAvailableOverride: Boolean? = null
 
     fun isNativeLibraryAvailable(): Boolean {
-        if (!nativeLoaded) {
-            try {
-                System.loadLibrary(LIB_NAME)
-                nativeLoaded = true
-            } catch (_: UnsatisfiedLinkError) {
-                return false
-            } catch (_: SecurityException) {
-                return false
-            }
-        }
-        return runCatching {
-            Class.forName("$UNIFFI_PKG.Lody_mobile_uniffiKt")
+        val loaded = libraryLoadedOverride ?: ensureLibraryLoaded()
+        val hasClass = clientClassAvailableOverride ?: runCatching {
+            Class.forName("$UNIFFI_PKG.MobileLodyClient")
             true
         }.getOrDefault(false)
+        return loaded && hasClass
     }
 
     override fun create(config: MobileClientConfig): NativeLodyClient {
         if (!isNativeLibraryAvailable()) {
-            throw RuntimeException(
-                RuntimeFault("rust_native_unavailable", RuntimeErrorCategory.UNSUPPORTED),
+            throw app.lody.android.runtime.RuntimeException(
+                app.lody.android.runtime.RuntimeFault(
+                    code = "rust_native_unavailable",
+                    category = app.lody.android.runtime.RuntimeErrorCategory.UNSUPPORTED,
+                ),
             )
         }
         return ReflectionUniFfiClient.create(config)
     }
+
+    @VisibleForTesting
+    internal fun resetProbeForTests() {
+        libraryLoadedOverride = null
+        clientClassAvailableOverride = null
+        nativeLibLoaded = null
+    }
+
+    private fun ensureLibraryLoaded(): Boolean {
+        nativeLibLoaded?.let { return it }
+        val loaded = try {
+            System.loadLibrary(NATIVE_LIB_NAME)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+        nativeLibLoaded = loaded
+        return loaded
+    }
 }
 
-/**
- * Reflective bridge to UniFFI-generated Kotlin symbols in `uniffi.lody_mobile_uniffi` so the
- * Android build stays green without committing generated `.kt`/`.so` artifacts into git.
- */
-private class ReflectionUniFfiClient(
-    private val target: Any,
+internal class ReflectionUniFfiClient private constructor(
+    private val raw: Any,
+    private val cls: Class<*>,
 ) : NativeLodyClient {
-    private val cls = target.javaClass
 
     override fun start(
         authBridge: MobileAuthBridge,
@@ -194,269 +469,636 @@ private class ReflectionUniFfiClient(
         val passkeyCls = Class.forName("$UNIFFI_PKG.MobilePasskeyBridge")
         val listenerCls = Class.forName("$UNIFFI_PKG.MobileEventListener")
 
-        val authProxy = proxyFor(authCls) { name, args ->
-            if (name == "currentAuthToken") authBridge.currentAuthToken(args!![0] as String) else null
+        val authProxy = Proxy.newProxyInstance(authCls.classLoader, arrayOf(authCls)) { _, method, args ->
+            runCallback {
+                if (method.name == "currentAuthToken") authBridge.currentAuthToken(args[0] as String) else null
+            }
         }
         val kekProxy = kekCustody?.let { bridge ->
-            proxyFor(kekCls) { name, args ->
-                when (name) {
-                    "wrapKek" -> bridge.wrapKek(args!![0] as String, args[1] as String, args[2] as ByteArray)
-                    "unwrapKek" -> bridge.unwrapKek(args!![0] as String, args[1] as String, args[2] as ByteArray)
-                    "deleteKek" -> { bridge.deleteKek(args!![0] as String, args[1] as String); Unit }
-                    else -> null
+            Proxy.newProxyInstance(kekCls.classLoader, arrayOf(kekCls)) { _, method, args ->
+                runCallback {
+                    when (method.name) {
+                        "wrapKek" -> bridge.wrapKek(args[0] as String, args[1] as String, args[2] as ByteArray)
+                        "unwrapKek" -> bridge.unwrapKek(args[0] as String, args[1] as String, args[2] as ByteArray)
+                        "deleteKek" -> {
+                            bridge.deleteKek(args[0] as String, args[1] as String)
+                            Unit
+                        }
+                        else -> null
+                    }
                 }
             }
         }
         val passkeyProxy = passkeyBridge?.let { bridge ->
-            proxyFor(passkeyCls) { name, args ->
-                when (name) {
-                    "createCredential" -> bridge.createCredential(args!![0] as ByteArray, args[1] as String, args[2] as String)
-                    "getAssertion" -> {
-                        @Suppress("UNCHECKED_CAST")
-                        bridge.getAssertion(args!![0] as ByteArray, args[1] as String, args[2] as List<ByteArray>)
+            Proxy.newProxyInstance(passkeyCls.classLoader, arrayOf(passkeyCls)) { _, method, args ->
+                runCallback {
+                    when (method.name) {
+                        "createCredential" -> bridge.createCredential(args[0] as ByteArray, args[1] as String, args[2] as String)
+                        "getAssertion" -> {
+                            @Suppress("UNCHECKED_CAST")
+                            bridge.getAssertion(args[0] as ByteArray, args[1] as String, args[2] as List<ByteArray>)
+                        }
+                        else -> null
                     }
-                    else -> null
                 }
             }
         }
-        val listenerProxy = proxyFor(listenerCls) { name, args ->
-            when (name) {
-                "onClientEvent" -> eventListener.onClientEvent(convertEvent(args!![0]))
-                "onExternalDocUpdate" -> eventListener.onExternalDocUpdate(convertDocUpdate(args!![0]))
+        val listenerProxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls)) { _, method, args ->
+            when (method.name) {
+                "onClientEvent" -> eventListener.onClientEvent(convertClientEvent(args[0]))
+                "onExternalDocUpdate" -> eventListener.onExternalDocUpdate(convertDocUpdate(args[0]))
             }
             Unit
         }
 
-        invokeUniffi("start", arrayOf(authCls, kekCls, passkeyCls, listenerCls), authProxy, kekProxy, passkeyProxy, listenerProxy)
+        val startMethod = findMethod(cls, "start", 4)
+        invokeOrThrow { startMethod.invoke(raw, authProxy, kekProxy, passkeyProxy, listenerProxy) }
     }
 
     override fun setActive(active: Boolean) {
-        invokeUniffi("setActive", arrayOf(Boolean::class.javaPrimitiveType!!), active)
+        invokeOrThrow { findMethod(cls, "setActive", 1).invoke(raw, active) }
     }
 
     override fun suspend(drainTimeoutMs: Long) {
-        // UniFFI maps Rust u64 to Kotlin ULong (boxed or inline long in JVM bytecode).
-        val method = cls.methods.firstOrNull { it.name == "suspend" && it.parameterCount == 1 }
+        val m = findOptionalMethod(cls, "suspend", 1)
             ?: throw MobileClientException("capability_unavailable", "suspend method not exported")
-        invokeMethod(method, drainTimeoutMs)
+        invokeOrThrow { m.invoke(raw, coerceValue(drainTimeoutMs, m.parameterTypes[0])) }
     }
 
     override fun resume() {
-        invokeUniffi("resume", emptyArray())
+        invokeOrThrow { findMethod(cls, "resume", 0).invoke(raw) }
     }
 
-    override fun trimMemory(maxBytes: Long, maxRooms: Int) {
-        val sized = cls.methods.firstOrNull { it.name == "trimMemory" && it.parameterCount == 2 }
-        if (sized != null) {
-            invokeMethod(sized, maxBytes, maxRooms)
-        } else {
-            val zeroArg = cls.methods.firstOrNull { it.name == "trimMemory" && it.parameterCount == 0 }
-                ?: throw MobileClientException("capability_unavailable", "trimMemory method not exported")
-            invokeMethod(zeroArg)
-        }
-    }
-
-    override fun lock(workspaceId: String?, reason: String) {
-        val lockMethod = cls.methods.firstOrNull { it.name == "lock" }
-        if (lockMethod != null) {
-            when (lockMethod.parameterCount) {
-                2 -> invokeMethod(lockMethod, workspaceId, reason)
-                1 -> invokeMethod(lockMethod, workspaceId ?: "")
-                0 -> invokeMethod(lockMethod)
-            }
-        } else {
-            val cmd = if (workspaceId != null) {
-                """{"schemaVersion":1,"command":{"domain":"e2ee","action":"lock","workspace_id":"$workspaceId","payload":{"reason":"$reason"}}}"""
-            } else {
-                """{"schemaVersion":1,"command":{"domain":"auth","action":"lock_all","payload":{"reason":"$reason"}}}"""
-            }
-            runCatching { executeJson(cmd) }
-        }
+    override fun trimMemory() {
+        val m = findOptionalMethod(cls, "trimMemory", 0)
+            ?: findOptionalMethod(cls, "trim_memory", 0)
+            ?: throw MobileClientException("capability_unavailable", "trimMemory method not exported")
+        invokeOrThrow { m.invoke(raw) }
     }
 
     override fun stop() {
-        invokeUniffi("stop", emptyArray())
+        invokeOrThrow { findMethod(cls, "stop", 0).invoke(raw) }
     }
 
     override fun executeJson(commandJson: String): String =
-        invokeUniffi("executeJson", arrayOf(String::class.java), commandJson) as String
+        invokeOrThrow { findMethod(cls, "executeJson", 1).invoke(raw, commandJson) as String }
 
     override fun openExternalDoc(workspaceId: String, docId: String): MobileOpenedDoc {
-        val raw = invokeUniffi("openExternalDoc", arrayOf(String::class.java, String::class.java), workspaceId, docId)
-        val c = raw!!.javaClass
+        val result = invokeOrThrow { findMethod(cls, "openExternalDoc", 2).invoke(raw, workspaceId, docId) }!!
         return MobileOpenedDoc(
-            handleId = c.getMethod("getHandleId").invoke(raw) as String,
-            workspaceId = c.getMethod("getWorkspaceId").invoke(raw) as String,
-            docId = c.getMethod("getDocId").invoke(raw) as String,
-            snapshotBytes = c.getMethod("getSnapshotBytes").invoke(raw) as ByteArray,
+            handleId = propReq(result, "handleId") as String,
+            snapshotBytes = propReq(result, "snapshotBytes") as ByteArray,
         )
     }
 
     override fun applyExternalDocUpdate(handleId: String, updateBytes: ByteArray) {
-        invokeUniffi("applyExternalDocUpdate", arrayOf(String::class.java, ByteArray::class.java), handleId, updateBytes)
+        invokeOrThrow { findMethod(cls, "applyExternalDocUpdate", 2).invoke(raw, handleId, updateBytes) }
     }
 
     override fun closeExternalDoc(handleId: String) {
-        invokeUniffi("closeExternalDoc", arrayOf(String::class.java), handleId)
+        invokeOrThrow { findMethod(cls, "closeExternalDoc", 1).invoke(raw, handleId) }
     }
 
     override fun status(): MobileClientStatus =
-        convertStatus(invokeUniffi("status", emptyArray())!!)
+        convertClientStatus(invokeOrThrow { findMethod(cls, "status", 0).invoke(raw) })
 
     override fun isActive(): Boolean =
-        invokeUniffi("isActive", emptyArray()) as Boolean
+        invokeOrThrow { findMethod(cls, "isActive", 0).invoke(raw) as Boolean }
 
     override fun verifyPlaintextWorkspace(workspaceId: String) {
-        invokeUniffi("verifyPlaintextWorkspace", arrayOf(String::class.java), workspaceId)
+        invokeOrThrow { findMethod(cls, "verifyPlaintextWorkspace", 1).invoke(raw, workspaceId) }
     }
 
-    private fun invokeUniffi(name: String, paramTypes: Array<Class<*>>, vararg args: Any?): Any? {
-        val method = cls.getMethod(name, *paramTypes)
-        return invokeMethod(method, *args)
+    override fun serverId(): String =
+        invokeOrThrow { findMethod(cls, "serverId", 0).invoke(raw) as String }
+
+    override fun officialCloudServerId(): String =
+        invokeOrThrow { findMethod(cls, "officialCloudServerId", 0).invoke(raw) as String }
+
+    override fun baseDataDir(): String =
+        invokeOrThrow { findMethod(cls, "baseDataDir", 0).invoke(raw) as String }
+
+    override fun setTodayEventListener(listener: MobileTodayEventListener?) {
+        val m = findMethod(cls, "setTodayEventListener", 1)
+        val proxy = listener?.let { target ->
+            val listenerCls = Class.forName("$UNIFFI_PKG.MobileTodayEventListener")
+            Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls)) { _, method, args ->
+                if (method.name == "onTodayEvent" && args != null && args.isNotEmpty()) {
+                    target.onTodayEvent(convertTodayEvent(args[0]))
+                }
+                Unit
+            }
+        }
+        invokeOrThrow { m.invoke(raw, proxy) }
     }
 
-    private fun invokeMethod(method: java.lang.reflect.Method, vararg args: Any?): Any? = try {
-        method.invoke(target, *args)
-    } catch (ite: java.lang.reflect.InvocationTargetException) {
-        val cause = ite.targetException ?: ite
-        throw mapUniffiException(cause)
+    override fun todayListDates(workspaceId: String, userId: String): MobileTodayListDatesResult {
+        val rawResult = invokeOrThrow { findMethod(cls, "todayListDates", 2).invoke(raw, workspaceId, userId) }!!
+        return MobileTodayListDatesResult(
+            workspaceId = propReq(rawResult, "workspaceId") as String,
+            userId = propReq(rawResult, "userId") as String,
+            dates = (propReq(rawResult, "dates") as List<*>).map { it as String },
+        )
+    }
+
+    override fun todayOpenPage(
+        workspaceId: String,
+        userId: String,
+        date: String,
+        cachedSnapshotBase64: String?,
+    ): MobileTodayPageSnapshotPayload {
+        val rawResult = invokeOrThrow {
+            findMethod(cls, "todayOpenPage", 4).invoke(raw, workspaceId, userId, date, cachedSnapshotBase64)
+        }!!
+        return convertTodayPageSnapshot(rawResult)
+    }
+
+    override fun todayClosePage(workspaceId: String, userId: String, date: String) {
+        invokeOrThrow { findMethod(cls, "todayClosePage", 3).invoke(raw, workspaceId, userId, date) }
+    }
+
+    override fun todayCloseAll() {
+        invokeOrThrow { findMethod(cls, "todayCloseAll", 0).invoke(raw) }
+    }
+
+    override fun todayGetSubtree(
+        workspaceId: String,
+        userId: String,
+        date: String,
+        rootId: String,
+    ): MobileTodaySubtreePayload {
+        val rawResult = invokeOrThrow {
+            findMethod(cls, "todayGetSubtree", 4).invoke(raw, workspaceId, userId, date, rootId)
+        }!!
+        return convertTodaySubtree(rawResult)
+    }
+
+    override fun todayCommand(
+        workspaceId: String,
+        userId: String,
+        date: String,
+        command: MobileTodayCommand,
+    ): MobileTodayCommandResult {
+        val nativeCmd = toNativeTodayCommand(command)
+        val rawResult = invokeOrThrow {
+            findMethod(cls, "todayCommand", 4).invoke(raw, workspaceId, userId, date, nativeCmd)
+        }!!
+        return MobileTodayCommandResult(
+            changed = propReq(rawResult, "changed") as Boolean,
+            page = convertTodayPageSnapshot(propReq(rawResult, "page")),
+            otherPage = prop(rawResult, "otherPage")?.let(::convertTodayPageSnapshot),
+        )
+    }
+
+    override fun todayExtract(
+        workspaceId: String,
+        userId: String,
+        date: String,
+        ids: List<String>,
+        includeAncestors: Boolean,
+    ): MobileTodayExtractResult {
+        val rawResult = invokeOrThrow {
+            findMethod(cls, "todayExtract", 5).invoke(raw, workspaceId, userId, date, ids, includeAncestors)
+        }!!
+        return MobileTodayExtractResult(
+            fragmentsJson = propReq(rawResult, "fragmentsJson") as String,
+            markdown = propReq(rawResult, "markdown") as String,
+            markdownWithAncestors = prop(rawResult, "markdownWithAncestors") as? String,
+        )
+    }
+
+    override fun todayAppendSession(
+        workspaceId: String,
+        userId: String,
+        date: String,
+        sessionId: String,
+        cachedSnapshotBase64: String?,
+    ): MobileTodayAppendSessionResult {
+        val rawResult = invokeOrThrow {
+            findMethod(cls, "todayAppendSession", 5).invoke(raw, workspaceId, userId, date, sessionId, cachedSnapshotBase64)
+        }!!
+        return MobileTodayAppendSessionResult(
+            nodeId = propReq(rawResult, "nodeId") as String,
+            snapshotBase64 = prop(rawResult, "snapshotBase64") as? String,
+        )
+    }
+
+    private fun <T> runCallback(block: () -> T): T {
+        try {
+            return block()
+        } catch (err: MobileClientException) {
+            throw toNativeException(err.code, err.message, err)
+        }
+    }
+
+    private fun toNativeException(code: String, message: String, cause: Throwable?): Throwable {
+        return try {
+            val failedCls = Class.forName("$UNIFFI_PKG.MobileClientException\$Failed")
+            val ctor = failedCls.getConstructor(String::class.java, String::class.java)
+            (ctor.newInstance(code, message) as Throwable).apply {
+                if (cause != null && this.cause == null) {
+                    runCatching { initCause(cause) }
+                }
+            }
+        } catch (_: Throwable) {
+            cause ?: MobileClientException(code, message)
+        }
+    }
+
+    private inline fun <T> invokeOrThrow(block: () -> T): T {
+        try {
+            return block()
+        } catch (e: InvocationTargetException) {
+            val target = e.targetException ?: e
+            throw translateNativeException(target)
+        }
+    }
+
+    private fun translateNativeException(target: Throwable): Throwable {
+        if (target is MobileClientException) return target
+        val code = runCatching { prop(target, "code") as? String }.getOrNull()
+        val detail = runCatching { prop(target, "detail") as? String }.getOrNull()
+        if (code != null) {
+            return MobileClientException(code, detail ?: target.message.orEmpty(), target)
+        }
+        return target
     }
 
     companion object {
         private const val UNIFFI_PKG = "uniffi.lody_mobile_uniffi"
 
         fun create(config: MobileClientConfig): ReflectionUniFfiClient {
-            val ktClass = Class.forName("$UNIFFI_PKG.Lody_mobile_uniffiKt")
-            val cfgClass = Class.forName("$UNIFFI_PKG.MobileClientConfig")
-            val ctor = cfgClass.constructors.first { it.parameterCount >= 2 }
-            val cfgInstance = when (ctor.parameterCount) {
-                4 -> ctor.newInstance(config.serverId, config.baseDataDir, config.initialWorkspaceId, config.readOnlyOffline)
-                2 -> ctor.newInstance(config.serverId, config.baseDataDir)
-                else -> error("Unsupported MobileClientConfig constructor arity ${ctor.parameterCount}")
-            }
-            val factoryMethod = ktClass.getMethod("createMobileLodyClient", cfgClass)
-            val client = try {
-                factoryMethod.invoke(null, cfgInstance)
-            } catch (ite: java.lang.reflect.InvocationTargetException) {
-                throw mapUniffiException(ite.targetException ?: ite)
-            }
-            return ReflectionUniFfiClient(client!!)
-        }
-
-        private fun proxyFor(iface: Class<*>, handler: (String, Array<Any?>?) -> Any?): Any =
-            java.lang.reflect.Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { _, method, args ->
-                handler(method.name, args)
-            }
-
-        private fun mapUniffiException(cause: Throwable): Throwable {
-            if (cause is MobileClientException) return cause
-            val simple = cause.javaClass.simpleName
-            if (simple == "Failed" || cause.javaClass.name.contains("MobileClientException")) {
-                val code = runCatching { cause.javaClass.getMethod("getCode").invoke(cause) as? String }.getOrNull() ?: "internal"
-                val message = runCatching { cause.javaClass.getMethod("getMessage").invoke(cause) as? String }.getOrNull() ?: cause.message.orEmpty()
-                return MobileClientException(code, message, cause)
-            }
-            return cause
-        }
-
-        private fun convertStatus(raw: Any): MobileClientStatus {
-            val name = raw.javaClass.simpleName
-            return when (name) {
-                "Stopped" -> MobileClientStatus.Stopped
-                "Starting" -> MobileClientStatus.Starting
-                "Suspended" -> MobileClientStatus.Suspended
-                "Ready" -> MobileClientStatus.Ready(
-                    runCatching { raw.javaClass.getMethod("getActiveWorkspace").invoke(raw) as? String }.getOrNull(),
-                )
-                "Degraded" -> MobileClientStatus.Degraded(
-                    runCatching { raw.javaClass.getMethod("getReason").invoke(raw) as? String }.getOrNull().orEmpty(),
-                )
-                else -> MobileClientStatus.Degraded("unknown_status:$name")
-            }
-        }
-
-        private fun convertSecurityMode(raw: Any): MobileWorkspaceSecurityMode = when (raw.javaClass.simpleName) {
-            "Plaintext" -> MobileWorkspaceSecurityMode.Plaintext
-            "Encrypted" -> MobileWorkspaceSecurityMode.Encrypted(
-                raw.javaClass.getMethod("getGenesisHash").invoke(raw) as String,
+            val clientCls = Class.forName("$UNIFFI_PKG.MobileLodyClient")
+            val cfgCls = Class.forName("$UNIFFI_PKG.MobileClientConfig")
+            val cfg = construct(
+                cfgCls,
+                listOf(config.serverId, config.baseDataDir, config.initialWorkspaceId, config.readOnlyOffline),
             )
+            val factoryMethod = runCatching {
+                Class.forName("$UNIFFI_PKG.Lody_mobile_uniffiKt")
+                    .getMethod("createMobileLodyClient", cfgCls)
+            }.getOrNull()
+            val rawClient = if (factoryMethod != null) {
+                try {
+                    factoryMethod.invoke(null, cfg)!!
+                } catch (e: InvocationTargetException) {
+                    val target = e.targetException ?: e
+                    val code = runCatching { prop(target, "code") as? String }.getOrNull()
+                    val detail = runCatching { prop(target, "detail") as? String }.getOrNull()
+                    if (code != null) throw MobileClientException(code, detail ?: target.message.orEmpty(), target)
+                    throw target
+                }
+            } else {
+                val ctor = clientCls.constructors.firstOrNull {
+                    it.parameterCount == 1 && it.parameterTypes[0].isAssignableFrom(cfgCls)
+                } ?: error("Neither Lody_mobile_uniffiKt.createMobileLodyClient nor single-arg ctor found on $clientCls")
+                ctor.newInstance(cfg)
+            }
+            return ReflectionUniFfiClient(rawClient, clientCls)
+        }
+
+        private fun findOptionalMethod(cls: Class<*>, baseName: String, paramCount: Int): Method? =
+            cls.methods.firstOrNull {
+                it.parameterCount == paramCount &&
+                    (it.name == baseName || it.name.startsWith("$baseName-"))
+            }
+
+        private fun findMethod(cls: Class<*>, baseName: String, paramCount: Int): Method =
+            findOptionalMethod(cls, baseName, paramCount)
+                ?: throw MobileClientException("capability_unavailable", "Method $baseName/$paramCount not exported")
+
+        private fun propReq(target: Any, name: String): Any =
+            prop(target, name) ?: error("Unexpected null for property '$name' on ${target::class.java.name}")
+
+        private fun prop(target: Any, name: String): Any? {
+            val cap = name.replaceFirstChar { it.uppercaseChar() }
+            val cls = target::class.java
+            val getter = cls.methods.firstOrNull { m ->
+                m.parameterCount == 0 && (
+                    m.name == "get$cap" ||
+                        m.name.startsWith("get$cap-") ||
+                        m.name == name ||
+                        m.name.startsWith("$name-")
+                    )
+            } ?: throw NoSuchMethodException("No getter for property '$name' on ${cls.name}")
+            return getter.invoke(target)
+        }
+
+        private fun construct(cls: Class<*>, args: List<Any?>): Any {
+            val exact = cls.constructors.firstOrNull { it.parameterCount == args.size }
+            if (exact != null) {
+                val coerced = args.mapIndexed { idx, value -> coerceValue(value, exact.parameterTypes[idx]) }
+                return exact.newInstance(*coerced.toTypedArray())
+            }
+            val mangled = cls.constructors.firstOrNull { ctor ->
+                ctor.parameterCount == args.size + 1 &&
+                    ctor.parameterTypes.last().name == "kotlin.jvm.internal.DefaultConstructorMarker"
+            } ?: error("No matching constructor (${args.size} args) on ${cls.name}")
+            val coerced = args.mapIndexed { idx, value -> coerceValue(value, mangled.parameterTypes[idx]) } + null
+            return mangled.newInstance(*coerced.toTypedArray())
+        }
+
+        private fun singletonOrConstruct(cls: Class<*>): Any =
+            cls.fields.firstOrNull { it.name == "INSTANCE" }?.get(null) ?: construct(cls, emptyList())
+
+        private fun coerceValue(value: Any?, targetType: Class<*>): Any? {
+            if (value == null) return null
+            return when {
+                targetType == Int::class.javaPrimitiveType || targetType == Int::class.javaObjectType ->
+                    value.asIntOrNull() ?: value
+                targetType == Long::class.javaPrimitiveType || targetType == Long::class.javaObjectType ->
+                    value.asLongOrNull() ?: value
+                targetType == UInt::class.java ->
+                    value.asIntOrNull()?.toUInt() ?: value
+                targetType == ULong::class.java ->
+                    value.asLongOrNull()?.toULong() ?: value
+                targetType.isEnum && value is Enum<*> ->
+                    targetType.enumConstants?.firstOrNull { (it as Enum<*>).name == value.name } ?: value
+                else -> value
+            }
+        }
+
+        private fun Any?.asIntOrNull(): Int? = when (this) {
+            null -> null
+            is Number -> toInt()
+            is UInt -> toInt()
+            is ULong -> toInt()
+            else -> null
+        }
+
+        private fun Any?.asLongOrNull(): Long? = when (this) {
+            null -> null
+            is Number -> toLong()
+            is UInt -> toLong()
+            is ULong -> toLong()
+            else -> null
+        }
+
+        private fun convertClientEvent(raw: Any?): MobileClientEvent {
+            requireNotNull(raw) { "MobileClientEvent must not be null" }
+            val seq = prop(raw, "seq").asLongOrNull() ?: 0L
+            val timestampMs = prop(raw, "timestampMs").asLongOrNull() ?: 0L
+            val kindRaw = prop(raw, "kind")!!
+            val kind = when (kindRaw::class.java.simpleName) {
+                "Catalog" -> MobileClientEventKind.Catalog(convertCatalogEvent(prop(kindRaw, "event")!!))
+                "Session" -> MobileClientEventKind.Session(convertSessionEvent(prop(kindRaw, "event")!!))
+                "E2ee" -> MobileClientEventKind.E2ee(convertE2eeState(prop(kindRaw, "state")!!))
+                "Status" -> MobileClientEventKind.Status(convertClientStatus(prop(kindRaw, "status")!!))
+                else -> MobileClientEventKind.Status(MobileClientStatus.Stopped)
+            }
+            return MobileClientEvent(seq = seq, timestampMs = timestampMs, kind = kind)
+        }
+
+        private fun convertCatalogEvent(raw: Any): MobileCatalogEvent = when (raw::class.java.simpleName) {
+            "WorkspaceAttached" -> MobileCatalogEvent.WorkspaceAttached(
+                workspaceId = prop(raw, "workspaceId") as String,
+                securityMode = convertSecurityMode(prop(raw, "securityMode")!!),
+            )
+            "WorkspaceDetached" -> MobileCatalogEvent.WorkspaceDetached(prop(raw, "workspaceId") as String)
+            "SessionListUpdated" -> MobileCatalogEvent.SessionListUpdated(prop(raw, "workspaceId") as String)
+            else -> error("Unknown MobileCatalogEvent: ${raw::class.java.simpleName}")
+        }
+
+        private fun convertSessionEvent(raw: Any): MobileSessionEvent = when (raw::class.java.simpleName) {
+            "ActivityChanged" -> MobileSessionEvent.ActivityChanged(
+                workspaceId = prop(raw, "workspaceId") as String,
+                sessionId = prop(raw, "sessionId") as String,
+                state = prop(raw, "state") as String,
+            )
+            "HistoryAppended" -> MobileSessionEvent.HistoryAppended(
+                workspaceId = prop(raw, "workspaceId") as String,
+                sessionId = prop(raw, "sessionId") as String,
+                revision = prop(raw, "revision").asLongOrNull() ?: 0L,
+            )
+            else -> error("Unknown MobileSessionEvent: ${raw::class.java.simpleName}")
+        }
+
+        private fun convertSecurityMode(raw: Any): MobileWorkspaceSecurityMode = when (raw::class.java.simpleName) {
+            "Plaintext" -> MobileWorkspaceSecurityMode.Plaintext
+            "Encrypted" -> MobileWorkspaceSecurityMode.Encrypted(prop(raw, "genesisHash") as String)
             else -> MobileWorkspaceSecurityMode.Unknown
         }
 
         private fun convertE2eeState(raw: Any): MobileE2eeState {
-            val c = raw.javaClass
-            val wsId = c.getMethod("getWorkspaceId").invoke(raw) as String
-            return when (c.simpleName) {
+            val wsId = prop(raw, "workspaceId") as String
+            return when (raw::class.java.simpleName) {
                 "Locked" -> MobileE2eeState.Locked(wsId)
-                "Unlocked" -> MobileE2eeState.Unlocked(wsId, c.getMethod("getGenesisHash").invoke(raw) as String)
-                "Pairing" -> MobileE2eeState.Pairing(wsId, c.getMethod("getLookupId").invoke(raw) as? String)
-                "PendingApproval" -> MobileE2eeState.PendingApproval(wsId, c.getMethod("getRequestId").invoke(raw) as? String)
+                "Unlocked" -> MobileE2eeState.Unlocked(wsId, prop(raw, "genesisHash") as String)
+                "Pairing" -> MobileE2eeState.Pairing(wsId, prop(raw, "lookupId") as? String)
+                "PendingApproval" -> MobileE2eeState.PendingApproval(wsId, prop(raw, "requestId") as? String)
                 "UpgradeBlocked" -> MobileE2eeState.UpgradeBlocked(
                     workspaceId = wsId,
-                    requiredAtMs = (c.getMethod("getRequiredAtMs").invoke(raw) as? Number)?.toLong(),
-                    reason = c.getMethod("getReason").invoke(raw) as String,
+                    requiredAtMs = prop(raw, "requiredAtMs").asLongOrNull(),
+                    reason = prop(raw, "reason") as String,
                 )
-                "PinRejected" -> MobileE2eeState.PinRejected(wsId, c.getMethod("getReason").invoke(raw) as String)
+                "PinRejected" -> MobileE2eeState.PinRejected(wsId, prop(raw, "reason") as String)
                 else -> MobileE2eeState.Locked(wsId)
             }
         }
 
-        private fun convertEvent(raw: Any?): MobileClientEvent {
-            val c = raw!!.javaClass
-            val seq = (c.getMethod("getSeq").invoke(raw) as Number).toLong()
-            val timestampMs = (c.getMethod("getTimestampMs").invoke(raw) as Number).toLong()
-            val rawKind = c.getMethod("getKind").invoke(raw)!!
-            val kc = rawKind.javaClass
-            val kind = when (kc.simpleName) {
-                "Status" -> MobileClientEventKind.Status(convertStatus(kc.getMethod("getStatus").invoke(rawKind)!!))
-                "E2ee" -> MobileClientEventKind.E2ee(convertE2eeState(kc.getMethod("getState").invoke(rawKind)!!))
-                "Catalog" -> {
-                    val ev = kc.getMethod("getEvent").invoke(rawKind)!!
-                    val ec = ev.javaClass
-                    val wsId = ec.getMethod("getWorkspaceId").invoke(ev) as String
-                    val cat = when (ec.simpleName) {
-                        "WorkspaceAttached" -> MobileCatalogEvent.WorkspaceAttached(
-                            wsId,
-                            convertSecurityMode(ec.getMethod("getSecurityMode").invoke(ev)!!),
-                        )
-                        "WorkspaceDetached" -> MobileCatalogEvent.WorkspaceDetached(wsId)
-                        else -> MobileCatalogEvent.SessionListUpdated(wsId)
-                    }
-                    MobileClientEventKind.Catalog(cat)
-                }
-                "Session" -> {
-                    val ev = kc.getMethod("getEvent").invoke(rawKind)!!
-                    val ec = ev.javaClass
-                    val wsId = ec.getMethod("getWorkspaceId").invoke(ev) as String
-                    val sId = ec.getMethod("getSessionId").invoke(ev) as String
-                    val ses = when (ec.simpleName) {
-                        "ActivityChanged" -> MobileSessionEvent.ActivityChanged(
-                            wsId,
-                            sId,
-                            ec.getMethod("getState").invoke(ev) as String,
-                        )
-                        else -> MobileSessionEvent.HistoryAppended(
-                            wsId,
-                            sId,
-                            (ec.getMethod("getRevision").invoke(ev) as Number).toLong(),
-                        )
-                    }
-                    MobileClientEventKind.Session(ses)
-                }
-                else -> MobileClientEventKind.Status(MobileClientStatus.Degraded("unknown_event"))
+        private fun convertClientStatus(raw: Any?): MobileClientStatus {
+            if (raw == null) return MobileClientStatus.Stopped
+            return when (raw::class.java.simpleName) {
+                "Starting" -> MobileClientStatus.Starting
+                "Ready" -> MobileClientStatus.Ready(prop(raw, "activeWorkspace") as? String)
+                "Suspended" -> MobileClientStatus.Suspended
+                "Degraded" -> MobileClientStatus.Degraded(prop(raw, "reason") as String)
+                else -> MobileClientStatus.Stopped
             }
-            return MobileClientEvent(seq, timestampMs, kind)
         }
 
         private fun convertDocUpdate(raw: Any?): MobileExternalDocUpdate {
-            val c = raw!!.javaClass
+            requireNotNull(raw) { "MobileExternalDocUpdate must not be null" }
             return MobileExternalDocUpdate(
-                handleId = c.getMethod("getHandleId").invoke(raw) as String,
-                workspaceId = c.getMethod("getWorkspaceId").invoke(raw) as String,
-                docId = c.getMethod("getDocId").invoke(raw) as String,
-                seq = (c.getMethod("getSeq").invoke(raw) as Number).toLong(),
-                updateBytes = c.getMethod("getUpdateBytes").invoke(raw) as ByteArray,
+                handleId = prop(raw, "handleId") as String,
+                updateBytes = prop(raw, "updateBytes") as ByteArray,
             )
+        }
+
+        private fun convertTodayEvent(raw: Any?): MobileTodayEvent {
+            requireNotNull(raw) { "MobileTodayEvent must not be null" }
+            return when (raw::class.java.simpleName) {
+                "TodayPageUpdated" -> MobileTodayEvent.TodayPageUpdated(
+                    convertTodayPageSnapshot(prop(raw, "payload")!!),
+                )
+                "TodayDatesChanged" -> {
+                    val ev = prop(raw, "event")!!
+                    MobileTodayEvent.TodayDatesChanged(
+                        MobileTodayDatesChangedEvent(
+                            workspaceId = prop(ev, "workspaceId") as String,
+                            userId = prop(ev, "userId") as String,
+                        ),
+                    )
+                }
+                else -> error("Unknown MobileTodayEvent: ${raw::class.java.simpleName}")
+            }
+        }
+
+        private fun convertTodayPageSnapshot(raw: Any): MobileTodayPageSnapshotPayload {
+            @Suppress("UNCHECKED_CAST")
+            val rows = (prop(raw, "visible") as List<Any>).map(::convertTodayRow)
+            return MobileTodayPageSnapshotPayload(
+                workspaceId = prop(raw, "workspaceId") as String,
+                userId = prop(raw, "userId") as String,
+                date = prop(raw, "date") as String,
+                visible = rows,
+                isEmpty = prop(raw, "isEmpty") as Boolean,
+                canUndo = prop(raw, "canUndo") as Boolean,
+                canRedo = prop(raw, "canRedo") as Boolean,
+                syncState = convertTodaySyncState(prop(raw, "syncState")!!),
+                revision = prop(raw, "revision").asLongOrNull() ?: 0L,
+                focusIntent = prop(raw, "focusIntent")?.let(::convertTodayFocusIntent),
+                snapshotBase64 = prop(raw, "snapshotBase64") as? String,
+            )
+        }
+
+        private fun convertTodaySubtree(raw: Any): MobileTodaySubtreePayload {
+            @Suppress("UNCHECKED_CAST")
+            val breadcrumbs = (prop(raw, "breadcrumbs") as List<Any>).map(::convertTodayBreadcrumb)
+            @Suppress("UNCHECKED_CAST")
+            val visible = (prop(raw, "visible") as List<Any>).map(::convertTodayRow)
+            return MobileTodaySubtreePayload(
+                workspaceId = prop(raw, "workspaceId") as String,
+                userId = prop(raw, "userId") as String,
+                date = prop(raw, "date") as String,
+                rootId = prop(raw, "rootId") as String,
+                exists = prop(raw, "exists") as Boolean,
+                root = prop(raw, "root")?.let(::convertTodayRow),
+                breadcrumbs = breadcrumbs,
+                visible = visible,
+                isEmpty = prop(raw, "isEmpty") as Boolean,
+                canUndo = prop(raw, "canUndo") as Boolean,
+                canRedo = prop(raw, "canRedo") as Boolean,
+                syncState = convertTodaySyncState(prop(raw, "syncState")!!),
+                revision = prop(raw, "revision").asLongOrNull() ?: 0L,
+            )
+        }
+
+        private fun convertTodayRow(raw: Any): MobileTodayRow {
+            @Suppress("UNCHECKED_CAST")
+            val mentions = (prop(raw, "mentions") as List<Any>).map(::convertTodayMention)
+            val todoRaw = prop(raw, "todo") as? Enum<*>
+            val todo = when (todoRaw?.name) {
+                "TODO" -> MobileTodayTodoState.TODO
+                "DONE" -> MobileTodayTodoState.DONE
+                else -> null
+            }
+            return MobileTodayRow(
+                id = prop(raw, "id") as String,
+                parentId = prop(raw, "parentId") as? String,
+                depth = prop(raw, "depth").asIntOrNull() ?: 0,
+                text = prop(raw, "text") as String,
+                mentions = mentions,
+                collapsed = prop(raw, "collapsed") as Boolean,
+                hasChildren = prop(raw, "hasChildren") as Boolean,
+                descendantCount = prop(raw, "descendantCount").asIntOrNull() ?: 0,
+                todo = todo,
+            )
+        }
+
+        private fun convertTodayBreadcrumb(raw: Any): MobileTodayBreadcrumb {
+            @Suppress("UNCHECKED_CAST")
+            val mentions = (prop(raw, "mentions") as List<Any>).map(::convertTodayMention)
+            return MobileTodayBreadcrumb(
+                id = prop(raw, "id") as String,
+                text = prop(raw, "text") as String,
+                mentions = mentions,
+            )
+        }
+
+        private fun convertTodayMention(raw: Any): MobileTodayMention = MobileTodayMention(
+            start = prop(raw, "start").asIntOrNull() ?: 0,
+            kind = prop(raw, "kind") as String,
+            id = prop(raw, "id") as String,
+        )
+
+        private fun convertTodaySyncState(raw: Any): MobileTodaySyncState = when ((raw as Enum<*>).name) {
+            "IDLE" -> MobileTodaySyncState.IDLE
+            "SYNCING" -> MobileTodaySyncState.SYNCING
+            "LIVE" -> MobileTodaySyncState.LIVE
+            "OFFLINE" -> MobileTodaySyncState.OFFLINE
+            else -> MobileTodaySyncState.IDLE
+        }
+
+        private fun convertTodayFocusIntent(raw: Any): MobileTodayFocusIntent = when (raw::class.java.simpleName) {
+            "Caret" -> MobileTodayFocusIntent.Caret(
+                nodeId = prop(raw, "nodeId") as String,
+                offset = prop(raw, "offset").asIntOrNull(),
+                toEnd = prop(raw, "toEnd") as Boolean,
+            )
+            "BlockSelect" -> {
+                @Suppress("UNCHECKED_CAST")
+                MobileTodayFocusIntent.BlockSelect(prop(raw, "nodeIds") as List<String>)
+            }
+            else -> error("Unknown MobileTodayFocusIntent: ${raw::class.java.simpleName}")
+        }
+
+        private fun toNativeTodayCommand(cmd: MobileTodayCommand): Any {
+            fun variantCls(name: String) = Class.forName("$UNIFFI_PKG.MobileTodayCommand\$$name")
+            fun pasteKind(kind: MobileTodayPasteKind): Any {
+                val cls = Class.forName("$UNIFFI_PKG.MobileTodayPasteKind")
+                return cls.enumConstants?.first { (it as Enum<*>).name == kind.name }!!
+            }
+            fun setTodoState(state: MobileTodaySetTodoState): Any {
+                val cls = Class.forName("$UNIFFI_PKG.MobileTodaySetTodoState")
+                return cls.enumConstants?.first { (it as Enum<*>).name == state.name }!!
+            }
+            fun nativeMentions(mentions: List<MobileTodayMention>): List<Any> {
+                val mCls = Class.forName("$UNIFFI_PKG.MobileTodayMention")
+                return mentions.map { m -> construct(mCls, listOf(m.start, m.kind, m.id)) }
+            }
+
+            return when (cmd) {
+                is MobileTodayCommand.SetSelection ->
+                    construct(variantCls("SetSelection"), listOf(cmd.nodeId, cmd.anchor, cmd.focus, cmd.blockSelect))
+                is MobileTodayCommand.EditText ->
+                    construct(variantCls("EditText"), listOf(cmd.nodeId, cmd.text, nativeMentions(cmd.mentions), cmd.caretOffset))
+                is MobileTodayCommand.InsertFirst ->
+                    construct(variantCls("InsertFirst"), listOf(cmd.text, cmd.parentId))
+                is MobileTodayCommand.Split ->
+                    construct(variantCls("Split"), listOf(cmd.nodeId, cmd.offset, cmd.intoChildren))
+                is MobileTodayCommand.EnterOnEmpty ->
+                    construct(variantCls("EnterOnEmpty"), listOf(cmd.nodeId, cmd.within))
+                is MobileTodayCommand.MergeWithPrevious ->
+                    construct(variantCls("MergeWithPrevious"), listOf(cmd.nodeId, cmd.within))
+                is MobileTodayCommand.MergeWithNext ->
+                    construct(variantCls("MergeWithNext"), listOf(cmd.nodeId, cmd.within))
+                is MobileTodayCommand.Indent ->
+                    construct(variantCls("Indent"), listOf(cmd.ids))
+                is MobileTodayCommand.Outdent ->
+                    construct(variantCls("Outdent"), listOf(cmd.ids, cmd.within))
+                is MobileTodayCommand.MoveUp ->
+                    construct(variantCls("MoveUp"), listOf(cmd.ids))
+                is MobileTodayCommand.MoveDown ->
+                    construct(variantCls("MoveDown"), listOf(cmd.ids))
+                is MobileTodayCommand.MoveTo ->
+                    construct(variantCls("MoveTo"), listOf(cmd.ids, cmd.parentId, cmd.index))
+                is MobileTodayCommand.MoveAcross ->
+                    construct(variantCls("MoveAcross"), listOf(cmd.ids, cmd.targetDate, cmd.parentId, cmd.index, cmd.within))
+                is MobileTodayCommand.CycleTodo ->
+                    construct(variantCls("CycleTodo"), listOf(cmd.ids))
+                is MobileTodayCommand.SetTodo ->
+                    construct(variantCls("SetTodo"), listOf(cmd.ids, setTodoState(cmd.state)))
+                is MobileTodayCommand.SetCollapsed ->
+                    construct(variantCls("SetCollapsed"), listOf(cmd.nodeId, cmd.collapsed))
+                is MobileTodayCommand.DeleteNodes ->
+                    construct(variantCls("DeleteNodes"), listOf(cmd.ids, cmd.within))
+                is MobileTodayCommand.InsertMention ->
+                    construct(variantCls("InsertMention"), listOf(cmd.nodeId, cmd.offset, cmd.deleteCount, cmd.kind, cmd.id))
+                is MobileTodayCommand.InsertMentionNode ->
+                    construct(variantCls("InsertMentionNode"), listOf(cmd.parentId, cmd.index, cmd.kind, cmd.id))
+                is MobileTodayCommand.ConvertToMention ->
+                    construct(
+                        variantCls("ConvertToMention"),
+                        listOf(cmd.nodeId, cmd.kind, cmd.id, cmd.expectedText, nativeMentions(cmd.expectedMentions)),
+                    )
+                is MobileTodayCommand.PasteText ->
+                    construct(variantCls("PasteText"), listOf(pasteKind(cmd.positionKind), cmd.nodeId, cmd.offset, cmd.text))
+                is MobileTodayCommand.PasteFragments ->
+                    construct(variantCls("PasteFragments"), listOf(pasteKind(cmd.positionKind), cmd.nodeId, cmd.offset, cmd.fragmentsJson))
+                MobileTodayCommand.Undo -> singletonOrConstruct(variantCls("Undo"))
+                MobileTodayCommand.Redo -> singletonOrConstruct(variantCls("Redo"))
+            }
         }
     }
 }

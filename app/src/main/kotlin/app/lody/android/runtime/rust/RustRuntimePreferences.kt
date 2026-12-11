@@ -1,22 +1,36 @@
 package app.lody.android.runtime.rust
 
 import android.content.Context
+import app.lody.android.runtime.RoostPreferences
 
 /**
- * Internal Developer/Debug opt-in gate for routing `LodyApplication.createRuntime` to
- * [RustCloudRuntime]. Off by default (`D1` zero-regression protection for existing `CloudRuntime`).
+ * Backend cutover & Developer fallback preferences for [RustCloudRuntime].
+ *
+ * Cutover policy (`D1`): when native `liblody_mobile_uniffi.so` + UniFFI bindings are loaded and
+ * the internal Developer WebView fallback switch is OFF (the default), launch directly into
+ * [RustCloudRuntime] with zero offscreen `NetworkRuntime.html` WebView warm-up.
+ * When native libraries are absent (standalone CI) or fallback is toggled ON, safely fall back to
+ * legacy [app.lody.android.runtime.ReadOnlyCloudRuntime] / [app.lody.android.runtime.WebViewRuntime].
  */
 internal object RustRuntimePreferences {
+    private const val PREFS_NAME = "lody.beta"
+    private const val KEY_WEBVIEW_FALLBACK = "rustWebViewFallback"
+
     private fun preferences(context: Context) =
-        context.getSharedPreferences("lody.beta", Context.MODE_PRIVATE)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun experiment(context: Context): Boolean =
-        preferences(context).getBoolean("rustCloudRuntime", false)
+    fun webViewFallback(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_WEBVIEW_FALLBACK, false)
 
-    fun enabled(context: Context): Boolean =
-        app.lody.android.runtime.RoostPreferences.developer(context) && experiment(context)
-
-    fun setExperiment(context: Context, value: Boolean) {
-        preferences(context).edit().putBoolean("rustCloudRuntime", value).apply()
+    fun setWebViewFallback(context: Context, value: Boolean) {
+        preferences(context).edit().putBoolean(KEY_WEBVIEW_FALLBACK, value).apply()
     }
+
+    fun webViewFallbackActive(context: Context): Boolean =
+        RoostPreferences.developer(context) && webViewFallback(context)
+
+    fun shouldUseRust(
+        context: Context,
+        nativeAvailable: Boolean = UniFfiMobileClientFactory.isNativeLibraryAvailable(),
+    ): Boolean = nativeAvailable && !webViewFallbackActive(context)
 }

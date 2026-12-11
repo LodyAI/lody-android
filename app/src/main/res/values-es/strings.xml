@@ -828,6 +828,8 @@
     <string name="settings_roost_history_hint">Las nuevas conversaciones usan Roost cuando el equipo seleccionado es compatible. Las conversaciones existentes conservan su historial actual.</string>
     <string name="settings_rust_runtime">Entorno nativo Rust (experimental)</string>
     <string name="settings_rust_runtime_hint">Usa el entorno UniFFI Rust para espacios de trabajo cifrados después de reiniciar la app.</string>
+    <string name="settings_webview_fallback">Respaldo de entorno WebView</string>
+    <string name="settings_webview_fallback_hint">Vuelve del entorno nativo Rust predeterminado al entorno WebView heredado tras reiniciar la app.</string>
     <string name="settings_test_notification">Enviar notificación de prueba</string>
     <string name="settings_test_notification_hint">Comprueba el permiso, el canal, el icono y la acción al tocar</string>
     <string name="settings_test_notification_blocked">Las notificaciones de Lody están desactivadas. Actívalas en la configuración del sistema.</string>

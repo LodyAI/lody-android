@@ -2,6 +2,13 @@ package app.lody.android.e2ee
 
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
+import app.lody.android.e2ee.settings.E2eeCreatedInvite
+import app.lody.android.e2ee.settings.E2eeExtendedGateway
+import app.lody.android.e2ee.settings.E2eeInviteRecord
+import app.lody.android.e2ee.settings.E2eeMachineSharingPolicy
+import app.lody.android.e2ee.settings.E2eeMachineSharingPolicyUpdate
+import app.lody.android.e2ee.settings.E2eePasskeyVaultItem
+import app.lody.android.e2ee.settings.E2eeSecurityEventItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,10 +37,10 @@ enum class E2eeWorkspaceStateKind(val wire: String) {
     companion object {
         fun fromWire(raw: String): E2eeWorkspaceStateKind = when (raw.trim().lowercase()) {
             "ready", "unlocked" -> READY
-            "locked" -> LOCKED
+            "locked", "uninitialized" -> LOCKED
             "awaiting_approval", "pending_approval", "pairing" -> AWAITING_APPROVAL
-            "awaiting_keys" -> AWAITING_KEYS
-            "revoked" -> REVOKED
+            "awaiting_keys", "sealing_held" -> AWAITING_KEYS
+            "revoked", "pending_wipe" -> REVOKED
             "upgrade_required", "upgrade_blocked" -> UPGRADE_REQUIRED
             "plaintext" -> PLAINTEXT
             else -> ERROR
@@ -54,6 +61,8 @@ data class E2eeWorkspaceState(
     val lookupId: String? = null,
     val requestId: String? = null,
     val requiredAtMs: Long? = null,
+    val sealingHeld: Boolean = false,
+    val pendingWipe: Boolean = false,
 ) {
     val isReady: Boolean get() = kind.isReady
 }
@@ -257,6 +266,13 @@ interface E2eeCommandGateway {
     suspend fun acceptInvite(invite: E2eePendingInvite): String
     suspend fun createEncryptedWorkspace(name: String): String
     suspend fun refreshAttachmentToken(workspaceId: String): E2eeAttachmentToken?
+
+    suspend fun completePairing(workspaceId: String): E2eeWorkspaceState? = null
+    suspend fun syncWorkspaceState(workspaceId: String): E2eeWorkspaceState? = null
+    suspend fun unlockWorkspace(workspaceId: String): E2eeWorkspaceState? = null
+    suspend fun completePendingWipe(workspaceId: String) {}
+    suspend fun rewrapKek(workspaceId: String, newKeyId: String, providerId: String? = null) {}
+    suspend fun resumePendingRotations(workspaceId: String): List<Int> = emptyList()
 }
 
 /**
@@ -304,6 +320,59 @@ internal class E2eeSessionStore(
 
     @Volatile
     var commandGateway: E2eeCommandGateway? = null
+
+    /** Dynamic delegating [E2eeExtendedGateway] resolving the active runtime gateway on demand. */
+    val extendedGateway: E2eeExtendedGateway = object : E2eeExtendedGateway {
+        private fun requireExtended(): E2eeExtendedGateway =
+            (commandGateway as? E2eeExtendedGateway)
+                ?: throw E2eeCommandFailure("e2ee_extended_gateway_unavailable")
+
+        override suspend fun listRecoveryPasskeys(workspaceId: String?): List<E2eePasskeyVaultItem> =
+            requireExtended().listRecoveryPasskeys(workspaceId)
+
+        override suspend fun addRecoveryPasskey(
+            workspaceId: String?,
+            label: String?,
+            credentialId: String,
+            prfFirst: ByteArray,
+        ) = requireExtended().addRecoveryPasskey(workspaceId, label, credentialId, prfFirst)
+
+        override suspend fun removeRecoveryPasskey(workspaceId: String?, credentialId: String) =
+            requireExtended().removeRecoveryPasskey(workspaceId, credentialId)
+
+        override suspend fun exportRecoveryFile(workspaceId: String?): ByteArray =
+            requireExtended().exportRecoveryFile(workspaceId)
+
+        override suspend fun listSecurityEvents(workspaceId: String?): List<E2eeSecurityEventItem> =
+            requireExtended().listSecurityEvents(workspaceId)
+
+        override suspend fun listPendingInvites(workspaceId: String): List<E2eeInviteRecord> =
+            requireExtended().listPendingInvites(workspaceId)
+
+        override suspend fun createInviteLink(workspaceId: String, role: String): E2eeCreatedInvite =
+            requireExtended().createInviteLink(workspaceId, role)
+
+        override suspend fun revokeInvite(workspaceId: String, inviteId: String) =
+            requireExtended().revokeInvite(workspaceId, inviteId)
+
+        override suspend fun verifySafetyNumber(
+            workspaceId: String,
+            peerId: String?,
+            deviceId: String?,
+            safetyNumber: String,
+        ): Boolean = requireExtended().verifySafetyNumber(workspaceId, peerId, deviceId, safetyNumber)
+
+        override suspend fun submitMachineOfferCode(workspaceId: String, offerCode: String): E2eeMachineOffer =
+            requireExtended().submitMachineOfferCode(workspaceId, offerCode)
+
+        override suspend fun getMachineSharingPolicy(workspaceId: String): E2eeMachineSharingPolicy =
+            requireExtended().getMachineSharingPolicy(workspaceId)
+
+        override suspend fun updateMachineSharingPolicy(
+            workspaceId: String,
+            update: E2eeMachineSharingPolicyUpdate,
+        ): E2eeMachineSharingPolicy = requireExtended().updateMachineSharingPolicy(workspaceId, update)
+    }
 
     @Volatile
     var onHardLockRequested: (suspend (workspaceId: String?, reason: String) -> Unit)? = null
