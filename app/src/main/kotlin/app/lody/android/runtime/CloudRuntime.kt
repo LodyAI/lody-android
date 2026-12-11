@@ -126,7 +126,7 @@ sealed interface RuntimeCommand {
      * root), from the session's computer (upstream `listDir`). Read only.
      */
     data class ListDir(val sessionId: String, val relativePath: String) : RuntimeCommand
-    /** One file's contents (upstream `readFile`, at most 2 MiB), from the session's computer. Read only. */
+    /** One file's contents (upstream `readFile`, at most 5 MiB), from the session's computer. Read only. */
     data class ReadFile(val sessionId: String, val path: String) : RuntimeCommand
     /** Shareable turns and caption metadata from the watched session (`conversationShareMessages`). Read only. */
     data class ConversationShareMessages(val sessionId: String) : RuntimeCommand

@@ -28,6 +28,7 @@ import {openSettings} from '../vendor/cloud-runtime/src/runtime/settings.ts';
 import {stageFlockAppend} from '../vendor/cloud-runtime/src/runtime/flock-stage.ts';
 import {sessionCommands} from './session-commands.mjs';
 import {withDiffScope} from './diff-commands.mjs';
+import {boundReadFileReply} from './transport.mjs';
 const emit=message=>globalThis.webkit.messageHandlers.dataRuntime.postMessage(message);
 // The Status view clock reads the worker's /api/time (build-time backend config, as on iOS).
 const streamsWebSocket=typeof LODY_MOBILE_STREAMS_WS!=='undefined' && LODY_MOBILE_STREAMS_WS===true;
@@ -102,7 +103,7 @@ const detail={
  fileDiff:(sessionId,path,scope,_signal)=>runtime.fileDiff(withDiffScope({sessionId,path},scope)),
  // Browse files: a folder of the session's local project (relative to its root) and a file's contents (relative to the session's directory). Reads only.
  listDir:(sessionId,relativePath)=>{const scope=identity;if(!scope)throw Error('not_connected');return runtime.listDir({workspaceId:scope.workspaceId,sessionId,relativePath,userId:scope.userId});},
- readFile:(sessionId,path)=>runtime.readFile({sessionId,path}),
+ readFile:async(sessionId,path)=>boundReadFileReply(await runtime.readFile({sessionId,path}),path),
  conversationShareMessages:sessionId=>{const scope=identity;if(!scope)throw Error('not_connected');return runtime.conversationShareMessages({workspaceId:scope.workspaceId,sessionId});},
  // Previews of a session, always for the verified identity: the managed web preview (`create` /
  // `revoke`) and the iOS Simulator / Android Emulator lifecycle (list / start / status / stop).

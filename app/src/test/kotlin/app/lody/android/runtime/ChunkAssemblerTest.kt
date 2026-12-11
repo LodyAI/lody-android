@@ -7,6 +7,14 @@ class ChunkAssemblerTest {
   chunks.forEachIndexed {i,part->result=a.add("one",i,chunks.size,part,0)}
   assertTrue(text==result)
  }
+ @Test fun reassemblesFiveMiBBinaryReadFileReply() {
+  val a=ChunkAssembler()
+  val base64="A".repeat(((5 * 1024 * 1024 + 2) / 3) * 4)
+  val text="""{"type":"reply","id":"r5m","value":{"status":"ok","path":"photo.png","kind":"binary","base64":"$base64","mimeType":"image/png","bytes":5242880}}"""
+  val chunks=text.chunked(16384);var result:String?=null
+  chunks.forEachIndexed {i,part->result=a.add("r5m",i,chunks.size,part,0)}
+  assertEquals(text,result)
+ }
  @Test fun duplicateOutOfOrderAndOversizedChunksAreRejected() {
   val a=ChunkAssembler();a.add("one",0,2,"first",0)
   assertThrows(IllegalArgumentException::class.java){a.add("one",0,2,"duplicate",0)}
