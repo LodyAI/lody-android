@@ -41,6 +41,8 @@ sealed interface RuntimeCommand {
     data class ShortcutSettings(val action: ShortcutSettingsAction) : RuntimeCommand
     /** Workspace Machines settings: list, rename, offline remove or ping. */
     data class MachineSettings(val action: MachineSettingsAction) : RuntimeCommand
+    /** Per-project settings: worktree scripts, default MCP, history sync/import, local project removal. */
+    data class ProjectSettings(val action: ProjectSettingsAction) : RuntimeCommand
     data class SetTabClosed(val id: String, val closed: Boolean) : RuntimeCommand
     /** The user's unlink record for one linked PR URL (web `unlinkSessionPullRequestFromUi`); a write, never replayed. */
     data class UnlinkPullRequest(val id: String, val url: String) : RuntimeCommand
@@ -210,6 +212,7 @@ sealed interface RuntimeResult {
     data class RoleSettings(val value: RoleSettingsSnapshot) : RuntimeResult
     data class ShortcutSettings(val value: ShortcutSettingsResult) : RuntimeResult
     data class MachineSettings(val value: MachineRuntimeResult) : RuntimeResult
+    data class ProjectSettings(val value: ProjectSettingsOutcome) : RuntimeResult
     data class MessageAction(val value: org.json.JSONObject) : RuntimeResult
     data class ForkSession(val value: ForkSessionResult) : RuntimeResult
     data class Options(val value: CreationOptions) : RuntimeResult

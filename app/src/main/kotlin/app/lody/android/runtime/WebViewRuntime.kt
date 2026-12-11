@@ -46,6 +46,16 @@ open class WebViewRuntime internal constructor(
             if (command.action is ShortcutSettingsAction.Save) CommandDeadline.WRITE else CommandDeadline.QUERY) as JSONObject))
         is RuntimeCommand.MachineSettings -> RuntimeResult.MachineSettings(MachineSettingsJson.result(call("machineSettings", JSONArray().put(MachineSettingsJson.request(command.action)),
             if (command.action is MachineSettingsAction.Rename || command.action is MachineSettingsAction.Remove) CommandDeadline.WRITE else CommandDeadline.QUERY) as JSONObject))
+        is RuntimeCommand.ProjectSettings -> RuntimeResult.ProjectSettings(ProjectSettingsJson.result(call("projectSettings", JSONArray().put(ProjectSettingsJson.request(command.action)),
+            when (command.action) {
+                is ProjectSettingsAction.SyncHistory,
+                is ProjectSettingsAction.ImportHistory,
+                is ProjectSettingsAction.ResolveHistoryConflict -> CommandDeadline.PROVIDER_OPERATION
+                is ProjectSettingsAction.SetWorktree,
+                is ProjectSettingsAction.SetDefaultMcp,
+                is ProjectSettingsAction.DeleteLocalProject -> CommandDeadline.WRITE
+                else -> CommandDeadline.QUERY
+            }) as JSONObject))
         is RuntimeCommand.MessageAction -> {
             val payload = JSONObject(command.payload.toString()).apply { command.billing?.let { put("billingEntitlement", it) } }
             RuntimeResult.MessageAction(call("messageAction", JSONArray().put(command.kind).put(payload), CommandDeadline.WRITE) as JSONObject)

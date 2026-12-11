@@ -998,5 +998,17 @@
       "src/runtime/mentions.ts"
     ],
     "note": "Excludes archived sessions and child tabs under archived ancestors from `sessionMentions` (matching Web `mention-session-source.ts` and Today), keeping active sessions ordered by latest activity descending. Mirrored verbatim from apps/mobile/ios/packages/cloud-runtime; contract, dependencies and licenses are unchanged."
+  },
+  "projectSettings": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "c5968fef0db595a9fc1cb3dace3e9022e055b090",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/358",
+    "files": [
+      "src/contract/methods.ts",
+      "src/contract/projects.ts",
+      "src/runtime/handlers/projects.ts",
+      "src/runtime/project-settings.ts"
+    ],
+    "note": "Selectively mirrors projectSettings (Worktree setup/cleanup scripts, Default MCP server selection, local conversation history sync/import/conflict resolution, and local project removal) from companion lody-ios cloud-runtime changes."
   }
 }

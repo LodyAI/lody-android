@@ -509,6 +509,7 @@ class HomeActivity : ComponentActivity() {
                         ),
                         machines = LiveMachinesService(app.runtimeOwner, app.account),
                         projectVisibility = LiveProjectVisibilityService(app.account),
+                        projectSettings = RuntimeProjectSettingsService(app.runtimeOwner),
                         usage = LiveUsageService(app.account),
                     )
                 }

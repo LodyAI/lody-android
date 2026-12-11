@@ -34,6 +34,7 @@ class SettingsDependencies(
     val workspace: WorkspaceOrganizationService? = null,
     val machines: MachinesService? = null,
     val projectVisibility: ProjectVisibilityService? = null,
+    val projectSettings: ProjectSettingsService? = null,
     val usage: UsageService? = null,
 )
 
@@ -93,7 +94,7 @@ internal fun SettingsNavigator(
                 deps.settingsCache,
                 onBack = closePage,
             )
-            SettingsPage.Projects -> ProjectGroupsScreen(state, deps.creation, scope, deps.projectVisibility, deps.settingsCache, onBack = closePage)
+            SettingsPage.Projects -> ProjectGroupsScreen(state, deps.creation, scope, deps.projectVisibility, deps.settingsCache, deps.projectSettings, onBack = closePage)
             SettingsPage.Roles -> RolesScreen(state, deps.roleSettings, scope, deps.settingsCache, onBack = closePage)
             SettingsPage.Agents -> AgentSettingsScreen(state, deps.agentProviders, scope, onBack = closePage)
             SettingsPage.Usage -> AIUsageScreen(deps.usage, scope, onBack = closePage)
