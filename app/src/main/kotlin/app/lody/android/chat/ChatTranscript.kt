@@ -821,7 +821,7 @@ fun ChatTranscript(
                         quoteSubBlockBounds.clear()
                         quoteHighlightKey = target.rowKey
                         quoteHighlightSerial += 1
-                        val isSubBlock = target.rowKey != resolvedKey
+                        val expectsSubBlock = target.rowKey != resolvedKey || target.rowKey.endsWith("#0")
                         var layout = state.layoutInfo
                         var row = layout.visibleItemsInfo.firstOrNull { it.key == resolvedKey }
                         if (row == null) {
@@ -835,7 +835,7 @@ fun ChatTranscript(
                             }
                             layout = state.layoutInfo
                             row = layout.visibleItemsInfo.firstOrNull { it.key == resolvedKey }
-                        } else if ((isSubBlock && quoteSubBlockBounds.read(target.rowKey) == null) || isUserTarget || needsExpandPlan) {
+                        } else if ((expectsSubBlock && quoteSubBlockBounds.read(target.rowKey) == null) || isUserTarget || needsExpandPlan) {
                             withFrameNanos { }
                             if (quoteJumpSerial != serial) return@launch
                             layout = state.layoutInfo
@@ -843,7 +843,7 @@ fun ChatTranscript(
                         }
                         if (row != null && layout.viewportEndOffset > layout.afterContentPadding) {
                             val visibleHeight = layout.viewportEndOffset - layout.afterContentPadding
-                            val sub = if (isSubBlock) quoteSubBlockBounds.read(target.rowKey) else null
+                            val sub = quoteSubBlockBounds.read(target.rowKey)
                             val targetOffsetPx = if (sub != null) row.offset + row.size - sub.first - sub.second else row.offset
                             val targetSizePx = sub?.second ?: row.size
                             val alreadyVisible = BottomAnchoredTranscriptGeometry.isFullyVisible(

@@ -3,6 +3,8 @@ package app.lody.android.chat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -140,7 +142,7 @@ private fun PlanCard(
         animationSpec = tween(durationMillis = if (cardHighlighted) 180 else 500),
         label = "quoteHighlightPlan",
     )
-    var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var cardCoords by remember(stateKey, hasPartHighlight) { mutableStateOf<LayoutCoordinates?>(null) }
     val trackCard = if (hasPartHighlight && bounds != null) {
         Modifier.onGloballyPositioned { cardCoords = it }
     } else {
@@ -163,7 +165,7 @@ private fun PlanCard(
             .background(colors.bgRaised, shape)
             .background(cardHighlightTint, shape)
             .border(LodyStroke.default, colors.borderSubtle, shape)
-            .animateContentSize(),
+            .animateContentSize(animationSpec = if (cardHighlighted || hasPartHighlight) snap() else spring()),
     ) {
         Row(
             Modifier
