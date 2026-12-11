@@ -84,7 +84,7 @@ class MachinePairingDeviceTest {
             awaitNode { it.text?.matches(Regex("Expires in [0-9]+:[0-9]{2}")) == true }
             capture("waiting")
             val copy = awaitNode { it.contentDescription?.toString() == context.getString(R.string.home_onboarding_copy_command) }
-            assertTrue(copy.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            click(copy)
             scenario.onActivity { activity ->
                 val clip = requireNotNull(activity.getSystemService(ClipboardManager::class.java)?.primaryClip)
                 assertEquals(command(1), clip.getItemAt(0).text.toString())
@@ -133,10 +133,13 @@ class MachinePairingDeviceTest {
         error("Timed out waiting for the onboarding control")
     }
 
-    private fun click(resource: Int) {
-        var node = awaitText(resource)
+    private fun click(resource: Int) = click(awaitText(resource))
+
+    private fun click(target: AccessibilityNodeInfo) {
+        var node = target
         while (!node.isClickable && node.parent != null) node = node.parent
-        assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        assertTrue("Expected a clickable onboarding control", node.isClickable)
+        assertTrue("Could not activate the onboarding control", node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
     private fun capture(name: String) {
