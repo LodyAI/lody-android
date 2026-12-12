@@ -1,7 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {contractBridge} from '../src/contract-bridge.mjs';
+import {projectSettingsCommands} from '../src/project-settings-commands.mjs';
 import {build} from 'esbuild';
+
+test('Conversation Sync reads history providers for the signed-in workspace and selected project', async () => {
+ const scope = {workspaceId:'workspace', userId:'owner'};
+ const target = {action:'getHistory', machineId:'machine', localProjectId:'project'};
+ const provider = {
+  providerKey:'builtin:codex', provider:{cliType:'builtin', agentType:'codex'},
+  label:'Codex', canSync:true, sessions:[],
+ };
+ let historyRequest;
+ const bridge = contractBridge({receive(text) {
+  const request = JSON.parse(text);
+  if (request.method === 'projectSettings') historyRequest = request.payload;
+  const payload = request.method === 'projectSettings' ? {outcome:'history', providers:[provider]} : {};
+  globalThis.androidRuntimeMessage({type:'envelope', envelope:{...request, kind:'result', payload}});
+ }}, () => {});
+ try {
+  const commands = projectSettingsCommands(bridge, () => scope);
+  const result = await commands.projectSettings({...target, workspaceId:'other', userId:'other'});
+  assert.deepEqual(result, {outcome:'history', providers:[provider]});
+  assert.deepEqual(historyRequest, {...target, ...scope});
+ } finally {
+  delete globalThis.androidRuntimeMessage;
+ }
+});
 
 test('historical diff results cross the native bridge without substituting later workspace edits', async () => {
  const bundle = await build({
