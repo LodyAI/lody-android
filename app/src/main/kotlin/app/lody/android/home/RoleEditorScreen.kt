@@ -2,11 +2,6 @@ package app.lody.android.home
 
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
 import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,9 +11,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,15 +25,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.lody.android.R
+import app.lody.android.create.PickerOption
+import app.lody.android.create.RunConfigRow
+import app.lody.android.create.RunConfigSheet
 import app.lody.android.designsystem.*
-import app.lody.android.runtime.CreationChoice
-import app.lody.android.runtime.ProviderChoice
 import app.lody.android.runtime.RoleSetting
 
 @Composable
@@ -50,8 +52,6 @@ internal fun RoleEditorPage(
     onBack: () -> Unit,
     onSave: () -> Unit,
     onDelete: (RoleSetting) -> Unit,
-    onOpenModelPicker: (machineId: String) -> Unit,
-    onOpenAgentPicker: (machineId: String) -> Unit,
     onOpenPrompt: () -> Unit,
 ) {
     val base = draft.base
@@ -66,6 +66,7 @@ internal fun RoleEditorPage(
     var showEmojiSheet by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var addMachineMenuOpen by remember { mutableStateOf(false) }
+    var runConfigMachineId by remember { mutableStateOf<String?>(null) }
 
     ProviderSubpageScaffold(
         title = stringResource(if (base == null) R.string.roles_add else R.string.roles_edit),
@@ -106,7 +107,6 @@ internal fun RoleEditorPage(
                 )
             }
 
-            // Read-only / save error notices
             val topNotice = when {
                 error != null -> roleErrorText(error) to LodyNoticeTone.Danger
                 ownerReadOnly -> stringResource(R.string.roles_read_only) to LodyNoticeTone.Warning
@@ -122,7 +122,7 @@ internal fun RoleEditorPage(
                 )
             }
 
-            // 1. Identity Hero Card (Emoji tile + inline Name + @mention pill + inline Description)
+            // 1. Compact Identity Hero Card (Emoji + Name + @mention pill + sleek borderless Description)
             RoleIdentityHeroCard(
                 draft = draft,
                 editable = editable,
@@ -131,7 +131,7 @@ internal fun RoleEditorPage(
                 onTapEmoji = { if (editable) showEmojiSheet = true },
             )
 
-            // 2. Runs on section header + Add machine button
+            // 2. "Runs on" section header + Add machine menu
             val addable = draft.addableMachines
             Row(
                 modifier = Modifier
@@ -193,25 +193,20 @@ internal fun RoleEditorPage(
                 }
             }
 
-            // 3. Machine Target Cards (collapsible accordion when 2+ targets)
+            // 3. Compact Machine Target Cards (Computer + Composer-style Model·Effort summary row)
             val multiTarget = draft.targets.size > 1
             draft.targets.forEach { target ->
-                RoleTargetCard(
+                RoleCompactTargetCard(
                     draft = draft,
                     target = target,
                     multiTarget = multiTarget,
-                    expanded = !multiTarget || draft.expandedMachineId == target.machineId,
                     editable = editable,
                     aliasTaken = RoleValidationError.AliasTaken in validationErrors,
-                    onToggleExpand = {
-                        draft.expandedMachineId = if (draft.expandedMachineId == target.machineId) null else target.machineId
-                    },
-                    onOpenModelPicker = { onOpenModelPicker(target.machineId) },
-                    onOpenAgentPicker = { onOpenAgentPicker(target.machineId) },
+                    onOpenRunConfig = { runConfigMachineId = target.machineId },
                 )
             }
 
-            // 4. Behavior Card (Instructions Level-3 + Workspace Shared Switch, zero verbose footers)
+            // 4. Behavior Card (Instructions Level-3 + Workspace Shared Switch — zero footers)
             ProviderCardGroup {
                 val promptTrimmed = draft.promptPrefix.trim()
                 val promptPreview = remember(promptTrimmed) {
@@ -221,8 +216,6 @@ internal fun RoleEditorPage(
                     title = stringResource(R.string.roles_prompt),
                     icon = LodyIcons.Quote,
                     value = promptPreview.ifEmpty { null },
-                    badge = if (promptTrimmed.isNotEmpty()) "${promptTrimmed.length}" else null,
-                    badgeTone = if (promptTrimmed.isNotEmpty()) ProviderBadgeTone.Accent else ProviderBadgeTone.Neutral,
                     enabled = true,
                     onClick = onOpenPrompt,
                 )
@@ -250,6 +243,18 @@ internal fun RoleEditorPage(
                 }
             }
         }
+    }
+
+    // Composer-style Run Configuration Sheet
+    val sheetMachineId = runConfigMachineId
+    val sheetTarget = sheetMachineId?.let { id -> draft.targets.firstOrNull { it.machineId == id } }
+    if (sheetTarget != null && editable) {
+        RoleRunConfigSheet(
+            draft = draft,
+            target = sheetTarget,
+            multiTarget = draft.targets.size > 1,
+            onDismiss = { runConfigMachineId = null },
+        )
     }
 
     if (showEmojiSheet) {
@@ -295,7 +300,7 @@ private fun RoleIdentityHeroCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(54.dp)
                     .clickable(enabled = editable, role = Role.Button, onClick = onTapEmoji),
             ) {
                 Box(
@@ -355,7 +360,7 @@ private fun RoleIdentityHeroCard(
                     if (slug.isNotEmpty() && draft.targets.size <= 1) {
                         ProviderPill(
                             text = "@$slug",
-                            tone = if (nameTaken) ProviderBadgeTone.Destructive else ProviderBadgeTone.Accent,
+                            tone = if (nameTaken) ProviderBadgeTone.Destructive else ProviderBadgeTone.Neutral,
                         )
                     }
                     if (nameTaken) {
@@ -378,11 +383,12 @@ private fun RoleIdentityHeroCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
+                .heightIn(min = 44.dp)
+                .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
         ) {
-            Icon(LodyIcons.FileText, null, Modifier.size(LodyIconSize.md), tint = colors.iconSecondary)
+            Icon(LodyIcons.Quote, null, Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 if (draft.description.isEmpty()) {
                     Text(
@@ -409,559 +415,467 @@ private fun RoleIdentityHeroCard(
 }
 
 @Composable
-private fun RoleTargetCard(
+private fun RoleCompactTargetCard(
     draft: RoleEditorDraft,
     target: RoleTargetDraft,
     multiTarget: Boolean,
-    expanded: Boolean,
     editable: Boolean,
     aliasTaken: Boolean,
-    onToggleExpand: () -> Unit,
-    onOpenModelPicker: () -> Unit,
-    onOpenAgentPicker: () -> Unit,
+    onOpenRunConfig: () -> Unit,
 ) {
     val colors = LodyTheme.colors
     val selectors = remember(target, draft.capabilities) { draft.selectorsFor(target) }
     val issues = remember(target, draft.capabilities) { draft.issuesFor(target) }
     val online = draft.isOnline(target.machineId)
     val machineAgents = remember(draft.agents, target.machineId) { draft.agentsOn(target.machineId) }
+    val canOpenRunConfig = editable && (machineAgents.isNotEmpty() || !selectors.capabilitiesUnavailable)
     val mentionSlug = draft.mentionSlugFor(target)
-    val runSummary = remember(target, draft.capabilities) { draft.runConfigSummaryFor(target) }
 
     ProviderCardGroup {
-        // Multi-target collapsible header
+        // 1. Computer row (single-target picker OR multi-target header with @slug + remove icon)
         if (multiTarget) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(role = Role.Button, onClick = onToggleExpand)
-                    .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
+                    .heightIn(min = 44.dp)
+                    .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+                horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
             ) {
                 if (online != null) {
                     OnlineStatusDot(online = online)
                 } else {
                     Icon(LodyIcons.Desktop, null, Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary)
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
-                    ) {
-                        Text(
-                            target.machineName,
-                            style = LodyTheme.typography.body.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (mentionSlug.isNotEmpty()) {
-                            ProviderPill(text = "@$mentionSlug", tone = ProviderBadgeTone.Neutral)
-                        }
-                        if (target.state != "configured" || issues.isNotEmpty()) {
-                            Icon(LodyIcons.Alert, null, Modifier.size(13.dp), tint = colors.warningDefault)
-                        }
-                    }
-                    if (!expanded) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            AgentMark(target.cliType, target.agentType, colors.iconSecondary, Modifier.size(12.dp))
-                            val collapsedLine = (listOf(target.agentName) + runSummary.take(2)).joinToString(" · ")
-                            Text(
-                                collapsedLine,
-                                style = LodyTheme.typography.caption,
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-                Icon(
-                    if (expanded) LodyIcons.Collapse else LodyIcons.Expand,
-                    null,
-                    Modifier.size(LodyIconSize.sm),
-                    tint = colors.iconTertiary,
+                Text(
+                    target.machineName,
+                    style = LodyTheme.typography.subhead.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (target.state == "machineUnavailable") colors.warningDefault else colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                if (mentionSlug.isNotEmpty()) {
+                    ProviderPill(text = "@$mentionSlug", tone = ProviderBadgeTone.Neutral)
+                }
+                if (editable) {
+                    Icon(
+                        LodyIcons.Trash,
+                        stringResource(R.string.roles_remove_machine),
+                        Modifier
+                            .size(LodyIconSize.sm)
+                            .clickable(role = Role.Button) { draft.removeMachine(target.machineId) },
+                        tint = colors.dangerDefault,
+                    )
+                }
             }
-        }
-
-        AnimatedVisibility(
-            visible = expanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
-        ) {
-            Column(Modifier.fillMaxWidth()) {
-                var needsDivider = multiTarget
-                @Composable
-                fun dividerIfNeeded() {
-                    if (needsDivider) ProviderCardDivider()
-                    needsDivider = true
-                }
-
-                // 1. Machine row (single-target only)
-                if (!multiTarget) {
-                    val machines = draft.availableMachines
-                    dividerIfNeeded()
-                    if (editable && machines.size > 1) {
-                        var open by remember { mutableStateOf(false) }
-                        Box {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = LodySize.listRow)
-                                    .clickable(role = Role.Button) { open = true }
-                                    .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
-                            ) {
-                                Icon(LodyIcons.Desktop, null, Modifier.size(LodyIconSize.md), tint = colors.iconSecondary)
-                                Text(
-                                    stringResource(R.string.roles_machine),
-                                    Modifier.weight(1f),
-                                    style = LodyTheme.typography.body,
-                                    color = colors.textPrimary,
-                                )
-                                if (online != null) OnlineStatusDot(online = online)
-                                Text(
-                                    target.machineName,
-                                    style = LodyTheme.typography.subhead,
-                                    color = if (target.state == "machineUnavailable") colors.warningDefault else colors.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 150.dp),
-                                )
-                                Icon(LodyIcons.Forward, null, Modifier.size(LodyIconSize.sm), tint = colors.iconTertiary)
-                            }
-                            DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.align(Alignment.TopEnd)) {
-                                machines.forEach { m ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
-                                            ) {
-                                                if (m.online != null) OnlineStatusDot(online = m.online)
-                                                Text(m.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                        },
-                                        onClick = {
-                                            open = false
-                                            draft.switchMachine(target.machineId, m.id)
-                                        },
-                                        trailingIcon = {
-                                            if (m.id == target.machineId) {
-                                                Icon(LodyIcons.Check, null, Modifier.size(LodyIconSize.sm), tint = colors.accentFg)
-                                            }
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        ProviderNavRow(
-                            title = stringResource(R.string.roles_machine),
-                            icon = LodyIcons.Desktop,
-                            value = target.machineName,
-                            badge = if (target.state == "machineUnavailable") roleStateText(target.state) else null,
-                            badgeTone = ProviderBadgeTone.Warning,
-                            showChevron = false,
-                            enabled = true,
-                        )
-                    }
-                }
-
-                // 2. Agent row (branded AgentMark + dropdown <=5 / Level-3 picker >5)
-                dividerIfNeeded()
-                val agentStatusText = if (target.state == "configured") target.agentName else "${target.agentName} · ${roleStateText(target.state)}"
-                if (editable && machineAgents.isNotEmpty() && machineAgents.size <= 5) {
-                    var open by remember { mutableStateOf(false) }
-                    Box {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = LodySize.listRow)
-                                .clickable(role = Role.Button) { open = true }
-                                .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
-                        ) {
-                            AgentMark(target.cliType, target.agentType, colors.textPrimary, Modifier.size(LodyIconSize.md))
-                            Text(
-                                stringResource(R.string.roles_agent),
-                                Modifier.weight(1f),
-                                style = LodyTheme.typography.body,
-                                color = colors.textPrimary,
-                            )
-                            Text(
-                                agentStatusText,
-                                style = LodyTheme.typography.subhead,
-                                color = if (target.state == "configured") colors.textSecondary else colors.warningDefault,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 170.dp),
-                            )
-                            Icon(LodyIcons.Forward, null, Modifier.size(LodyIconSize.sm), tint = colors.iconTertiary)
-                        }
-                        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.align(Alignment.TopEnd)) {
-                            machineAgents.forEach { agent ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
-                                        ) {
-                                            AgentMark(agent.cliType, agent.agentType, colors.textPrimary, Modifier.size(16.dp))
-                                            Text(agent.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    },
-                                    onClick = {
-                                        open = false
-                                        draft.selectAgent(agent, target.machineId)
-                                    },
-                                    trailingIcon = {
-                                        if (agent.id == target.agentConfigId) {
-                                            Icon(LodyIcons.Check, null, Modifier.size(LodyIconSize.sm), tint = colors.accentFg)
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                    }
-                } else {
+        } else {
+            val machines = draft.availableMachines
+            if (editable && machines.size > 1) {
+                var open by remember { mutableStateOf(false) }
+                Box {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = LodySize.listRow)
-                            .then(
-                                if (editable && machineAgents.isNotEmpty()) {
-                                    Modifier.clickable(role = Role.Button, onClick = onOpenAgentPicker)
-                                } else {
-                                    Modifier
-                                },
-                            )
+                            .clickable(role = Role.Button) { open = true }
                             .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
                     ) {
-                        AgentMark(target.cliType, target.agentType, colors.textPrimary, Modifier.size(LodyIconSize.md))
+                        Icon(LodyIcons.Desktop, null, Modifier.size(LodyIconSize.md), tint = colors.iconSecondary)
                         Text(
-                            stringResource(R.string.roles_agent),
+                            stringResource(R.string.roles_machine),
                             Modifier.weight(1f),
                             style = LodyTheme.typography.body,
                             color = colors.textPrimary,
                         )
+                        if (online != null) OnlineStatusDot(online = online)
                         Text(
-                            agentStatusText,
+                            target.machineName,
                             style = LodyTheme.typography.subhead,
-                            color = if (target.state == "configured") colors.textSecondary else colors.warningDefault,
+                            color = if (target.state == "machineUnavailable") colors.warningDefault else colors.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 170.dp),
+                            modifier = Modifier.widthIn(max = 150.dp),
                         )
-                        if (editable && machineAgents.isNotEmpty()) {
-                            Icon(LodyIcons.Forward, null, Modifier.size(LodyIconSize.sm), tint = colors.iconTertiary)
+                        Icon(LodyIcons.Forward, null, Modifier.size(LodyIconSize.sm), tint = colors.iconTertiary)
+                    }
+                    DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.align(Alignment.TopEnd)) {
+                        machines.forEach { m ->
+                            DropdownMenuItem(
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+                                    ) {
+                                        if (m.online != null) OnlineStatusDot(online = m.online)
+                                        Text(m.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                },
+                                onClick = {
+                                    open = false
+                                    draft.switchMachine(target.machineId, m.id)
+                                },
+                                trailingIcon = {
+                                    if (m.id == target.machineId) {
+                                        Icon(LodyIcons.Check, null, Modifier.size(LodyIconSize.sm), tint = colors.accentFg)
+                                    }
+                                },
+                            )
                         }
                     }
                 }
+            } else {
+                ProviderNavRow(
+                    title = stringResource(R.string.roles_machine),
+                    icon = LodyIcons.Desktop,
+                    value = target.machineName,
+                    badge = if (target.state == "machineUnavailable") roleStateText(target.state) else null,
+                    badgeTone = ProviderBadgeTone.Warning,
+                    showChevron = false,
+                    enabled = true,
+                )
+            }
+        }
 
-                // 3. Run Configuration Controls (from live Capability)
-                if (selectors.capabilitiesUnavailable) {
-                    dividerIfNeeded()
-                    ProviderNavRow(
-                        title = stringResource(R.string.roles_model),
-                        icon = LodyIcons.Cpu,
-                        value = selectors.selectedModelId,
-                        badge = stringResource(R.string.roles_capabilities_unavailable),
-                        badgeTone = ProviderBadgeTone.Neutral,
-                        showChevron = false,
-                        enabled = false,
+        // 2. Composer-style Run Config Summary Row (Model · Reasoning / Agent · Mode ›)
+        ProviderCardDivider()
+        val modelName = selectors.selectedModelId?.let { id ->
+            selectors.models.firstOrNull { it.id == id }?.name ?: id.takeIf { it.isNotBlank() }
+        }
+        val effortName = selectors.selectedEffort?.let { id ->
+            selectors.efforts.firstOrNull { it.id == id }?.name ?: RoleEditorDraft.formatEffortLabel(id)
+        }
+        val permId = selectors.permission?.selectedId
+        val permName = permId?.let { id -> selectors.permission.options.firstOrNull { it.id == id }?.name ?: id }
+        val isFullAccess = permId?.lowercase() in RoleEditorDraft.FULL_ACCESS_MODES
+
+        val subtitleParts = buildList {
+            if (modelName != null) add(target.agentName)
+            when {
+                target.state != "configured" -> add(roleStateText(target.state))
+                selectors.capabilitiesUnavailable -> add(stringResource(R.string.roles_capabilities_unavailable))
+                permName != null -> add(permName)
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 58.dp)
+                .then(
+                    if (canOpenRunConfig) Modifier.clickable(role = Role.Button, onClick = onOpenRunConfig)
+                    else Modifier,
+                )
+                .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+        ) {
+            AgentMark(
+                cliType = target.cliType,
+                agentType = target.agentType,
+                tint = colors.textPrimary,
+                modifier = Modifier.size(22.dp),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (modelName != null) {
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(color = colors.textPrimary, fontWeight = FontWeight.SemiBold)) {
+                                append(modelName)
+                            }
+                            if (!effortName.isNullOrBlank()) {
+                                withStyle(SpanStyle(color = colors.textSecondary, fontWeight = FontWeight.Normal)) {
+                                    append("  $effortName")
+                                }
+                            }
+                        },
+                        style = LodyTheme.typography.body,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 } else {
-                    // 3a. Model row -> Level-3 searchable ModelPickerPage
-                    if (selectors.models.isNotEmpty() || !selectors.selectedModelId.isNullOrBlank()) {
-                        dividerIfNeeded()
-                        val selectedModelName = selectors.models.firstOrNull { it.id == selectors.selectedModelId }?.name
-                            ?: selectors.selectedModelId
-                        val unsupportedModel = !selectors.selectedModelId.isNullOrBlank() &&
-                            selectors.models.none { it.id == selectors.selectedModelId }
-                        ProviderNavRow(
-                            title = stringResource(R.string.roles_model),
-                            icon = LodyIcons.Cpu,
-                            value = selectedModelName ?: "—",
-                            placeholder = selectedModelName == null,
-                            badge = if (unsupportedModel) "!" else null,
-                            badgeTone = ProviderBadgeTone.Warning,
-                            showChevron = editable && selectors.models.isNotEmpty(),
-                            enabled = editable && selectors.models.isNotEmpty(),
-                            onClick = if (editable && selectors.models.isNotEmpty()) onOpenModelPicker else null,
-                        )
-                    }
-
-                    // 3b. Reasoning Effort (inline segmented 2-4 / dropdown 5+)
-                    if (selectors.efforts.isNotEmpty()) {
-                        dividerIfNeeded()
-                        if (selectors.efforts.size in 2..4) {
-                            ProviderSegmentedRow(
-                                label = stringResource(R.string.roles_reasoning),
-                                icon = LodyIcons.Sparkles,
-                                options = selectors.efforts.map { it.id to it.name },
-                                selectedId = selectors.selectedEffort.orEmpty(),
-                                enabled = editable,
-                                onSelect = { draft.selectEffort(it, target.machineId) },
-                            )
-                        } else {
-                            ProviderChoiceRow(
-                                label = stringResource(R.string.roles_reasoning),
-                                icon = LodyIcons.Sparkles,
-                                value = selectors.selectedEffort.orEmpty(),
-                                choices = selectors.efforts.map { ProviderChoice(it.id, it.name) },
-                                enabled = editable,
-                                placeholder = "—",
-                                onChange = { draft.selectEffort(it, target.machineId) },
-                            )
-                        }
-                    }
-
-                    // 3c. Mode / Permission (semantic shield icon + dropdown)
-                    selectors.permission?.let { perm ->
-                        dividerIfNeeded()
-                        RolePermissionRow(
-                            label = perm.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.roles_mode),
-                            options = perm.options,
-                            selectedId = perm.selectedId,
-                            enabled = editable,
-                            onSelect = { draft.selectPermission(it, target.machineId) },
-                        )
-                    }
-
-                    // 3d. Fast / Speed Tier
-                    selectors.fast?.let { fast ->
-                        dividerIfNeeded()
-                        val label = fast.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.roles_fast)
-                        when {
-                            fast.isToggle -> {
-                                ProviderSwitchRow(
-                                    label = label,
-                                    icon = LodyIcons.Activity,
-                                    checked = fast.enabled,
-                                    enabled = editable,
-                                    onChange = { draft.setFastToggle(it, target.machineId) },
-                                )
-                            }
-
-                            fast.options.size in 2..4 -> {
-                                ProviderSegmentedRow(
-                                    label = label,
-                                    icon = LodyIcons.Activity,
-                                    options = fast.options.map { it.id to it.name },
-                                    selectedId = fast.selectedTier.orEmpty(),
-                                    enabled = editable,
-                                    onSelect = { draft.selectFastTier(it, target.machineId) },
-                                )
-                            }
-
-                            else -> {
-                                ProviderChoiceRow(
-                                    label = label,
-                                    icon = LodyIcons.Activity,
-                                    value = fast.selectedTier.orEmpty(),
-                                    choices = fast.options.map { ProviderChoice(it.id, it.name) },
-                                    enabled = editable,
-                                    placeholder = "—",
-                                    onChange = { draft.selectFastTier(it, target.machineId) },
-                                )
-                            }
-                        }
-                    }
-
-                    // 3e. Plan Switch
-                    selectors.plan?.let { plan ->
-                        dividerIfNeeded()
-                        ProviderSwitchRow(
-                            label = stringResource(R.string.roles_plan),
-                            icon = LodyIcons.PermissionPlan,
-                            checked = plan.enabled,
-                            enabled = editable,
-                            onChange = { draft.setPlan(it, target.machineId) },
-                        )
-                    }
-
-                    // 3f. Extra Dynamic ACP Options (fold behind collapsible row when 3+)
-                    if (selectors.extraCount > 0) {
-                        val shouldFold = selectors.extraCount >= 3
-                        if (shouldFold) {
-                            dividerIfNeeded()
-                            ProviderNavRow(
-                                title = stringResource(R.string.roles_more_options),
-                                icon = LodyIcons.Settings,
-                                badge = "${selectors.extraCount}",
-                                badgeIcon = if (target.moreOptionsExpanded) LodyIcons.Collapse else LodyIcons.Expand,
-                                badgeTone = ProviderBadgeTone.Neutral,
-                                showChevron = false,
-                                enabled = true,
-                                onClick = { draft.toggleMoreOptions(target.machineId) },
-                            )
-                        }
-                        AnimatedVisibility(
-                            visible = !shouldFold || target.moreOptionsExpanded,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut(),
-                        ) {
-                            Column(Modifier.fillMaxWidth()) {
-                                selectors.extraSelects.forEach { extra ->
-                                    ProviderCardDivider()
-                                    val opt = extra.option
-                                    val shortOptions = opt.options.size in 2..3 && opt.options.all { it.name.length <= 12 }
-                                    if (shortOptions) {
-                                        ProviderSegmentedRow(
-                                            label = opt.name,
-                                            icon = LodyIcons.Settings,
-                                            options = opt.options.map { it.id to it.name },
-                                            selectedId = extra.selectedId.orEmpty(),
-                                            enabled = editable,
-                                            onSelect = { draft.setConfigOption(opt.id, it, target.machineId) },
-                                        )
-                                    } else {
-                                        ProviderChoiceRow(
-                                            label = opt.name,
-                                            icon = LodyIcons.Settings,
-                                            value = extra.selectedId.orEmpty(),
-                                            choices = opt.options.map { ProviderChoice(it.id, it.name) },
-                                            enabled = editable,
-                                            placeholder = "—",
-                                            onChange = { draft.setConfigOption(opt.id, it, target.machineId) },
-                                        )
-                                    }
-                                }
-                                selectors.extraBooleans.forEach { extra ->
-                                    ProviderCardDivider()
-                                    ProviderSwitchRow(
-                                        label = extra.option.name,
-                                        icon = LodyIcons.Settings,
-                                        checked = extra.enabled,
-                                        enabled = editable,
-                                        onChange = { draft.setConfigOption(extra.option.id, it, target.machineId) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 4. Compatibility Issues Warning Banner
-                if (issues.isNotEmpty()) {
-                    ProviderCardDivider()
-                    val lines = issues.map { issue ->
-                        when (issue) {
-                            RoleRunConfigIssue.CapabilitiesUnknown -> stringResource(R.string.roles_issue_capabilities_unknown)
-                            is RoleRunConfigIssue.ModelUnsupported -> stringResource(R.string.roles_issue_model_unsupported, issue.value)
-                            is RoleRunConfigIssue.ModeUnsupported -> stringResource(R.string.roles_issue_mode_unsupported, issue.value)
-                            is RoleRunConfigIssue.OptionUnsupported -> stringResource(R.string.roles_issue_option_unsupported, issue.configId)
-                            is RoleRunConfigIssue.OptionValueUnsupported -> stringResource(R.string.roles_issue_option_value_unsupported, issue.configId, issue.value)
-                        }
-                    }
-                    LodyFormNotice(
-                        lines = lines,
-                        tone = LodyNoticeTone.Warning,
-                        modifier = Modifier.padding(LodySpacing.md),
+                    Text(
+                        text = target.agentName,
+                        style = LodyTheme.typography.body.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (target.state == "configured") colors.textPrimary else colors.warningDefault,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-
-                // 5. Per-target Alias + Remove Machine (multi-target only)
-                if (multiTarget) {
-                    ProviderCardDivider()
-                    val fallbackSlug = RoleEditorDraft.mentionSlug(
-                        roleName = draft.name,
-                        alias = "",
-                        machineName = target.machineName,
-                        multiTarget = true,
-                    )
-                    ProviderInlineInputRow(
-                        label = stringResource(R.string.roles_alias),
-                        icon = LodyIcons.AtSign,
-                        value = target.alias,
-                        onValueChange = { if (it.length <= 60) draft.setAlias(it, target.machineId) },
-                        placeholder = fallbackSlug,
-                        enabled = editable,
-                        badge = if (aliasTaken) stringResource(R.string.roles_duplicate_short) else null,
-                        badgeIcon = if (aliasTaken) LodyIcons.Alert else null,
-                        badgeTone = ProviderBadgeTone.Destructive,
-                    )
-                    if (editable) {
-                        ProviderCardDivider()
-                        ProviderNavRow(
-                            title = stringResource(R.string.roles_remove_machine),
-                            icon = LodyIcons.Trash,
-                            value = target.machineName,
-                            destructive = true,
-                            showChevron = false,
-                            enabled = true,
-                            onClick = { draft.removeMachine(target.machineId) },
-                        )
+                if (subtitleParts.isNotEmpty() || selectors.fast?.enabled == true || selectors.plan?.enabled == true) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        if (isFullAccess && target.state == "configured" && !selectors.capabilitiesUnavailable) {
+                            Icon(LodyIcons.PermissionWarning, null, Modifier.size(12.dp), tint = colors.warningDefault)
+                        }
+                        if (subtitleParts.isNotEmpty()) {
+                            Text(
+                                subtitleParts.joinToString(" · "),
+                                style = LodyTheme.typography.footnote,
+                                color = if (target.state == "configured") colors.textSecondary else colors.warningDefault,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                        if (selectors.fast?.enabled == true) {
+                            Icon(LodyIcons.Activity, null, Modifier.size(12.dp), tint = colors.warningDefault)
+                        }
+                        if (selectors.plan?.enabled == true) {
+                            Icon(LodyIcons.PermissionPlan, null, Modifier.size(12.dp), tint = colors.accentFg)
+                        }
                     }
                 }
             }
+            if (issues.isNotEmpty()) {
+                Icon(LodyIcons.Alert, null, Modifier.size(LodyIconSize.sm), tint = colors.warningDefault)
+            }
+            if (canOpenRunConfig) {
+                Icon(LodyIcons.Forward, null, Modifier.size(LodyIconSize.sm), tint = colors.iconTertiary)
+            }
+        }
+
+        // 3. Borderless inline @Alias row (multi-target only)
+        if (multiTarget) {
+            ProviderCardDivider()
+            val fallbackSlug = RoleEditorDraft.mentionSlug(
+                roleName = draft.name,
+                alias = "",
+                machineName = target.machineName,
+                multiTarget = true,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+            ) {
+                Icon(LodyIcons.AtSign, null, Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (target.alias.isEmpty() && fallbackSlug.isNotEmpty()) {
+                        Text(
+                            fallbackSlug,
+                            style = LodyTheme.typography.subhead,
+                            color = colors.textPlaceholder,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = target.alias,
+                        onValueChange = { if (it.length <= 60) draft.setAlias(it, target.machineId) },
+                        enabled = editable,
+                        singleLine = true,
+                        textStyle = LodyTheme.typography.subhead.copy(
+                            color = if (editable) colors.textPrimary else colors.textSecondary,
+                        ),
+                        cursorBrush = SolidColor(colors.accentFg),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (aliasTaken) {
+                    ProviderPill(
+                        text = stringResource(R.string.roles_duplicate_short),
+                        icon = LodyIcons.Alert,
+                        tone = ProviderBadgeTone.Destructive,
+                    )
+                }
+            }
+        }
+
+        // 4. Compatibility Issues Warning Banner (only if saved runConfig has unsupported values)
+        if (issues.isNotEmpty()) {
+            ProviderCardDivider()
+            val lines = issues.map { issue ->
+                when (issue) {
+                    RoleRunConfigIssue.CapabilitiesUnknown -> stringResource(R.string.roles_issue_capabilities_unknown)
+                    is RoleRunConfigIssue.ModelUnsupported -> stringResource(R.string.roles_issue_model_unsupported, issue.value)
+                    is RoleRunConfigIssue.ModeUnsupported -> stringResource(R.string.roles_issue_mode_unsupported, issue.value)
+                    is RoleRunConfigIssue.OptionUnsupported -> stringResource(R.string.roles_issue_option_unsupported, issue.configId)
+                    is RoleRunConfigIssue.OptionValueUnsupported -> stringResource(R.string.roles_issue_option_value_unsupported, issue.configId, issue.value)
+                }
+            }
+            LodyFormNotice(
+                lines = lines,
+                tone = LodyNoticeTone.Warning,
+                modifier = Modifier.padding(LodySpacing.md),
+            )
         }
     }
 }
 
+/**
+ * Composer-style Run Configuration bottom sheet for an Agent Role target: reuses [RunConfigSheet]
+ * inside [LodyGlassFormSheet] so configuring Agent, Model, Reasoning, Mode, Fast, Plan, and dynamic
+ * ACP options matches the New Chat composer identically.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RolePermissionRow(
-    label: String,
-    options: List<CreationChoice>,
-    selectedId: String?,
-    enabled: Boolean,
-    onSelect: (String) -> Unit,
+private fun RoleRunConfigSheet(
+    draft: RoleEditorDraft,
+    target: RoleTargetDraft,
+    multiTarget: Boolean,
+    onDismiss: () -> Unit,
 ) {
-    var open by remember { mutableStateOf(false) }
-    val selectedOption = options.firstOrNull { it.id == selectedId }
-    val icon = permissionIconFor(selectedId)
-    val tint = permissionTintFor(selectedId)
-    val colors = LodyTheme.colors
+    val machineId = target.machineId
+    val machineAgents = remember(draft.agents, machineId) { draft.agentsOn(machineId) }
+    val selectors = draft.selectorsFor(target)
+    val sheetTitle = if (multiTarget) target.machineName else stringResource(R.string.create_run_config)
 
-    Box {
-        ProviderNavRow(
-            title = label,
-            icon = icon,
-            iconTint = tint,
-            value = selectedOption?.name ?: selectedId ?: "—",
-            placeholder = selectedOption == null && selectedId == null,
-            enabled = enabled && options.isNotEmpty(),
-            showChevron = enabled && options.isNotEmpty(),
-            onClick = if (enabled && options.isNotEmpty()) { { open = true } } else null,
-        )
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.align(Alignment.TopEnd)) {
-            options.forEach { opt ->
-                val optTint = permissionTintFor(opt.id)
-                DropdownMenuItem(
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
-                        ) {
-                            Icon(permissionIconFor(opt.id), null, Modifier.size(16.dp), tint = optTint)
-                            Text(opt.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+    val rows = buildList {
+        if (machineAgents.isNotEmpty()) {
+            add(
+                RunConfigRow.Select(
+                    id = ROLE_SHEET_AGENT,
+                    label = stringResource(R.string.roles_agent),
+                    options = machineAgents.map { agent ->
+                        PickerOption(
+                            id = agent.id,
+                            title = agent.name,
+                            selected = agent.id == target.agentConfigId,
+                            agent = (agent.cliType ?: "builtin") to (agent.agentType ?: ""),
+                        )
                     },
-                    onClick = {
-                        open = false
-                        onSelect(opt.id)
-                    },
-                    trailingIcon = {
-                        if (opt.id == selectedId) {
-                            Icon(LodyIcons.Check, null, Modifier.size(LodyIconSize.sm), tint = colors.accentFg)
-                        }
-                    },
+                    valueLabel = target.agentName,
+                ),
+            )
+        }
+        if (!selectors.capabilitiesUnavailable) {
+            if (selectors.models.isNotEmpty() || !selectors.selectedModelId.isNullOrBlank()) {
+                val modelLabel = selectors.selectedModelId?.let { id ->
+                    selectors.models.firstOrNull { it.id == id }?.name ?: id
+                }
+                add(
+                    RunConfigRow.Select(
+                        id = ROLE_SHEET_MODEL,
+                        label = stringResource(R.string.roles_model),
+                        options = selectors.models.map { PickerOption(it.id, it.name, it.id == selectors.selectedModelId) },
+                        locked = selectors.models.isEmpty(),
+                        valueLabel = modelLabel,
+                    ),
+                )
+            }
+            if (selectors.efforts.isNotEmpty()) {
+                val effortLabel = selectors.selectedEffort?.let { id ->
+                    selectors.efforts.firstOrNull { it.id == id }?.name ?: RoleEditorDraft.formatEffortLabel(id)
+                }
+                add(
+                    RunConfigRow.Select(
+                        id = ROLE_SHEET_EFFORT,
+                        label = stringResource(R.string.roles_reasoning),
+                        options = selectors.efforts.map { PickerOption(it.id, it.name, it.id == selectors.selectedEffort) },
+                        valueLabel = effortLabel,
+                    ),
+                )
+            }
+            selectors.permission?.let { perm ->
+                val modeLabel = perm.selectedId?.let { id -> perm.options.firstOrNull { it.id == id }?.name ?: id }
+                add(
+                    RunConfigRow.Select(
+                        id = ROLE_SHEET_MODE,
+                        label = perm.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.roles_mode),
+                        options = perm.options.map { opt ->
+                            PickerOption(
+                                id = opt.id,
+                                title = opt.name,
+                                selected = opt.id == perm.selectedId,
+                                icon = permissionIconFor(opt.id),
+                            )
+                        },
+                        valueLabel = modeLabel,
+                    ),
+                )
+            }
+            selectors.plan?.let { plan ->
+                add(RunConfigRow.Switch(ROLE_SHEET_PLAN, stringResource(R.string.roles_plan), checked = plan.enabled))
+            }
+            selectors.fast?.let { fast ->
+                val fastLabel = fast.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.roles_fast)
+                if (fast.isToggle) {
+                    add(RunConfigRow.Switch(ROLE_SHEET_FAST, fastLabel, checked = fast.enabled))
+                } else {
+                    val tierLabel = fast.selectedTier?.let { id -> fast.options.firstOrNull { it.id == id }?.name ?: id }
+                    add(
+                        RunConfigRow.Select(
+                            id = ROLE_SHEET_FAST_TIER,
+                            label = fastLabel,
+                            options = fast.options.map { PickerOption(it.id, it.name, it.id == fast.selectedTier) },
+                            valueLabel = tierLabel,
+                        ),
+                    )
+                }
+            }
+            selectors.extraSelects.forEach { extra ->
+                val opt = extra.option
+                val valueLabel = extra.selectedId?.let { id -> opt.options.firstOrNull { it.id == id }?.name ?: id }
+                add(
+                    RunConfigRow.Select(
+                        id = "$ROLE_SHEET_OPT_PREFIX${opt.id}",
+                        label = opt.name,
+                        options = opt.options.map { PickerOption(it.id, it.name, it.id == extra.selectedId) },
+                        valueLabel = valueLabel,
+                    ),
+                )
+            }
+            selectors.extraBooleans.forEach { extra ->
+                add(
+                    RunConfigRow.Switch(
+                        id = "$ROLE_SHEET_OPT_PREFIX${extra.option.id}",
+                        label = extra.option.name,
+                        checked = extra.enabled,
+                    ),
                 )
             }
         }
     }
+
+    val pageColor = LodyTheme.colors.bgBase
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = pageColor,
+    ) {
+        CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides pageColor) {
+            RunConfigSheet(
+                rows = rows,
+                title = sheetTitle,
+                onSelect = { rowId, value ->
+                    when {
+                        rowId == ROLE_SHEET_AGENT -> machineAgents.firstOrNull { it.id == value }?.let { draft.selectAgent(it, machineId) }
+                        rowId == ROLE_SHEET_MODEL -> draft.selectModel(value, machineId)
+                        rowId == ROLE_SHEET_EFFORT -> draft.selectEffort(value, machineId)
+                        rowId == ROLE_SHEET_MODE -> draft.selectPermission(value, machineId)
+                        rowId == ROLE_SHEET_FAST_TIER -> draft.selectFastTier(value, machineId)
+                        rowId.startsWith(ROLE_SHEET_OPT_PREFIX) -> draft.setConfigOption(rowId.removePrefix(ROLE_SHEET_OPT_PREFIX), value, machineId)
+                    }
+                },
+                onToggle = { rowId, on ->
+                    when {
+                        rowId == ROLE_SHEET_PLAN -> draft.setPlan(on, machineId)
+                        rowId == ROLE_SHEET_FAST -> draft.setFastToggle(on, machineId)
+                        rowId.startsWith(ROLE_SHEET_OPT_PREFIX) -> draft.setConfigOption(rowId.removePrefix(ROLE_SHEET_OPT_PREFIX), on, machineId)
+                    }
+                },
+            )
+        }
+    }
 }
+
+private const val ROLE_SHEET_AGENT = "agent"
+private const val ROLE_SHEET_MODEL = "model"
+private const val ROLE_SHEET_EFFORT = "effort"
+private const val ROLE_SHEET_MODE = "mode"
+private const val ROLE_SHEET_PLAN = "plan"
+private const val ROLE_SHEET_FAST = "fast"
+private const val ROLE_SHEET_FAST_TIER = "fast-tier"
+private const val ROLE_SHEET_OPT_PREFIX = "opt:"
 
 @Composable
 private fun RoleEmojiSheet(

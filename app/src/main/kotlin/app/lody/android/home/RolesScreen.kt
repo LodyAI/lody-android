@@ -173,8 +173,6 @@ internal class RolesState(
 private sealed interface RoleRoute {
     data object List : RoleRoute
     data object Editor : RoleRoute
-    data class ModelPicker(val machineId: String) : RoleRoute
-    data class AgentPicker(val machineId: String) : RoleRoute
     data object Prompt : RoleRoute
 }
 
@@ -305,31 +303,7 @@ internal fun RolesScreen(
                                 }
                             }
                         },
-                        onOpenModelPicker = { machineId -> push(RoleRoute.ModelPicker(machineId)) },
-                        onOpenAgentPicker = { machineId -> push(RoleRoute.AgentPicker(machineId)) },
                         onOpenPrompt = { push(RoleRoute.Prompt) },
-                    )
-                }
-            }
-
-            is RoleRoute.ModelPicker -> {
-                val draft = activeDraft
-                if (draft != null) {
-                    RoleModelPickerPage(
-                        draft = draft,
-                        machineId = destination.machineId,
-                        onBack = { pop() },
-                    )
-                }
-            }
-
-            is RoleRoute.AgentPicker -> {
-                val draft = activeDraft
-                if (draft != null) {
-                    RoleAgentPickerPage(
-                        draft = draft,
-                        machineId = destination.machineId,
-                        onBack = { pop() },
                     )
                 }
             }
