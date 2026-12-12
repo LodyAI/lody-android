@@ -1034,11 +1034,12 @@
   },
   "sessionAgentSwitch": {
     "repository": "LodyAI/lody-ios",
-    "commit": "40034f6d1b0b8bdfbc15d6e4b2a0cf42cb7e0ca3",
+    "commit": "7226450be99b29481004e676ff2b6df1e674a6bd",
     "files": [
       "contract/runtime-contract.json",
       "src/contract/sessions.ts",
       "src/protocol/session-composer.ts",
+      "src/runtime/loro-history.ts",
       "src/runtime/session.ts"
     ],
     "note": "Mirrors the provider handover contract and composer projection, plus the sendTurn changes in session.ts. Android validates selection in create-commands.mjs. Unrelated iOS transport changes stay outside this snapshot. Dependencies and licenses are unchanged."

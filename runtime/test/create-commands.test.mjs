@@ -332,11 +332,12 @@ test('localProjects produces payloads accepted by LocalProjectsParams, ignores t
  ]);
 });
 
-test('a switch binds the same-machine provider even without a Role',async()=>{
+test('a switch rejects another machine and binds the Role to the new provider',async()=>{
  const {c,calls}=fixture();
  const turn={...input,cliType:'builtin',agentType:'codex',switchAgentConfigId:'a'};
  assert.equal((await c.sendText({...turn,machineId:'another'})).state,'not_sent');
  assert.equal((await c.sendText(turn)).state,'accepted');
  assert.equal(calls.at(-1)[1].switchAgentConfigId,'a');
+ assert.equal((await c.sendText({...turn,agentRoleId:'reviewer',agentConfigId:'old'})).state,'accepted');
  assert.equal(calls.at(-1)[1].agentConfigId,'a');
 });

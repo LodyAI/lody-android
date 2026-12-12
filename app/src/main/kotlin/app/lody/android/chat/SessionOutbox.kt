@@ -752,9 +752,9 @@ class SessionOutbox internal constructor(
             failureEvents.tryEmit(Failure(scope, sessionId, record.turnId, "upload_failed", uploadFailed = true, record = failed))
             return
         }
-        val latestFg = foregrounds[k] ?: fg
-        val guide = !record.switchAgent && latestFg?.sendsAsGuide == true
-        val queue = latestFg?.sendsAsQueue == true || (record.switchAgent && latestFg?.sendsAsGuide == true)
+        val latestFg = (foregrounds[k] ?: fg)?.let { if (record.switchAgent) it.copy(steerable = false) else it }
+        val guide = latestFg?.sendsAsGuide == true
+        val queue = latestFg?.sendsAsQueue == true
         dispatchEvents.tryEmit(Dispatched(scope, sessionId, record.turnId, guide = guide, queue = queue))
         val request = SendTextRequest(
             sessionId = sessionId,

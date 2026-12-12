@@ -652,29 +652,29 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // read once the conversation is live (or immediately for a local draft Tab).
     var options by remember(id, scope) { mutableStateOf<CreationOptions?>(null) }
     val machineAgents = options?.agents.orEmpty().filter { it.machineId == session?.machineId }
-    val switchSupported = !isDraftTab && canEdit && !context.readOnly && queueEdit == null &&
+    val switchSupported = !isDraftTab && !context.readOnly && queueEdit == null &&
         (context.machineCapabilities["sessionAgentSwitch"] ?: 0) >= 1 &&
         (composerConfig.history.hasHistoryTurns || composerConfig.latestTurnKey != null)
-    val agentSelectable = if (isDraftTab) machineAgents.isNotEmpty() else switchSupported && machineAgents.size > 1
-    val pendingId = composerConfig.snapshotChoice?.pendingAgentConfigId.takeIf { switchSupported }
-    val effectiveId = pendingId ?: session?.agentConfigId
-    var stagedId by remember(scope, id, effectiveId) { mutableStateOf<String?>(null) }
-    val requestedId = stagedId ?: pendingId?.takeUnless { it == session?.agentConfigId }
-    val target = machineAgents.firstOrNull { it.id == requestedId && switchSupported }
-    LaunchedEffect(stagedId, target, queueEdit) {
-        if (stagedId != null && target == null && queueEdit == null) {
-            stagedId = null
-            composerConfig = composerConfig.onAgentSwitched()
-        }
-    }
-    val baseAgentConfigId = effectiveId ?: session?.let { s ->
-        options?.agents?.firstOrNull { it.machineId == s.machineId && it.cliType == s.cliType && it.agentType == s.agentType }?.id
-    }
-    val resolvedAgentConfigId = target?.id ?: baseAgentConfigId
-    val canSend = canEdit && (stagedId == null || target != null) && !outboxSending && !submittingDraft && (!isDraftTab || resolvedAgentConfigId != null)
-    LaunchedEffect(scope, id, target?.id, session?.projectId, session?.agentConfigId, session?.cliType, session?.agentType, status == "live" || isDraftTab) {
-        if (session == null || (status != "live" && !isDraftTab)) return@LaunchedEffect
-        val session = target?.let { session.copy(agentConfigId = it.id, cliType = it.cliType, agentType = it.agentType) } ?: session
+    val pendingId = composerConfig.snapshotChoice?.pendingAgentConfigId.takeIf { !isDraftTab && queueEdit == null }
+    val baseAgentConfigId = pendingId ?: session?.agentConfigId ?: machineAgents.firstOrNull {
+        it.cliType == session?.cliType && it.agentType == session.agentType
+    }?.id
+    val agentSelectable = if (isDraftTab) machineAgents.isNotEmpty()
+        else canEdit && switchSupported && machineAgents.any { it.id != baseAgentConfigId }
+    val staged = composerConfig.stagedAgent
+    val requestedId = staged?.id ?: pendingId?.takeUnless { it == session?.agentConfigId }
+    val resolvedAgentConfigId = requestedId ?: baseAgentConfigId
+    val selectedAgent = machineAgents.firstOrNull { it.id == resolvedAgentConfigId }
+    val selectedName = staged?.name ?: selectedAgent?.name ?: agentName
+    val target = selectedAgent.takeIf { requestedId != null && switchSupported }
+    // A queued handover can precede the catalog. Never submit with the previous provider while waiting.
+    val turnSession = if (target == null) session else session?.copy(
+        agentConfigId = target.id, cliType = target.cliType, agentType = target.agentType, resume = null, modelName = null,
+    )
+    val canSend = canEdit && (requestedId == null || target != null) && !outboxSending && !submittingDraft && (!isDraftTab || resolvedAgentConfigId != null)
+    LaunchedEffect(scope, id, turnSession?.projectId, turnSession?.agentConfigId, turnSession?.cliType, turnSession?.agentType, status == "live" || isDraftTab, switchSupported) {
+        val session = turnSession ?: return@LaunchedEffect
+        if (status != "live" && !isDraftTab) return@LaunchedEffect
         // Draft Tabs and plain/multi-repo chats read workspace-wide options, as `createSession`.
         val project = if (isDraftTab) null else session.projectId.takeUnless { app.lody.android.create.CreateSessionModel.isChat(it) || app.lody.android.create.CreateSessionModel.isGroup(it) }
         // Restore the device's last read before refreshing (create-session rules: restore before
@@ -715,7 +715,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             return found != null && (listed || config == null)
         }
         val ready = read()
-        if (isDraftTab) {
+        if (isDraftTab || switchSupported) {
             application.creation.observeOptions(scope).collect { read() }
         } else if (!ready) {
             application.creation.observeOptions(scope).firstOrNull { read() }
@@ -737,15 +737,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             catch (_: Exception) { null }
         MachinePanelData(details?.ownerUserId?.let { members[it] }, details?.shared, online)
     }
-    val capability = if (target != null) options?.capability(target)
-        else session?.let { options?.capability(it.machineId, it.cliType, it.agentType, it.agentConfigId) }
-    val pendingOverride = outboxRecord?.takeIf { target == null && it.runConfig.hasOverrides && it.phase !in setOf("sent", "queued") }?.runConfig
-    val displayConfig = if (stagedId == null || target == null) composerConfig else composerConfig.copy(
-        synced = true, snapshotChoice = null, history = SessionConfigHistoryFallback(),
-    )
-    val resolvedConfig = displayConfig.resolve(
+    val capability = turnSession?.let { options?.capability(it.machineId, it.cliType, it.agentType, it.agentConfigId) }
+    val pendingOverride = outboxRecord?.takeIf { requestedId == null && it.runConfig.hasOverrides && it.phase !in setOf("sent", "queued") }?.runConfig
+    val resolvedConfig = composerConfig.resolve(
         isDraftTab = isDraftTab,
-        catalogModelName = session?.modelName.takeIf { target == null },
+        catalogModelName = turnSession?.modelName,
         pendingOverride = pendingOverride,
         capability = capability,
     )
@@ -774,7 +770,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { }
     }
-    val durableRole = displayConfig.durableRole
+    val durableRole = composerConfig.durableRole
     val durableMcpIds = composerConfig.durableMcpIds
     val roleItems = session?.let {
         if (isDraftTab) SessionRoles.machineItems(roles.orEmpty(), it.machineId, options?.agents.orEmpty())
@@ -788,24 +784,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         if (next.id == resolvedAgentConfigId) return@pick
         if (isDraftTab) {
             onUpdateDraftTab?.invoke(session.copy(agentConfigId = next.id, cliType = next.cliType, agentType = next.agentType))
-        } else {
-            stagedId = next.id.takeUnless { it == baseAgentConfigId }
         }
-        composerConfig = composerConfig.onAgentSwitched()
-    }
-    var showWarning by remember(scope, id, stagedId) { mutableStateOf(false) }
-    if (showWarning && target != null) {
-        LodyGlassFormSheet(
-            title = stringResource(R.string.session_switch_title, target.name),
-            closeLabel = stringResource(R.string.message_close),
-            onDismiss = { showWarning = false },
-        ) {
-            Text(stringResource(R.string.session_switch_message), Modifier.padding(16.dp), color = LodyTheme.colors.textPrimary)
-            TextButton(onClick = {
-                stagedId = null
-                composerConfig = composerConfig.onAgentSwitched()
-            }) { Text(stringResource(R.string.session_switch_revert)) }
-        }
+        composerConfig = composerConfig.onAgentSwitched(next.takeUnless { isDraftTab || it.id == baseAgentConfigId })
     }
     val pickRole: (String?) -> Unit = pick@{ roleId ->
         if (roleId == null) { composerConfig = composerConfig.pickRole(SessionRoles.Pick.None); return@pick }
@@ -1188,6 +1168,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
         // Pictures keep their picked bytes so the waiting bubble draws them before upload ends.
         val shown = files.map { it.preview() }
+        val destination = turnSession ?: return
         val sendConfig = composerConfig.buildSendConfig(pendingOverride, capability)
         val accepted = application.sessionOutbox.submit(
             SessionOutbox.Record(
@@ -1202,13 +1183,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 previews = shown,
                 at = Instant.now().toString(),
                 machineId = session.machineId,
-                cliType = target?.cliType ?: session.cliType!!,
-                agentType = target?.agentType ?: session.agentType!!,
-                resume = session.resume.takeIf { target == null },
+                cliType = destination.cliType!!,
+                agentType = destination.agentType!!,
+                resume = destination.resume,
                 switchAgent = target != null,
                 runConfig = sendConfig,
                 role = SessionRoles.send(roles != null, activeRole, composerConfig.pickedRole, durableRole),
-                agentConfigId = target?.id ?: session.agentConfigId,
+                agentConfigId = destination.agentConfigId,
                 mcpServerIds = sendMcpServerIds,
                 persist = persistDraft,
             ),
@@ -2641,7 +2622,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                         },
                                     )
                                 }
-                                val modelName = resolvedConfig.chipModelName ?: target?.name ?: agentName
+                                val modelName = resolvedConfig.chipModelName ?: selectedName
                                 val displayEffort = resolvedConfig.chipEffortLabel
                                 val displayModeId = resolvedConfig.mode.valueOrNull
                                 val displayModeLabel = resolvedConfig.mode.labelOrNull
@@ -2676,12 +2657,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     enabled = canEdit,
                                     sending = outboxSending,
                                     quotaLocked = quotaLocked,
-                                    agentCliType = target?.cliType ?: session?.cliType,
-                                    agentType = target?.agentType ?: session?.agentType,
-                                    onSwitchWarning = if (stagedId != null && target != null) ({ showWarning = true }) else null,
+                                    agentCliType = turnSession?.cliType,
+                                    agentType = turnSession?.agentType,
+                                    onRevertSwitch = if (staged == null) null else ({ composerConfig = composerConfig.onAgentSwitched() }),
                                     roleEmoji = activeRole?.role?.emoji,
                                     roleName = activeRole?.role?.name,
-                                    agentName = options?.agents?.firstOrNull { it.id == resolvedAgentConfigId }?.name ?: agentName.takeIf { it.isNotBlank() },
+                                    agentName = selectedName.takeIf { it.isNotBlank() },
                                     face = listOfNotNull(modelName, displayEffort),
                                     mode = displayModeId,
                                     modeLabel = displayModeLabel,
@@ -3014,12 +2995,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = colors.bgBase,
         ) {
-            val agent = options?.agents?.firstOrNull { it.id == resolvedAgentConfigId }
             val agentOptions = sessionAgentPickerOptions(
                 selectable = agentSelectable,
                 machineAgents = machineAgents,
                 currentAgentId = resolvedAgentConfigId,
-                fallbackName = agent?.name ?: agentName,
+                fallbackName = selectedName,
                 fallbackCliType = session.cliType.orEmpty(),
                 fallbackAgentType = session.agentType.orEmpty(),
             )
@@ -3765,15 +3745,6 @@ internal fun senderIdentity(userId: String?, me: Account?, member: app.lody.andr
     return TurnIdentity(fallback, time = time)
 }
 
-@Composable
-private fun SwitchWarning(onClick: (() -> Unit)?) {
-    if (onClick != null) {
-        IconButton(onClick = onClick) {
-            Icon(LodyIcons.Alert, stringResource(R.string.session_switch_warning), tint = Color(0xFFFFC107))
-        }
-    }
-}
-
 /** The session's assistant, by its last model or its agent type ("claude-code" → "Claude Code"). */
 /** The synced Agent Config's name first; a custom command's `custom-<id>` agent type is internal and never shown. */
 private fun agentLabel(session: CatalogSession?, configName: String?, custom: String): String =
@@ -3862,7 +3833,7 @@ internal fun ChatComposer(
     plan: Boolean,
     fast: Boolean,
     onRunConfig: (() -> Unit)?,
-    onSwitchWarning: (() -> Unit)? = null,
+    onRevertSwitch: (() -> Unit)? = null,
     stoppable: Boolean,
     stopping: Boolean,
     attachments: List<PendingAttachment>,
@@ -3949,6 +3920,27 @@ internal fun ChatComposer(
         isQueueEditing -> active && hasContent
         showStop -> !stopping
         else -> active && hasContent
+    }
+
+    var showWarning by remember(agentName, onRevertSwitch != null) { mutableStateOf(false) }
+    if (showWarning && onRevertSwitch != null) {
+        LodyGlassFormSheet(
+            title = stringResource(R.string.session_switch_title, agentName.orEmpty()),
+            closeLabel = stringResource(R.string.message_close),
+            onDismiss = { showWarning = false },
+        ) {
+            Text(stringResource(R.string.session_switch_message), Modifier.padding(16.dp), color = colors.textPrimary)
+            TextButton(onClick = onRevertSwitch) { Text(stringResource(R.string.session_switch_revert)) }
+        }
+    }
+
+    @Composable
+    fun SwitchWarning() {
+        if (onRevertSwitch != null) {
+            IconButton(onClick = { showWarning = true }) {
+                Icon(LodyIcons.Alert, stringResource(R.string.session_switch_warning), tint = Color(0xFFFFC107))
+            }
+        }
     }
 
     @Composable
@@ -4096,7 +4088,7 @@ internal fun ChatComposer(
                 ) {
                     val markVisibility = this
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        SwitchWarning(onSwitchWarning)
+                        SwitchWarning()
                         // The running agent's mark (the Role's emoji when one is).
                         Row(
                             Modifier
@@ -4150,7 +4142,7 @@ internal fun ChatComposer(
                 val markVisibility = this
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Plus()
-                    SwitchWarning(onSwitchWarning)
+                    SwitchWarning()
                     // The run-config chip, as the new-chat page draws it.
                     val fastLabel = stringResource(R.string.run_config_fast)
                     Row(
