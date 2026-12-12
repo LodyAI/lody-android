@@ -131,6 +131,16 @@
     <string name="create_pick_machine">Выберите компьютер</string>
     <string name="create_pick_project">Выберите проект</string>
     <string name="create_more_projects">Ещё проекты…</string>
+    <string name="create_project_picker_browse">Обзор папок на компьютере</string>
+    <string name="create_project_picker_local">Локальные проекты</string>
+    <string name="create_project_picker_github">Репозитории GitHub</string>
+    <string name="create_project_picker_search_local">Поиск локальных проектов</string>
+    <string name="create_project_picker_search_github">Поиск репозиториев GitHub</string>
+    <string name="create_project_picker_empty">Проектов пока нет. Откройте обзор папок на компьютере в правом верхнем углу.</string>
+    <string name="create_project_picker_no_match">Подходящие проекты не найдены</string>
+    <string name="create_project_picker_github_failed">Не удалось загрузить репозитории GitHub · Нажмите для повтора</string>
+    <string name="create_project_picker_github_empty">Репозитории GitHub не подключены</string>
+    <string name="create_project_picker_github_hint">Сначала подключите репозиторий в настройках интеграций Lody Cloud.</string>
     <string name="create_chat_only">Без проекта</string>
     <string name="create_worktree">Запустить в worktree</string>
     <string name="create_agent_unavailable">Ассистенты пока недоступны на Android</string>

@@ -147,6 +147,16 @@
     <string name="create_pick_machine">Choose computer</string>
     <string name="create_pick_project">Choose project</string>
     <string name="create_more_projects">More projects…</string>
+    <string name="create_project_picker_browse">Browse folders on your computer</string>
+    <string name="create_project_picker_local">Local projects</string>
+    <string name="create_project_picker_github">GitHub repositories</string>
+    <string name="create_project_picker_search_local">Search local projects</string>
+    <string name="create_project_picker_search_github">Search GitHub repositories</string>
+    <string name="create_project_picker_empty">No projects yet. Browse folders on your computer from the top right.</string>
+    <string name="create_project_picker_no_match">No matching projects</string>
+    <string name="create_project_picker_github_failed">Couldn\'t load GitHub repositories · Tap to retry</string>
+    <string name="create_project_picker_github_empty">No GitHub repositories connected</string>
+    <string name="create_project_picker_github_hint">Connect a repository in Lody Cloud\'s integration settings first.</string>
     <string name="create_chat_only">No project</string>
     <string name="create_worktree">Run in a worktree</string>
     <string name="create_agent_unavailable">Assistants aren’t available on Android yet</string>

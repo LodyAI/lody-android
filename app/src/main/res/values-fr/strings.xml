@@ -130,6 +130,16 @@
     <string name="create_pick_machine">Choisir un ordinateur</string>
     <string name="create_pick_project">Choisir un projet</string>
     <string name="create_more_projects">Plus de projets…</string>
+    <string name="create_project_picker_browse">Parcourir les dossiers sur votre ordinateur</string>
+    <string name="create_project_picker_local">Projets locaux</string>
+    <string name="create_project_picker_github">Dépôts GitHub</string>
+    <string name="create_project_picker_search_local">Rechercher des projets locaux</string>
+    <string name="create_project_picker_search_github">Rechercher des dépôts GitHub</string>
+    <string name="create_project_picker_empty">Aucun projet pour le moment. Parcourez les dossiers de votre ordinateur en haut à droite.</string>
+    <string name="create_project_picker_no_match">Aucun projet correspondant</string>
+    <string name="create_project_picker_github_failed">Impossible de charger les dépôts GitHub · Touchez pour réessayer</string>
+    <string name="create_project_picker_github_empty">Aucun dépôt GitHub connecté</string>
+    <string name="create_project_picker_github_hint">Connectez d’abord un dépôt dans les réglages d’intégration de Lody Cloud.</string>
     <string name="create_chat_only">Aucun projet</string>
     <string name="create_worktree">Exécuter dans un worktree</string>
     <string name="create_agent_unavailable">Les assistants ne sont pas encore disponibles sur Android</string>

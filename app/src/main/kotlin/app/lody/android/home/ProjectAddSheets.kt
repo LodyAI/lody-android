@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import app.lody.android.R
 import app.lody.android.designsystem.*
+import app.lody.android.runtime.CatalogProject
 import app.lody.android.runtime.RuntimeScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -116,12 +117,26 @@ private fun AddCapsule(label: String, icon: ImageVector, onClick: () -> Unit) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LocalFolderSheet(service: ProjectAdding, scope: RuntimeScope, onDismiss: () -> Unit, onAdded: (String) -> Unit) {
+fun LocalFolderSheet(
+    service: ProjectAdding,
+    scope: RuntimeScope,
+    onDismiss: () -> Unit,
+    onAdded: (String) -> Unit = {},
+    onAddedProject: ((CatalogProject) -> Unit)? = null,
+) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
     val browser = remember { ProjectAdding.browserId() }
     val coroutines = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val haptics = LocalHapticFeedback.current
+    DisposableEffect(scope, browser) {
+        onDispose {
+            (context.applicationContext as? app.lody.android.LodyApplication)?.applicationScope?.launch {
+                service.cancel(scope, browser)
+            }
+        }
+    }
     var machines by remember { mutableStateOf<List<AddMachine>?>(null) }
     var machine by remember { mutableStateOf<AddMachine?>(null) }
     var listing by remember { mutableStateOf<FolderListing?>(null) }
@@ -241,9 +256,10 @@ fun LocalFolderSheet(service: ProjectAdding, scope: RuntimeScope, onDismiss: () 
                             error = null
                             coroutines.launch {
                                 try {
-                                    val name = service.add(scope, browser, current.id, target.path)
+                                    val project = service.addProject(scope, browser, current.id, target.path)
                                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                    onAdded(name)
+                                    onAddedProject?.invoke(project)
+                                    onAdded(project.name)
                                 } catch (cancelled: CancellationException) { throw cancelled }
                                 catch (_: Exception) { error = addFailed; haptics.performHapticFeedback(HapticFeedbackType.Reject) }
                                 finally { adding = false }

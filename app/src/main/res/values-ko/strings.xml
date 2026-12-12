@@ -128,6 +128,16 @@
     <string name="create_pick_machine">컴퓨터 선택</string>
     <string name="create_pick_project">프로젝트 선택</string>
     <string name="create_more_projects">프로젝트 더 보기…</string>
+    <string name="create_project_picker_browse">컴퓨터의 폴더 찾아보기</string>
+    <string name="create_project_picker_local">로컬 프로젝트</string>
+    <string name="create_project_picker_github">GitHub 저장소</string>
+    <string name="create_project_picker_search_local">로컬 프로젝트 검색</string>
+    <string name="create_project_picker_search_github">GitHub 저장소 검색</string>
+    <string name="create_project_picker_empty">아직 프로젝트가 없습니다. 오른쪽 상단에서 컴퓨터의 폴더를 찾아보세요.</string>
+    <string name="create_project_picker_no_match">일치하는 프로젝트 없음</string>
+    <string name="create_project_picker_github_failed">GitHub 저장소를 불러오지 못했습니다 · 탭하여 재시도</string>
+    <string name="create_project_picker_github_empty">연결된 GitHub 저장소가 없습니다</string>
+    <string name="create_project_picker_github_hint">먼저 Lody Cloud의 연동 설정에서 저장소를 연결하세요.</string>
     <string name="create_chat_only">프로젝트 없음</string>
     <string name="create_worktree">워크트리에서 실행</string>
     <string name="create_agent_unavailable">Android에서는 아직 어시스턴트를 사용할 수 없습니다</string>

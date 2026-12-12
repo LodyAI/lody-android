@@ -230,9 +230,16 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         settingsCache = cache
         val scheduleCache = app.lody.android.schedules.ScheduleDisplayCache(cache)
         val branches = app.lody.android.create.GitHubBranches()
-        creation = app.lody.android.create.CreateSessionRepository(runtimeOwner, cache) { scope, repo, page ->
-            account.withVerifiedAccount(scope) { token -> branches.load(token, scope.workspaceId, repo, page) }
-        }
+        creation = app.lody.android.create.CreateSessionRepository(
+            runtimeOwner,
+            cache,
+            branchLoader = { scope, repo, page ->
+                account.withVerifiedAccount(scope) { token -> branches.load(token, scope.workspaceId, repo, page) }
+            },
+            repositoryLoader = { scope ->
+                account.withVerifiedAccount(scope) { token -> branches.repositories(token, scope.workspaceId) }
+            },
+        )
         val writes = app.lody.android.chat.GitHubPullRequestWrites()
         pullRequests = app.lody.android.chat.PullRequestWriter { scope, repo, number, method ->
             account.withVerifiedAccount(scope) { credential ->

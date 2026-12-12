@@ -128,6 +128,16 @@
     <string name="create_pick_machine">コンピューターを選択</string>
     <string name="create_pick_project">プロジェクトを選択</string>
     <string name="create_more_projects">他のプロジェクト…</string>
+    <string name="create_project_picker_browse">コンピュータ上のフォルダを参照</string>
+    <string name="create_project_picker_local">ローカルプロジェクト</string>
+    <string name="create_project_picker_github">GitHub リポジトリ</string>
+    <string name="create_project_picker_search_local">ローカルプロジェクトを検索</string>
+    <string name="create_project_picker_search_github">GitHub リポジトリを検索</string>
+    <string name="create_project_picker_empty">プロジェクトがまだありません。右上からコンピュータ上のフォルダを参照してください。</string>
+    <string name="create_project_picker_no_match">一致するプロジェクトがありません</string>
+    <string name="create_project_picker_github_failed">GitHub リポジトリを読み込めませんでした・タップして再試行</string>
+    <string name="create_project_picker_github_empty">連携されている GitHub リポジトリがありません</string>
+    <string name="create_project_picker_github_hint">先に Lody Cloud の連携設定でリポジトリを接続してください。</string>
     <string name="create_chat_only">プロジェクトなし</string>
     <string name="create_worktree">Worktree で実行</string>
     <string name="create_agent_unavailable">Android版ではアシスタントはまだ利用できません</string>

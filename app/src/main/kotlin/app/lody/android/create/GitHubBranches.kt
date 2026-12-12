@@ -1,6 +1,7 @@
 package app.lody.android.create
 
 import app.lody.android.auth.Credential
+import app.lody.android.runtime.CatalogProject
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -19,8 +20,13 @@ internal fun interface BranchHttp {
 internal class GitHubBranches(private val transport: BranchHttp = BranchHttpClient()) {
     private suspend fun request(url: String, token: String, body: JSONObject? = null) = transport.request(url, token, body)
 
+    private fun validRepository(repo: String): Boolean =
+        repo.trim() == repo &&
+            repo.matches(Regex("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")) &&
+            repo.substringAfter('/') !in listOf(".", "..")
+
     suspend fun load(credential: Credential, workspace: String, repo: String, page: Int): BranchPage {
-        require(repo.matches(Regex("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")) && repo.substringAfter('/') !in listOf(".", "..") && page in 1..1000)
+        require(validRepository(repo) && page in 1..1000)
         val auth = JSONObject(request("${app.lody.android.BackendEnvironment.site}/api/auth/convex/token", credential.token))
         val broker = JSONObject(request("${app.lody.android.BackendEnvironment.convex}/api/action", auth.getString("token"),
             JSONObject().put("path", "github:getAccessTokenByRepoNameForClient").put("format", "convex_encoded_json")
@@ -37,6 +43,41 @@ internal class GitHubBranches(private val transport: BranchHttp = BranchHttpClie
         if (names.isNotEmpty() && default != null) names.add(default)
         require(names.all { it.isNotBlank() && it.toByteArray().size <= 255 })
         return BranchPage(names.distinct(), default.takeUnless { names.isEmpty() }, if (rows.length() == 100) page + 1 else null)
+    }
+
+    /** Workspace-connected GitHub repositories (iOS `GitHubCloud.repositories`), deduplicated case-insensitively. */
+    suspend fun repositories(credential: Credential, workspace: String): List<CatalogProject> {
+        val auth = JSONObject(request("${app.lody.android.BackendEnvironment.site}/api/auth/convex/token", credential.token))
+        val jwt = auth.optString("token").ifEmpty { error("github_unavailable") }
+        val response = JSONObject(request(
+            "${app.lody.android.BackendEnvironment.convex}/api/query",
+            jwt,
+            JSONObject()
+                .put("path", "github:getWorkspaceRepositories")
+                .put("format", "convex_encoded_json")
+                .put("args", JSONArray().put(JSONObject().put("workspaceId", workspace))),
+        ))
+        check(response.optString("status") == "success") { "github_unavailable" }
+        val value = response.opt("value")
+        if (value == null || value === JSONObject.NULL) return emptyList()
+        val rows = value as? JSONArray ?: error("github_unavailable")
+        val seen = mutableSetOf<String>()
+        return (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: error("github_unavailable")
+            val name = row.optString("fullName")
+            check(validRepository(name)) { "github_unavailable" }
+            if (seen.add(name.lowercase())) {
+                CatalogProject(
+                    id = "github:$name",
+                    machineId = "",
+                    name = name,
+                    rootPath = "",
+                    repoFullName = name,
+                )
+            } else {
+                null
+            }
+        }
     }
 
 }

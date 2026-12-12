@@ -3,6 +3,8 @@ package app.lody.android.home
 import app.lody.android.auth.AccountController
 import app.lody.android.auth.Credential
 import app.lody.android.chat.GitHubHttp
+import app.lody.android.runtime.CatalogJson
+import app.lody.android.runtime.CatalogProject
 import app.lody.android.runtime.RuntimeCommand
 import app.lody.android.runtime.RuntimeOwner
 import app.lody.android.runtime.RuntimeResult
@@ -34,6 +36,11 @@ interface ProjectAdding {
     suspend fun browse(scope: RuntimeScope, browser: String, machineId: String, path: String?, cursor: String? = null): FolderListing
     /** Registers [path] as a project and returns its name. A write: never retried. */
     suspend fun add(scope: RuntimeScope, browser: String, machineId: String, path: String): String
+    /** Registers [path] as a project and returns the created or existing [CatalogProject]. A write: never retried. */
+    suspend fun addProject(scope: RuntimeScope, browser: String, machineId: String, path: String): CatalogProject {
+        val name = add(scope, browser, machineId, path)
+        return CatalogProject(id = "$machineId:local:$path", machineId = machineId, name = name, rootPath = path)
+    }
     suspend fun cancel(scope: RuntimeScope, browser: String)
     suspend fun repositories(scope: RuntimeScope): GitHubRepoList
     suspend fun enable(scope: RuntimeScope, repo: String)
@@ -70,11 +77,21 @@ internal class LiveProjectAdding(
         )
     }
 
-    override suspend fun add(scope: RuntimeScope, browser: String, machineId: String, path: String): String {
+    override suspend fun addProject(scope: RuntimeScope, browser: String, machineId: String, path: String): CatalogProject {
         val value = local(scope, RuntimeCommand.LocalProjects("add", browser, machineId, path))
         val project = value.optJSONObject("project") ?: throw ProjectAddFailure("register_failed")
-        return project.optString("name").ifBlank { path.substringAfterLast('/').substringAfterLast('\\') }
+        val id = project.optString("id").ifBlank { throw ProjectAddFailure("register_failed") }
+        val projectMachineId = project.optString("machineId").ifBlank { machineId }
+        val name = project.optString("name").ifBlank { path.substringAfterLast('/').substringAfterLast('\\') }
+        val rootPath = project.optString("rootPath").ifBlank { path }
+        return CatalogJson.project(
+            CatalogProject(id = id, machineId = projectMachineId, name = name, rootPath = rootPath),
+            project,
+        )
     }
+
+    override suspend fun add(scope: RuntimeScope, browser: String, machineId: String, path: String): String =
+        addProject(scope, browser, machineId, path).name
 
     override suspend fun cancel(scope: RuntimeScope, browser: String) {
         runCatching { local(scope, RuntimeCommand.LocalProjects("cancel", browser)) }

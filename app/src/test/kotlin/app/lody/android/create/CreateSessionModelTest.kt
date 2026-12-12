@@ -246,4 +246,30 @@ class CreateSessionModelTest {
             CreateSessionModel.applicable(selection, narrowed),
         )
     }
+
+    @Test fun projectPickerSplitsLocalAndGithubFallsBackBeforeLoadAndFilters() {
+        val local = CatalogProject("m1:local:app", "m1", "Lody", "/Users/alice/dev/lody")
+        val group = CatalogProject("group:g1", "m1", "Monorepo", "2 repositories")
+        val cachedRepo = CatalogProject("github:LodyAI/Old", "", "LodyAI/Old", "", repoFullName = "LodyAI/Old")
+        val liveRepos = listOf(
+            CatalogProject("github:LodyAI/Fresh", "", "LodyAI/Fresh", "", repoFullName = "LodyAI/Fresh"),
+            CatalogProject("github:LodyAI/Android", "", "LodyAI/Android", "", repoFullName = "LodyAI/Android"),
+        )
+        val projects = listOf(local, group, cachedRepo)
+
+        assertEquals(ProjectPickerTab.Local, CreateProjectPickerModel.initialTab(null))
+        assertEquals(ProjectPickerTab.Local, CreateProjectPickerModel.initialTab(local.id))
+        assertEquals(ProjectPickerTab.GitHub, CreateProjectPickerModel.initialTab(cachedRepo.id))
+
+        assertEquals(listOf(local, group), CreateProjectPickerModel.localProjects(projects))
+        assertEquals(listOf(cachedRepo), CreateProjectPickerModel.githubProjects(projects, null))
+        assertEquals(liveRepos, CreateProjectPickerModel.githubProjects(projects, liveRepos))
+
+        assertEquals(listOf(local), CreateProjectPickerModel.filter(listOf(local, group), "alice/dev"))
+        assertEquals(listOf(liveRepos[1]), CreateProjectPickerModel.filter(liveRepos, "android"))
+        assertEquals(liveRepos, CreateProjectPickerModel.filter(liveRepos, "   "))
+
+        assertEquals("MacBook · ~/dev/lody", CreateProjectPickerModel.subtitle(local, mapOf("m1" to "MacBook")))
+        assertEquals("", CreateProjectPickerModel.subtitle(cachedRepo, mapOf("m1" to "MacBook")))
+    }
 }
