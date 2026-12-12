@@ -2077,4 +2077,25 @@
     <string name="e2ee_checkpoint_replaced_message">L’identité révoquée a été effacée. Jumelez avec un autre appareil ou déverrouillez par récupération.</string>
     <string name="e2ee_checkpoint_failed_message">Impossible de remplacer le Checkpoint. Réessayez.</string>
     <string name="share_read_only_workspace">Cet espace de travail est en lecture seule, vous ne pouvez donc pas créer de nouvelles conversations ici.</string>
+    <string name="create_add_project">Ajouter un dossier</string>
+    <string name="projects_local_pick_machine">Choisir un ordinateur</string>
+    <string name="projects_local_no_machines">Aucun ordinateur disponible</string>
+    <string name="projects_local_online">En ligne</string>
+    <string name="projects_local_owner_only">Propriétaire uniquement</string>
+    <string name="projects_local_owner_only_notice">Seul le propriétaire de cet ordinateur peut ajouter des dossiers depuis celui-ci.</string>
+    <string name="projects_local_offline">Impossible de joindre cet ordinateur pour le moment. Réessayez lorsqu’il sera de nouveau en ligne.</string>
+    <string name="projects_local_path_placeholder">Saisir un chemin absolu</string>
+    <string name="projects_local_add_unknown">L’enregistrement du projet n’est pas confirmé. Vérifiez la liste des projets avant de réessayer.</string>
+    <string name="projects_local_already_added">Ce dossier est déjà un projet dans cet espace de travail.</string>
+    <string name="projects_local_home_warning">Ceci est votre dossier personnel. Un agent travaillant ici peut accéder à tous vos fichiers. Ouvrez le dossier souhaité ou appuyez à nouveau pour utiliser tout de même le dossier personnel.</string>
+    <string name="projects_local_home_confirm">Utiliser le dossier personnel quand même</string>
+    <string name="projects_local_new_folder">Nouveau dossier</string>
+    <string name="projects_local_new_folder_placeholder">Nom du dossier</string>
+    <string name="projects_local_new_folder_create">Créer</string>
+    <string name="projects_local_new_folder_exists">Un fichier ou un dossier portant ce nom existe déjà.</string>
+    <string name="projects_local_new_folder_permission">Vous n’avez pas l’autorisation de créer un dossier ici.</string>
+    <string name="projects_local_new_folder_invalid_name">Saisissez un seul nom de dossier sans séparateur ni espace autour.</string>
+    <string name="projects_local_new_folder_invalid_path">Le dossier parent ou le nom est indisponible. Actualisez ou choisissez un autre dossier.</string>
+    <string name="projects_local_new_folder_offline">Impossible de confirmer la création. Reconnectez-vous et actualisez le dossier parent avant de réessayer.</string>
+    <string name="projects_local_new_folder_failed">Impossible de créer le dossier. Réessayez.</string>
 </resources>

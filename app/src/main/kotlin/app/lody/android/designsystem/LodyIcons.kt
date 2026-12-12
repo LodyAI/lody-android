@@ -84,7 +84,7 @@ object LodyIcons {
         )
     }
 
-    /** Lucide `folder-plus`: iOS `folder.badge.plus`, browse/add a local folder on a computer. */
+    /** Lucide `folder-plus`: iOS `folder.badge.plus`, browse/add a local folder or create a new remote folder. */
     val FolderPlus: ImageVector by lazy {
         lodyIcon(
             "FolderPlus",
@@ -94,6 +94,17 @@ object LodyIcons {
         )
     }
 
+    /** Lucide `folder-git-2`: a folder containing a Git repository. */
+    val FolderGit: ImageVector by lazy {
+        lodyIcon(
+            "FolderGit",
+            "M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5",
+            "M13 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+            "M15 19a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+            "M15 14v3",
+            "M17 17h2a2 2 0 0 0 2-2v-1",
+        )
+    }
     val File: ImageVector by lazy {
         lodyIcon(
             "File",
@@ -1166,6 +1177,7 @@ object LodyIcons {
             "projectGroup" to ProjectGroup,
             "folder" to Folder,
             "folderPlus" to FolderPlus,
+            "folderGit" to FolderGit,
             "file" to File,
             "fileCode" to FileCode,
             "search" to Search,

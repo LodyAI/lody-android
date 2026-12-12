@@ -3,20 +3,58 @@ package app.lody.android.home
 import app.lody.android.auth.AccountController
 import app.lody.android.auth.Credential
 import app.lody.android.chat.GitHubHttp
-import app.lody.android.runtime.CatalogJson
 import app.lody.android.runtime.CatalogProject
 import app.lody.android.runtime.RuntimeCommand
+import app.lody.android.runtime.RuntimeException as LodyRuntimeException
 import app.lody.android.runtime.RuntimeOwner
 import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.UUID
 
-data class AddMachine(val id: String, val name: String)
-data class FolderEntry(val name: String, val path: String, val unreadable: Boolean)
-data class FolderListing(val path: String, val parent: String?, val entries: List<FolderEntry>, val next: String?)
+data class AddMachine(
+    val id: String,
+    val name: String,
+    val os: String? = null,
+    val online: Boolean? = null,
+    val supportsCreateDirectory: Boolean = false,
+    val canAdd: Boolean = true,
+) {
+    val selectable: Boolean get() = canAdd && online != false
+}
+
+data class FolderRoots(
+    val platform: String,
+    val pathSeparator: String,
+    val homeDir: String,
+    val drives: List<String> = emptyList(),
+)
+
+data class FolderEntry(
+    val name: String,
+    val path: String,
+    val unreadable: Boolean,
+    val isGit: Boolean = false,
+    val hidden: Boolean = false,
+    val registeredProjectId: String? = null,
+)
+
+data class FolderListing(
+    val path: String,
+    val parent: String?,
+    val entries: List<FolderEntry>,
+    val next: String?,
+)
+
+data class AddedLocalProject(
+    val project: CatalogProject,
+    val alreadyRegistered: Boolean = false,
+)
+
 data class GitHubRepo(val fullName: String, val private: Boolean, val enabled: Boolean)
 
 /** The workspace's GitHub App repositories; [canManage] (admin / owner) may add them. Null: not installed. */
@@ -25,7 +63,7 @@ data class GitHubRepoList(val canManage: Boolean, val repositories: List<GitHubR
 class ProjectAddFailure(val code: String) : Exception(code)
 
 /**
- * The Projects tab's "+" (iOS `ProjectAddMenu`): add a local folder or a GitHub repository.
+ * Add a local folder or a GitHub repository (iOS `LocalProjects` / `DirectoryController`).
  * Local folders go through the shared runtime's `localProjects` (the computer derives the
  * project id from the path, so a folder that is already a project comes back as it is); GitHub
  * repositories are enabled for the workspace (`github:setRepoEnabled`), which is all web's
@@ -33,15 +71,14 @@ class ProjectAddFailure(val code: String) : Exception(code)
  */
 interface ProjectAdding {
     suspend fun machines(scope: RuntimeScope, browser: String): List<AddMachine>
+    suspend fun roots(scope: RuntimeScope, browser: String, machineId: String): FolderRoots
     suspend fun browse(scope: RuntimeScope, browser: String, machineId: String, path: String?, cursor: String? = null): FolderListing
-    /** Registers [path] as a project and returns its name. A write: never retried. */
-    suspend fun add(scope: RuntimeScope, browser: String, machineId: String, path: String): String
-    /** Registers [path] as a project and returns the created or existing [CatalogProject]. A write: never retried. */
-    suspend fun addProject(scope: RuntimeScope, browser: String, machineId: String, path: String): CatalogProject {
-        val name = add(scope, browser, machineId, path)
-        return CatalogProject(id = "$machineId:local:$path", machineId = machineId, name = name, rootPath = path)
-    }
-    suspend fun cancel(scope: RuntimeScope, browser: String)
+    /** Creates a single remote subfolder under [parentPath] and returns its absolute path. Never retried. */
+    suspend fun createDirectory(scope: RuntimeScope, browser: String, machineId: String, parentPath: String, name: String): String
+    /** Registers [path] as a project and returns it. A write: never retried. */
+    suspend fun add(scope: RuntimeScope, browser: String, machineId: String, path: String): AddedLocalProject
+    /** Fire-and-forget cancellation of in-flight browser RPCs; runs on a long-lived scope so disposal never aborts it. */
+    fun cancel(scope: RuntimeScope, browser: String)
     suspend fun repositories(scope: RuntimeScope): GitHubRepoList
     suspend fun enable(scope: RuntimeScope, repo: String)
     /** The GitHub App's install / configure page, carrying a workspace state token. */
@@ -49,6 +86,28 @@ interface ProjectAdding {
 
     companion object {
         fun browserId(): String = "android-projects-${System.currentTimeMillis()}-${UUID.randomUUID()}"
+
+        fun isValidFolderName(name: String): Boolean {
+            if (name.isEmpty() || name.length > 255) return false
+            if (name != name.trim()) return false
+            if (name == "." || name == "..") return false
+            if ('/' in name || '\\' in name) return false
+            return name.none { it.code < 32 }
+        }
+
+        fun isSameBrowsePath(left: String, right: String, separator: String): Boolean {
+            fun normalize(value: String): String {
+                val trimmed = value.trimEnd('/', '\\')
+                if (trimmed.isEmpty()) return value.take(1)
+                if (trimmed.length == 2 && trimmed[0].isLetter() && trimmed[1] == ':') {
+                    return "$trimmed$separator"
+                }
+                return trimmed
+            }
+            val a = normalize(left)
+            val b = normalize(right)
+            return if (separator == "\\") a.equals(b, ignoreCase = true) else a == b
+        }
     }
 }
 
@@ -56,45 +115,102 @@ internal class LiveProjectAdding(
     private val owner: RuntimeOwner,
     private val account: AccountController,
     private val http: GitHubHttp,
+    private val tasks: CoroutineScope,
 ) : ProjectAdding {
-    private suspend fun local(scope: RuntimeScope, command: RuntimeCommand.LocalProjects): JSONObject =
-        owner.use(scope) { (it.execute(command) as RuntimeResult.LocalProjects).value }
+    private suspend fun local(scope: RuntimeScope, browser: String, action: RuntimeCommand.LocalProjectsAction): JSONObject = try {
+        owner.use(scope) { (it.execute(RuntimeCommand.LocalProjects(browser, action)) as RuntimeResult.LocalProjects).value }
+    } catch (error: LodyRuntimeException) {
+        throw ProjectAddFailure(error.fault.code)
+    }
 
     override suspend fun machines(scope: RuntimeScope, browser: String): List<AddMachine> {
-        val rows = local(scope, RuntimeCommand.LocalProjects("machines", browser)).optJSONArray("machines") ?: JSONArray()
-        return (0 until rows.length()).map { rows.getJSONObject(it) }.map { AddMachine(it.getString("id"), it.optString("name").ifBlank { it.getString("id") }) }
+        val rows = local(scope, browser, RuntimeCommand.LocalProjectsAction.Machines).optJSONArray("machines") ?: JSONArray()
+        return (0 until rows.length()).map { rows.getJSONObject(it) }.map { row ->
+            AddMachine(
+                id = row.getString("id"),
+                name = row.optString("name").ifBlank { row.getString("id") },
+                os = row.optString("os").ifEmpty { null },
+                online = if (row.has("online") && !row.isNull("online")) row.optBoolean("online") else null,
+                supportsCreateDirectory = row.optBoolean("supportsCreateDirectory", false),
+                canAdd = if (row.has("canAdd") && !row.isNull("canAdd")) row.optBoolean("canAdd", true) else true,
+            )
+        }
+    }
+
+    override suspend fun roots(scope: RuntimeScope, browser: String, machineId: String): FolderRoots {
+        val value = local(scope, browser, RuntimeCommand.LocalProjectsAction.Roots(machineId))
+        if (value.optString("outcome") != "roots") throw ProjectAddFailure("invalid_roots")
+        val drivesArray = value.optJSONArray("drives")
+        val drives = if (drivesArray != null) {
+            (0 until drivesArray.length()).mapNotNull { drivesArray.optString(it).ifEmpty { null } }
+        } else {
+            emptyList()
+        }
+        return FolderRoots(
+            platform = value.getString("platform"),
+            pathSeparator = value.getString("pathSeparator"),
+            homeDir = value.getString("homeDir"),
+            drives = drives,
+        )
     }
 
     override suspend fun browse(scope: RuntimeScope, browser: String, machineId: String, path: String?, cursor: String?): FolderListing {
-        val value = local(scope, RuntimeCommand.LocalProjects("browse", browser, machineId, path, cursor))
+        val value = local(scope, browser, RuntimeCommand.LocalProjectsAction.Browse(machineId, path, cursor))
         if (value.optString("outcome") != "directory") throw ProjectAddFailure("read_failed")
         val rows = value.optJSONArray("entries") ?: JSONArray()
         return FolderListing(
-            value.getString("path"),
-            value.optString("parentPath").takeIf { !value.isNull("parentPath") && it.isNotEmpty() },
-            (0 until rows.length()).map { rows.getJSONObject(it) }.map { FolderEntry(it.getString("name"), it.getString("absolutePath"), it.has("error")) },
-            value.optString("nextCursor").ifEmpty { null },
+            path = value.getString("path"),
+            parent = value.optString("parentPath").takeIf { !value.isNull("parentPath") && it.isNotEmpty() },
+            entries = (0 until rows.length()).map { rows.getJSONObject(it) }.map { entry ->
+                FolderEntry(
+                    name = entry.getString("name"),
+                    path = entry.getString("absolutePath"),
+                    unreadable = entry.has("error") && !entry.isNull("error"),
+                    isGit = entry.optBoolean("isGit", false),
+                    hidden = entry.optBoolean("hidden", false),
+                    registeredProjectId = entry.optString("registeredProjectId").takeIf {
+                        !entry.isNull("registeredProjectId") && it.isNotEmpty()
+                    },
+                )
+            },
+            next = value.optString("nextCursor").ifEmpty { null },
         )
     }
 
-    override suspend fun addProject(scope: RuntimeScope, browser: String, machineId: String, path: String): CatalogProject {
-        val value = local(scope, RuntimeCommand.LocalProjects("add", browser, machineId, path))
+    override suspend fun createDirectory(
+        scope: RuntimeScope,
+        browser: String,
+        machineId: String,
+        parentPath: String,
+        name: String,
+    ): String {
+        val value = local(scope, browser, RuntimeCommand.LocalProjectsAction.CreateDirectory(machineId, parentPath, name))
+        if (value.optString("outcome") != "directoryCreated") throw ProjectAddFailure("create_failed")
+        return value.optString("path").ifBlank { throw ProjectAddFailure("create_failed") }
+    }
+
+    override suspend fun add(scope: RuntimeScope, browser: String, machineId: String, path: String): AddedLocalProject {
+        val value = local(scope, browser, RuntimeCommand.LocalProjectsAction.Add(machineId, path))
         val project = value.optJSONObject("project") ?: throw ProjectAddFailure("register_failed")
         val id = project.optString("id").ifBlank { throw ProjectAddFailure("register_failed") }
-        val projectMachineId = project.optString("machineId").ifBlank { machineId }
-        val name = project.optString("name").ifBlank { path.substringAfterLast('/').substringAfterLast('\\') }
-        val rootPath = project.optString("rootPath").ifBlank { path }
-        return CatalogJson.project(
-            CatalogProject(id = id, machineId = projectMachineId, name = name, rootPath = rootPath),
-            project,
+        val resolvedMachineId = project.optString("machineId").ifBlank { machineId }
+        val resolvedRootPath = project.optString("rootPath").ifBlank { path }
+        val name = project.optString("name").ifBlank { resolvedRootPath.substringAfterLast('/').substringAfterLast('\\') }
+        return AddedLocalProject(
+            project = CatalogProject(
+                id = id,
+                machineId = resolvedMachineId,
+                name = name,
+                rootPath = resolvedRootPath,
+            ),
+            alreadyRegistered = value.optBoolean("alreadyRegistered", false),
         )
     }
 
-    override suspend fun add(scope: RuntimeScope, browser: String, machineId: String, path: String): String =
-        addProject(scope, browser, machineId, path).name
-
-    override suspend fun cancel(scope: RuntimeScope, browser: String) {
-        runCatching { local(scope, RuntimeCommand.LocalProjects("cancel", browser)) }
+    override fun cancel(scope: RuntimeScope, browser: String) {
+        tasks.launch {
+            runCatching { local(scope, browser, RuntimeCommand.LocalProjectsAction.Cancel) }
+        }
     }
 
     private suspend fun <T> withAccount(scope: RuntimeScope, block: suspend (Credential) -> T): T = account.withVerifiedAccount(scope, block)

@@ -272,4 +272,26 @@ class CreateSessionModelTest {
         assertEquals("MacBook · ~/dev/lody", CreateProjectPickerModel.subtitle(local, mapOf("m1" to "MacBook")))
         assertEquals("", CreateProjectPickerModel.subtitle(cachedRepo, mapOf("m1" to "MacBook")))
     }
+
+    @Test
+    fun catalogWithMergesAddedLocalProjectsWithoutDuplicatesAndReplacesGroups() {
+        val existing = snapshot.projects.first()
+        val fresh = CatalogProject("m2:local:fresh", "m2", "fresh", "/Users/dev/fresh")
+        val group = CatalogProject("${CreateSessionModel.GROUP_PREFIX}g1", "m1", "Monorepo", "2 repos")
+
+        val merged = CreateSessionModel.catalogWith(
+            base = snapshot,
+            added = listOf(existing.copy(name = "Stale override"), fresh, fresh),
+            groups = listOf(group),
+        )
+        assertEquals(1, merged.projects.count { it.id == existing.id })
+        assertEquals(existing.name, merged.projects.first { it.id == existing.id }.name)
+        assertEquals(1, merged.projects.count { it.id == fresh.id })
+        assertEquals(1, merged.projects.count { it.id == group.id })
+
+        val selected = CreateSessionModel.select(merged, CreateSessionModel.initial(snapshot), fresh.id)
+        assertFalse(selected.chat)
+        assertEquals(fresh.id, selected.projectId)
+        assertEquals("m2", selected.machineId)
+    }
 }

@@ -2008,4 +2008,25 @@
     <string name="e2ee_checkpoint_replaced_message">已清除此裝置的撤銷身分。請立即與其他裝置配對或使用復原方式解鎖。</string>
     <string name="e2ee_checkpoint_failed_message">無法替換裝置 Checkpoint，請重試。</string>
     <string name="share_read_only_workspace">目前工作區為唯讀，無法在此建立新對話。</string>
+    <string name="create_add_project">新增資料夾</string>
+    <string name="projects_local_pick_machine">選擇電腦</string>
+    <string name="projects_local_no_machines">沒有可用的電腦</string>
+    <string name="projects_local_online">在線</string>
+    <string name="projects_local_owner_only">僅限擁有者</string>
+    <string name="projects_local_owner_only_notice">僅電腦擁有者可從此電腦新增資料夾。</string>
+    <string name="projects_local_offline">暫時無法連線到此電腦，請確認在線後再試。</string>
+    <string name="projects_local_path_placeholder">輸入絕對路徑</string>
+    <string name="projects_local_add_unknown">尚未確認專案登錄結果，請先查看專案列表再決定是否重試。</string>
+    <string name="projects_local_already_added">此資料夾已是此工作區中的專案。</string>
+    <string name="projects_local_home_warning">這是您的家目錄，在此工作的 Agent 可存取您的全部檔案。請進入目標資料夾，或再次點擊以仍使用家目錄。</string>
+    <string name="projects_local_home_confirm">仍使用家目錄</string>
+    <string name="projects_local_new_folder">新增資料夾</string>
+    <string name="projects_local_new_folder_placeholder">資料夾名稱</string>
+    <string name="projects_local_new_folder_create">建立</string>
+    <string name="projects_local_new_folder_exists">同名檔案或資料夾已存在。</string>
+    <string name="projects_local_new_folder_permission">您沒有權限在此建立資料夾。</string>
+    <string name="projects_local_new_folder_invalid_name">請輸入單一資料夾名稱，不可包含路徑分隔符號或前後空白。</string>
+    <string name="projects_local_new_folder_invalid_path">上層資料夾或名稱無法使用，請重新整理或選擇其他資料夾。</string>
+    <string name="projects_local_new_folder_offline">無法確認是否建立成功，請重新連線並重新整理上層資料夾後再試。</string>
+    <string name="projects_local_new_folder_failed">無法建立資料夾，請再試一次。</string>
 </resources>

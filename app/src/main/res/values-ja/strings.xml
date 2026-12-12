@@ -2008,4 +2008,25 @@
     <string name="e2ee_checkpoint_replaced_message">無効化されたデバイスIDを消去しました。他のデバイスとペアリングするか、リカバリーでロック解除してください。</string>
     <string name="e2ee_checkpoint_failed_message">デバイス Checkpoint を置き換えられませんでした。再試行してください。</string>
     <string name="share_read_only_workspace">このワークスペースは読み取り専用のため、新しい会話を作成できません。</string>
+    <string name="create_add_project">フォルダを追加</string>
+    <string name="projects_local_pick_machine">コンピュータを選択</string>
+    <string name="projects_local_no_machines">利用可能なコンピュータがありません</string>
+    <string name="projects_local_online">オンライン</string>
+    <string name="projects_local_owner_only">所有者のみ</string>
+    <string name="projects_local_owner_only_notice">このコンピュータの所有者のみがフォルダを追加できます。</string>
+    <string name="projects_local_offline">現在このコンピュータに接続できません。オンラインになってからもう一度お試しください。</string>
+    <string name="projects_local_path_placeholder">絶対パスを入力</string>
+    <string name="projects_local_add_unknown">プロジェクトの登録結果を確認できませんでした。プロジェクト一覧を確認してから再試行してください。</string>
+    <string name="projects_local_already_added">このフォルダはすでにこのワークスペースのプロジェクトです。</string>
+    <string name="projects_local_home_warning">これはホームフォルダです。ここで動作するエージェントはすべてのファイルにアクセスできます。作業したいフォルダを開くか、もう一度押してホームフォルダを使用してください。</string>
+    <string name="projects_local_home_confirm">ホームフォルダをそのまま使用</string>
+    <string name="projects_local_new_folder">新規フォルダ</string>
+    <string name="projects_local_new_folder_placeholder">フォルダ名</string>
+    <string name="projects_local_new_folder_create">作成</string>
+    <string name="projects_local_new_folder_exists">同じ名前のファイルまたはフォルダがすでに存在します。</string>
+    <string name="projects_local_new_folder_permission">ここにフォルダを作成する権限がありません。</string>
+    <string name="projects_local_new_folder_invalid_name">区切り文字や前後の空白を含まない1つのフォルダ名を入力してください。</string>
+    <string name="projects_local_new_folder_invalid_path">親フォルダまたは名前が利用できません。更新するか別のフォルダを選択してください。</string>
+    <string name="projects_local_new_folder_offline">作成を確認できませんでした。再接続して親フォルダを更新してからもう一度お試しください。</string>
+    <string name="projects_local_new_folder_failed">フォルダを作成できませんでした。もう一度お試しください。</string>
 </resources>

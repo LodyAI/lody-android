@@ -2,7 +2,6 @@ package app.lody.android.home
 
 import app.lody.android.designsystem.LodyIconButton as IconButton
 import app.lody.android.designsystem.LodyTextButton as TextButton
-import app.lody.android.designsystem.LodyButton as Button
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -30,7 +29,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
@@ -44,9 +42,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import app.lody.android.R
+import app.lody.android.create.CreateSessionModel
+import app.lody.android.create.machineIcon
 import app.lody.android.designsystem.*
-import app.lody.android.runtime.CatalogProject
 import app.lody.android.runtime.RuntimeScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -57,8 +57,7 @@ import kotlinx.coroutines.launch
  * the scrim, the button again, or Back folds them.
  */
 @Composable
-fun ProjectAddMenu(open: Boolean, bottomInset: androidx.compose.ui.unit.Dp, onDismiss: () -> Unit, onLocal: () -> Unit, onGitHub: () -> Unit) {
-    val colors = LodyTheme.colors
+fun ProjectAddMenu(open: Boolean, bottomInset: Dp, onDismiss: () -> Unit, onLocal: () -> Unit, onGitHub: () -> Unit) {
     BackHandler(enabled = open, onBack = onDismiss)
     AnimatedVisibility(open, enter = fadeIn(tween(LodyMotion.fastMillis)), exit = fadeOut(tween(LodyMotion.fastMillis))) {
         Box(
@@ -111,9 +110,11 @@ private fun AddCapsule(label: String, icon: ImageVector, onClick: () -> Unit) {
 }
 
 /**
- * Add a local folder (web's add-local-project flow, mobile-shaped): pick the computer (skipped
- * when there is one), browse from home — the path bar goes up a level or takes a typed path —
- * and add the folder that is open. A folder that is already a project comes back as it is.
+ * Add a local folder (web's add-local-project flow, mobile-shaped, glass form chrome):
+ * pick the computer (pre-selected when [initialMachineId] is selectable or only one exists),
+ * browse from home — path bar goes up a level, accepts a typed path, or creates a new folder
+ * when the computer supports it — and add the folder that is open. A folder that is already a
+ * project comes back as it is.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -121,158 +122,542 @@ fun LocalFolderSheet(
     service: ProjectAdding,
     scope: RuntimeScope,
     onDismiss: () -> Unit,
-    onAdded: (String) -> Unit = {},
-    onAddedProject: ((CatalogProject) -> Unit)? = null,
+    onAdded: (AddedLocalProject) -> Unit,
+    initialMachineId: String? = null,
+) {
+    val colors = LodyTheme.colors
+    val page = colors.bgGrouped
+    val coroutines = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val browserState = remember(service, scope, initialMachineId) {
+        LocalFolderBrowserState(
+            service = service,
+            runtimeScope = scope,
+            coroutines = coroutines,
+            initialMachineId = initialMachineId,
+        )
+    }
+
+    LaunchedEffect(browserState) { browserState.start() }
+    DisposableEffect(browserState) { onDispose { browserState.dispose() } }
+
+    val canDismiss by rememberUpdatedState(!browserState.isBusy)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden || canDismiss },
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = { if (canDismiss) onDismiss() },
+        sheetState = sheetState,
+        containerColor = page,
+    ) {
+        CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides page) {
+            val step = browserState.step
+            Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).navigationBarsPadding().imePadding()) {
+                LocalFolderHeader(
+                    step = step,
+                    busy = browserState.isBusy,
+                    onBack = browserState::backToMachines,
+                    onClose = { if (canDismiss) onDismiss() },
+                    onToggleNewFolder = browserState::toggleNewFolder,
+                )
+                Spacer(Modifier.height(LodySpacing.md))
+
+                when (step) {
+                    is LocalFolderStep.PickMachine -> MachinePickerContent(
+                        step = step,
+                        onRetry = browserState::loadMachines,
+                        onPickMachine = browserState::pickMachine,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                    is LocalFolderStep.Browse -> {
+                        PathBar(
+                            step = step,
+                            onNavigateUp = browserState::navigateUp,
+                            onStartEdit = browserState::startEditingPath,
+                            onDraftChange = browserState::updatePathDraft,
+                            onCommitEdit = browserState::commitEditedPath,
+                            onPickDrive = { drive -> browserState.openFolder(step.machine, drive) },
+                        )
+                        Spacer(Modifier.height(LodySpacing.sm))
+                        FolderEntriesList(
+                            step = step,
+                            onRetry = browserState::retryCurrentFolder,
+                            onOpenEntry = { path -> browserState.openFolder(step.machine, path) },
+                            onLoadMore = browserState::loadMore,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                        LocalFolderFooter(
+                            step = step,
+                            onNewFolderNameChange = browserState::updateNewFolderName,
+                            onCancelNewFolder = browserState::closePanel,
+                            onSubmitNewFolder = browserState::submitNewFolder,
+                            onSubmitAdd = {
+                                browserState.submitAdd(
+                                    onSuccess = { added ->
+                                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                        onAdded(added)
+                                    },
+                                    onFailure = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.Reject)
+                                    },
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalFolderHeader(
+    step: LocalFolderStep,
+    busy: Boolean,
+    onBack: () -> Unit,
+    onClose: () -> Unit,
+    onToggleNewFolder: () -> Unit,
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    val browser = remember { ProjectAdding.browserId() }
-    val coroutines = rememberCoroutineScope()
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val haptics = LocalHapticFeedback.current
-    DisposableEffect(scope, browser) {
-        onDispose {
-            (context.applicationContext as? app.lody.android.LodyApplication)?.applicationScope?.launch {
-                service.cancel(scope, browser)
+    val browse = step as? LocalFolderStep.Browse
+    val canSwitchMachine = browse?.canSwitchMachine == true
+    Box(Modifier.fillMaxWidth().padding(horizontal = LodySpacing.sm)) {
+        if (canSwitchMachine) {
+            LodyRoundGlassButton(
+                LodyIcons.Back,
+                stringResource(R.string.chat_back),
+                onClick = onBack,
+                modifier = Modifier.align(Alignment.CenterStart),
+                fillAlpha = LodyOpacity.glassControlFill,
+                enabled = !busy,
+            )
+        } else {
+            LodyRoundGlassButton(
+                LodyIcons.Close,
+                stringResource(R.string.settings_agent_cancel),
+                onClick = onClose,
+                modifier = Modifier.align(Alignment.CenterStart),
+                fillAlpha = LodyOpacity.glassControlFill,
+                enabled = !busy,
+            )
+        }
+        Text(
+            browse?.machine?.name ?: stringResource(R.string.projects_add_local),
+            Modifier.align(Alignment.Center).padding(horizontal = LodySize.controlLg + LodySpacing.md),
+            style = type.headline,
+            color = colors.textPrimary,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(
+            Modifier.align(Alignment.CenterEnd),
+            horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (browse != null && browse.machine.supportsCreateDirectory && browse.machine.selectable) {
+                LodyRoundGlassButton(
+                    LodyIcons.FolderPlus,
+                    stringResource(R.string.projects_local_new_folder),
+                    onClick = onToggleNewFolder,
+                    fillAlpha = LodyOpacity.glassControlFill,
+                    enabled = browse.listing != null && !browse.loading && !busy,
+                )
+            }
+            if (canSwitchMachine) {
+                LodyRoundGlassButton(
+                    LodyIcons.Close,
+                    stringResource(R.string.settings_agent_cancel),
+                    onClick = onClose,
+                    fillAlpha = LodyOpacity.glassControlFill,
+                    enabled = !busy,
+                )
             }
         }
     }
-    var machines by remember { mutableStateOf<List<AddMachine>?>(null) }
-    var machine by remember { mutableStateOf<AddMachine?>(null) }
-    var listing by remember { mutableStateOf<FolderListing?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var adding by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf(false) }
-    var typed by remember { mutableStateOf("") }
-    val readFailed = stringResource(R.string.projects_local_read_failed)
-    val machinesFailed = stringResource(R.string.projects_local_machines_failed)
-    val addFailed = stringResource(R.string.projects_local_add_failed)
+}
 
-    fun open(target: AddMachine, path: String?) {
-        loading = true
-        error = null
-        coroutines.launch {
-            try { listing = service.browse(scope, browser, target.id, path) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { error = readFailed }
-            finally { loading = false }
-        }
-    }
-    LaunchedEffect(Unit) {
-        try {
-            val list = service.machines(scope, browser)
-            machines = list
-            if (list.size == 1) { machine = list[0]; open(list[0], null) } else loading = false
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { error = machinesFailed; loading = false }
-    }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.bgBase) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
-            Text(
-                stringResource(R.string.projects_add_local), style = type.headline, color = colors.textPrimary,
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = LodySpacing.sm),
-            )
-            val current = machine
-            val folder = listing
-            if (current == null) {
-                // Computers first, when there is more than one.
-                LazyColumn(Modifier.weight(1f)) {
-                    items(machines.orEmpty(), key = { it.id }) { item ->
-                        SheetRow(LodyIcons.Machine, item.name, null, chevron = true) { machine = item; open(item, null) }
+@Composable
+private fun MachinePickerContent(
+    step: LocalFolderStep.PickMachine,
+    onRetry: () -> Unit,
+    onPickMachine: (AddMachine) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LodyTheme.colors
+    val type = LodyTheme.typography
+    Box(modifier) {
+        val list = step.machines
+        when {
+            step.loading && list == null -> LodyLoadingIndicator(Modifier.align(Alignment.Center).size(LodySize.controlLg))
+            list.isNullOrEmpty() -> Message(
+                text = step.errorRes?.let { stringResource(it) } ?: stringResource(R.string.projects_local_no_machines),
+            ) {
+                if (step.errorRes != null) {
+                    LodyGlassCapsuleButton(stringResource(R.string.chat_retry), onClick = onRetry)
+                }
+            }
+            else -> LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = LodyLayout.screenPaddingX, vertical = LodySpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+            ) {
+                if (step.ownerBlocked) {
+                    item(key = "owner_notice") {
+                        LodyFormNotice(listOf(stringResource(R.string.projects_local_owner_only_notice)), LodyNoticeTone.Warning)
                     }
                 }
-            } else {
-                // The path bar: up a level, the path (tap to type one), the computer.
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = LodyLayout.screenPaddingX).heightIn(min = LodySize.controlLg),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
-                ) {
-                    val up = stringResource(R.string.projects_local_up)
-                    IconButton(
-                        onClick = { folder?.parent?.let { open(current, it) } },
-                        enabled = folder?.parent != null && !loading,
-                        modifier = Modifier.semantics { contentDescription = up },
-                    ) { Icon(LodyIcons.Back, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.md)) }
-                    if (editing) {
-                        BasicTextField(
-                            typed, { typed = it }, singleLine = true,
-                            textStyle = type.subhead.copy(color = colors.textPrimary), cursorBrush = SolidColor(colors.accentDefault),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                            keyboardActions = KeyboardActions(onGo = { editing = false; typed.trim().takeIf { it.isNotEmpty() }?.let { open(current, it) } }),
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(LodyRadius.md)).background(colors.fillSecondary).padding(LodySpacing.sm),
-                        )
-                    } else {
-                        Text(
-                            folder?.path ?: current.name, style = type.subhead, color = colors.textSecondary, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(LodyRadius.md))
-                                .clickable(enabled = folder != null) { typed = folder?.path.orEmpty(); editing = true }.padding(LodySpacing.sm),
-                        )
-                    }
-                }
-                HorizontalDivider(color = colors.borderSubtle, thickness = androidx.compose.ui.unit.Dp.Hairline)
-                Box(Modifier.weight(1f)) {
-                    when {
-                        loading && folder == null -> app.lody.android.designsystem.LodyLoadingIndicator(Modifier.align(Alignment.Center).size(LodySize.controlLg))
-                        folder != null -> LazyColumn(Modifier.fillMaxSize()) {
-                            if (folder.entries.isEmpty()) item {
-                                Text(stringResource(R.string.projects_local_empty), style = type.subhead, color = colors.textTertiary,
-                                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(LodySpacing.xl))
+                item(key = "machines_card") {
+                    LodyFormSection(header = stringResource(R.string.projects_local_pick_machine)) {
+                        list.forEachIndexed { index, item ->
+                            if (index > 0) HorizontalDivider(color = colors.borderSubtle, thickness = Dp.Hairline)
+                            val subtitle = when {
+                                !item.canAdd -> stringResource(R.string.projects_local_owner_only)
+                                item.online == false -> stringResource(R.string.home_offline)
+                                item.online == true -> stringResource(R.string.projects_local_online)
+                                else -> null
                             }
-                            items(folder.entries, key = { it.path }) { entry ->
-                                SheetRow(LodyIcons.Folder, entry.name, null, chevron = !entry.unreadable, dim = entry.unreadable) {
-                                    if (!entry.unreadable && !loading) open(current, entry.path)
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = LodySize.listRowTwoLine)
+                                    .clickable(enabled = item.selectable || !item.canAdd, role = Role.Button) { onPickMachine(item) }
+                                    .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+                            ) {
+                                Icon(
+                                    machineIcon(CreateSessionModel.machineKind(item.os, item.name)),
+                                    contentDescription = null,
+                                    tint = if (item.selectable) colors.iconSecondary else colors.iconTertiary,
+                                    modifier = Modifier.size(LodyIconSize.md),
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        item.name,
+                                        style = type.body,
+                                        color = if (item.selectable) colors.textPrimary else colors.textTertiary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!subtitle.isNullOrEmpty()) {
+                                        Text(
+                                            subtitle,
+                                            style = type.footnote,
+                                            color = if (item.online == true && item.canAdd) colors.successDefault else colors.textTertiary,
+                                        )
+                                    }
                                 }
-                            }
-                            folder.next?.let { cursor ->
-                                item {
-                                    TextButton(onClick = {
-                                        loading = true
-                                        coroutines.launch {
-                                            try {
-                                                val more = service.browse(scope, browser, current.id, folder.path, cursor)
-                                                val known = folder.entries.map { it.path }.toSet()
-                                                if (listing?.path == folder.path) listing = more.copy(entries = folder.entries + more.entries.filter { it.path !in known })
-                                            } catch (cancelled: CancellationException) { throw cancelled }
-                                            catch (_: Exception) { error = readFailed }
-                                            finally { loading = false }
-                                        }
-                                    }, enabled = !loading, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.projects_local_more)) }
+                                if (!item.canAdd) {
+                                    Icon(LodyIcons.Lock, contentDescription = null, tint = colors.iconTertiary, modifier = Modifier.size(LodyIconSize.sm))
+                                } else if (item.selectable) {
+                                    Icon(LodyIcons.Forward, contentDescription = null, tint = colors.iconTertiary, modifier = Modifier.size(LodyIconSize.sm))
                                 }
                             }
                         }
                     }
                 }
             }
-            error?.let { Text(it, style = type.footnote, color = colors.dangerDefault, modifier = Modifier.padding(horizontal = LodyLayout.screenPaddingX, vertical = LodySpacing.xs)) }
-            // The one action: add the folder that is open.
-            if (current != null) {
-                Button(
-                    onClick = {
-                        listing?.let { target ->
-                            adding = true
-                            error = null
-                            coroutines.launch {
-                                try {
-                                    val project = service.addProject(scope, browser, current.id, target.path)
-                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                    onAddedProject?.invoke(project)
-                                    onAdded(project.name)
-                                } catch (cancelled: CancellationException) { throw cancelled }
-                                catch (_: Exception) { error = addFailed; haptics.performHapticFeedback(HapticFeedbackType.Reject) }
-                                finally { adding = false }
+        }
+    }
+}
+
+@Composable
+private fun PathBar(
+    step: LocalFolderStep.Browse,
+    onNavigateUp: () -> Unit,
+    onStartEdit: () -> Unit,
+    onDraftChange: (String) -> Unit,
+    onCommitEdit: () -> Unit,
+    onPickDrive: (String) -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val type = LodyTheme.typography
+    val busy = step.busy != BrowseBusy.Idle
+    val folder = step.listing
+    val editPanel = step.panel as? BrowsePanel.EditPath
+
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = LodyLayout.screenPaddingX),
+        verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+    ) {
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(LodyRadius.lg))
+                .background(colors.bgRaised)
+                .heightIn(min = LodySize.controlLg)
+                .padding(horizontal = LodySpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+        ) {
+            val upLabel = stringResource(R.string.projects_local_up)
+            IconButton(
+                onClick = onNavigateUp,
+                enabled = folder?.parent != null && !step.loading && !busy,
+                modifier = Modifier.semantics { contentDescription = upLabel },
+            ) {
+                Icon(
+                    LodyIcons.ArrowUp,
+                    contentDescription = null,
+                    tint = if (folder?.parent != null && !step.loading && !busy) colors.iconPrimary else colors.iconTertiary,
+                    modifier = Modifier.size(LodyIconSize.md),
+                )
+            }
+            if (editPanel != null) {
+                val doneLabel = stringResource(R.string.settings_agent_operation_complete)
+                BasicTextField(
+                    value = editPanel.draft,
+                    onValueChange = onDraftChange,
+                    singleLine = true,
+                    textStyle = type.subhead.copy(color = colors.textPrimary),
+                    cursorBrush = SolidColor(colors.accentDefault),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { onCommitEdit() }),
+                    modifier = Modifier.weight(1f).padding(vertical = LodySpacing.sm),
+                    decorationBox = { inner ->
+                        Box {
+                            if (editPanel.draft.isEmpty()) {
+                                Text(stringResource(R.string.projects_local_path_placeholder), style = type.subhead, color = colors.textPlaceholder)
                             }
+                            inner()
                         }
                     },
-                    enabled = listing != null && !loading && !adding,
-                    modifier = Modifier.fillMaxWidth().padding(LodyLayout.screenPaddingX).heightIn(min = LodySize.controlLg),
+                )
+                IconButton(
+                    onClick = onCommitEdit,
+                    enabled = editPanel.draft.isNotBlank() && !busy,
+                    modifier = Modifier.semantics { contentDescription = doneLabel },
                 ) {
-                    if (adding) app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodyIconSize.sm), color = colors.textOnAccent)
-                    else Text(stringResource(R.string.projects_local_add, listing?.path?.substringAfterLast('/')?.substringAfterLast('\\')?.ifEmpty { listing?.path } ?: ""))
+                    Icon(LodyIcons.Check, contentDescription = null, tint = colors.accentFg, modifier = Modifier.size(LodyIconSize.md))
+                }
+            } else {
+                val editLabel = stringResource(R.string.settings_agent_edit)
+                Text(
+                    folder?.path ?: step.machine.name,
+                    style = type.subhead,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                    modifier = Modifier.weight(1f)
+                        .clip(RoundedCornerShape(LodyRadius.md))
+                        .clickable(enabled = folder != null && !step.loading && !busy, onClick = onStartEdit)
+                        .padding(horizontal = LodySpacing.xs, vertical = LodySpacing.sm),
+                )
+                IconButton(
+                    onClick = onStartEdit,
+                    enabled = folder != null && !step.loading && !busy,
+                    modifier = Modifier.semantics { contentDescription = editLabel },
+                ) {
+                    Icon(LodyIcons.Edit, contentDescription = null, tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
                 }
             }
+        }
+
+        // Windows drives selector when multiple drives are available.
+        val drives = step.roots?.drives.orEmpty()
+        if (drives.size > 1) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+            ) {
+                drives.forEach { drive ->
+                    Box(
+                        Modifier.clip(RoundedCornerShape(LodyRadius.md))
+                            .background(colors.bgRaised)
+                            .clickable(enabled = !step.loading && !busy, role = Role.Button) { onPickDrive(drive) }
+                            .padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs),
+                    ) {
+                        Text(drive, style = type.footnote, color = colors.textPrimary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderEntriesList(
+    step: LocalFolderStep.Browse,
+    onRetry: () -> Unit,
+    onOpenEntry: (String) -> Unit,
+    onLoadMore: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LodyTheme.colors
+    val type = LodyTheme.typography
+    val busy = step.busy != BrowseBusy.Idle
+    val folder = step.listing
+
+    Box(modifier) {
+        when {
+            step.loading && folder == null -> LodyLoadingIndicator(Modifier.align(Alignment.Center).size(LodySize.controlLg))
+            step.errorRes != null && folder == null -> Message(stringResource(step.errorRes)) {
+                LodyGlassCapsuleButton(stringResource(R.string.chat_retry), onClick = onRetry)
+            }
+            folder != null -> LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = LodyLayout.screenPaddingX, vertical = LodySpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+            ) {
+                if (folder.entries.isEmpty()) {
+                    item(key = "empty") {
+                        Text(
+                            stringResource(R.string.projects_local_empty),
+                            style = type.subhead,
+                            color = colors.textTertiary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(LodySpacing.xl),
+                        )
+                    }
+                } else {
+                    item(key = "entries_card") {
+                        LodyFormSection {
+                            folder.entries.forEachIndexed { index, entry ->
+                                if (index > 0) HorizontalDivider(color = colors.borderSubtle, thickness = Dp.Hairline)
+                                val entryIcon = when {
+                                    entry.unreadable -> LodyIcons.Lock
+                                    entry.isGit -> LodyIcons.FolderGit
+                                    else -> LodyIcons.Folder
+                                }
+                                val dimmed = entry.unreadable || entry.hidden
+                                Row(
+                                    Modifier.fillMaxWidth().heightIn(min = LodySize.listRow)
+                                        .clickable(enabled = !entry.unreadable && !step.loading && !busy, role = Role.Button) {
+                                            onOpenEntry(entry.path)
+                                        }
+                                        .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+                                ) {
+                                    Icon(
+                                        entryIcon,
+                                        contentDescription = null,
+                                        tint = if (dimmed) colors.iconTertiary else colors.iconSecondary,
+                                        modifier = Modifier.size(LodyIconSize.md),
+                                    )
+                                    Text(
+                                        entry.name,
+                                        style = type.body,
+                                        color = if (dimmed) colors.textTertiary else colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    when {
+                                        entry.registeredProjectId != null -> Text(
+                                            stringResource(R.string.projects_github_added),
+                                            style = type.footnote,
+                                            color = colors.successDefault,
+                                        )
+                                        entry.unreadable -> Icon(
+                                            LodyIcons.Lock,
+                                            contentDescription = null,
+                                            tint = colors.iconTertiary,
+                                            modifier = Modifier.size(LodyIconSize.sm),
+                                        )
+                                        else -> Icon(
+                                            LodyIcons.Forward,
+                                            contentDescription = null,
+                                            tint = colors.iconTertiary,
+                                            modifier = Modifier.size(LodyIconSize.sm),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (folder.next != null) {
+                    item(key = "load_more") {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            LodyGlassCapsuleButton(
+                                text = stringResource(R.string.projects_local_more),
+                                onClick = onLoadMore,
+                                enabled = !step.loading && !step.loadingMore && !busy,
+                                loading = step.loadingMore,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalFolderFooter(
+    step: LocalFolderStep.Browse,
+    onNewFolderNameChange: (String) -> Unit,
+    onCancelNewFolder: () -> Unit,
+    onSubmitNewFolder: () -> Unit,
+    onSubmitAdd: () -> Unit,
+) {
+    val folder = step.listing
+    val creating = step.busy == BrowseBusy.CreatingFolder
+    val adding = step.busy == BrowseBusy.AddingProject
+    val busy = step.busy != BrowseBusy.Idle
+    val newFolderPanel = step.panel as? BrowsePanel.NewFolder
+
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = LodyLayout.screenPaddingX, vertical = LodySpacing.md),
+        verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+    ) {
+        if (newFolderPanel != null && folder != null) {
+            LodyFormSection(header = stringResource(R.string.projects_local_new_folder)) {
+                LodyFormTextField(
+                    value = newFolderPanel.name,
+                    onValueChange = onNewFolderNameChange,
+                    placeholder = stringResource(R.string.projects_local_new_folder_placeholder),
+                    enabled = !creating,
+                    autoFocus = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onSubmitNewFolder() }),
+                )
+            }
+            newFolderPanel.errorRes?.let { LodyFormNotice(listOf(stringResource(it)), LodyNoticeTone.Danger) }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+            ) {
+                LodyGlassCapsuleButton(
+                    text = stringResource(R.string.settings_agent_cancel),
+                    onClick = onCancelNewFolder,
+                    modifier = Modifier.weight(1f),
+                    enabled = !creating,
+                )
+                LodyGlassCapsuleButton(
+                    text = stringResource(R.string.projects_local_new_folder_create),
+                    onClick = onSubmitNewFolder,
+                    modifier = Modifier.weight(1f),
+                    enabled = newFolderPanel.name.isNotBlank() && !creating,
+                    loading = creating,
+                )
+            }
+        }
+
+        if (step.panel == BrowsePanel.ConfirmHome) {
+            LodyFormNotice(listOf(stringResource(R.string.projects_local_home_warning)), LodyNoticeTone.Warning)
+        }
+
+        step.errorRes?.takeIf { folder != null }?.let {
+            LodyFormNotice(listOf(stringResource(it)), LodyNoticeTone.Danger)
+        }
+
+        if (newFolderPanel == null) {
+            val folderDisplayName = folder?.path?.trimEnd('/', '\\')?.substringAfterLast('/')?.substringAfterLast('\\')
+                ?.ifEmpty { folder.path } ?: ""
+            LodyGlassCapsuleButton(
+                text = if (step.panel == BrowsePanel.ConfirmHome) {
+                    stringResource(R.string.projects_local_home_confirm)
+                } else {
+                    stringResource(R.string.projects_local_add, folderDisplayName)
+                },
+                onClick = onSubmitAdd,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = folder != null && !step.loading && !busy && step.panel !is BrowsePanel.EditPath,
+                loading = adding,
+            )
         }
     }
 }
@@ -351,7 +736,7 @@ fun GitHubRepoSheet(service: ProjectAdding, scope: RuntimeScope, onDismiss: () -
             Box(Modifier.weight(1f)) {
                 when {
                     failed -> Message(stringResource(R.string.projects_github_load_failed)) { TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.chat_retry)) } }
-                    current == null -> app.lody.android.designsystem.LodyLoadingIndicator(Modifier.align(Alignment.Center).size(LodySize.controlLg))
+                    current == null -> LodyLoadingIndicator(Modifier.align(Alignment.Center).size(LodySize.controlLg))
                     current.repositories.isNullOrEmpty() -> Message(stringResource(if (current.canManage) R.string.projects_github_none else R.string.projects_github_none_member)) {
                         if (current.canManage) TextButton(onClick = install) { Text(stringResource(R.string.projects_github_install)) }
                     }
@@ -421,23 +806,5 @@ private fun BoxScope.Message(text: String, action: @Composable () -> Unit) {
     Column(Modifier.align(Alignment.Center).padding(LodySpacing.xl), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(LodySpacing.md)) {
         Text(text, style = LodyTheme.typography.body, color = LodyTheme.colors.textSecondary, textAlign = TextAlign.Center)
         action()
-    }
-}
-
-@Composable
-private fun SheetRow(icon: ImageVector, title: String, subtitle: String?, chevron: Boolean, dim: Boolean = false, onClick: () -> Unit) {
-    val colors = LodyTheme.colors
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = LodySize.listRow).clickable(enabled = !dim, role = Role.Button, onClick = onClick)
-            .padding(horizontal = LodyLayout.screenPaddingX),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
-    ) {
-        Icon(icon, contentDescription = null, tint = if (dim) colors.iconTertiary else colors.iconSecondary, modifier = Modifier.size(LodyIconSize.md))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = LodyTheme.typography.body, color = if (dim) colors.textTertiary else colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!subtitle.isNullOrEmpty()) Text(subtitle, style = LodyTheme.typography.footnote, color = colors.textTertiary)
-        }
-        if (chevron) Icon(LodyIcons.Forward, contentDescription = null, tint = colors.iconTertiary, modifier = Modifier.size(LodyIconSize.sm))
     }
 }

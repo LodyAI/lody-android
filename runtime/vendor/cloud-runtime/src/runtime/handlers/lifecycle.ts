@@ -210,6 +210,7 @@ export function registerLifecycle(ctx: RuntimeContext) {
         stopSessions();
         resetSharedRpcReplies();
         ctx.closeTodayPages?.();
+        ctx.cancelLocalProjectBrowsers?.();
         state.workspaceReplica = undefined;
         state.pinSections = { sections: [], loaded: false };
       }
