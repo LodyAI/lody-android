@@ -113,8 +113,8 @@ test('the local branch page comes from the injected machine channel',async()=>{
 test('runtime projection preserves capabilities for providers of one agent type',async()=>{
  const {readFile}=await import('node:fs/promises'),{transform}=await import('esbuild'),vm=await import('node:vm');
  const source=(await readFile(new URL('../vendor/cloud-runtime/src/runtime/create-session.ts',import.meta.url),'utf8'));
- const code=(await transform(source.slice(source.indexOf('function metadataAgents('),source.indexOf('const attempted =')).replace('export function','function'),{loader:'ts'})).code;
- const context={crypto,projectRows:()=>({projects:[]}),isThoughtLevel:()=>false,validConfigValue:()=>false};vm.runInNewContext(code+';globalThis.options=creationOptions',context);
+ const code=(await transform(source.slice(source.indexOf('function metadataAgents('),source.indexOf('const attempted =')).replaceAll('export function','function'),{loader:'ts'})).code;
+ const context={crypto,projectRows:()=>({projects:[]}),isThoughtLevel:()=>false,validConfigValue:()=>false,isSensitiveConfigOptionKey:()=>false};vm.runInNewContext(code+';globalThis.options=creationOptions',context);
  const rows=['a','b'].map(id=>({key:['acpCapability',id],value:{cliType:'builtin',agentType:'codex',models:[{modelId:id,name:id}],fetchedAt:1}}));
  const result=context.options(undefined,{scan:()=>[]},new Map([['m',{scan:()=>rows,get:()=>undefined}]]));assert.equal(result.capabilities.length,2);assert.equal(result.capabilities[0].agentConfigId,'a');assert.equal(result.capabilities[1].models[0].id,'b');
 });
@@ -122,8 +122,8 @@ test('runtime projection preserves capabilities for providers of one agent type'
 test('legacy capability keys preserve all builtin agent types',async()=>{
  const {readFile}=await import('node:fs/promises'),{transform}=await import('esbuild'),vm=await import('node:vm');
  const source=(await readFile(new URL('../vendor/cloud-runtime/src/runtime/create-session.ts',import.meta.url),'utf8'));
- const code=(await transform(source.slice(source.indexOf('function metadataAgents('),source.indexOf('const attempted =')).replace('export function','function'),{loader:'ts'})).code;
- const context={crypto,projectRows:()=>({projects:[]}),isThoughtLevel:()=>false,validConfigValue:()=>false};vm.runInNewContext(code+';globalThis.options=creationOptions',context);
+ const code=(await transform(source.slice(source.indexOf('function metadataAgents('),source.indexOf('const attempted =')).replaceAll('export function','function'),{loader:'ts'})).code;
+ const context={crypto,projectRows:()=>({projects:[]}),isThoughtLevel:()=>false,validConfigValue:()=>false,isSensitiveConfigOptionKey:()=>false};vm.runInNewContext(code+';globalThis.options=creationOptions',context);
  const rows=['grok','codex'].map(id=>({key:['acpCapability','builtin',id],value:{cliType:'builtin',agentType:id,models:[{modelId:id,name:id}],fetchedAt:1}}));
  const result=context.options(undefined,{scan:()=>[]},new Map([['m',{scan:()=>rows,get:()=>undefined}]]));assert.equal(result.capabilities.length,2);assert.equal(result.capabilities[0].agentConfigId,undefined);assert.equal(result.capabilities[0].agentType,'grok');assert.equal(result.capabilities[1].models[0].id,'codex');
 });

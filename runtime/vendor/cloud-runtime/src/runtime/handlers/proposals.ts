@@ -31,7 +31,7 @@ import { roleSettings } from '../role-settings';
 import { scheduleRepository, scheduleStreams } from '../schedules';
 import { openSettings } from '../settings';
 import { noticeAt, readyHistory, writeNoticeMeta } from '../session';
-import type { RuntimeContext } from './context.ts';
+import { syncWorkspaceReplica, type RuntimeContext } from './context.ts';
 import { ruleOf, scheduleMachine, triggerOf } from './schedules.ts';
 
 type Decision = 'accept' | 'dismiss';
@@ -176,15 +176,8 @@ export function registerProposals(ctx: RuntimeContext) {
     const signal = AbortSignal.timeout(35000);
     const machines = healthyMachines();
     const syncWorkspace = {
-      onWritten: (written: Flock, created: boolean) => {
-        const live = state.workspaceReplica;
-        if (created || live?.missing) {
-          ctx.refreshWorkspace();
-          return;
-        }
-        if (live && live.synced && !live.missing)
-          live.flock.importFile(written.exportFile());
-      },
+      onWritten: (written: Flock, created: boolean) =>
+        syncWorkspaceReplica(ctx, written, created),
     };
     const list = await roleSettings(
       { workspaceId, action: 'list' },
@@ -214,10 +207,12 @@ export function registerProposals(ctx: RuntimeContext) {
             promptPrefix: (proposal.fields.promptPrefix ?? '').trim(),
             visibility: 'private',
           },
-          target: {
-            machineId: proposal.machineId!,
-            agentConfigId: proposal.agentConfigId!,
-          },
+          targets: [
+            {
+              machineId: proposal.machineId!,
+              agentConfigId: proposal.agentConfigId!,
+            },
+          ],
         },
         userId,
         meta,
