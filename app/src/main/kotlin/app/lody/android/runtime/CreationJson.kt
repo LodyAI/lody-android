@@ -194,13 +194,11 @@ internal object CreationJson {
             role.getString("id"), role.getString("name"),
             role.optString("emoji").ifBlank { "🪼" }, role.optInt("revision", 1),
             role.optJSONArray("targets").objects().map { target ->
-                val run = target.optJSONObject("runConfig")
-                val options = run?.optJSONObject("configOptionValues")?.let { values ->
-                    values.keys().asSequence().mapNotNull { key -> (values.get(key) as? String ?: values.get(key) as? Boolean)?.let { key to it } }.toMap()
-                }.orEmpty()
                 AgentRoleTarget(
-                    target.getString("machineId"), target.getString("agentConfigId"), target.optString("state", "configured"),
-                    RoleRunConfig(run?.optString("modelId")?.ifBlank { null }, run?.optString("modeId")?.ifBlank { null }, options),
+                    target.getString("machineId"),
+                    target.getString("agentConfigId"),
+                    target.optString("state", "configured"),
+                    RoleRunConfigJson.decode(target.optJSONObject("runConfig")),
                 )
             },
         )
@@ -210,11 +208,7 @@ internal object CreationJson {
         JSONObject().put("id", role.id).put("name", role.name).put("emoji", role.emoji).put("revision", role.revision)
             .put("targets", JSONArray(role.targets.map { target ->
                 JSONObject().put("machineId", target.machineId).put("agentConfigId", target.agentConfigId).put("state", target.state)
-                    .put("runConfig", JSONObject().apply {
-                        target.runConfig.modelId?.let { put("modelId", it) }
-                        target.runConfig.modeId?.let { put("modeId", it) }
-                        if (target.runConfig.options.isNotEmpty()) put("configOptionValues", JSONObject(target.runConfig.options))
-                    })
+                    .put("runConfig", RoleRunConfigJson.encode(target.runConfig) ?: JSONObject())
             }))
     }))
 

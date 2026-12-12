@@ -1032,6 +1032,26 @@
     ],
     "note": "Mirrors enhanced localProjects directory browser protocol from companion lody-ios cloud-runtime changes: tightens LocalProjectsParams/LocalProjectsResult schemas, adds roots (`local-project/list-roots`) and createDirectory (`local-project/create-directory`) actions, enriches machine listings with os/online/supportsCreateDirectory/canAdd, enriches directory entries with isGit/hidden/registeredProjectId, scopes readiness and write serialization per machine, stages project registration and standaloneVisible promotion through stageFlockAppend, throws ContractError directly, and cancels active browsers on scope change (selective 1-line hook mirrored into context.ts and lifecycle.ts while keeping unrelated E2EE Roost hunks outside this snapshot). Dependencies and licenses are unchanged."
   },
+  "agentRoleFullConfig": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "41fa5728a7172af637a167ed6560d1b5b6225846",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/381",
+    "files": [
+      "src/contract/settings.ts",
+      "src/models/agent-roles.ts",
+      "src/models/send.ts",
+      "src/protocol/agent-roles.ts",
+      "src/protocol/config-options.ts",
+      "src/runtime/agent-roles.ts",
+      "src/runtime/create-session.ts",
+      "src/runtime/handlers/context.ts",
+      "src/runtime/handlers/projects.ts",
+      "src/runtime/handlers/proposals.ts",
+      "src/runtime/handlers/settings.ts",
+      "src/runtime/role-settings.ts"
+    ],
+    "note": "Mirrors full Agent Role authoring and cloud-runtime simplification from companion lody-ios#381: parameterizes isSensitiveOption through creationOptions/sanitizeConfigOptionValues (eliminating sanitizeCapabilityForRole and fixing sensitive-only sessionDefaults leakage), narrows ConfigOption to a discriminated union, removes legacy target/targetChanges save paths, extracts shared waitCatchUp/waitForMetaAndMachines/syncWorkspaceReplica in handlers/context.ts (selectively mirroring context.ts, create-session.ts, and proposals.ts while keeping unrelated E2EE Roost hunks outside this snapshot), and emits named AgentRoleRunConfig/AgentRoleTargetInput schemas. Dependencies and licenses are unchanged."
+  },
   "sessionAgentSwitch": {
     "repository": "LodyAI/lody-ios",
     "commit": "7226450be99b29481004e676ff2b6df1e674a6bd",

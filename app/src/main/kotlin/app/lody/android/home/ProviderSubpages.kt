@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lody.android.R
@@ -235,26 +236,31 @@ internal fun ProviderTitleGenScreen(
     }
 }
 
-// MARK: - Level 3: Custom Prompt
+// MARK: - Level 3: Shared Prompt Editor
 
 @Composable
-internal fun ProviderPromptScreen(
-    draft: ProviderDraftState,
+internal fun SettingsPromptEditorPage(
+    title: String,
+    value: String,
+    placeholder: String,
     editable: Boolean,
+    limit: Int = 32000,
+    showCounter: Boolean = false,
+    onValueChange: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val colors = LodyTheme.colors
     val clipboard = LocalClipboardManager.current
-    val hasText = draft.prompt.isNotBlank()
+    val hasText = value.isNotBlank()
     ProviderSubpageScaffold(
-        title = stringResource(R.string.settings_agent_custom_prompt),
+        title = title,
         onBack = onBack,
         actions = {
             if (hasText) {
                 LodyRoundGlassButton(
                     icon = LodyIcons.Copy,
                     contentDescription = stringResource(R.string.chat_image_copy),
-                    onClick = { clipboard.setText(AnnotatedString(draft.prompt)) },
+                    onClick = { clipboard.setText(AnnotatedString(value)) },
                     visualSize = LodySize.controlMd,
                     fillAlpha = LodyOpacity.glassControlFill,
                 )
@@ -263,7 +269,7 @@ internal fun ProviderPromptScreen(
                 LodyRoundGlassButton(
                     icon = LodyIcons.Trash,
                     contentDescription = stringResource(R.string.settings_agent_clear),
-                    onClick = { draft.prompt = "" },
+                    onClick = { onValueChange("") },
                     visualSize = LodySize.controlMd,
                     fillAlpha = LodyOpacity.glassControlFill,
                 )
@@ -275,7 +281,8 @@ internal fun ProviderPromptScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .imePadding()
-                .padding(LodyLayout.screenPaddingX),
+                .padding(horizontal = LodyLayout.screenPaddingX, vertical = LodySpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
         ) {
             Box(
                 Modifier
@@ -285,24 +292,52 @@ internal fun ProviderPromptScreen(
                     .background(colors.bgRaised)
                     .padding(LodySpacing.lg),
             ) {
-                if (draft.prompt.isEmpty()) {
+                if (value.isEmpty()) {
                     Text(
-                        stringResource(R.string.settings_agent_optional),
+                        placeholder,
                         style = LodyTheme.typography.body,
                         color = colors.textPlaceholder,
                     )
                 }
                 BasicTextField(
-                    value = draft.prompt,
-                    onValueChange = { if (it.length <= 32000) draft.prompt = it },
+                    value = value,
+                    onValueChange = { if (it.length <= limit) onValueChange(it) },
                     enabled = editable,
                     textStyle = LodyTheme.typography.body.copy(color = if (editable) colors.textPrimary else colors.textSecondary),
                     cursorBrush = SolidColor(colors.accentFg),
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+            if (showCounter) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = LodySpacing.xs),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Text(
+                        "${value.length} / ${"%,d".format(limit)}",
+                        style = LodyTheme.typography.caption.copy(fontFamily = FontFamily.Monospace),
+                        color = colors.textTertiary,
+                    )
+                }
+            }
         }
     }
+}
+
+@Composable
+internal fun ProviderPromptScreen(
+    draft: ProviderDraftState,
+    editable: Boolean,
+    onBack: () -> Unit,
+) {
+    SettingsPromptEditorPage(
+        title = stringResource(R.string.settings_agent_custom_prompt),
+        value = draft.prompt,
+        placeholder = stringResource(R.string.settings_agent_optional),
+        editable = editable,
+        onValueChange = { draft.prompt = it },
+        onBack = onBack,
+    )
 }
 
 // MARK: - Level 3 & 4: Environment Variables
