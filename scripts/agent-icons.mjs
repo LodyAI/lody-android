@@ -37,9 +37,33 @@ function transform(value) {
   return [m[0], m[3], m[4], m[5]];
 }
 
+// SVG allows packed arc flags and coordinates (e.g. "110" means "1 1 0").
+// VectorDrawable reads numbers, so separate both flags in every repeated arc.
+function expandArcFlags(path) {
+  return path.replace(/(a)([^a-df-z]*)/gi, (_, command, args) => {
+    const number = /[\s,]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/y;
+    const flag = /[\s,]*([01])/y;
+    let expanded = '';
+    let offset = 0;
+    const data = args.trimEnd();
+    while (offset < data.length) {
+      for (const [index, token] of [number, number, number, flag, flag, number, number].entries()) {
+        token.lastIndex = offset;
+        const match = token.exec(data);
+        if (!match) throw Error('Invalid SVG arc: ' + command + args);
+        // Keep existing separators so unrelated icons stay byte-identical.
+        if ((index === 4 || index === 5) && /^[\d.]/.test(match[0])) expanded += ' ';
+        expanded += match[0];
+        offset = token.lastIndex;
+      }
+    }
+    return command + expanded + args.slice(data.length);
+  });
+}
+
 function geometry(name, a) {
   switch (name) {
-    case 'path': return a.d;
+    case 'path': return expandArcFlags(a.d);
     case 'circle': case 'ellipse': {
       const cx = num(a.cx), cy = num(a.cy), rx = num(a.rx ?? a.r), ry = num(a.ry ?? a.r);
       return `M${fmt(cx - rx)},${fmt(cy)}a${fmt(rx)},${fmt(ry)} 0 1,0 ${fmt(2 * rx)},0a${fmt(rx)},${fmt(ry)} 0 1,0 ${fmt(-2 * rx)},0Z`;
