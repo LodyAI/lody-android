@@ -136,6 +136,7 @@ export function contractBridge(runtime, emit) {
   mentionCatalog:args=>invoke('mentionCatalog',args),
   // Add a local folder as a project: list computers, browse a computer's folders, register one.
   localProjects:args=>invoke('localProjects',args),
+  projectSettings:args=>invoke('projectSettings',args),
   // Prompt shortcuts: the readable index and one body (for writing a chosen shortcut into the composer).
   promptShortcuts:args=>invoke('promptShortcuts',args),
   // Multi-repository projects for the new-chat picker.
