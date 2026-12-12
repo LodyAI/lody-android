@@ -132,6 +132,7 @@ class SessionOutbox internal constructor(
         val agentConfigId: String?,
         val mcpServerIds: List<String>? = null,
         val persist: Boolean,
+        val switchAgent: Boolean = false,
         val phase: String = "waiting",
         val reason: String? = null,
         val rpcAccepted: Boolean? = null,
@@ -752,8 +753,8 @@ class SessionOutbox internal constructor(
             return
         }
         val latestFg = foregrounds[k] ?: fg
-        val guide = latestFg?.sendsAsGuide == true
-        val queue = latestFg?.sendsAsQueue == true
+        val guide = !record.switchAgent && latestFg?.sendsAsGuide == true
+        val queue = latestFg?.sendsAsQueue == true || (record.switchAgent && latestFg?.sendsAsGuide == true)
         dispatchEvents.tryEmit(Dispatched(scope, sessionId, record.turnId, guide = guide, queue = queue))
         val request = SendTextRequest(
             sessionId = sessionId,
@@ -768,6 +769,7 @@ class SessionOutbox internal constructor(
             attachments = record.attachmentBlocks.ifEmpty { blocks },
             role = record.role,
             agentConfigId = record.agentConfigId,
+            switchAgent = record.switchAgent,
             guide = guide,
             quotes = record.quotes,
             mcpServerIds = record.mcpServerIds,
@@ -925,6 +927,7 @@ class SessionOutbox internal constructor(
         put("machineId", record.machineId)
         put("cliType", record.cliType)
         put("agentType", record.agentType)
+        if (record.switchAgent) put("switchAgent", true)
         if (record.resume != null) put("resume", record.resume)
         val rc = record.runConfig
         rc.model.valueOrNull?.let { put("modelId", it) }
@@ -1078,6 +1081,7 @@ class SessionOutbox internal constructor(
             machineId = machineId,
             cliType = cliType,
             agentType = agentType,
+            switchAgent = json.optBoolean("switchAgent", false),
             resume = (json.opt("resume") as? String)?.takeIf { it.isNotBlank() },
             runConfig = runConfig,
             role = role,

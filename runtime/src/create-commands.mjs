@@ -191,6 +191,12 @@ export function createCommands(runtime, sendTurn, identity, machineRpc) {
     if(typeof input[key]!=='string' || !input[key] || input[key].length>128)throw Error('invalid_send');
     choice[field]=input[key];
    }
+   if(input.switchAgentConfigId!==undefined) {
+    const target=(await options(null)).agents.find(a=>a.id===input.switchAgentConfigId && a.machineId===input.machineId && a.cliType===input.cliType && a.agentType===input.agentType);
+    if(!target)return {state:'not_sent',reason:'session_not_ready'};
+    choice.switchAgentConfigId=target.id;
+    choice.agentConfigId=target.id;
+   }
    // The turn's Agent Role (web session composer): an id runs as that Role, bound to the
    // conversation's own agent config; null is an explicit None; absent inherits the latest turn's.
    if(input.agentRoleId!==undefined && input.agentRoleId!==null) {

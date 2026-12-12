@@ -132,9 +132,9 @@ class SessionRolesTest {
         assertNull(SessionRoles.active(draftRoles, SessionRoles.Pick.Role("x"), null, "a1", SessionRoles.Choice(null, null, null, emptyMap())))
         assertEquals("x", SessionRoles.active(draftRoles, SessionRoles.Pick.Role("x"), null, "a2", SessionRoles.Choice(null, null, null, emptyMap()))?.role?.id)
 
-        // Unsent draft Tab lists every online agent on the computer; existing conversations stay locked to one.
+        // An unlocked picker lists online agents. Unsupported conversations stay locked to one.
         val draftOptions = sessionAgentPickerOptions(
-            isDraftTab = true,
+            selectable = true,
             machineAgents = machineAgents,
             currentAgentId = "a1",
             fallbackName = "Codex",
@@ -147,7 +147,7 @@ class SessionRolesTest {
 
         // If the inherited parent agent is offline while other agents on the machine are online, keep it shown as disabled selected alongside switchable online agents.
         val offlineParentOptions = sessionAgentPickerOptions(
-            isDraftTab = true,
+            selectable = true,
             machineAgents = listOf(claude),
             currentAgentId = "a1",
             fallbackName = "Codex",
@@ -159,7 +159,7 @@ class SessionRolesTest {
         assertTrue(!offlineParentOptions[1].selected && !offlineParentOptions[1].disabled)
 
         val lockedOptions = sessionAgentPickerOptions(
-            isDraftTab = false,
+            selectable = false,
             machineAgents = machineAgents,
             currentAgentId = "a1",
             fallbackName = "Codex",

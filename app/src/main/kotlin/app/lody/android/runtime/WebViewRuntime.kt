@@ -464,7 +464,8 @@ internal fun encodeSendTextPayload(request: SendTextRequest, billing: JSONObject
         .put("queue", request.queue)
         .put("guide", request.guide)
         .apply {
-            request.resume?.let { put("resume", it) }
+            if (request.switchAgent) put("switchAgentConfigId", requireNotNull(request.agentConfigId))
+            else request.resume?.let { put("resume", it) }
             val runConfig = request.runConfig
             when (val model = runConfig.model) {
                 FieldUpdate.Inherit -> Unit

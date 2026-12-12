@@ -2106,4 +2106,8 @@
     <string name="home_batch_confirm">¿Eliminar las conversaciones seleccionadas (%1$d) y sus pestañas? No se puede deshacer.</string>
     <string name="home_batch_failed">No se pudo confirmar la eliminación de %1$d. Revisa la lista antes de volver a intentarlo.</string>
     <string name="home_batch_worktree">Si esta sesión usa un worktree separado, su directorio también se eliminará de la máquina. Guarda primero cualquier cambio que necesites.</string>
+    <string name="session_switch_title">Cambiar a %1$s en el próximo envío</string>
+    <string name="session_switch_message">Puede perderse parte del contexto. Se restablecen el modelo y los permisos. La primera respuesta puede consumir más tokens.</string>
+    <string name="session_switch_revert">Deshacer cambio</string>
+    <string name="session_switch_warning">Detalles del cambio de agente</string>
 </resources>

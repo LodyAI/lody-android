@@ -717,6 +717,7 @@ data class SendTextRequest(
     val role: RoleSend = RoleSend.Inherit,
     /** The session's own Agent Config, which a Role must be bound to. */
     val agentConfigId: String? = null,
+    val switchAgent: Boolean = false,
     /** Steer the running reply instead of queueing (the "Guide" preference, when the agent can steer). */
     val guide: Boolean = false,
     /** Quote cards, in order; the runtime appends them after [text] in the Web wire format. */
@@ -753,6 +754,7 @@ data class RunChoice(
     val configOptionValues: Map<String, Any> = emptyMap(),
     val agentRoleId: String? = null, val roleKnown: Boolean = false,
     val mcpServerIds: List<String>? = null,
+    val pendingAgentConfigId: String? = null,
 )
 
 /** One workspace MCP server listed for the composer's `+` picker (secrets never cross the bridge). */

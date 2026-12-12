@@ -273,6 +273,12 @@ class SessionComposerConfigTest {
         val untouched = SessionComposerConfig.buildSendConfig(SessionComposerEdits(), null, codexCapability)
         assertFalse(untouched.hasOverrides)
         val untouchedWire = encodeSendTextPayload(sendRequest(untouched))
+        assertFalse(untouchedWire.has("switchAgentConfigId"))
+        val switchWire = encodeSendTextPayload(sendRequest(untouched).copy(
+            switchAgent = true, agentConfigId = "codex-work", resume = "old-runtime",
+        ))
+        assertEquals("codex-work", switchWire.getString("switchAgentConfigId"))
+        assertFalse(switchWire.has("resume"))
         assertFalse(untouchedWire.has("modelId"))
         assertFalse(untouchedWire.has("effort"))
         assertFalse(untouchedWire.has("modeId"))
