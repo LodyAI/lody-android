@@ -1037,6 +1037,11 @@ class HomeActivity : ComponentActivity() {
                                 scope = workspace?.let { RuntimeScope(user.id, it.id) },
                                 onOpenSession = { id -> openConversation(id) },
                                 statusView = statusView,
+                                onDeleteArchive = { scope, id, ids ->
+                                    val removed = repository.delete(scope, id, ids)
+                                    app.sessionOutbox.dismiss(scope, removed.toSet())
+                                    check(removed.toSet() == ids.toSet())
+                                },
                                 onSetArchived = workspace?.let { selected ->
                                     val write: suspend (String, Boolean) -> Unit = { id, archived -> repository.setArchived(RuntimeScope(user.id, selected.id), id, archived) }
                                     write

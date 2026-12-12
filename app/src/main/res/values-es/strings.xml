@@ -2098,4 +2098,12 @@
     <string name="projects_local_new_folder_invalid_path">La carpeta principal o el nombre no están disponibles. Actualiza o elige otra carpeta.</string>
     <string name="projects_local_new_folder_offline">No se pudo confirmar la creación. Vuelve a conectarte y actualiza la carpeta principal antes de reintentar.</string>
     <string name="projects_local_new_folder_failed">No se pudo crear la carpeta. Inténtalo de nuevo.</string>
+    <string name="home_batch_select">Seleccionar</string>
+    <string name="home_batch_all">Seleccionar todo</string>
+    <string name="home_batch_none">Desmarcar todo</string>
+    <string name="home_batch_count">Selección: %1$d</string>
+    <string name="home_batch_delete">Eliminar</string>
+    <string name="home_batch_confirm">¿Eliminar las conversaciones seleccionadas (%1$d) y sus pestañas? No se puede deshacer.</string>
+    <string name="home_batch_failed">No se pudo confirmar la eliminación de %1$d. Revisa la lista antes de volver a intentarlo.</string>
+    <string name="home_batch_worktree">Si esta sesión usa un worktree separado, su directorio también se eliminará de la máquina. Guarda primero cualquier cambio que necesites.</string>
 </resources>

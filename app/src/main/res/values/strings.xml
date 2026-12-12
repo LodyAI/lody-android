@@ -2085,4 +2085,12 @@
     <string name="projects_local_new_folder_invalid_path">The parent folder or name is unavailable. Refresh or choose another folder.</string>
     <string name="projects_local_new_folder_offline">Can’t confirm creation. Reconnect and refresh the parent folder before retrying.</string>
     <string name="projects_local_new_folder_failed">Couldn’t create the folder. Try again.</string>
+    <string name="home_batch_select">Select</string>
+    <string name="home_batch_all">Select All</string>
+    <string name="home_batch_none">Deselect All</string>
+    <string name="home_batch_count">%1$d selected</string>
+    <string name="home_batch_delete">Delete</string>
+    <string name="home_batch_confirm">Delete the selected conversations (%1$d) and their tabs? This can’t be undone.</string>
+    <string name="home_batch_failed">Couldn’t confirm deletion for %1$d. Check the list before trying again.</string>
+    <string name="home_batch_worktree">If this session uses a separate worktree, its directory will also be removed from the machine. Save any changes you need first.</string>
 </resources>

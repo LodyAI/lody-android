@@ -2098,4 +2098,12 @@
     <string name="projects_local_new_folder_invalid_path">Le dossier parent ou le nom est indisponible. Actualisez ou choisissez un autre dossier.</string>
     <string name="projects_local_new_folder_offline">Impossible de confirmer la création. Reconnectez-vous et actualisez le dossier parent avant de réessayer.</string>
     <string name="projects_local_new_folder_failed">Impossible de créer le dossier. Réessayez.</string>
+    <string name="home_batch_select">Sélectionner</string>
+    <string name="home_batch_all">Tout sélectionner</string>
+    <string name="home_batch_none">Tout désélectionner</string>
+    <string name="home_batch_count">Sélection : %1$d</string>
+    <string name="home_batch_delete">Supprimer</string>
+    <string name="home_batch_confirm">Supprimer les conversations sélectionnées (%1$d) et leurs onglets ? Cette action est irréversible.</string>
+    <string name="home_batch_failed">Suppression non confirmée pour %1$d éléments. Vérifiez la liste avant de réessayer.</string>
+    <string name="home_batch_worktree">Si cette session utilise un worktree séparé, son répertoire sera également supprimé de la machine. Enregistrez d’abord les modifications dont vous avez besoin.</string>
 </resources>

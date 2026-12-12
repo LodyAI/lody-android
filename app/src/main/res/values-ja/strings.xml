@@ -2029,4 +2029,12 @@
     <string name="projects_local_new_folder_invalid_path">親フォルダまたは名前が利用できません。更新するか別のフォルダを選択してください。</string>
     <string name="projects_local_new_folder_offline">作成を確認できませんでした。再接続して親フォルダを更新してからもう一度お試しください。</string>
     <string name="projects_local_new_folder_failed">フォルダを作成できませんでした。もう一度お試しください。</string>
+    <string name="home_batch_select">選択</string>
+    <string name="home_batch_all">すべて選択</string>
+    <string name="home_batch_none">選択解除</string>
+    <string name="home_batch_count">%1$d件を選択中</string>
+    <string name="home_batch_delete">削除</string>
+    <string name="home_batch_confirm">選択した会話（%1$d件）とそのタブを削除しますか？取り消せません。</string>
+    <string name="home_batch_failed">%1$d件の削除を確認できませんでした。リストを確認してから再試行してください。</string>
+    <string name="home_batch_worktree">このセッションが別のworktreeを使用している場合、そのディレクトリもマシンから削除されます。必要な変更は先に保存してください。</string>
 </resources>
