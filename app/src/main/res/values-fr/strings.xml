@@ -443,6 +443,11 @@
     <string name="files_truncated">Seuls les 2 000 premiers éléments sont affichés.</string>
     <string name="files_markdown_only">Seuls les fichiers Markdown, HTML et images peuvent être prévisualisés pour le moment.</string>
     <string name="files_error_too_large">Ce fichier est trop volumineux pour être prévisualisé.</string>
+    <string name="files_error_paid_plan_required">Un forfait payant est requis pour télécharger des fichiers de plus de 5 Mo.</string>
+    <string name="files_error_file_changed">Le fichier a été modifié pendant le téléchargement. Veuillez le rouvrir.</string>
+    <string name="files_video_tap_to_play">Touchez pour charger et lire la vidéo</string>
+    <string name="files_binary_unavailable">Ce fichier ne peut pas être prévisualisé ici. Ouvrez-le dans une autre application, enregistrez-le ou partagez-le.</string>
+    <string name="files_open_with">Ouvrir avec\u2026</string>
     <string name="files_error_not_found">Ce fichier n\'existe plus.</string>
     <string name="files_error_permission">L\'ordinateur n\'autorise pas la lecture de ce fichier.</string>
     <string name="files_error_path">Pour des raisons de sécurité, ce chemin sensible ne peut pas être prévisualisé.</string>

@@ -419,6 +419,21 @@ internal object RuntimeProtocol {
         }
     }
 
+    /** Upstream `readFileChunk`: one 512 KiB base64 chunk with revision/size metadata, or error code. */
+    fun fileChunk(json: JSONObject, requested: String): FileChunk {
+        val path = json.optString("path").ifBlank { requested }
+        if (json.optString("status") != "ok") {
+            return FileChunk.Failed(path, json.optString("code").ifBlank { "read_failed" })
+        }
+        val revision = json.optString("revision")
+        val sizeBytes = (json.opt("sizeBytes") as? Number)?.toLong() ?: -1L
+        val offset = (json.opt("offset") as? Number)?.toLong() ?: -1L
+        if (revision.isBlank() || sizeBytes < 0L || offset < 0L || !json.has("data")) {
+            return FileChunk.Failed(path, "decode_error")
+        }
+        return FileChunk.Ok(path, revision, sizeBytes, offset, json.optString("data"))
+    }
+
     /** Upstream `conversationShareMessages`: persisted prose turns and caption metadata. */
     fun conversationShare(json: JSONObject): ConversationShareData {
         val items = json.optJSONArray("messages")?.objects().orEmpty().mapNotNull { item ->

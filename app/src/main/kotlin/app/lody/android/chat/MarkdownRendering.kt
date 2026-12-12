@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -551,8 +552,18 @@ internal fun lodyMarkdownDimens(): MarkdownDimens = markdownDimens(
 
 @Composable
 private fun LodyCachedMarkdownParagraph(model: MarkdownComponentModel) {
+    if (remember(model.content, model.node) { model.node.containsInlineMedia(model.content) }) {
+        LodyMarkdownParagraphWithMedia(model.content, model.node, style = model.typography.paragraph)
+        return
+    }
     if (remember(model.node) { model.node.containsImage() }) {
-        MarkdownParagraph(model.content, model.node, style = model.typography.paragraph)
+        // Non-media `![alt](file)` nodes are rendered as inline file hyperlinks by our annotator.
+        LodyCachedMarkdownText(
+            content = model.content,
+            node = model.node,
+            style = model.typography.paragraph,
+            isHeading = false,
+        )
         return
     }
     LodyCachedMarkdownText(
@@ -561,6 +572,76 @@ private fun LodyCachedMarkdownParagraph(model: MarkdownComponentModel) {
         style = model.typography.paragraph,
         isHeading = false,
     )
+}
+
+/**
+ * Renders a paragraph containing one or more local computer image/video `![alt](path)` nodes:
+ * contiguous non-media children keep normal inline text/link rendering, while each media node
+ * renders as its own inline preview card without breaking text runs around it.
+ */
+@Composable
+private fun LodyMarkdownParagraphWithMedia(
+    content: String,
+    node: ASTNode,
+    style: TextStyle,
+) {
+    val settings = annotatorSettings()
+    val inlineContent = LocalMarkdownInlineContent.current.inlineContent
+    val segments = remember(content, node.startOffset, node.endOffset) {
+        val out = mutableListOf<Any>()
+        val textRun = mutableListOf<ASTNode>()
+        fun flushText() {
+            if (textRun.isNotEmpty()) {
+                out.add(textRun.toList())
+                textRun.clear()
+            }
+        }
+        for (child in node.children) {
+            val media = if (child.type == MarkdownElementTypes.IMAGE) classifyMarkdownImage(content, child) else null
+            if (media != null) {
+                flushText()
+                out.add(media)
+            } else {
+                textRun.add(child)
+            }
+        }
+        flushText()
+        out
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+        for (segment in segments) {
+            when (segment) {
+                is InlineMediaTarget -> MarkdownInlineMediaCard(segment)
+                is List<*> -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val nodes = segment as List<ASTNode>
+                    val text = remember(content, nodes, style, settings) {
+                        val raw = buildAnnotatedString {
+                            pushStyle(style.toSpanStyle())
+                            for (child in nodes) {
+                                buildMarkdownAnnotatedString(content = content, node = child, annotatorSettings = settings)
+                            }
+                            pop()
+                        }
+                        if (raw.text.isBlank()) null else prepareInlineText(raw)
+                    }
+                    if (text != null) {
+                        val semanticsModifier = if (text.hasLinks) {
+                            Modifier.semantics { isTraversalGroup = true }
+                        } else {
+                            Modifier
+                        }
+                        MarkdownBasicText(
+                            text = text.displayText,
+                            modifier = semanticsModifier,
+                            style = style,
+                            inlineContent = inlineContent,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -703,6 +784,12 @@ internal fun lodyMarkdownComponents(secondary: Boolean): MarkdownComponents = ma
     },
     orderedList = { model -> LodyMarkdownOrderedList(model, secondary = secondary) },
     unorderedList = { model -> LodyMarkdownBulletList(model, secondary = secondary) },
+    image = { model ->
+        val media = remember(model.content, model.node) { classifyMarkdownImage(model.content, model.node) }
+        if (media != null) {
+            MarkdownInlineMediaCard(media)
+        }
+    },
 )
 
 internal enum class MarkdownBlockKind { Heading, Table, CodeFence, Other }

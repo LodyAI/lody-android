@@ -3,8 +3,19 @@ package app.lody.android.chat
 import app.lody.android.designsystem.LodyIconButton as IconButton
 import android.os.Build
 import android.util.Base64
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import app.lody.android.runtime.FileChunk
+import java.io.File
+import java.io.FileOutputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
@@ -99,7 +110,9 @@ internal object ProjectFiles {
     // BitmapFactory gained HEIF in API 28 and AVIF in API 31, as `SessionAttachments.isImage`.
     private val api28ImageExtensions = setOf("heic", "heif")
     private val api31ImageExtensions = setOf("avif")
+    private val videoExtensions = setOf("mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv")
     private val bareDomainTlds = setOf("com", "org", "net", "io", "dev", "app", "co", "ai", "gov", "edu", "info")
+    internal const val MAX_CHUNKED_DOWNLOAD_BYTES = 100L * 1024 * 1024
 
     /** Only a live local-project conversation can be browsed: `listDir` lists the local project. */
     fun browsable(session: CatalogSession?, creating: Boolean): Boolean =
@@ -109,6 +122,10 @@ internal object ProjectFiles {
     fun isMarkdown(path: String): Boolean = extension(path) in markdownExtensions
 
     fun isHtml(path: String): Boolean = extension(path) in htmlExtensions
+
+    fun isPdf(path: String): Boolean = extension(path) == "pdf"
+
+    fun isVideo(path: String): Boolean = extension(path) in videoExtensions
 
     /** Raster images the sheet decodes from the binary body the runtime returns. */
     fun isImage(path: String, sdkInt: Int = Build.VERSION.SDK_INT): Boolean {
@@ -190,6 +207,8 @@ internal object ProjectFiles {
         "invalid_path" to FileErrorSpec(R.string.files_error_invalid_path, retryable = false),
         "unsupported_protocol" to FileErrorSpec(R.string.files_error_unsupported_protocol, retryable = false),
         "transient_io" to FileErrorSpec(R.string.files_error_transient_io, retryable = true),
+        "paid_plan_required" to FileErrorSpec(R.string.files_error_paid_plan_required, retryable = false),
+        "file_changed" to FileErrorSpec(R.string.files_error_file_changed, retryable = false),
     )
 
     private fun specFor(codeOrMessage: String?): FileErrorSpec? {
@@ -335,6 +354,7 @@ private sealed interface FilesPage {
 internal fun ProjectFilesSheet(
     listDir: suspend (relativePath: String) -> DirectoryListing,
     readFile: suspend (path: String) -> FileContent,
+    readFileChunk: (suspend (path: String, offset: Long, revision: String?) -> FileChunk)? = null,
     imageCachePrefix: String,
     openExternal: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -362,7 +382,7 @@ internal fun ProjectFilesSheet(
             Column(bodyModifier) {
                 when (page) {
                     is FilesPage.Folder -> FolderPage(page.path, listDir, back) { stack = pages + it }
-                    is FilesPage.File -> FilePage(page.path, readFile, imageCachePrefix, back, openExternal) { stack = pages + FilesPage.File(it) }
+                    is FilesPage.File -> FilePage(page.path, readFile, readFileChunk, imageCachePrefix, back, openExternal) { stack = pages + FilesPage.File(it) }
                 }
             }
         }
@@ -437,27 +457,21 @@ private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListi
                         else -> Segment.Middle
                     }
                     val target = ProjectFiles.join(path, entry.name)
-                    val opens = entry.directory || ProjectFiles.isPreviewable(entry.name)
                     Row(
                         Modifier.cardSegment(segment).fillMaxWidth().heightIn(min = 48.dp)
-                            .then(if (opens) Modifier.clickable(role = Role.Button) { open(if (entry.directory) FilesPage.Folder(target) else FilesPage.File(target)) } else Modifier)
+                            .clickable(role = Role.Button) { open(if (entry.directory) FilesPage.Folder(target) else FilesPage.File(target)) }
                             .padding(horizontal = LodySpacing.md, vertical = LodySpacing.sm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
                     ) {
-                        val ink = if (opens) colors.textPrimary else colors.textTertiary
                         Icon(if (entry.directory) LodyIcons.Folder else LodyIcons.File, contentDescription = null,
-                            tint = if (opens) colors.iconSecondary else colors.iconTertiary, modifier = Modifier.size(LodyIconSize.sm))
-                        Text(entry.name, style = type.subhead, color = ink, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
-                        if (opens) Icon(LodyIcons.Forward, contentDescription = null, tint = colors.iconTertiary, modifier = Modifier.size(LodyIconSize.xs))
+                            tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
+                        Text(entry.name, style = type.subhead, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
+                        Icon(LodyIcons.Forward, contentDescription = null, tint = colors.iconTertiary, modifier = Modifier.size(LodyIconSize.xs))
                     }
                 }
                 item(key = "footer") {
-                    val notes = listOfNotNull(
-                        stringResource(R.string.files_truncated).takeIf { current.value.truncated },
-                        stringResource(R.string.files_markdown_only).takeIf { entries.any { !it.directory && !ProjectFiles.isPreviewable(it.name) } },
-                    )
-                    if (notes.isNotEmpty()) Text(notes.joinToString("\n"), style = type.caption, color = colors.textTertiary,
+                    if (current.value.truncated) Text(stringResource(R.string.files_truncated), style = type.caption, color = colors.textTertiary,
                         modifier = Modifier.padding(horizontal = TranscriptMargin + LodySpacing.md, vertical = LodySpacing.sm))
                 }
                 item(key = "nav-inset") { NavigationBarSpacer() }
@@ -466,27 +480,190 @@ private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListi
     }
 }
 
+private sealed interface ComputerFileDownload {
+    data class Ready(val file: File, val textContent: String?, val binaryBytes: ByteArray?, val mimeType: String?) : ComputerFileDownload
+    data class Failed(val code: String) : ComputerFileDownload
+}
+
+/**
+ * Downloads one session computer file into [directory], using `file/preview` first (1 RTT, Free
+ * and Paid plans up to 5 MiB binary / 10 MiB text) and falling back to chunked `file/download-chunk`
+ * (up to 100 MiB on Paid plans) whenever the machine answers `too_large`.
+ */
+private suspend fun downloadComputerFile(
+    path: String,
+    readFile: suspend (String) -> FileContent,
+    readFileChunk: (suspend (path: String, offset: Long, revision: String?) -> FileChunk)?,
+    directory: File,
+): ComputerFileDownload {
+    val fileName = SessionFiles.safeName(path)
+    return when (val file = readFile(path)) {
+        is FileContent.Text -> {
+            val saved = withContext(Dispatchers.IO) {
+                directory.mkdirs()
+                File(directory, fileName).apply { writeText(file.text, Charsets.UTF_8) }
+            }
+            ComputerFileDownload.Ready(saved, textContent = file.text, binaryBytes = null, mimeType = null)
+        }
+        is FileContent.Binary -> {
+            val bytes = withContext(Dispatchers.Default) {
+                try {
+                    Base64.decode(file.base64, Base64.DEFAULT)
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            } ?: return ComputerFileDownload.Failed("decode_error")
+            val saved = withContext(Dispatchers.IO) {
+                directory.mkdirs()
+                File(directory, fileName).apply { writeBytes(bytes) }
+            }
+            ComputerFileDownload.Ready(saved, textContent = null, binaryBytes = bytes, mimeType = file.mimeType)
+        }
+        is FileContent.Failed -> {
+            if (file.code != "too_large" || readFileChunk == null) {
+                return ComputerFileDownload.Failed(file.code)
+            }
+            downloadChunkedComputerFile(path, fileName, readFileChunk, directory)
+        }
+    }
+}
+
+private suspend fun downloadChunkedComputerFile(
+    path: String,
+    fileName: String,
+    readFileChunk: suspend (path: String, offset: Long, revision: String?) -> FileChunk,
+    directory: File,
+): ComputerFileDownload {
+    val target = withContext(Dispatchers.IO) {
+        directory.mkdirs()
+        File(directory, fileName)
+    }
+    var offset = 0L
+    var expectedRevision: String? = null
+    var expectedSize: Long? = null
+    try {
+        withContext(Dispatchers.IO) {
+            FileOutputStream(target).use { output ->
+                while (true) {
+                    coroutineContext.ensureActive()
+                    when (val chunk = readFileChunk(path, offset, expectedRevision)) {
+                        is FileChunk.Failed -> {
+                            val effective = if (chunk.code == "unsupported_protocol") "too_large" else chunk.code
+                            throw ChunkedDownloadAbort(effective)
+                        }
+                        is FileChunk.Ok -> {
+                            if (chunk.sizeBytes > ProjectFiles.MAX_CHUNKED_DOWNLOAD_BYTES) {
+                                throw ChunkedDownloadAbort("too_large")
+                            }
+                            if (expectedRevision != null && expectedRevision != chunk.revision) {
+                                throw ChunkedDownloadAbort("file_changed")
+                            }
+                            if (expectedSize != null && expectedSize != chunk.sizeBytes) {
+                                throw ChunkedDownloadAbort("file_changed")
+                            }
+                            if (chunk.offset != offset) {
+                                throw ChunkedDownloadAbort("decode_error")
+                            }
+                            val bytes = try {
+                                Base64.decode(chunk.data, Base64.DEFAULT)
+                            } catch (_: IllegalArgumentException) {
+                                throw ChunkedDownloadAbort("decode_error")
+                            }
+                            expectedRevision = chunk.revision
+                            expectedSize = chunk.sizeBytes
+                            if (bytes.isNotEmpty()) {
+                                output.write(bytes)
+                                offset += bytes.size
+                            }
+                            if (offset >= chunk.sizeBytes) break
+                            if (bytes.isEmpty()) throw ChunkedDownloadAbort("file_changed")
+                        }
+                    }
+                }
+            }
+        }
+        return ComputerFileDownload.Ready(target, textContent = null, binaryBytes = null, mimeType = null)
+    } catch (cancelled: CancellationException) {
+        withContext(Dispatchers.IO) { target.delete() }
+        throw cancelled
+    } catch (abort: ChunkedDownloadAbort) {
+        withContext(Dispatchers.IO) { target.delete() }
+        return ComputerFileDownload.Failed(abort.code)
+    }
+}
+
+private class ChunkedDownloadAbort(val code: String) : Exception(code)
+
+private data class LoadedProjectFile(
+    val body: FilePreviewBody,
+    val diskFile: File? = null,
+    val mimeType: String,
+)
+
 @Composable
 private fun FilePage(
     path: String,
     readFile: suspend (String) -> FileContent,
+    readFileChunk: (suspend (path: String, offset: Long, revision: String?) -> FileChunk)?,
     imageCachePrefix: String,
     back: (() -> Unit)?,
     openExternal: (String) -> Unit,
     openFile: (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val coroutines = rememberCoroutineScope()
+    val colors = LodyTheme.colors
     var source by remember(path) { mutableStateOf(false) }
-    val html = remember(path) { ProjectFiles.isHtml(path) }
+    val isMarkdown = remember(path) { ProjectFiles.isMarkdown(path) }
+    val isHtml = remember(path) { ProjectFiles.isHtml(path) }
     val isImage = remember(path) { ProjectFiles.isImage(path) }
+    val isPdf = remember(path) { ProjectFiles.isPdf(path) }
+    val isVideo = remember(path) { ProjectFiles.isVideo(path) }
+    val fileName = remember(path) { SessionFiles.safeName(path) }
+    val defaultMime = remember(path) { SessionFiles.mimeType(SessionFileRef("", fileName)) }
     val imageCacheKey = remember(path, imageCachePrefix) { imageCachePrefix + path }
+    val directory = remember(path) { SessionFiles.directory(context) }
+    val resources = remember(directory, coroutines) { AttachmentSheetResources(directory, coroutines) }
+    DisposableEffect(resources) { onDispose { resources.dispose() } }
+
     // The version already on screen when the sheet opens. A later, different version replaced it.
     val cachedImage = remember(imageCacheKey, isImage) {
         if (isImage) ProjectImageCache.shared.get(imageCacheKey) else null
     }
+    var pendingSaveFile by remember(path) { mutableStateOf<File?>(null) }
+    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(defaultMime)) { uri ->
+        val sourceFile = pendingSaveFile ?: return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        resources.launchSave {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { output ->
+                        sourceFile.inputStream().use { it.copyTo(output) }
+                    } != null
+                }.getOrDefault(false)
+            }
+            Toast.makeText(context, if (saved) R.string.chat_file_saved else R.string.chat_file_save_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+    val triggerSave: (File) -> Unit = { disk ->
+        pendingSaveFile = disk
+        saveLauncher.launch(fileName)
+    }
+    val triggerShare: (File, String) -> Unit = { disk, mime ->
+        resources.markShared()
+        SessionFiles.share(context, disk, mime)
+    }
+
     val loaded = rememberAutoRefresh(
         path,
         imageCachePrefix,
-        initial = cachedImage?.let { FilePreviewBody.CachedImage(it, imageCacheKey, path.substringAfterLast('/')) },
+        initial = cachedImage?.let {
+            LoadedProjectFile(
+                body = FilePreviewBody.CachedImage(it, imageCacheKey, fileName),
+                diskFile = null,
+                mimeType = defaultMime,
+            )
+        },
         // Images stay on screen while this open silently re-reads the computer's file, so a
         // changed screenshot swaps in and an unchanged one costs no decode or spinner.
         refreshWhileReady = isImage,
@@ -494,32 +671,72 @@ private fun FilePage(
             AutoRefreshOutcome.Failed(ProjectFiles.errorMessage(failure), retryable = ProjectFiles.isRetryable(failure))
         },
     ) {
-        when (val file = readFile(path)) {
-            is FileContent.Text -> AutoRefreshOutcome.Ready(withContext(Dispatchers.Default) {
-                if (html) {
-                    FilePreviewBody.Html(path, file.text, file.text.lines(), HtmlResourceLoader.Project(readFile))
-                } else {
-                    FilePreviewBody.Markdown(file.text, MarkdownBlockSplitter.split(file.text), file.text.lines())
-                }
-            })
-            is FileContent.Binary -> {
-                val image = if (isImage) withContext(Dispatchers.Default) {
-                    val bytes = try {
-                        Base64.decode(file.base64, Base64.DEFAULT)
-                    } catch (_: IllegalArgumentException) {
-                        null
-                    }
-                    bytes?.takeIf { it.isNotEmpty() }?.let { ProjectImageCache.shared.store(imageCacheKey, it) }
-                } else null
-                if (image != null) AutoRefreshOutcome.Ready(FilePreviewBody.CachedImage(image, imageCacheKey, path.substringAfterLast('/')))
-                // An image that will not decode is not a "not text" binary; Coil reports the
-                // decode failure, so the cached body stays as the retryable source of truth.
-                else AutoRefreshOutcome.Failed(if (isImage) R.string.files_error_decode else R.string.files_error_binary, retryable = false)
-            }
-            is FileContent.Failed -> AutoRefreshOutcome.Failed(
-                ProjectFiles.errorMessage(file.code),
-                retryable = ProjectFiles.isRetryableCode(file.code),
+        when (val downloaded = downloadComputerFile(path, readFile, readFileChunk, directory)) {
+            is ComputerFileDownload.Failed -> AutoRefreshOutcome.Failed(
+                ProjectFiles.errorMessage(downloaded.code),
+                retryable = ProjectFiles.isRetryableCode(downloaded.code),
             )
+            is ComputerFileDownload.Ready -> {
+                val disk = downloaded.file
+                val mime = downloaded.mimeType?.takeIf { it.isNotBlank() && it != "application/octet-stream" } ?: defaultMime
+                val body: FilePreviewBody? = when {
+                    isVideo -> FilePreviewBody.Video(
+                        file = disk,
+                        fileName = fileName,
+                        mimeType = mime,
+                        onSave = { triggerSave(disk) },
+                        onShare = { triggerShare(disk, mime) },
+                    )
+                    isImage -> {
+                        val bytes = downloaded.binaryBytes
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            val cached = withContext(Dispatchers.Default) { ProjectImageCache.shared.store(imageCacheKey, bytes) }
+                            FilePreviewBody.CachedImage(cached, imageCacheKey, fileName)
+                        } else {
+                            val decoded = withContext(Dispatchers.IO) {
+                                PreviewImageDecoder.decode(PreviewImageDecoder.Source.DiskFile(disk))
+                            }
+                            if (decoded != null) FilePreviewBody.Image(decoded, fileName)
+                            else FilePreviewBody.BinaryFile(disk, fileName, disk.length(), mime, { triggerSave(disk) }, { triggerShare(disk, mime) })
+                        }
+                    }
+                    isPdf -> {
+                        val pdfSession = PdfDocumentSession.open(disk)
+                        if (pdfSession != null) {
+                            resources.attachPdf(pdfSession)
+                            FilePreviewBody.Pdf(pdfSession, fileName)
+                        } else {
+                            FilePreviewBody.BinaryFile(disk, fileName, disk.length(), mime, { triggerSave(disk) }, { triggerShare(disk, mime) })
+                        }
+                    }
+                    downloaded.textContent != null -> withContext(Dispatchers.Default) {
+                        val text = downloaded.textContent
+                        when {
+                            isHtml -> FilePreviewBody.Html(path, text, text.lines(), HtmlResourceLoader.Project(readFile))
+                            isMarkdown -> FilePreviewBody.Markdown(text, MarkdownBlockSplitter.split(text), text.lines())
+                            else -> FilePreviewBody.Text(text, text.lines())
+                        }
+                    }
+                    else -> {
+                        val textCandidate = if (disk.length() <= SessionFiles.MAX_TEXT_PREVIEW_BYTES) {
+                            withContext(Dispatchers.IO) { SessionFiles.text(disk.readBytes()) }
+                        } else null
+                        if (textCandidate != null) {
+                            withContext(Dispatchers.Default) {
+                                when {
+                                    isHtml -> FilePreviewBody.Html(path, textCandidate, textCandidate.lines(), HtmlResourceLoader.Project(readFile))
+                                    isMarkdown -> FilePreviewBody.Markdown(textCandidate, MarkdownBlockSplitter.split(textCandidate), textCandidate.lines())
+                                    else -> FilePreviewBody.Text(textCandidate, textCandidate.lines())
+                                }
+                            }
+                        } else {
+                            FilePreviewBody.BinaryFile(disk, fileName, disk.length(), mime, { triggerSave(disk) }, { triggerShare(disk, mime) })
+                        }
+                    }
+                }
+                if (body != null) AutoRefreshOutcome.Ready(LoadedProjectFile(body, disk, mime))
+                else AutoRefreshOutcome.Failed(R.string.files_error_read, retryable = false)
+            }
         }
     }
     var decodedImageVersion by remember(path) { mutableStateOf<Long?>(null) }
@@ -532,22 +749,32 @@ private fun FilePage(
             showImageUpdated = false
         }
     }
-    PageHeader(path.substringAfterLast('/'), path.substringBeforeLast('/', ""), back) {
-        val ready = (loaded.state as? AutoRefreshState.Ready<FilePreviewBody>)?.value
-        when {
-            ready is SourceToggleable -> TextButton(onClick = { source = !source }) {
-                Text(stringResource(if (source) R.string.files_preview else R.string.files_source))
+    PageHeader(fileName, path.substringBeforeLast('/', ""), back) {
+        val readyFile = (loaded.state as? AutoRefreshState.Ready<LoadedProjectFile>)?.value
+        val ready = readyFile?.body
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (ready is SourceToggleable) {
+                TextButton(onClick = { source = !source }) {
+                    Text(stringResource(if (source) R.string.files_preview else R.string.files_source))
+                }
+            } else if (isImage) {
+                AnimatedVisibility(
+                    visible = showImageUpdated,
+                    enter = fadeIn() + expandHorizontally(),
+                    exit = fadeOut() + shrinkHorizontally(),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                ) {
+                    ImageUpdatedBadge()
+                }
             }
-            isImage -> AnimatedVisibility(
-                visible = showImageUpdated,
-                enter = fadeIn() + expandHorizontally(),
-                exit = fadeOut() + shrinkHorizontally(),
-                // Keep the live region on this always-composed container: TalkBack announces a
-                // node whose content changes more reliably than one that joins the tree already
-                // holding its text.
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            ) {
-                ImageUpdatedBadge()
+            val disk = readyFile?.diskFile
+            if (disk != null) {
+                IconButton(onClick = { triggerSave(disk) }) {
+                    Icon(LodyIcons.Download, contentDescription = stringResource(R.string.chat_file_save), tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.md))
+                }
+                IconButton(onClick = { triggerShare(disk, readyFile.mimeType) }) {
+                    Icon(LodyIcons.Share, contentDescription = stringResource(R.string.chat_file_share), tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.md))
+                }
             }
         }
     }
@@ -566,7 +793,7 @@ private fun FilePage(
         AutoRefreshState.Loading -> Centered { LodyLoadingIndicator(Modifier.size(LodySize.controlLg)) }
         is AutoRefreshState.Failed -> Notice(stringResource(current.error))
         is AutoRefreshState.Ready -> FilePreviewContent(
-            current.value,
+            current.value.body,
             source,
             links,
             Modifier.fillMaxSize(),

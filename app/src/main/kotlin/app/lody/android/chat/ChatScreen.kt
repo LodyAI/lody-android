@@ -1883,22 +1883,21 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         )
     }
     val unlinkFailed = stringResource(R.string.bar_pr_links_unlink_failed)
-    // Transcript links to a file on the session's computer open its preview (Markdown, HTML and
-    // images, iOS `openMessageLink`); any valid GitHub PR link opens the PR panel; other links go
-    // to the browser. iOS `openPullRequestLink`.
+    // Transcript links to a file on the session's computer open in ProjectFilesSheet (preview or
+    // native open/save/share, iOS `openMessageLink`); any valid GitHub PR link opens the PR panel;
+    // other links go to the browser. iOS `openPullRequestLink`.
     val browser = androidx.compose.ui.platform.LocalUriHandler.current
     val repositories = context.repositories
     var previewFile by remember(id) { mutableStateOf<String?>(null) }
-    val markdownOnly = stringResource(R.string.files_markdown_only)
-    val transcriptLinks = remember(browser, repositories, markdownOnly, onOpenSessionLink) {
+    var inlineImagePreview by remember(id) { mutableStateOf<Triple<String, ByteArray, String>?>(null) }
+    val transcriptLinks = remember(browser, repositories, onOpenSessionLink) {
         object : androidx.compose.ui.platform.UriHandler {
             override fun openUri(uri: String) {
                 val file = ChatFileLink.parse(uri)
                 val sessionLink = if (file == null) app.lody.android.home.SessionAppLinks.parse(uri) else null
                 val link = if (file == null && sessionLink == null) PullRequestLink.resolve(uri, repositories) else null
                 when {
-                    file != null && file.isPreviewable -> previewFile = file.path
-                    file != null -> coroutines.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(markdownOnly) }
+                    file != null -> previewFile = file.path
                     sessionLink != null && onOpenSessionLink != null -> onOpenSessionLink(sessionLink)
                     link != null -> linkedPullRequest = link
                     else -> runCatching { browser.openUri(uri) }
@@ -1912,9 +1911,18 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val projectImageCachePrefix = remember(scope, id) {
         app.lody.android.images.ProjectImageCache.keyPrefix(scope.accountId, scope.workspaceId, id)
     }
+    val transcriptMediaHost = remember(repository, scope, id, projectImageCachePrefix) {
+        TranscriptMediaHost(
+            readFile = { path -> repository.readFile(scope, id, path) },
+            imageCachePrefix = projectImageCachePrefix,
+            onOpenFile = { path -> previewFile = path },
+            onOpenImage = { path, bytes, key -> inlineImagePreview = Triple(SessionFiles.safeName(path), bytes, key) },
+        )
+    }
     if (browsingFiles) ProjectFilesSheet(
         listDir = { path -> repository.listDir(scope, id, path) },
         readFile = { path -> repository.readFile(scope, id, path) },
+        readFileChunk = { file, offset, revision -> repository.readFileChunk(scope, id, file, offset, revision) },
         imageCachePrefix = projectImageCachePrefix,
         openExternal = { uri -> runCatching { browser.openUri(uri) } },
         onDismiss = { browsingFiles = false },
@@ -1941,21 +1949,30 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         ProjectFilesSheet(
             listDir = { relative -> repository.listDir(scope, id, relative) },
             readFile = { file -> repository.readFile(scope, id, file) },
+            readFileChunk = { file, offset, revision -> repository.readFileChunk(scope, id, file, offset, revision) },
             imageCachePrefix = projectImageCachePrefix,
             openExternal = { uri -> runCatching { browser.openUri(uri) } },
             onDismiss = { previewFile = null },
             startFile = path,
         )
     }
+    inlineImagePreview?.let { (fileName, bytes, cacheKey) ->
+        BytesImageViewer(
+            bytes = bytes,
+            fileName = fileName,
+            cacheKey = cacheKey,
+            onDismiss = { inlineImagePreview = null },
+        )
+    }
     val link = linkedPullRequest
-    val target = actionBarPullRequest
+    val prTarget = actionBarPullRequest
     val primary = bar?.pullRequest
     val catalogView = when {
         link != null -> primary?.takeIf { it.number == link.number && it.repository.equals(link.repository, ignoreCase = true) }
             ?.let { PullRequestView.of(bar, it) }
-        target == ActionBarPullRequest.Primary && primary != null -> PullRequestView.of(bar, primary)
-        target is ActionBarPullRequest.GroupMember -> {
-            val member = bar?.group?.members?.firstOrNull { it.id == target.memberId }
+        prTarget == ActionBarPullRequest.Primary && primary != null -> PullRequestView.of(bar, primary)
+        prTarget is ActionBarPullRequest.GroupMember -> {
+            val member = bar?.group?.members?.firstOrNull { it.id == prTarget.memberId }
             member?.pullRequest?.let { pr ->
                 PullRequestView(
                     pr, member.branch.orEmpty(), member.diffAdded ?: 0, member.diffRemoved ?: 0,
@@ -2446,7 +2463,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 onToggle = { entryId -> shareSelectedIds = ChatMessageSelection.toggle(shareSelectedIds, entryId) },
                             )
                         }
-                        CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides transcriptLinks, LocalSessionImageContext provides sessionImageContext, LocalSessionFiles provides sessionFiles, LocalMessageQuoter provides quoter.takeIf { context.session?.isTabClosed != true && !selectingForShare }, LocalTranscriptSelection provides transcriptSelection) { ChatTranscript(
+                        CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides transcriptLinks, LocalSessionImageContext provides sessionImageContext, LocalSessionFiles provides sessionFiles, LocalTranscriptMediaHost provides transcriptMediaHost, LocalMessageQuoter provides quoter.takeIf { context.session?.isTabClosed != true && !selectingForShare }, LocalTranscriptSelection provides transcriptSelection) { ChatTranscript(
                             all, Modifier.fillMaxSize().clearsTranscriptSelection(transcriptSelection), contentPadding = PaddingValues(top = top + if (creationNotice != null) LodySize.controlLg else LodySpacing.none, bottom = bottomInset), state = listState, scrollToLatest = scrollToLatest,
                                 historyHasMore = historyHasMore, historyLoading = historyLoading,
                                 loadEarlier = { repository.loadOlder(scope, id) },

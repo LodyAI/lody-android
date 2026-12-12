@@ -459,6 +459,21 @@ internal class TranscriptMarkdownNodeAnnotator(
                 true
             }
 
+            // `![alt](path)` to a non-image, non-video computer file renders as a clickable file
+            // hyperlink carrying the alt text (or basename) instead of disappearing under NoOpImageTransformer.
+            MarkdownElementTypes.IMAGE -> {
+                val extracted = extractMarkdownImage(content, child) ?: return false
+                val target = ChatFileLink.parse(extracted.destination) ?: return false
+                if (ProjectFiles.isImage(target.path) || ProjectFiles.isVideo(target.path)) return false
+                val label = extracted.alt.ifEmpty { target.name }
+                withLink(LinkAnnotation.Url(extracted.destination, linkStyle)) {
+                    appendInlineContent(FILE_ICON, "\uD83D\uDCC4")
+                    append(" ")
+                    append(label)
+                }
+                true
+            }
+
             else -> false
         }
     }

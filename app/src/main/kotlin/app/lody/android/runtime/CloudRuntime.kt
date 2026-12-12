@@ -138,6 +138,13 @@ sealed interface RuntimeCommand {
     data class ListDir(val sessionId: String, val relativePath: String) : RuntimeCommand
     /** One file's contents (upstream `readFile`, at most 5 MiB), from the session's computer. Read only. */
     data class ReadFile(val sessionId: String, val path: String) : RuntimeCommand
+    /** One 512 KiB range of a computer file (upstream `readFileChunk`, up to 100 MiB on paid plans). Read only. */
+    data class ReadFileChunk(
+        val sessionId: String,
+        val path: String,
+        val offset: Long,
+        val revision: String? = null,
+    ) : RuntimeCommand
     /** Shareable turns and caption metadata from the watched session (`conversationShareMessages`). Read only. */
     data class ConversationShareMessages(val sessionId: String) : RuntimeCommand
     /** One mention category for the composer's @ panel (upstream `mentionCatalog`). Read only. */
@@ -272,6 +279,7 @@ sealed interface RuntimeResult {
     data class WorkspaceChanges(val value: app.lody.android.runtime.WorkspaceChanges) : RuntimeResult
     data class Directory(val value: DirectoryListing) : RuntimeResult
     data class File(val value: FileContent) : RuntimeResult
+    data class FileChunkResult(val value: FileChunk) : RuntimeResult
     data class ConversationShare(val value: ConversationShareData) : RuntimeResult
     /** The session ids a `deleteSession` write removed. */
     data class Deleted(val ids: List<String>) : RuntimeResult
@@ -1058,6 +1066,19 @@ sealed interface FileContent {
     data class Binary(override val path: String, val bytes: Long, val mimeType: String? = null, val base64: String = "") : FileContent
     /** The computer's refusal (`file_not_found`, `too_large`, `permission_denied`, …). */
     data class Failed(override val path: String, val code: String) : FileContent
+}
+
+/** One chunk from `file/download-chunk` (upstream `FileChunk`). */
+sealed interface FileChunk {
+    val path: String
+    data class Ok(
+        override val path: String,
+        val revision: String,
+        val sizeBytes: Long,
+        val offset: Long,
+        val data: String,
+    ) : FileChunk
+    data class Failed(override val path: String, val code: String) : FileChunk
 }
 
 /** One mention candidate (upstream `MentionCatalog` item); [insertText] defaults to `@path`. */

@@ -446,6 +446,11 @@
     <string name="files_truncated">Only the first 2,000 items are shown.</string>
     <string name="files_markdown_only">Only Markdown, HTML, and image files can be previewed for now.</string>
     <string name="files_error_too_large">This file is too large to preview.</string>
+    <string name="files_error_paid_plan_required">A paid plan is required to download files larger than 5 MB.</string>
+    <string name="files_error_file_changed">The file changed while downloading. Open it again.</string>
+    <string name="files_video_tap_to_play">Tap to load and play video</string>
+    <string name="files_binary_unavailable">This file can\u2019t be previewed inline. Open it in another app, save, or share it.</string>
+    <string name="files_open_with">Open with\u2026</string>
     <string name="files_error_not_found">This file no longer exists.</string>
     <string name="files_error_permission">The computer does not allow reading this file.</string>
     <string name="files_error_path">This sensitive path cannot be previewed for security.</string>

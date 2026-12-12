@@ -459,6 +459,11 @@
     <string name="files_truncated">Показаны только первые 2 000 элементов.</string>
     <string name="files_markdown_only">Предпросмотр пока доступен только для файлов Markdown, HTML и изображений.</string>
     <string name="files_error_too_large">Файл слишком большой для предпросмотра.</string>
+    <string name="files_error_paid_plan_required">Для загрузки файлов размером более 5 МБ требуется платный тариф.</string>
+    <string name="files_error_file_changed">Файл изменился во время загрузки. Откройте его снова.</string>
+    <string name="files_video_tap_to_play">Нажмите, чтобы загрузить и воспроизвести видео</string>
+    <string name="files_binary_unavailable">Этот файл нельзя просмотреть здесь. Откройте его в другом приложении, сохраните или отправьте.</string>
+    <string name="files_open_with">Открыть в\u2026</string>
     <string name="files_error_not_found">Этот файл больше не существует.</string>
     <string name="files_error_permission">Компьютер не разрешает чтение этого файла.</string>
     <string name="files_error_path">В целях безопасности этот защищённый путь нельзя открыть в предпросмотре.</string>

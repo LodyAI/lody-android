@@ -489,7 +489,7 @@ internal sealed interface AttachmentPreviewResult {
  *   after sheet dismissal; cleaned by the 24h TTL in [SessionFiles.directory]) or while an async
  *   SAF Save copy is still writing.
  */
-private class AttachmentSheetResources(
+internal class AttachmentSheetResources(
     private val directory: File,
     private val scope: CoroutineScope,
 ) {
