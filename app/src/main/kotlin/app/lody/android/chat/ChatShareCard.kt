@@ -7,10 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -443,7 +441,7 @@ internal fun ChatShareCard(
                             val gap = ShareCardModel.itemTopGapDp(layout, messages, index)
                             if (gap > 0) Spacer(Modifier.height(gap.dp))
                             if (message.role == "user") {
-                                ShareUserPrompt(message, layout, isDark)
+                                ShareUserPrompt(message, layout, isDark, diagramCache)
                             } else {
                                 ShareAssistantProse(
                                     text = message.text,
@@ -491,15 +489,31 @@ private fun ShareUserPrompt(
     message: ShareCardMessage,
     layout: ShareCardLayout,
     isDark: Boolean,
+    diagramCache: Map<String, MermaidDiagram>,
 ) {
     val promptFill = if (isDark) Color(0x12FFFFFF) else Color(0x0C1C1C1C)
     val promptBorder = if (isDark) Color(0x1CFFFFFF) else Color(0x121C1C1C)
     val shape = RoundedCornerShape(layout.promptRadius.dp)
+    val promptInnerWidthDp = maxOf(1, layout.width - layout.gutter * 2 - layout.promptPadH * 2)
     val mentions = remember(message.references) {
-        message.references.filter { it.kind == "mention" }.map { MessageReference(it.start, it.end) }
+        message.references
+            .filter { it.kind != "quote" && it.kind != "message_quote" }
+            .map { MessageReference(it.start, it.end) }
     }
-    val quotes = remember(message.references) {
-        message.references.filter { it.kind == "quote" }.map { MessageQuoteBlock(it.start, it.end, it.label) }
+    val quotes = remember(message.text, message.references) {
+        message.references
+            .filter { it.kind == "quote" || it.kind == "message_quote" }
+            .mapNotNull { ref ->
+                val validRange = ref.start >= 0 && ref.end <= message.text.length && ref.end > ref.start
+                if (!validRange) return@mapNotNull null
+                val slice = message.text.substring(ref.start, ref.end)
+                val snapshot = if (ref.kind == "quote") {
+                    ref.label.takeIf { it.isNotBlank() } ?: MessageQuotes.snapshotFromBlock(slice) ?: slice
+                } else {
+                    MessageQuotes.snapshotFromBlock(slice) ?: slice.takeIf { it.isNotBlank() } ?: ref.label
+                }
+                if (snapshot.isBlank()) null else MessageQuoteBlock(ref.start, ref.end, snapshot)
+            }
     }
     val segments = remember(message.text, mentions, quotes) {
         MessageQuotes.segments(message.text, mentions, quotes)
@@ -524,7 +538,11 @@ private fun ShareUserPrompt(
                 if (topGap > 0.dp) Spacer(Modifier.height(topGap))
                 when (segment) {
                     is MessageQuotes.Segment.Plain -> ShareReferenceText(text = segment.text, references = segment.references)
-                    is MessageQuotes.Segment.Quote -> ShareExpandedQuote(snapshot = segment.snapshot)
+                    is MessageQuotes.Segment.Quote -> ShareExpandedQuote(
+                        snapshot = segment.snapshot,
+                        innerWidthDp = promptInnerWidthDp,
+                        diagramCache = diagramCache,
+                    )
                 }
             }
         }
@@ -532,22 +550,38 @@ private fun ShareUserPrompt(
 }
 
 @Composable
-private fun ShareExpandedQuote(snapshot: String) {
+private fun ShareExpandedQuote(
+    snapshot: String,
+    innerWidthDp: Int,
+    diagramCache: Map<String, MermaidDiagram>,
+) {
     val colors = LodyTheme.colors
-    Row(
-        modifier = Modifier.height(IntrinsicSize.Min),
-        horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+    val barWidth = LodyStroke.focus + LodyStroke.default
+    // Reserve the bar width + horizontal gap so wide Markdown tables inside a quote scale to fit.
+    val quoteInnerWidthDp = maxOf(1, innerWidthDp - 12)
+    // Draw the leading bar in drawBehind instead of Row(IntrinsicSize.Min), because
+    // ShareAssistantProse uses SubcomposeLayout (ScaleToFitWidth / BoxWithConstraints)
+    // which throws if asked for intrinsic height.
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val widthPx = barWidth.toPx()
+                val radiusPx = widthPx / 2f
+                drawRoundRect(
+                    color = colors.borderStrong,
+                    topLeft = Offset.Zero,
+                    size = Size(widthPx, size.height),
+                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                )
+            }
+            .padding(start = barWidth + LodySpacing.sm),
     ) {
-        Box(
-            Modifier
-                .width(LodyStroke.focus + LodyStroke.default)
-                .fillMaxHeight()
-                .background(colors.borderStrong, RoundedCornerShape(LodyRadius.full)),
-        )
-        Text(
+        ShareAssistantProse(
             text = snapshot,
-            style = ShareBodyTextStyle,
-            color = colors.textSecondary,
+            innerWidthDp = quoteInnerWidthDp,
+            diagramCache = diagramCache,
+            textColor = colors.textSecondary,
         )
     }
 }
@@ -614,6 +648,7 @@ private fun ShareAssistantProse(
     text: String,
     innerWidthDp: Int,
     diagramCache: Map<String, MermaidDiagram>,
+    textColor: Color = LodyTheme.colors.textPrimary,
 ) {
     val blocks = remember(text) { MarkdownBlockSplitter.split(text) }
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -624,7 +659,7 @@ private fun ShareAssistantProse(
             when {
                 mermaid != null -> Box(blockModifier) {
                     ShareMermaidBlock(mermaid, diagramCache) {
-                        ShareMarkdownBlock(block)
+                        ShareMarkdownBlock(block, textColor = textColor)
                     }
                 }
                 markdownBlockKind(block) == MarkdownBlockKind.Table -> Box(blockModifier) {
@@ -633,10 +668,11 @@ private fun ShareAssistantProse(
                             block,
                             fillWidth = false,
                             tableContainerWidth = innerWidthDp.dp,
+                            textColor = textColor,
                         )
                     }
                 }
-                else -> ShareMarkdownBlock(block, modifier = blockModifier)
+                else -> ShareMarkdownBlock(block, modifier = blockModifier, textColor = textColor)
             }
         }
     }
@@ -656,9 +692,11 @@ private fun ShareMarkdownBlock(
     modifier: Modifier = Modifier,
     fillWidth: Boolean = true,
     tableContainerWidth: Dp? = null,
+    textColor: Color = LodyTheme.colors.textPrimary,
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
+    val secondary = textColor != colors.textPrimary
     val markdownState = remember(text) { ImmediateMarkdownState(text) }
     val (annotator, inlineContent) = rememberLodyMarkdownAnnotator()
     val extendedSpans = rememberLodyMarkdownExtendedSpans()
@@ -666,7 +704,7 @@ private fun ShareMarkdownBlock(
         markdownState = markdownState,
         modifier = if (fillWidth) modifier.fillMaxWidth() else modifier,
         colors = markdownColor(
-            text = colors.textPrimary,
+            text = textColor,
             codeBackground = colors.codeBg,
             inlineCodeBackground = colors.codeInlineBg,
             dividerColor = colors.borderSubtle,
@@ -705,8 +743,8 @@ private fun ShareMarkdownBlock(
                     containerWidth = tableContainerWidth,
                 )
             },
-            orderedList = { model -> LodyMarkdownOrderedList(model, secondary = false) },
-            unorderedList = { model -> LodyMarkdownBulletList(model, secondary = false) },
+            orderedList = { model -> LodyMarkdownOrderedList(model, secondary = secondary) },
+            unorderedList = { model -> LodyMarkdownBulletList(model, secondary = secondary) },
         ),
         annotator = annotator,
         extendedSpans = extendedSpans,

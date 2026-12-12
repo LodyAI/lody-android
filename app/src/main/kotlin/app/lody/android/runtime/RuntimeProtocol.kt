@@ -428,9 +428,19 @@ internal object RuntimeProtocol {
             val references = item.optJSONArray("references")?.objects().orEmpty().mapNotNull { ref ->
                 val start = (ref.opt("start") as? Number)?.toInt() ?: return@mapNotNull null
                 val end = (ref.opt("end") as? Number)?.toInt() ?: return@mapNotNull null
-                val kind = ref.optString("kind")
-                if (start < 0 || end <= start || kind !in setOf("mention", "quote")) return@mapNotNull null
-                ShareCardReference(start, end, kind, ref.optString("label"))
+                val rawKind = ref.optString("kind")
+                if (start < 0 || end <= start || end > text.length || rawKind.isBlank()) return@mapNotNull null
+                if (rawKind == "quote" || rawKind == "message_quote") {
+                    val range = text.substring(start, end)
+                    val snapshot = (ref.opt("quote") as? String)?.takeIf { it.isNotBlank() }
+                        ?: (if (rawKind == "quote") ref.optString("label").takeIf { it.isNotBlank() } else null)
+                        ?: app.lody.android.chat.MessageQuotes.snapshotFromBlock(range)
+                        ?: range.takeIf { it.isNotBlank() }
+                        ?: return@mapNotNull null
+                    ShareCardReference(start, end, "quote", snapshot)
+                } else {
+                    ShareCardReference(start, end, "mention", ref.optString("label"))
+                }
             }
             ShareCardMessage(
                 id = id,
