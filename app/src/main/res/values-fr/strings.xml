@@ -283,6 +283,14 @@
     <string name="bar_pr_links_unreadable">GitHub n\'a pas renvoyé cette pull request. Elle n\'existe peut-être pas, ou le compte GitHub de cette machine n\'a pas l\'autorisation de la lire.</string>
     <string name="bar_pr_links_unsupported">Ce fournisseur n\'est pas encore pris en charge.</string>
     <string name="bar_pr_links_unlink_failed">Impossible de dissocier la pull request. Réessayez.</string>
+    <string name="pr_comments">Commentaires</string>
+    <string name="pr_comments_failed">Impossible de charger les commentaires.</string>
+    <string name="pr_comments_loading">Chargement des commentaires…</string>
+    <string name="pr_comments_scope">Consultez les commentaires de code sur GitHub.</string>
+    <string name="pr_description">Description</string>
+    <string name="pr_more_comments">Seuls les 100 premiers commentaires sont affichés. Consultez la suite et les commentaires de code sur GitHub.</string>
+    <string name="pr_no_comments">Aucun commentaire pour le moment.</string>
+    <string name="pr_no_description">Aucune description.</string>
     <string name="pr_loading">Chargement de la pull request…</string>
     <string name="pr_load_failed">Impossible de charger cette pull request.</string>
     <string name="pr_merge">Fusionner</string>

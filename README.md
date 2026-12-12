@@ -286,6 +286,11 @@ the bar's data. Another PR starts from the session's catalog entry when present,
 then fills state, merge state, branch and ±lines from a GitHub read grant
 (`PullRequestDetails`); Merge and Delete branch appear only once that read lands.
 
+Every entry point also loads the title, Markdown description and first 100 general
+discussion comments with authors. The two reads use independent verified read
+grants and retry independently. A failed comment read leaves the description and
+actions visible. Open GitHub for further comments and inline code reviews.
+
 ### Project files
 
 Conversation More offers Project files for a live conversation in a local project

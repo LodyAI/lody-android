@@ -27,8 +27,9 @@ fun interface PullRequestMergeReader {
     suspend fun read(scope: RuntimeScope, repository: String, number: Int): String?
 }
 
-/** A PR's state, branch and ±lines from GitHub with the scope's verified account; a read. */
-fun interface PullRequestDetailsReader {
+/** Independent reads so a transient failure can retry just the affected section. */
+interface PullRequestDetailsReader {
+    suspend fun comments(scope: RuntimeScope, repository: String, number: Int): List<PullRequestComment>
     suspend fun read(scope: RuntimeScope, repository: String, number: Int): PullRequestDetails
 }
 
@@ -56,7 +57,10 @@ class ChatRepository(
     private val attachments: AttachmentUploader = AttachmentUploader { _, _, _ -> throw AttachmentFailure("unavailable") },
     private val mergeStates: PullRequestMergeReader = PullRequestMergeReader { _, _, _ -> throw GitHubWriteFailure("unavailable") },
     private val branches: PullRequestBranches = UnavailableBranches,
-    private val details: PullRequestDetailsReader = PullRequestDetailsReader { _, _, _ -> throw GitHubWriteFailure("unavailable") },
+    private val details: PullRequestDetailsReader = object : PullRequestDetailsReader {
+        override suspend fun read(scope: RuntimeScope, repository: String, number: Int): PullRequestDetails = throw GitHubWriteFailure("unavailable")
+        override suspend fun comments(scope: RuntimeScope, repository: String, number: Int): List<PullRequestComment> = throw GitHubWriteFailure("unavailable")
+    },
     private val recoverConnection: () -> Unit = {},
     private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) {
@@ -278,9 +282,12 @@ class ChatRepository(
     suspend fun deleteBranch(scope: RuntimeScope, repository: String, number: Int) =
         branches.delete(scope, repository, number)
 
-    /** A read, safe to repeat: the PR panel's state for a PR opened from a link. */
+    /** A read, safe to repeat: the description and state for any PR panel. */
     suspend fun pullRequestDetails(scope: RuntimeScope, repository: String, number: Int): PullRequestDetails =
         details.read(scope, repository, number)
+
+    suspend fun pullRequestComments(scope: RuntimeScope, repository: String, number: Int): List<PullRequestComment> =
+        details.comments(scope, repository, number)
 
     /** A read, safe to repeat: used to settle the merge state after Ready for review. */
     suspend fun mergeState(scope: RuntimeScope, repository: String, number: Int): String? =

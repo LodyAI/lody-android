@@ -279,6 +279,14 @@
     <string name="bar_pr_links_unreadable">GitHub からこのプルリクエストを取得できませんでした。存在しないか、このマシンの GitHub アカウントに読み取り権限がない可能性があります。</string>
     <string name="bar_pr_links_unsupported">このプロバイダーはまだサポートされていません。</string>
     <string name="bar_pr_links_unlink_failed">プルリクエストのリンクを解除できませんでした。もう一度お試しください。</string>
+    <string name="pr_comments">コメント</string>
+    <string name="pr_comments_failed">コメントを読み込めませんでした。</string>
+    <string name="pr_comments_loading">コメントを読み込み中…</string>
+    <string name="pr_comments_scope">行ごとのレビューコメントは GitHub で確認できます。</string>
+    <string name="pr_description">説明</string>
+    <string name="pr_more_comments">最初の100件を表示しています。残りのコメントと行ごとのレビューは GitHub で確認できます。</string>
+    <string name="pr_no_comments">コメントはまだありません。</string>
+    <string name="pr_no_description">説明はありません。</string>
     <string name="pr_loading">プルリクエストを読み込み中…</string>
     <string name="pr_load_failed">このプルリクエストを読み込めませんでした。</string>
     <string name="pr_merge">マージ</string>

@@ -144,6 +144,45 @@ class SessionInfoBarTest {
         assertEquals(CatalogPullRequest("other/repo", 99, "", url = "https://github.com/other/repo/pull/99"), PullRequestLink("other/repo", 99).reference(listOf(pr())))
     }
 
+    @Test fun discussionPreservesMarkdownAndAuthorOrderAndFailsIndependently() = runTest {
+        var page = 200 to """[{"user":{"login":"alice"},"body":"**first**"},{"user":null,"body":"second"}]"""
+        val reader = GitHubPullRequestWrites { method, url, token, body ->
+            when {
+                url.endsWith("/api/auth/convex/token") -> 200 to """{"token":"jwt"}"""
+                url.endsWith("/api/action") -> {
+                    val args = body!!.getJSONArray("args").getJSONObject(0)
+                    assertEquals("read", args.getString("operation"))
+                    assertEquals("other/repo", args.getString("repoFullName"))
+                    200 to """{"status":"success","value":{"success":true,"token":"grant"}}"""
+                }
+                else -> {
+                    assertEquals("GET", method)
+                    assertEquals("grant", token)
+                    when (url) {
+                        "https://api.github.com/repos/other/repo/pulls/42" ->
+                            200 to """{"title":"Fix","body":"## Summary","comments":101,"state":"open"}"""
+                        "https://api.github.com/repos/other/repo/issues/42/comments?per_page=100" -> page
+                        else -> error("unexpected $url")
+                    }
+                }
+            }
+        }
+        val credential = Credential("synthetic")
+        suspend fun comments() = reader.comments(credential, "w", "other/repo", 42)
+        assertEquals(listOf(PullRequestComment("alice", "**first**"), PullRequestComment("", "second")), comments())
+        page = 200 to "[]"
+        assertTrue(comments().isEmpty())
+        page = 403 to "{}"
+        val failure = runCatching { comments() }.exceptionOrNull() as GitHubWriteFailure
+        assertEquals("forbidden", failure.code)
+        assertFalse(failure.readRetryable)
+        val details = reader.details(credential, "w", "other/repo", 42)
+        assertEquals("Fix", details.title)
+        assertEquals("## Summary", details.body)
+        assertEquals(101, details.commentCount)
+        assertEquals("", PullRequestDetails.of(JSONObject().put("body", JSONObject.NULL)).body)
+    }
+
     @Test fun linkedPullRequestDetailsUseCatalogStatesFromGitHub() {
         val open = JSONObject().put("state", "open").put("merged", false).put("draft", false).put("mergeable", true)
             .put("mergeable_state", "clean").put("head", JSONObject().put("ref", "feat/x")).put("additions", 12).put("deletions", 3)

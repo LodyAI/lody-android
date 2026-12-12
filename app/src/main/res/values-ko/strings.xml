@@ -279,6 +279,14 @@
     <string name="bar_pr_links_unreadable">GitHub에서 이 Pull Request를 반환하지 않았습니다. 존재하지 않거나 이 머신의 GitHub 계정에 읽기 권한이 없을 수 있습니다.</string>
     <string name="bar_pr_links_unsupported">이 제공자는 아직 지원되지 않습니다.</string>
     <string name="bar_pr_links_unlink_failed">풀 리퀘스트 연결을 해제하지 못했습니다. 다시 시도하세요.</string>
+    <string name="pr_comments">댓글</string>
+    <string name="pr_comments_failed">댓글을 불러올 수 없습니다.</string>
+    <string name="pr_comments_loading">댓글 불러오는 중…</string>
+    <string name="pr_comments_scope">인라인 리뷰 댓글은 GitHub에서 확인하세요.</string>
+    <string name="pr_description">설명</string>
+    <string name="pr_more_comments">처음 100개만 표시됩니다. 나머지 댓글과 인라인 리뷰는 GitHub에서 확인하세요.</string>
+    <string name="pr_no_comments">아직 댓글이 없습니다.</string>
+    <string name="pr_no_description">설명이 없습니다.</string>
     <string name="pr_loading">풀 리퀘스트 불러오는 중…</string>
     <string name="pr_load_failed">풀 리퀘스트를 불러올 수 없습니다.</string>
     <string name="pr_merge">병합</string>

@@ -256,8 +256,11 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             override suspend fun delete(scope: RuntimeScope, repository: String, number: Int) =
                 account.withVerifiedAccount(scope) { credential -> writes.deleteBranch(credential, scope.workspaceId, repository, number) }
         }
-        pullRequestDetails = app.lody.android.chat.PullRequestDetailsReader { scope, repo, number ->
-            account.withVerifiedAccount(scope) { credential -> writes.details(credential, scope.workspaceId, repo, number) }
+        pullRequestDetails = object : app.lody.android.chat.PullRequestDetailsReader {
+            override suspend fun read(scope: RuntimeScope, repository: String, number: Int) =
+                account.withVerifiedAccount(scope) { writes.details(it, scope.workspaceId, repository, number) }
+            override suspend fun comments(scope: RuntimeScope, repository: String, number: Int) =
+                account.withVerifiedAccount(scope) { writes.comments(it, scope.workspaceId, repository, number) }
         }
         val uploads = SessionAttachmentUploads(contentResolver)
         attachments = app.lody.android.chat.AttachmentUploader { scope, sessionId, items ->
