@@ -666,12 +666,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val resolvedAgentConfigId = requestedId ?: baseAgentConfigId
     val selectedAgent = machineAgents.firstOrNull { it.id == resolvedAgentConfigId }
     val selectedName = staged?.name ?: selectedAgent?.name ?: agentName
-    val target = selectedAgent.takeIf { requestedId != null && switchSupported }
+    val switchTarget = selectedAgent.takeIf { requestedId != null && switchSupported }
     // A queued handover can precede the catalog. Never submit with the previous provider while waiting.
-    val turnSession = if (target == null) session else session?.copy(
-        agentConfigId = target.id, cliType = target.cliType, agentType = target.agentType, resume = null, modelName = null,
+    val turnSession = if (switchTarget == null) session else session?.copy(
+        agentConfigId = switchTarget.id, cliType = switchTarget.cliType, agentType = switchTarget.agentType, resume = null, modelName = null,
     )
-    val canSend = canEdit && (requestedId == null || target != null) && !outboxSending && !submittingDraft && (!isDraftTab || resolvedAgentConfigId != null)
+    val canSend = canEdit && (requestedId == null || switchTarget != null) && !outboxSending && !submittingDraft && (!isDraftTab || resolvedAgentConfigId != null)
     LaunchedEffect(scope, id, turnSession?.projectId, turnSession?.agentConfigId, turnSession?.cliType, turnSession?.agentType, status == "live" || isDraftTab, switchSupported) {
         val session = turnSession ?: return@LaunchedEffect
         if (status != "live" && !isDraftTab) return@LaunchedEffect
@@ -1027,7 +1027,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         live = sendReady,
         busy = session?.status in RunningStatuses || hasStreamingAssistant || visibleQueuedMessages.isNotEmpty(),
         streaming = hasStreamingAssistant,
-        steerable = target == null && capability?.steer == true,
+        steerable = switchTarget == null && capability?.steer == true,
         queuedBehavior = queuedBehavior,
     )
     LaunchedEffect(scope, id, foreground) {
@@ -1186,7 +1186,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 cliType = destination.cliType!!,
                 agentType = destination.agentType!!,
                 resume = destination.resume,
-                switchAgent = target != null,
+                switchAgent = switchTarget != null,
                 runConfig = sendConfig,
                 role = SessionRoles.send(roles != null, activeRole, composerConfig.pickedRole, durableRole),
                 agentConfigId = destination.agentConfigId,
