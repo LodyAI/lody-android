@@ -285,6 +285,14 @@
     <string name="bar_pr_links_unreadable">GitHub не вернул этот pull request. Возможно, он не существует, или у аккаунта GitHub на этой машине нет прав на его чтение.</string>
     <string name="bar_pr_links_unsupported">Этот провайдер пока не поддерживается.</string>
     <string name="bar_pr_links_unlink_failed">Не удалось отвязать pull request. Повторите попытку.</string>
+    <string name="pr_comments">Комментарии</string>
+    <string name="pr_comments_failed">Не удалось загрузить комментарии.</string>
+    <string name="pr_comments_loading">Загрузка комментариев…</string>
+    <string name="pr_comments_scope">Замечания к строкам кода доступны на GitHub.</string>
+    <string name="pr_description">Описание</string>
+    <string name="pr_more_comments">Показаны первые 100 комментариев. Остальные и замечания к строкам кода доступны на GitHub.</string>
+    <string name="pr_no_comments">Комментариев пока нет.</string>
+    <string name="pr_no_description">Нет описания.</string>
     <string name="pr_loading">Загрузка pull request…</string>
     <string name="pr_load_failed">Не удалось загрузить этот pull request.</string>
     <string name="pr_merge">Слить</string>

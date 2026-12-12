@@ -279,6 +279,14 @@
     <string name="bar_pr_links_unreadable">GitHub 未回傳此 Pull Request。它可能不存在，或是這台機器的 GitHub 帳號沒有讀取權限。</string>
     <string name="bar_pr_links_unsupported">尚未支援此提供者。</string>
     <string name="bar_pr_links_unlink_failed">無法取消關聯這個拉取請求，請重試。</string>
+    <string name="pr_comments">留言</string>
+    <string name="pr_comments_failed">無法載入留言。</string>
+    <string name="pr_comments_loading">正在載入留言…</string>
+    <string name="pr_comments_scope">行內審查留言請至 GitHub 查看。</string>
+    <string name="pr_description">描述</string>
+    <string name="pr_more_comments">僅顯示前 100 則留言，其餘留言和行內審查請至 GitHub 查看。</string>
+    <string name="pr_no_comments">暫無留言。</string>
+    <string name="pr_no_description">暫無描述。</string>
     <string name="pr_loading">正在載入 Pull Request…</string>
     <string name="pr_load_failed">無法載入此 Pull Request。</string>
     <string name="pr_merge">合併</string>

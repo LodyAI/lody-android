@@ -299,6 +299,14 @@
     <string name="bar_pr_links_unreadable">GitHub 没有返回这个拉取请求。它可能不存在，或者这台机器的 GitHub 账号无权读取。</string>
     <string name="bar_pr_links_unsupported">暂不支持这个平台。</string>
     <string name="bar_pr_links_unlink_failed">无法取消关联这个拉取请求，请重试。</string>
+    <string name="pr_comments">评论</string>
+    <string name="pr_comments_failed">无法加载评论。</string>
+    <string name="pr_comments_loading">正在加载评论…</string>
+    <string name="pr_comments_scope">行内评审评论请在 GitHub 查看。</string>
+    <string name="pr_description">描述</string>
+    <string name="pr_more_comments">仅显示前 100 条评论，其余评论和行内评审请在 GitHub 查看。</string>
+    <string name="pr_no_comments">暂无评论。</string>
+    <string name="pr_no_description">暂无描述。</string>
     <string name="pr_loading">正在载入 PR…</string>
     <string name="pr_load_failed">无法载入这个 PR。</string>
     <string name="pr_merge">合并</string>

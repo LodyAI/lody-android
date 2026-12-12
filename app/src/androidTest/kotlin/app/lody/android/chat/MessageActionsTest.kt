@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import app.lody.android.runtime.TurnItem
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import app.lody.android.R
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -19,6 +21,41 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class MessageActionsTest {
+    @Test fun pullRequestDiscussionRendersMarkdownAndKeepsDescriptionOnCommentFailure() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val details = PullRequestDetails("open", "c", "topic", 2, 1, "Example PR", "**Summary text**")
+        val comments = mutableStateOf<AutoRefreshState<List<PullRequestComment>, Unit>>(
+            AutoRefreshState.Ready(listOf(PullRequestComment("reviewer", "**Review text**"))),
+        )
+        fun visible(text: String): Boolean {
+            fun matches(node: AccessibilityNodeInfo): Boolean =
+                node.text?.toString() == text || (0 until node.childCount).any { node.getChild(it)?.let(::matches) == true }
+            return automation.rootInActiveWindow?.let(::matches) == true
+        }
+        ActivityScenario.launch(CreateSessionProbeActivity::class.java).use { scenario ->
+            automation.executeAndWaitForEvent({
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        LodyTheme {
+                            PullRequestDiscussion(
+                                Modifier, PullRequestLink("sample/repo", 42), AutoRefreshState.Ready(details), comments.value,
+                            ) {}
+                        }
+                    }
+                }
+            }, { visible("Review text") && visible("Summary text") }, 10000).recycle()
+            assertTrue(visible("Example PR"))
+            assertTrue(visible("reviewer"))
+            val failure = instrumentation.targetContext.getString(R.string.pr_comments_failed)
+            automation.executeAndWaitForEvent({
+                scenario.onActivity { comments.value = AutoRefreshState.Failed(Unit, retryable = false) }
+            }, { visible(failure) }, 10000).recycle()
+            assertTrue(visible("Summary text"))
+            assertFalse(visible("Review text"))
+        }
+    }
+
     @Test fun userActionsRequireLongPressAndOnlyLatestEligibleMessageCanEdit() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val automation = instrumentation.uiAutomation

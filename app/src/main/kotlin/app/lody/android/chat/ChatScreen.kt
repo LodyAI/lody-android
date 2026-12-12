@@ -1863,7 +1863,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             },
         )
     }
-    val pullRequestPanel = bar?.pullRequest?.let(panelFor)
     val unlinkFailed = stringResource(R.string.bar_pr_links_unlink_failed)
     // Transcript links to a file on the session's computer open its preview (Markdown, HTML and
     // images, iOS `openMessageLink`); any valid GitHub PR link opens the PR panel; other links go
@@ -1929,49 +1928,31 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             startFile = path,
         )
     }
-    linkedPullRequest?.let { link ->
-        val own = bar?.pullRequest?.takeIf { it.number == link.number && it.repository.equals(link.repository, ignoreCase = true) }
-        if (bar != null && own != null) {
-            PullRequestSheet(PullRequestView.of(bar, own), ciVerdict(own.ci), { coroutines.launch { snackbar.showSnackbar(it) } }, pullRequestPanel) { linkedPullRequest = null }
-        } else {
-            LinkedPullRequestSheet(
-                link, context.session?.pullRequests.orEmpty(),
-                load = { repository.pullRequestDetails(scope, link.repository, link.number) },
-                onCopied = { coroutines.launch { snackbar.showSnackbar(it) } },
-                panelFor = panelFor,
-            ) { linkedPullRequest = null }
+    val link = linkedPullRequest
+    val target = actionBarPullRequest
+    val primary = bar?.pullRequest
+    val catalogView = when {
+        link != null -> primary?.takeIf { it.number == link.number && it.repository.equals(link.repository, ignoreCase = true) }
+            ?.let { PullRequestView.of(bar, it) }
+        target == ActionBarPullRequest.Primary && primary != null -> PullRequestView.of(bar, primary)
+        target is ActionBarPullRequest.GroupMember -> {
+            val member = bar?.group?.members?.firstOrNull { it.id == target.memberId }
+            member?.pullRequest?.let { pr ->
+                PullRequestView(
+                    pr, member.branch.orEmpty(), member.diffAdded ?: 0, member.diffRemoved ?: 0,
+                    pr.url ?: PullRequestLink(pr.repository, pr.number).url,
+                )
+            }
         }
+        else -> null
     }
-    actionBarPullRequest?.let { target ->
-        when (target) {
-            ActionBarPullRequest.Primary -> {
-                val pr = bar?.pullRequest
-                if (bar != null && pr != null) {
-                    PullRequestSheet(
-                        PullRequestView.of(bar, pr),
-                        ciVerdict(pr.ci),
-                        { coroutines.launch { snackbar.showSnackbar(it) } },
-                        pullRequestPanel,
-                    ) { actionBarPullRequest = null }
-                }
-            }
-            is ActionBarPullRequest.GroupMember -> {
-                val member = bar?.group?.members?.firstOrNull { it.id == target.memberId }
-                val memberPr = member?.pullRequest
-                if (member != null && memberPr != null) {
-                    val view = PullRequestView(
-                        memberPr, member.branch.orEmpty(), member.diffAdded ?: 0, member.diffRemoved ?: 0,
-                        memberPr.url ?: "https://github.com/${memberPr.repository}/pull/${memberPr.number}",
-                    )
-                    PullRequestSheet(
-                        view,
-                        ciVerdict(memberPr.ci),
-                        { coroutines.launch { snackbar.showSnackbar(it) } },
-                        panelFor(memberPr),
-                    ) { actionBarPullRequest = null }
-                }
-            }
-        }
+    val reference = catalogView?.pr ?: link?.reference(context.session?.pullRequests.orEmpty())
+    if (reference != null) key(scope, reference.repository, reference.number) {
+        PullRequestSheet(
+            reference, catalogView, repository, scope, panelFor,
+            onCopied = { coroutines.launch { snackbar.showSnackbar(it) } },
+            onDismiss = { linkedPullRequest = null; actionBarPullRequest = null },
+        )
     }
     // Remote previews. Device sessions and managed browser WebViews live in `application.previewCache`
     // so switching conversations keeps them alive until explicit Stop, eviction, or logout.
@@ -4946,14 +4927,13 @@ private sealed interface ActionBarPullRequest {
     data class GroupMember(val memberId: String) : ActionBarPullRequest
 }
 
-/** What the PR panel shows: the PR, its head branch and ±lines, the URL it opens, and a [note] while its state is unknown. */
+/** What the PR panel shows: the PR, its head branch and ±lines, and the URL it opens. */
 internal data class PullRequestView(
     val pr: CatalogPullRequest,
     val branch: String,
     val added: Int,
     val removed: Int,
     val url: String,
-    val note: String? = null,
 ) {
     companion object {
         /** The session's own PR, described by the action bar. */
@@ -4969,40 +4949,6 @@ private fun ciVerdict(ci: String?): String? = when (ci) {
     "p" -> stringResource(R.string.bar_ci_p)
     "x" -> stringResource(R.string.home_ci_expected)
     else -> null
-}
-
-/**
- * The PR panel for a PR opened from a transcript link that is not the action bar's PR:
- * what the catalog knows at once (any PR the session reported), then GitHub's state, branch and
- * ±lines from a read. Merge and Delete branch appear only once that state is known.
- */
-@Composable
-private fun LinkedPullRequestSheet(
-    link: PullRequestLink,
-    known: List<CatalogPullRequest>,
-    load: suspend () -> PullRequestDetails,
-    onCopied: (String) -> Unit,
-    panelFor: (CatalogPullRequest) -> PullRequestPanel,
-    onDismiss: () -> Unit,
-) {
-    val reference = remember(link, known) { link.reference(known) }
-    val loaded = rememberAutoRefresh(
-        link,
-        onError = { AutoRefreshOutcome.Failed(Unit, retryable = it.isRetryableRead()) },
-    ) {
-        AutoRefreshOutcome.Ready(load())
-    }
-    val current = (loaded.state as? AutoRefreshState.Ready)?.value
-    val failed = loaded.state is AutoRefreshState.Failed
-    // Until GitHub answers, the catalog's entry (status empty when the session never reported it).
-    val pr = current?.let { reference.copy(status = it.status, merge = it.merge) } ?: reference
-    val note = when {
-        current != null || reference.status.isNotEmpty() -> null
-        failed -> stringResource(R.string.pr_load_failed)
-        else -> stringResource(R.string.pr_loading)
-    }
-    val view = PullRequestView(pr, current?.branch.orEmpty(), current?.added ?: 0, current?.removed ?: 0, reference.url ?: link.url, note)
-    PullRequestSheet(view, ciVerdict(reference.ci), onCopied, if (current != null) panelFor(pr) else null, onDismiss)
 }
 
 /**
@@ -5027,12 +4973,25 @@ internal class PullRequestPanel(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PullRequestSheet(
-    view: PullRequestView,
-    verdict: String?,
+    reference: CatalogPullRequest,
+    catalogView: PullRequestView?,
+    repository: ChatRepository,
+    scope: RuntimeScope,
+    panelFor: (CatalogPullRequest) -> PullRequestPanel,
     onCopied: (String) -> Unit,
-    panel: PullRequestPanel?,
     onDismiss: () -> Unit,
 ) {
+    val link = PullRequestLink(reference.repository, reference.number)
+    val details = rememberPullRequestRead(scope, link) { repository.pullRequestDetails(scope, link.repository, link.number) }
+    val comments = rememberPullRequestRead(scope, link) { repository.pullRequestComments(scope, link.repository, link.number) }
+    val current = (details as? AutoRefreshState.Ready)?.value
+    // Keep catalog actions available immediately. Other links require a successful PR read.
+    val view = catalogView ?: PullRequestView(
+        current?.let { reference.copy(status = it.status, merge = it.merge) } ?: reference,
+        current?.branch.orEmpty(), current?.added ?: 0, current?.removed ?: 0, reference.url ?: link.url,
+    )
+    val panel = if (catalogView != null || current != null) panelFor(view.pr) else null
+    val verdict = ciVerdict(reference.ci)
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
@@ -5044,7 +5003,7 @@ private fun PullRequestSheet(
         "closed" -> R.string.home_pr_closed
         "draft" -> R.string.home_pr_draft
         "open" -> R.string.home_pr_open
-        else -> null // not read yet: [PullRequestView.note] says why
+        else -> null
     }?.let { stringResource(it) }
     // Web probes the head branch only once merged; unknown keeps Delete branch hidden.
     var branchExists by remember(pr.repository, pr.number) { mutableStateOf<Boolean?>(null) }
@@ -5075,7 +5034,7 @@ private fun PullRequestSheet(
                 app.lody.android.designsystem.LodyPullRequestIcon(pr.status, pr.ci, size = LodyIconSize.lg)
                 Column(Modifier.weight(1f)) {
                     Text("${pr.repository} #${pr.number}", style = type.headline, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(view.note ?: listOfNotNull(state, verdict, if (pr.merge == "d") stringResource(R.string.bar_conflicts) else null).joinToString(" · "),
+                    Text(listOfNotNull(state, verdict, if (pr.merge == "d") stringResource(R.string.bar_conflicts) else null).joinToString(" · "),
                         style = type.footnote, color = colors.textSecondary)
                 }
             }
@@ -5145,11 +5104,8 @@ private fun PullRequestSheet(
             }
         }
     }
-    app.lody.android.home.LodyAdaptiveSheet(
-        onDismiss = onDismiss,
-        style = app.lody.android.home.LodySheetStyle.WrapContent,
-    ) {
-        body()
+    app.lody.android.home.LodyAdaptiveSheet(onDismiss = onDismiss) { modifier ->
+        PullRequestDiscussion(modifier, link, details, comments, body)
     }
 }
 
