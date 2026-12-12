@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -359,7 +360,12 @@ internal fun renderAgentBadgeBitmap(context: Context, rawKind: String, fallbackT
 
     val drawableRes = agentBadgeDrawableRes(kind)
     if (drawableRes != null) {
-        val drawable = context.getDrawable(drawableRes)?.mutate()
+        val drawable = try {
+            context.getDrawable(drawableRes)?.mutate()
+        } catch (_: Resources.NotFoundException) {
+            // Framework vector inflation can fail for an individual mark. Keep the card usable.
+            null
+        }
         if (drawable != null) {
             val iconSize = (12f * density).toInt().coerceAtLeast(1)
             val left = (widthPx - iconSize) / 2
