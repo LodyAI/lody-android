@@ -414,6 +414,11 @@
     <string name="files_truncated">最初の 2,000 件のみ表示しています。</string>
     <string name="files_markdown_only">現在プレビューできるのは Markdown、HTML、画像ファイルのみです。</string>
     <string name="files_error_too_large">ファイルが大きすぎるためプレビューできません。</string>
+    <string name="files_error_paid_plan_required">5 MB を超えるファイルのダウンロードには有料プランが必要です。</string>
+    <string name="files_error_file_changed">ダウンロード中にファイルが変更されました。もう一度開いてください。</string>
+    <string name="files_video_tap_to_play">タップして動画を読み込み・再生</string>
+    <string name="files_binary_unavailable">このファイルは直接プレビューできません。別のアプリで開くか、保存または共有してください。</string>
+    <string name="files_open_with">別のアプリで開く</string>
     <string name="files_error_not_found">このファイルは存在しません。</string>
     <string name="files_error_permission">コンピューターでこのファイルの読み取りが許可されていません。</string>
     <string name="files_error_path">セキュリティのため、この機密パスのファイルはプレビューできません。</string>

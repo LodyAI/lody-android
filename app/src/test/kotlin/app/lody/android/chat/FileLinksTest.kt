@@ -707,4 +707,57 @@ class FileLinksTest {
         assertTrue(rendered.links().none { it.second == "docs/readme.md" })
         assertTrue(rendered.text.contains("docs/readme.md"))
     }
+
+    @Test
+    fun markdownImageSyntaxClassifiesLocalImagesVideosAndDowngradesOtherFilesToLinks() {
+        val parser = org.intellij.markdown.parser.MarkdownParser(TranscriptGfmFlavour)
+
+        fun firstImageNode(markdown: String): org.intellij.markdown.ast.ASTNode {
+            val tree = parser.buildMarkdownTreeFromString(markdown)
+            fun find(node: org.intellij.markdown.ast.ASTNode): org.intellij.markdown.ast.ASTNode? {
+                if (node.type == org.intellij.markdown.MarkdownElementTypes.IMAGE) return node
+                return node.children.firstNotNullOfOrNull(::find)
+            }
+            return requireNotNull(find(tree)) { "No IMAGE node in $markdown" }
+        }
+
+        val imageMd = "![PR 面板首屏](/Users/leon/Downloads/lody-android-pr-3556/overview.png)"
+        val imageTarget = classifyMarkdownImage(imageMd, firstImageNode(imageMd), sdkInt = 34)
+        assertEquals(
+            InlineMediaTarget(
+                kind = InlineMediaKind.Image,
+                path = "/Users/leon/Downloads/lody-android-pr-3556/overview.png",
+                alt = "PR 面板首屏",
+                rawDestination = "/Users/leon/Downloads/lody-android-pr-3556/overview.png",
+            ),
+            imageTarget,
+        )
+
+        val videoMd = "![演示视频](/tmp/demo.mp4)"
+        val videoTarget = classifyMarkdownImage(videoMd, firstImageNode(videoMd), sdkInt = 34)
+        assertEquals(
+            InlineMediaTarget(
+                kind = InlineMediaKind.Video,
+                path = "/tmp/demo.mp4",
+                alt = "演示视频",
+                rawDestination = "/tmp/demo.mp4",
+            ),
+            videoTarget,
+        )
+
+        val pdfMd = "![设计文档](/tmp/spec.pdf)"
+        assertNull(classifyMarkdownImage(pdfMd, firstImageNode(pdfMd), sdkInt = 34))
+        val renderedPdf = render(pdfMd)
+        assertEquals(listOf("/tmp/spec.pdf"), renderedPdf.links().map { it.second })
+        assertTrue(renderedPdf.text.contains("设计文档"))
+
+        val zipMd = "![](/tmp/archive.zip)"
+        assertNull(classifyMarkdownImage(zipMd, firstImageNode(zipMd), sdkInt = 34))
+        val renderedZip = render(zipMd)
+        assertEquals(listOf("/tmp/archive.zip"), renderedZip.links().map { it.second })
+        assertTrue(renderedZip.text.contains("archive.zip"))
+
+        val webImageMd = "![logo](https://example.com/logo.png)"
+        assertNull(classifyMarkdownImage(webImageMd, firstImageNode(webImageMd), sdkInt = 34))
+    }
 }

@@ -150,4 +150,16 @@ class ProjectFilesTest {
             ProjectFiles.errorMessage(IllegalStateException("unexpected"), fallback = R.string.files_error_folder),
         )
     }
+
+    @Test fun chunkDownloadErrorsAndVideoClassification() {
+        assertTrue(ProjectFiles.isVideo("/tmp/demo.mp4"))
+        assertTrue(ProjectFiles.isVideo("clips/screen.MOV"))
+        assertFalse(ProjectFiles.isVideo("/tmp/overview.png"))
+        assertTrue(ProjectFiles.isPdf("/tmp/spec.pdf"))
+
+        assertEquals(R.string.files_error_paid_plan_required, ProjectFiles.errorMessage("paid_plan_required"))
+        assertFalse(ProjectFiles.isRetryableCode("paid_plan_required"))
+        assertEquals(R.string.files_error_file_changed, ProjectFiles.errorMessage("file_changed"))
+        assertFalse(ProjectFiles.isRetryableCode("file_changed"))
+    }
 }

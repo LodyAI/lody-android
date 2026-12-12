@@ -576,6 +576,35 @@ internal fun PendingImageViewer(images: List<PendingAttachment>, start: Int, onD
     MediaImageViewer(items, start, onDismiss)
 }
 
+/** Full-screen viewer for an inline computer image decoded from `readFile` bytes, with Copy, Save and Share. */
+@Composable
+internal fun BytesImageViewer(
+    bytes: ByteArray,
+    fileName: String,
+    cacheKey: String,
+    onDismiss: () -> Unit,
+) {
+    val items = remember(bytes, fileName, cacheKey) {
+        listOf(
+            object : ViewerImage {
+                override val id: String = cacheKey
+                override val fileName: String = fileName
+                override val available: Boolean = true
+                override val allowSave: Boolean = true
+                override val autoRetry: Boolean = false
+                override val declaredMime: String? = SessionFiles.mimeType(SessionFileRef("", fileName))
+                override val data: Any = bytes
+                override val memoryCacheKey: String = cacheKey
+                override val placeholderMemoryCacheKey: String = cacheKey
+                override val diskCacheKey: String? = null
+                override val diskCachePolicy: CachePolicy = CachePolicy.DISABLED
+                override suspend fun original(context: Context, imageLoader: ImageLoader): ByteArray = bytes
+            },
+        )
+    }
+    MediaImageViewer(items, 0) { onDismiss() }
+}
+
 @Composable
 private fun MediaImageViewer(images: List<ViewerImage>, start: Int, onDismiss: (Int) -> Unit) {
     if (images.isNotEmpty()) {

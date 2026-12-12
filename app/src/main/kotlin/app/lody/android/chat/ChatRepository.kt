@@ -252,6 +252,18 @@ class ChatRepository(
     suspend fun readFile(scope: RuntimeScope, sessionId: String, path: String): FileContent =
         owner.use(scope) { (it.execute(RuntimeCommand.ReadFile(sessionId, path)) as RuntimeResult.File).value }
 
+    /** One 512 KiB range of a computer file (paid workspaces up to 100 MiB); a read, safe to retry. */
+    suspend fun readFileChunk(
+        scope: RuntimeScope,
+        sessionId: String,
+        path: String,
+        offset: Long,
+        revision: String? = null,
+    ): FileChunk =
+        owner.use(scope) {
+            (it.execute(RuntimeCommand.ReadFileChunk(sessionId, path, offset, revision)) as RuntimeResult.FileChunkResult).value
+        }
+
     /** Persisted shareable turns and caption provenance from the watched session; a read, safe to retry. */
     suspend fun shareMessages(scope: RuntimeScope, sessionId: String): ConversationShareData =
         owner.use(scope) { (it.execute(RuntimeCommand.ConversationShareMessages(sessionId)) as RuntimeResult.ConversationShare).value }

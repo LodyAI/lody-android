@@ -62,6 +62,29 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Intent
+import android.media.MediaPlayer
+import android.text.format.Formatter
+import android.widget.MediaController
+import android.widget.Toast
+import android.widget.VideoView
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.viewinterop.AndroidView
+import app.lody.android.designsystem.LodyIconSize
+import app.lody.android.designsystem.LodyIcons
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -120,6 +143,23 @@ internal sealed interface FilePreviewBody {
     data class Text(
         val text: String,
         val lines: List<String>,
+    ) : FilePreviewBody
+
+    data class Video(
+        val file: File,
+        val fileName: String,
+        val mimeType: String,
+        val onSave: (() -> Unit)? = null,
+        val onShare: (() -> Unit)? = null,
+    ) : FilePreviewBody
+
+    data class BinaryFile(
+        val file: File,
+        val fileName: String,
+        val byteCount: Long,
+        val mimeType: String,
+        val onSave: (() -> Unit)? = null,
+        val onShare: (() -> Unit)? = null,
     ) : FilePreviewBody
 }
 
@@ -194,6 +234,183 @@ internal fun FilePreviewContent(
         is FilePreviewBody.Text -> when {
             body.text.isEmpty() -> PreviewEmptyNotice()
             else -> SelectableMonospaceLines(body.lines, modifier)
+        }
+        is FilePreviewBody.Video -> VideoFilePreview(
+            file = body.file,
+            fileName = body.fileName,
+            mimeType = body.mimeType,
+            onSave = body.onSave,
+            onShare = body.onShare,
+            modifier = modifier,
+        )
+        is FilePreviewBody.BinaryFile -> BinaryFileActionsPreview(
+            file = body.file,
+            fileName = body.fileName,
+            byteCount = body.byteCount,
+            mimeType = body.mimeType,
+            onSave = body.onSave,
+            onShare = body.onShare,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun VideoFilePreview(
+    file: File,
+    fileName: String,
+    mimeType: String,
+    onSave: (() -> Unit)?,
+    onShare: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val uri = remember(file) { SessionFiles.uri(context, file) }
+    var playbackFailed by remember(file) { mutableStateOf(false) }
+
+    if (playbackFailed) {
+        BinaryFileActionsPreview(
+            file = file,
+            fileName = fileName,
+            byteCount = file.length(),
+            mimeType = mimeType,
+            onSave = onSave,
+            onShare = onShare,
+            modifier = modifier,
+        )
+        return
+    }
+
+    var videoViewRef by remember(file) { mutableStateOf<VideoView?>(null) }
+    DisposableEffect(file) {
+        onDispose {
+            videoViewRef?.stopPlayback()
+            videoViewRef = null
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.Center,
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                VideoView(ctx).apply {
+                    videoViewRef = this
+                    val controller = MediaController(ctx)
+                    controller.setAnchorView(this)
+                    setMediaController(controller)
+                    setVideoURI(uri)
+                    setOnPreparedListener { player ->
+                        player.isLooping = false
+                        start()
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        playbackFailed = true
+                        true
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun BinaryFileActionsPreview(
+    file: File,
+    fileName: String,
+    byteCount: Long,
+    mimeType: String,
+    onSave: (() -> Unit)?,
+    onShare: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val colors = LodyTheme.colors
+    val type = LodyTheme.typography
+    val formattedSize = remember(byteCount, context) {
+        if (byteCount > 0L) Formatter.formatShortFileSize(context, byteCount) else ""
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = TranscriptMargin, vertical = LodySpacing.xl)
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(LodySpacing.md),
+            modifier = Modifier.widthIn(max = 360.dp),
+        ) {
+            Icon(
+                imageVector = LodyIcons.File,
+                contentDescription = null,
+                tint = colors.iconSecondary,
+                modifier = Modifier.size(44.dp),
+            )
+            Text(
+                text = fileName,
+                style = type.headline,
+                color = colors.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.MiddleEllipsis,
+                textAlign = TextAlign.Center,
+            )
+            val description = buildString {
+                append(stringResource(R.string.files_binary_unavailable))
+                if (formattedSize.isNotEmpty()) {
+                    append("\n")
+                    append(formattedSize)
+                }
+            }
+            Text(
+                text = description,
+                style = type.subhead,
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(LodySpacing.xs))
+            Button(
+                onClick = {
+                    val uri = SessionFiles.uri(context, file)
+                    val intent = Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, mimeType)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    intent.clipData = ClipData.newRawUri(file.name, uri)
+                    try {
+                        context.startActivity(Intent.createChooser(intent, null))
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, R.string.chat_file_no_app, Toast.LENGTH_SHORT).show()
+                    }
+                },
+            ) {
+                Icon(LodyIcons.ExternalLink, contentDescription = null, modifier = Modifier.size(LodyIconSize.sm))
+                Spacer(Modifier.size(LodySpacing.xs))
+                Text(stringResource(R.string.files_open_with))
+            }
+            if (onSave != null || onShare != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+                    if (onSave != null) {
+                        OutlinedButton(onClick = onSave) {
+                            Icon(LodyIcons.Download, contentDescription = null, modifier = Modifier.size(LodyIconSize.sm))
+                            Spacer(Modifier.size(LodySpacing.xs))
+                            Text(stringResource(R.string.chat_file_save))
+                        }
+                    }
+                    if (onShare != null) {
+                        OutlinedButton(onClick = onShare) {
+                            Icon(LodyIcons.Share, contentDescription = null, modifier = Modifier.size(LodyIconSize.sm))
+                            Spacer(Modifier.size(LodySpacing.xs))
+                            Text(stringResource(R.string.chat_file_share))
+                        }
+                    }
+                }
+            }
         }
     }
 }

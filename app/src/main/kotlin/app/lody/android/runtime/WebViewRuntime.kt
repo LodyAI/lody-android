@@ -387,6 +387,12 @@ open class WebViewRuntime internal constructor(
             val value = call("readFile", JSONArray().put(command.sessionId).put(command.path), CommandDeadline.FILE_READ)
             RuntimeResult.File(RuntimeProtocol.file(value as? JSONObject ?: JSONObject(), command.path))
         }
+        is RuntimeCommand.ReadFileChunk -> {
+            val args = JSONArray().put(command.sessionId).put(command.path).put(command.offset)
+            if (!command.revision.isNullOrEmpty()) args.put(command.revision)
+            val value = call("readFileChunk", args, CommandDeadline.FILE_READ)
+            RuntimeResult.FileChunkResult(RuntimeProtocol.fileChunk(value as? JSONObject ?: JSONObject(), command.path))
+        }
         is RuntimeCommand.ConversationShareMessages -> {
             val value = call("conversationShareMessages", JSONArray().put(command.sessionId), CommandDeadline.QUERY)
             RuntimeResult.ConversationShare(RuntimeProtocol.conversationShare(value as? JSONObject ?: JSONObject()))

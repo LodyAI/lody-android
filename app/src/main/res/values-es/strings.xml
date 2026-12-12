@@ -443,6 +443,11 @@
     <string name="files_truncated">Solo se muestran los primeros 2000 elementos.</string>
     <string name="files_markdown_only">Por ahora solo se pueden previsualizar archivos Markdown, HTML e imágenes.</string>
     <string name="files_error_too_large">Este archivo es demasiado grande para previsualizarlo.</string>
+    <string name="files_error_paid_plan_required">Se requiere un plan de pago para descargar archivos de más de 5 MB.</string>
+    <string name="files_error_file_changed">El archivo cambió durante la descarga. Ábrelo de nuevo.</string>
+    <string name="files_video_tap_to_play">Toca para cargar y reproducir el video</string>
+    <string name="files_binary_unavailable">Este archivo no se puede previsualizar aquí. Ábrelo con otra app, guárdalo o compártelo.</string>
+    <string name="files_open_with">Abrir con\u2026</string>
     <string name="files_error_not_found">Este archivo ya no existe.</string>
     <string name="files_error_permission">El equipo no permite leer este archivo.</string>
     <string name="files_error_path">Por seguridad, no se puede previsualizar este archivo en una ruta sensible.</string>

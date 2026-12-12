@@ -414,6 +414,11 @@
     <string name="files_truncated">僅顯示前 2,000 個項目。</string>
     <string name="files_markdown_only">目前僅支援預覽 Markdown、HTML 和圖片檔案。</string>
     <string name="files_error_too_large">檔案過大，無法預覽。</string>
+    <string name="files_error_paid_plan_required">下載超過 5 MB 的大檔案需要升級付費方案。</string>
+    <string name="files_error_file_changed">檔案在下載過程中已被修改，請重新開啟。</string>
+    <string name="files_video_tap_to_play">點按載入並播放影片</string>
+    <string name="files_binary_unavailable">此檔案不支援直接預覽，可用其他應用程式開啟、儲存至本機或分享。</string>
+    <string name="files_open_with">以其他應用程式開啟</string>
     <string name="files_error_not_found">此檔案已不存在。</string>
     <string name="files_error_permission">電腦不允許讀取此檔案。</string>
     <string name="files_error_path">基於安全考量，無法預覽此敏感路徑檔案。</string>

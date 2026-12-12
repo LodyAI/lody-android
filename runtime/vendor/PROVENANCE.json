@@ -1063,5 +1063,17 @@
       "src/runtime/session.ts"
     ],
     "note": "Mirrors the provider handover contract and composer projection, plus the sendTurn changes in session.ts. Android validates selection in create-commands.mjs. Unrelated iOS transport changes stay outside this snapshot. Dependencies and licenses are unchanged."
+  },
+  "readFileChunkDownload": {
+    "repository": "LodyAI/lody-ios",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/384",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/files.ts",
+      "src/contract/methods.ts",
+      "src/runtime/files.ts",
+      "src/runtime/handlers/content.ts"
+    ],
+    "note": "Mirrors readFileChunk (512 KiB chunked file/download-chunk RPC gated on machine protocolCapabilities.fileDownload >= 1, up to 100 MiB for paid workspaces) from companion lody-ios#384 cloud-runtime changes. Dependencies and licenses are unchanged."
   }
 }
