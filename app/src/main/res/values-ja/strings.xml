@@ -2061,4 +2061,8 @@
     <string name="home_batch_confirm">選択した会話（%1$d件）とそのタブを削除しますか？取り消せません。</string>
     <string name="home_batch_failed">%1$d件の削除を確認できませんでした。リストを確認してから再試行してください。</string>
     <string name="home_batch_worktree">このセッションが別のworktreeを使用している場合、そのディレクトリもマシンから削除されます。必要な変更は先に保存してください。</string>
+    <string name="session_switch_title">次の送信時に %1$s に切り替え</string>
+    <string name="session_switch_message">以前の文脈が一部失われる場合があります。モデルと権限はリセットされ、最初の応答でより多くのトークンを使うことがあります。</string>
+    <string name="session_switch_revert">切り替えを取り消す</string>
+    <string name="session_switch_warning">エージェント切り替えの詳細</string>
 </resources>

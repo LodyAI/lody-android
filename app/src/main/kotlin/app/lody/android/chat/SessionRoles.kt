@@ -9,8 +9,8 @@ import app.lody.android.runtime.RunChoice
 
 /**
  * Agent Roles in an existing conversation, after web's session composer
- * (`selectSessionAgentRoles`, `use-session-agent-role.ts`); iOS `SessionRoles`. The agent never
- * changes here: a Role is offered only when it binds the conversation's own computer AND Agent
+ * (`selectSessionAgentRoles`, `use-session-agent-role.ts`); iOS `SessionRoles`. A Role is offered
+ * only when it binds the conversation's computer and the currently selected Agent
  * Config, picking one applies just the values it pins, and a turn runs as it only while those
  * values still hold.
  */

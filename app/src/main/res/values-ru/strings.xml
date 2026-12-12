@@ -2166,4 +2166,8 @@
     <string name="home_batch_confirm">Удалить выбранные чаты (%1$d) и их вкладки? Отменить это действие нельзя.</string>
     <string name="home_batch_failed">Не удалось подтвердить удаление (%1$d). Проверьте список перед повторной попыткой.</string>
     <string name="home_batch_worktree">Если эта сессия использует отдельный worktree, его каталог также будет удалён с машины. Сначала сохраните нужные изменения.</string>
+    <string name="session_switch_title">При следующей отправке перейти на %1$s</string>
+    <string name="session_switch_message">Часть контекста может потеряться. Модель и разрешения сбросятся, а первый ответ может потребовать больше токенов.</string>
+    <string name="session_switch_revert">Отменить переход</string>
+    <string name="session_switch_warning">Подробности смены агента</string>
 </resources>

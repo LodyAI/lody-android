@@ -1,6 +1,7 @@
 package app.lody.android.chat
 
 import app.lody.android.create.CreateSessionModel
+import app.lody.android.runtime.CreationAgent
 import app.lody.android.runtime.CreationCapability
 import app.lody.android.runtime.CreationChoice
 import app.lody.android.runtime.FieldUpdate
@@ -229,8 +230,9 @@ internal data class SessionComposerConfigState(
     val edits: SessionComposerEdits = SessionComposerEdits(),
     val pickedRole: SessionRoles.Pick? = null,
     val pickedMcpIds: List<String>? = null,
+    val stagedAgent: CreationAgent? = null,
 ) {
-    val durableRole: SessionRoles.Pick? get() = SessionRoles.durable(snapshotChoice)
+    val durableRole: SessionRoles.Pick? get() = if (stagedAgent == null) SessionRoles.durable(snapshotChoice) else null
     val durableMcpIds: List<String>? get() = snapshotChoice?.mcpServerIds
 
     fun onSnapshot(snapshot: SessionSnapshot, queueEditing: Boolean): SessionComposerConfigState {
@@ -253,6 +255,7 @@ internal data class SessionComposerConfigState(
             snapshotTurnKey = nextTurnKey,
             latestTurnKey = nextTurnKey ?: latestTurnKey,
             history = nextHistory,
+            stagedAgent = if (newerTurn) null else stagedAgent,
             edits = if (newerTurn) SessionComposerEdits() else edits,
             pickedRole = if (newerTurn) null else pickedRole,
             pickedMcpIds = if (newerTurn || mcpChangedAfterSync) null else pickedMcpIds,
@@ -271,15 +274,17 @@ internal data class SessionComposerConfigState(
     fun onSubmitted(): SessionComposerConfigState =
         copy(edits = SessionComposerEdits(), pickedMcpIds = null)
 
-    fun onAgentSwitched(): SessionComposerConfigState =
-        copy(edits = SessionComposerEdits(), pickedRole = null)
+    // The draft provider owns its model and Role. MCP selection belongs to the conversation.
+    fun onAgentSwitched(agent: CreationAgent? = null): SessionComposerConfigState =
+        copy(stagedAgent = agent, edits = SessionComposerEdits(), pickedRole = null)
 
     fun stashForQueueEdit(): ComposerRunConfigStash =
-        ComposerRunConfigStash(edits = edits, pickedRole = pickedRole)
+        ComposerRunConfigStash(edits = edits, pickedRole = pickedRole, stagedAgent = stagedAgent)
 
     fun enterQueueEdit(edits: SessionComposerEdits, roleId: String?): SessionComposerConfigState =
         copy(
             edits = edits,
+            stagedAgent = null,
             pickedRole = if (roleId != null) SessionRoles.Pick.Role(roleId) else SessionRoles.Pick.None,
         )
 
@@ -295,6 +300,7 @@ internal data class SessionComposerConfigState(
         } else {
             copy(
                 latestTurnKey = snapshotTurnKey ?: latestTurnKey,
+                stagedAgent = stash.stagedAgent,
                 edits = stash.edits,
                 pickedRole = stash.pickedRole,
             )
@@ -308,11 +314,11 @@ internal data class SessionComposerConfigState(
         capability: CreationCapability?,
     ): ResolvedSessionComposerConfig = SessionComposerConfig.resolve(
         isDraftTab = isDraftTab,
-        sessionSynced = synced,
-        snapshotChoice = snapshotChoice,
-        history = history,
-        catalogModelName = catalogModelName,
-        pendingOverride = pendingOverride,
+        sessionSynced = synced || stagedAgent != null,
+        snapshotChoice = snapshotChoice.takeIf { stagedAgent == null },
+        history = if (stagedAgent == null) history else SessionConfigHistoryFallback(),
+        catalogModelName = catalogModelName.takeIf { stagedAgent == null },
+        pendingOverride = pendingOverride.takeIf { stagedAgent == null },
         edits = edits,
         capability = capability,
     )

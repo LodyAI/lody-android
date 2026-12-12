@@ -2117,4 +2117,8 @@
     <string name="home_batch_confirm">Delete the selected conversations (%1$d) and their tabs? This can’t be undone.</string>
     <string name="home_batch_failed">Couldn’t confirm deletion for %1$d. Check the list before trying again.</string>
     <string name="home_batch_worktree">If this session uses a separate worktree, its directory will also be removed from the machine. Save any changes you need first.</string>
+    <string name="session_switch_title">Switch to %1$s on next send</string>
+    <string name="session_switch_message">Some earlier context may be lost. Model and permissions reset, and the first reply may use more tokens.</string>
+    <string name="session_switch_revert">Undo switch</string>
+    <string name="session_switch_warning">Agent switch details</string>
 </resources>

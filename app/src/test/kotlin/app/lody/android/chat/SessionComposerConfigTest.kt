@@ -231,6 +231,18 @@ class SessionComposerConfigTest {
         assertEquals("read-only", state.edits.modeId)
         assertEquals(SessionRoles.Pick.None, state.pickedRole)
 
+        val provider = app.lody.android.runtime.CreationAgent("other", "Other", "m", "builtin", "claude")
+        state = state.pickMcp(listOf("mcp-local")).onAgentSwitched(provider)
+        assertFalse(state.edits.hasEdits)
+        assertNull(state.durableRole)
+        assertEquals(listOf("mcp-local"), state.pickedMcpIds)
+        val staged = state.stashForQueueEdit()
+        state = state.enterQueueEdit(SessionComposerEdits(), roleId = "writer")
+        assertNull(state.stagedAgent)
+        state = state.restoreFromQueueEdit(staged)
+        assertEquals(provider, state.stagedAgent)
+        assertNull(state.pickedRole)
+
         // Queue edit stash & restore while a newer turn arrives concurrently drops stale stashed edits.
         val stash = state.stashForQueueEdit()
         state = state.enterQueueEdit(SessionComposerEdits.fromExplicit("gpt-5-mini", "low", null, emptyMap()), roleId = "writer")
@@ -247,6 +259,7 @@ class SessionComposerConfigTest {
         assertEquals(SessionRoles.Pick.Role("writer"), state.pickedRole)
         // Exiting queue edit notices turn:u2 superseded turn:u1 and resets cleanly.
         state = state.restoreFromQueueEdit(stash)
+        assertNull(state.stagedAgent)
         assertFalse(state.edits.hasEdits)
         assertNull(state.pickedRole)
         assertNull(state.pickedMcpIds)
@@ -273,6 +286,12 @@ class SessionComposerConfigTest {
         val untouched = SessionComposerConfig.buildSendConfig(SessionComposerEdits(), null, codexCapability)
         assertFalse(untouched.hasOverrides)
         val untouchedWire = encodeSendTextPayload(sendRequest(untouched))
+        assertFalse(untouchedWire.has("switchAgentConfigId"))
+        val switchWire = encodeSendTextPayload(sendRequest(untouched).copy(
+            switchAgent = true, agentConfigId = "codex-work", resume = "old-runtime",
+        ))
+        assertEquals("codex-work", switchWire.getString("switchAgentConfigId"))
+        assertFalse(switchWire.has("resume"))
         assertFalse(untouchedWire.has("modelId"))
         assertFalse(untouchedWire.has("effort"))
         assertFalse(untouchedWire.has("modeId"))

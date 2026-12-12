@@ -1051,5 +1051,17 @@
       "src/runtime/role-settings.ts"
     ],
     "note": "Mirrors full Agent Role authoring and cloud-runtime simplification from companion lody-ios#381: parameterizes isSensitiveOption through creationOptions/sanitizeConfigOptionValues (eliminating sanitizeCapabilityForRole and fixing sensitive-only sessionDefaults leakage), narrows ConfigOption to a discriminated union, removes legacy target/targetChanges save paths, extracts shared waitCatchUp/waitForMetaAndMachines/syncWorkspaceReplica in handlers/context.ts (selectively mirroring context.ts, create-session.ts, and proposals.ts while keeping unrelated E2EE Roost hunks outside this snapshot), and emits named AgentRoleRunConfig/AgentRoleTargetInput schemas. Dependencies and licenses are unchanged."
+  },
+  "sessionAgentSwitch": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "7226450be99b29481004e676ff2b6df1e674a6bd",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/sessions.ts",
+      "src/protocol/session-composer.ts",
+      "src/runtime/loro-history.ts",
+      "src/runtime/session.ts"
+    ],
+    "note": "Mirrors the provider handover contract and composer projection, plus the sendTurn changes in session.ts. Android validates selection in create-commands.mjs. Unrelated iOS transport changes stay outside this snapshot. Dependencies and licenses are unchanged."
   }
 }

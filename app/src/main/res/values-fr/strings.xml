@@ -2130,4 +2130,8 @@
     <string name="home_batch_confirm">Supprimer les conversations sélectionnées (%1$d) et leurs onglets ? Cette action est irréversible.</string>
     <string name="home_batch_failed">Suppression non confirmée pour %1$d éléments. Vérifiez la liste avant de réessayer.</string>
     <string name="home_batch_worktree">Si cette session utilise un worktree séparé, son répertoire sera également supprimé de la machine. Enregistrez d’abord les modifications dont vous avez besoin.</string>
+    <string name="session_switch_title">Passer à %1$s au prochain envoi</string>
+    <string name="session_switch_message">Une partie du contexte peut être perdue. Le modèle et les autorisations seront réinitialisés. La première réponse peut consommer plus de jetons.</string>
+    <string name="session_switch_revert">Annuler le changement</string>
+    <string name="session_switch_warning">Détails du changement d’agent</string>
 </resources>

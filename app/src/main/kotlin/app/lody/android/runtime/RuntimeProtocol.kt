@@ -202,6 +202,7 @@ internal object RuntimeProtocol {
                     field("modelId"), field("modeId"), field("effort"), options,
                     agentRoleId = field("agentRoleId"), roleKnown = value.has("agentRoleId"),
                     mcpServerIds = mcpServerIds,
+                    pendingAgentConfigId = field("pendingAgentConfigId"),
                 )
             }
             val queuedMessages = envelope.optJSONArray("queuedMessages")?.objects()?.mapNotNull { item ->

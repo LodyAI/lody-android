@@ -191,11 +191,17 @@ export function createCommands(runtime, sendTurn, identity, machineRpc) {
     if(typeof input[key]!=='string' || !input[key] || input[key].length>128)throw Error('invalid_send');
     choice[field]=input[key];
    }
+   if(input.switchAgentConfigId!==undefined) {
+    const target=(await options(null)).agents.find(a=>a.id===input.switchAgentConfigId && a.machineId===input.machineId && a.cliType===input.cliType && a.agentType===input.agentType);
+    if(!target)return {state:'not_sent',reason:'session_not_ready'};
+    choice.switchAgentConfigId=target.id;
+   }
    // The turn's Agent Role (web session composer): an id runs as that Role, bound to the
    // conversation's own agent config; null is an explicit None; absent inherits the latest turn's.
    if(input.agentRoleId!==undefined && input.agentRoleId!==null) {
-    if(typeof input.agentRoleId!=='string' || !input.agentRoleId || input.agentRoleId.length>4096 || typeof input.agentConfigId!=='string' || !input.agentConfigId)throw Error('invalid_send');
-    choice.agentRoleId=input.agentRoleId;choice.agentConfigId=input.agentConfigId;
+    const agentId=choice.switchAgentConfigId??input.agentConfigId;
+    if(typeof input.agentRoleId!=='string' || !input.agentRoleId || input.agentRoleId.length>4096 || typeof agentId!=='string' || !agentId)throw Error('invalid_send');
+    choice.agentRoleId=input.agentRoleId;choice.agentConfigId=agentId;
    } else if(input.agentRoleId===null)choice.agentRoleId=null;
    // Agent switches the reader changed (Plan, Fast, permission selectors), as upstream validates them.
    if(input.configOptionValues!==undefined) {

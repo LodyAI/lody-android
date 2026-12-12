@@ -98,7 +98,10 @@ class SessionRunConfigDeviceTest {
     )
 
     private val testOptions = CreationOptions(
-        agents = listOf(CreationAgent("a-codex", "Codex", "m1", "builtin", "codex")),
+        agents = listOf(
+            CreationAgent("a-codex", "Codex", "m1", "builtin", "codex"),
+            CreationAgent("a-claude", "Claude", "m1", "builtin", "claude"),
+        ),
         capabilities = listOf(codexCapability),
         availability = "online",
         onlineMachineIds = setOf("m1"),
@@ -230,6 +233,7 @@ class SessionRunConfigDeviceTest {
                                     session = session,
                                     machineName = "MacBook Pro",
                                     agentConfigName = "Codex",
+                                    machineCapabilities = mapOf("sessionAgentSwitch" to 1),
                                 ),
                                 onBack = {},
                             )
@@ -316,10 +320,21 @@ class SessionRunConfigDeviceTest {
 
                 waitForNode("RunConfigSheet updated to High") { it.text?.toString() == "High" }
                 ui.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
-                waitForNode("composer updated to High") {
+                val edited = waitForNode("composer updated to High") {
                     val desc = it.contentDescription?.toString().orEmpty()
                     desc.startsWith(runConfigPrefix) && desc.contains("GPT-5.4") && desc.contains("High")
                 }
+
+                clickNode(edited)
+                clickNode(waitForNode("Agent row") { it.text?.toString() == targetContext.getString(R.string.create_agent) })
+                clickNode(waitForNode("Claude option") { it.text?.toString() == "Claude" })
+                ui.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                clickNode(waitForNode("staged switch") {
+                    it.contentDescription?.toString() == targetContext.getString(R.string.session_switch_warning)
+                })
+                waitForNode("context warning") { it.text?.toString() == targetContext.getString(R.string.session_switch_message) }
+                clickNode(waitForNode("undo") { it.text?.toString() == targetContext.getString(R.string.session_switch_revert) })
+                waitForNode("restored provider") { it.contentDescription?.toString()?.contains("GPT-5.4") == true }
             }
         } finally {
             app.creation = previousCreation

@@ -62,6 +62,7 @@ internal data class ChatQueueRowItem(
 )
 
 internal data class ComposerRunConfigStash(
+    val stagedAgent: app.lody.android.runtime.CreationAgent? = null,
     val edits: SessionComposerEdits = SessionComposerEdits(),
     val pickedRole: SessionRoles.Pick? = null,
 )
