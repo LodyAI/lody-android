@@ -63,10 +63,13 @@ import kotlinx.coroutines.CancellationException
 import java.util.UUID
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -165,6 +168,7 @@ fun CreateSessionScreen(
     initialShareHasUnsafeUris: Boolean = false,
     shareSeedKey: String? = null,
     allowPlaintextAttachmentCache: Boolean = persistDraft,
+    projectAdding: app.lody.android.home.ProjectAdding? = null,
 ) {
     val dismissKeyboard = rememberKeyboardDismissal()
     val colors = LodyTheme.colors
@@ -189,8 +193,17 @@ fun CreateSessionScreen(
             androidx.compose.ui.res.pluralStringResource(R.plurals.create_group_members, group.members.size, group.members.size),
         )
     }
+    var extraProjects by remember(runtimeScope) { mutableStateOf<List<CatalogProject>>(emptyList()) }
     val base = snapshot ?: CatalogSnapshot(0, emptyList(), emptyList(), emptyList())
-    val catalog = base.copy(projects = base.projects.filterNot { CreateSessionModel.isGroup(it.id) } + groupProjects)
+    val baseWithoutGroups = base.projects.filterNot { CreateSessionModel.isGroup(it.id) }
+    val knownProjectIds = (baseWithoutGroups + groupProjects).mapTo(mutableSetOf()) { it.id }
+    val extraMissing = extraProjects.filter { it.id !in knownProjectIds }
+    val knownMachineIds = base.machineIds.toSet()
+    val extraMachines = extraMissing.map { it.machineId }.filter { it.isNotEmpty() && it !in knownMachineIds }.distinct()
+    val catalog = base.copy(
+        projects = baseWithoutGroups + groupProjects + extraMissing,
+        machineIds = if (extraMachines.isEmpty()) base.machineIds else base.machineIds + extraMachines,
+    )
     var target by remember(runtimeScope, catalog.revision == 0L) { mutableStateOf(CreateSessionModel.initial(catalog)) }
     val draftContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var userEditedPrompt by remember { mutableStateOf(false) }
@@ -220,6 +233,8 @@ fun CreateSessionScreen(
     val mentions = app.lody.android.chat.rememberMentionState(runtimeScope)
     var runConfig by remember { mutableStateOf(false) }
     var openContext by remember { mutableStateOf<String?>(null) }
+    var projectPickerOpen by remember { mutableStateOf(false) }
+    var browseFolderOpen by remember { mutableStateOf(false) }
     var searchFocused by remember { mutableStateOf(false) }
     val coverComposer = searchFocused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val snackbar = remember { SnackbarHostState() }
@@ -657,6 +672,31 @@ fun CreateSessionScreen(
     }
 
 
+    fun applyPickedProject(picked: CatalogProject) {
+        if (attempted) return
+        val alreadyInCatalog = catalog.projects.any { it.id == picked.id }
+        if (!alreadyInCatalog) {
+            extraProjects = extraProjects.filterNot { it.id == picked.id } + picked
+        }
+        val nextCatalog = if (alreadyInCatalog) {
+            catalog
+        } else {
+            catalog.copy(
+                projects = catalog.projects + picked,
+                machineIds = if (picked.machineId.isNotEmpty() && picked.machineId !in catalog.machineIds) {
+                    catalog.machineIds + picked.machineId
+                } else {
+                    catalog.machineIds
+                },
+            )
+        }
+        val nextTarget = CreateSessionModel.select(nextCatalog, target, picked.id)
+        targetChosen = true
+        target = nextTarget
+        updatePrefs { prefs -> CreateSessionModel.withTarget(prefs, nextTarget) }
+    }
+
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
         containerColor = colors.bgBase,
@@ -697,6 +737,7 @@ fun CreateSessionScreen(
                     ContextPanel(catalog, target, onSearchFocus = { searchFocused = it }, open = openContext, onOpenChange = { openContext = it },
                         availableMachines = options?.agents?.map { it.machineId }?.toSet().takeIf { onlineMachines != null },
                         onlineMachines = onlineMachines,
+                        onMoreProjects = { if (!attempted) projectPickerOpen = true },
                         onChange = { next ->
                             if (!attempted) {
                                 targetChosen = true
@@ -824,6 +865,42 @@ fun CreateSessionScreen(
                 loadShortcut = { shortcutId -> repository.shortcut(runtimeScope, shortcutId) },
             ) { next -> if (!attempted) { field = next; prompt = next.text } }
         }
+    }
+    val pickerProjects = CreateSessionModel.projects(catalog).filter { CreateSessionModel.isUsable(it, target) }
+    val pickerMachineName = CreateSessionModel.machines(catalog, onlineMachines)
+        .firstOrNull { it.first == target.machineId }?.second
+    val folderService = projectAdding ?: runCatching { application.projectAdding }.getOrNull()
+    AnimatedVisibility(
+        visible = projectPickerOpen,
+        enter = slideInHorizontally(tween(app.lody.android.designsystem.LodyMotion.slowMillis)) { it },
+        exit = slideOutHorizontally(tween(app.lody.android.designsystem.LodyMotion.slowMillis)) { it },
+    ) {
+        CreateProjectPickerScreen(
+            projects = pickerProjects,
+            machineNames = catalog.machineNames,
+            selectedProjectId = target.projectId.takeUnless { target.chat },
+            machineName = pickerMachineName,
+            loadRepositories = { repository.repositories(runtimeScope) },
+            onBrowse = folderService?.let { { browseFolderOpen = true } },
+            onPick = { picked ->
+                projectPickerOpen = false
+                applyPickedProject(picked)
+            },
+            onBack = { projectPickerOpen = false },
+        )
+    }
+    if (browseFolderOpen && folderService != null) {
+        app.lody.android.home.LocalFolderSheet(
+            service = folderService,
+            scope = runtimeScope,
+            onDismiss = { browseFolderOpen = false },
+            onAddedProject = { added ->
+                browseFolderOpen = false
+                projectPickerOpen = false
+                applyPickedProject(added)
+            },
+        )
+    }
     }
     if (runConfig) {
         ModalBottomSheet(
@@ -1016,7 +1093,7 @@ fun CreateSessionScreen(
 
 
 @Composable
-private fun ContextPanel(catalog: CatalogSnapshot, target: CreateTarget, onSearchFocus: (Boolean) -> Unit, open: String?, onOpenChange: (String?) -> Unit, onlineMachines: Set<String>?, availableMachines: Set<String>?, onChange: (CreateTarget) -> Unit) {
+private fun ContextPanel(catalog: CatalogSnapshot, target: CreateTarget, onSearchFocus: (Boolean) -> Unit, open: String?, onOpenChange: (String?) -> Unit, onlineMachines: Set<String>?, availableMachines: Set<String>?, onMoreProjects: () -> Unit, onChange: (CreateTarget) -> Unit) {
     // One list open at a time, as web's picker coordinator.
     val dismissKeyboard = rememberKeyboardDismissal()
     val toggle = { id: String -> dismissKeyboard(); onOpenChange(if (open == id) null else id) }
@@ -1060,7 +1137,7 @@ private fun ContextPanel(catalog: CatalogSnapshot, target: CreateTarget, onSearc
         placeholder = !target.chat && project == null,
         // No project, the five most recent, then More projects…; search covers every project.
         options = listOf(chatOption) + CreateSessionModel.recent(catalog, target).map { it.option(target) } +
-            PickerOption(MORE, stringResource(R.string.create_more_projects), selected = false),
+            PickerOption(MORE, stringResource(R.string.create_more_projects), selected = false, icon = LodyIcons.More),
         searchOptions = listOf(chatOption) + usable.map { it.option(target) },
         searchPlaceholder = stringResource(R.string.create_search_projects),
         scopeLabel = machineName.orEmpty(),
@@ -1069,12 +1146,11 @@ private fun ContextPanel(catalog: CatalogSnapshot, target: CreateTarget, onSearc
         onToggle = { toggle(PROJECT) },
         onPick = { id ->
             when (id) {
-                MORE -> Unit // More expands the list to every project in place.
+                MORE -> { onOpenChange(null); onMoreProjects() }
                 CHAT -> { onOpenChange(null); onChange(CreateSessionModel.chat(catalog, target)) }
                 else -> { onOpenChange(null); onChange(CreateSessionModel.select(catalog, target, id)) }
             }
         },
-        expandAllOn = MORE,
         nestedOptions = true,
     )
 }

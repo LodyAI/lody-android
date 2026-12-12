@@ -146,6 +146,16 @@
     <string name="create_pick_machine">选择电脑</string>
     <string name="create_pick_project">选择项目</string>
     <string name="create_more_projects">更多项目…</string>
+    <string name="create_project_picker_browse">浏览电脑上的文件夹</string>
+    <string name="create_project_picker_local">本地项目</string>
+    <string name="create_project_picker_github">GitHub 仓库</string>
+    <string name="create_project_picker_search_local">搜索本地项目</string>
+    <string name="create_project_picker_search_github">搜索 GitHub 仓库</string>
+    <string name="create_project_picker_empty">还没有项目，点右上角浏览电脑上的文件夹。</string>
+    <string name="create_project_picker_no_match">没有匹配的项目</string>
+    <string name="create_project_picker_github_failed">无法读取 GitHub 仓库 · 点此重试</string>
+    <string name="create_project_picker_github_empty">尚未关联 GitHub 仓库</string>
+    <string name="create_project_picker_github_hint">请先在 Lody Cloud 的集成设置中关联仓库。</string>
     <string name="create_chat_only">不选项目</string>
     <string name="create_worktree">在 Worktree 中运行</string>
     <string name="create_agent_unavailable">Android 暂不支持读取助手</string>

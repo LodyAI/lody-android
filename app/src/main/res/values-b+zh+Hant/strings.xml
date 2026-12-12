@@ -128,6 +128,16 @@
     <string name="create_pick_machine">選擇電腦</string>
     <string name="create_pick_project">選擇專案</string>
     <string name="create_more_projects">更多專案…</string>
+    <string name="create_project_picker_browse">瀏覽電腦上的資料夾</string>
+    <string name="create_project_picker_local">本機專案</string>
+    <string name="create_project_picker_github">GitHub 儲存庫</string>
+    <string name="create_project_picker_search_local">搜尋本機專案</string>
+    <string name="create_project_picker_search_github">搜尋 GitHub 儲存庫</string>
+    <string name="create_project_picker_empty">尚無專案，請點一下右上角來瀏覽電腦上的資料夾。</string>
+    <string name="create_project_picker_no_match">找不到符合的專案</string>
+    <string name="create_project_picker_github_failed">無法載入 GitHub 儲存庫 · 點一下重試</string>
+    <string name="create_project_picker_github_empty">尚未連結任何 GitHub 儲存庫</string>
+    <string name="create_project_picker_github_hint">請先前往 Lody Cloud 的整合設定連結儲存庫。</string>
     <string name="create_chat_only">不選專案</string>
     <string name="create_worktree">在 Worktree 中執行</string>
     <string name="create_agent_unavailable">Android 版暫不支援使用助理</string>
