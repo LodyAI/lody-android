@@ -26,7 +26,7 @@ private val BuiltinDefaultModeIds = mapOf(
 
 /** Canonical config-option keys that may carry a provider's reasoning / thought level. */
 internal fun reasoningEffortOptionKeys(configId: String? = null): List<String> =
-    listOfNotNull(configId?.takeIf { it.isNotBlank() }, "reasoning_effort", "effort", "thought_level").distinct()
+    listOfNotNull(configId?.takeIf { it.isNotBlank() }, "reasoning_effort", "effort", "thought_level", "thinking").distinct()
 
 /** Suppresses a provider's raw `"default"` sentinel for compact chip faces without erasing real option selection. */
 internal fun String?.withoutDefaultSentinel(): String? =
@@ -57,6 +57,17 @@ data class CreationCapability(
     val effectiveReasoningEffortConfigId: String get() = reasoningEffortConfigId ?: "reasoning_effort"
     val effectiveModelOptionId: String get() = modelOptionId ?: "model"
     val effortOptionKeys: List<String> get() = reasoningEffortOptionKeys(effectiveReasoningEffortConfigId)
+    val isAcp: Boolean get() = cliType == "registry" || cliType == "custom"
+    val acpModelOptionId: String? get() = if (isAcp && modelOptionId != null) effectiveModelOptionId else null
+
+    fun hasAnyRunConfig(modelId: String? = null, values: Map<String, Any> = emptyMap()): Boolean =
+        models.isNotEmpty() ||
+            effortsFor(modelId, values).isNotEmpty() ||
+            permissionMode(null, values) != null ||
+            planSwitch != null ||
+            fastSwitch != null ||
+            extraSelectOptions.isNotEmpty() ||
+            extraBooleanSwitches.isNotEmpty()
 
     fun builtinDefaultModeId(): String? = if (cliType == "builtin") BuiltinDefaultModeIds[agentType] else null
 
@@ -265,8 +276,56 @@ internal fun draftChatTitle(source: String, fallback: String): String {
     return line.substring(0, line.offsetByCodePoints(0, 24)) + "…"
 }
 
+/** Availability state of a Role's machine/agent binding as projected by the runtime. */
+enum class RoleTargetState(val wire: String) {
+    Configured("configured"),
+    MachineUnavailable("machineUnavailable"),
+    AgentUnavailable("agentUnavailable"),
+    ;
+
+    companion object {
+        fun fromWire(value: String?): RoleTargetState = when (value) {
+            MachineUnavailable.wire -> MachineUnavailable
+            AgentUnavailable.wire -> AgentUnavailable
+            else -> Configured
+        }
+    }
+}
+
 /** What one machine target of an Agent Role pins (runtime listing; secrets never cross). */
 data class RoleRunConfig(val modelId: String? = null, val modeId: String? = null, val options: Map<String, Any> = emptyMap())
+
+internal object RoleRunConfigJson {
+    fun decode(raw: org.json.JSONObject?): RoleRunConfig {
+        if (raw == null) return RoleRunConfig()
+        val options = buildMap<String, Any> {
+            val map = raw.optJSONObject("configOptionValues") ?: return@buildMap
+            val keys = map.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val entry = map.opt(key)
+                if (entry is String || entry is Boolean) put(key, entry)
+            }
+        }
+        return RoleRunConfig(
+            modelId = (raw.opt("modelId") as? String)?.takeIf { it.isNotBlank() },
+            modeId = (raw.opt("modeId") as? String)?.takeIf { it.isNotBlank() },
+            options = options,
+        )
+    }
+
+    fun encode(runConfig: RoleRunConfig): org.json.JSONObject? {
+        val modelId = runConfig.modelId?.takeIf { it.isNotBlank() }
+        val modeId = runConfig.modeId?.takeIf { it.isNotBlank() }
+        val safeOptions = runConfig.options.filterValues { it is String || it is Boolean }
+        if (modelId == null && modeId == null && safeOptions.isEmpty()) return null
+        return org.json.JSONObject().apply {
+            modelId?.let { put("modelId", it) }
+            modeId?.let { put("modeId", it) }
+            if (safeOptions.isNotEmpty()) put("configOptionValues", org.json.JSONObject(safeOptions))
+        }
+    }
+}
 data class AgentRoleTarget(val machineId: String, val agentConfigId: String, val state: String, val runConfig: RoleRunConfig = RoleRunConfig())
 /** A workspace Agent Role readable by this user (web `AgentRole`); [emoji] defaults like web's. */
 data class AgentRole(val id: String, val name: String, val emoji: String, val revision: Int, val targets: List<AgentRoleTarget>)

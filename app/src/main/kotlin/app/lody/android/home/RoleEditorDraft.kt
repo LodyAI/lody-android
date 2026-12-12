@@ -3,6 +3,7 @@ package app.lody.android.home
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.lody.android.create.ComposerRunConfigAction
 import app.lody.android.runtime.*
 import java.util.UUID
 
@@ -22,6 +23,39 @@ internal sealed interface RoleRunConfigIssue {
     data class OptionValueUnsupported(val configId: String, val value: String) : RoleRunConfigIssue
 }
 
+/**
+ * Typed editability state for an Agent Role on Android so list, editor, and prompt
+ * subpage share one ownership / limit / cache / write-lock invariant.
+ */
+internal sealed interface RoleEditAccess {
+    data object Editable : RoleEditAccess
+    data object Busy : RoleEditAccess
+    data object Uncertain : RoleEditAccess
+    sealed interface ReadOnly : RoleEditAccess {
+        data object NotOwner : ReadOnly
+        data object Cached : ReadOnly
+        data object ExceedsLimits : ReadOnly
+    }
+
+    val isEditable: Boolean get() = this is Editable
+    val isReadOnly: Boolean get() = this is ReadOnly
+
+    companion object {
+        fun of(base: RoleSetting?, userId: String, live: Boolean, busy: Boolean, uncertain: Boolean): RoleEditAccess = when {
+            base != null && base.ownerUserId != userId -> ReadOnly.NotOwner
+            base != null && (
+                base.name.length > RoleEditorDraft.MAX_NAME_LENGTH ||
+                    base.description.length > RoleEditorDraft.MAX_DESCRIPTION_LENGTH ||
+                    base.promptPrefix.length > RoleEditorDraft.MAX_PROMPT_LENGTH
+                ) -> ReadOnly.ExceedsLimits
+            base != null && !live -> ReadOnly.Cached
+            uncertain -> Uncertain
+            busy -> Busy
+            else -> Editable
+        }
+    }
+}
+
 internal data class RoleTargetDraft(
     val machineId: String,
     val machineName: String,
@@ -29,62 +63,33 @@ internal data class RoleTargetDraft(
     val agentName: String,
     val cliType: String? = null,
     val agentType: String? = null,
-    val state: String = "configured",
+    val state: RoleTargetState = RoleTargetState.Configured,
     val alias: String = "",
     val modelId: String? = null,
     val modeId: String? = null,
     val configOptionValues: Map<String, Any> = emptyMap(),
-    val moreOptionsExpanded: Boolean = false,
-)
-
-internal data class RoleTargetSelectors(
-    val capability: CreationCapability?,
-    val capabilitiesUnavailable: Boolean,
-    val models: List<CreationChoice>,
-    val selectedModelId: String?,
-    val modelConfigOptionId: String?,
-    val efforts: List<CreationChoice>,
-    val selectedEffort: String?,
-    val effortConfigId: String?,
-    val permission: PermissionControl?,
-    val fast: FastControl?,
-    val plan: PlanControl?,
-    val extraSelects: List<ExtraSelect>,
-    val extraBooleans: List<ExtraBoolean>,
 ) {
-    data class PermissionControl(
-        val label: String?,
-        val options: List<CreationChoice>,
-        val selectedId: String?,
-        val configId: String?,
-    )
-
-    data class FastControl(
-        val configId: String,
-        val label: String?,
-        val isToggle: Boolean,
-        val options: List<CreationChoice>,
-        val enabled: Boolean,
-        val selectedTier: String?,
-    )
-
-    data class PlanControl(
-        val configId: String,
-        val isBoolean: Boolean,
-        val enabled: Boolean,
-    )
-
-    data class ExtraSelect(
-        val option: CreationSelectOption,
-        val selectedId: String?,
-    )
-
-    data class ExtraBoolean(
-        val option: CreationConfigOption,
-        val enabled: Boolean,
-    )
-
-    val extraCount: Int get() = extraSelects.size + extraBooleans.size
+    companion object {
+        fun fromAgent(
+            agent: RoleAgent,
+            alias: String = "",
+            modelId: String? = null,
+            modeId: String? = null,
+            configOptionValues: Map<String, Any> = emptyMap(),
+        ): RoleTargetDraft = RoleTargetDraft(
+            machineId = agent.machineId,
+            machineName = agent.machineName,
+            agentConfigId = agent.id,
+            agentName = agent.name,
+            cliType = agent.cliType,
+            agentType = agent.agentType,
+            state = RoleTargetState.Configured,
+            alias = alias,
+            modelId = modelId,
+            modeId = modeId,
+            configOptionValues = configOptionValues,
+        )
+    }
 }
 
 internal data class RoleMachineOption(
@@ -96,6 +101,14 @@ internal data class RoleMachineOption(
 /**
  * Authoring state & pure rules for Settings › Agent Roles (1:1 parity with Web `lib/agent-role-form.ts`
  * and iOS `AgentRoleDraft.swift`).
+ *
+ * Invariants that types cannot enforce:
+ * - ACP-probed (`registry`/`custom`) agents with a `category == "model"` option store their pinned
+ *   model in `configOptionValues[cap.effectiveModelOptionId]` (with `modelId == null`).
+ * - Reasoning effort is stored in `configOptionValues[cap.effectiveReasoningEffortConfigId]`,
+ *   clearing sibling effort aliases on write.
+ * - Sensitive keys ([isSensitiveOptionKey]) are stripped on both decode and encode.
+ * - Single-target Roles drop `alias` when serialized for save or provisional display.
  */
 internal class RoleEditorDraft(
     val base: RoleSetting?,
@@ -114,7 +127,6 @@ internal class RoleEditorDraft(
     var emoji by mutableStateOf(base?.emoji ?: DEFAULT_ROLE_EMOJI)
     var shared by mutableStateOf(base?.shared == true)
     var targets by mutableStateOf<List<RoleTargetDraft>>(emptyList())
-    var expandedMachineId by mutableStateOf<String?>(null)
 
     init {
         if (base != null) {
@@ -134,23 +146,9 @@ internal class RoleEditorDraft(
                     configOptionValues = t.runConfig.options.filterKeys { !isSensitiveOptionKey(it) },
                 )
             }
-            expandedMachineId = targets.firstOrNull()?.machineId
         } else {
-            val initial = initialAgent(agents, onlineMachineIds, defaultMachineId)
-            if (initial != null) {
-                val seeded = applyDefaults(
-                    RoleTargetDraft(
-                        machineId = initial.machineId,
-                        machineName = initial.machineName,
-                        agentConfigId = initial.id,
-                        agentName = initial.name,
-                        cliType = initial.cliType,
-                        agentType = initial.agentType,
-                    ),
-                    capabilities,
-                )
-                targets = listOf(seeded)
-                expandedMachineId = seeded.machineId
+            initialAgent(agents, onlineMachineIds, defaultMachineId)?.let { initial ->
+                targets = listOf(applyDefaults(RoleTargetDraft.fromAgent(initial), capabilities))
             }
         }
     }
@@ -172,169 +170,126 @@ internal class RoleEditorDraft(
 
     fun capabilityFor(target: RoleTargetDraft): CreationCapability? = capabilityFor(target, capabilities)
 
-    fun selectorsFor(target: RoleTargetDraft): RoleTargetSelectors = selectorsFor(target, capabilityFor(target))
-
     fun issuesFor(target: RoleTargetDraft): List<RoleRunConfigIssue> = issuesFor(target, capabilityFor(target))
 
     fun mentionSlugFor(target: RoleTargetDraft): String =
         mentionSlug(name, target.alias, target.machineName, multiTarget = targets.size > 1)
 
-    fun runConfigSummaryFor(target: RoleTargetDraft): List<String> =
-        runConfigSummary(target.modelId, target.modeId, target.configOptionValues, capabilityFor(target))
+    private inline fun updateTarget(machineId: String, transform: (RoleTargetDraft) -> RoleTargetDraft) {
+        targets = targets.map { current -> if (current.machineId == machineId) transform(current) else current }
+    }
 
     fun addMachine(machineId: String) {
         if (targets.any { it.machineId == machineId }) return
         val machineAgents = agentsOn(machineId)
-        if (machineAgents.isEmpty()) return
+        val fallback = machineAgents.firstOrNull() ?: return
         val source = targets.firstOrNull { it.agentConfigId.isNotBlank() }
-        val matched = if (source != null) {
+        val draftTarget = source?.let { src ->
             val same = machineAgents.filter { candidate ->
-                if (source.cliType == "custom") {
-                    candidate.cliType == "custom" && candidate.name == source.agentName
+                if (src.cliType == "custom") {
+                    candidate.cliType == "custom" && candidate.name == src.agentName
                 } else {
-                    candidate.cliType == source.cliType && candidate.agentType == source.agentType
+                    candidate.cliType == src.cliType && candidate.agentType == src.agentType
                 }
             }
-            same.firstOrNull { it.name == source.agentName } ?: same.firstOrNull()
-        } else {
-            null
-        }
-        val added = if (matched != null && source != null) {
-            applyDefaults(
-                RoleTargetDraft(
-                    machineId = matched.machineId,
-                    machineName = matched.machineName,
-                    agentConfigId = matched.id,
-                    agentName = matched.name,
-                    cliType = matched.cliType,
-                    agentType = matched.agentType,
-                    modelId = source.modelId,
-                    modeId = source.modeId,
-                    configOptionValues = source.configOptionValues,
-                ),
-                capabilities,
-            )
-        } else {
-            val first = machineAgents.first()
-            applyDefaults(
-                RoleTargetDraft(
-                    machineId = first.machineId,
-                    machineName = first.machineName,
-                    agentConfigId = first.id,
-                    agentName = first.name,
-                    cliType = first.cliType,
-                    agentType = first.agentType,
-                ),
-                capabilities,
-            )
-        }
-        targets = targets + added
-        expandedMachineId = added.machineId
+            val matched = same.firstOrNull { it.name == src.agentName } ?: same.firstOrNull()
+            matched?.let {
+                RoleTargetDraft.fromAgent(
+                    agent = it,
+                    modelId = src.modelId,
+                    modeId = src.modeId,
+                    configOptionValues = src.configOptionValues,
+                )
+            }
+        } ?: RoleTargetDraft.fromAgent(fallback)
+        targets = targets + applyDefaults(draftTarget, capabilities)
     }
 
     fun removeMachine(machineId: String) {
         if (targets.size <= 1) return
         targets = targets.filterNot { it.machineId == machineId }
-        if (expandedMachineId == machineId) expandedMachineId = targets.firstOrNull()?.machineId
     }
 
     fun switchMachine(fromMachineId: String, toMachineId: String) {
         if (fromMachineId == toMachineId || targets.any { it.machineId == toMachineId }) return
         val nextAgent = agentsOn(toMachineId).firstOrNull() ?: return
-        targets = targets.map { current ->
-            if (current.machineId != fromMachineId) {
-                current
-            } else {
-                applyDefaults(
-                    RoleTargetDraft(
-                        machineId = nextAgent.machineId,
-                        machineName = nextAgent.machineName,
-                        agentConfigId = nextAgent.id,
-                        agentName = nextAgent.name,
-                        cliType = nextAgent.cliType,
-                        agentType = nextAgent.agentType,
-                        alias = current.alias,
-                    ),
-                    capabilities,
-                )
-            }
+        updateTarget(fromMachineId) { current ->
+            applyDefaults(RoleTargetDraft.fromAgent(nextAgent, alias = current.alias), capabilities)
         }
-        if (expandedMachineId == fromMachineId) expandedMachineId = toMachineId
     }
 
     fun selectAgent(agent: RoleAgent, machineId: String) {
-        targets = targets.map { current ->
-            if (current.machineId != machineId || (current.agentConfigId == agent.id && current.machineId == agent.machineId)) {
+        updateTarget(machineId) { current ->
+            if (current.agentConfigId == agent.id && current.machineId == agent.machineId) {
                 current
             } else {
-                applyDefaults(
-                    RoleTargetDraft(
-                        machineId = agent.machineId,
-                        machineName = agent.machineName,
-                        agentConfigId = agent.id,
-                        agentName = agent.name,
-                        cliType = agent.cliType,
-                        agentType = agent.agentType,
-                        alias = current.alias,
-                    ),
-                    capabilities,
-                )
+                applyDefaults(RoleTargetDraft.fromAgent(agent, alias = current.alias), capabilities)
             }
+        }
+    }
+
+    /** Unified handler for every [ComposerRunConfigAction] emitted by the shared run-config sheet. */
+    fun apply(action: ComposerRunConfigAction, machineId: String) {
+        when (action) {
+            is ComposerRunConfigAction.PickRole -> Unit
+            is ComposerRunConfigAction.PickAgent -> {
+                agentsOn(machineId).firstOrNull { it.id == action.agentId }?.let { selectAgent(it, machineId) }
+            }
+
+            is ComposerRunConfigAction.PickModel -> selectModel(action.modelId, machineId)
+            is ComposerRunConfigAction.PickEffort -> selectEffort(action.effort, machineId)
+            is ComposerRunConfigAction.PickMode -> selectPermission(action.modeId, machineId)
+            is ComposerRunConfigAction.TogglePlan -> setPlan(action.on, machineId)
+            is ComposerRunConfigAction.ToggleFast -> setFastToggle(action.on, machineId)
+            is ComposerRunConfigAction.PickOption -> setConfigOption(action.optionId, action.value, machineId)
+            is ComposerRunConfigAction.ToggleOption -> setConfigOption(action.optionId, action.on, machineId)
         }
     }
 
     fun selectModel(modelId: String, machineId: String) {
-        targets = targets.map { current ->
-            if (current.machineId != machineId) return@map current
-            val outgoing = selectorsFor(current)
+        updateTarget(machineId) { current ->
+            val cap = capabilityFor(current)
             val nextOptions = current.configOptionValues.toMutableMap()
-            val nextModelId = if (outgoing.modelConfigOptionId != null) {
-                nextOptions[outgoing.modelConfigOptionId] = modelId
+            val acpModelOpt = cap?.acpModelOptionId
+            val nextModelId = if (acpModelOpt != null) {
+                nextOptions[acpModelOpt] = modelId
                 null
             } else {
                 modelId
             }
-            val cap = capabilityFor(current)
             if (cap != null) {
                 val allowedEfforts = cap.effortsFor(modelId, nextOptions)
-                val effortKey = outgoing.effortConfigId
-                if (effortKey != null) {
-                    val curEffort = nextOptions[effortKey] as? String
-                    if (curEffort != null && (allowedEfforts.isEmpty() || curEffort !in allowedEfforts)) {
-                        nextOptions.remove(effortKey)
-                    }
+                val effortKey = cap.effectiveReasoningEffortConfigId
+                val curEffort = nextOptions[effortKey] as? String
+                if (curEffort != null && (allowedEfforts.isEmpty() || curEffort !in allowedEfforts)) {
+                    nextOptions.remove(effortKey)
                 }
                 if (cap.fastModes[modelId] == false) {
                     FAST_OPTION_IDS.forEach { nextOptions.remove(it) }
                 }
             }
-            applyDefaults(
-                current.copy(modelId = nextModelId, configOptionValues = nextOptions),
-                capabilities,
-            )
+            applyDefaults(current.copy(modelId = nextModelId, configOptionValues = nextOptions), capabilities)
         }
     }
 
     fun selectEffort(effort: String, machineId: String) {
-        targets = targets.map { current ->
-            if (current.machineId != machineId) return@map current
-            val effortKey = selectorsFor(current).effortConfigId ?: return@map current
+        updateTarget(machineId) { current ->
+            val cap = capabilityFor(current) ?: return@updateTarget current
+            val effortKey = cap.effectiveReasoningEffortConfigId
             val nextOptions = current.configOptionValues.toMutableMap()
-            EFFORT_ALIAS_IDS.filter { it != effortKey }.forEach { nextOptions.remove(it) }
+            cap.effortOptionKeys.filter { it != effortKey }.forEach { nextOptions.remove(it) }
             nextOptions[effortKey] = effort
             current.copy(configOptionValues = nextOptions)
         }
     }
 
     fun selectPermission(value: String, machineId: String) {
-        targets = targets.map { current ->
-            if (current.machineId != machineId) return@map current
-            val sel = selectorsFor(current)
-            val perm = sel.permission ?: return@map current
+        updateTarget(machineId) { current ->
+            val cap = capabilityFor(current) ?: return@updateTarget current
+            val perm = cap.permissionMode(current.modeId, current.configOptionValues) ?: return@updateTarget current
             if (perm.configId != null) {
                 val nextOptions = current.configOptionValues.toMutableMap().apply { put(perm.configId, value) }
-                val isAcp = sel.capability?.cliType == "registry" || sel.capability?.cliType == "custom"
-                current.copy(modeId = if (isAcp) null else current.modeId, configOptionValues = nextOptions)
+                current.copy(modeId = if (cap.isAcp) null else current.modeId, configOptionValues = nextOptions)
             } else {
                 current.copy(modeId = value)
             }
@@ -342,94 +297,86 @@ internal class RoleEditorDraft(
     }
 
     fun setFastToggle(enabled: Boolean, machineId: String) {
-        targets = targets.map { current ->
-            if (current.machineId != machineId) return@map current
-            val sel = selectorsFor(current)
-            val fast = sel.fast ?: return@map current
-            val isSelect = sel.capability?.extraSelectOptions?.any { it.id == fast.configId } == true
-            val nextOptions = current.configOptionValues.toMutableMap().apply {
-                put(fast.configId, if (isSelect) (if (enabled) "on" else "off") else enabled)
-            }
-            current.copy(configOptionValues = nextOptions)
-        }
-    }
-
-    fun selectFastTier(tier: String, machineId: String) {
-        targets = targets.map { current ->
-            if (current.machineId != machineId) return@map current
-            val fast = selectorsFor(current).fast ?: return@map current
-            val nextOptions = current.configOptionValues.toMutableMap().apply { put(fast.configId, tier) }
-            current.copy(configOptionValues = nextOptions)
+        updateTarget(machineId) { current ->
+            val cap = capabilityFor(current) ?: return@updateTarget current
+            val activeModel = pinnedModelId(current, cap)
+            val pair = cap.fastValue(enabled, activeModel) ?: return@updateTarget current
+            current.copy(configOptionValues = current.configOptionValues + pair)
         }
     }
 
     fun setPlan(enabled: Boolean, machineId: String) {
-        targets = targets.map { current ->
-            if (current.machineId != machineId) return@map current
-            val plan = selectorsFor(current).plan ?: return@map current
-            val nextOptions = current.configOptionValues.toMutableMap().apply {
-                put(plan.configId, if (plan.isBoolean) enabled else if (enabled) "plan" else "default")
-            }
-            current.copy(configOptionValues = nextOptions)
+        updateTarget(machineId) { current ->
+            val cap = capabilityFor(current) ?: return@updateTarget current
+            val pair = cap.planValue(enabled) ?: return@updateTarget current
+            current.copy(configOptionValues = current.configOptionValues + pair)
         }
     }
 
     fun setConfigOption(optionId: String, value: Any, machineId: String) {
-        targets = targets.map { current ->
-            if (current.machineId != machineId) return@map current
-            val nextOptions = current.configOptionValues.toMutableMap().apply { put(optionId, value) }
-            current.copy(configOptionValues = nextOptions)
+        updateTarget(machineId) { current ->
+            current.copy(configOptionValues = current.configOptionValues + (optionId to value))
         }
     }
 
     fun setAlias(alias: String, machineId: String) {
-        targets = targets.map { current ->
-            if (current.machineId != machineId) current else current.copy(alias = alias)
+        updateTarget(machineId) { it.copy(alias = alias) }
+    }
+
+    private fun externalTakenSlugs(): Set<String> = buildSet {
+        accessibleRoles.filter { it.id != id }.forEach { role ->
+            add(normalizeMentionSlug(role.name))
+            role.targets.forEach { t ->
+                t.alias?.takeIf { it.isNotBlank() }?.let { a ->
+                    normalizeMentionSlug(a).takeIf { it.isNotEmpty() }?.let(::add)
+                }
+            }
         }
     }
 
-    fun toggleMoreOptions(machineId: String) {
-        targets = targets.map { current ->
-            if (current.machineId != machineId) current else current.copy(moreOptionsExpanded = !current.moreOptionsExpanded)
+    /** Machine IDs whose custom alias collides with another Role, this Role's name, or a sibling target. */
+    fun collidingAliasMachineIds(): Set<String> {
+        if (targets.size <= 1) return emptySet()
+        val external = externalTakenSlugs()
+        val nameSlug = normalizeMentionSlug(name)
+        val bySlug = mutableMapOf<String, MutableList<String>>()
+        val colliding = mutableSetOf<String>()
+        for (target in targets) {
+            val aliasSlug = normalizeMentionSlug(target.alias)
+            if (aliasSlug.isEmpty()) continue
+            if (aliasSlug in external || (nameSlug.isNotEmpty() && aliasSlug == nameSlug)) {
+                colliding.add(target.machineId)
+            }
+            bySlug.getOrPut(aliasSlug) { mutableListOf() }.add(target.machineId)
         }
+        bySlug.values.filter { it.size > 1 }.forEach { colliding.addAll(it) }
+        return colliding
     }
 
     fun validationErrors(): Set<RoleValidationError> {
         val errors = mutableSetOf<RoleValidationError>()
-        val taken = buildSet {
-            accessibleRoles.filter { it.id != id }.forEach { role ->
-                add(normalizeMentionSlug(role.name))
-                role.targets.forEach { t ->
-                    t.alias?.takeIf { it.isNotBlank() }?.let { a ->
-                        normalizeMentionSlug(a).takeIf { it.isNotEmpty() }?.let(::add)
-                    }
-                }
-            }
-        }
+        val external = externalTakenSlugs()
         val slug = normalizeMentionSlug(name)
         when {
             slug.isEmpty() -> errors.add(RoleValidationError.NameRequired)
-            slug in taken -> errors.add(RoleValidationError.NameTaken)
+            slug in external -> errors.add(RoleValidationError.NameTaken)
         }
-        if (targets.size > 1) {
-            val own = mutableSetOf<String>()
-            if (slug.isNotEmpty()) own.add(slug)
-            for (target in targets) {
-                val aliasSlug = normalizeMentionSlug(target.alias)
-                if (aliasSlug.isEmpty()) continue
-                if (aliasSlug in taken || aliasSlug in own) {
-                    errors.add(RoleValidationError.AliasTaken)
-                    break
-                }
-                own.add(aliasSlug)
-            }
-        }
+        if (collidingAliasMachineIds().isNotEmpty()) errors.add(RoleValidationError.AliasTaken)
         if (targets.isEmpty()) errors.add(RoleValidationError.MachineRequired)
         if (targets.any { it.agentConfigId.isBlank() }) errors.add(RoleValidationError.AgentConfigRequired)
         return errors
     }
 
     val isValid: Boolean get() = validationErrors().isEmpty()
+
+    private fun normalizedAlias(target: RoleTargetDraft): String? =
+        if (targets.size > 1) target.alias.trim().takeIf { it.isNotEmpty() } else null
+
+    private fun encodedRunConfig(target: RoleTargetDraft): RoleRunConfig = RoleRunConfig(
+        modelId = target.modelId?.takeIf { it.isNotBlank() },
+        modeId = target.modeId?.takeIf { it.isNotBlank() },
+        options = target.configOptionValues.filterKeys { !isSensitiveOptionKey(it) },
+    )
 
     fun buildSaveFields(): RoleFields = RoleFields(
         name = name,
@@ -439,56 +386,51 @@ internal class RoleEditorDraft(
         emoji = emoji,
     )
 
-    fun buildSaveTargets(): List<RoleTargetDraftInput> {
-        val multi = targets.size > 1
-        return targets.map { target ->
-            val safeOptions = target.configOptionValues.filterKeys { !isSensitiveOptionKey(it) }
-            RoleTargetDraftInput(
-                machineId = target.machineId,
-                agentConfigId = target.agentConfigId,
-                alias = if (multi) target.alias.trim().takeIf { it.isNotEmpty() } else null,
-                runConfig = RoleRunConfig(
-                    modelId = target.modelId?.takeIf { it.isNotBlank() },
-                    modeId = target.modeId?.takeIf { it.isNotBlank() },
-                    options = safeOptions,
-                ),
-            )
-        }
-    }
-
-    fun provisionalRole(userId: String): RoleSetting {
-        val multi = targets.size > 1
-        return RoleSetting(
-            id = id,
-            ownerUserId = base?.ownerUserId ?: userId,
-            shared = shared,
-            name = name.trim(),
-            description = description,
-            promptPrefix = promptPrefix.trim(),
-            emoji = emoji,
-            revision = base?.revision ?: 0,
-            targets = targets.map { t ->
-                RoleSettingTarget(
-                    machineId = t.machineId,
-                    agentConfigId = t.agentConfigId,
-                    machineName = t.machineName,
-                    agentName = t.agentName,
-                    state = t.state,
-                    alias = if (multi) t.alias.trim().takeIf { it.isNotEmpty() } else null,
-                    runConfig = RoleRunConfig(
-                        modelId = t.modelId?.takeIf { it.isNotBlank() },
-                        modeId = t.modeId?.takeIf { it.isNotBlank() },
-                        options = t.configOptionValues.filterKeys { !isSensitiveOptionKey(it) },
-                    ),
-                )
-            },
+    fun buildSaveTargets(): List<RoleTargetDraftInput> = targets.map { target ->
+        RoleTargetDraftInput(
+            machineId = target.machineId,
+            agentConfigId = target.agentConfigId,
+            alias = normalizedAlias(target),
+            runConfig = encodedRunConfig(target),
         )
     }
 
+    fun provisionalRole(userId: String): RoleSetting = RoleSetting(
+        id = id,
+        ownerUserId = base?.ownerUserId ?: userId,
+        shared = shared,
+        name = name.trim(),
+        description = description,
+        promptPrefix = promptPrefix.trim(),
+        emoji = emoji,
+        revision = base?.revision ?: 0,
+        targets = targets.map { t ->
+            RoleSettingTarget(
+                machineId = t.machineId,
+                agentConfigId = t.agentConfigId,
+                machineName = t.machineName,
+                agentName = t.agentName,
+                state = t.state,
+                alias = normalizedAlias(t),
+                runConfig = encodedRunConfig(t),
+            )
+        },
+    )
+
+    fun buildSaveAction(userId: String): Pair<RoleSettingsAction.Save, RoleSetting> =
+        RoleSettingsAction.Save(
+            id = id,
+            base = base,
+            fields = buildSaveFields(),
+            targets = buildSaveTargets(),
+        ) to provisionalRole(userId)
+
     companion object {
         const val DEFAULT_ROLE_EMOJI = "🪼"
+        const val MAX_NAME_LENGTH = 60
+        const val MAX_DESCRIPTION_LENGTH = 140
+        const val MAX_PROMPT_LENGTH = 32000
         private val FAST_OPTION_IDS = setOf("fast-mode", "fast")
-        private val EFFORT_ALIAS_IDS = listOf("reasoning_effort", "effort", "thought_level", "thinking")
         val FULL_ACCESS_MODES = setOf("agent-full-access", "danger-full-access", "bypasspermissions", "yolo", "always-approve")
 
         private fun initialAgent(
@@ -503,6 +445,15 @@ internal class RoleEditorDraft(
                 agents.firstOrNull { it.machineId in onlineMachineIds }?.let { return it }
             }
             return agents.firstOrNull()
+        }
+
+        fun pinnedModelId(target: RoleTargetDraft, capability: CreationCapability?): String? {
+            val acpOpt = capability?.acpModelOptionId
+            return if (acpOpt != null) {
+                (target.configOptionValues[acpOpt] as? String)?.takeIf { it.isNotBlank() }
+            } else {
+                target.modelId?.takeIf { it.isNotBlank() }
+            }
         }
 
         fun isSensitiveOptionKey(key: String): Boolean {
@@ -543,36 +494,35 @@ internal class RoleEditorDraft(
         fun formatEffortLabel(id: String): String =
             if (id == "xhigh") "X-High" else id.replaceFirstChar { it.uppercaseChar() }
 
-        fun capabilityFor(target: RoleTargetDraft, capabilities: List<CreationCapability>): CreationCapability? {
-            capabilities.firstOrNull { it.machineId == target.machineId && it.agentConfigId == target.agentConfigId }
-                ?.let { return it }
-            return capabilities.firstOrNull {
-                it.machineId == target.machineId &&
-                    it.agentConfigId == null &&
-                    it.cliType == target.cliType &&
-                    it.agentType == target.agentType
-            }
-        }
+        fun capabilityFor(target: RoleTargetDraft, capabilities: List<CreationCapability>): CreationCapability? =
+            capabilityFor(target.machineId, target.agentConfigId, target.cliType, target.agentType, capabilities)
 
         fun capabilityFor(
             target: RoleSettingTarget,
             agents: List<RoleAgent>,
             capabilities: List<CreationCapability>,
         ): CreationCapability? {
-            capabilities.firstOrNull { it.machineId == target.machineId && it.agentConfigId == target.agentConfigId }
+            val agent = agents.firstOrNull { it.machineId == target.machineId && it.id == target.agentConfigId }
+            return capabilityFor(target.machineId, target.agentConfigId, agent?.cliType, agent?.agentType, capabilities)
+        }
+
+        private fun capabilityFor(
+            machineId: String,
+            agentConfigId: String,
+            cliType: String?,
+            agentType: String?,
+            capabilities: List<CreationCapability>,
+        ): CreationCapability? {
+            capabilities.firstOrNull { it.machineId == machineId && it.agentConfigId == agentConfigId }
                 ?.let { return it }
-            val agent = agents.firstOrNull { it.machineId == target.machineId && it.id == target.agentConfigId } ?: return null
+            if (cliType == null || agentType == null) return null
             return capabilities.firstOrNull {
-                it.machineId == target.machineId &&
-                    it.agentConfigId == null &&
-                    it.cliType == agent.cliType &&
-                    it.agentType == agent.agentType
+                it.machineId == machineId && it.agentConfigId == null && it.cliType == cliType && it.agentType == agentType
             }
         }
 
         fun applyDefaults(target: RoleTargetDraft, capabilities: List<CreationCapability>): RoleTargetDraft {
             val cap = capabilityFor(target, capabilities) ?: return target
-            val isAcp = cap.cliType == "registry" || cap.cliType == "custom"
             val options = target.configOptionValues.toMutableMap()
             var modelId = target.modelId
             var modeId = target.modeId
@@ -580,13 +530,14 @@ internal class RoleEditorDraft(
             // 1. Model default
             val defaultModel = cap.defaultModelId?.takeIf { id -> cap.models.any { it.id == id } }
                 ?: cap.models.firstOrNull()?.id
+            val acpModelOpt = cap.acpModelOptionId
             val effectiveModel: String?
-            if (isAcp && cap.modelOptionId != null) {
-                val cur = options[cap.effectiveModelOptionId] as? String
+            if (acpModelOpt != null) {
+                val cur = options[acpModelOpt] as? String
                 if (!cur.isNullOrBlank()) {
                     effectiveModel = cur
                 } else if (defaultModel != null) {
-                    options[cap.effectiveModelOptionId] = defaultModel
+                    options[acpModelOpt] = defaultModel
                     effectiveModel = defaultModel
                 } else {
                     effectiveModel = null
@@ -617,24 +568,21 @@ internal class RoleEditorDraft(
             val efforts = cap.effortsFor(effectiveModel, options)
             if (efforts.isNotEmpty()) {
                 val effortKey = cap.effectiveReasoningEffortConfigId
-                val hasPinned = EFFORT_ALIAS_IDS.any { options[it] != null } || options[effortKey] != null
+                val hasPinned = cap.effortOptionKeys.any { options[it] != null }
                 if (!hasPinned) {
-                    val def = cap.defaultEffortFor(effectiveModel, options) ?: efforts.first()
-                    options[effortKey] = def
+                    options[effortKey] = cap.defaultEffortFor(effectiveModel, options) ?: efforts.first()
                 }
             }
 
             // 4. Plan / Fast / Extra defaults
             cap.planSwitch?.let { planOpt ->
                 if (options[planOpt.id] == null) {
-                    val defOn = cap.planOn(options) == true
-                    options[planOpt.id] = cap.switchValue(planOpt, defOn)
+                    options[planOpt.id] = cap.switchValue(planOpt, cap.planOn(options) == true)
                 }
             }
             cap.fastSwitch?.takeUnless { cap.fastModes[effectiveModel ?: cap.defaultModelId] == false }?.let { fastOpt ->
                 if (options[fastOpt.id] == null) {
-                    val defOn = cap.fastOn(options, effectiveModel) == true
-                    options[fastOpt.id] = cap.switchValue(fastOpt, defOn)
+                    options[fastOpt.id] = cap.switchValue(fastOpt, cap.fastOn(options, effectiveModel) == true)
                 }
             }
             cap.extraSelectOptions.forEach { opt ->
@@ -652,176 +600,68 @@ internal class RoleEditorDraft(
             return target.copy(modelId = modelId, modeId = modeId, configOptionValues = options)
         }
 
-        fun selectorsFor(target: RoleTargetDraft, capability: CreationCapability?): RoleTargetSelectors {
-            if (capability == null) {
-                return RoleTargetSelectors(
-                    capability = null,
-                    capabilitiesUnavailable = true,
-                    models = emptyList(),
-                    selectedModelId = target.modelId,
-                    modelConfigOptionId = null,
-                    efforts = emptyList(),
-                    selectedEffort = null,
-                    effortConfigId = null,
-                    permission = null,
-                    fast = null,
-                    plan = null,
-                    extraSelects = emptyList(),
-                    extraBooleans = emptyList(),
-                )
-            }
-            val isAcp = capability.cliType == "registry" || capability.cliType == "custom"
-            val modelOptId = if (isAcp && capability.modelOptionId != null) capability.effectiveModelOptionId else null
-            val selectedModelId = if (modelOptId != null) {
-                (target.configOptionValues[modelOptId] as? String)?.takeIf { it.isNotBlank() }
-            } else {
-                target.modelId?.takeIf { it.isNotBlank() }
-            }
-
-            val effortIds = capability.effortsFor(selectedModelId, target.configOptionValues)
-            val efforts = effortIds.map { id -> CreationChoice(id, formatEffortLabel(capability.effortLabel(id))) }
-            val effortKey = capability.effectiveReasoningEffortConfigId
-            val pinnedEffort = (target.configOptionValues[effortKey] as? String)?.takeIf { it.isNotBlank() }
-                ?: EFFORT_ALIAS_IDS.firstNotNullOfOrNull { (target.configOptionValues[it] as? String)?.takeIf { s -> s.isNotBlank() } }
-
-            val perm = capability.permissionMode(target.modeId, target.configOptionValues)
-            val permissionControl = perm?.let { p ->
-                val label = when {
-                    p.configId == capability.permissionOption?.id -> capability.permissionOption?.name
-                    p.configId == capability.modeOption?.id -> capability.modeOption?.name
-                    else -> null
-                }
-                val pinned = if (p.configId != null) target.configOptionValues[p.configId] as? String else target.modeId
-                RoleTargetSelectors.PermissionControl(label, p.options, pinned ?: p.value, p.configId)
-            }
-
-            // Fast toggle or multi-tier speed select
-            val speedSelect = capability.extraSelectOptions.firstOrNull { it.id in FAST_OPTION_IDS && it.options.isNotEmpty() }
-            val fastControl: RoleTargetSelectors.FastControl? = when {
-                capability.fastSwitch != null && capability.fastModes[selectedModelId ?: capability.defaultModelId] != false -> {
-                    val sw = capability.fastSwitch!!
-                    val on = (target.configOptionValues[sw.id] as? Boolean) ?: (capability.fastOn(target.configOptionValues, selectedModelId) == true)
-                    RoleTargetSelectors.FastControl(sw.id, sw.name.takeIf { it != sw.id }, true, emptyList(), on, null)
-                }
-
-                speedSelect != null -> {
-                    val vals = speedSelect.options.map { it.id }.toSet()
-                    val isOnOff = vals == setOf("on", "off")
-                    val cur = (target.configOptionValues[speedSelect.id] as? String)
-                        ?: speedSelect.currentValue
-                        ?: speedSelect.options.firstOrNull()?.id
-                    RoleTargetSelectors.FastControl(speedSelect.id, speedSelect.name, isOnOff, speedSelect.options, cur == "on", cur)
-                }
-
-                else -> null
-            }
-
-            val planControl = capability.planSwitch?.let { sw ->
-                val pinned = target.configOptionValues[sw.id]
-                val on = when (pinned) {
-                    is Boolean -> pinned
-                    is String -> pinned == "plan"
-                    else -> capability.planOn(target.configOptionValues) == true
-                }
-                RoleTargetSelectors.PlanControl(sw.id, sw.type == "boolean", on)
-            }
-
-            val fastId = fastControl?.configId
-            val extraSelects = capability.extraSelectOptions
-                .filter { !isSensitiveOptionKey(it.id) && it.id != fastId }
-                .map { opt ->
-                    val pinned = (target.configOptionValues[opt.id] as? String) ?: opt.currentValue
-                    RoleTargetSelectors.ExtraSelect(opt, pinned)
-                }
-            val extraBooleans = capability.extraBooleanSwitches
-                .filter { !isSensitiveOptionKey(it.id) }
-                .map { opt ->
-                    val on = (target.configOptionValues[opt.id] as? Boolean) ?: ((opt.currentValue as? Boolean) == true)
-                    RoleTargetSelectors.ExtraBoolean(opt, on)
-                }
-
-            val hasAny = capability.models.isNotEmpty() || efforts.isNotEmpty() || permissionControl != null ||
-                fastControl != null || planControl != null || extraSelects.isNotEmpty() || extraBooleans.isNotEmpty()
-
-            return RoleTargetSelectors(
-                capability = capability,
-                capabilitiesUnavailable = !hasAny,
-                models = capability.models,
-                selectedModelId = selectedModelId,
-                modelConfigOptionId = modelOptId,
-                efforts = efforts,
-                selectedEffort = pinnedEffort ?: capability.defaultEffortFor(selectedModelId, target.configOptionValues),
-                effortConfigId = effortKey,
-                permission = permissionControl,
-                fast = fastControl,
-                plan = planControl,
-                extraSelects = extraSelects,
-                extraBooleans = extraBooleans,
-            )
-        }
-
         fun issuesFor(target: RoleTargetDraft, capability: CreationCapability?): List<RoleRunConfigIssue> {
             val hasSelection = !target.modelId.isNullOrBlank() || !target.modeId.isNullOrBlank() || target.configOptionValues.isNotEmpty()
-            if (capability == null) {
+            val selectedModel = pinnedModelId(target, capability)
+            if (capability == null || !capability.hasAnyRunConfig(selectedModel, target.configOptionValues)) {
                 return if (hasSelection) listOf(RoleRunConfigIssue.CapabilitiesUnknown) else emptyList()
             }
-            val sel = selectorsFor(target, capability)
-            if (sel.capabilitiesUnavailable) {
-                return if (hasSelection) listOf(RoleRunConfigIssue.CapabilitiesUnknown) else emptyList()
-            }
+
             val issues = mutableListOf<RoleRunConfigIssue>()
-            if (!target.modelId.isNullOrBlank() && sel.models.none { it.id == target.modelId }) {
+            if (!target.modelId.isNullOrBlank() && capability.models.none { it.id == target.modelId }) {
                 issues.add(RoleRunConfigIssue.ModelUnsupported(target.modelId))
             }
-            if (!target.modeId.isNullOrBlank() && sel.permission?.options?.none { it.id == target.modeId } != false) {
+            val perm = capability.permissionMode(target.modeId, target.configOptionValues)
+            if (!target.modeId.isNullOrBlank() && perm?.options?.none { it.id == target.modeId } != false) {
                 issues.add(RoleRunConfigIssue.ModeUnsupported(target.modeId))
             }
+
+            val modelOptId = capability.acpModelOptionId
+            val effortKey = capability.effectiveReasoningEffortConfigId
+            val efforts = capability.effortsFor(selectedModel, target.configOptionValues)
+            val fastAllowed = capability.fastModes[selectedModel ?: capability.defaultModelId] != false
+
             for ((key, value) in target.configOptionValues.toSortedMap()) {
                 when {
-                    key == sel.modelConfigOptionId -> {
-                        if (value is String && sel.models.none { it.id == value }) {
+                    key == modelOptId -> {
+                        if (value is String && capability.models.none { it.id == value }) {
                             issues.add(RoleRunConfigIssue.ModelUnsupported(value))
                         }
                     }
 
-                    key == sel.effortConfigId -> {
+                    key == effortKey -> {
                         if (value is String) {
                             when {
-                                sel.efforts.isEmpty() -> issues.add(RoleRunConfigIssue.OptionUnsupported(key))
-                                sel.efforts.none { it.id == value } -> issues.add(RoleRunConfigIssue.OptionValueUnsupported(key, value))
+                                efforts.isEmpty() -> issues.add(RoleRunConfigIssue.OptionUnsupported(key))
+                                value !in efforts -> issues.add(RoleRunConfigIssue.OptionValueUnsupported(key, value))
                             }
                         }
                     }
 
-                    sel.fast?.configId == key -> {
-                        val fast = sel.fast
-                        if (fast.isToggle) {
-                            if (value is String && value !in setOf("on", "off", "fast", "normal")) {
-                                issues.add(RoleRunConfigIssue.OptionValueUnsupported(key, value))
-                            }
-                        } else if (value is String && fast.options.none { it.id == value }) {
-                            issues.add(RoleRunConfigIssue.OptionValueUnsupported(key, value))
+                    key in FAST_OPTION_IDS && !fastAllowed -> issues.add(RoleRunConfigIssue.OptionUnsupported(key))
+
+                    capability.fastSwitch?.id == key -> {
+                        if (value !is Boolean) issues.add(RoleRunConfigIssue.OptionValueUnsupported(key, value.toString()))
+                    }
+
+                    capability.planSwitch?.id == key -> {
+                        val isBool = capability.planSwitch?.type == "boolean"
+                        if (isBool && value !is Boolean) {
+                            issues.add(RoleRunConfigIssue.OptionValueUnsupported(key, value.toString()))
+                        } else if (!isBool && (value !is String || value !in setOf("plan", "default"))) {
+                            issues.add(RoleRunConfigIssue.OptionValueUnsupported(key, value.toString()))
                         }
                     }
 
-                    sel.plan?.configId == key -> {
-                        val plan = sel.plan
-                        if (plan.isBoolean) {
-                            if (value is String) issues.add(RoleRunConfigIssue.OptionValueUnsupported(key, value))
-                        } else if (value is String && value !in setOf("plan", "default")) {
-                            issues.add(RoleRunConfigIssue.OptionValueUnsupported(key, value))
-                        }
-                    }
-
-                    sel.permission?.configId == key -> {
-                        if (value is String && sel.permission.options.none { it.id == value }) {
+                    perm?.configId == key -> {
+                        if (value is String && perm.options.none { it.id == value }) {
                             issues.add(RoleRunConfigIssue.OptionValueUnsupported(key, value))
                         }
                     }
 
                     else -> {
-                        val selectOpt = sel.extraSelects.firstOrNull { it.option.id == key }?.option
-                        val boolOpt = sel.extraBooleans.firstOrNull { it.option.id == key }?.option
+                        val selectOpt = capability.extraSelectOptions.firstOrNull { it.id == key }
+                        val boolOpt = capability.extraBooleanSwitches.firstOrNull { it.id == key }
                         when {
                             selectOpt != null -> {
                                 if (value !is String || selectOpt.options.none { it.id == value }) {
@@ -853,18 +693,13 @@ internal class RoleEditorDraft(
             val resolvedModelId = modelId?.takeIf { it.isNotBlank() }
                 ?: capability?.modelOptionId?.let { (configOptionValues[it] as? String)?.takeIf { s -> s.isNotBlank() } }
             if (resolvedModelId != null) {
-                val label = capability?.models?.firstOrNull { it.id == resolvedModelId }?.name ?: resolvedModelId
-                parts.add(label)
+                parts.add(capability?.models?.firstOrNull { it.id == resolvedModelId }?.name ?: resolvedModelId)
             }
-            val effortKeys = buildSet {
-                addAll(EFFORT_ALIAS_IDS)
-                capability?.reasoningEffortConfigId?.let(::add)
-            }
+            val effortKeys = (capability?.effortOptionKeys ?: reasoningEffortOptionKeys()).toSet()
             val sorted = configOptionValues.toSortedMap()
             for ((key, value) in sorted) {
                 if (key in effortKeys && value is String && value.isNotBlank() && !value.equals("default", ignoreCase = true)) {
-                    val label = capability?.effortLabel(value)?.let(::formatEffortLabel) ?: formatEffortLabel(value)
-                    parts.add(label)
+                    parts.add(capability?.effortLabel(value)?.let(::formatEffortLabel) ?: formatEffortLabel(value))
                 }
             }
             if (!modeId.isNullOrBlank()) {
@@ -889,11 +724,6 @@ internal class RoleEditorDraft(
                 }
             }
             return parts
-        }
-
-        fun canonicalRunConfigIdentity(runConfig: RoleRunConfig): String {
-            val opts = runConfig.options.toSortedMap().entries.joinToString(",") { "${it.key}=${it.value}" }
-            return "${runConfig.modelId.orEmpty()}|${runConfig.modeId.orEmpty()}|$opts"
         }
     }
 }

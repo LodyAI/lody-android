@@ -89,8 +89,8 @@ internal sealed interface ComposerRunConfigAction {
 @Composable
 internal fun ComposerRunConfigSheet(
     showRole: Boolean,
-    roleItems: List<CreateSessionModel.RoleItem>,
-    activeRoleId: String?,
+    roleItems: List<CreateSessionModel.RoleItem> = emptyList(),
+    activeRoleId: String? = null,
     agentOptions: List<PickerOption>,
     agentLocked: Boolean,
     capability: CreationCapability?,
@@ -104,6 +104,9 @@ internal fun ComposerRunConfigSheet(
     planOn: Boolean?,
     fastOn: Boolean?,
     extraBooleans: Map<String, Boolean?>,
+    title: String = stringResource(R.string.create_run_config),
+    agentLabel: String? = null,
+    modeLabel: String? = null,
     recents: List<PickerOption> = emptyList(),
     onRecent: (String) -> Unit = {},
     onAction: (ComposerRunConfigAction) -> Unit,
@@ -138,7 +141,7 @@ internal fun ComposerRunConfigSheet(
             add(
                 RunConfigRow.Select(
                     id = ROW_AGENT,
-                    label = stringResource(R.string.create_agent),
+                    label = agentLabel ?: stringResource(R.string.create_agent),
                     options = agentOptions,
                     locked = agentLocked,
                 ),
@@ -174,7 +177,7 @@ internal fun ComposerRunConfigSheet(
             add(
                 RunConfigRow.Select(
                     id = ROW_MODE,
-                    label = stringResource(R.string.create_mode),
+                    label = modeLabel?.takeIf { it.isNotBlank() } ?: stringResource(R.string.create_mode),
                     options = modeOptions.map { PickerOption(it.id, it.name, it.id == modeId) },
                     locked = modeOptions.isEmpty(),
                     valueLabel = resolvedModeLabel,
@@ -206,6 +209,7 @@ internal fun ComposerRunConfigSheet(
     }
     RunConfigSheet(
         rows = rows,
+        title = title,
         recents = recents,
         onRecent = onRecent,
         onSelect = { rowId, value ->

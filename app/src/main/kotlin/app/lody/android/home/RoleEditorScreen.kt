@@ -34,20 +34,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.lody.android.R
+import app.lody.android.create.ComposerRunConfigSheet
 import app.lody.android.create.PickerOption
-import app.lody.android.create.RunConfigRow
-import app.lody.android.create.RunConfigSheet
 import app.lody.android.designsystem.*
 import app.lody.android.runtime.RoleSetting
+import app.lody.android.runtime.RoleTargetState
 
 @Composable
 internal fun RoleEditorPage(
     draft: RoleEditorDraft,
-    userId: String,
-    live: Boolean,
+    access: RoleEditAccess,
     busy: Boolean,
     mutating: Boolean,
-    uncertain: Boolean,
     error: String?,
     onBack: () -> Unit,
     onSave: () -> Unit,
@@ -55,12 +53,10 @@ internal fun RoleEditorPage(
     onOpenPrompt: () -> Unit,
 ) {
     val base = draft.base
-    val ownerReadOnly = base != null && base.ownerUserId != userId
-    val lengthReadOnly = base != null && (base.name.length > 60 || base.description.length > 140 || base.promptPrefix.length > 32000)
-    val cachedReadOnly = base != null && !live
-    val readOnly = ownerReadOnly || lengthReadOnly || cachedReadOnly
-    val editable = !readOnly && !busy && !uncertain
+    val editable = access.isEditable
+    val readOnly = access.isReadOnly
     val validationErrors = draft.validationErrors()
+    val collidingAliases = draft.collidingAliasMachineIds()
     val valid = validationErrors.isEmpty()
 
     var showEmojiSheet by remember { mutableStateOf(false) }
@@ -109,9 +105,9 @@ internal fun RoleEditorPage(
 
             val topNotice = when {
                 error != null -> roleErrorText(error) to LodyNoticeTone.Danger
-                ownerReadOnly -> stringResource(R.string.roles_read_only) to LodyNoticeTone.Warning
-                cachedReadOnly -> stringResource(R.string.roles_cached_read_only) to LodyNoticeTone.Warning
-                lengthReadOnly -> stringResource(R.string.roles_invalid) to LodyNoticeTone.Warning
+                access == RoleEditAccess.ReadOnly.NotOwner -> stringResource(R.string.roles_read_only) to LodyNoticeTone.Warning
+                access == RoleEditAccess.ReadOnly.Cached -> stringResource(R.string.roles_cached_read_only) to LodyNoticeTone.Warning
+                access == RoleEditAccess.ReadOnly.ExceedsLimits -> stringResource(R.string.roles_invalid) to LodyNoticeTone.Warning
                 else -> null
             }
             if (topNotice != null) {
@@ -201,7 +197,7 @@ internal fun RoleEditorPage(
                     target = target,
                     multiTarget = multiTarget,
                     editable = editable,
-                    aliasTaken = RoleValidationError.AliasTaken in validationErrors,
+                    aliasTaken = target.machineId in collidingAliases,
                     onOpenRunConfig = { runConfigMachineId = target.machineId },
                 )
             }
@@ -343,7 +339,7 @@ private fun RoleIdentityHeroCard(
                     }
                     BasicTextField(
                         value = draft.name,
-                        onValueChange = { if (it.length <= 60) draft.name = it },
+                        onValueChange = { if (it.length <= RoleEditorDraft.MAX_NAME_LENGTH) draft.name = it },
                         enabled = editable,
                         singleLine = true,
                         textStyle = LodyTheme.typography.headline.copy(
@@ -400,7 +396,7 @@ private fun RoleIdentityHeroCard(
                 }
                 BasicTextField(
                     value = draft.description,
-                    onValueChange = { if (it.length <= 140) draft.description = it },
+                    onValueChange = { if (it.length <= RoleEditorDraft.MAX_DESCRIPTION_LENGTH) draft.description = it },
                     enabled = editable,
                     maxLines = 2,
                     textStyle = LodyTheme.typography.subhead.copy(
@@ -424,11 +420,13 @@ private fun RoleCompactTargetCard(
     onOpenRunConfig: () -> Unit,
 ) {
     val colors = LodyTheme.colors
-    val selectors = remember(target, draft.capabilities) { draft.selectorsFor(target) }
+    val cap = remember(target, draft.capabilities) { draft.capabilityFor(target) }
     val issues = remember(target, draft.capabilities) { draft.issuesFor(target) }
     val online = draft.isOnline(target.machineId)
     val machineAgents = remember(draft.agents, target.machineId) { draft.agentsOn(target.machineId) }
-    val canOpenRunConfig = editable && (machineAgents.isNotEmpty() || !selectors.capabilitiesUnavailable)
+    val selectedModelId = RoleEditorDraft.pinnedModelId(target, cap)
+    val capabilitiesUnavailable = cap == null || !cap.hasAnyRunConfig(selectedModelId, target.configOptionValues)
+    val canOpenRunConfig = editable && (machineAgents.isNotEmpty() || !capabilitiesUnavailable)
     val mentionSlug = draft.mentionSlugFor(target)
 
     ProviderCardGroup {
@@ -450,7 +448,7 @@ private fun RoleCompactTargetCard(
                 Text(
                     target.machineName,
                     style = LodyTheme.typography.subhead.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (target.state == "machineUnavailable") colors.warningDefault else colors.textPrimary,
+                    color = if (target.state == RoleTargetState.MachineUnavailable) colors.warningDefault else colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -494,7 +492,7 @@ private fun RoleCompactTargetCard(
                         Text(
                             target.machineName,
                             style = LodyTheme.typography.subhead,
-                            color = if (target.state == "machineUnavailable") colors.warningDefault else colors.textSecondary,
+                            color = if (target.state == RoleTargetState.MachineUnavailable) colors.warningDefault else colors.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.widthIn(max = 150.dp),
@@ -531,7 +529,7 @@ private fun RoleCompactTargetCard(
                     title = stringResource(R.string.roles_machine),
                     icon = LodyIcons.Desktop,
                     value = target.machineName,
-                    badge = if (target.state == "machineUnavailable") roleStateText(target.state) else null,
+                    badge = if (target.state == RoleTargetState.MachineUnavailable) roleStateText(target.state) else null,
                     badgeTone = ProviderBadgeTone.Warning,
                     showChevron = false,
                     enabled = true,
@@ -541,21 +539,23 @@ private fun RoleCompactTargetCard(
 
         // 2. Composer-style Run Config Summary Row (Model · Reasoning / Agent · Mode ›)
         ProviderCardDivider()
-        val modelName = selectors.selectedModelId?.let { id ->
-            selectors.models.firstOrNull { it.id == id }?.name ?: id.takeIf { it.isNotBlank() }
+        val modelName = selectedModelId?.let { id ->
+            cap?.models?.firstOrNull { it.id == id }?.name ?: id.takeIf { it.isNotBlank() }
         }
-        val effortName = selectors.selectedEffort?.let { id ->
-            selectors.efforts.firstOrNull { it.id == id }?.name ?: RoleEditorDraft.formatEffortLabel(id)
-        }
-        val permId = selectors.permission?.selectedId
-        val permName = permId?.let { id -> selectors.permission.options.firstOrNull { it.id == id }?.name ?: id }
+        val effortId = cap?.selectedEffort(selectedModelId, null, target.configOptionValues)
+        val effortName = effortId?.let { id -> RoleEditorDraft.formatEffortLabel(cap.effortLabel(id)) }
+        val perm = cap?.permissionMode(target.modeId, target.configOptionValues)
+        val permId = perm?.value
+        val permName = permId?.let { id -> perm.options.firstOrNull { it.id == id }?.name ?: id }
         val isFullAccess = permId?.lowercase() in RoleEditorDraft.FULL_ACCESS_MODES
+        val fastOn = cap?.fastOn(target.configOptionValues, selectedModelId) == true
+        val planOn = cap?.planOn(target.configOptionValues) == true
 
         val subtitleParts = buildList {
             if (modelName != null) add(target.agentName)
             when {
-                target.state != "configured" -> add(roleStateText(target.state))
-                selectors.capabilitiesUnavailable -> add(stringResource(R.string.roles_capabilities_unavailable))
+                target.state != RoleTargetState.Configured -> add(roleStateText(target.state))
+                capabilitiesUnavailable -> add(stringResource(R.string.roles_capabilities_unavailable))
                 permName != null -> add(permName)
             }
         }
@@ -599,33 +599,33 @@ private fun RoleCompactTargetCard(
                     Text(
                         text = target.agentName,
                         style = LodyTheme.typography.body.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (target.state == "configured") colors.textPrimary else colors.warningDefault,
+                        color = if (target.state == RoleTargetState.Configured) colors.textPrimary else colors.warningDefault,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (subtitleParts.isNotEmpty() || selectors.fast?.enabled == true || selectors.plan?.enabled == true) {
+                if (subtitleParts.isNotEmpty() || fastOn || planOn) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        if (isFullAccess && target.state == "configured" && !selectors.capabilitiesUnavailable) {
+                        if (isFullAccess && target.state == RoleTargetState.Configured && !capabilitiesUnavailable) {
                             Icon(LodyIcons.PermissionWarning, null, Modifier.size(12.dp), tint = colors.warningDefault)
                         }
                         if (subtitleParts.isNotEmpty()) {
                             Text(
                                 subtitleParts.joinToString(" · "),
                                 style = LodyTheme.typography.footnote,
-                                color = if (target.state == "configured") colors.textSecondary else colors.warningDefault,
+                                color = if (target.state == RoleTargetState.Configured) colors.textSecondary else colors.warningDefault,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                         }
-                        if (selectors.fast?.enabled == true) {
+                        if (fastOn) {
                             Icon(LodyIcons.Activity, null, Modifier.size(12.dp), tint = colors.warningDefault)
                         }
-                        if (selectors.plan?.enabled == true) {
+                        if (planOn) {
                             Icon(LodyIcons.PermissionPlan, null, Modifier.size(12.dp), tint = colors.accentFg)
                         }
                     }
@@ -669,7 +669,7 @@ private fun RoleCompactTargetCard(
                     }
                     BasicTextField(
                         value = target.alias,
-                        onValueChange = { if (it.length <= 60) draft.setAlias(it, target.machineId) },
+                        onValueChange = { if (it.length <= RoleEditorDraft.MAX_NAME_LENGTH) draft.setAlias(it, target.machineId) },
                         enabled = editable,
                         singleLine = true,
                         textStyle = LodyTheme.typography.subhead.copy(
@@ -711,9 +711,9 @@ private fun RoleCompactTargetCard(
 }
 
 /**
- * Composer-style Run Configuration bottom sheet for an Agent Role target: reuses [RunConfigSheet]
- * inside [LodyGlassFormSheet] so configuring Agent, Model, Reasoning, Mode, Fast, Plan, and dynamic
- * ACP options matches the New Chat composer identically.
+ * Composer-style Run Configuration bottom sheet for an Agent Role target: reuses
+ * [ComposerRunConfigSheet] directly inside [ModalBottomSheet] (never [LodyGlassFormSheet],
+ * which adds an outer verticalScroll that conflicts with [RunConfigSheet]'s own verticalScroll).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -725,157 +725,58 @@ private fun RoleRunConfigSheet(
 ) {
     val machineId = target.machineId
     val machineAgents = remember(draft.agents, machineId) { draft.agentsOn(machineId) }
-    val selectors = draft.selectorsFor(target)
-    val sheetTitle = if (multiTarget) target.machineName else stringResource(R.string.create_run_config)
-
-    val rows = buildList {
-        if (machineAgents.isNotEmpty()) {
-            add(
-                RunConfigRow.Select(
-                    id = ROLE_SHEET_AGENT,
-                    label = stringResource(R.string.roles_agent),
-                    options = machineAgents.map { agent ->
-                        PickerOption(
-                            id = agent.id,
-                            title = agent.name,
-                            selected = agent.id == target.agentConfigId,
-                            agent = (agent.cliType ?: "builtin") to (agent.agentType ?: ""),
-                        )
-                    },
-                    valueLabel = target.agentName,
-                ),
-            )
-        }
-        if (!selectors.capabilitiesUnavailable) {
-            if (selectors.models.isNotEmpty() || !selectors.selectedModelId.isNullOrBlank()) {
-                val modelLabel = selectors.selectedModelId?.let { id ->
-                    selectors.models.firstOrNull { it.id == id }?.name ?: id
-                }
-                add(
-                    RunConfigRow.Select(
-                        id = ROLE_SHEET_MODEL,
-                        label = stringResource(R.string.roles_model),
-                        options = selectors.models.map { PickerOption(it.id, it.name, it.id == selectors.selectedModelId) },
-                        locked = selectors.models.isEmpty(),
-                        valueLabel = modelLabel,
-                    ),
-                )
-            }
-            if (selectors.efforts.isNotEmpty()) {
-                val effortLabel = selectors.selectedEffort?.let { id ->
-                    selectors.efforts.firstOrNull { it.id == id }?.name ?: RoleEditorDraft.formatEffortLabel(id)
-                }
-                add(
-                    RunConfigRow.Select(
-                        id = ROLE_SHEET_EFFORT,
-                        label = stringResource(R.string.roles_reasoning),
-                        options = selectors.efforts.map { PickerOption(it.id, it.name, it.id == selectors.selectedEffort) },
-                        valueLabel = effortLabel,
-                    ),
-                )
-            }
-            selectors.permission?.let { perm ->
-                val modeLabel = perm.selectedId?.let { id -> perm.options.firstOrNull { it.id == id }?.name ?: id }
-                add(
-                    RunConfigRow.Select(
-                        id = ROLE_SHEET_MODE,
-                        label = perm.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.roles_mode),
-                        options = perm.options.map { opt ->
-                            PickerOption(
-                                id = opt.id,
-                                title = opt.name,
-                                selected = opt.id == perm.selectedId,
-                                icon = permissionIconFor(opt.id),
-                            )
-                        },
-                        valueLabel = modeLabel,
-                    ),
-                )
-            }
-            selectors.plan?.let { plan ->
-                add(RunConfigRow.Switch(ROLE_SHEET_PLAN, stringResource(R.string.roles_plan), checked = plan.enabled))
-            }
-            selectors.fast?.let { fast ->
-                val fastLabel = fast.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.roles_fast)
-                if (fast.isToggle) {
-                    add(RunConfigRow.Switch(ROLE_SHEET_FAST, fastLabel, checked = fast.enabled))
-                } else {
-                    val tierLabel = fast.selectedTier?.let { id -> fast.options.firstOrNull { it.id == id }?.name ?: id }
-                    add(
-                        RunConfigRow.Select(
-                            id = ROLE_SHEET_FAST_TIER,
-                            label = fastLabel,
-                            options = fast.options.map { PickerOption(it.id, it.name, it.id == fast.selectedTier) },
-                            valueLabel = tierLabel,
-                        ),
-                    )
-                }
-            }
-            selectors.extraSelects.forEach { extra ->
-                val opt = extra.option
-                val valueLabel = extra.selectedId?.let { id -> opt.options.firstOrNull { it.id == id }?.name ?: id }
-                add(
-                    RunConfigRow.Select(
-                        id = "$ROLE_SHEET_OPT_PREFIX${opt.id}",
-                        label = opt.name,
-                        options = opt.options.map { PickerOption(it.id, it.name, it.id == extra.selectedId) },
-                        valueLabel = valueLabel,
-                    ),
-                )
-            }
-            selectors.extraBooleans.forEach { extra ->
-                add(
-                    RunConfigRow.Switch(
-                        id = "$ROLE_SHEET_OPT_PREFIX${extra.option.id}",
-                        label = extra.option.name,
-                        checked = extra.enabled,
-                    ),
-                )
-            }
-        }
+    val cap = draft.capabilityFor(target)
+    val selectedModelId = RoleEditorDraft.pinnedModelId(target, cap)
+    val perm = cap?.permissionMode(target.modeId, target.configOptionValues)
+    val modeLabel = when {
+        perm?.configId != null && perm.configId == cap.permissionOption?.id -> cap.permissionOption.name
+        perm?.configId != null && perm.configId == cap.modeOption?.id -> cap.modeOption.name
+        else -> null
     }
-
+    val sheetTitle = if (multiTarget) target.machineName else stringResource(R.string.create_run_config)
     val pageColor = LodyTheme.colors.bgBase
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = pageColor,
     ) {
         CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides pageColor) {
-            RunConfigSheet(
-                rows = rows,
+            ComposerRunConfigSheet(
+                showRole = false,
+                agentOptions = machineAgents.map { agent ->
+                    PickerOption(
+                        id = agent.id,
+                        title = agent.name,
+                        selected = agent.id == target.agentConfigId,
+                        agent = (agent.cliType ?: "builtin") to (agent.agentType ?: ""),
+                    )
+                },
+                agentLocked = machineAgents.size <= 1,
+                capability = cap,
+                modelId = selectedModelId,
+                modelLabel = selectedModelId?.let { id -> cap?.models?.firstOrNull { it.id == id }?.name ?: id },
+                effortId = cap?.selectedEffort(selectedModelId, null, target.configOptionValues),
+                efforts = cap?.effortsFor(selectedModelId, target.configOptionValues).orEmpty(),
+                modeId = perm?.value,
+                modeOptions = perm?.options.orEmpty(),
+                extraSelectValues = cap?.extraSelectOptions.orEmpty().associate { opt ->
+                    opt.id to cap?.selectOptionValue(opt, target.configOptionValues)
+                },
+                planOn = cap?.planOn(target.configOptionValues),
+                fastOn = cap?.fastOn(target.configOptionValues, selectedModelId),
+                extraBooleans = cap?.extraBooleanSwitches.orEmpty().associate { opt ->
+                    opt.id to cap?.switchOn(opt, target.configOptionValues)
+                },
                 title = sheetTitle,
-                onSelect = { rowId, value ->
-                    when {
-                        rowId == ROLE_SHEET_AGENT -> machineAgents.firstOrNull { it.id == value }?.let { draft.selectAgent(it, machineId) }
-                        rowId == ROLE_SHEET_MODEL -> draft.selectModel(value, machineId)
-                        rowId == ROLE_SHEET_EFFORT -> draft.selectEffort(value, machineId)
-                        rowId == ROLE_SHEET_MODE -> draft.selectPermission(value, machineId)
-                        rowId == ROLE_SHEET_FAST_TIER -> draft.selectFastTier(value, machineId)
-                        rowId.startsWith(ROLE_SHEET_OPT_PREFIX) -> draft.setConfigOption(rowId.removePrefix(ROLE_SHEET_OPT_PREFIX), value, machineId)
-                    }
-                },
-                onToggle = { rowId, on ->
-                    when {
-                        rowId == ROLE_SHEET_PLAN -> draft.setPlan(on, machineId)
-                        rowId == ROLE_SHEET_FAST -> draft.setFastToggle(on, machineId)
-                        rowId.startsWith(ROLE_SHEET_OPT_PREFIX) -> draft.setConfigOption(rowId.removePrefix(ROLE_SHEET_OPT_PREFIX), on, machineId)
-                    }
-                },
+                agentLabel = stringResource(R.string.roles_agent),
+                modeLabel = modeLabel,
+                onAction = { draft.apply(it, machineId) },
             )
         }
     }
 }
-
-private const val ROLE_SHEET_AGENT = "agent"
-private const val ROLE_SHEET_MODEL = "model"
-private const val ROLE_SHEET_EFFORT = "effort"
-private const val ROLE_SHEET_MODE = "mode"
-private const val ROLE_SHEET_PLAN = "plan"
-private const val ROLE_SHEET_FAST = "fast"
-private const val ROLE_SHEET_FAST_TIER = "fast-tier"
-private const val ROLE_SHEET_OPT_PREFIX = "opt:"
 
 @Composable
 private fun RoleEmojiSheet(
@@ -908,10 +809,7 @@ private fun RoleEmojiSheet(
                     }
                     BasicTextField(
                         value = custom,
-                        onValueChange = { next ->
-                            val clean = next.trim()
-                            custom = clean.take(8)
-                        },
+                        onValueChange = { next -> custom = next.trim().take(8) },
                         singleLine = true,
                         textStyle = LodyTheme.typography.headline.copy(color = colors.textPrimary),
                         cursorBrush = SolidColor(colors.accentFg),

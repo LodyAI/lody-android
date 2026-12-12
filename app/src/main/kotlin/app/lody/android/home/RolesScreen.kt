@@ -15,9 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -269,31 +267,18 @@ internal fun RolesScreen(
                 val draft = activeDraft
                 if (draft != null && state != null) {
                     val userId = home.userId.orEmpty()
+                    val access = RoleEditAccess.of(draft.base, userId, state.live, state.busy, state.uncertain)
                     RoleEditorPage(
                         draft = draft,
-                        userId = userId,
-                        live = state.live,
+                        access = access,
                         busy = state.busy,
                         mutating = state.mutating,
-                        uncertain = state.uncertain,
                         error = state.writeError,
                         onBack = { pop() },
                         onSave = {
-                            val fields = draft.buildSaveFields()
-                            val saveTargets = draft.buildSaveTargets()
-                            val preview = draft.provisionalRole(userId)
+                            val (action, preview) = draft.buildSaveAction(userId)
                             tasks.launch {
-                                val ok = state.perform(
-                                    RoleSettingsAction.Save(
-                                        id = draft.id,
-                                        base = draft.base,
-                                        fields = fields,
-                                        targets = saveTargets,
-                                    ),
-                                    draft.id,
-                                    preview,
-                                )
-                                if (ok) popToList()
+                                if (state.perform(action, draft.id, preview)) popToList()
                             }
                         },
                         onDelete = { base ->
@@ -311,14 +296,15 @@ internal fun RolesScreen(
             RoleRoute.Prompt -> {
                 val draft = activeDraft
                 if (draft != null && state != null) {
-                    val userId = home.userId.orEmpty()
-                    val base = draft.base
-                    val readOnly = (base != null && base.ownerUserId != userId) ||
-                        (base != null && !state.live) ||
-                        (base != null && (base.name.length > 60 || base.description.length > 140 || base.promptPrefix.length > 32000))
-                    RolePromptEditorPage(
-                        draft = draft,
-                        editable = !readOnly && !state.busy && !state.uncertain,
+                    val access = RoleEditAccess.of(draft.base, home.userId.orEmpty(), state.live, state.busy, state.uncertain)
+                    SettingsPromptEditorPage(
+                        title = stringResource(R.string.roles_prompt),
+                        value = draft.promptPrefix,
+                        placeholder = stringResource(R.string.roles_prompt_hint),
+                        editable = access.isEditable,
+                        limit = RoleEditorDraft.MAX_PROMPT_LENGTH,
+                        showCounter = true,
+                        onValueChange = { draft.promptPrefix = it },
                         onBack = { pop() },
                     )
                 }
@@ -475,7 +461,7 @@ private fun RoleListRow(
     val onlineIds = snapshot?.onlineMachineIds
     val primary = role.targets.firstOrNull()
     val multiTarget = role.targets.size > 1
-    val hasUnavailable = role.targets.any { it.state != "configured" }
+    val hasUnavailable = role.targets.any { it.state != RoleTargetState.Configured }
     val primaryAgent = primary?.let { t -> agents.firstOrNull { it.machineId == t.machineId && it.id == t.agentConfigId } }
     val subtitle = remember(role, agents, capabilities) {
         if (primary == null) {
@@ -579,7 +565,7 @@ private fun RoleListRow(
                 Text(
                     primary.machineName,
                     style = LodyTheme.typography.caption,
-                    color = if (primary.state == "configured") colors.textTertiary else colors.warningDefault,
+                    color = if (primary.state == RoleTargetState.Configured) colors.textTertiary else colors.warningDefault,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = 96.dp),
@@ -689,33 +675,11 @@ private fun RoleEmptyState(
     }
 }
 
-internal fun permissionIconFor(modeId: String?): ImageVector {
-    val id = modeId?.lowercase().orEmpty()
-    return when {
-        id in RoleEditorDraft.FULL_ACCESS_MODES -> LodyIcons.PermissionWarning
-        id == "plan" -> LodyIcons.PermissionPlan
-        id in setOf("read-only", "readonly", "read_only") -> LodyIcons.Eye
-        else -> LodyIcons.PermissionDefault
-    }
-}
-
 @Composable
-internal fun permissionTintFor(modeId: String?): Color {
-    val id = modeId?.lowercase().orEmpty()
-    val colors = LodyTheme.colors
-    return when {
-        id in RoleEditorDraft.FULL_ACCESS_MODES -> colors.dangerDefault
-        id == "plan" -> colors.accentFg
-        else -> colors.iconSecondary
-    }
-}
-
-@Composable
-internal fun roleStateText(state: String): String = stringResource(
+internal fun roleStateText(state: RoleTargetState): String = stringResource(
     when (state) {
-        "machineUnavailable" -> R.string.roles_machine_unavailable
-        "agentUnavailable" -> R.string.roles_agent_unavailable
-        else -> R.string.roles_agent_unavailable
+        RoleTargetState.MachineUnavailable -> R.string.roles_machine_unavailable
+        RoleTargetState.AgentUnavailable, RoleTargetState.Configured -> R.string.roles_agent_unavailable
     },
 )
 

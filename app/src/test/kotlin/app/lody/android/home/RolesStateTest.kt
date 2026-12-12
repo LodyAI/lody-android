@@ -1,5 +1,6 @@
 package app.lody.android.home
 
+import app.lody.android.create.ComposerRunConfigAction
 import app.lody.android.runtime.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -20,7 +21,7 @@ class RolesStateTest {
         promptPrefix = "Review carefully.",
         emoji = "🧪",
         revision = 1,
-        targets = listOf(RoleSettingTarget("m1", "a1", "Studio", "Coder", "configured")),
+        targets = listOf(RoleSettingTarget("m1", "a1", "Studio", "Coder", RoleTargetState.Configured)),
         raw = """{"id":"r1","ownerUserId":"account-roles","visibility":"private","name":"Reviewer","description":"Find regressions","promptPrefix":"Review carefully.","emoji":"🧪","revision":1,"updatedAt":1,"targets":[{"machineId":"m1","agentConfigId":"a1","machineName":"Studio","agentName":"Coder","state":"configured"}]}""",
     )
     private val snapshot = RoleSettingsSnapshot(listOf(role), listOf(agent))
@@ -73,12 +74,14 @@ class RolesStateTest {
                     listCalls++
                     stored
                 }
+
                 is RoleSettingsAction.Delete -> {
                     submitted.complete(Unit)
                     finish.await()
                     stored = snapshot.copy(roles = emptyList())
                     throw app.lody.android.runtime.RuntimeException(RuntimeFault("role_write_unknown", RuntimeErrorCategory.BUSINESS))
                 }
+
                 else -> error("unexpected action")
             }
         }
@@ -87,14 +90,12 @@ class RolesStateTest {
         assertEquals(1, listCalls)
         val deleting = async { state.perform(RoleSettingsAction.Delete(role), role.id, null) }
         submitted.await()
-        // Optimistic update removes the row while the write is in flight.
         assertTrue(state.snapshot!!.roles.isEmpty())
         assertTrue(state.mutating)
         finish.complete(Unit)
         assertFalse(deleting.await())
         assertEquals("role_write_unknown", state.writeError)
         assertTrue(state.uncertain)
-        // Reconciled against server truth after failure, and locked against replay.
         assertEquals(2, listCalls)
         assertTrue(state.snapshot!!.roles.isEmpty())
         assertFalse(state.perform(RoleSettingsAction.Delete(role), role.id, null))
@@ -112,14 +113,20 @@ class RolesStateTest {
         state.refresh()
         val fields = RoleFields("Duplicate", "", "", false, "🧪")
         val preview = role.copy(name = "Duplicate")
-        assertFalse(state.perform(RoleSettingsAction.Save(role.id, role, fields, null), role.id, preview))
+        val save = RoleSettingsAction.Save(role.id, role, fields, listOf(RoleTargetDraftInput("m1", "a1")))
+        assertFalse(state.perform(save, role.id, preview))
         assertEquals("role_duplicate", state.writeError)
         assertFalse(state.uncertain)
         assertEquals(listOf("Reviewer"), state.snapshot?.roles?.map { it.name })
     }
 
-    @Test fun runtimeProtocolDecodesAgentRolesChangedEvent() {
-        assertEquals(RuntimeEvent.RolesChanged, RuntimeProtocol.event(JSONObject().put("type", "agentRolesChanged")))
+    @Test fun roleEditAccessEnforcesOwnershipLimitsAndCacheReadOnlyInvariants() {
+        assertEquals(RoleEditAccess.Editable, RoleEditAccess.of(role, "account-roles", live = true, busy = false, uncertain = false))
+        assertEquals(RoleEditAccess.ReadOnly.NotOwner, RoleEditAccess.of(role, "other", live = true, busy = false, uncertain = false))
+        assertEquals(RoleEditAccess.ReadOnly.Cached, RoleEditAccess.of(role, "account-roles", live = false, busy = false, uncertain = false))
+        val oversized = role.copy(name = "a".repeat(RoleEditorDraft.MAX_NAME_LENGTH + 1))
+        assertEquals(RoleEditAccess.ReadOnly.ExceedsLimits, RoleEditAccess.of(oversized, "account-roles", live = true, busy = false, uncertain = false))
+        assertEquals(RoleEditAccess.Uncertain, RoleEditAccess.of(role, "account-roles", live = true, busy = false, uncertain = true))
     }
 
     @Test fun roleDraftSeedsConcreteDefaultsAndCarriesCompatibleOptionsAcrossModelSwitch() {
@@ -138,20 +145,60 @@ class RolesStateTest {
         assertEquals("high", seeded.configOptionValues["reasoning_effort"])
         assertEquals(false, seeded.configOptionValues["fast-mode"])
 
-        draft.selectEffort("xhigh", "m1")
-        draft.setFastToggle(true, "m1")
+        draft.apply(ComposerRunConfigAction.PickEffort("xhigh"), "m1")
+        draft.apply(ComposerRunConfigAction.ToggleFast(true), "m1")
         assertEquals("xhigh", draft.targets.first().configOptionValues["reasoning_effort"])
         assertEquals(true, draft.targets.first().configOptionValues["fast-mode"])
 
         // Switching to a model that does not support xhigh or fast-mode drops incompatible pins and re-seeds defaults.
-        draft.selectModel("gpt-5.3-codex-spark", "m1")
+        draft.apply(ComposerRunConfigAction.PickModel("gpt-5.3-codex-spark"), "m1")
         val after = draft.targets.first()
         assertEquals("gpt-5.3-codex-spark", after.modelId)
         assertEquals("low", after.configOptionValues["reasoning_effort"])
         assertNull(after.configOptionValues["fast-mode"])
     }
 
-    @Test fun roleDraftAddMachineSuggestsMatchingAgentAndValidatesAliasUniqueness() {
+    @Test fun acpAgentStoresModelAndPermissionInConfigOptionsAndStripsSensitiveKeys() {
+        val acpAgent = RoleAgent("acp1", "Custom ACP", "m1", "Studio", "registry", "custom-acp")
+        val acpCap = CreationCapability(
+            machineId = "m1",
+            cliType = "registry",
+            agentType = "custom-acp",
+            models = listOf(CreationChoice("acp-pro", "ACP Pro"), CreationChoice("acp-fast", "ACP Fast")),
+            modes = emptyList(),
+            efforts = emptyMap(),
+            agentConfigId = "acp1",
+            defaultModelId = "acp-pro",
+            modelOptionId = "model_selector",
+            permissionOption = CreationSelectOption(
+                id = "permission_mode",
+                name = "Permission",
+                category = "_permission",
+                currentValue = "ask",
+                options = listOf(CreationChoice("ask", "Ask"), CreationChoice("auto", "Auto")),
+            ),
+        )
+        val draft = RoleEditorDraft(
+            base = null,
+            snapshot = RoleSettingsSnapshot(emptyList(), listOf(acpAgent), listOf(acpCap), setOf("m1")),
+        )
+        assertNull(draft.targets.first().modelId)
+        assertEquals("acp-pro", draft.targets.first().configOptionValues["model_selector"])
+        assertEquals("ask", draft.targets.first().configOptionValues["permission_mode"])
+
+        draft.apply(ComposerRunConfigAction.PickModel("acp-fast"), "m1")
+        draft.apply(ComposerRunConfigAction.PickMode("auto"), "m1")
+        draft.apply(ComposerRunConfigAction.PickOption("private_cookie", "secret"), "m1")
+
+        val savedRun = draft.buildSaveTargets().first().runConfig
+        assertNull(savedRun.modelId)
+        assertNull(savedRun.modeId)
+        assertEquals("acp-fast", savedRun.options["model_selector"])
+        assertEquals("auto", savedRun.options["permission_mode"])
+        assertNull(savedRun.options["private_cookie"])
+    }
+
+    @Test fun roleDraftAddMachineSuggestsMatchingAgentAndIsolatesCollidingAliases() {
         val m2Codex = RoleAgent("a2", "Coder", "m2", "Mini", "builtin", "codex")
         val m2Claude = RoleAgent("a3", "Claude", "m2", "Mini", "builtin", "claude")
         val cap1 = codexCapability(machineId = "m1", agentConfigId = "a1")
@@ -165,7 +212,7 @@ class RolesStateTest {
         )
         val draft = RoleEditorDraft(base = null, snapshot = snap, defaultMachineId = "m1")
         draft.name = "Reviewer"
-        draft.selectEffort("medium", "m1")
+        draft.apply(ComposerRunConfigAction.PickEffort("medium"), "m1")
         draft.addMachine("m2")
 
         assertEquals(2, draft.targets.size)
@@ -175,18 +222,23 @@ class RolesStateTest {
         assertEquals("gpt-5.4", second.modelId)
         assertEquals("medium", second.configOptionValues["reasoning_effort"])
 
-        // Alias colliding with existing visible role fails validation.
+        // Only the colliding target's machineId is flagged (m1 must stay clean).
+        draft.setAlias("Reviewer Studio", "m1")
         draft.setAlias("Planner", "m2")
+        assertEquals(setOf("m2"), draft.collidingAliasMachineIds())
         assertTrue(RoleValidationError.AliasTaken in draft.validationErrors())
         assertFalse(draft.isValid)
 
         draft.setAlias("Reviewer Mini", "m2")
+        assertTrue(draft.collidingAliasMachineIds().isEmpty())
         assertTrue(draft.isValid)
         val savedTargets = draft.buildSaveTargets()
-        assertEquals(2, savedTargets.size)
-        assertNull(savedTargets[0].alias)
+        assertEquals("Reviewer Studio", savedTargets[0].alias)
         assertEquals("Reviewer Mini", savedTargets[1].alias)
-        assertEquals("gpt-5.4", savedTargets[1].runConfig.modelId)
+
+        // Dropping back to single-target omits alias on save.
+        draft.removeMachine("m2")
+        assertNull(draft.buildSaveTargets().first().alias)
     }
 
     @Test fun roleDraftDetectsUnsupportedPinsAndRoleSettingsJsonRoundTripsCapabilitiesAndTargets() {
@@ -198,12 +250,12 @@ class RolesStateTest {
                     agentConfigId = "a1",
                     machineName = "Studio",
                     agentName = "Coder",
-                    state = "configured",
+                    state = RoleTargetState.Configured,
                     alias = "studio-rev",
                     runConfig = RoleRunConfig(
                         modelId = "deprecated-model",
                         modeId = "agent-full-access",
-                        options = mapOf("reasoning_effort" to "ultra"),
+                        options = mapOf("reasoning_effort" to "ultra", "api_key" to "must-strip"),
                     ),
                 ),
             ),
@@ -216,6 +268,7 @@ class RolesStateTest {
             onlineMachineIds = setOf("m1"),
         )
         val draft = RoleEditorDraft(base = savedRole, snapshot = snap)
+        assertNull(draft.targets.first().configOptionValues["api_key"])
         val issues = draft.issuesFor(draft.targets.first())
         assertTrue(issues.any { it == RoleRunConfigIssue.ModelUnsupported("deprecated-model") })
         assertTrue(issues.any { it == RoleRunConfigIssue.OptionValueUnsupported("reasoning_effort", "ultra") })
@@ -227,14 +280,7 @@ class RolesStateTest {
         assertEquals("deprecated-model", decoded.roles.first().targets.first().runConfig.modelId)
         assertEquals("studio-rev", decoded.roles.first().targets.first().alias)
 
-        val saveReq = RoleSettingsJson.request(
-            RoleSettingsAction.Save(
-                id = draft.id,
-                base = decoded.roles.first(),
-                fields = draft.buildSaveFields(),
-                targets = draft.buildSaveTargets(),
-            ),
-        )
+        val saveReq = RoleSettingsJson.request(draft.buildSaveAction("account-roles").first.copy(base = decoded.roles.first()))
         val targetsJson = saveReq.getJSONArray("targets")
         assertEquals(1, targetsJson.length())
         assertEquals("deprecated-model", targetsJson.getJSONObject(0).getJSONObject("runConfig").getString("modelId"))

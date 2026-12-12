@@ -1034,15 +1034,22 @@
   },
   "agentRoleFullConfig": {
     "repository": "LodyAI/lody-ios",
-    "commit": "e8314f211ed486f0040cb090c6349d375d482e78",
+    "commit": "41fa5728a7172af637a167ed6560d1b5b6225846",
     "pullRequest": "https://github.com/LodyAI/lody-ios/pull/381",
     "files": [
       "src/contract/settings.ts",
       "src/models/agent-roles.ts",
+      "src/models/send.ts",
       "src/protocol/agent-roles.ts",
+      "src/protocol/config-options.ts",
+      "src/runtime/agent-roles.ts",
+      "src/runtime/create-session.ts",
+      "src/runtime/handlers/context.ts",
+      "src/runtime/handlers/projects.ts",
+      "src/runtime/handlers/proposals.ts",
       "src/runtime/handlers/settings.ts",
       "src/runtime/role-settings.ts"
     ],
-    "note": "Mirrors full Agent Role authoring from companion lody-ios cloud-runtime changes: AgentRoleSnapshot carries role-safe capabilities (sensitive option keys stripped) and live onlineMachineIds; AgentRolesParams save accepts full multi-target `targets` with per-target `alias` and `runConfig` (`modelId`, `modeId`, `configOptionValues`), writing v1 for single-target (dropping alias) and v2 for multi-target, preserving stored memory bindings and unknown future fields, validating mention-slug uniqueness across name and aliases, and using canonicalized runConfig comparison for conflict and no-op revision checks. Dependencies and licenses are unchanged."
+    "note": "Mirrors full Agent Role authoring and cloud-runtime simplification from companion lody-ios#381: parameterizes isSensitiveOption through creationOptions/sanitizeConfigOptionValues (eliminating sanitizeCapabilityForRole and fixing sensitive-only sessionDefaults leakage), narrows ConfigOption to a discriminated union, removes legacy target/targetChanges save paths, extracts shared waitCatchUp/waitForMetaAndMachines/syncWorkspaceReplica in handlers/context.ts (selectively mirroring context.ts, create-session.ts, and proposals.ts while keeping unrelated E2EE Roost hunks outside this snapshot), and emits named AgentRoleRunConfig/AgentRoleTargetInput schemas. Dependencies and licenses are unchanged."
   }
 }

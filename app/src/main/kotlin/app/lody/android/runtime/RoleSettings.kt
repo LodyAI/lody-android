@@ -30,7 +30,7 @@ data class RoleSettingTarget(
     val agentConfigId: String,
     val machineName: String,
     val agentName: String,
-    val state: String,
+    val state: RoleTargetState = RoleTargetState.Configured,
     val alias: String? = null,
     val runConfig: RoleRunConfig = RoleRunConfig(),
 )
@@ -65,9 +65,12 @@ sealed interface RoleSettingsAction {
         val id: String,
         val base: RoleSetting?,
         val fields: RoleFields,
-        val target: RoleAgent? = null,
-        val targets: kotlin.collections.List<RoleTargetDraftInput>? = null,
-    ) : RoleSettingsAction
+        val targets: kotlin.collections.List<RoleTargetDraftInput>,
+    ) : RoleSettingsAction {
+        init {
+            require(targets.isNotEmpty()) { "RoleSettingsAction.Save requires at least one target" }
+        }
+    }
 
     data class Delete(val base: RoleSetting) : RoleSettingsAction
 }
@@ -78,36 +81,6 @@ internal object RoleSettingsJson {
 
     private fun JSONObject.text(key: String): String? =
         (opt(key) as? String)?.takeIf { it.isNotBlank() }
-
-    private fun parseRunConfig(raw: JSONObject?): RoleRunConfig {
-        if (raw == null) return RoleRunConfig()
-        val options = buildMap<String, Any> {
-            val map = raw.optJSONObject("configOptionValues") ?: return@buildMap
-            val keys = map.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val entry = map.opt(key)
-                if (entry is String || entry is Boolean) put(key, entry)
-            }
-        }
-        return RoleRunConfig(
-            modelId = raw.text("modelId"),
-            modeId = raw.text("modeId"),
-            options = options,
-        )
-    }
-
-    private fun encodeRunConfig(runConfig: RoleRunConfig): JSONObject? {
-        val modelId = runConfig.modelId?.takeIf { it.isNotBlank() }
-        val modeId = runConfig.modeId?.takeIf { it.isNotBlank() }
-        val safeOptions = runConfig.options.filterValues { it is String || it is Boolean }
-        if (modelId == null && modeId == null && safeOptions.isEmpty()) return null
-        return JSONObject().apply {
-            modelId?.let { put("modelId", it) }
-            modeId?.let { put("modeId", it) }
-            if (safeOptions.isNotEmpty()) put("configOptionValues", JSONObject(safeOptions))
-        }
-    }
 
     fun result(value: JSONObject): RoleSettingsSnapshot {
         if (value.has("error")) {
@@ -138,9 +111,9 @@ internal object RoleSettingsJson {
                             agentConfigId = target.getString("agentConfigId"),
                             machineName = target.optString("machineName"),
                             agentName = target.optString("agentName"),
-                            state = target.optString("state", "configured"),
+                            state = RoleTargetState.fromWire(target.optString("state")),
                             alias = target.text("alias"),
-                            runConfig = parseRunConfig(target.optJSONObject("runConfig")),
+                            runConfig = RoleRunConfigJson.decode(target.optJSONObject("runConfig")),
                         )
                     },
                     raw = role.toString(),
@@ -177,26 +150,20 @@ internal object RoleSettingsJson {
                         .put("visibility", if (action.fields.shared) "workspace" else "private")
                         .put("emoji", action.fields.emoji),
                 )
-                if (!action.targets.isNullOrEmpty()) {
-                    put(
-                        "targets",
-                        JSONArray(
-                            action.targets.map { item ->
-                                JSONObject()
-                                    .put("machineId", item.machineId)
-                                    .put("agentConfigId", item.agentConfigId)
-                                    .apply {
-                                        item.alias?.takeIf { it.isNotBlank() }?.let { put("alias", it) }
-                                        encodeRunConfig(item.runConfig)?.let { put("runConfig", it) }
-                                    }
-                            },
-                        ),
-                    )
-                } else {
-                    action.target?.let {
-                        put("target", JSONObject().put("machineId", it.machineId).put("agentConfigId", it.id))
-                    }
-                }
+                put(
+                    "targets",
+                    JSONArray(
+                        action.targets.map { item ->
+                            JSONObject()
+                                .put("machineId", item.machineId)
+                                .put("agentConfigId", item.agentConfigId)
+                                .apply {
+                                    item.alias?.takeIf { it.isNotBlank() }?.let { put("alias", it) }
+                                    RoleRunConfigJson.encode(item.runConfig)?.let { put("runConfig", it) }
+                                }
+                        },
+                    ),
+                )
             }
 
             is RoleSettingsAction.Delete -> {
@@ -233,10 +200,10 @@ internal object RoleSettingsJson {
                                             .put("agentConfigId", target.agentConfigId)
                                             .put("machineName", target.machineName)
                                             .put("agentName", target.agentName)
-                                            .put("state", target.state)
+                                            .put("state", target.state.wire)
                                             .apply {
                                                 target.alias?.let { put("alias", it) }
-                                                encodeRunConfig(target.runConfig)?.let { put("runConfig", it) }
+                                                RoleRunConfigJson.encode(target.runConfig)?.let { put("runConfig", it) }
                                             }
                                     },
                                 ),
