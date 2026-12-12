@@ -1159,6 +1159,15 @@ object LodyIcons {
         )
     }
 
+    /** Lucide `ban`: iOS `nosign`, items excluded from diagnostics exports. */
+    val Ban: ImageVector by lazy {
+        lodyIcon(
+            "Ban",
+            "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20Z",
+            "m4.9 4.9 14.2 14.2",
+        )
+    }
+
     val MailOpen: ImageVector by lazy {
         lodyIcon(
             "MailOpen",
@@ -1270,6 +1279,7 @@ object LodyIcons {
             "cornerLeftUp" to CornerLeftUp,
             "maximize2" to Maximize2,
             "listChecks" to ListChecks,
+            "ban" to Ban,
             "mailOpen" to MailOpen,
         )
     }

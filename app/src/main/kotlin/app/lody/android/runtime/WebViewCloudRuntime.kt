@@ -9,6 +9,8 @@ import android.webkit.*
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import app.lody.android.diagnostics.Diagnostics
+import app.lody.android.diagnostics.DiagnosticsStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -48,6 +50,15 @@ class WebViewCloudRuntime internal constructor(
         data object BridgeError : DecodedMessage
         data object Ready : DecodedMessage
         data class Diagnostic(val stage: String, val stream: String?, val code: String?) : DecodedMessage
+        data class SessionTrace(
+            val sessionId: String?,
+            val event: String?,
+            val stage: String?,
+            val status: String?,
+            val code: String?,
+            val ageMs: Double?,
+            val attempts: Double?,
+        ) : DecodedMessage
         data class Event(val synced: Boolean, val event: RuntimeEvent?) : DecodedMessage
         data object Invalid : DecodedMessage
     }
@@ -74,6 +85,17 @@ class WebViewCloudRuntime internal constructor(
             val tickGeneration = status.generation
             val now = SystemClock.elapsedRealtime()
             val expired = pending.filterValues { it.deadline <= now }.keys.toList()
+            if (expired.isNotEmpty()) {
+                Diagnostics.record(
+                    category = "runtime",
+                    event = "command_timeout",
+                    fields = mapOf(
+                        "runtimeBackend" to "webview",
+                        "generation" to tickGeneration.toString(),
+                        "count" to expired.size.toString(),
+                    ),
+                )
+            }
             expired.forEach { id ->
                 val call = pending.remove(id)
                 cancelJavascript(id)
@@ -111,7 +133,22 @@ class WebViewCloudRuntime internal constructor(
         return AutoCloseable { assertOwner(); listeners.remove(listener) }
     }
     private fun publish(next: RuntimeStatus) {
+        val previous = status
         status = next
+        if (next.phase != previous.phase || next.failure != previous.failure || next.automaticRestarts != previous.automaticRestarts) {
+            Diagnostics.record(
+                category = "runtime",
+                event = "phase_changed",
+                fields = buildMap {
+                    put("runtimeBackend", "webview")
+                    put("runtimePhase", next.phase.name.lowercase())
+                    put("generation", next.generation.toString())
+                    put("restarts", next.automaticRestarts.toString())
+                    DiagnosticsStore.normalizeCode(next.failure)?.let { put("failureCode", it) }
+                    DiagnosticsStore.normalizeCode(next.recoveryReason)?.let { put("runtimeReason", it) }
+                },
+            )
+        }
         listeners.toList().forEach { it(next) }
     }
     override fun start() {
@@ -230,6 +267,15 @@ class WebViewCloudRuntime internal constructor(
             stream = (message.opt("stream") as? String)?.ifBlank { null },
             code = (message.opt("code") as? String)?.ifBlank { null },
         )
+        "sessionTrace" -> DecodedMessage.SessionTrace(
+            sessionId = (message.opt("sessionId") as? String)?.ifBlank { null },
+            event = (message.opt("event") as? String)?.ifBlank { null },
+            stage = (message.opt("stage") as? String)?.ifBlank { null },
+            status = (message.opt("status") as? String)?.ifBlank { null },
+            code = (message.opt("code") as? String)?.ifBlank { null },
+            ageMs = (message.opt("ageMs") as? Number)?.toDouble(),
+            attempts = (message.opt("attempts") as? Number)?.toDouble(),
+        )
         else -> DecodedMessage.Event(
             synced = type == "synced",
             event = RuntimeProtocol.event(message),
@@ -280,6 +326,7 @@ class WebViewCloudRuntime internal constructor(
                     "repo_open_failed" -> health.clearBootstrap()
                 }
             }
+            is DecodedMessage.SessionTrace -> recordSessionTrace(decoded)
             is DecodedMessage.Event -> {
                 if (decoded.synced) ConnectionTrace.mark("synced")
                 val event = decoded.event ?: return
@@ -296,6 +343,27 @@ class WebViewCloudRuntime internal constructor(
             DecodedMessage.Invalid -> Unit
         }
     }
+    private fun recordSessionTrace(trace: DecodedMessage.SessionTrace) {
+        val sessionId = trace.sessionId ?: return
+        val eventName = when (trace.event) {
+            "retry" -> "read_retry"
+            "slow" -> "read_slow"
+            "stalled" -> "read_stalled"
+            "status" -> "session_status"
+            "resume" -> "session_resume"
+            else -> return
+        }
+        val fields = buildMap {
+            put("session", DiagnosticsStore.correlation(sessionId))
+            trace.stage?.let { put("readStage", it) }
+            trace.status?.let { put("syncStatus", it) }
+            trace.code?.let { DiagnosticsStore.normalizeCode(it)?.let { safe -> put("syncCode", safe) } }
+            trace.ageMs?.takeIf { it.isFinite() && kotlin.math.abs(it) < 1e12 }?.let { put("ageMs", it.toLong().toString()) }
+            trace.attempts?.takeIf { it.isFinite() && kotlin.math.abs(it) < 1e12 }?.let { put("attempts", it.toLong().toString()) }
+        }
+        Diagnostics.record("session-sync", eventName, fields)
+    }
+
     internal fun observeEvents(listener: (RuntimeEmission) -> Unit): AutoCloseable {
         assertOwner(); eventListeners.add(listener)
         return AutoCloseable { assertOwner(); eventListeners.remove(listener) }

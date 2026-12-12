@@ -1,8 +1,11 @@
 package app.lody.android
 
 import android.app.Application
+import android.os.Build
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
+import app.lody.android.diagnostics.Diagnostics
+import app.lody.android.diagnostics.DiagnosticsLiveSnapshot
 import app.lody.android.auth.AccountController
 import app.lody.android.auth.BrowserAuthStore
 import app.lody.android.auth.CloudAuthHttp
@@ -226,6 +229,21 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        val backendName = if (useRustRuntime()) "rust" else "webview"
+        Diagnostics.install(
+            context = this,
+            runtimeBackendProvider = { if (useRustRuntime()) "rust" else "webview" },
+            snapshotProvider = { currentDiagnosticsSnapshot() },
+        )
+        Diagnostics.record(
+            category = "app",
+            event = "launch",
+            fields = mapOf(
+                "build" to BuildConfig.VERSION_CODE.toString(),
+                "runtimeBackend" to backendName,
+                "apiLevel" to Build.VERSION.SDK_INT.toString(),
+            ),
+        )
         registerActivityLifecycleCallbacks(activityTracker)
         workspaceModePins = WorkspaceModePins(
             java.io.File(noBackupFilesDir, "workspace-modes" + BackendEnvironment.storageSuffix + ".json"),
@@ -399,6 +417,32 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        Diagnostics.record("app", "trim_memory", mapOf("trimLevel" to level.toString()))
         runtimeLifecycle?.onTrimMemory(level)
+    }
+
+    private fun currentDiagnosticsSnapshot(): DiagnosticsLiveSnapshot {
+        val catalog = if (::cloud.isInitialized) cloud.state.value else null
+        val owned = if (::runtimeOwner.isInitialized) runtimeOwner.state.value else null
+        val auth = if (::account.isInitialized) account.state.value else null
+        val workspaceMode = catalog?.workspace?.contentMode?.name?.lowercase()
+        return DiagnosticsLiveSnapshot(
+            runtimeBackend = if (useRustRuntime()) "rust" else "webview",
+            catalogPhase = catalog?.phase?.name?.lowercase() ?: "disconnected",
+            catalogFailure = catalog?.failure,
+            cached = catalog?.cached ?: false,
+            streams = catalog?.streams ?: 0,
+            sessions = catalog?.sessions ?: 0,
+            projects = catalog?.projects ?: 0,
+            syncedAt = catalog?.syncedAt,
+            runtimePhase = owned?.status?.phase?.name?.lowercase(),
+            runtimeGeneration = owned?.status?.generation ?: 0L,
+            automaticRestarts = owned?.status?.automaticRestarts ?: 0,
+            recoveryReason = owned?.status?.recoveryReason,
+            runtimeFailure = owned?.status?.failure,
+            runtimeActive = owned?.active ?: false,
+            workspaceMode = workspaceMode,
+            authVerified = auth?.verified ?: false,
+        )
     }
 }

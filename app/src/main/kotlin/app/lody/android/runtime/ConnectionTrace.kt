@@ -3,6 +3,7 @@ package app.lody.android.runtime
 import android.os.SystemClock
 import android.util.Log
 import app.lody.android.BuildConfig
+import app.lody.android.diagnostics.Diagnostics
 
 /**
  * Runtime diagnostics and debug timings.
@@ -55,16 +56,37 @@ internal object ConnectionTrace {
     private val CODE_PATTERN = Regex("[a-z][a-z0-9_]{0,47}")
 
     fun mark(stage: String, milliseconds: Long = 0) {
-        if (BuildConfig.DEBUG && stage in DEBUG_STAGES) {
+        if (stage !in DEBUG_STAGES) return
+        val clampedMs = milliseconds.coerceIn(0, 3_600_000)
+        Diagnostics.record(
+            category = "runtime",
+            event = "connection_mark",
+            fields = buildMap {
+                put("diagnosticStage", stage)
+                if (clampedMs > 0L) put("elapsedMs", clampedMs.toString())
+            },
+        )
+        if (BuildConfig.DEBUG) {
             runCatching {
-                Log.d("LodyConnection", "${SystemClock.elapsedRealtime()} $stage ${milliseconds.coerceIn(0, 3_600_000)}ms")
+                Log.d("LodyConnection", "${SystemClock.elapsedRealtime()} $stage ${clampedMs}ms")
             }
         }
     }
 
     fun diagnostic(stage: String, stream: String? = null, code: String? = null) {
         val isRepoError = stage in REPO_ERROR_STAGES
-        if (!isRepoError && !(BuildConfig.DEBUG && stage in DEBUG_STAGES)) return
+        val isKnownStage = isRepoError || stage in DEBUG_STAGES
+        if (!isKnownStage) return
+        Diagnostics.record(
+            category = "runtime",
+            event = "runtime_diagnostic",
+            fields = buildMap {
+                put("diagnosticStage", stage)
+                sanitizeStreamKind(stream)?.let { put("streamKind", it) }
+                sanitizeCode(code)?.let { put("syncCode", it) }
+            },
+        )
+        if (!isRepoError && !BuildConfig.DEBUG) return
         runCatching {
             val line = formatDiagnostic(
                 stage = stage,

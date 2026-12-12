@@ -4,6 +4,8 @@ import android.content.Context
 import app.lody.android.BackendEnvironment
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
+import app.lody.android.diagnostics.Diagnostics
+import app.lody.android.diagnostics.DiagnosticsStore
 import app.lody.android.e2ee.AndroidKeystoreKekCustody
 import app.lody.android.e2ee.AndroidPasskeyBridge
 import app.lody.android.e2ee.CustodyException
@@ -152,6 +154,23 @@ internal class RustCloudRuntime internal constructor(
     private val mutableState = MutableStateFlow(RuntimeStatus())
     override val state: StateFlow<RuntimeStatus> = mutableState.asStateFlow()
 
+    private fun publishState(next: RuntimeStatus) {
+        val previous = mutableState.value
+        mutableState.value = next
+        if (next.phase != previous.phase || next.failure != previous.failure) {
+            Diagnostics.record(
+                category = "runtime",
+                event = "phase_changed",
+                fields = buildMap {
+                    put("runtimeBackend", "rust")
+                    put("runtimePhase", next.phase.name.lowercase())
+                    put("generation", next.generation.toString())
+                    DiagnosticsStore.normalizeCode(next.failure)?.let { put("failureCode", it) }
+                },
+            )
+        }
+    }
+
     private val mutableEvents = MutableSharedFlow<RuntimeEmission>(extraBufferCapacity = 64)
     override val events: Flow<RuntimeEmission> = mutableEvents.asSharedFlow()
 
@@ -161,7 +180,7 @@ internal class RustCloudRuntime internal constructor(
             workspaceModePins.requireRuntimeAllowed(scope.workspaceId)
             val nextGeneration = ++generation
             lastEventSeq = 0L
-            mutableState.value = RuntimeStatus(phase = RuntimePhase.STARTING, generation = nextGeneration)
+            publishState(RuntimeStatus(phase = RuntimePhase.STARTING, generation = nextGeneration))
             val callbackScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
             val client = withContext(ioDispatcher) {
@@ -180,10 +199,12 @@ internal class RustCloudRuntime internal constructor(
                     )
                 } catch (runtime: LodyRuntimeException) {
                     callbackScope.cancel()
-                    mutableState.value = RuntimeStatus(
-                        phase = RuntimePhase.FAILED,
-                        generation = nextGeneration,
-                        failure = runtime.fault.code,
+                    publishState(
+                        RuntimeStatus(
+                            phase = RuntimePhase.FAILED,
+                            generation = nextGeneration,
+                            failure = runtime.fault.code,
+                        ),
                     )
                     if (runtime.fault.code == UniFfiMobileClientFactory.RUST_NATIVE_UNAVAILABLE_CODE &&
                         workspaceModePins.mode(scope.workspaceId) == WorkspaceContentMode.E2EE
@@ -201,10 +222,12 @@ internal class RustCloudRuntime internal constructor(
                 } catch (error: Throwable) {
                     callbackScope.cancel()
                     val mapped = mapRustException(error)
-                    mutableState.value = RuntimeStatus(
-                        phase = RuntimePhase.FAILED,
-                        generation = nextGeneration,
-                        failure = mapped.fault.code,
+                    publishState(
+                        RuntimeStatus(
+                            phase = RuntimePhase.FAILED,
+                            generation = nextGeneration,
+                            failure = mapped.fault.code,
+                        ),
                     )
                     throw mapped
                 }
@@ -233,7 +256,7 @@ internal class RustCloudRuntime internal constructor(
             nativeClient = client
             e2eeStore.commandGateway = this
             val ready = mapClientStatus(client.status(), nextGeneration)
-            mutableState.value = ready
+            publishState(ready)
 
             if (workspaceModePins.mode(scope.workspaceId) == WorkspaceContentMode.E2EE) {
                 runCatching { syncWorkspaceState(scope.workspaceId) }
@@ -254,7 +277,7 @@ internal class RustCloudRuntime internal constructor(
             withContext(ioDispatcher) {
                 try {
                     client.suspend(drainTimeoutMs)
-                    mutableState.value = mapClientStatus(client.status(), generation)
+                    publishState(mapClientStatus(client.status(), generation))
                 } catch (error: Throwable) {
                     throw mapRustException(error)
                 }
@@ -268,7 +291,7 @@ internal class RustCloudRuntime internal constructor(
             withContext(ioDispatcher) {
                 try {
                     client.resume()
-                    mutableState.value = mapClientStatus(client.status(), generation)
+                    publishState(mapClientStatus(client.status(), generation))
                 } catch (error: Throwable) {
                     throw mapRustException(error)
                 }
@@ -295,7 +318,7 @@ internal class RustCloudRuntime internal constructor(
     override suspend fun stop() {
         lifecycleMutex.withLock {
             val client = nativeClient ?: run {
-                mutableState.value = RuntimeStatus(phase = RuntimePhase.STOPPED, generation = generation)
+                publishState(RuntimeStatus(phase = RuntimePhase.STOPPED, generation = generation))
                 return
             }
             nativeClient = null
@@ -309,7 +332,7 @@ internal class RustCloudRuntime internal constructor(
                 runCatching { client.todayCloseAll() }
                 runCatching { client.stop() }
             }
-            mutableState.value = RuntimeStatus(phase = RuntimePhase.STOPPED, generation = generation)
+            publishState(RuntimeStatus(phase = RuntimePhase.STOPPED, generation = generation))
         }
     }
 
@@ -1507,10 +1530,19 @@ internal class RustCloudRuntime internal constructor(
 
             when (val kind = event.kind) {
                 is MobileClientEventKind.Status -> {
-                    mutableState.value = mapClientStatus(kind.status, eventGeneration)
+                    publishState(mapClientStatus(kind.status, eventGeneration))
                 }
                 is MobileClientEventKind.E2ee -> {
                     val mapped = mapE2eeState(kind.state)
+                    Diagnostics.record(
+                        category = "e2ee",
+                        event = "state_changed",
+                        fields = buildMap {
+                            put("workspace", DiagnosticsStore.correlation(mapped.workspaceId))
+                            put("e2eeState", mapped.kind.name.lowercase())
+                            DiagnosticsStore.normalizeCode(mapped.reason)?.let { put("failureCode", it) }
+                        },
+                    )
                     e2eeStore.applyState(mapped)
                     if (mapped.kind == E2eeWorkspaceStateKind.REVOKED) {
                         // D3=3A: confirmed revocation triggers immediate E2eeRuntime::lock() + wipe finalization.
@@ -1525,15 +1557,33 @@ internal class RustCloudRuntime internal constructor(
                 is MobileClientEventKind.Catalog -> {
                     when (val cat = kind.event) {
                         is MobileCatalogEvent.WorkspaceAttached -> {
-                            when (val mode = cat.securityMode) {
-                                is MobileWorkspaceSecurityMode.Plaintext ->
+                            val modeName = when (val mode = cat.securityMode) {
+                                is MobileWorkspaceSecurityMode.Plaintext -> {
                                     workspaceModePins.observe(cat.workspaceId, WorkspaceContentMode.PLAINTEXT)
-                                is MobileWorkspaceSecurityMode.Encrypted ->
+                                    "plaintext"
+                                }
+                                is MobileWorkspaceSecurityMode.Encrypted -> {
                                     workspaceModePins.observe(cat.workspaceId, WorkspaceContentMode.E2EE, mode.genesisHash)
-                                MobileWorkspaceSecurityMode.Unknown -> Unit
+                                    "e2ee"
+                                }
+                                MobileWorkspaceSecurityMode.Unknown -> "unknown"
                             }
+                            Diagnostics.record(
+                                category = "catalog",
+                                event = "rust_workspace_attached",
+                                fields = mapOf(
+                                    "workspace" to DiagnosticsStore.correlation(cat.workspaceId),
+                                    "contentMode" to modeName,
+                                ),
+                            )
                         }
-                        is MobileCatalogEvent.WorkspaceDetached -> Unit
+                        is MobileCatalogEvent.WorkspaceDetached -> {
+                            Diagnostics.record(
+                                category = "catalog",
+                                event = "rust_workspace_detached",
+                                fields = mapOf("workspace" to DiagnosticsStore.correlation(cat.workspaceId)),
+                            )
+                        }
                         is MobileCatalogEvent.SessionListUpdated -> {
                             if (cat.workspaceId == scope.workspaceId) {
                                 mutableEvents.tryEmit(RuntimeEmission(eventGeneration, RuntimeEvent.Synced(event.seq, 0)))

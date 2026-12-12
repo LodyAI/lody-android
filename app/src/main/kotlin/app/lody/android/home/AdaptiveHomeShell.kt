@@ -781,6 +781,7 @@ internal fun SettingsModalHost(
                     onMachines = { onPageChange(SettingsPage.Machines) },
                     onUsage = { onPageChange(SettingsPage.Usage) },
                     onAbout = { onPageChange(SettingsPage.About) },
+                    onDiagnostics = { onPageChange(SettingsPage.Diagnostics) },
                     onGeneral = { onPageChange(SettingsPage.General) },
                 )
             }

@@ -936,6 +936,7 @@ fun ChatListScreen(
                     onMembers = { setSettingsPage(SettingsPage.Members) },
                     onUsage = { setSettingsPage(SettingsPage.Usage) },
                     onAbout = { setSettingsPage(SettingsPage.About) },
+                    onDiagnostics = { setSettingsPage(SettingsPage.Diagnostics) },
                     onGeneral = { setSettingsPage(SettingsPage.General) },
                     onMachines = { setSettingsPage(SettingsPage.Machines) },
                 )

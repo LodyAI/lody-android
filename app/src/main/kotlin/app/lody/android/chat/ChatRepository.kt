@@ -3,6 +3,8 @@ package app.lody.android.chat
 import app.lody.android.BuildConfig
 import app.lody.android.create.observeAgentRoles
 import app.lody.android.create.observeMcpCatalog
+import app.lody.android.diagnostics.Diagnostics
+import app.lody.android.diagnostics.DiagnosticsStore
 import app.lody.android.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -413,9 +415,26 @@ class ChatRepository(
         var immediateReconnectOnForeground = false
         var wasActive = owner.state.value.active
         val rewatchRequests = Channel<Unit>(Channel.CONFLATED)
+        val sessionHash = DiagnosticsStore.correlation(id)
+        var lastRecordedStatus: String? = null
+
+        fun recordStatusChange(nextStatus: String) {
+            if (lastRecordedStatus == nextStatus) return
+            lastRecordedStatus = nextStatus
+            Diagnostics.record(
+                category = "session-sync",
+                event = "watch_status",
+                fields = mapOf(
+                    "session" to sessionHash,
+                    "syncStatus" to nextStatus,
+                    "attempts" to reconnectAttempt.toString(),
+                ),
+            )
+        }
 
         suspend fun status(value: String) {
             latest = latest.copy(status = value, sendReady = false, controlReady = false, historySync = null)
+            recordStatusChange(value)
             send(latest)
         }
 
@@ -429,10 +448,22 @@ class ChatRepository(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    val transientStartup = (error as? RuntimeException)?.fault?.code in setOf(
+                    val faultCode = (error as? RuntimeException)?.fault?.code
+                    val transientStartup = faultCode in setOf(
                         "runtime_not_ready",
                         "runtime_command_failed:not_connected",
                     )
+                    if (!transientStartup || startupRetries >= 10) {
+                        Diagnostics.record(
+                            category = "session-sync",
+                            event = "watch_retry",
+                            fields = buildMap {
+                                put("session", sessionHash)
+                                put("attempts", reconnectAttempt.toString())
+                                DiagnosticsStore.normalizeCode(faultCode ?: "watch_failed")?.let { put("syncCode", it) }
+                            },
+                        )
+                    }
                     if (transientStartup && startupRetries < 10) {
                         startupRetries++
                         sleep(200)
@@ -454,6 +485,7 @@ class ChatRepository(
                 val event = emission.event as? RuntimeEvent.SessionUpdated ?: return@collect
                 if (emission.scope == scope && emission.generation == owner.state.value.status.generation && event.snapshot.id == id) {
                     latest = event.snapshot
+                    recordStatusChange(event.snapshot.status)
                     recordPreview(scope, event.snapshot)
                     if (event.snapshot.status == "live") {
                         reconnectAttempt = 0

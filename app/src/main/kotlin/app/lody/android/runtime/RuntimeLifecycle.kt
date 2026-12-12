@@ -3,6 +3,7 @@ package app.lody.android.runtime
 import android.content.ComponentCallbacks2
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import app.lody.android.diagnostics.Diagnostics
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -62,10 +63,22 @@ internal class RuntimeLifecycle(
 
     private fun observe() {
         tasks.launch {
+            var lastAvailable: Boolean? = null
             networks.collect { available ->
-                val shouldRecover = synchronized(stateLock) {
+                val (shouldRecover, isForeground) = synchronized(stateLock) {
                     networkAvailable = available
-                    available && foreground
+                    (available && foreground) to foreground
+                }
+                if (lastAvailable != available) {
+                    lastAvailable = available
+                    Diagnostics.record(
+                        category = "network",
+                        event = "availability_changed",
+                        fields = mapOf(
+                            "networkAvailable" to available.toString(),
+                            "foreground" to isForeground.toString(),
+                        ),
+                    )
                 }
                 if (shouldRecover) recovered()
             }
@@ -73,6 +86,7 @@ internal class RuntimeLifecycle(
     }
 
     override fun onStart(owner: LifecycleOwner) {
+        Diagnostics.record("app", "foreground")
         val targetGen = synchronized(stateLock) {
             foreground = true
             val next = ++generation
@@ -90,6 +104,7 @@ internal class RuntimeLifecycle(
                 this@RuntimeLifecycle.owner.setActive(true)
                 if (suspended) {
                     suspended = false
+                    Diagnostics.record("runtime", "runtime_resumed")
                     withContext(ioDispatcher) {
                         this@RuntimeLifecycle.owner.resumeRuntime()
                     }
@@ -103,6 +118,8 @@ internal class RuntimeLifecycle(
     }
 
     override fun onStop(owner: LifecycleOwner) {
+        Diagnostics.record("app", "background")
+        Diagnostics.flush()
         val targetGen = synchronized(stateLock) {
             foreground = false
             val next = ++generation
@@ -227,6 +244,7 @@ internal class RuntimeLifecycle(
         withContext(ioDispatcher) {
             if (!isBackgroundForGeneration(targetGen)) return@withContext
             suspended = true
+            Diagnostics.record("runtime", "runtime_suspended")
             owner.suspendRuntime(SUSPEND_DRAIN_TIMEOUT_MS)
         }
     }

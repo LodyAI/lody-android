@@ -4,6 +4,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import app.lody.android.diagnostics.Diagnostics
+import app.lody.android.diagnostics.DiagnosticsStore
 import app.lody.android.runtime.*
 
 data class AuthState(val account: Account? = null, val notice: String? = null, val busy: Boolean = false, val failure: String? = null, val verified: Boolean = false, val browserPending: Boolean = false)
@@ -133,7 +135,15 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
-                if (identity == epoch) mutable.value = mutable.value.copy(failure = (error as? AuthFailure)?.code ?: "account_unavailable")
+                val code = (error as? AuthFailure)?.code ?: "account_unavailable"
+                Diagnostics.record(
+                    category = "auth",
+                    event = "operation_failed",
+                    fields = buildMap {
+                        DiagnosticsStore.normalizeCode(code)?.let { put("authCode", it) }
+                    },
+                )
+                if (identity == epoch) mutable.value = mutable.value.copy(failure = code)
             } finally {
                 if (identity == epoch) mutable.value = mutable.value.copy(busy = false)
             }
@@ -265,6 +275,14 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
         }
         val result = try { api.grant(token, scope.workspaceId) }
         catch (error: AuthFailure) {
+            Diagnostics.record(
+                category = "auth",
+                event = "grant_failed",
+                fields = buildMap {
+                    put("workspace", DiagnosticsStore.correlation(scope.workspaceId))
+                    DiagnosticsStore.normalizeCode(error.code)?.let { put("authCode", it) }
+                },
+            )
             if (error.code == "auth_expired" && epoch == identity && credential === token) {
                 // Do not await this job: teardown cancels the runtime that requested the grant.
                 operation {

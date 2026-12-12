@@ -115,6 +115,7 @@ enum class SettingsPage {
     Agents,
     Usage,
     About,
+    Diagnostics,
     Security,
     RecoveryVault,
     CreateEncryptedWorkspace,
@@ -210,6 +211,7 @@ internal fun SettingsNavigator(
             SettingsPage.Agents -> AgentSettingsScreen(state, deps.agentProviders, scope, onBack = closePage)
             SettingsPage.Usage -> AIUsageScreen(deps.usage, scope, onBack = closePage)
             SettingsPage.About -> AboutScreen(onBack = closePage)
+            SettingsPage.Diagnostics -> DiagnosticsScreen(onBack = closePage)
             SettingsPage.Security -> SecuritySettingsScreen(
                 e2eeStore = deps.e2eeStore,
                 workspaceId = activeWorkspace?.id ?: scope?.workspaceId,
@@ -271,6 +273,7 @@ internal fun SettingsHome(
     onMembers: () -> Unit,
     onUsage: () -> Unit,
     onAbout: () -> Unit,
+    onDiagnostics: (() -> Unit)? = null,
     onGeneral: () -> Unit = {},
     onMachines: () -> Unit = {},
     onSecurity: (() -> Unit)? = null,
@@ -282,6 +285,7 @@ internal fun SettingsHome(
     val onCreateWorkspace = LocalCreateWorkspace.current
     val settingsNavigate = LocalSettingsNavigate.current
     val openSecurity: () -> Unit = onSecurity ?: { settingsNavigate?.let { it(SettingsPage.Security) } }
+    val openDiagnostics: () -> Unit = onDiagnostics ?: { settingsNavigate?.let { it(SettingsPage.Diagnostics) } }
     val openRecoveryVault: () -> Unit = onRecoveryVault ?: { settingsNavigate?.let { it(SettingsPage.RecoveryVault) } }
     val openCreateEncrypted: () -> Unit = onCreateEncryptedWorkspace ?: { settingsNavigate?.let { it(SettingsPage.CreateEncryptedWorkspace) } }
     val openMachineOffers: () -> Unit = onMachineOffers ?: { settingsNavigate?.let { it(SettingsPage.MachineOffers) } }
@@ -339,6 +343,7 @@ internal fun SettingsHome(
         item {
             SettingsGroup(stringResource(R.string.settings_additional)) {
                 SettingsLine(stringResource(R.string.settings_about), LodyIcons.Info, stringResource(R.string.settings_about_hint), onAbout)
+                SettingsLine(stringResource(R.string.diagnostics_title), LodyIcons.Activity, onClick = openDiagnostics)
             }
         }
         // Always the last group; the Roost beta switch follows Developer mode only while it is on.

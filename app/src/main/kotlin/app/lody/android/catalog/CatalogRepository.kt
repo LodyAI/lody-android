@@ -1,6 +1,8 @@
 package app.lody.android.catalog
 
 import app.lody.android.auth.*
+import app.lody.android.diagnostics.Diagnostics
+import app.lody.android.diagnostics.DiagnosticsStore
 import app.lody.android.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -60,6 +62,15 @@ class CatalogRepository(private val account: AccountController, private val owne
   val previous = selection
   previous?.cancel()
   val identity = ++epoch
+  Diagnostics.record(
+   category = "catalog",
+   event = "select",
+   fields = mapOf(
+    "workspace" to DiagnosticsStore.correlation(workspace.id),
+    "contentMode" to workspace.contentMode.name.lowercase(),
+    "allowCachedGrant" to allowCachedGrant.toString(),
+   ),
+  )
   mutable.value = CatalogState(workspace, ConnectionPhase.CONNECTING)
   return tasks.launch {
    previous?.join()
@@ -77,6 +88,14 @@ class CatalogRepository(private val account: AccountController, private val owne
      WorkspaceContentMode.PLAINTEXT
     }
    } catch (error: AuthFailure) {
+    Diagnostics.record(
+     category = "catalog",
+     event = "auth_blocked",
+     fields = buildMap {
+      put("workspace", DiagnosticsStore.correlation(workspace.id))
+      DiagnosticsStore.normalizeCode(error.code)?.let { put("failureCode", it) }
+     },
+    )
     mutable.value = CatalogState(workspace, ConnectionPhase.UNAVAILABLE, failure = error.code)
     return@launch
    }
@@ -104,6 +123,14 @@ class CatalogRepository(private val account: AccountController, private val owne
     val failureCode = (error as? AuthFailure)?.code
      ?: (error as? app.lody.android.runtime.RuntimeException)?.fault?.code
      ?: "connection_failed"
+    Diagnostics.record(
+     category = "catalog",
+     event = "select_failed",
+     fields = buildMap {
+      put("workspace", DiagnosticsStore.correlation(workspace.id))
+      DiagnosticsStore.normalizeCode(failureCode)?.let { put("failureCode", it) }
+     },
+    )
     if (identity == epoch) mutable.value = mutable.value.copy(phase = ConnectionPhase.UNAVAILABLE, failure = failureCode)
    }
   }.also { selection = it }
@@ -178,15 +205,39 @@ class CatalogRepository(private val account: AccountController, private val owne
        if (snapshot == null || snapshot.revision != event.revision || pendingGeneration != owner.state.value.status.generation) return@collect
        val unchanged = confirmed?.snapshot == snapshot
        val saved = confirmed?.takeIf { unchanged } ?: SavedCatalog(snapshot, System.currentTimeMillis())
+       val wasLive = mutable.value.phase == ConnectionPhase.LIVE
        confirmed = saved
        syncPhase = ConnectionPhase.LIVE
-       mutable.value = mutable.value.copy(snapshot = snapshot, syncedAt = saved.syncedAt, cached = false, phase = projectedPhase(owner.state.value.status.phase), streams = event.streams, failure = null)
+       val nextPhase = projectedPhase(owner.state.value.status.phase)
+       mutable.value = mutable.value.copy(snapshot = snapshot, syncedAt = saved.syncedAt, cached = false, phase = nextPhase, streams = event.streams, failure = null)
+       if (!wasLive && nextPhase == ConnectionPhase.LIVE) {
+        Diagnostics.record(
+         category = "catalog",
+         event = "synced",
+         fields = mapOf(
+          "workspace" to DiagnosticsStore.correlation(scope.workspaceId),
+          "streams" to event.streams.toString(),
+          "sessions" to snapshot.sessions.size.toString(),
+          "projects" to snapshot.projects.size.toString(),
+          "generation" to scoped.generation.toString(),
+         ),
+        )
+       }
        if (persistSnapshots && (!unchanged || mutable.value.cacheFailure)) {
         scheduleWrite(saved, immediate = mutable.value.cacheFailure || owner.state.value.status.phase == RuntimePhase.SUSPENDED)
        }
       }
       is RuntimeEvent.SyncFailed -> {
        flushPendingWrite()
+       Diagnostics.record(
+        category = "catalog",
+        event = "sync_failed",
+        fields = buildMap {
+         put("workspace", DiagnosticsStore.correlation(scope.workspaceId))
+         put("generation", scoped.generation.toString())
+         DiagnosticsStore.normalizeCode(event.reason)?.let { put("syncCode", it) }
+        },
+       )
        if (event.reason == "grant_endpoint_changed") mutable.value.workspace?.let { select(it, allowCachedGrant = false) }
        else {
         syncPhase = ConnectionPhase.UNAVAILABLE
@@ -212,7 +263,22 @@ class CatalogRepository(private val account: AccountController, private val owne
      if (identity != epoch || current != scope) return@collect
      if (phase == RuntimePhase.SUSPENDED) flushPendingWrite()
      enterGeneration(currentGeneration)
-     mutable.value = mutable.value.copy(phase = projectedPhase(phase))
+     val nextPhase = projectedPhase(phase)
+     val previousPhase = mutable.value.phase
+     mutable.value = mutable.value.copy(phase = nextPhase)
+     if (nextPhase != previousPhase) {
+      Diagnostics.record(
+       category = "catalog",
+       event = "phase_changed",
+       fields = mapOf(
+        "workspace" to DiagnosticsStore.correlation(scope.workspaceId),
+        "catalogPhase" to nextPhase.name.lowercase(),
+        "runtimePhase" to phase.name.lowercase(),
+        "generation" to currentGeneration.toString(),
+        "cached" to mutable.value.cached.toString(),
+       ),
+      )
+     }
     }
    }
   }
@@ -238,6 +304,17 @@ class CatalogRepository(private val account: AccountController, private val owne
     runtime.status.phase in setOf(RuntimePhase.READY, RuntimePhase.STARTING, RuntimePhase.SUSPENDED)
    // catalog_limit ends the watcher even though the WebView remains READY.
    if (!usableLease || mutable.value.failure == "catalog_limit") {
+    Diagnostics.record(
+     category = "catalog",
+     event = "recover_requested",
+     fields = buildMap {
+      put("workspace", DiagnosticsStore.correlation(workspace.id))
+      put("source", if (requireUnavailablePhase) "network" else "foreground")
+      put("catalogPhase", mutable.value.phase.name.lowercase())
+      put("runtimePhase", runtime.status.phase.name.lowercase())
+      DiagnosticsStore.normalizeCode(mutable.value.failure)?.let { put("failureCode", it) }
+     },
+    )
     if (workspace.contentMode == WorkspaceContentMode.UNKNOWN) account.refreshWorkspaceModes() else select(workspace)
    }
   }

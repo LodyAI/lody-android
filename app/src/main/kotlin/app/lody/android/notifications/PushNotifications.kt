@@ -7,6 +7,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import app.lody.android.BuildConfig
 import app.lody.android.auth.AccountController
+import app.lody.android.diagnostics.Diagnostics
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
@@ -109,13 +110,26 @@ class PushNotifications(private val context: Context, private val account: Accou
                 account.withVerifiedIdentity(user) { credential ->
                     binding.refresh(user, cloud.session(credential))
                 }
-                mutableStatus.value = if (binding.direct) "self_hosted" else "onesignal"
+                val provider = if (binding.direct) "self_hosted" else "onesignal"
+                mutableStatus.value = provider
+                Diagnostics.record(
+                    category = "notification",
+                    event = "status",
+                    fields = mapOf(
+                        "pushProvider" to provider,
+                        "permission" to if (lodyNotificationsBlocked(context)) "denied" else "granted",
+                    ),
+                )
                 onProviderConfirmed?.invoke(binding.direct)
             } catch (_: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 mutableStatus.value = "unavailable"
+                Diagnostics.record("notification", "status", mapOf("pushProvider" to "unavailable", "syncCode" to "timeout"))
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { mutableStatus.value = "unavailable" }
+            catch (_: Exception) {
+                mutableStatus.value = "unavailable"
+                Diagnostics.record("notification", "status", mapOf("pushProvider" to "unavailable", "syncCode" to "refresh_failed"))
+            }
         }
     }
     suspend fun clear() {

@@ -3,4 +3,5 @@
 <paths>
     <cache-path name="shared_images" path="shared-images/" />
     <cache-path name="session_files" path="session-files/" />
+    <cache-path name="diagnostics_export" path="diagnostics-export/" />
 </paths>
