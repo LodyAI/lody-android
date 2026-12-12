@@ -99,6 +99,7 @@ import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
 import app.lody.android.runtime.WorktreeScriptConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.Duration
@@ -1660,6 +1661,8 @@ private fun ProjectHistorySyncPage(
     var query by remember { mutableStateOf("") }
     var selectedByKey by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
     var loading by remember(target) { mutableStateOf(initialProviders == null) }
+    var loadFailed by remember(target) { mutableStateOf(false) }
+    var loadAttempt by remember(target) { mutableStateOf(0) }
     var syncing by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     var resolvingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -1667,10 +1670,14 @@ private fun ProjectHistorySyncPage(
 
     val machineOnline = target.online != false
 
-    LaunchedEffect(target, scope, service) {
-        if (service == null || scope == null) { loading = false; return@LaunchedEffect }
+    LaunchedEffect(target, scope, service, loadAttempt) {
+        loadFailed = false
         loading = providers.isEmpty()
         try {
+            if (service == null || scope == null) {
+                loadFailed = true
+                return@LaunchedEffect
+            }
             val res = service.perform(scope, ProjectSettingsAction.GetHistory(target.machineId, target.localProjectId))
             if (res is ProjectSettingsOutcome.History) {
                 providers = res.providers
@@ -1678,8 +1685,12 @@ private fun ProjectHistorySyncPage(
                     activeKey = res.providers.firstOrNull()?.providerKey
                 }
                 onProvidersUpdated(res.providers)
+            } else {
+                loadFailed = true
             }
         } catch (_: Exception) {
+            ensureActive()
+            loadFailed = true
         } finally {
             loading = false
         }
@@ -1915,8 +1926,17 @@ private fun ProjectHistorySyncPage(
                             LodyLoadingIndicator()
                         }
                         active == null -> EmptyHistoryBlock(
-                            icon = LodyIcons.Cpu,
-                            title = stringResource(R.string.project_settings_history_no_agents),
+                            icon = if (loadFailed) LodyIcons.Refresh else LodyIcons.Cpu,
+                            title = stringResource(
+                                if (loadFailed) R.string.settings_agent_load_failed
+                                else R.string.project_settings_history_no_agents
+                            ),
+                            action = {
+                                LodyGlassCapsuleButton(
+                                    text = stringResource(R.string.chat_retry),
+                                    onClick = { loadAttempt++ },
+                                )
+                            },
                         )
                         allSessions.isEmpty() -> EmptyHistoryBlock(
                             icon = LodyIcons.Refresh,
