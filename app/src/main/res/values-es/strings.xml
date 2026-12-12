@@ -2077,4 +2077,25 @@
     <string name="e2ee_checkpoint_replaced_message">Se limpió la identidad revocada. Emparéjalo con otro dispositivo o desbloquea con recuperación.</string>
     <string name="e2ee_checkpoint_failed_message">No se pudo reemplazar el Checkpoint. Inténtalo de nuevo.</string>
     <string name="share_read_only_workspace">Este espacio de trabajo es de solo lectura, por lo que no se pueden crear nuevas conversaciones aquí.</string>
+    <string name="create_add_project">Añadir carpeta</string>
+    <string name="projects_local_pick_machine">Elegir computadora</string>
+    <string name="projects_local_no_machines">No hay ninguna computadora disponible</string>
+    <string name="projects_local_online">En línea</string>
+    <string name="projects_local_owner_only">Solo propietario</string>
+    <string name="projects_local_owner_only_notice">Solo el propietario de esta computadora puede añadir carpetas desde ella.</string>
+    <string name="projects_local_offline">No se puede conectar con esta computadora ahora. Inténtalo de nuevo cuando vuelva a estar en línea.</string>
+    <string name="projects_local_path_placeholder">Ingresa una ruta absoluta</string>
+    <string name="projects_local_add_unknown">No se confirmó el registro del proyecto. Revisa la lista de proyectos antes de volver a intentarlo.</string>
+    <string name="projects_local_already_added">Esta carpeta ya es un proyecto en este espacio de trabajo.</string>
+    <string name="projects_local_home_warning">Esta es tu carpeta de inicio. Un agente que trabaje aquí podrá acceder a todos tus archivos. Abre la carpeta donde quieras trabajar o pulsa de nuevo para usar la carpeta de inicio de todos modos.</string>
+    <string name="projects_local_home_confirm">Usar carpeta de inicio de todos modos</string>
+    <string name="projects_local_new_folder">Nueva carpeta</string>
+    <string name="projects_local_new_folder_placeholder">Nombre de la carpeta</string>
+    <string name="projects_local_new_folder_create">Crear</string>
+    <string name="projects_local_new_folder_exists">Ya existe un archivo o carpeta con este nombre.</string>
+    <string name="projects_local_new_folder_permission">No tienes permiso para crear una carpeta aquí.</string>
+    <string name="projects_local_new_folder_invalid_name">Ingresa un solo nombre de carpeta sin separadores ni espacios alrededor.</string>
+    <string name="projects_local_new_folder_invalid_path">La carpeta principal o el nombre no están disponibles. Actualiza o elige otra carpeta.</string>
+    <string name="projects_local_new_folder_offline">No se pudo confirmar la creación. Vuelve a conectarte y actualiza la carpeta principal antes de reintentar.</string>
+    <string name="projects_local_new_folder_failed">No se pudo crear la carpeta. Inténtalo de nuevo.</string>
 </resources>

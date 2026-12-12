@@ -177,18 +177,42 @@ object CreateSessionModel {
         return if (current == null || recent.any { it.id == current.id }) recent else listOf(current) + recent
     }
 
+    /**
+     * Merges freshly added local projects (before catalog sync reflects them) and live project groups
+     * onto [base], deduplicating by project id while preserving base rows when already synced.
+     */
+    fun catalogWith(
+        base: CatalogSnapshot,
+        added: List<CatalogProject> = emptyList(),
+        groups: List<CatalogProject> = emptyList(),
+    ): CatalogSnapshot {
+        val baseWithoutGroups = base.projects.filterNot { isGroup(it.id) }
+        val knownIds = (baseWithoutGroups + groups).mapTo(HashSet()) { it.id }
+        val extra = added.filter { it.id !in knownIds }.distinctBy { it.id }
+        val knownMachines = base.machineIds.toSet()
+        val extraMachines = extra.map { it.machineId }.filter { it.isNotEmpty() && it !in knownMachines }.distinct()
+        return base.copy(
+            projects = baseWithoutGroups + groups + extra,
+            machineIds = if (extraMachines.isEmpty()) base.machineIds else base.machineIds + extraMachines,
+        )
+    }
+
     /** The computer's icon kind, by OS and (for Macs) name; iOS `CreateSessionContext.machineGlyph`. */
     enum class MachineKind { Laptop, Desktop, Server }
 
-    fun machineKind(snapshot: CatalogSnapshot, id: String?): MachineKind {
-        if (id == null) return MachineKind.Laptop
-        val name = snapshot.machineNames[id].orEmpty().lowercase()
-        return when (snapshot.machineOs[id]) {
-            "darwin" -> if (listOf("imac", "mini", "studio", "mac pro").any { it in name }) MachineKind.Desktop else MachineKind.Laptop
+    fun machineKind(os: String?, name: String): MachineKind {
+        val lower = name.lowercase()
+        return when (os) {
+            "darwin" -> if (listOf("imac", "mini", "studio", "mac pro").any { it in lower }) MachineKind.Desktop else MachineKind.Laptop
             "win32" -> MachineKind.Desktop
             "linux" -> MachineKind.Server
             else -> MachineKind.Laptop
         }
+    }
+
+    fun machineKind(snapshot: CatalogSnapshot, id: String?): MachineKind {
+        if (id == null) return MachineKind.Laptop
+        return machineKind(snapshot.machineOs[id], snapshot.machineNames[id].orEmpty())
     }
 
     // ── Last selection per computer and recently used configurations (web `lib/recent-run-configs.ts`) ──

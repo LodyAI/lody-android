@@ -313,3 +313,21 @@ test('sessionMentions excludes self, archived sessions, and tabs under archived 
  ],[{id:'p',name:'Project'}],'self');
  assert.deepEqual(result.items.map(item=>item.path),['active-newer','active-tab','active-older']);
 });
+test('localProjects produces payloads accepted by LocalProjectsParams, ignores trailing AbortSignal, and requires connected scope',async()=>{
+ const {build}=await import('esbuild');
+ const bundle=await build({stdin:{contents:"export { LocalProjectsParams } from './projects.ts'",resolveDir:new URL('../vendor/cloud-runtime/src/contract/',import.meta.url).pathname,loader:'ts'},bundle:true,format:'esm',platform:'browser',write:false});
+ const {LocalProjectsParams}=await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+ const calls=[];
+ const runtime={localProjects:async(args)=>{assert.equal(LocalProjectsParams.safeParse(args).success,true,JSON.stringify(args));calls.push(args);return {outcome:'ok'};}};
+ const c=createCommands(runtime,async()=>{},()=>({workspaceId:'w',userId:'u'}));
+ const signal=new AbortController().signal;
+ await c.localProjects('roots','browser-1','m1',signal);
+ await c.localProjects('createDirectory','browser-1','m1','/Users/dev',null,'new-app',signal);
+ await assert.rejects(c.localProjects('delete','browser-1','m1'),/invalid_request/);
+ const disconnected=createCommands(runtime,async()=>{},()=>null);
+ await assert.rejects(disconnected.localProjects('machines','browser-1'),/not_connected/);
+ assert.deepEqual(calls,[
+  {workspaceId:'w',userId:'u',browserId:'browser-1',action:'roots',machineId:'m1'},
+  {workspaceId:'w',userId:'u',browserId:'browser-1',action:'createDirectory',machineId:'m1',path:'/Users/dev',name:'new-app'},
+ ]);
+});

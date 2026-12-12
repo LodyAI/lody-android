@@ -2064,4 +2064,25 @@
     <string name="e2ee_checkpoint_replaced_message">This device’s revoked identity has been cleared. Pair with another device or unlock using your recovery method.</string>
     <string name="e2ee_checkpoint_failed_message">Could not replace device checkpoint. Try again.</string>
     <string name="share_read_only_workspace">This workspace is read-only, so new conversations can\'t be created here.</string>
+    <string name="create_add_project">Add a folder</string>
+    <string name="projects_local_pick_machine">Choose a computer</string>
+    <string name="projects_local_no_machines">No computer available</string>
+    <string name="projects_local_online">Online</string>
+    <string name="projects_local_owner_only">Owner only</string>
+    <string name="projects_local_owner_only_notice">Only the computer owner can add folders from it.</string>
+    <string name="projects_local_offline">Can’t reach this computer right now. Try again once it is back online.</string>
+    <string name="projects_local_path_placeholder">Enter an absolute path</string>
+    <string name="projects_local_add_unknown">Project registration is unconfirmed. Check the project list before trying again.</string>
+    <string name="projects_local_already_added">This folder is already a project in this workspace.</string>
+    <string name="projects_local_home_warning">This is your home folder. An agent working here can reach all of your files. Open the folder you want to work in, or press again to use the home folder anyway.</string>
+    <string name="projects_local_home_confirm">Use home folder anyway</string>
+    <string name="projects_local_new_folder">New folder</string>
+    <string name="projects_local_new_folder_placeholder">Folder name</string>
+    <string name="projects_local_new_folder_create">Create</string>
+    <string name="projects_local_new_folder_exists">A file or folder with this name already exists.</string>
+    <string name="projects_local_new_folder_permission">You do not have permission to create a folder here.</string>
+    <string name="projects_local_new_folder_invalid_name">Enter one folder name without separators or surrounding spaces.</string>
+    <string name="projects_local_new_folder_invalid_path">The parent folder or name is unavailable. Refresh or choose another folder.</string>
+    <string name="projects_local_new_folder_offline">Can’t confirm creation. Reconnect and refresh the parent folder before retrying.</string>
+    <string name="projects_local_new_folder_failed">Couldn’t create the folder. Try again.</string>
 </resources>

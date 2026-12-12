@@ -195,15 +195,7 @@ fun CreateSessionScreen(
     }
     var extraProjects by remember(runtimeScope) { mutableStateOf<List<CatalogProject>>(emptyList()) }
     val base = snapshot ?: CatalogSnapshot(0, emptyList(), emptyList(), emptyList())
-    val baseWithoutGroups = base.projects.filterNot { CreateSessionModel.isGroup(it.id) }
-    val knownProjectIds = (baseWithoutGroups + groupProjects).mapTo(mutableSetOf()) { it.id }
-    val extraMissing = extraProjects.filter { it.id !in knownProjectIds }
-    val knownMachineIds = base.machineIds.toSet()
-    val extraMachines = extraMissing.map { it.machineId }.filter { it.isNotEmpty() && it !in knownMachineIds }.distinct()
-    val catalog = base.copy(
-        projects = baseWithoutGroups + groupProjects + extraMissing,
-        machineIds = if (extraMachines.isEmpty()) base.machineIds else base.machineIds + extraMachines,
-    )
+    val catalog = CreateSessionModel.catalogWith(base, extraProjects, groupProjects)
     var target by remember(runtimeScope, catalog.revision == 0L) { mutableStateOf(CreateSessionModel.initial(catalog)) }
     val draftContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var userEditedPrompt by remember { mutableStateOf(false) }
@@ -738,6 +730,15 @@ fun CreateSessionScreen(
                         availableMachines = options?.agents?.map { it.machineId }?.toSet().takeIf { onlineMachines != null },
                         onlineMachines = onlineMachines,
                         onMoreProjects = { if (!attempted) projectPickerOpen = true },
+                        onAddLocalProject = if (projectAdding != null || runCatching { application.projectAdding }.getOrNull() != null) {
+                            {
+                                if (!attempted) {
+                                    dismissKeyboard()
+                                    openContext = null
+                                    browseFolderOpen = true
+                                }
+                            }
+                        } else null,
                         onChange = { next ->
                             if (!attempted) {
                                 targetChosen = true
@@ -890,14 +891,19 @@ fun CreateSessionScreen(
         )
     }
     if (browseFolderOpen && folderService != null) {
+        val alreadyAddedText = stringResource(R.string.projects_local_already_added)
         app.lody.android.home.LocalFolderSheet(
             service = folderService,
             scope = runtimeScope,
+            initialMachineId = target.machineId,
             onDismiss = { browseFolderOpen = false },
-            onAddedProject = { added ->
+            onAdded = { added ->
                 browseFolderOpen = false
                 projectPickerOpen = false
-                applyPickedProject(added)
+                applyPickedProject(added.project)
+                if (added.alreadyRegistered) {
+                    scope.launch { snackbar.showSnackbar(alreadyAddedText) }
+                }
             },
         )
     }
@@ -1093,7 +1099,18 @@ fun CreateSessionScreen(
 
 
 @Composable
-private fun ContextPanel(catalog: CatalogSnapshot, target: CreateTarget, onSearchFocus: (Boolean) -> Unit, open: String?, onOpenChange: (String?) -> Unit, onlineMachines: Set<String>?, availableMachines: Set<String>?, onMoreProjects: () -> Unit, onChange: (CreateTarget) -> Unit) {
+private fun ContextPanel(
+    catalog: CatalogSnapshot,
+    target: CreateTarget,
+    onSearchFocus: (Boolean) -> Unit,
+    open: String?,
+    onOpenChange: (String?) -> Unit,
+    onlineMachines: Set<String>?,
+    availableMachines: Set<String>?,
+    onMoreProjects: () -> Unit,
+    onAddLocalProject: (() -> Unit)? = null,
+    onChange: (CreateTarget) -> Unit,
+) {
     // One list open at a time, as web's picker coordinator.
     val dismissKeyboard = rememberKeyboardDismissal()
     val toggle = { id: String -> dismissKeyboard(); onOpenChange(if (open == id) null else id) }
@@ -1124,6 +1141,9 @@ private fun ContextPanel(catalog: CatalogSnapshot, target: CreateTarget, onSearc
     val project = projects.firstOrNull { it.id == target.projectId }
     val chatLabel = stringResource(R.string.create_chat_only)
     val chatOption = PickerOption(CHAT, chatLabel, selected = target.chat, icon = LodyIcons.Close)
+    val addProjectOption = onAddLocalProject?.let {
+        PickerOption(ADD_PROJECT, stringResource(R.string.create_add_project), selected = false, icon = LodyIcons.FolderPlus)
+    }
     val usable = projects.filter { CreateSessionModel.isUsable(it, target) }
     PickerCard(
         onSearchFocus = onSearchFocus,
@@ -1135,10 +1155,11 @@ private fun ContextPanel(catalog: CatalogSnapshot, target: CreateTarget, onSearc
         },
         title = if (target.chat) chatLabel else project?.name ?: stringResource(R.string.create_pick_project),
         placeholder = !target.chat && project == null,
-        // No project, the five most recent, then More projects…; search covers every project.
+        // No project, the five most recent, More projects…, then Add a folder; search covers every project.
         options = listOf(chatOption) + CreateSessionModel.recent(catalog, target).map { it.option(target) } +
-            PickerOption(MORE, stringResource(R.string.create_more_projects), selected = false, icon = LodyIcons.More),
-        searchOptions = listOf(chatOption) + usable.map { it.option(target) },
+            PickerOption(MORE, stringResource(R.string.create_more_projects), selected = false, icon = LodyIcons.More) +
+            listOfNotNull(addProjectOption),
+        searchOptions = listOf(chatOption) + usable.map { it.option(target) } + listOfNotNull(addProjectOption),
         searchPlaceholder = stringResource(R.string.create_search_projects),
         scopeLabel = machineName.orEmpty(),
         repository = project?.repoFullName ?: project?.id?.removePrefix("github:")?.takeIf { CreateSessionModel.isGithub(project.id) },
@@ -1147,6 +1168,7 @@ private fun ContextPanel(catalog: CatalogSnapshot, target: CreateTarget, onSearc
         onPick = { id ->
             when (id) {
                 MORE -> { onOpenChange(null); onMoreProjects() }
+                ADD_PROJECT -> { onOpenChange(null); onAddLocalProject?.invoke() }
                 CHAT -> { onOpenChange(null); onChange(CreateSessionModel.chat(catalog, target)) }
                 else -> { onOpenChange(null); onChange(CreateSessionModel.select(catalog, target, id)) }
             }
@@ -1156,16 +1178,20 @@ private fun ContextPanel(catalog: CatalogSnapshot, target: CreateTarget, onSearc
 }
 
 /** iOS draws SF Symbols by OS; Android uses the matching Lucide marks. */
-private fun machineIcon(catalog: CatalogSnapshot, id: String?): ImageVector = when (CreateSessionModel.machineKind(catalog, id)) {
+internal fun machineIcon(kind: CreateSessionModel.MachineKind): ImageVector = when (kind) {
     CreateSessionModel.MachineKind.Laptop -> LodyIcons.Machine
     CreateSessionModel.MachineKind.Desktop -> LodyIcons.Desktop
     CreateSessionModel.MachineKind.Server -> LodyIcons.Server
 }
 
+private fun machineIcon(catalog: CatalogSnapshot, id: String?): ImageVector =
+    machineIcon(CreateSessionModel.machineKind(catalog, id))
+
 private const val MACHINE = "machine"
 private const val PROJECT = "project"
 private const val CHAT = "chat"
 private const val MORE = "more"
+private const val ADD_PROJECT = "add-project"
 
 private fun CatalogProject.option(target: CreateTarget) = PickerOption(
     repository = repoFullName ?: id.removePrefix("github:").takeIf { CreateSessionModel.isGithub(id) },

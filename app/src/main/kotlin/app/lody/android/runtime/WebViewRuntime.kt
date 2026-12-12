@@ -267,9 +267,23 @@ open class WebViewRuntime internal constructor(
         }
         is RuntimeCommand.ShortcutBody -> RuntimeResult.Shortcut(call("shortcutBody", JSONArray().put(command.id), CommandDeadline.QUERY) as JSONObject)
         is RuntimeCommand.LocalProjects -> {
-            val args = JSONArray().put(command.action).put(command.browserId)
-                .put(command.machineId ?: JSONObject.NULL).put(command.path ?: JSONObject.NULL).put(command.cursor ?: JSONObject.NULL)
-            val deadline = if (command.action == "add") CommandDeadline.WRITE else CommandDeadline.QUERY
+            val (actionName, machineId, path, cursor, name, deadline) = when (val action = command.action) {
+                RuntimeCommand.LocalProjectsAction.Machines ->
+                    LocalProjectsWire("machines", null, null, null, null, CommandDeadline.QUERY)
+                is RuntimeCommand.LocalProjectsAction.Roots ->
+                    LocalProjectsWire("roots", action.machineId, null, null, null, CommandDeadline.QUERY)
+                is RuntimeCommand.LocalProjectsAction.Browse ->
+                    LocalProjectsWire("browse", action.machineId, action.path, action.cursor, null, CommandDeadline.QUERY)
+                is RuntimeCommand.LocalProjectsAction.CreateDirectory ->
+                    LocalProjectsWire("createDirectory", action.machineId, action.parentPath, null, action.name, CommandDeadline.WRITE)
+                is RuntimeCommand.LocalProjectsAction.Add ->
+                    LocalProjectsWire("add", action.machineId, action.path, null, null, CommandDeadline.WRITE)
+                RuntimeCommand.LocalProjectsAction.Cancel ->
+                    LocalProjectsWire("cancel", null, null, null, null, CommandDeadline.QUERY)
+            }
+            val args = JSONArray().put(actionName).put(command.browserId)
+                .put(machineId ?: JSONObject.NULL).put(path ?: JSONObject.NULL)
+                .put(cursor ?: JSONObject.NULL).put(name ?: JSONObject.NULL)
             RuntimeResult.LocalProjects(call("localProjects", args, deadline) as JSONObject)
         }
         is RuntimeCommand.LocalProjectBranches -> {
@@ -481,3 +495,12 @@ internal fun encodeSendTextPayload(request: SendTextRequest, billing: JSONObject
             request.projectMcpKey?.let { put("projectMcpKey", it) }
             billing?.let { put("billingEntitlement", it) }
         }
+
+    private data class LocalProjectsWire(
+        val action: String,
+        val machineId: String?,
+        val path: String?,
+        val cursor: String?,
+        val name: String?,
+        val deadline: CommandDeadline,
+    )

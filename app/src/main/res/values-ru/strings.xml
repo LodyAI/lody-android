@@ -2113,4 +2113,25 @@
     <string name="e2ee_checkpoint_replaced_message">Отозванная идентичность очищена. Выполните сопряжение с другим устройством или разблокируйте восстановлением.</string>
     <string name="e2ee_checkpoint_failed_message">Не удалось заменить Checkpoint. Повторите попытку.</string>
     <string name="share_read_only_workspace">Это рабочее пространство доступно только для чтения, поэтому здесь нельзя создавать новые диалоги.</string>
+    <string name="create_add_project">Добавить папку</string>
+    <string name="projects_local_pick_machine">Выберите компьютер</string>
+    <string name="projects_local_no_machines">Нет доступного компьютера</string>
+    <string name="projects_local_online">В сети</string>
+    <string name="projects_local_owner_only">Только владелец</string>
+    <string name="projects_local_owner_only_notice">Только владелец этого компьютера может добавлять папки с него.</string>
+    <string name="projects_local_offline">Не удаётся подключиться к этому компьютеру. Повторите попытку, когда он снова будет в сети.</string>
+    <string name="projects_local_path_placeholder">Введите абсолютный путь</string>
+    <string name="projects_local_add_unknown">Не удалось подтвердить регистрацию проекта. Проверьте список проектов, прежде чем повторить попытку.</string>
+    <string name="projects_local_already_added">Эта папка уже является проектом в этом рабочем пространстве.</string>
+    <string name="projects_local_home_warning">Это ваша домашняя папка. Агент, работающий здесь, сможет получить доступ ко всем вашим файлам. Откройте нужную папку или нажмите ещё раз, чтобы всё равно использовать домашнюю папку.</string>
+    <string name="projects_local_home_confirm">Всё равно использовать домашнюю папку</string>
+    <string name="projects_local_new_folder">Новая папка</string>
+    <string name="projects_local_new_folder_placeholder">Имя папки</string>
+    <string name="projects_local_new_folder_create">Создать</string>
+    <string name="projects_local_new_folder_exists">Файл или папка с таким именем уже существует.</string>
+    <string name="projects_local_new_folder_permission">У вас нет прав на создание папки здесь.</string>
+    <string name="projects_local_new_folder_invalid_name">Введите одно имя папки без разделителей и пробелов по краям.</string>
+    <string name="projects_local_new_folder_invalid_path">Родительская папка или имя недоступны. Обновите список или выберите другую папку.</string>
+    <string name="projects_local_new_folder_offline">Не удалось подтвердить создание. Переподключитесь и обновите родительскую папку перед повтором.</string>
+    <string name="projects_local_new_folder_failed">Не удалось создать папку. Повторите попытку.</string>
 </resources>

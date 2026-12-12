@@ -1019,5 +1019,17 @@
       "src/runtime/files.ts"
     ],
     "note": "Mirrors raising READ_FILE_MAX_BYTES from 2 MiB to 5 MiB (matching Machine file/preview v3 maxBinaryBytes) verbatim from LodyAI/lody-ios#366. Android's runtime/src/network.mjs bounds serialized readFile replies to the 8 MiB WebView bridge budget. Contract, dependencies and licenses are unchanged."
+  },
+  "localProjectDirectoryBrowserEnhancements": {
+    "repository": "LodyAI/lody-ios",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/379",
+    "files": [
+      "src/contract/projects.ts",
+      "src/runtime/local-projects.ts",
+      "src/runtime/handlers/projects.ts",
+      "src/runtime/handlers/context.ts",
+      "src/runtime/handlers/lifecycle.ts"
+    ],
+    "note": "Mirrors enhanced localProjects directory browser protocol from companion lody-ios cloud-runtime changes: tightens LocalProjectsParams/LocalProjectsResult schemas, adds roots (`local-project/list-roots`) and createDirectory (`local-project/create-directory`) actions, enriches machine listings with os/online/supportsCreateDirectory/canAdd, enriches directory entries with isGit/hidden/registeredProjectId, scopes readiness and write serialization per machine, stages project registration and standaloneVisible promotion through stageFlockAppend, throws ContractError directly, and cancels active browsers on scope change (selective 1-line hook mirrored into context.ts and lifecycle.ts while keeping unrelated E2EE Roost hunks outside this snapshot). Dependencies and licenses are unchanged."
   }
 }

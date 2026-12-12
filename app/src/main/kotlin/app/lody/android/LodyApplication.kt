@@ -335,7 +335,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         account.browserStore = BrowserAuthStore(KeystoreCredentialStore(this, "browser-auth"))
         account.grantCache = StreamsGrantCache(KeystoreCredentialStore(this, "streams-grant"))
         members = app.lody.android.auth.WorkspaceMembers(cache, account::members)
-        projectAdding = app.lody.android.home.LiveProjectAdding(runtimeOwner, account, app.lody.android.chat.GitHubHttpClient())
+        projectAdding = app.lody.android.home.LiveProjectAdding(runtimeOwner, account, app.lody.android.chat.GitHubHttpClient(), applicationScope)
         schedules = app.lody.android.schedules.RuntimeScheduleService(runtimeOwner, scheduleCache)
         todaySnapshots = app.lody.android.today.AtomicTodaySnapshotStore(this) { workspaceId ->
             workspaceModePins.allowsPlaintextOnlyFeature(workspaceId) &&

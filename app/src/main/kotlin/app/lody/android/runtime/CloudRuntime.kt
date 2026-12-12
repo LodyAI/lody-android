@@ -143,10 +143,19 @@ sealed interface RuntimeCommand {
     /** One mention category for the composer's @ panel (upstream `mentionCatalog`). Read only. */
     data class MentionCatalog(val category: String, val source: MentionSource) : RuntimeCommand
     /**
-     * Add a local folder as a project (upstream `localProjects`): `machines`, `browse`, `add`
-     * (a write, never retried) or `cancel`, for one folder browser ([browserId]).
+     * Add a local folder as a project (upstream `localProjects`): `machines`, `roots`, `browse`,
+     * `createDirectory`, `add` (writes, never retried) or `cancel`, for one folder browser ([browserId]).
      */
-    data class LocalProjects(val action: String, val browserId: String, val machineId: String? = null, val path: String? = null, val cursor: String? = null) : RuntimeCommand
+    sealed interface LocalProjectsAction {
+        data object Machines : LocalProjectsAction
+        data class Roots(val machineId: String) : LocalProjectsAction
+        data class Browse(val machineId: String, val path: String? = null, val cursor: String? = null) : LocalProjectsAction
+        data class CreateDirectory(val machineId: String, val parentPath: String, val name: String) : LocalProjectsAction
+        data class Add(val machineId: String, val path: String) : LocalProjectsAction
+        data object Cancel : LocalProjectsAction
+    }
+
+    data class LocalProjects(val browserId: String, val action: LocalProjectsAction) : RuntimeCommand
     /**
      * One page of a local project's Git branches for the new-chat worktree picker
      * (`local-project/list-branches` on [machineId]); old selectors and the next cursor are opaque.

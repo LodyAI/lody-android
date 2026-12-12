@@ -587,6 +587,7 @@ fun TodayConvertToTaskOverlay(
     var promptSeedRevision by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val seededPrompt = if (includeParents && promptWithAncestors != null) promptWithAncestors else plainPrompt
 
+    val projectAdding = (androidx.compose.ui.platform.LocalContext.current.applicationContext as? app.lody.android.LodyApplication)?.projectAdding
     Box(Modifier.fillMaxSize().background(colors.background)) {
         CreateSessionScreen(
             snapshot = snapshot,
@@ -598,6 +599,7 @@ fun TodayConvertToTaskOverlay(
             initialPrompt = seededPrompt,
             promptSeedKey = promptSeedRevision,
             titleOverride = stringResource(R.string.today_action_convert_to_task),
+            projectAdding = projectAdding,
             headerContent = {
                 Column(
                     modifier = Modifier

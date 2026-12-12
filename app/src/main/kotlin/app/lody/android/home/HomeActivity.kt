@@ -1015,6 +1015,7 @@ class HomeActivity : ComponentActivity() {
                                 initialShareHasUnsafeUris = share?.droppedUnsafeUris == true,
                                 shareSeedKey = share?.requestId,
                                 allowPlaintextAttachmentCache = plaintext,
+                                projectAdding = app.projectAdding,
                             )
                         }
                     }
