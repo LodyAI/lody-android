@@ -1031,5 +1031,18 @@
       "src/runtime/handlers/lifecycle.ts"
     ],
     "note": "Mirrors enhanced localProjects directory browser protocol from companion lody-ios cloud-runtime changes: tightens LocalProjectsParams/LocalProjectsResult schemas, adds roots (`local-project/list-roots`) and createDirectory (`local-project/create-directory`) actions, enriches machine listings with os/online/supportsCreateDirectory/canAdd, enriches directory entries with isGit/hidden/registeredProjectId, scopes readiness and write serialization per machine, stages project registration and standaloneVisible promotion through stageFlockAppend, throws ContractError directly, and cancels active browsers on scope change (selective 1-line hook mirrored into context.ts and lifecycle.ts while keeping unrelated E2EE Roost hunks outside this snapshot). Dependencies and licenses are unchanged."
+  },
+  "agentRoleFullConfig": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "e8314f211ed486f0040cb090c6349d375d482e78",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/381",
+    "files": [
+      "src/contract/settings.ts",
+      "src/models/agent-roles.ts",
+      "src/protocol/agent-roles.ts",
+      "src/runtime/handlers/settings.ts",
+      "src/runtime/role-settings.ts"
+    ],
+    "note": "Mirrors full Agent Role authoring from companion lody-ios cloud-runtime changes: AgentRoleSnapshot carries role-safe capabilities (sensitive option keys stripped) and live onlineMachineIds; AgentRolesParams save accepts full multi-target `targets` with per-target `alias` and `runConfig` (`modelId`, `modeId`, `configOptionValues`), writing v1 for single-target (dropping alias) and v2 for multi-target, preserving stored memory bindings and unknown future fields, validating mention-slug uniqueness across name and aliases, and using canonicalized runConfig comparison for conflict and no-op revision checks. Dependencies and licenses are unchanged."
   }
 }

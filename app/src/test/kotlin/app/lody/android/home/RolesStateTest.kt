@@ -121,4 +121,158 @@ class RolesStateTest {
     @Test fun runtimeProtocolDecodesAgentRolesChangedEvent() {
         assertEquals(RuntimeEvent.RolesChanged, RuntimeProtocol.event(JSONObject().put("type", "agentRolesChanged")))
     }
+
+    @Test fun roleDraftSeedsConcreteDefaultsAndCarriesCompatibleOptionsAcrossModelSwitch() {
+        val cap = codexCapability(machineId = "m1", agentConfigId = "a1")
+        val snap = RoleSettingsSnapshot(
+            roles = emptyList(),
+            agents = listOf(agent),
+            capabilities = listOf(cap),
+            onlineMachineIds = setOf("m1"),
+        )
+        val draft = RoleEditorDraft(base = null, snapshot = snap)
+        assertEquals(1, draft.targets.size)
+        val seeded = draft.targets.first()
+        assertEquals("gpt-5.4", seeded.modelId)
+        assertEquals("agent-auto-review", seeded.modeId)
+        assertEquals("high", seeded.configOptionValues["reasoning_effort"])
+        assertEquals(false, seeded.configOptionValues["fast-mode"])
+
+        draft.selectEffort("xhigh", "m1")
+        draft.setFastToggle(true, "m1")
+        assertEquals("xhigh", draft.targets.first().configOptionValues["reasoning_effort"])
+        assertEquals(true, draft.targets.first().configOptionValues["fast-mode"])
+
+        // Switching to a model that does not support xhigh or fast-mode drops incompatible pins and re-seeds defaults.
+        draft.selectModel("gpt-5.3-codex-spark", "m1")
+        val after = draft.targets.first()
+        assertEquals("gpt-5.3-codex-spark", after.modelId)
+        assertEquals("low", after.configOptionValues["reasoning_effort"])
+        assertNull(after.configOptionValues["fast-mode"])
+    }
+
+    @Test fun roleDraftAddMachineSuggestsMatchingAgentAndValidatesAliasUniqueness() {
+        val m2Codex = RoleAgent("a2", "Coder", "m2", "Mini", "builtin", "codex")
+        val m2Claude = RoleAgent("a3", "Claude", "m2", "Mini", "builtin", "claude")
+        val cap1 = codexCapability(machineId = "m1", agentConfigId = "a1")
+        val cap2 = codexCapability(machineId = "m2", agentConfigId = "a2")
+        val existing = role.copy(id = "r-existing", name = "Planner")
+        val snap = RoleSettingsSnapshot(
+            roles = listOf(existing),
+            agents = listOf(agent, m2Claude, m2Codex),
+            capabilities = listOf(cap1, cap2),
+            onlineMachineIds = setOf("m1", "m2"),
+        )
+        val draft = RoleEditorDraft(base = null, snapshot = snap, defaultMachineId = "m1")
+        draft.name = "Reviewer"
+        draft.selectEffort("medium", "m1")
+        draft.addMachine("m2")
+
+        assertEquals(2, draft.targets.size)
+        val second = draft.targets[1]
+        assertEquals("m2", second.machineId)
+        assertEquals("a2", second.agentConfigId)
+        assertEquals("gpt-5.4", second.modelId)
+        assertEquals("medium", second.configOptionValues["reasoning_effort"])
+
+        // Alias colliding with existing visible role fails validation.
+        draft.setAlias("Planner", "m2")
+        assertTrue(RoleValidationError.AliasTaken in draft.validationErrors())
+        assertFalse(draft.isValid)
+
+        draft.setAlias("Reviewer Mini", "m2")
+        assertTrue(draft.isValid)
+        val savedTargets = draft.buildSaveTargets()
+        assertEquals(2, savedTargets.size)
+        assertNull(savedTargets[0].alias)
+        assertEquals("Reviewer Mini", savedTargets[1].alias)
+        assertEquals("gpt-5.4", savedTargets[1].runConfig.modelId)
+    }
+
+    @Test fun roleDraftDetectsUnsupportedPinsAndRoleSettingsJsonRoundTripsCapabilitiesAndTargets() {
+        val cap = codexCapability(machineId = "m1", agentConfigId = "a1")
+        val savedRole = role.copy(
+            targets = listOf(
+                RoleSettingTarget(
+                    machineId = "m1",
+                    agentConfigId = "a1",
+                    machineName = "Studio",
+                    agentName = "Coder",
+                    state = "configured",
+                    alias = "studio-rev",
+                    runConfig = RoleRunConfig(
+                        modelId = "deprecated-model",
+                        modeId = "agent-full-access",
+                        options = mapOf("reasoning_effort" to "ultra"),
+                    ),
+                ),
+            ),
+            raw = "",
+        )
+        val snap = RoleSettingsSnapshot(
+            roles = listOf(savedRole),
+            agents = listOf(agent),
+            capabilities = listOf(cap),
+            onlineMachineIds = setOf("m1"),
+        )
+        val draft = RoleEditorDraft(base = savedRole, snapshot = snap)
+        val issues = draft.issuesFor(draft.targets.first())
+        assertTrue(issues.any { it == RoleRunConfigIssue.ModelUnsupported("deprecated-model") })
+        assertTrue(issues.any { it == RoleRunConfigIssue.OptionValueUnsupported("reasoning_effort", "ultra") })
+
+        val encoded = RoleSettingsJson.encode(snap)
+        val decoded = RoleSettingsJson.result(encoded)
+        assertEquals(setOf("m1"), decoded.onlineMachineIds)
+        assertEquals(1, decoded.capabilities.size)
+        assertEquals("deprecated-model", decoded.roles.first().targets.first().runConfig.modelId)
+        assertEquals("studio-rev", decoded.roles.first().targets.first().alias)
+
+        val saveReq = RoleSettingsJson.request(
+            RoleSettingsAction.Save(
+                id = draft.id,
+                base = decoded.roles.first(),
+                fields = draft.buildSaveFields(),
+                targets = draft.buildSaveTargets(),
+            ),
+        )
+        val targetsJson = saveReq.getJSONArray("targets")
+        assertEquals(1, targetsJson.length())
+        assertEquals("deprecated-model", targetsJson.getJSONObject(0).getJSONObject("runConfig").getString("modelId"))
+    }
+
+    private fun codexCapability(machineId: String, agentConfigId: String): CreationCapability = CreationCapability(
+        machineId = machineId,
+        cliType = "builtin",
+        agentType = "codex",
+        models = listOf(
+            CreationChoice("gpt-5.4", "GPT-5.4"),
+            CreationChoice("gpt-5.3-codex-spark", "GPT-5.3 Codex Spark"),
+        ),
+        modes = listOf(
+            CreationChoice("read-only", "Read Only"),
+            CreationChoice("agent-auto-review", "Auto Review"),
+            CreationChoice("agent-full-access", "Full Access"),
+        ),
+        efforts = mapOf(
+            "gpt-5.4" to listOf("low", "medium", "high", "xhigh"),
+            "gpt-5.3-codex-spark" to listOf("low", "medium"),
+        ),
+        agentConfigId = agentConfigId,
+        defaultModelId = "gpt-5.4",
+        defaultEfforts = listOf("low", "medium", "high", "xhigh"),
+        switches = listOf(
+            CreationConfigOption(
+                id = "fast-mode",
+                category = null,
+                type = "boolean",
+                currentValue = false,
+                name = "Fast",
+            ),
+        ),
+        fastModes = mapOf(
+            "gpt-5.4" to true,
+            "gpt-5.3-codex-spark" to false,
+        ),
+        defaultEffort = "high",
+    )
 }
