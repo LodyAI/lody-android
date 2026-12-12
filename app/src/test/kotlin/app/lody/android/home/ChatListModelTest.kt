@@ -17,6 +17,39 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 
 class ChatListModelTest {
+    @Test fun archiveDeletionRechecksEachConversationAndKeepsIndependentFailures() = kotlinx.coroutines.runBlocking {
+        fun archived(id: String) = session(id, "p", archived = true, at = "2026-01-01")
+        var rows = listOf(archived("a"), archived("tab").copy(parentSessionId = "a"),
+            archived("child").copy(openedBySessionId = "a"), archived("b"), archived("c"), archived("d"))
+        val plan = listOf("a", "b", "c", "d").associateWith { archiveTargets(rows, it)!! }
+        assertEquals(setOf("a", "tab"), plan["a"])
+        assertNull(archiveTargets(rows, "tab"))
+        val failed = deleteArchives(plan, { rows }) { id, targets ->
+            if (id == "a") {
+                rows = rows.map { if (it.id == "b") it.copy(archived = false) else it } +
+                    archived("new").copy(parentSessionId = "c")
+                error("unconfirmed")
+            }
+            rows = rows.filterNot { it.id in targets }
+        }
+        assertEquals(setOf("a", "b", "c"), failed)
+        assertEquals(listOf("a", "tab", "child", "b", "c", "new"), rows.map { it.id })
+    }
+
+    @Test fun archiveSelectionDropsHiddenItemsAndInvalidatesConfirmation() {
+        val selection = ArchiveSelection()
+        selection.update(setOf("a", "b"))
+        selection.start("a")
+        selection.toggle("b")
+        selection.confirmation = selection.selected.associateWith { setOf(it) }
+        selection.update(setOf("b", "c"))
+        assertNull(selection.confirmation)
+        assertEquals(setOf("b"), selection.selected)
+        selection.cancel()
+        assertTrue(selection.selected.isEmpty())
+        assertFalse(selection.active)
+    }
+
     private fun session(id: String, project: String, status: String = "idle", archived: Boolean = false, pinned: Boolean = false, at: String) =
         CatalogSession(id, "m", project, "Chat $id", status, archived, pinned, at)
 

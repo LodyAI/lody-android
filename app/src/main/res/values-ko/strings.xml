@@ -2029,4 +2029,12 @@
     <string name="projects_local_new_folder_invalid_path">상위 폴더 또는 이름을 사용할 수 없습니다. 새로고침하거나 다른 폴더를 선택하세요.</string>
     <string name="projects_local_new_folder_offline">생성 여부를 확인할 수 없습니다. 다시 연결하고 상위 폴더를 새로고침한 후 재시도하세요.</string>
     <string name="projects_local_new_folder_failed">폴더를 만들지 못했습니다. 다시 시도하세요.</string>
+    <string name="home_batch_select">선택</string>
+    <string name="home_batch_all">전체 선택</string>
+    <string name="home_batch_none">전체 해제</string>
+    <string name="home_batch_count">%1$d개 선택됨</string>
+    <string name="home_batch_delete">삭제</string>
+    <string name="home_batch_confirm">선택한 대화 %1$d개와 해당 탭을 삭제할까요? 되돌릴 수 없습니다.</string>
+    <string name="home_batch_failed">%1$d개 항목의 삭제를 확인할 수 없습니다. 목록을 확인한 후 다시 시도하세요.</string>
+    <string name="home_batch_worktree">이 세션이 별도의 worktree를 사용하는 경우 머신에서 해당 디렉터리도 함께 삭제됩니다. 필요한 변경 사항은 먼저 저장하세요.</string>
 </resources>

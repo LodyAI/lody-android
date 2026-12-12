@@ -688,6 +688,14 @@ private fun SessionContextMenuCard(
                 onClick = { close(); add() },
             )
         }
+        LocalArchiveSelection.current?.let { selection ->
+            LodyDropdownMenuItem(
+                text = { Text(stringResource(R.string.home_batch_select), style = LodyTheme.typography.body, color = colors.textPrimary) },
+                leadingIcon = { LodyMenuIcon(LodyMenuIcons.CheckCircle) },
+                modifier = Modifier.height(LodyMenuItemHeight),
+                onClick = { close(); selection.start(chat.id) },
+            )
+        }
         row.archive?.let { archive ->
             LodyDropdownMenuItem(
                 text = { Text(stringResource(if (archivedList) R.string.home_unarchive else R.string.home_archive), style = LodyTheme.typography.body, color = colors.textPrimary) },

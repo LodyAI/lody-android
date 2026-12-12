@@ -101,6 +101,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -273,6 +274,7 @@ fun ChatListScreen(
     onSignOut: () -> Unit,
     onOpenChat: (ChatItem) -> Unit,
     /** Archives or unarchives a conversation (runtime `archiveSession`); null while no workspace is selected. */
+    onDeleteArchive: (suspend (app.lody.android.runtime.RuntimeScope, String, List<String>) -> Unit)? = null,
     onSetArchived: (suspend (String, Boolean) -> Unit)? = null,
     /** Renames a conversation (runtime `renameSession`); null while no workspace is selected. */
     onRenameSession: (suspend (String, String) -> Unit)? = null,
@@ -568,9 +570,16 @@ fun ChatListScreen(
     }
 
     val archivedPage = archived && tab == HomeTab.Chats
+    val selectedWorkspace = state.workspaces.firstOrNull { it.id == state.workspaceId }
+    val canSelect = archivedPage && !searching && !readOnly && scope != null && onDeleteArchive != null &&
+        selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT
+    val selection = remember(scope, canSelect) { if (canSelect) ArchiveSelection() else null }
+    val archiveResources = androidx.compose.ui.platform.LocalResources.current
+    val archiveEditing = selection?.takeIf { it.active }
+    val currentSelection by androidx.compose.runtime.rememberUpdatedState(selection)
+    BackHandler(enabled = archiveEditing != null) { archiveEditing?.cancel() }
     val pageColor = if (archivedPage) LodyTheme.colors.bgArchived else LodyTheme.colors.bgBase
     val backdrop = rememberLodyBackdrop(pageColor)
-    val selectedWorkspace = state.workspaces.firstOrNull { it.id == state.workspaceId }
     val todayAddedText = stringResource(R.string.today_added_toast)
     val todayOpenAction = stringResource(R.string.today_open_action)
     val todayAddFailedText = stringResource(R.string.today_error_add_failed)
@@ -631,7 +640,27 @@ fun ChatListScreen(
             },
         )
     }
-    CompositionLocalProvider(LocalArchivedPage provides archivedPage, LocalLodyBackdrop provides backdrop, LocalLodyGlassPage provides pageColor) {
+    CompositionLocalProvider(LocalArchiveSelection provides selection, LocalArchivedPage provides archivedPage, LocalLodyBackdrop provides backdrop, LocalLodyGlassPage provides pageColor) {
+    archiveEditing?.confirmation?.let { plan ->
+        val worktree = state.snapshot?.sessions.orEmpty().any { it.id in plan && !ChatListModel.isChat(it.projectId) }
+        ArchiveConfirmation(plan.size, worktree, dismiss = { archiveEditing.confirmation = null }) {
+            archiveEditing.confirmation = null
+            archiveEditing.busy = true
+            notices.launch {
+                try {
+                    val failed = deleteArchives(plan, {
+                        if (currentSelection === archiveEditing && !readOnlyNow) snapshotNow?.sessions.orEmpty() else emptyList()
+                    }) { id, ids -> checkNotNull(onDeleteArchive)(checkNotNull(scope), id, ids) }
+                    if (currentSelection !== archiveEditing) return@launch
+                    archiveEditing.selected = failed.intersect(archiveEditing.visible)
+                    archiveEditing.active = archiveEditing.selected.isNotEmpty()
+                    if (failed.isNotEmpty()) notice(archiveResources.getString(R.string.home_batch_failed, failed.size))
+                } finally {
+                    archiveEditing.busy = false
+                }
+            }
+        }
+    }
     Box(Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = homePageColor(),
@@ -645,6 +674,14 @@ fun ChatListScreen(
                 CompositionLocalProvider(LocalLodyBackdrop provides null) {
                 val topBarHorizontalSides = if (sidebarMode) WindowInsetsSides.Start else WindowInsetsSides.Horizontal
                 when {
+                    archiveEditing != null -> Row(
+                        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + topBarHorizontalSides))
+                            .padding(horizontal = LodyLayout.screenPaddingX, vertical = LodySpacing.xs),
+                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(R.string.home_batch_count, archiveEditing.selected.size), style = LodyTheme.typography.headline, color = LodyTheme.colors.textPrimary)
+                        LodyGlassCapsuleButton(stringResource(android.R.string.cancel), onClick = archiveEditing::cancel, enabled = !archiveEditing.busy)
+                    }
                     reordering -> ReorderTopBar(
                         onDone = { reordering = false },
                         insetsSides = WindowInsetsSides.Top + topBarHorizontalSides,
@@ -673,7 +710,14 @@ fun ChatListScreen(
             }
         },
         bottomBar = {
-            if (!searching && !reordering && !(tab == HomeTab.Today && hideBottomBarForToday)) {
+            if (archiveEditing != null) {
+                ArchiveSelectionBar(archiveEditing) {
+                    val sessions = snapshotNow?.sessions.orEmpty()
+                    val plan = archiveEditing.selected.associateWith { archiveTargets(sessions, it).orEmpty() }
+                    if (plan.values.any { it.isEmpty() }) notice(archiveResources.getString(R.string.session_delete_busy))
+                    else archiveEditing.confirmation = plan
+                }
+            } else if (!searching && !reordering && !(tab == HomeTab.Today && hideBottomBarForToday)) {
                 if (sidebarHost != null) {
                     val addsSchedule = sidebarHost.activeDestination == RegularDetailDestination.Schedules
                     InboxPadBar(
@@ -1186,6 +1230,9 @@ internal fun ViewMenu(
             MenuCheckRow(detail.icon, stringResource(detail.label), detail in details) { onToggle(detail) }
         }
         MenuDivider()
+        LocalArchiveSelection.current?.let { selection ->
+            MenuCheckRow(LodyIcons.Check, stringResource(R.string.home_batch_select), false) { onDismiss(); selection.start() }
+        }
         MenuCheckRow(LodyIcons.Archive, stringResource(R.string.home_view_archived), archived) { onArchived(!archived) }
         Spacer(Modifier.height(LodySpacing.xs))
     }
@@ -1835,6 +1882,10 @@ internal fun HomeList(
             val changed = groupKey(it.id) in collapsedGroups
             it.copy(chats = ChatListModel.fold(it.chats, folded), collapsed = pinsLabels && changed != (!archivedList && ChatListModel.collapsedByDefault(it.id)))
         }
+    }
+    val archiveSelection = LocalArchiveSelection.current
+    LaunchedEffect(shown, archiveSelection) {
+        archiveSelection?.update(shown.flatMap { it.visibleChats(true) }.mapTo(mutableSetOf()) { it.id })
     }
     val reorder = status != null && pinsLabels && !archivedList
     val reorderActive = reorder && reordering
@@ -2831,6 +2882,8 @@ private fun ChatRow(
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
     val haptics = LocalHapticFeedback.current
+    val editing = LocalArchiveSelection.current?.takeIf { it.active }
+    val highlighted = editing?.let { chat.id in it.selected } ?: selected
     val chatPlace = stringResource(R.string.home_row_chat)
     val place = when {
         ChatRowDetail.Project !in details -> null
@@ -2888,14 +2941,14 @@ private fun ChatRow(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (selected) Modifier.background(colors.fillSelected) else Modifier)
+                        .then(if (highlighted) Modifier.background(colors.fillSelected) else Modifier)
                         // Child rows sit on the 40 dp control height, as on iOS (`LodySize.controlMd`).
                         .heightIn(min = if (nested) LodySize.controlMd else LodySize.listRow)
                         .then(
                             if (onClick != null || onMenu != null) {
                                 Modifier.combinedClickable(
-                                    onClick = { onClick?.invoke() },
-                                    onLongClick = onMenu?.let { toggle ->
+                                    onClick = { if (editing != null) editing.toggle(chat.id) else onClick?.invoke() },
+                                    onLongClick = onMenu?.takeIf { editing == null }?.let { toggle ->
                                         {
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                             toggle(true)
@@ -2904,12 +2957,18 @@ private fun ChatRow(
                                 )
                             } else Modifier,
                         )
-                        .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
-                        .then(if (actions.isNotEmpty()) Modifier.semantics { customActions = actions } else Modifier)
+                        .then(if (editing != null || selected) Modifier.semantics { this.selected = highlighted } else Modifier)
+                        .then(if (editing == null && actions.isNotEmpty()) Modifier.semantics { customActions = actions } else Modifier)
                         .padding(horizontal = LodyLayout.screenPaddingX)
                         .padding(vertical = if (twoLine) LodySpacing.sm else 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                if (editing != null) {
+                    Box(Modifier.size(LodyIconSize.lg).border(1.dp, if (highlighted) colors.accentSolid else colors.borderStrong, CircleShape)
+                        .background(if (highlighted) colors.accentSolid else Color.Transparent, CircleShape), contentAlignment = Alignment.Center) {
+                        if (highlighted) Glyph(LodyIcons.Check, colors.textOnAccent, LodyIconSize.sm)
+                    }
+                }
                 // Every root row keeps the 16 dp column so titles hold the same edge; children step in 16 more.
                 Spacer(Modifier.width(if (nested) TreeLevel else TreeRootGutter))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs)) {
@@ -2986,7 +3045,7 @@ private fun ChatRow(
                     }
                 }
             }
-            if (expanded != null) {
+            if (expanded != null && editing == null) {
                 // The fold target is 32 dp wide, borrowing all 16 dp of the screen margin, so its
                 // 16 dp chevron centres on the trunk at x = 20 and the target ends where the title starts.
                 val label = stringResource(if (expanded) R.string.home_tree_collapse else R.string.home_tree_expand)

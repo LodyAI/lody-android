@@ -2134,4 +2134,12 @@
     <string name="projects_local_new_folder_invalid_path">Родительская папка или имя недоступны. Обновите список или выберите другую папку.</string>
     <string name="projects_local_new_folder_offline">Не удалось подтвердить создание. Переподключитесь и обновите родительскую папку перед повтором.</string>
     <string name="projects_local_new_folder_failed">Не удалось создать папку. Повторите попытку.</string>
+    <string name="home_batch_select">Выбрать</string>
+    <string name="home_batch_all">Выбрать все</string>
+    <string name="home_batch_none">Снять выбор</string>
+    <string name="home_batch_count">Выбрано: %1$d</string>
+    <string name="home_batch_delete">Удалить</string>
+    <string name="home_batch_confirm">Удалить выбранные чаты (%1$d) и их вкладки? Отменить это действие нельзя.</string>
+    <string name="home_batch_failed">Не удалось подтвердить удаление (%1$d). Проверьте список перед повторной попыткой.</string>
+    <string name="home_batch_worktree">Если эта сессия использует отдельный worktree, его каталог также будет удалён с машины. Сначала сохраните нужные изменения.</string>
 </resources>
