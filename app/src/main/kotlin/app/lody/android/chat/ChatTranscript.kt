@@ -797,6 +797,11 @@ fun ChatTranscript(
                 if (needsExpandPlan) open[planKey] = true
                 val isUserTarget = target.expandWorkedKey == null && target.expandPlanKey == null && entriesSnapshot.any { it is ChatEntry.User && it.id == target.rowKey }
                 if (isUserTarget) quoteExpandTarget = target.rowKey to serial
+                // Apply quoteHighlightKey in the same snapshot pass as open[planKey] = true so a
+                // composed PlanCard uses snap() before animateContentSize can launch a spring().
+                quoteSubBlockBounds.clear()
+                quoteHighlightKey = target.rowKey
+                quoteHighlightSerial += 1
                 historyScope.launch {
                     if (needsExpandWorked || needsExpandPlan || isUserTarget) withFrameNanos { }
                     if (quoteJumpSerial != serial) return@launch
@@ -818,9 +823,6 @@ fun ChatTranscript(
                         index = retried.second
                     }
                     if (index >= 0) {
-                        quoteSubBlockBounds.clear()
-                        quoteHighlightKey = target.rowKey
-                        quoteHighlightSerial += 1
                         val expectsSubBlock = target.rowKey != resolvedKey || target.rowKey.endsWith("#0")
                         var layout = state.layoutInfo
                         var row = layout.visibleItemsInfo.firstOrNull { it.key == resolvedKey }
@@ -861,6 +863,9 @@ fun ChatTranscript(
                         if (quoteJumpSerial != serial) return@launch
                         quoteHighlightSerial += 1
                     } else {
+                        quoteHighlightKey = null
+                        quoteExpandTarget = null
+                        quoteSubBlockBounds.clear()
                         fallbackQuote = snapshot
                     }
                 }
