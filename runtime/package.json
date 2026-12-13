@@ -20,7 +20,7 @@
     "effect": "4.0.2",
     "fzstd": "0.1.1",
     "i18next": "25.8.4",
-    "loro-crdt": "1.19.1",
+    "loro-crdt": "1.21.0",
     "loro-mirror": "2.3.2",
     "loro-repo": "0.29.2",
     "pele": "1.6.0",
@@ -32,7 +32,7 @@
     "@loro-dev/flock-wasm": "0.5.0",
     "@loro-dev/streams-client": "0.17.1",
     "@loro-dev/streams-crdt": "0.26.2",
-    "loro-crdt": "1.19.1"
+    "loro-crdt": "1.21.0"
   },
   "devDependencies": {
     "esbuild": "0.25.12",

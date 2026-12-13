@@ -59,9 +59,9 @@ the API is missing; the individual fallback modules only export, so a document m
 `platform-fallbacks.ts`, not them. `runtime/test/network-document.test.mjs` bundles the network
 document with all three deleted, reads through its guarded fetch and checks `URL.canParse`.
 
-The current runtime pins Flock 0.5.0, Loro 1.19.1, `loro-repo` 0.29.2, Streams Client
-0.17.1 and Streams CRDT 0.26.2, matching the verbatim `lody-ios` snapshot at `c10c58a5`
-([lody-ios#250](https://github.com/LodyAI/lody-ios/pull/250)). npm overrides keep
+The current runtime pins Flock 0.5.0, Loro 1.21.0, `loro-repo` 0.29.2, Streams Client
+0.17.1 and Streams CRDT 0.26.2 (upgraded from Loro 1.19.1 in the `c10c58a5` snapshot,
+[lody-ios#250](https://github.com/LodyAI/lody-ios/pull/250)). npm overrides keep
 `loro-crdt`, `@loro-dev/streams-client` and `@loro-dev/streams-crdt` single-copy across
 transitive dependencies, and esbuild aliases bare `@loro-dev/flock-wasm` imports (used by
 `loro-repo`) to `@loro-dev/flock-wasm/base64` so all Flock usage initializes asynchronously
