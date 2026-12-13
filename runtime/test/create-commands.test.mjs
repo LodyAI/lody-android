@@ -341,3 +341,22 @@ test('a switch rejects another machine and binds the Role to the new provider',a
  assert.equal((await c.sendText({...turn,agentRoleId:'reviewer',agentConfigId:'old'})).state,'accepted');
  assert.equal(calls.at(-1)[1].agentConfigId,'a');
 });
+test('createSession and switchAgentConfigId pass includeOffline so sleeping cloud agents work',async()=>{
+ const seen=[],created=[];
+ const runtime={
+  creationOptions:args=>{
+   seen.push(args);
+   if(!args.includeOffline)return {availability:'offline',agents:[],capabilities:[]};
+   return {availability:'online',agents:[{id:'cloud-agent',machineId:'cloud-1',cliType:'builtin',agentType:'codex'}],capabilities:[]};
+  },
+  createSession:async a=>{created.push(a);return {state:'created'};},
+  ensureSession:async()=>{},
+ };
+ const c=createCommands(runtime,async a=>{created.push(a);return {state:'accepted'};},()=>({workspaceId:'w',userId:'u'}));
+ const cloudInput={...input,machineId:'cloud-1',agentConfigId:'cloud-agent'};
+ assert.equal((await c.createSession(cloudInput)).state,'created');
+ assert.equal(seen[0].includeOffline,true);
+ assert.equal((await c.sendText({sessionId:'s1',turnId:input.turnId,text:'hi',machineId:'cloud-1',cliType:'builtin',agentType:'codex',switchAgentConfigId:'cloud-agent'})).state,'accepted');
+ assert.equal(seen[1].includeOffline,true);
+ assert.equal(created.length,2);
+});

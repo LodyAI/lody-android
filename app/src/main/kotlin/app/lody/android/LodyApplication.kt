@@ -76,6 +76,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         private set
     lateinit var creation: app.lody.android.create.CreationService
     internal lateinit var workspaceModePins: WorkspaceModePins
+    internal lateinit var cloudMachines: app.lody.android.cloud.CloudMachinesRepository
         private set
     internal lateinit var kekCustody: AndroidKeystoreKekCustody
         private set
@@ -267,6 +268,9 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             repositoryLoader = { scope ->
                 account.withVerifiedAccount(scope) { token -> branches.repositories(token, scope.workspaceId) }
             },
+            cloudMachinesProvider = {
+                if (::cloudMachines.isInitialized) cloudMachines else null
+            },
         )
         val writes = app.lody.android.chat.GitHubPullRequestWrites()
         pullRequests = app.lody.android.chat.PullRequestWriter { scope, repo, number, method ->
@@ -338,6 +342,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             initializedImageLoader?.memoryCache?.clear()
             app.lody.android.home.AIUsageState.clearCache()
             sessionOutbox.clear()
+            if (::cloudMachines.isInitialized) cloudMachines.reset()
             scheduleCache.invalidate()
             if (::todaySnapshots.isInitialized) applicationScope.launch { todaySnapshots.clear() }
             previewCache.clearAll()
@@ -358,6 +363,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
         }
         account.onWorkspaceModeDegraded = {
+            if (::cloudMachines.isInitialized) cloudMachines.handleWorkspaceModeChanged()
             if (::liveActivities.isInitialized) liveActivities.onWorkspaceModeDegraded()
             initializedImageLoader?.memoryCache?.clear()
             app.lody.android.images.clearLodyImageCaches(this)
@@ -366,7 +372,13 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         account.browserStore = BrowserAuthStore(KeystoreCredentialStore(this, "browser-auth"))
         account.grantCache = StreamsGrantCache(KeystoreCredentialStore(this, "streams-grant"))
         members = app.lody.android.auth.WorkspaceMembers(cache, account::members)
-        projectAdding = app.lody.android.home.LiveProjectAdding(runtimeOwner, account, app.lody.android.chat.GitHubHttpClient(), applicationScope)
+        projectAdding = app.lody.android.home.LiveProjectAdding(
+            runtimeOwner,
+            account,
+            app.lody.android.chat.GitHubHttpClient(),
+            applicationScope,
+            cloudMachinesProvider = { if (::cloudMachines.isInitialized) cloudMachines else null },
+        )
         schedules = app.lody.android.schedules.RuntimeScheduleService(runtimeOwner, scheduleCache)
         todaySnapshots = app.lody.android.today.AtomicTodaySnapshotStore(this) { workspaceId ->
             workspaceModePins.allowsPlaintextOnlyFeature(workspaceId) &&
@@ -380,6 +392,15 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             store = cache,
             allowEncryptedRuntime = { useRustRuntime() },
         ) { scope, grant -> prepared = scope to grant }
+        cloudMachines = app.lody.android.cloud.CloudMachinesRepository(
+            account = account,
+            convex = convexCloud,
+            workspaceModePins = workspaceModePins,
+            scope = applicationScope,
+        ).also { repo ->
+            repo.start(runtimeOwner, cloud.state, ProcessLifecycleOwner.get())
+            sessionOutbox.onExplicitMachineSend = repo::ensureAwakeForExplicitAction
+        }
         // Keep the copies a restored pending turn still needs; only unreferenced ones expire.
         SessionAttachmentUploads.pruneStaleImports(this, sessionOutbox.referencedImports())
         notifications = app.lody.android.notifications.PushNotifications(this, account, applicationScope)

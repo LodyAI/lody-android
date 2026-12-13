@@ -90,8 +90,10 @@ class LocalFolderBrowserState(
             try {
                 val list = service.machines(runtimeScope, browserId)
                 cachedMachines = list
-                val preferred = initialMachineId?.let { id -> list.firstOrNull { it.id == id && it.selectable } }
-                val auto = preferred ?: list.singleOrNull()?.takeIf { it.selectable }
+                val preferred = initialMachineId?.let { id ->
+                    list.firstOrNull { it.id == id && it.selectable && (it.online == true || !it.readyCloud) }
+                }
+                val auto = preferred ?: list.singleOrNull()?.takeIf { it.selectable && (it.online == true || !it.readyCloud) }
                 if (auto != null) {
                     openFolder(auto, null)
                 } else {

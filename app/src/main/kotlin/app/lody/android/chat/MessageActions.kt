@@ -234,6 +234,7 @@ internal fun rememberMessageActions(
     enabled: Boolean,
     onOpen: (String) -> Unit,
     onCopyContextMarkdown: suspend (String) -> Boolean = { false },
+    onExplicitSend: (() -> Unit)? = null,
 ): MessageActionState {
     val tasks = rememberCoroutineScope()
     var editable by remember(sessionId) { mutableStateOf<String?>(null) }
@@ -400,6 +401,7 @@ internal fun rememberMessageActions(
                     enabled = editReady && !editBusy && editOutcome != unknown && (draft.isNotBlank() || originals.length() > 0),
                     onClick = {
                         editBusy = true
+                        onExplicitSend?.invoke()
                         val request = editPayload(active)
                             .put("action", "send")
                             .put("id", UUID.randomUUID().toString())

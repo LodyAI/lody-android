@@ -1,5 +1,7 @@
 package app.lody.android.create
 
+import app.lody.android.cloud.CloudMachinesRepository
+import app.lody.android.cloud.mergeReadyCloudCreationOptions
 import app.lody.android.runtime.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -71,6 +73,7 @@ class CreateSessionRepository(
     private val store: CreationOptionsStore,
     private val branchLoader: suspend (RuntimeScope, String, Int) -> BranchPage = { _, _, _ -> error("branches_unavailable") },
     private val repositoryLoader: (suspend (RuntimeScope) -> List<CatalogProject>)? = null,
+    private val cloudMachinesProvider: () -> CloudMachinesRepository? = { null },
 ) : CreationService {
     override suspend fun refreshCapability(scope: RuntimeScope, agentConfigId: String) {
         owner.use(scope) { it.execute(RuntimeCommand.GetCreationOptions(null, agentConfigId)) }
@@ -92,7 +95,8 @@ class CreateSessionRepository(
                 (it.event is RuntimeEvent.Synced || it.event is RuntimeEvent.CreationChanged || it.event is RuntimeEvent.SyncFailed)
         }.map { Unit }
         val readiness = owner.state.map { Triple(it.scope, it.status.phase, it.status.generation) }.distinctUntilChanged().map { Unit }
-        return merge(changes, readiness).debounce(150).transformLatest {
+        val cloudChanges = cloudMachinesProvider()?.observeDisplayInfo(scope.workspaceId)?.map { Unit } ?: emptyFlow()
+        return merge(changes, readiness, cloudChanges).debounce(150).transformLatest {
             if (owner.state.value.scope != scope || owner.state.value.status.phase != RuntimePhase.READY) {
                 emit(null)
                 return@transformLatest
@@ -104,7 +108,7 @@ class CreateSessionRepository(
                     return@transformLatest
                 }
                 val loaded = try {
-                    owner.use(scope) { (it.execute(RuntimeCommand.GetCreationOptions(null)) as RuntimeResult.Options).value }
+                    loadMergedOptions(scope, null)
                         .takeUnless { it.availability == "unknown" }
                 }
                 catch (cancelled: CancellationException) { throw cancelled }
@@ -169,12 +173,36 @@ class CreateSessionRepository(
     override suspend fun mentions(scope: RuntimeScope, category: String, source: MentionSource): MentionCatalogPage = owner.use(scope) {
         (it.execute(RuntimeCommand.MentionCatalog(category, source)) as RuntimeResult.Mentions).value
     }
-    override suspend fun options(scope: RuntimeScope, projectId: String?): CreationOptions = owner.use(scope) {
-        val value = (it.execute(RuntimeCommand.GetCreationOptions(projectId)) as RuntimeResult.Options).value
+    override suspend fun options(scope: RuntimeScope, projectId: String?): CreationOptions {
+        val value = loadMergedOptions(scope, projectId)
         try { if (value.availability != "unknown") store.writeOptions(scope, projectId, value) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* Disk failure must not hide live choices. */ }
-        value
+        return value
+    }
+
+    private suspend fun loadMergedOptions(scope: RuntimeScope, projectId: String?): CreationOptions {
+        val base = owner.use(scope) { (it.execute(RuntimeCommand.GetCreationOptions(projectId)) as RuntimeResult.Options).value }
+        val cloudMachines = cloudMachinesProvider()
+        cloudMachines?.updateRealOnlineMachineIds(scope.workspaceId, base.onlineMachineIds)
+        if (base.availability == "unknown") return base
+        val readyCloud = cloudMachines?.readyCloudMachineIds(scope.workspaceId).orEmpty()
+        if (readyCloud.isEmpty()) return base
+        val offline = try {
+            owner.use(scope) {
+                (it.execute(RuntimeCommand.GetCreationOptions(projectId, includeOffline = true)) as RuntimeResult.Options).value
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return base
+        }
+        return mergeReadyCloudCreationOptions(
+            base = base,
+            offline = offline,
+            readyCloudMachineIds = readyCloud,
+            realOnlineMachineIds = base.onlineMachineIds,
+        )
     }
     override suspend fun scheduleOptions(scope: RuntimeScope): CreationOptions = owner.use(scope) {
         (it.execute(RuntimeCommand.GetCreationOptions(null, includeOffline = true)) as RuntimeResult.Options).value

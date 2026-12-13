@@ -34,6 +34,7 @@ internal fun ProviderEditorScreen(
     busy: Boolean,
     error: String?,
     quotas: List<UsageQuota>,
+    canOperateOfflineCloud: Boolean = false,
     onBack: () -> Unit,
     onSave: () -> Unit,
     onDelete: () -> Unit,
@@ -49,7 +50,7 @@ internal fun ProviderEditorScreen(
     // Refreshing and signing in need only ownership; changing configuration also needs the machine to accept it.
     val operable = canManage && manageable && !busy && !draft.detailLoading && !draft.detailFailed
     val editable = operable && canChange
-    val canOperate = operable && draft.machine.online && !draft.isNew
+    val canOperate = operable && (draft.machine.online || canOperateOfflineCloud) && !draft.isNew
     val canSave = editable && draft.isValid && draft.hasChanges && (draft.isNew || draft.detail != null)
 
     val modelLabel = stringResource(R.string.settings_agent_model)

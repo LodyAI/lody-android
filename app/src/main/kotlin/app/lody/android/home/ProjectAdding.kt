@@ -3,6 +3,7 @@ package app.lody.android.home
 import app.lody.android.auth.AccountController
 import app.lody.android.auth.Credential
 import app.lody.android.chat.GitHubHttp
+import app.lody.android.cloud.CloudMachinesRepository
 import app.lody.android.runtime.CatalogProject
 import app.lody.android.runtime.RuntimeCommand
 import app.lody.android.runtime.RuntimeException as LodyRuntimeException
@@ -23,8 +24,9 @@ data class AddMachine(
     val online: Boolean? = null,
     val supportsCreateDirectory: Boolean = false,
     val canAdd: Boolean = true,
+    val readyCloud: Boolean = false,
 ) {
-    val selectable: Boolean get() = canAdd && online != false
+    val selectable: Boolean get() = canAdd && (online != false || readyCloud)
 }
 
 data class FolderRoots(
@@ -116,6 +118,7 @@ internal class LiveProjectAdding(
     private val account: AccountController,
     private val http: GitHubHttp,
     private val tasks: CoroutineScope,
+    private val cloudMachinesProvider: () -> CloudMachinesRepository? = { null },
 ) : ProjectAdding {
     private suspend fun local(scope: RuntimeScope, browser: String, action: RuntimeCommand.LocalProjectsAction): JSONObject = try {
         owner.use(scope) { (it.execute(RuntimeCommand.LocalProjects(browser, action)) as RuntimeResult.LocalProjects).value }
@@ -124,20 +127,24 @@ internal class LiveProjectAdding(
     }
 
     override suspend fun machines(scope: RuntimeScope, browser: String): List<AddMachine> {
+        val readyCloudIds = cloudMachinesProvider()?.readyCloudMachineIds(scope.workspaceId).orEmpty()
         val rows = local(scope, browser, RuntimeCommand.LocalProjectsAction.Machines).optJSONArray("machines") ?: JSONArray()
         return (0 until rows.length()).map { rows.getJSONObject(it) }.map { row ->
+            val id = row.getString("id")
             AddMachine(
-                id = row.getString("id"),
-                name = row.optString("name").ifBlank { row.getString("id") },
+                id = id,
+                name = row.optString("name").ifBlank { id },
                 os = row.optString("os").ifEmpty { null },
                 online = if (row.has("online") && !row.isNull("online")) row.optBoolean("online") else null,
                 supportsCreateDirectory = row.optBoolean("supportsCreateDirectory", false),
                 canAdd = if (row.has("canAdd") && !row.isNull("canAdd")) row.optBoolean("canAdd", true) else true,
+                readyCloud = id in readyCloudIds,
             )
         }
     }
 
     override suspend fun roots(scope: RuntimeScope, browser: String, machineId: String): FolderRoots {
+        cloudMachinesProvider()?.ensureAwakeForExplicitAction(scope, machineId)
         val value = local(scope, browser, RuntimeCommand.LocalProjectsAction.Roots(machineId))
         if (value.optString("outcome") != "roots") throw ProjectAddFailure("invalid_roots")
         val drivesArray = value.optJSONArray("drives")
@@ -155,6 +162,7 @@ internal class LiveProjectAdding(
     }
 
     override suspend fun browse(scope: RuntimeScope, browser: String, machineId: String, path: String?, cursor: String?): FolderListing {
+        cloudMachinesProvider()?.ensureAwakeForExplicitAction(scope, machineId)
         val value = local(scope, browser, RuntimeCommand.LocalProjectsAction.Browse(machineId, path, cursor))
         if (value.optString("outcome") != "directory") throw ProjectAddFailure("read_failed")
         val rows = value.optJSONArray("entries") ?: JSONArray()
@@ -184,12 +192,14 @@ internal class LiveProjectAdding(
         parentPath: String,
         name: String,
     ): String {
+        cloudMachinesProvider()?.ensureAwakeForExplicitAction(scope, machineId)
         val value = local(scope, browser, RuntimeCommand.LocalProjectsAction.CreateDirectory(machineId, parentPath, name))
         if (value.optString("outcome") != "directoryCreated") throw ProjectAddFailure("create_failed")
         return value.optString("path").ifBlank { throw ProjectAddFailure("create_failed") }
     }
 
     override suspend fun add(scope: RuntimeScope, browser: String, machineId: String, path: String): AddedLocalProject {
+        cloudMachinesProvider()?.ensureAwakeForExplicitAction(scope, machineId)
         val value = local(scope, browser, RuntimeCommand.LocalProjectsAction.Add(machineId, path))
         val project = value.optJSONObject("project") ?: throw ProjectAddFailure("register_failed")
         val id = project.optString("id").ifBlank { throw ProjectAddFailure("register_failed") }

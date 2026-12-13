@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import app.lody.android.LodyApplication
 import app.lody.android.R
 import app.lody.android.designsystem.LodyButton
 import app.lody.android.designsystem.LodyIconSize
@@ -198,6 +199,8 @@ fun SchedulesList(
 ) {
     val colors = LodyTheme.colors
     val scope = rememberCoroutineScope()
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val cloudRepo = remember(appContext) { runCatching { (appContext as? LodyApplication)?.cloudMachines }.getOrNull() }
     if (state == null) {
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
             LodyLoadingIndicator(Modifier.size(LodySize.controlMd), color = colors.iconSecondary)
@@ -212,6 +215,7 @@ fun SchedulesList(
     val untitled = stringResource(R.string.schedules_untitled)
     val failures = FailureTexts.current()
     val dispatch: (ScheduleItem, String) -> Unit = { item, action ->
+        if (action == "run") cloudRepo?.ensureAwakeForExplicitAction(state.scope, item.machineId)
         scope.launch {
             try {
                 state.command(ScheduleForms.request(action, item.scheduleId, null, null))

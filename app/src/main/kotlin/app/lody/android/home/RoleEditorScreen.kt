@@ -34,6 +34,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.lody.android.R
+import app.lody.android.LodyApplication
+import app.lody.android.cloud.CloudMachineDisplayInfo
+import app.lody.android.cloud.CloudMachineDisplayState
+import app.lody.android.cloud.CloudMachineFormatting
 import app.lody.android.create.ComposerRunConfigSheet
 import app.lody.android.create.PickerOption
 import app.lody.android.designsystem.*
@@ -47,6 +51,7 @@ internal fun RoleEditorPage(
     busy: Boolean,
     mutating: Boolean,
     error: String?,
+    workspaceId: String? = null,
     onBack: () -> Unit,
     onSave: () -> Unit,
     onDelete: (RoleSetting) -> Unit,
@@ -58,6 +63,12 @@ internal fun RoleEditorPage(
     val validationErrors = draft.validationErrors()
     val collidingAliases = draft.collidingAliasMachineIds()
     val valid = validationErrors.isEmpty()
+
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val cloudRepo = remember(appContext) { runCatching { (appContext as? LodyApplication)?.cloudMachines }.getOrNull() }
+    val cloudInfoMap by remember(cloudRepo, workspaceId) {
+        if (cloudRepo != null && !workspaceId.isNullOrEmpty()) cloudRepo.observeDisplayInfo(workspaceId) else kotlinx.coroutines.flow.emptyFlow()
+    }.collectAsState(initial = emptyMap())
 
     var showEmojiSheet by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -164,18 +175,24 @@ internal fun RoleEditorPage(
                             onDismissRequest = { addMachineMenuOpen = false },
                         ) {
                             addable.forEach { machine ->
+                                val addCloud = cloudInfoMap[machine.id]
                                 DropdownMenuItem(
                                     text = {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
                                         ) {
-                                            if (machine.online != null) {
+                                            if (addCloud != null) {
+                                                Icon(LodyIcons.Cloud, null, Modifier.size(14.dp), tint = LodyTheme.colors.iconSecondary)
+                                            } else if (machine.online != null) {
                                                 OnlineStatusDot(online = machine.online)
                                             } else {
                                                 Icon(LodyIcons.Desktop, null, Modifier.size(14.dp), tint = LodyTheme.colors.iconSecondary)
                                             }
-                                            Text(machine.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            val label = if (addCloud != null && addCloud.displayState != CloudMachineDisplayState.AWAKE) {
+                                                "${machine.name} · ${stringResource(CloudMachineFormatting.displayStateShortLabelRes(addCloud.displayState))}"
+                                            } else machine.name
+                                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     },
                                     onClick = {
@@ -198,6 +215,7 @@ internal fun RoleEditorPage(
                     multiTarget = multiTarget,
                     editable = editable,
                     aliasTaken = target.machineId in collidingAliases,
+                    cloudInfoMap = cloudInfoMap,
                     onOpenRunConfig = { runConfigMachineId = target.machineId },
                 )
             }
@@ -417,9 +435,11 @@ private fun RoleCompactTargetCard(
     multiTarget: Boolean,
     editable: Boolean,
     aliasTaken: Boolean,
+    cloudInfoMap: Map<String, CloudMachineDisplayInfo>,
     onOpenRunConfig: () -> Unit,
 ) {
     val colors = LodyTheme.colors
+    val cloudInfo = cloudInfoMap[target.machineId]
     val cap = remember(target, draft.capabilities) { draft.capabilityFor(target) }
     val issues = remember(target, draft.capabilities) { draft.issuesFor(target) }
     val online = draft.isOnline(target.machineId)
@@ -440,13 +460,17 @@ private fun RoleCompactTargetCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
             ) {
-                if (online != null) {
+                if (cloudInfo != null) {
+                    Icon(LodyIcons.Cloud, null, Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary)
+                } else if (online != null) {
                     OnlineStatusDot(online = online)
                 } else {
                     Icon(LodyIcons.Desktop, null, Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary)
                 }
                 Text(
-                    target.machineName,
+                    if (cloudInfo != null && cloudInfo.displayState != CloudMachineDisplayState.AWAKE) {
+                        "${target.machineName} · ${stringResource(CloudMachineFormatting.displayStateShortLabelRes(cloudInfo.displayState))}"
+                    } else target.machineName,
                     style = LodyTheme.typography.subhead.copy(fontWeight = FontWeight.SemiBold),
                     color = if (target.state == RoleTargetState.MachineUnavailable) colors.warningDefault else colors.textPrimary,
                     maxLines = 1,
@@ -481,16 +505,19 @@ private fun RoleCompactTargetCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
                     ) {
-                        Icon(LodyIcons.Desktop, null, Modifier.size(LodyIconSize.md), tint = colors.iconSecondary)
+                        Icon(if (cloudInfo != null) LodyIcons.Cloud else LodyIcons.Desktop, null, Modifier.size(LodyIconSize.md), tint = colors.iconSecondary)
                         Text(
                             stringResource(R.string.roles_machine),
                             Modifier.weight(1f),
                             style = LodyTheme.typography.body,
                             color = colors.textPrimary,
                         )
-                        if (online != null) OnlineStatusDot(online = online)
+                        if (cloudInfo == null && online != null) OnlineStatusDot(online = online)
+                        val machineLabel = if (cloudInfo != null && cloudInfo.displayState != CloudMachineDisplayState.AWAKE) {
+                            "${target.machineName} · ${stringResource(CloudMachineFormatting.displayStateShortLabelRes(cloudInfo.displayState))}"
+                        } else target.machineName
                         Text(
-                            target.machineName,
+                            machineLabel,
                             style = LodyTheme.typography.subhead,
                             color = if (target.state == RoleTargetState.MachineUnavailable) colors.warningDefault else colors.textSecondary,
                             maxLines = 1,
@@ -501,14 +528,22 @@ private fun RoleCompactTargetCard(
                     }
                     DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.align(Alignment.TopEnd)) {
                         machines.forEach { m ->
+                            val rowCloud = cloudInfoMap[m.id]
+                            val rowLabel = if (rowCloud != null && rowCloud.displayState != CloudMachineDisplayState.AWAKE) {
+                                "${m.name} · ${stringResource(CloudMachineFormatting.displayStateShortLabelRes(rowCloud.displayState))}"
+                            } else m.name
                             DropdownMenuItem(
                                 text = {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
                                     ) {
-                                        if (m.online != null) OnlineStatusDot(online = m.online)
-                                        Text(m.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (rowCloud != null) {
+                                            Icon(LodyIcons.Cloud, null, Modifier.size(LodyIconSize.xs), tint = colors.iconSecondary)
+                                        } else if (m.online != null) {
+                                            OnlineStatusDot(online = m.online)
+                                        }
+                                        Text(rowLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 },
                                 onClick = {
@@ -525,10 +560,13 @@ private fun RoleCompactTargetCard(
                     }
                 }
             } else {
+                val readonlyValue = if (cloudInfo != null && cloudInfo.displayState != CloudMachineDisplayState.AWAKE) {
+                    "${target.machineName} · ${stringResource(CloudMachineFormatting.displayStateShortLabelRes(cloudInfo.displayState))}"
+                } else target.machineName
                 ProviderNavRow(
                     title = stringResource(R.string.roles_machine),
-                    icon = LodyIcons.Desktop,
-                    value = target.machineName,
+                    icon = if (cloudInfo != null) LodyIcons.Cloud else LodyIcons.Desktop,
+                    value = readonlyValue,
                     badge = if (target.state == RoleTargetState.MachineUnavailable) roleStateText(target.state) else null,
                     badgeTone = ProviderBadgeTone.Warning,
                     showChevron = false,
