@@ -1,9 +1,11 @@
 import { projectRows } from '../../protocol/catalog.ts';
 import { serverClock } from '../server-clock.ts';
 import {
+  applyParentWrite,
   applyStatusViewWrites,
   pinSectionRows,
   planCommand,
+  planSetParent,
   snoozePresets,
 } from '../status-view.ts';
 import type { RuntimeContext } from './context.ts';
@@ -23,17 +25,27 @@ export function registerStatusView(ctx: RuntimeContext) {
         throw new Error('metadata_not_ready');
       const workspace = state.workspaceReplica;
       const created = workspace?.missing === true;
-      const writes = planCommand(sources, command, scope);
-      const count = await applyStatusViewWrites(
-        writes,
-        meta,
-        workspace,
-        (replica) =>
-          ctx.discardReplica(
-            replica,
-            replica === 'meta' ? meta.flock : workspace!.flock,
-          ),
-      );
+      const discard = (replica: 'meta' | 'workspace') =>
+        ctx.discardReplica(
+          replica,
+          replica === 'meta' ? meta.flock : workspace!.flock,
+        );
+      const count =
+        command.type === 'setParent'
+          ? await applyParentWrite(
+              planSetParent(
+                sources,
+                command.sessionId,
+                command.parentConversationId,
+              ),
+              meta,
+            )
+          : await applyStatusViewWrites(
+              planCommand(sources, command, scope),
+              meta,
+              workspace,
+              discard,
+            );
       if (!count) return { writes: 0 };
       // The first section created the settings stream: read it now rather
       // than after the missing-stream retry delay.

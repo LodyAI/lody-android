@@ -28,6 +28,7 @@ export type StatusViewRow = {
   unread: boolean;
   snoozedUntil: number | null;
   woken: boolean;
+  idle: boolean;
   canManage: boolean;
   canPrefer: boolean;
 };
@@ -36,7 +37,7 @@ export const StatusViewRow: z.ZodType<StatusViewRow> = z
   .object({
     id: z.string().min(1),
     tier: StatusViewTier,
-    /** Opened-by children rendered under this row. */
+    /** Logical child rows (`resolveStatusViewParentRowId`) rendered under this row. */
     get children() {
       return z.array(StatusViewRow);
     },
@@ -47,6 +48,8 @@ export const StatusViewRow: z.ZodType<StatusViewRow> = z
     snoozedUntil: z.number().nullable(),
     /** An expired snooze floating at the top of Focus. */
     woken: z.boolean(),
+    /** Quiet for seven days in Focus or the Pinned area; a display mark only (never settles). */
+    idle: z.boolean(),
     /** Later / Settle / Move to Focus / reorder in Focus. */
     canManage: z.boolean(),
     /** Pin, unpin, pin placement. */
@@ -88,6 +91,12 @@ export const CatalogStatusView = z
     nowMs: z.number(),
     /** False until the workspace `pinSection` rows have been read once. */
     sectionsLoaded: z.boolean(),
+    /**
+     * Each conversation's parent row (shared `resolveStatusViewParentRowId`), archived ones
+     * included; absent for top-level rows. Native lists nest and count sub-conversations by
+     * this map in every grouping and never resolve a parent themselves.
+     */
+    parents: z.record(z.string(), z.string()).optional(),
   })
   .meta({ id: 'CatalogStatusView' });
 export type CatalogStatusView = z.infer<typeof CatalogStatusView>;
@@ -148,6 +157,16 @@ export const StatusViewCommand = z
       type: z.literal('moveSection'),
       sectionId,
       beforeId: sectionId.nullable(),
+    }),
+    /**
+     * Set/Change parent conversation (a session id; a Tab resolves to its conversation) or
+     * Detach as standalone (`null`), validated as desktop `validateSetParentConversation`.
+     * Not a planner command: the runtime writes `parentConversationId` itself.
+     */
+    z.object({
+      type: z.literal('setParent'),
+      sessionId,
+      parentConversationId: sessionId.nullable(),
     }),
   ])
   .meta({ id: 'StatusViewCommand' });

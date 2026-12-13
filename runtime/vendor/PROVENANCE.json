@@ -1075,5 +1075,29 @@
       "src/runtime/handlers/content.ts"
     ],
     "note": "Mirrors readFileChunk (512 KiB chunked file/download-chunk RPC gated on machine protocolCapabilities.fileDownload >= 1, up to 100 MiB for paid workspaces) from companion lody-ios#384 cloud-runtime changes. Dependencies and licenses are unchanged."
+  },
+  "statusViewDesktopParity": {
+    "repository": "LodyAI/lody-ios",
+    "branch": "feat/status-view-desktop-parity",
+    "commit": null,
+    "files": [
+      "contract/fixtures/catalog-status-view.json",
+      "contract/runtime-contract.json",
+      "src/contract/status-view.ts",
+      "src/models/catalog.ts",
+      "src/protocol/catalog.ts",
+      "src/protocol/lody-shared/provenance.json",
+      "src/protocol/lody-shared/status-view/command.ts",
+      "src/protocol/lody-shared/status-view/index.ts",
+      "src/protocol/lody-shared/status-view/layout.ts",
+      "src/protocol/lody-shared/status-view/opened-by-tree.ts",
+      "src/protocol/lody-shared/status-view/tiers.ts",
+      "src/protocol/lody-shared/status-view/vectors/commands.json",
+      "src/protocol/lody-shared/status-view/vectors/layout.json",
+      "src/runtime/handlers/status-view.ts",
+      "src/runtime/index.ts",
+      "src/runtime/status-view.ts"
+    ],
+    "note": "Status view desktop parity. The shared status-view modules and vectors are re-vendored verbatim from Lody bc8c09e09 (feat/status-view-explicit-settled-alignment: explicit settle only, StatusViewRow.idle, settled by settledAt desc, resolveStatusViewParentRowId; includes main #3976 and #4085); meta.ts is not vendored (it imports ../schema) and index.ts records that adaptation. The lody-shared files, provenance and the contract's idle field were copied byte for byte from the parallel lody-ios working tree on the same branch, which had not committed yet (commit null). The runtime projection (parentConversationId and tri-state unreadMessageAt in the catalog, openedById via resolveStatusViewParentRowId, CatalogStatusView.parents, the setParent statusViewCommand validated as desktop validateSetParentConversation) was implemented here first and must land in lody-ios identically before the next whole-package refresh. runtime-contract.json takes only the status-view hunks the iOS generator produces. Dependencies and licenses are unchanged."
   }
 }

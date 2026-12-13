@@ -61,6 +61,11 @@ const runRepositories = (value: unknown): string[] => {
 };
 const stamp = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+/** Tri-state metadata: an explicit `null` is kept; a missing or malformed value is `undefined`. */
+const nullable = <T>(
+  value: unknown,
+  read: (value: unknown) => T | undefined,
+): T | null | undefined => (value === null ? null : read(value));
 const modelOf = (value: unknown): Session['lastModel'] => {
   if (value === null) return null;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
@@ -218,6 +223,10 @@ export function projectRows(
       openedBySessionId: text(value.openedBySessionId).trim() || undefined,
       openedByRootSessionId:
         text(value.openedByRootSessionId).trim() || undefined,
+      parentConversationId: nullable(
+        value.parentConversationId,
+        (id) => text(id).trim() || undefined,
+      ),
       parentSessionId: text(value.parentSessionId).trim() || undefined,
       childSessionPlacement:
         text(value.childSessionPlacement).trim() || undefined,
@@ -239,6 +248,7 @@ export function projectRows(
       createdAt: text(value.createdAt),
       latestUserMsgId: text(value.latestUserMsgId) || undefined,
       lastMessageAt: stamp(value.lastMessageAt),
+      unreadMessageAt: nullable(value.unreadMessageAt, stamp),
       lastReadAt: stamp(value.lastReadAt),
       lastRunningSeen: stamp(value.lastRunningSeen),
       awaitingUserSince: stamp(value.awaitingUserSince),

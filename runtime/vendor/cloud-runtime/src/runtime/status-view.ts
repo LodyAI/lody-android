@@ -15,6 +15,7 @@ import {
   buildSnoozePresets,
   buildStatusViewLayout,
   planStatusViewCommand,
+  resolveStatusViewParentRowId,
   statusViewPinnedIds,
   type StatusViewCommand,
   type StatusViewLayoutInput,
@@ -124,8 +125,10 @@ export type StatusViewScope = 'mine' | 'team';
  * The layout input for one scope, built the way the native lists group today
  * (Sessions/AGENTS.md): Tabs and side chats (`parentSessionId`) never list and
  * lend their running / waiting state to their conversation; a row nests under
- * `openedBySessionId`, then `openedByRootSessionId`, resolved through Tabs to a
- * listed conversation. As on desktop, a conversation's activity is the latest of
+ * the shared `resolveStatusViewParentRowId` (`parentConversationId`, `null`
+ * detaching, else `openedBySessionId` or the recorded root when that opener is
+ * unknown; Tabs map to their owner; a parent in the other archived state is
+ * passed over). Unread follows `unreadMessageAt` when set. As on desktop, a conversation's activity is the latest of
  * its own and its non-archived Tabs' and side chats' (`getEffectiveLatestMessageAt`),
  * while unread stays its own; My tasks lists each conversation the user owns
  * (`isSessionInMyScope`) and counts, by pinned root section, the Pinned-area
@@ -150,18 +153,12 @@ export function statusViewState(
   const listed = new Map(
     catalog.sessions.filter((s) => !isTab(s)).map((s) => [s.id, s]),
   );
-  const openerOf = (session: Session) => {
-    for (const candidate of [
-      session.openedBySessionId,
-      session.openedByRootSessionId,
-    ]) {
-      if (!candidate) continue;
-      const id = conversation(candidate);
-      if (id !== session.id && listed.get(id)?.archived === session.archived)
-        return id;
-    }
-    return null;
-  };
+  const openerOf = (session: Session) =>
+    resolveStatusViewParentRowId(
+      session,
+      (id) => indexed.get(id),
+      (ancestor) => !isTab(ancestor) && ancestor.archived === session.archived,
+    );
   // Internal Tabs on the same machine contribute their status (not side chats).
   const tabs = new Map<string, Session[]>();
   const childActivity = new Map<string, number>();
@@ -187,6 +184,9 @@ export function statusViewState(
       id: session.id,
       title: session.title,
       lastMessageAt: session.lastMessageAt ?? null,
+      ...(session.unreadMessageAt !== undefined
+        ? { unreadMessageAt: session.unreadMessageAt }
+        : {}),
       activityAt: Math.max(
         session.lastMessageAt ?? createdMs(session) ?? 0,
         childActivity.get(session.id) ?? 0,
@@ -250,15 +250,20 @@ export function statusViewState(
 export function catalogStatusView(
   sources: StatusViewSources,
 ): CatalogStatusView {
-  const layout = (scope: StatusViewScope) => {
-    const { related: _related, ...input } = statusViewState(sources, scope);
+  const layout = (state: StatusViewState) => {
+    const { related: _related, ...input } = state;
     return buildStatusViewLayout(input satisfies StatusViewLayoutInput);
   };
+  const team = statusViewState(sources, 'team');
+  const parents: Record<string, string> = {};
+  for (const session of [...team.sessions, ...(team.related ?? [])])
+    if (session.openedById) parents[session.id] = session.openedById;
   return {
-    mine: layout('mine'),
-    team: layout('team'),
+    mine: layout(statusViewState(sources, 'mine')),
+    team: layout(team),
     nowMs: sources.nowMs,
     sectionsLoaded: sources.sectionsLoaded,
+    parents,
   };
 }
 
@@ -275,7 +280,9 @@ export const randomByte = () => crypto.getRandomValues(new Uint8Array(1))[0]!;
 /** Plans a host or runtime command against the current replica state. */
 export function planCommand(
   sources: StatusViewSources,
-  command: StatusViewCommand | HostStatusViewCommand,
+  command:
+    | StatusViewCommand
+    | Exclude<HostStatusViewCommand, { type: 'setParent' }>,
   scope: StatusViewScope = 'team',
   byte: () => number = randomByte,
 ): StatusViewWrite[] {
@@ -283,6 +290,63 @@ export function planCommand(
     nowMs: sources.nowMs,
     randomByte: byte,
   });
+}
+
+/** A validated `parentConversationId` write: a conversation id, or `null` to detach. */
+export type ParentWrite = {
+  sessionId: string;
+  parentConversationId: string | null;
+};
+
+/**
+ * Port of desktop `validateSetParentConversation` (Lody `session-relations.ts`)
+ * plus its management guard, against the replica the runtime reads. Throws the
+ * desktop error code (`session_not_found`, `session_archived`,
+ * `child_tab_unsupported`, `parent_not_found`, `parent_archived`, `self_parent`,
+ * `cycle`) or `not_permitted` when the member may not manage either conversation.
+ */
+export function planSetParent(
+  sources: StatusViewSources,
+  sessionId: string,
+  parentConversationId: string | null,
+): ParentWrite {
+  const { catalog, machineCatalogs, userId, readOnly } = sources;
+  const byId = new Map(catalog.sessions.map((s) => [s.id, s]));
+  const canManage = (session: Session) =>
+    !readOnly &&
+    sessionPermissions(session, catalog, machineCatalogs, userId).canManage;
+  const session = byId.get(sessionId);
+  if (!session) throw new Error('session_not_found');
+  if (session.archived) throw new Error('session_archived');
+  if (session.parentSessionId) throw new Error('child_tab_unsupported');
+  if (!canManage(session)) throw new Error('not_permitted');
+  if (parentConversationId === null)
+    return { sessionId, parentConversationId: null };
+  const target = parentConversationId.trim();
+  const rootOf = (id: string) => {
+    const root = byId.get(conversationOf(catalog.sessions, id));
+    return root && !root.parentSessionId ? root : undefined;
+  };
+  const parent = target ? rootOf(target) : undefined;
+  if (!parent) throw new Error('parent_not_found');
+  if (parent.archived) throw new Error('parent_archived');
+  if (parent.id === sessionId) throw new Error('self_parent');
+  const logicalParent = (record: Session) =>
+    record.parentConversationId === null
+      ? undefined
+      : record.parentConversationId || record.openedBySessionId || undefined;
+  const visited = new Set([parent.id]);
+  let cursor = logicalParent(parent);
+  while (cursor) {
+    const root = conversationOf(catalog.sessions, cursor);
+    if (root === sessionId) throw new Error('cycle');
+    if (visited.has(root)) break;
+    visited.add(root);
+    const meta = byId.get(root);
+    cursor = meta ? logicalParent(meta) : undefined;
+  }
+  if (!canManage(parent)) throw new Error('not_permitted');
+  return { sessionId, parentConversationId: parent.id };
 }
 
 export function snoozePresets(nowMs: number) {
@@ -309,6 +373,21 @@ export function setSessionPatch(
     if (value === null) flock.delete(key);
     else flock.set(key, value);
   }
+}
+
+/**
+ * Writes `parentConversationId` on the meta Flock, staged and appended once like
+ * every Status view write. Unlike a planner patch, `null` is kept as a value:
+ * it detaches the conversation instead of falling back to its opener.
+ */
+export async function applyParentWrite(write: ParentWrite, meta: Replica) {
+  await stageFlockAppend(meta.flock, meta.client, (staged) => {
+    staged.set(
+      ['m', `session-${write.sessionId}`, 'parentConversationId'],
+      write.parentConversationId,
+    );
+  });
+  return 1;
 }
 
 /** A replica that has a local commit the server never accepted. */
