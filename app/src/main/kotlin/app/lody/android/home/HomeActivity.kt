@@ -695,7 +695,7 @@ class HomeActivity : ComponentActivity() {
                     LocalLodyWindowMetrics provides windowMetrics,
                     LocalLodyInspector provides activeInspectorController,
                     LocalCreateWorkspace provides openCreateWorkspace,
-                    LocalMachinePairing provides if (account.verified) app.machinePairing::connect else null,
+                    LocalMachinePairing provides if (account.verified) app.machinePairing.current else null,
                 ) {
                 Box(Modifier.fillMaxSize()) {
                     if (user == null) {

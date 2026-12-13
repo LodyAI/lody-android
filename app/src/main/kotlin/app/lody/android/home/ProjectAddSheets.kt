@@ -44,6 +44,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import app.lody.android.R
+import app.lody.android.LodyApplication
+import app.lody.android.cloud.CloudMachineDisplayInfo
+import app.lody.android.cloud.CloudMachineDisplayState
+import app.lody.android.cloud.CloudMachineFormatting
 import app.lody.android.create.CreateSessionModel
 import app.lody.android.create.machineIcon
 import app.lody.android.designsystem.*
@@ -129,6 +133,11 @@ fun LocalFolderSheet(
     val page = colors.bgGrouped
     val coroutines = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val cloudRepo = remember(appContext) { runCatching { (appContext as? LodyApplication)?.cloudMachines }.getOrNull() }
+    val cloudInfoMap by remember(cloudRepo, scope.workspaceId) {
+        cloudRepo?.observeDisplayInfo(scope.workspaceId) ?: kotlinx.coroutines.flow.emptyFlow()
+    }.collectAsState(initial = emptyMap())
     val browserState = remember(service, scope, initialMachineId) {
         LocalFolderBrowserState(
             service = service,
@@ -167,6 +176,7 @@ fun LocalFolderSheet(
                 when (step) {
                     is LocalFolderStep.PickMachine -> MachinePickerContent(
                         step = step,
+                        cloudInfoMap = cloudInfoMap,
                         onRetry = browserState::loadMachines,
                         onPickMachine = browserState::pickMachine,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -283,6 +293,7 @@ private fun LocalFolderHeader(
 @Composable
 private fun MachinePickerContent(
     step: LocalFolderStep.PickMachine,
+    cloudInfoMap: Map<String, CloudMachineDisplayInfo>,
     onRetry: () -> Unit,
     onPickMachine: (AddMachine) -> Unit,
     modifier: Modifier = Modifier,
@@ -314,8 +325,13 @@ private fun MachinePickerContent(
                     LodyFormSection(header = stringResource(R.string.projects_local_pick_machine)) {
                         list.forEachIndexed { index, item ->
                             if (index > 0) HorizontalDivider(color = colors.borderSubtle, thickness = Dp.Hairline)
+                            val cloudInfo = cloudInfoMap[item.id]
+                            val cloudSubtitle = cloudInfo?.let {
+                                "${stringResource(CloudMachineFormatting.shapeCompactLabelRes(it.shape))} · ${stringResource(CloudMachineFormatting.displayStateShortLabelRes(it.displayState))}"
+                            }
                             val subtitle = when {
                                 !item.canAdd -> stringResource(R.string.projects_local_owner_only)
+                                cloudSubtitle != null -> cloudSubtitle
                                 item.online == false -> stringResource(R.string.home_offline)
                                 item.online == true -> stringResource(R.string.projects_local_online)
                                 else -> null
@@ -328,7 +344,7 @@ private fun MachinePickerContent(
                                 horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
                             ) {
                                 Icon(
-                                    machineIcon(CreateSessionModel.machineKind(item.os, item.name)),
+                                    if (cloudInfo != null || item.readyCloud) LodyIcons.Cloud else machineIcon(CreateSessionModel.machineKind(item.os, item.name)),
                                     contentDescription = null,
                                     tint = if (item.selectable) colors.iconSecondary else colors.iconTertiary,
                                     modifier = Modifier.size(LodyIconSize.md),

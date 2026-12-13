@@ -631,12 +631,26 @@ private fun LodyMarkdownParagraphWithMedia(
                         } else {
                             Modifier
                         }
-                        MarkdownBasicText(
-                            text = text.displayText,
-                            modifier = semanticsModifier,
-                            style = style,
-                            inlineContent = inlineContent,
-                        )
+                        val findCtx = LocalBlockFindContext.current
+                        if (findCtx != null) {
+                            val leafKey = MarkdownPlainText.packOffsets(nodes.first().startOffset, nodes.last().endOffset)
+                            var layoutResult by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+                            val findHighlight = rememberLeafFindHighlight(text.displayText, leafKey, layoutResult)
+                            MarkdownBasicText(
+                                text = text.displayText,
+                                modifier = semanticsModifier.then(findHighlight.drawModifier(layoutResult)),
+                                style = style,
+                                inlineContent = inlineContent,
+                                onTextLayout = { layoutResult = it },
+                            )
+                        } else {
+                            MarkdownBasicText(
+                                text = text.displayText,
+                                modifier = semanticsModifier,
+                                style = style,
+                                inlineContent = inlineContent,
+                            )
+                        }
                     }
                 }
             }
@@ -710,14 +724,27 @@ private fun LodyCachedMarkdownText(
         prepared.hasLinks -> Modifier.semantics { isTraversalGroup = true }
         else -> Modifier
     }
-    if (prepared.hasInlineCodePill) {
+    val findActive = LocalBlockFindContext.current != null
+    if (prepared.hasInlineCodePill || findActive) {
         var layoutResult by remember(prepared) { mutableStateOf<TextLayoutResult?>(null) }
         val pillPath = remember { Path() }
+        val findHighlight = rememberLeafFindHighlight(
+            text = prepared.displayText,
+            leafKey = MarkdownPlainText.packOffsets(node.startOffset, node.endOffset),
+            layout = layoutResult,
+        )
         MarkdownBasicText(
             text = prepared.displayText,
-            modifier = semanticsModifier.drawBehind {
-                layoutResult?.let { drawInlineCodePills(it, pillPath) }
-            },
+            modifier = semanticsModifier
+                .then(findHighlight.trackModifier)
+                .drawBehind {
+                    layoutResult?.let { layout ->
+                        if (prepared.hasInlineCodePill) drawInlineCodePills(layout, pillPath)
+                        if (findHighlight.active) {
+                            drawFindHighlights(layout, findHighlight.matches, findHighlight.activeLocalIndex, findHighlight.accentColor)
+                        }
+                    }
+                },
             style = style,
             inlineContent = inlineContent,
             onTextLayout = { layoutResult = it },
@@ -733,6 +760,7 @@ private fun LodyCachedMarkdownText(
 }
 
 internal fun lodyMarkdownComponents(secondary: Boolean): MarkdownComponents = markdownComponents(
+    text = { model -> LodyCachedMarkdownText(content = model.content, node = model.node, style = model.typography.text, isHeading = false) },
     paragraph = { model -> LodyCachedMarkdownParagraph(model) },
     heading1 = { model -> LodyCachedMarkdownHeading(model, model.typography.h1, MarkdownTokenTypes.ATX_CONTENT) },
     heading2 = { model -> LodyCachedMarkdownHeading(model, model.typography.h2, MarkdownTokenTypes.ATX_CONTENT) },
@@ -751,10 +779,12 @@ internal fun lodyMarkdownComponents(secondary: Boolean): MarkdownComponents = ma
                 language = cached.language,
                 style = model.typography.code,
                 precomputedHighlight = active?.streamingCodeHighlight,
+                leafKey = MarkdownPlainText.CODE_LEAF_KEY,
             )
         } else {
+            val nestedLeafKey = MarkdownPlainText.packOffsets(model.node.startOffset, model.node.endOffset)
             MarkdownCodeFence(model.content, model.node, model.typography.code) { code, language, style ->
-                LodyMarkdownCodeCard(code = code, language = language, style = style)
+                LodyMarkdownCodeCard(code = code, language = language, style = style, leafKey = nestedLeafKey)
             }
         }
     },
@@ -767,10 +797,12 @@ internal fun lodyMarkdownComponents(secondary: Boolean): MarkdownComponents = ma
                 language = cached.language,
                 style = model.typography.code,
                 precomputedHighlight = active?.streamingCodeHighlight,
+                leafKey = MarkdownPlainText.CODE_LEAF_KEY,
             )
         } else {
+            val nestedLeafKey = MarkdownPlainText.packOffsets(model.node.startOffset, model.node.endOffset)
             MarkdownCodeBlock(model.content, model.node, model.typography.code) { code, language, style ->
-                LodyMarkdownCodeCard(code = code, language = language, style = style)
+                LodyMarkdownCodeCard(code = code, language = language, style = style, leafKey = nestedLeafKey)
             }
         }
     },
@@ -1093,6 +1125,7 @@ internal fun LodyMarkdownTable(
                             containerWidthPx = null,
                             containerWidthProvider = { widthRef.widthPx },
                             maxColWidth = TableMaxColWidth,
+                            horizontalScroll = tableScroll,
                         )
                     }
                 },
@@ -1137,6 +1170,7 @@ private fun MarkdownTableGrid(
     containerWidthPx: Int?,
     maxColWidth: Dp,
     containerWidthProvider: (() -> Int)? = null,
+    horizontalScroll: androidx.compose.foundation.ScrollState? = null,
 ) {
     val colors = LodyTheme.colors
     val density = LocalDensity.current
@@ -1203,6 +1237,15 @@ private fun MarkdownTableGrid(
                 }
             },
         content = {
+            fun columnStartPx(colIndex: Int): Float {
+                val widths = geometry.colWidths
+                var x = 0f
+                val limit = minOf(colIndex, widths.size)
+                for (i in 0 until limit) {
+                    x += widths[i] + geometry.dividerWidthPx
+                }
+                return x
+            }
             for (c in 0 until cols) {
                 MarkdownTableCell(
                     content = content,
@@ -1212,6 +1255,8 @@ private fun MarkdownTableGrid(
                     rowIndex = 0,
                     colIndex = c,
                     isHeader = true,
+                    horizontalScroll = horizontalScroll,
+                    horizontalOriginPx = { columnStartPx(c) },
                 )
             }
             table.rows.forEachIndexed { rIndex, row ->
@@ -1225,6 +1270,8 @@ private fun MarkdownTableGrid(
                         rowIndex = semanticRow,
                         colIndex = c,
                         isHeader = false,
+                        horizontalScroll = horizontalScroll,
+                        horizontalOriginPx = { columnStartPx(c) },
                     )
                 }
             }
@@ -1306,6 +1353,8 @@ private fun MarkdownTableCell(
     rowIndex: Int,
     colIndex: Int,
     isHeader: Boolean,
+    horizontalScroll: androidx.compose.foundation.ScrollState? = null,
+    horizontalOriginPx: () -> Float = { 0f },
 ) {
     val boxAlignment = when (alignment) {
         MarkdownTableAlignment.Start -> Alignment.CenterStart
@@ -1382,14 +1431,29 @@ private fun MarkdownTableCell(
                 val baseModifier = Modifier
                     .fillMaxWidth()
                     .then(if (prepared.hasLinks) Modifier.semantics { isTraversalGroup = true } else Modifier)
-                if (prepared.hasInlineCodePill) {
+                val findActive = LocalBlockFindContext.current != null
+                if (prepared.hasInlineCodePill || findActive) {
                     var layoutResult by remember(prepared) { mutableStateOf<TextLayoutResult?>(null) }
                     val pillPath = remember { Path() }
+                    val findHighlight = rememberLeafFindHighlight(
+                        text = prepared.displayText,
+                        leafKey = MarkdownPlainText.packOffsets(cell.startOffset, cell.endOffset),
+                        layout = layoutResult,
+                        horizontalScroll = horizontalScroll,
+                        horizontalOriginPx = horizontalOriginPx,
+                    )
                     MarkdownBasicText(
                         text = prepared.displayText,
-                        modifier = baseModifier.drawBehind {
-                            layoutResult?.let { drawInlineCodePills(it, pillPath) }
-                        },
+                        modifier = baseModifier
+                            .then(findHighlight.trackModifier)
+                            .drawBehind {
+                                layoutResult?.let { layout ->
+                                    if (prepared.hasInlineCodePill) drawInlineCodePills(layout, pillPath)
+                                    if (findHighlight.active) {
+                                        drawFindHighlights(layout, findHighlight.matches, findHighlight.activeLocalIndex, findHighlight.accentColor)
+                                    }
+                                }
+                            },
                         style = cellStyle,
                         maxLines = Int.MAX_VALUE,
                         softWrap = true,
@@ -1503,6 +1567,7 @@ internal fun LodyMarkdownCodeCard(
     style: TextStyle,
     theme: SyntaxTheme? = null,
     precomputedHighlight: AnnotatedString? = null,
+    leafKey: Long = MarkdownPlainText.CODE_LEAF_KEY,
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
@@ -1543,15 +1608,37 @@ internal fun LodyMarkdownCodeCard(
         }
         Box(Modifier.fillMaxWidth().height(LodyStroke.default).background(colors.codeBorder))
         val codeScroll = rememberScrollState()
-        androidx.compose.foundation.text.BasicText(
-            text = highlighted,
-            style = style.merge(color = colors.codeText),
-            modifier = Modifier
-                .fillMaxWidth()
-                .lodyHorizontalScrollbar(codeScroll)
-                .horizontalScroll(codeScroll)
-                .padding(horizontal = LodySpacing.md, vertical = LodySpacing.sm),
-        )
+        val findCtx = LocalBlockFindContext.current
+        if (findCtx != null) {
+            var codeLayout by remember(highlighted) { mutableStateOf<TextLayoutResult?>(null) }
+            val findHighlight = rememberLeafFindHighlight(
+                text = highlighted,
+                leafKey = leafKey,
+                layout = codeLayout,
+                horizontalScroll = codeScroll,
+            )
+            androidx.compose.foundation.text.BasicText(
+                text = highlighted,
+                style = style.merge(color = colors.codeText),
+                onTextLayout = { codeLayout = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .lodyHorizontalScrollbar(codeScroll)
+                    .horizontalScroll(codeScroll)
+                    .padding(horizontal = LodySpacing.md, vertical = LodySpacing.sm)
+                    .then(findHighlight.drawModifier(codeLayout)),
+            )
+        } else {
+            androidx.compose.foundation.text.BasicText(
+                text = highlighted,
+                style = style.merge(color = colors.codeText),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .lodyHorizontalScrollbar(codeScroll)
+                    .horizontalScroll(codeScroll)
+                    .padding(horizontal = LodySpacing.md, vertical = LodySpacing.sm),
+            )
+        }
     }
 }
 

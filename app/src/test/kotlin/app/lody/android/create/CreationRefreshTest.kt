@@ -165,4 +165,87 @@ class CreationRefreshTest {
         assertEquals(3, calls)
         job.cancelAndJoin(); owner.clear()
     }
+
+    @Test fun agentRefreshReadsEveryModelOnceThenShowsTheNewChoices() = runTest {
+        val scope = RuntimeScope("account", "workspace")
+        val agent = CreationAgent("codex", "Codex", "mac", "builtin", "codex")
+        val stale = CreationOptions(listOf(agent), listOf(CreationCapability("mac", "builtin", "codex", listOf(CreationChoice("old", "Old")), emptyList(), emptyMap(), agentConfigId = "codex")))
+        val fresh = stale.copy(capabilities = listOf(stale.capabilities.single().copy(models = listOf(CreationChoice("old", "Old"), CreationChoice("new", "New")))))
+        val events = MutableSharedFlow<RuntimeEmission>()
+        val reading = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<ProviderProbe>()
+        val probes = mutableListOf<RuntimeCommand.ProviderProbe>()
+        var current = stale
+        val runtime = object : CloudRuntime {
+            override val scope = scope
+            override val state = MutableStateFlow(RuntimeStatus(phase = RuntimePhase.READY, generation = 1))
+            override val events = events
+            override suspend fun start() {}
+            override suspend fun stop() {}
+            override suspend fun setActive(active: Boolean) {}
+            override suspend fun execute(command: RuntimeCommand): RuntimeResult = when (command) {
+                is RuntimeCommand.ProviderProbe -> { probes += command; reading.complete(Unit); RuntimeResult.ProviderProbe(finish.await()) }
+                is RuntimeCommand.GetCreationOptions -> RuntimeResult.Options(current)
+                is RuntimeCommand.AgentProviders -> RuntimeResult.AgentProviders(AgentProviders(
+                    listOf(ProviderMachine("mac", "Mac", "darwin", readOnly = false, online = true, supportsSetup = true)),
+                    listOf(
+                        AgentProvider("codex", "mac", "Codex", "", "builtin", "codex", "", emptyList(), false),
+                        AgentProvider("legacy", "mac", "Legacy", "", "builtin", "codex", "", emptyList(), false, needsReview = true),
+                        AgentProvider("shared", "mac", "Shared", "", "builtin", "codex", "", emptyList(), true),
+                        AgentProvider("elsewhere", "pc", "Elsewhere", "", "builtin", "codex", "", emptyList(), false),
+                    ),
+                    emptyList(), emptyList(),
+                ))
+                else -> error("unexpected $command")
+            }
+        }
+        val store = object : CreationOptionsStore {
+            override suspend fun readOptions(scope: RuntimeScope, projectId: String?) = null
+            override suspend fun writeOptions(scope: RuntimeScope, projectId: String?, options: CreationOptions) {}
+        }
+        val owner = RuntimeOwner({ runtime }, StandardTestDispatcher(testScheduler))
+        owner.activate(scope); runCurrent()
+        val repository = CreateSessionRepository(owner, store)
+        // Only the owner's reviewed, writable agents on this computer offer the action.
+        assertEquals(setOf("codex"), repository.refreshableAgents(scope, "mac"))
+
+        val refresh = CreationAgentRefresh(repository, scope)
+        val pending = async { refresh.refresh(agent) }
+        reading.await()
+        assertEquals(agent, refresh.running)
+        assertTrue(probes.single().readModelOptions)
+        refresh.onProgress(RuntimeEvent.ProviderRefreshProgress("mac", "other", "Other", 1, 2))
+        assertNull(refresh.progress)
+        val frame = RuntimeEvent.ProviderRefreshProgress("mac", "codex", "GPT-6", 3, 40)
+        refresh.onProgress(frame)
+        assertEquals(frame, refresh.progress)
+        assertNull("a second tap waits for the first", refresh.refresh(agent))
+        current = fresh
+        finish.complete(ProviderProbe(true, false, ProviderCapabilities()))
+        assertEquals(fresh, pending.await())
+        assertEquals(1, probes.size)
+        assertNull(refresh.running); assertNull(refresh.progress)
+        assertEquals(CreationAgentRefresh.Outcome.Done("codex"), refresh.outcome)
+        owner.clear()
+    }
+
+    @Test fun agentRefreshReportsSignInAndFailuresWithoutReplacingChoices() = runTest {
+        val scope = RuntimeScope("account", "workspace")
+        val agent = CreationAgent("codex", "Codex", "mac", "builtin", "codex")
+        var reply: () -> ProviderProbe = { ProviderProbe(false, true, ProviderCapabilities()) }
+        val service = object : CreationService {
+            override suspend fun options(scope: RuntimeScope, projectId: String?): CreationOptions = error("choices must not be reread")
+            override suspend fun refreshAgent(scope: RuntimeScope, machineId: String, agentConfigId: String) = reply()
+        }
+        val refresh = CreationAgentRefresh(service, scope)
+        assertNull(refresh.refresh(agent))
+        assertEquals(CreationAgentRefresh.Outcome.AuthRequired("codex"), refresh.outcome)
+        reply = { throw RuntimeException(RuntimeFault("machine_unavailable", RuntimeErrorCategory.BUSINESS)) }
+        assertNull(refresh.refresh(agent))
+        assertEquals(CreationAgentRefresh.Outcome.Failed("codex", "machine_unavailable"), refresh.outcome)
+        reply = { ProviderProbe(false, false, ProviderCapabilities()) }
+        assertNull(refresh.refresh(agent))
+        assertEquals(CreationAgentRefresh.Outcome.Failed("codex", "provider_refresh_failed"), refresh.outcome)
+        assertNull(refresh.running)
+    }
 }

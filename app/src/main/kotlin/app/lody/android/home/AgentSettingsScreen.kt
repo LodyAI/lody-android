@@ -19,9 +19,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lody.android.R
+import app.lody.android.LodyApplication
+import app.lody.android.cloud.CloudMachineDisplayInfo
+import app.lody.android.cloud.CloudMachineDisplayState
 import app.lody.android.designsystem.*
 import app.lody.android.navigation.BackGestureContent
 import app.lody.android.navigation.pushTransition
@@ -44,6 +48,16 @@ private sealed interface AgentRoute {
 @Composable
 internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderService?, scope: RuntimeScope?, onBack: () -> Unit) {
     val state = remember(service, scope) { if (service != null && scope != null) AgentSettingsState(service, scope) else null }
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val cloudRepo = remember(appContext) { runCatching { (appContext as? LodyApplication)?.cloudMachines }.getOrNull() }
+    val cloudInfoMap by remember(cloudRepo, scope?.workspaceId) {
+        val wsId = scope?.workspaceId
+        if (cloudRepo != null && !wsId.isNullOrEmpty()) cloudRepo.observeDisplayInfo(wsId) else kotlinx.coroutines.flow.emptyFlow()
+    }.collectAsState(initial = emptyMap())
+    val readyCloudIds = remember(cloudInfoMap) {
+        cloudInfoMap.values.filter { it.isReadyForNewChat }.mapTo(hashSetOf()) { it.machineId }
+    }
+    SideEffect { state?.readyCloudIds = readyCloudIds }
     val tasks = rememberCoroutineScope()
     var machineId by rememberSaveable(scope) { mutableStateOf<String?>(null) }
     val data = state?.snapshot
@@ -117,8 +131,8 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
         }
     }
 
-    val canManage = state?.canManage(machine) == true
-    val canChange = state?.canChange(machine) == true
+    val canManage = state?.canManage(machine, readyCloudIds) == true
+    val canChange = state?.canChange(machine, readyCloudIds) == true
     val availableCatalog = remember(data?.catalog, machine?.supportsSetup) {
         val supportsSetup = machine?.supportsSetup == true
         val raw = data?.catalog.orEmpty().filter {
@@ -169,7 +183,9 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
 
     fun refreshDraftCapabilities(readModelOptions: Boolean) {
         val draft = activeDraft ?: return
-        if (service == null || scope == null || draft.refreshingModels || draft.isNew || !draft.machine.online) return
+        val draftAllowed = draft.machine.online || draft.machine.id in readyCloudIds
+        if (service == null || scope == null || draft.refreshingModels || draft.isNew || !draftAllowed) return
+        cloudRepo?.ensureAwakeForExplicitAction(scope, draft.machine.id)
         tasks.launch {
             draft.refreshingModels = true
             draft.refreshModelName = ""
@@ -217,15 +233,23 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
                     state = state,
                     home = home,
                     machine = machine,
+                    cloudInfoMap = cloudInfoMap,
+                    readyCloudIds = readyCloudIds,
                     canChange = canChange,
                     onBack = onBack,
                     onSelectMachine = { machineId = it },
                     onAdd = { push(AgentRoute.TypePicker) },
                     onEditProvider = { openEditor(it, null) },
                     onUsage = { usageFor = it },
-                    onRefreshProvider = { p -> tasks.launch { state?.refreshModels(p) } },
+                    onRefreshProvider = { p ->
+                        if (scope != null) cloudRepo?.ensureAwakeForExplicitAction(scope, p.machineId)
+                        tasks.launch { state?.refreshModels(p, readyCloudIds) }
+                    },
                     onDeleteProvider = { p -> deletionName = p.name; deletion = ProviderAction.Delete(p) },
-                    onRetrySetup = { s -> tasks.launch { state?.perform(ProviderAction.RetrySetup(s)) } },
+                    onRetrySetup = { s ->
+                        if (scope != null) cloudRepo?.ensureAwakeForExplicitAction(scope, s.machineId)
+                        tasks.launch { state?.perform(ProviderAction.RetrySetup(s)) }
+                    },
                     onDeleteSetup = { s -> deletionName = s.name; deletion = ProviderAction.DeleteSetup(s) },
                 )
             }
@@ -248,8 +272,10 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
                         busy = state.busy,
                         error = state.error,
                         quotas = quotas,
+                        canOperateOfflineCloud = draft.machine.id in readyCloudIds,
                         onBack = { pop() },
                         onSave = {
+                            if (scope != null) cloudRepo?.ensureAwakeForExplicitAction(scope, draft.machine.id)
                             tasks.launch {
                                 val fields = draft.buildFields()
                                 if (state.perform(ProviderAction.Save(draft.machine.id, draft.providerId, draft.base, fields))) {
@@ -266,7 +292,10 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
                         },
                         onRefreshModels = { refreshDraftCapabilities(readModelOptions = true) },
                         onOpenUsage = { draft.base?.let { usageFor = it } },
-                        onOpenSignIn = { showAuthSheet = true },
+                        onOpenSignIn = {
+                            if (scope != null) cloudRepo?.ensureAwakeForExplicitAction(scope, draft.machine.id)
+                            showAuthSheet = true
+                        },
                         onOpenTitleGen = { push(AgentRoute.TitleGen) },
                         onOpenPrompt = { push(AgentRoute.Prompt) },
                         onOpenEnvironment = { push(AgentRoute.EnvList) },
@@ -325,9 +354,10 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
     usageFor?.let { provider ->
         val quotas = machine?.let { home.snapshot?.agentUsage?.get(it.id)?.forProvider(provider) }.orEmpty()
         var refreshable by remember(provider.id) { mutableStateOf(false) }
-        LaunchedEffect(provider.id, canManage, machine?.online) {
+        val machineOperational = machine != null && (machine.online || machine.id in readyCloudIds)
+        LaunchedEffect(provider.id, canManage, machineOperational) {
             refreshable = false
-            if (service != null && scope != null && canManage && !provider.readOnly && machine?.online == true) refreshable = try {
+            if (service != null && scope != null && canManage && !provider.readOnly && machineOperational) refreshable = try {
                 service.detail(scope, provider.machineId, provider.id).let { it.supportsRateLimitsRefresh && "rate-limits-refresh" !in it.unavailableActions }
             } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { false }
         }
@@ -335,8 +365,10 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
             provider.name,
             quotas,
             offline = machine?.online != true,
-            refresh = if (refreshable && service != null && scope != null && canManage)
-                suspend { service.operation(scope, provider.machineId, provider.id, "rate-limits-refresh", provider.cliType, provider.agentType).success } else null,
+            refresh = if (refreshable && service != null && scope != null && canManage) suspend {
+                cloudRepo?.ensureAwakeForExplicitAction(scope, provider.machineId)
+                service.operation(scope, provider.machineId, provider.id, "rate-limits-refresh", provider.cliType, provider.agentType).success
+            } else null,
             onDismiss = { usageFor = null },
         )
     }
@@ -349,7 +381,21 @@ internal fun AgentSettingsScreen(home: ChatListUiState, service: AgentProviderSe
             title = { Text(stringResource(R.string.settings_agent_delete_title, deletionName)) },
             text = { Text(stringResource(R.string.settings_agent_delete_hint)) },
             confirmButton = {
-                TextButton(enabled = canManage, onClick = { deletion = null; tasks.launch { state?.perform(pending) } }) {
+                TextButton(
+                    enabled = canManage,
+                    onClick = {
+                        deletion = null
+                        val machineId = when (pending) {
+                            is ProviderAction.Delete -> pending.base.machineId
+                            is ProviderAction.DeleteSetup -> pending.setup.machineId
+                            else -> null
+                        }
+                        if (scope != null) {
+                            cloudRepo?.ensureAwakeForExplicitAction(scope, machineId)
+                        }
+                        tasks.launch { state?.perform(pending) }
+                    },
+                ) {
                     Text(stringResource(R.string.settings_agent_delete), color = LodyTheme.colors.dangerDefault)
                 }
             },
@@ -365,6 +411,8 @@ private fun AgentListScreen(
     state: AgentSettingsState?,
     home: ChatListUiState,
     machine: ProviderMachine?,
+    cloudInfoMap: Map<String, CloudMachineDisplayInfo>,
+    readyCloudIds: Set<String>,
     canChange: Boolean,
     onBack: () -> Unit,
     onSelectMachine: (String) -> Unit,
@@ -402,15 +450,6 @@ private fun AgentListScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(LodySpacing.lg),
         ) {
-            if (state?.busy == true) {
-                item(key = "progress") {
-                    LinearProgressIndicator(
-                        Modifier.fillMaxWidth().padding(horizontal = LodyLayout.screenPaddingX).clip(RoundedCornerShape(LodyRadius.full)),
-                        color = colors.accentFg,
-                        trackColor = colors.fillTertiary,
-                    )
-                }
-            }
             if (state?.error != null) {
                 item(key = "error") {
                     Text(providerError(state.error), Modifier.padding(horizontal = LodyLayout.screenPaddingX), style = LodyTheme.typography.footnote, color = colors.dangerDefault)
@@ -450,10 +489,22 @@ private fun AgentListScreen(
                         items(machines, key = { "chip-${it.id}" }) { item ->
                             MachineChip(
                                 machine = item,
+                                cloudInfo = cloudInfoMap[item.id],
                                 selected = item.id == machine.id,
                                 onClick = { onSelectMachine(item.id) },
                             )
                         }
+                    }
+                }
+
+                val machineCloudInfo = cloudInfoMap[machine.id]
+                if (machineCloudInfo != null && machineCloudInfo.displayState != CloudMachineDisplayState.AWAKE) {
+                    item(key = "cloud-waking-hint") {
+                        LodyFormNotice(
+                            lines = listOf(stringResource(R.string.cloud_machines_waking_agent_config_hint)),
+                            tone = LodyNoticeTone.Warning,
+                            modifier = Modifier.padding(horizontal = LodyLayout.screenPaddingX),
+                        )
                     }
                 }
 
@@ -471,7 +522,7 @@ private fun AgentListScreen(
                         if (providers.isEmpty()) {
                             ProviderNavRow(
                                 title = stringResource(R.string.settings_agent_empty),
-                                icon = if (machine.readOnly) LodyIcons.Lock else if (machine.online) LodyIcons.Plus else LodyIcons.Machine,
+                                icon = if (machine.readOnly) LodyIcons.Lock else if (machine.id in cloudInfoMap) LodyIcons.Cloud else if (machine.online) LodyIcons.Plus else LodyIcons.Machine,
                                 showChevron = canChange,
                                 enabled = canChange,
                                 onClick = if (canChange) onAdd else null,
@@ -482,10 +533,8 @@ private fun AgentListScreen(
                                     provider = provider,
                                     catalog = data?.catalog.orEmpty(),
                                     quotas = home.snapshot?.agentUsage?.get(machine.id)?.forProvider(provider).orEmpty(),
-                                    subtitle = if (state?.refreshing == provider.id) compactRefreshLine(state.refreshProgress) else null,
-                                    refreshing = state?.refreshing == provider.id,
-                                    actionsEnabled = state?.canManage(machine) == true && !provider.readOnly,
-                                    canDelete = canChange,
+                                    subtitle = if (state?.refreshing == provider.id) refreshLine(state.refreshProgress) else null,
+                                    actions = state?.rowActions(machine, provider, readyCloudIds) ?: ProviderRowActions(false, false, false, false, false),
                                     onEdit = { onEditProvider(provider) },
                                     onUsage = { onUsage(provider) },
                                     onRefresh = { onRefreshProvider(provider) },
@@ -517,12 +566,23 @@ private fun AgentListScreen(
                 }
             }
         }
+        // The row owns probe progress. Other reads and writes use the gap below the header
+        // so the subsequent list reload cannot push the provider buttons down.
+        if (state?.busy == true && state.refreshing == null) {
+            LinearProgressIndicator(
+                Modifier.fillMaxWidth().padding(top = padding.calculateTopPadding())
+                    .padding(horizontal = LodyLayout.screenPaddingX).clip(RoundedCornerShape(LodyRadius.full)),
+                color = colors.accentFg,
+                trackColor = colors.fillTertiary,
+            )
+        }
     }
 }
 
 @Composable
 private fun MachineChip(
     machine: ProviderMachine,
+    cloudInfo: CloudMachineDisplayInfo? = null,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -530,6 +590,7 @@ private fun MachineChip(
     val bg = if (selected) colors.accentSolid else colors.bgRaised
     val fg = if (selected) colors.textOnAccent else colors.textPrimary
     val subtleFg = if (selected) colors.textOnAccent.copy(alpha = 0.78f) else colors.iconSecondary
+    val online = cloudInfo?.let { it.displayState == CloudMachineDisplayState.AWAKE } ?: machine.online
     Row(
         Modifier
             .height(36.dp)
@@ -540,8 +601,8 @@ private fun MachineChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
     ) {
-        PresenceDot(machine.online)
-        Icon(machineIcon(machine), null, Modifier.size(14.dp), tint = subtleFg)
+        PresenceDot(online)
+        Icon(if (cloudInfo != null) LodyIcons.Cloud else machineIcon(machine), null, Modifier.size(14.dp), tint = subtleFg)
         Text(
             machine.name.ifBlank { machine.id },
             style = LodyTheme.typography.footnote.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
@@ -604,11 +665,6 @@ private fun SetupRow(
     }
 }
 
-@Composable
-private fun compactRefreshLine(progress: RuntimeEvent.ProviderRefreshProgress?): String =
-    if (progress == null) stringResource(R.string.settings_agent_refreshing)
-    else "${progress.index}/${progress.total} · ${progress.modelName}"
-
 /** "Reading options for <model> (3/40)" while a refresh reads models; "Refreshing…" before the first. */
 @Composable
 internal fun refreshLine(progress: RuntimeEvent.ProviderRefreshProgress?): String =
@@ -657,16 +713,14 @@ internal fun providerError(code: String?): String = stringResource(when (code) {
     else -> R.string.settings_agent_write_unknown
 })
 
-/** Rounded brand mark, name, compact kind/progress & quota strip, plus disclosure chevron & overflow menu. */
+/** Rounded brand mark, name, kind/progress & quota strip, then refresh, the overflow menu and the disclosure chevron. */
 @Composable
 private fun ProviderRow(
     provider: AgentProvider,
     catalog: List<ProviderCatalogEntry>,
     quotas: List<UsageQuota>,
     subtitle: String?,
-    refreshing: Boolean,
-    actionsEnabled: Boolean,
-    canDelete: Boolean,
+    actions: ProviderRowActions,
     onEdit: () -> Unit,
     onUsage: () -> Unit,
     onRefresh: () -> Unit,
@@ -678,11 +732,10 @@ private fun ProviderRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = LodySize.listRowTwoLine)
             .clickable(role = Role.Button, onClick = onEdit)
-            .padding(start = LodySpacing.lg, end = LodySpacing.sm, top = LodySpacing.md, bottom = LodySpacing.md),
+            .padding(start = LodySpacing.lg, end = LodySpacing.sm)
+            .padding(vertical = LodySpacing.md / 2),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
     ) {
         Box(
             Modifier
@@ -693,32 +746,54 @@ private fun ProviderRow(
         ) {
             AgentMark(provider.cliType, provider.agentType, colors.textPrimary, Modifier.size(20.dp))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs)) {
-            Text(provider.name, style = LodyTheme.typography.body, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val meta = subtitle ?: kind
-            if (!meta.isNullOrBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
-                    if (refreshing) {
-                        CircularProgressIndicator(Modifier.size(12.dp), color = colors.accentFg, strokeWidth = 1.5.dp)
-                    }
-                    Text(meta, style = LodyTheme.typography.footnote, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(start = LodySpacing.md, end = LodySpacing.xs)) {
+            // Reserve the same space above any quota strip for the idle and progress states.
+            Column(
+                Modifier.heightIn(min = LodySize.listRowTwoLine),
+                verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs, Alignment.CenterVertically),
+            ) {
+                Text(provider.name, style = LodyTheme.typography.body, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val meta = subtitle ?: kind
+                if (!meta.isNullOrBlank()) {
+                    Text(
+                        meta,
+                        style = LodyTheme.typography.footnote.copy(lineBreak = LineBreak.Heading),
+                        color = colors.textSecondary,
+                        maxLines = if (subtitle == null) 1 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
             if (quotas.isNotEmpty()) {
                 ProviderQuotaLine(quotas, onClick = onUsage)
             }
         }
-        if (actionsEnabled) {
-            Box {
-                IconButton(onClick = { menu = true }) {
-                    Icon(LodyIcons.More, stringResource(R.string.settings_agent_more), Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary)
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_refresh_models)) }, onClick = { menu = false; onRefresh() })
-                    if (canDelete) DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_delete), color = colors.dangerDefault) }, onClick = { menu = false; onDelete() })
+        if (actions.refreshVisible) {
+            // Same quiet trailing style as "…"; while this provider refreshes the glyph turns into
+            // progress and the secondary line names the model being read.
+            IconButton(enabled = actions.refreshEnabled, onClick = onRefresh) {
+                if (actions.refreshing) {
+                    CircularProgressIndicator(Modifier.size(LodyIconSize.sm), color = colors.iconSecondary, strokeWidth = 1.5.dp)
+                } else {
+                    Icon(
+                        LodyIcons.Refresh,
+                        stringResource(R.string.settings_agent_refresh_models),
+                        Modifier.size(LodyIconSize.sm),
+                        tint = if (actions.refreshEnabled) colors.iconSecondary else colors.iconTertiary,
+                    )
                 }
             }
         }
-        Icon(LodyIcons.Forward, null, Modifier.padding(end = LodySpacing.sm).size(LodyIconSize.sm), tint = colors.iconTertiary)
+        if (actions.menuVisible) {
+            Box {
+                IconButton(enabled = actions.menuEnabled, onClick = { menu = true }) {
+                    Icon(LodyIcons.More, stringResource(R.string.settings_agent_more), Modifier.size(LodyIconSize.sm), tint = if (actions.menuEnabled) colors.iconSecondary else colors.iconTertiary)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_delete), color = colors.dangerDefault) }, onClick = { menu = false; onDelete() })
+                }
+            }
+        }
+        Icon(LodyIcons.Forward, null, Modifier.padding(horizontal = LodySpacing.sm).size(LodyIconSize.sm), tint = colors.iconTertiary)
     }
 }

@@ -12,7 +12,8 @@ data class ProviderMachine(
     /** Agents live on the machine, so changing them also needs the machine to accept the request. */
     val canChange: Boolean get() = canManage && agentBlock == null
 }
-data class AgentProvider(val id: String, val machineId: String, val name: String, val prompt: String, val cliType: String, val agentType: String, val command: String, val args: List<String>, val readOnly: Boolean)
+/** [needsReview]: left from before the machine owned its Agents; it refuses to run (or refresh) them until reviewed. */
+data class AgentProvider(val id: String, val machineId: String, val name: String, val prompt: String, val cliType: String, val agentType: String, val command: String, val args: List<String>, val readOnly: Boolean, val needsReview: Boolean = false)
 data class ProviderSetup(val id: String, val machineId: String, val name: String, val agentType: String, val status: String, val attempt: Int, val canRetry: Boolean, val canDelete: Boolean, val failureCode: String?)
 data class ProviderCatalogEntry(val id: String, val name: String, val cliType: String, val agentType: String, val presetId: String? = null)
 data class AgentProviders(val machines: List<ProviderMachine>, val providers: List<AgentProvider>, val setups: List<ProviderSetup>, val catalog: List<ProviderCatalogEntry>, val authRequired: Boolean = false, val presets: List<ProviderPreset> = emptyList())

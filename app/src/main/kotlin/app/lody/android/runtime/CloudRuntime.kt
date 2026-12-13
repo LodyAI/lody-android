@@ -193,6 +193,8 @@ sealed interface RuntimeCommand {
         val sourceSessionId: String,
         val sourceTurnId: String,
         val targetSessionId: String? = null,
+        val destination: ForkDestination = ForkDestination.Shared,
+        val acknowledgeDirtySource: Boolean = false,
     ) : RuntimeCommand
     /** The workspace's schedules and the zones their rules are authored in. Read only. */
     data object ListSchedules : RuntimeCommand
@@ -367,6 +369,23 @@ sealed interface GeneratedSessionTitleResult {
     data class Ready(val title: String) : GeneratedSessionTitleResult
     data class Failed(val code: GenerateSessionTitleErrorCode, val message: String? = null) : GeneratedSessionTitleResult
 }
+/** Target placement for a native session fork (`forkSession`). */
+enum class ForkDestination(val wire: String) {
+    Shared("shared"),
+    NewWorktree("new_worktree"),
+}
+
+/** Structured confirmation reason returned by `forkSession` before creating a new worktree. */
+enum class ForkConfirmationReason(val wire: String) {
+    SourceWorktreeDirty("source_worktree_dirty"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): ForkConfirmationReason? =
+            entries.firstOrNull { it.wire == raw }
+    }
+}
+
 /** Structured rejection reason returned by `forkSession`. */
 enum class ForkRejectReason(val wire: String) {
     UnsupportedProvider("unsupported_provider"),
@@ -374,6 +393,8 @@ enum class ForkRejectReason(val wire: String) {
     ReadOnly("read_only"),
     TurnUnavailable("turn_unavailable"),
     NotReady("not_ready"),
+    WorktreeUnavailable("worktree_unavailable"),
+    WorktreeFailed("worktree_failed"),
     ;
 
     companion object {
@@ -384,8 +405,9 @@ enum class ForkRejectReason(val wire: String) {
 
 /** Outcome of `forkSession` read or send. */
 sealed interface ForkSessionResult {
-    data object Ready : ForkSessionResult
+    data class Ready(val worktreeAvailable: Boolean = false) : ForkSessionResult
     data object Created : ForkSessionResult
+    data class ConfirmationRequired(val reason: ForkConfirmationReason) : ForkSessionResult
     data class Rejected(val reason: ForkRejectReason) : ForkSessionResult
     data object Unknown : ForkSessionResult
 }

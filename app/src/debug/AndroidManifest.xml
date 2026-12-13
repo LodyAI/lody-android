@@ -14,6 +14,8 @@
         <activity android:name="app.lody.android.diagnostics.RuntimeDetailsActivity" android:exported="false" />
         <activity android:name="app.lody.android.diagnostics.ChatStreamProbeActivity" android:exported="true" android:label="Chat stream probe" android:windowSoftInputMode="adjustResize">
         </activity>
+        <activity android:name="app.lody.android.diagnostics.ChatFindProbeActivity" android:exported="true" android:label="Chat find probe" android:windowSoftInputMode="adjustResize">
+        </activity>
         <activity android:name="app.lody.android.diagnostics.SyntaxThemeProbeActivity" android:exported="true" android:label="Syntax themes">
         </activity>
         <activity android:name="app.lody.android.diagnostics.MarkdownStylesProbeActivity" android:exported="true" android:label="Markdown styles">

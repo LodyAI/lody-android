@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -135,6 +136,11 @@ private fun PlanCard(
     val shape = RoundedCornerShape(LodyRadius.xl)
     val activeHighlight = LocalQuoteHighlightKey.current
     val bounds = LocalQuoteSubBlockBounds.current
+    val findState = LocalTranscriptFindState.current
+    val findExpandPlanKey = LocalFindExpandPlanKey.current
+    val isFindActiveRow = findState?.activeMatch?.scrollRowKey == stateKey
+    val findSnap = findExpandPlanKey == stateKey || isFindActiveRow
+    val findRowAnchor = if (isFindActiveRow) remember(stateKey) { FindRowAnchor() } else null
     val cardHighlighted = activeHighlight == stateKey
     val hasPartHighlight = activeHighlight?.startsWith("$stateKey#") == true
     val cardHighlightTint by animateColorAsState(
@@ -143,8 +149,11 @@ private fun PlanCard(
         label = "quoteHighlightPlan",
     )
     var cardCoords by remember(stateKey, hasPartHighlight) { mutableStateOf<LayoutCoordinates?>(null) }
-    val trackCard = if (hasPartHighlight && bounds != null) {
-        Modifier.onGloballyPositioned { cardCoords = it }
+    val trackCard = if ((hasPartHighlight && bounds != null) || findRowAnchor != null) {
+        Modifier.onGloballyPositioned { coords ->
+            if (hasPartHighlight && bounds != null) cardCoords = coords
+            findRowAnchor?.coords = coords
+        }
     } else {
         Modifier
     }
@@ -156,6 +165,7 @@ private fun PlanCard(
     val togglable = overflows || expanded
     val state = stringResource(if (expanded) R.string.home_tree_expanded else R.string.home_tree_collapsed)
     val angle by animateFloatAsState(if (expanded) 0f else -90f, label = "plan-chevron")
+    val cardContent: @Composable () -> Unit = {
     Column(
         modifier
             .fillMaxWidth()
@@ -165,7 +175,7 @@ private fun PlanCard(
             .background(colors.bgRaised, shape)
             .background(cardHighlightTint, shape)
             .border(LodyStroke.default, colors.borderSubtle, shape)
-            .animateContentSize(animationSpec = if (cardHighlighted || hasPartHighlight) snap() else spring()),
+            .animateContentSize(animationSpec = if (cardHighlighted || hasPartHighlight || findSnap) snap() else spring()),
     ) {
         Row(
             Modifier
@@ -224,7 +234,7 @@ private fun PlanCard(
                                     .then(trackPart)
                                     .padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)
                                     .background(partHighlightTint, RoundedCornerShape(LodyRadius.sm)),
-                            ) { MarkdownBlock(text) }
+                            ) { MarkdownBlock(text, findBlockKey = partKey) }
                         }
                     }
                 }
@@ -244,6 +254,12 @@ private fun PlanCard(
             Box(Modifier.fillMaxWidth().height(LodyStroke.default).background(colors.borderSubtle))
             Box(Modifier.fillMaxWidth().padding(LodySpacing.md)) { it() }
         }
+    }
+    }
+    if (findRowAnchor != null) {
+        CompositionLocalProvider(LocalFindRowAnchor provides findRowAnchor, content = cardContent)
+    } else {
+        cardContent()
     }
 }
 

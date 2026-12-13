@@ -150,7 +150,11 @@ private fun UsageSharingPreference(accountId: String) {
     }
     LaunchedEffect(accountId) { sync(null) }
     SettingsLine(stringResource(R.string.preferences_usage_sharing), LodyIcons.Info,
-        subtitle = if (failed) stringResource(R.string.preferences_sharing_retry) else null,
+        subtitle = when {
+            failed -> stringResource(R.string.preferences_sharing_retry)
+            app.telemetry.hasCrashReports -> stringResource(R.string.preferences_crash_reports)
+            else -> null
+        },
         onClick = if (failed) ({ scope.launch { sync(null) }; Unit }) else null,
         trailing = { enabled?.let { value -> Switch(checked = value, enabled = !busy, onCheckedChange = { scope.launch { sync(it) } }) } })
 }

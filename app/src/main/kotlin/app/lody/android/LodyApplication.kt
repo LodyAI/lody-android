@@ -49,6 +49,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -76,6 +77,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         private set
     lateinit var creation: app.lody.android.create.CreationService
     internal lateinit var workspaceModePins: WorkspaceModePins
+    internal lateinit var cloudMachines: app.lody.android.cloud.CloudMachinesRepository
         private set
     internal lateinit var kekCustody: AndroidKeystoreKekCustody
         private set
@@ -151,14 +153,8 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
     private lateinit var memberCache: WorkspaceMemberStore
     private val machineRequestTokens by lazy { app.lody.android.cloud.MachineRequestTokens() }
     internal val convexCloud by lazy { app.lody.android.cloud.ConvexCloud() }
-    internal val machinePairing by lazy {
-        app.lody.android.cloud.MachinePairing(
-            account, app.lody.android.cloud.MachinePairingCloud(convexCloud),
-            awaitForeground = {
-                ProcessLifecycleOwner.get().lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
-            },
-        )
-    }
+    internal lateinit var machinePairing: app.lody.android.home.HomeMachinePairingOwner
+        private set
     internal val workspaceBilling by lazy { app.lody.android.cloud.WorkspaceBilling(convexCloud) }
 
     /**
@@ -267,6 +263,9 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             repositoryLoader = { scope ->
                 account.withVerifiedAccount(scope) { token -> branches.repositories(token, scope.workspaceId) }
             },
+            cloudMachinesProvider = {
+                if (::cloudMachines.isInitialized) cloudMachines else null
+            },
         )
         val writes = app.lody.android.chat.GitHubPullRequestWrites()
         pullRequests = app.lody.android.chat.PullRequestWriter { scope, repo, number, method ->
@@ -322,6 +321,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         )
         val credentialStore = KeystoreCredentialStore(this)
         account = AccountController(CloudAuthHttp(workspaceModePins, OkHttpAuthTransport()), credentialStore, applicationScope, cache) {
+            if (::machinePairing.isInitialized) machinePairing.clear()?.join()
             // D3=3A: lock E2EE runtime on logout / account switch / expired auth; NEVER delete KEK or WorkspaceModePins.
             try { e2eeStore.lockAll("account_changed") } catch (c: CancellationException) { throw c } catch (_: Exception) {}
             try { runtimeOwner.lockE2ee(null, "account_changed") } catch (c: CancellationException) { throw c } catch (_: Exception) {}
@@ -338,6 +338,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             initializedImageLoader?.memoryCache?.clear()
             app.lody.android.home.AIUsageState.clearCache()
             sessionOutbox.clear()
+            if (::cloudMachines.isInitialized) cloudMachines.reset()
             scheduleCache.invalidate()
             if (::todaySnapshots.isInitialized) applicationScope.launch { todaySnapshots.clear() }
             previewCache.clearAll()
@@ -358,6 +359,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
         }
         account.onWorkspaceModeDegraded = {
+            if (::cloudMachines.isInitialized) cloudMachines.handleWorkspaceModeChanged()
             if (::liveActivities.isInitialized) liveActivities.onWorkspaceModeDegraded()
             initializedImageLoader?.memoryCache?.clear()
             app.lody.android.images.clearLodyImageCaches(this)
@@ -366,7 +368,13 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         account.browserStore = BrowserAuthStore(KeystoreCredentialStore(this, "browser-auth"))
         account.grantCache = StreamsGrantCache(KeystoreCredentialStore(this, "streams-grant"))
         members = app.lody.android.auth.WorkspaceMembers(cache, account::members)
-        projectAdding = app.lody.android.home.LiveProjectAdding(runtimeOwner, account, app.lody.android.chat.GitHubHttpClient(), applicationScope)
+        projectAdding = app.lody.android.home.LiveProjectAdding(
+            runtimeOwner,
+            account,
+            app.lody.android.chat.GitHubHttpClient(),
+            applicationScope,
+            cloudMachinesProvider = { if (::cloudMachines.isInitialized) cloudMachines else null },
+        )
         schedules = app.lody.android.schedules.RuntimeScheduleService(runtimeOwner, scheduleCache)
         todaySnapshots = app.lody.android.today.AtomicTodaySnapshotStore(this) { workspaceId ->
             workspaceModePins.allowsPlaintextOnlyFeature(workspaceId) &&
@@ -380,6 +388,22 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             store = cache,
             allowEncryptedRuntime = { useRustRuntime() },
         ) { scope, grant -> prepared = scope to grant }
+        val pairing = app.lody.android.cloud.MachinePairing(account, app.lody.android.cloud.MachinePairingCloud(convexCloud))
+        val processState = ProcessLifecycleOwner.get().lifecycle.currentStateFlow
+        machinePairing = app.lody.android.home.HomeMachinePairingOwner(applicationScope, account.state, cloud.state) { scope, visible ->
+            pairing.connect(scope) {
+                combine(visible, processState) { shown, lifecycle -> shown && lifecycle.isAtLeast(Lifecycle.State.STARTED) }.first { it }
+            }
+        }
+        cloudMachines = app.lody.android.cloud.CloudMachinesRepository(
+            account = account,
+            convex = convexCloud,
+            workspaceModePins = workspaceModePins,
+            scope = applicationScope,
+        ).also { repo ->
+            repo.start(runtimeOwner, cloud.state, ProcessLifecycleOwner.get())
+            sessionOutbox.onExplicitMachineSend = repo::ensureAwakeForExplicitAction
+        }
         // Keep the copies a restored pending turn still needs; only unreferenced ones expire.
         SessionAttachmentUploads.pruneStaleImports(this, sessionOutbox.referencedImports())
         notifications = app.lody.android.notifications.PushNotifications(this, account, applicationScope)

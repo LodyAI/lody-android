@@ -41,8 +41,8 @@ class MachinesSettingsTest {
     private fun resolveOne(s: MachinesSnapshot, id: String) = MachinesProjection.resolve(s).single { it.id == id }
 
     @Test
-    fun cloudMachinesAreNeverProjected() {
-        val s = snapshot(
+    fun cloudMachinesAreProjectedWithMetadataAndNoPersonalControls() {
+        val base = snapshot(
             listOf(
                 item("m-own", "Studio Mac", "u1", true),
                 item("m-svc", "Workspace Cloud", "svc_ws_ws1", true, os = "linux"),
@@ -51,12 +51,78 @@ class MachinesSettingsTest {
             ),
             visibility = listOf(
                 MachineVisibilityRecord("m-svc", "svc_ws_ws1", true, 1.0),
-                // Visibility can name the service principal even when the runtime row lost its owner.
                 MachineVisibilityRecord("m-vis", "svc_ws_ws1", true, 1.0),
             ),
         ).let { it.copy(machines = it.machines + item("m-vis", "Hidden By Visibility", "", false)) }
 
-        assertEquals(listOf("m-own"), MachinesProjection.resolve(s).map { it.id })
+        val cloudInfo = mapOf(
+            "m-svc" to app.lody.android.cloud.CloudMachineDisplayInfo(
+                machineId = "m-svc",
+                displayName = "Workspace Cloud",
+                shape = app.lody.android.cloud.CloudMachineShape.M_8,
+                region = "us-east",
+                lifecycleState = app.lody.android.cloud.CloudMachineLifecycleState.READY,
+                powerState = app.lody.android.cloud.CloudMachinePowerState.ASLEEP,
+                displayState = app.lody.android.cloud.CloudMachineDisplayState.ASLEEP,
+                provisionStage = null,
+                lastError = null,
+            ),
+            "m-prov" to app.lody.android.cloud.CloudMachineDisplayInfo(
+                machineId = "m-prov",
+                displayName = "Provisioning Cloud",
+                shape = app.lody.android.cloud.CloudMachineShape.M_4,
+                region = "iad",
+                lifecycleState = app.lody.android.cloud.CloudMachineLifecycleState.PROVISIONING,
+                powerState = app.lody.android.cloud.CloudMachinePowerState.UNKNOWN,
+                displayState = app.lody.android.cloud.CloudMachineDisplayState.PROVISIONING,
+                provisionStage = app.lody.android.cloud.CloudMachineProvisionStage.BOOTING_DAEMON,
+                lastError = null,
+            ),
+            "m-err" to app.lody.android.cloud.CloudMachineDisplayInfo(
+                machineId = "m-err",
+                displayName = "Errored Cloud",
+                shape = app.lody.android.cloud.CloudMachineShape.B_16,
+                region = "sjc",
+                lifecycleState = app.lody.android.cloud.CloudMachineLifecycleState.ERROR,
+                powerState = app.lody.android.cloud.CloudMachinePowerState.UNKNOWN,
+                displayState = app.lody.android.cloud.CloudMachineDisplayState.ERROR,
+                provisionStage = null,
+                lastError = "Provision failed",
+            ),
+        )
+
+        val resolved = MachinesProjection.resolve(base, cloudInfoById = cloudInfo)
+        val byId = resolved.associateBy { it.id }
+
+        assertEquals(
+            setOf("m-own", "m-svc", "m-host", "m-other-svc", "m-vis", "m-prov", "m-err"),
+            byId.keys,
+        )
+        assertFalse(byId.getValue("m-own").isCloud)
+
+        for (cloudId in listOf("m-svc", "m-host", "m-other-svc", "m-vis", "m-prov", "m-err")) {
+            val machine = byId.getValue(cloudId)
+            val perms = MachinePermissions.resolve(machine, base, live = true)
+            assertTrue("$cloudId should be flagged as cloud", machine.isCloud)
+            assertFalse("$cloudId should not allow rename", perms.canRename)
+            assertFalse("$cloudId should not allow share", perms.canShare)
+            assertFalse("$cloudId should not allow ping", perms.canPing)
+            assertFalse("$cloudId should not allow revoke", perms.canRevoke)
+            assertFalse("$cloudId should not allow remove", perms.canRemove)
+        }
+        assertEquals(app.lody.android.cloud.CloudMachineShape.M_8, byId.getValue("m-svc").cloud?.shape)
+        assertEquals(app.lody.android.cloud.CloudMachineDisplayState.PROVISIONING, byId.getValue("m-prov").cloud?.displayState)
+        assertEquals(app.lody.android.cloud.CloudMachineDisplayState.ERROR, byId.getValue("m-err").cloud?.displayState)
+
+        val encryptedSnapshot = base.copy(encrypted = true)
+        assertEquals(
+            listOf("m-own"),
+            MachinesProjection.resolve(encryptedSnapshot, cloudInfoById = cloudInfo).map { it.id },
+        )
+        assertEquals(
+            listOf("m-own"),
+            MachinesProjection.resolve(base, cloudInfoById = cloudInfo, allowCloud = false).map { it.id },
+        )
         assertTrue(MachinesProjection.isCloud(item("x", "x", "u1", true, hostType = "CLOUD"), "u1"))
         assertFalse(MachinesProjection.isCloud(item("x", "x", "u1", true), "u1"))
     }
@@ -196,14 +262,16 @@ class MachinesSettingsTest {
         assertEquals(MachinesSnapshotJson.VERSION, encoded.getInt("version"))
         assertEquals(original, MachinesSnapshotJson.decode(encoded))
 
-        // A v1 row (no version, no member names, a cloud machine) still decodes; the cloud row is filtered later.
+        // A v1 row (no version, no member names, a cloud machine) still decodes and projects with isCloud = true.
         val v1 = JSONObject(encoded.toString()).apply {
             remove("version"); remove("memberNames")
             getJSONArray("machines").put(JSONObject().put("id", "m-cloud").put("name", "Cloud").put("ownerUserId", "svc_ws_ws1").put("hostType", "cloud"))
         }
         val decoded = MachinesSnapshotJson.decode(v1)
         assertNotNull(decoded)
-        assertEquals(listOf("m1"), MachinesProjection.resolve(decoded!!).map { it.id })
+        val v1Resolved = MachinesProjection.resolve(decoded!!)
+        assertEquals(listOf("m1", "m-cloud"), v1Resolved.map { it.id })
+        assertTrue(v1Resolved.first { it.id == "m-cloud" }.isCloud)
 
         assertNull(MachinesSnapshotJson.decode(JSONObject(encoded.toString()).put("version", 99)))
         assertNull(MachinesSnapshotJson.decode(JSONObject().put("machines", "nope")))

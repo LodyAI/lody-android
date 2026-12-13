@@ -274,6 +274,7 @@ internal fun RolesScreen(
                         busy = state.busy,
                         mutating = state.mutating,
                         error = state.writeError,
+                        workspaceId = scope?.workspaceId,
                         onBack = { pop() },
                         onSave = {
                             val (action, preview) = draft.buildSaveAction(userId)

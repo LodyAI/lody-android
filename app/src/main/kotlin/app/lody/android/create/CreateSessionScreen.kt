@@ -112,7 +112,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import app.lody.android.cloud.CloudMachineComposerStrip
+import app.lody.android.cloud.CloudMachineDisplayInfo
+import app.lody.android.cloud.CloudMachineDisplayState
+import app.lody.android.cloud.CloudMachineFormatting
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -333,6 +338,11 @@ fun CreateSessionScreen(
         androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
     ) { addAttachments(it, false) }
     var options by remember(runtimeScope) { mutableStateOf<CreationOptions?>(null) }
+    val cloudRepo = remember(application) { runCatching { application.cloudMachines }.getOrNull() }
+    val cloudInfoMap by remember(cloudRepo, runtimeScope.workspaceId) {
+        cloudRepo?.observeDisplayInfo(runtimeScope.workspaceId) ?: kotlinx.coroutines.flow.emptyFlow()
+    }.collectAsState(initial = emptyMap())
+    var cloudWakeBusy by remember(runtimeScope, target.machineId) { mutableStateOf(false) }
     var targetChosen by remember(runtimeScope) { mutableStateOf(false) }
     var onlineMachines by remember(runtimeScope) { mutableStateOf<Set<String>?>(null) }
     var optionsFresh by remember(runtimeScope) { mutableStateOf(false) }
@@ -508,13 +518,27 @@ fun CreateSessionScreen(
         CreateSessionModel.roleApplied(it, agent?.id, modelId, modeId, effort, optionValues, capability?.reasoningEffortConfigId)
     }
     val permission = capability?.permissionMode(modeId, optionValues)
-    LaunchedEffect(runtimeScope, agent?.id, optionsFresh, capability != null) {
+    val targetCloudAwake = target.machineId?.let { cloudInfoMap[it] }?.let { it.displayState == CloudMachineDisplayState.AWAKE } ?: true
+    LaunchedEffect(runtimeScope, agent?.id, optionsFresh, capability != null, targetCloudAwake) {
         val selected = agent ?: return@LaunchedEffect
-        if (optionsFresh) {
+        if (optionsFresh && targetCloudAwake) {
             try { repository.refreshCapability(runtimeScope, selected.id) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Cached choices remain usable for display. */ }
         }
+    }
+    // "Refresh <agent>" in the Agent options: Settings' refresh for the selected agent, offered
+    // only where Settings offers it (owned, online, reviewed, not read-only).
+    val agentRefresh = remember(repository, runtimeScope) { CreationAgentRefresh(repository, runtimeScope) }
+    LaunchedEffect(agentRefresh) { repository.agentRefreshProgress(runtimeScope).collect(agentRefresh::onProgress) }
+    val machineOnline = optionsFresh && target.machineId?.let { onlineMachines?.contains(it) } == true
+    var refreshableAgents by remember(runtimeScope, target.machineId) { mutableStateOf<Set<String>?>(null) }
+    LaunchedEffect(runtimeScope, target.machineId, machineOnline, runConfig) {
+        val machine = target.machineId
+        if (!runConfig || !machineOnline || machine == null) return@LaunchedEffect
+        try { refreshableAgents = repository.refreshableAgents(runtimeScope, machine) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Unknown keeps the last answer; none hides the action. */ }
     }
     // The shared runtime refuses a GitHub creation without a branch, even for an empty repository.
     val branchReady = when {
@@ -657,6 +681,7 @@ fun CreateSessionScreen(
                 }
                 draftSubmitted = true
                 if (persistDraft) app.lody.android.chat.ComposerDrafts.write(draftContext, runtimeScope, app.lody.android.chat.ComposerDrafts.CREATE, "")
+                cloudRepo?.ensureAwakeForExplicitAction(runtimeScope, chosen.machineId)
                 onSubmit(request.copy(attachments = blocks, previews = picked.map { it.preview() }))
             }
         }
@@ -729,6 +754,7 @@ fun CreateSessionScreen(
                     ContextPanel(catalog, target, onSearchFocus = { searchFocused = it }, open = openContext, onOpenChange = { openContext = it },
                         availableMachines = options?.agents?.map { it.machineId }?.toSet().takeIf { onlineMachines != null },
                         onlineMachines = onlineMachines,
+                        cloudInfoMap = cloudInfoMap,
                         onMoreProjects = { if (!attempted) projectPickerOpen = true },
                         onAddLocalProject = if (projectAdding != null || runCatching { application.projectAdding }.getOrNull() != null) {
                             {
@@ -790,6 +816,32 @@ fun CreateSessionScreen(
                 ?: effort?.withoutDefaultSentinel()?.let { capability?.effortLabel(it) ?: it }
             val displayModeId = permission?.value ?: modeId
             val modeName = permission?.options?.firstOrNull { it.id == permission.value }?.name ?: capability?.modes?.firstOrNull { it.id == modeId }?.name
+            val selectedCloudInfo = target.machineId?.let { cloudInfoMap[it] }
+            val wakeFailedFallback = stringResource(R.string.cloud_machines_compute_wake_failed)
+            if (!coverComposer && selectedCloudInfo != null && selectedCloudInfo.displayState != CloudMachineDisplayState.AWAKE) {
+                CloudMachineComposerStrip(
+                    info = selectedCloudInfo,
+                    wakeBusy = cloudWakeBusy,
+                    onWake = {
+                        val machineId = selectedCloudInfo.machineId
+                        cloudWakeBusy = true
+                        scope.launch {
+                            try {
+                                cloudRepo?.wakeManually(runtimeScope, machineId)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Throwable) {
+                                snackbar.showSnackbar(
+                                    CloudMachineFormatting.mapOperationError(error, resources, wakeFailedFallback),
+                                )
+                            } finally {
+                                cloudWakeBusy = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = LodyLayout.screenPaddingX, vertical = LodySpacing.xs),
+                )
+            }
             // Keep composer state mounted, but place it under the IME during picker search.
             Box(Modifier.graphicsLayer { alpha = if (coverComposer) 0f else 1f }.layout { measurable, constraints ->
                 val child = measurable.measure(constraints)
@@ -1015,6 +1067,24 @@ fun CreateSessionScreen(
                     }
                     runConfig = false
                 },
+                agentRefresh = agent?.takeIf { machineOnline && refreshableAgents?.contains(it.id) == true }?.let { selected ->
+                    val running = agentRefresh.running?.id == selected.id
+                    val outcome = agentRefresh.outcome?.takeIf { it.agentId == selected.id }
+                    RunConfigFooter(
+                        title = stringResource(R.string.create_agent_refresh, selected.name),
+                        // Another agent's refresh also blocks this one; the runtime reads one at a time.
+                        running = agentRefresh.running != null,
+                        status = when {
+                            running -> app.lody.android.home.refreshLine(agentRefresh.progress)
+                            agentRefresh.running != null -> stringResource(R.string.settings_agent_refreshing)
+                            outcome is CreationAgentRefresh.Outcome.Done -> stringResource(R.string.settings_agent_refresh_done)
+                            outcome is CreationAgentRefresh.Outcome.AuthRequired -> stringResource(R.string.settings_agent_auth_required)
+                            outcome is CreationAgentRefresh.Outcome.Failed -> app.lody.android.home.providerError(outcome.code)
+                            else -> null
+                        },
+                        statusIsError = outcome is CreationAgentRefresh.Outcome.AuthRequired || outcome is CreationAgentRefresh.Outcome.Failed,
+                    )
+                },
                 showRole = roles != null && agents.isNotEmpty(),
                 roleItems = roleItems,
                 activeRoleId = activeRole?.role?.id,
@@ -1091,6 +1161,11 @@ fun CreateSessionScreen(
                         runConfigUserEdited = true
                         extraOptionPicks = extraOptionPicks + (action.optionId to action.on)
                     }
+                    ComposerRunConfigAction.RefreshAgent -> agent?.let { selected ->
+                        // The page's scope: closing the sheet does not cancel a refresh that the machine finishes anyway.
+                        cloudRepo?.ensureAwakeForExplicitAction(runtimeScope, selected.machineId)
+                        scope.launch { agentRefresh.refresh(selected)?.let { fresh -> options = fresh } }
+                    }
                 }
             }
         }
@@ -1107,6 +1182,7 @@ private fun ContextPanel(
     onOpenChange: (String?) -> Unit,
     onlineMachines: Set<String>?,
     availableMachines: Set<String>?,
+    cloudInfoMap: Map<String, CloudMachineDisplayInfo> = emptyMap(),
     onMoreProjects: () -> Unit,
     onAddLocalProject: (() -> Unit)? = null,
     onChange: (CreateTarget) -> Unit,
@@ -1119,16 +1195,27 @@ private fun ContextPanel(
     val machineName = machines.firstOrNull { it.first == target.machineId }?.second
     val unavailableMachine = stringResource(R.string.create_machine_no_agents)
     val offlineMachine = stringResource(R.string.home_offline)
+    val selectedCloudInfo = target.machineId?.let { cloudInfoMap[it] }
     PickerCard(
         onSearchFocus = onSearchFocus,
-        icon = machineIcon(catalog, target.machineId),
+        icon = if (selectedCloudInfo != null) LodyIcons.Cloud else machineIcon(catalog, target.machineId),
         title = machineName ?: stringResource(R.string.create_pick_machine),
         placeholder = machineName == null,
         options = if (CreateSessionModel.machineChoosable(catalog)) machines.map { (id, name) ->
-            val offline = onlineMachines != null && id !in onlineMachines
-            val unavailable = availableMachines != null && id !in availableMachines
-            PickerOption(id, name, selected = id == target.machineId, icon = machineIcon(catalog, id),
-                subtitle = if (offline) offlineMachine else if (unavailable) unavailableMachine else "", disabled = offline || unavailable)
+            val cloudInfo = cloudInfoMap[id]
+            val cloudSubtitle = cloudInfo?.let {
+                "${stringResource(CloudMachineFormatting.shapeCompactLabelRes(it.shape))} · ${stringResource(CloudMachineFormatting.displayStateShortLabelRes(it.displayState))}"
+            }
+            val offline = onlineMachines != null && id !in onlineMachines && cloudInfo?.isReadyForNewChat != true
+            val unavailable = availableMachines != null && id !in availableMachines && cloudInfo?.isReadyForNewChat != true
+            PickerOption(
+                id = id,
+                title = name,
+                selected = id == target.machineId,
+                icon = if (cloudInfo != null) LodyIcons.Cloud else machineIcon(catalog, id),
+                subtitle = cloudSubtitle ?: if (offline) offlineMachine else if (unavailable) unavailableMachine else "",
+                disabled = if (cloudInfo != null) !cloudInfo.isReadyForNewChat else (offline || unavailable),
+            )
         } else emptyList(),
         open = open == MACHINE,
         onToggle = { toggle(MACHINE) },

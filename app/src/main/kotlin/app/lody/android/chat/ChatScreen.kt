@@ -81,6 +81,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import app.lody.android.R
 import app.lody.android.auth.Account
+import app.lody.android.cloud.CloudMachineComposerStrip
+import app.lody.android.cloud.CloudMachineDisplayInfo
+import app.lody.android.cloud.CloudMachineDisplayState
+import app.lody.android.cloud.CloudMachineFormatting
 import app.lody.android.designsystem.*
 import app.lody.android.runtime.*
 import app.lody.android.home.AgentMark
@@ -142,6 +146,7 @@ internal data class PreviewMenu(
 internal data class MoreActions(
     val archived: Boolean = false,
     val onWorkspaceChanges: (() -> Unit)? = null,
+    val onFind: (() -> Unit)? = null,
     val onRename: (() -> Unit)? = null,
     val owners: List<OwnerChoice> = emptyList(),
     val onChangeOwner: ((String) -> Unit)? = null,
@@ -212,8 +217,6 @@ private fun MoreMenuItem(
     )
 }
 
-private data class BrowserEmptyDialogState(val stoppedLabel: String? = null)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, context: ChatContext, onBack: () -> Unit, onSelectTab: (String) -> Unit = {}, persistDraft: Boolean = false, statusView: app.lody.android.home.StatusViewService? = null,
@@ -238,6 +241,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back,
     /** Horizontal safe-drawing sides applied to the conversation surface; narrows beside split panes. */
     horizontalInsetsSides: WindowInsetsSides = WindowInsetsSides.Horizontal,
+    /** Optional initial full-text search query (iOS `SessionController(findQuery:)`). */
+    initialFindQuery: String = "",
 ) {
     var status by remember(id, scope) { mutableStateOf("syncing") }
     var liveStatus by remember(id, scope) { mutableStateOf<app.lody.android.runtime.LiveSessionStatus?>(null) }
@@ -707,7 +712,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             val listed = value.agents.any { it.machineId == session.machineId && it.id == session.agentConfigId }
             options = nextComposerOptions(options, value, session.machineId, session.cliType, session.agentType, session.agentConfigId)
             val config = session.agentConfigId
-            if (found == null && !probed && config != null && listed) {
+            val allowCapabilityProbe = runCatching { application.cloudMachines }.getOrNull()
+                ?.isNonAwakeCloudMachine(scope.workspaceId, session.machineId, value.onlineMachineIds) != true
+            if (found == null && !probed && config != null && listed && allowCapabilityProbe) {
                 probed = true
                 launch {
                     try { application.creation.refreshCapability(scope, config) }
@@ -725,6 +732,16 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
     }
     var machineOnline by remember(scope, session?.machineId) { mutableStateOf<Boolean?>(null) }
+    val cloudRepo = remember(application) { runCatching { application.cloudMachines }.getOrNull() }
+    val cloudInfo by remember(cloudRepo, scope.workspaceId, session?.machineId) {
+        val mid = session?.machineId
+        if (cloudRepo != null && !mid.isNullOrEmpty()) {
+            cloudRepo.observeMachineInfo(scope.workspaceId, mid)
+        } else {
+            emptyFlow()
+        }
+    }.collectAsState(initial = null)
+    var cloudWakeBusy by remember(scope, session?.machineId) { mutableStateOf(false) }
     LaunchedEffect(scope, session?.machineId) {
         application.creation.observeOptions(scope).collect { available ->
             machineOnline = available?.onlineMachineIds?.let { session?.machineId in it }
@@ -967,7 +984,27 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             }
         }
     }
-    val resources = LocalContext.current.resources
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    val cloudWakeFallback = stringResource(R.string.cloud_machines_compute_wake_failed)
+    val wakeSessionCloudMachine: () -> Unit = {
+        val mid = session?.machineId
+        if (cloudRepo != null && !mid.isNullOrEmpty()) {
+            cloudWakeBusy = true
+            coroutines.launch {
+                try {
+                    cloudRepo.wakeManually(scope, mid)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    snackbar.showSnackbar(
+                        CloudMachineFormatting.mapOperationError(error, resources, cloudWakeFallback),
+                    )
+                } finally {
+                    cloudWakeBusy = false
+                }
+            }
+        }
+    }
     val markdownCopyStrings = remember(resources) { object : MarkdownCopyStrings {
         override val copied = resources.getString(R.string.session_copy_markdown_copied)
         override fun overBudget(thousands: Int) = resources.getString(R.string.session_copy_markdown_over_budget, thousands)
@@ -1022,6 +1059,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         enabled = status == "live" && canSend && session?.status !in RunningStatuses,
         onOpen = onSelectTab,
         onCopyContextMarkdown = { turnId -> copyConversationMarkdown(throughMessageId = turnId) },
+        onExplicitSend = { cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId) },
     )
     val running = session?.status in RunningStatuses || pending.any { it.delivery == Delivery.Sending || it.delivery == Delivery.Waiting }
     val queuedBehavior = AppPreferences.queuedMessageBehavior(appContext)
@@ -1130,6 +1168,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         if (isDraftTab && onSubmitDraftTab != null) {
             val agentConfigId = resolvedAgentConfigId ?: return
             val parentId = session.parentSessionId ?: return
+            cloudRepo?.ensureAwakeForExplicitAction(scope, session.machineId)
             val baseRequest = CreateRequest(
                 sessionId = id, turnId = turnId, projectId = session.projectId, machineId = session.machineId,
                 agentConfigId = agentConfigId, text = text, branch = null, worktree = false,
@@ -1172,6 +1211,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         // Pictures keep their picked bytes so the waiting bubble draws them before upload ends.
         val shown = files.map { it.preview() }
         val destination = turnSession ?: return
+        cloudRepo?.ensureAwakeForExplicitAction(scope, session.machineId)
         val sendConfig = composerConfig.buildSendConfig(pendingOverride, capability)
         val accepted = application.sessionOutbox.submit(
             SessionOutbox.Record(
@@ -1712,6 +1752,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             is QueueRowAction.SendNow -> {
                 if (!canMutateQueue || queueBusy) return@handle
                 val machineId = session?.machineId ?: return@handle
+                cloudRepo?.ensureAwakeForExplicitAction(scope, machineId)
                 val item = action.item
                 queueBusy = true
                 coroutines.launch {
@@ -1742,6 +1783,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 if (!controlReady || queueBusy) return@handle
                 val turnId = runningTurn ?: return@handle
                 val machineId = session?.machineId ?: return@handle
+                cloudRepo?.ensureAwakeForExplicitAction(scope, machineId)
                 val item = action.item
                 val nativeSteer = capability?.steer == true
                 queueBusy = true
@@ -2049,15 +2091,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var devicePage by remember(scope, id) { mutableStateOf<DevicePlatform?>(null) }
     var simulatorUpgrade by remember(scope, id) { mutableStateOf(false) }
     var emulatorUpgrade by remember(scope, id) { mutableStateOf(false) }
-    var browserEmptyDialog by remember(scope, id) { mutableStateOf<BrowserEmptyDialogState?>(null) }
-    var browserOpen by remember(scope, id) { mutableStateOf(false) }
-    var browserEntry by remember(scope, id) { mutableStateOf(application.previewCache.browser(scope, id)) }
+    var browserEmptyDialog by remember(scope, id) { mutableStateOf(false) }
+    val browserPanel = remember(scope, id) { BrowserPreviewPanel(coroutines, application.previewCache, scope, id) }
     var browserBusy by remember(scope, id) { mutableStateOf(false) }
     var browserCheckJob by remember(scope, id) { mutableStateOf<Job?>(null) }
-    DisposableEffect(scope, id) { onDispose { browserCheckJob?.cancel() } }
+    DisposableEffect(scope, id) { onDispose { browserCheckJob?.cancel(); browserPanel.dispose() } }
     val openDevice: (DevicePlatform) -> Unit = { platform ->
         if (platform == DevicePlatform.IOS && context.machineSimulator == "upgrade-required") { simulatorUpgrade = true }
-        else { devicePage = platform }
+        else {
+            cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId)
+            devicePage = platform
+        }
     }
     val previewTexts = PreviewTexts(
         stringResource(R.string.preview_unsupported), stringResource(R.string.preview_unauthorized), stringResource(R.string.preview_generic),
@@ -2101,42 +2145,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             catch (_: Exception) { entry.linkStatus = BrowserLinkStatus.UNCONFIRMED }
         }
     }
-    val openBrowserPreview: () -> Unit = open@{
-        val cached = application.previewCache.browser(scope, id)
-        if (cached != null && PreviewUrls.origin(cached.url) != null) {
-            browserEntry = cached
-            browserOpen = true
-            verifyCachedBrowser(cached)
-            return@open
-        }
-        if (browserBusy) return@open
-        browserBusy = true
-        coroutines.launch {
-            val message = try {
-                val reply = repository.browserPreview(scope, id, BrowserPreviewAction.CREATE)
-                when {
-                    RemotePreviewPolicy.isBrowserServerStoppedError(reply.error) -> {
-                        browserEmptyDialog = BrowserEmptyDialogState(stoppedLabel = browserCandidate?.label)
-                        null
-                    }
-                    reply.error != null -> previewTexts.error(reply.error, reply.message)
-                    PreviewUrls.origin(reply.url) == null -> previewTexts.generic
-                    else -> {
-                        val entry = application.previewCache.storeBrowser(
-                            scope, id, reply.url!!,
-                            PreviewCache.resolveExpiresAt(reply.expiresAt),
-                            browserCandidate?.label.orEmpty(),
-                        )
-                        entry.linkStatus = BrowserLinkStatus.IDLE
-                        browserEntry = entry
-                        browserOpen = true
-                        null
-                    }
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { previewTexts.failed }
-            finally { browserBusy = false }
-            if (message != null) snackbar.showSnackbar(message)
+    val openBrowserPreview: () -> Unit = {
+        if (!browserBusy) {
+            browserPanel.open(browserCandidate?.label.orEmpty(), verifyCachedBrowser) {
+                cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId)
+                repository.browserPreview(scope, id, BrowserPreviewAction.CREATE)
+            }
         }
     }
     val copyBrowserLink: () -> Unit = copy@{
@@ -2146,7 +2160,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             android.widget.Toast.makeText(appContext, previewCopiedText, android.widget.Toast.LENGTH_SHORT).show()
             return@copy
         }
-        if (browserBusy) return@copy
+        if (browserBusy || browserPanel.connecting) return@copy
+        cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId)
         browserBusy = true
         coroutines.launch {
             val message = try {
@@ -2160,7 +2175,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             PreviewCache.resolveExpiresAt(reply.expiresAt),
                             browserCandidate?.label.orEmpty(),
                         )
-                        browserEntry = entry
                         previewClipboard.setText(androidx.compose.ui.text.AnnotatedString(entry.url))
                         android.widget.Toast.makeText(appContext, previewCopiedText, android.widget.Toast.LENGTH_SHORT).show()
                         null
@@ -2173,8 +2187,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
     }
     val regenerateBrowserPreview: () -> Unit = regen@{
-        val entry = browserEntry ?: application.previewCache.browser(scope, id) ?: return@regen
+        val entry = browserPanel.entry ?: application.previewCache.browser(scope, id) ?: return@regen
         if (browserBusy || entry.linkStatus == BrowserLinkStatus.REGENERATING) return@regen
+        cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId)
         browserCheckJob?.cancel()
         browserBusy = true
         entry.linkStatus = BrowserLinkStatus.REGENERATING
@@ -2208,7 +2223,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
     }
     val stopBrowserPreview: (Boolean) -> Unit = stop@{ stopProcess ->
-        if (browserBusy) return@stop
+        if (browserBusy || browserPanel.connecting) return@stop
         browserCheckJob?.cancel()
         browserBusy = true
         coroutines.launch {
@@ -2218,8 +2233,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     reply.error != null -> previewTexts.error(reply.error, reply.message)
                     else -> {
                         application.previewCache.removeBrowser(scope, id)
-                        browserEntry = null
-                        browserOpen = false
+                        browserPanel.dispose()
                         if (stopProcess) previewTexts.stoppedWithProcess else previewTexts.stopped
                     }
                 }
@@ -2246,7 +2260,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         )
         when (decision) {
             RemotePreviewDecision.OpenBrowser -> openBrowserPreview()
-            RemotePreviewDecision.BrowserEmpty -> browserEmptyDialog = BrowserEmptyDialogState(stoppedLabel = null)
+            RemotePreviewDecision.BrowserEmpty -> browserEmptyDialog = true
             is RemotePreviewDecision.OpenDevice -> openDevice(decision.platform)
             RemotePreviewDecision.RequiresMacOS -> coroutines.launch { snackbar.showSnackbar(previewIosRequiresMacOs) }
             RemotePreviewDecision.OwnerOnly -> coroutines.launch { snackbar.showSnackbar(previewOwnerOnly) }
@@ -2297,31 +2311,23 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         text = { Text(stringResource(R.string.preview_android_upgrade, context.machineName)) },
         confirmButton = { TextButton(onClick = { emulatorUpgrade = false }) { Text(stringResource(R.string.preview_ok)) } },
     )
-    browserEmptyDialog?.let { state ->
+    if (browserEmptyDialog) {
         AlertDialog(
-            onDismissRequest = { browserEmptyDialog = null },
+            onDismissRequest = { browserEmptyDialog = false },
             title = { Text(stringResource(R.string.preview_browser_empty_title)) },
-            text = {
-                Text(
-                    if (!state.stoppedLabel.isNullOrBlank()) {
-                        stringResource(R.string.preview_browser_stopped_message, state.stoppedLabel)
-                    } else {
-                        stringResource(R.string.preview_browser_empty_message)
-                    },
-                )
-            },
+            text = { Text(stringResource(R.string.preview_browser_empty_message)) },
             confirmButton = {
                 TextButton(
                     enabled = canEdit,
                     onClick = {
-                        browserEmptyDialog = null
+                        browserEmptyDialog = false
                         prompt = RemotePreviewPolicy.appendDraftPrompt(prompt, previewBrowserPrompt)
                         runCatching { composerFocusRequester.requestFocus() }
                     },
                 ) { Text(stringResource(R.string.preview_browser_empty_insert)) }
             },
             dismissButton = {
-                TextButton(onClick = { browserEmptyDialog = null }) { Text(stringResource(R.string.preview_cancel)) }
+                TextButton(onClick = { browserEmptyDialog = false }) { Text(stringResource(R.string.preview_cancel)) }
             },
         )
     }
@@ -2330,16 +2336,24 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         val canShutdown = if (platform == DevicePlatform.ANDROID) supportsAndroidShutdown else supportsIosShutdown
         DevicePreviewPage(entry.session, cached = entry, canShutdownDevice = canShutdown) { devicePage = null }
     }
-    if (browserOpen) browserEntry?.let { entry ->
+    if (browserPanel.visible) {
         BrowserPreviewPage(
             label = browserCandidate?.label.orEmpty(),
-            entry = entry,
+            entry = browserPanel.entry,
+            failure = browserPanel.failure,
+            onRetry = openBrowserPreview,
+            onInsert = if (!canEdit) null else ({
+                browserPanel.close()
+                prompt = RemotePreviewPolicy.appendDraftPrompt(prompt, previewBrowserPrompt)
+                runCatching { composerFocusRequester.requestFocus() }
+                Unit
+            }),
             stopping = browserBusy,
             canStopProcess = supportsPreviewStopProcess,
             onRegenerate = regenerateBrowserPreview,
             onStop = stopBrowserPreview,
             onCopy = copyBrowserLink,
-            onClose = { browserOpen = false },
+            onClose = browserPanel::close,
         )
     }
     val prompts = SessionInfoBar.Prompts(
@@ -2360,11 +2374,30 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var sharePreviewOpen by remember(scope, id) { mutableStateOf(false) }
     var shareLoading by remember(scope, id) { mutableStateOf(false) }
     val selectingForShare = shareSelectionData != null
+    val findController = remember(scope, id, initialFindQuery) { ChatFindController(initialFindQuery) }
+    var findBarHeightPx by remember(scope, id) { mutableIntStateOf(0) }
+    LaunchedEffect(findController.open) { if (!findController.open) findBarHeightPx = 0 }
+    LaunchedEffect(isDraftTab, context.session?.isTabClosed) {
+        if (isDraftTab || context.session?.isTabClosed == true) findController.close()
+    }
+    val openFind: () -> Unit = {
+        if (selectingForShare) {
+            sharePreviewOpen = false
+            shareSelectionData = null
+            shareSelectedIds = emptySet()
+        }
+        focusManager.clearFocus()
+        findController.openFind(initialQuery = "", keyboard = true)
+    }
+    val closeFind: () -> Unit = {
+        findController.close()
+        dismissKeyboard()
+    }
     val latestComposerFocused by rememberUpdatedState(composerFocused)
     val latestSelectingForShare by rememberUpdatedState(selectingForShare)
-    val dismissKeyboardOnTap: () -> Unit = remember(dismissKeyboard) {
+    val dismissKeyboardOnTap: () -> Unit = remember(dismissKeyboard, findController) {
         {
-            if (latestComposerFocused && !latestSelectingForShare) {
+            if ((latestComposerFocused || findController.open) && !latestSelectingForShare) {
                 dismissKeyboard()
             }
         }
@@ -2389,6 +2422,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             statusUnavailable = automationState.listError,
         )
     }
+    BackHandler(enabled = findController.open) { closeFind() }
     BackHandler(enabled = selectingForShare && !sharePreviewOpen) {
         shareSelectionData = null
         shareSelectedIds = emptySet()
@@ -2416,6 +2450,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 if (candidates.isEmpty()) {
                     snackbar.showSnackbar(shareEmptyText)
                 } else {
+                    findController.close()
                     focusManager.clearFocus()
                     shareSelectionData = loaded
                     shareSelectedIds = emptySet()
@@ -2485,7 +2520,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             )
             val closedOrDraft = context.session?.isTabClosed == true || creationUnconfirmed || isDraftTab
             val liveStatusLabel = if (closedOrDraft) null else rememberLiveStatusLabel(liveStatus)
-            val top = headerRoom
+            val findBarRoom = if (findController.open) with(density) { findBarHeightPx.toDp() } else LodySpacing.none
+            val top = headerRoom + findBarRoom
             val tabletop = app.lody.android.home.LocalLodyWindowMetrics.current.tabletop
             ScopedTabletopTranscriptBox(
                 tabletop = tabletop,
@@ -2526,6 +2562,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 onForgetPending = if (selectingForShare) null else ({ forgetId = it }),
                                 retryablePendingIds = if (selectingForShare) emptySet() else retryablePendingIds,
                                 onRetryPending = if (selectingForShare) null else ({ inputId ->
+                                    cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId)
                                     val record = outboxRecord
                                     if (record?.turnId == inputId && record.creation != null) {
                                         // The session write is still in doubt; retry that, not a pending input.
@@ -2551,19 +2588,23 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 loadDetail = { entryId, itemId -> repository.detail(scope, id, entryId, itemId) },
                                 loadDiff = { entryId, path -> repository.turnDiff(scope, id, entryId, path) },
                                 meId = context.me?.id,
-                                decideProposal = if (selectingForShare) null else ({ card, accept -> repository.decideProposal(scope, id, card.entryId, card.itemId, accept) }),
+                                decideProposal = if (selectingForShare) null else ({ card, accept ->
+                                    if (accept) cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId)
+                                    repository.decideProposal(scope, id, card.entryId, card.itemId, accept)
+                                }),
                                 inspectProposal = { card -> repository.inspectProposal(scope, id, card.entryId, card.itemId) },
                                 openSchedule = if (selectingForShare) null else onOpenSchedule,
                                 proposalReads = proposalReads + proposalRefresh,
                                 failureActions = failureActions.takeIf { context.session?.isTabClosed != true && !context.readOnly && !selectingForShare },
                                 // An open conversation takes an answer once commands are ready, including during a Roost history reconnect; otherwise the approval just waits.
                                 respondPermission = if (controlReady && context.session?.isTabClosed != true && !selectingForShare) ({ entryId, itemId, requestId, optionId, answers ->
+                                    cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId)
                                     repository.respondPermission(scope, id, entryId, itemId, requestId, optionId, answers)
                                 }) else null,
                                 shareSelection = transcriptShareSelection,
                                 liveStatusLabel = liveStatusLabel,
                                 pendingReplyStartMs = pendingReplyStartMs,
-                                initialUnreadAnchor = enteredUnread,
+                                initialUnreadAnchor = enteredUnread && initialFindQuery.isBlank(),
                                 entriesSynchronized = status == "live",
                                 automationNotes = automationNotes,
                                 automationBusy = automationState.busy,
@@ -2581,6 +2622,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 onAwayFromLatest = onAwayFromLatest,
                                 onPlainTap = dismissKeyboardOnTap,
                                 onBlankTap = dismissKeyboardOnTap,
+                                findController = findController,
                             ) }
                     }
                 }
@@ -2710,6 +2752,14 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                         editingCid = queueEdit?.cid,
                                         steeringId = steeringQueueId,
                                         onAction = handleQueueAction,
+                                    )
+                                }
+                                cloudInfo?.takeIf { it.displayState != CloudMachineDisplayState.AWAKE }?.let { activeCloud ->
+                                    CloudMachineComposerStrip(
+                                        info = activeCloud,
+                                        wakeBusy = cloudWakeBusy,
+                                        onWake = wakeSessionCloudMachine,
+                                        modifier = Modifier.padding(horizontal = LodyLayout.screenPaddingX, vertical = LodySpacing.xs),
                                     )
                                 }
                                 ChatComposer(
@@ -2876,6 +2926,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             val moreActions = MoreActions(
                 archived = context.session?.archived == true,
                 onWorkspaceChanges = if (reviewable) ({ workspaceChangesScope = DiffScope.Branch }) else null,
+                onFind = if (!isDraftTab && context.session?.isTabClosed != true) openFind else null,
                 onRename = if (canManageMore && context.session?.archived != true) ({ renameOpen = true }) else null,
                 owners = owners,
                 onChangeOwner = if (canManageMore && context.session?.archived != true) ({ userId ->
@@ -2922,6 +2973,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             )
             // Drawn after the bottom dock so `ChatHeader` stays above `pageBottomFade()` on cramped viewports.
             ChatHeader(context.title, context.tabs, context.closedTabs, id, false, changingTab, onBack, onSelectTab, createTab, changeTab, context.machineName, machineOnline, loadMachine,
+                cloudInfo = cloudInfo, cloudWakeBusy = cloudWakeBusy, onWakeCloudMachine = wakeSessionCloudMachine,
                 onBrowseFiles = if (!isDraftTab && ProjectFiles.browsable(context.session, creationUnconfirmed)) ({ browsingFiles = true }) else null,
                 previews = previewMenu.takeIf { !isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace },
                 onAutomationSettings = if (automationSupported) ({ automationSettingsOpen = true; automationController.refreshNow(includeSettings = true) }) else null,
@@ -2931,6 +2983,22 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 onAddToToday = triggerAddToToday,
                 actions = moreActions,
                 leadingAction = leadingAction)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = findController.open,
+                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) +
+                    androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(200)),
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)) +
+                    androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(150)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = headerRoom),
+            ) {
+                ChatFindBar(
+                    controller = findController,
+                    onDismiss = closeFind,
+                    modifier = Modifier.onSizeChanged { findBarHeightPx = it.height },
+                )
+            }
             if (creationNotice != null) {
                 Text(creationNotice,
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = top).padding(horizontal = TranscriptMargin),
@@ -3167,6 +3235,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                         composerConfig = composerConfig.edit { it.withOption(action.optionId, action.value) }
                     is app.lody.android.create.ComposerRunConfigAction.ToggleOption ->
                         composerConfig = composerConfig.edit { it.withOption(action.optionId, action.on) }
+                    // The conversation sheet offers no agent refresh.
+                    app.lody.android.create.ComposerRunConfigAction.RefreshAgent -> Unit
                 }
             }
         }
@@ -3467,7 +3537,7 @@ private const val MoreMenuKeyboardWaitMillis = 800L
 
 /** Floating header: title over the tappable machine subtitle, with conditional Tabs and More. */
 @Composable
-internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, onAutomationSettings: (() -> Unit)? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null, actions: MoreActions = MoreActions(), leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back) {
+internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, cloudInfo: CloudMachineDisplayInfo? = null, cloudWakeBusy: Boolean = false, onWakeCloudMachine: (() -> Unit)? = null, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, onAutomationSettings: (() -> Unit)? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null, actions: MoreActions = MoreActions(), leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back) {
     var expanded by remember(currentId) { mutableStateOf(false) }
     var history by remember(currentId) { mutableStateOf(false) }
     var restoringId by remember(currentId) { mutableStateOf<String?>(null) }
@@ -3498,7 +3568,7 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
         }
         Column(Modifier.weight(1f).padding(end = BackButtonVisualInset)) {
             key(currentId) { ConversationTitle(title) }
-            if (machine.isNotBlank()) MachineItem(machine, machineOnline, loadMachine)
+            if (machine.isNotBlank()) MachineItem(machine, machineOnline, loadMachine, cloudInfo, cloudWakeBusy, onWakeCloudMachine)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs), verticalAlignment = Alignment.CenterVertically) {
             Box {
@@ -3596,7 +3666,7 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                         label = "more-parent-dim",
                     )
                     Column(Modifier.fillMaxWidth().alpha(parentAlpha)) {
-                    // iOS `moreMenuElements` order: workspace changes / files / (find) / new Tab /
+                    // iOS `moreMenuElements` order: workspace changes / files / find / new Tab /
                     // closed Tabs / rename / owner / copy / remote preview / Today / share / status /
                     // archive, with Delete alone in the last section as iOS's inline menu. A submenu
                     // opens as a nested panel covering the same header top, as a native `UIMenu` child does.
@@ -3607,6 +3677,11 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                     )
                     if (onBrowseFiles != null) MoreMenuItem(text = { Text(stringResource(R.string.files_title)) },
                         leadingIcon = { LodyMenuIcon(LodyMenuIcons.Folder) }, onClick = { more = false; onBrowseFiles() })
+                    if (actions.onFind != null) MoreMenuItem(
+                        text = { Text(stringResource(R.string.session_action_find)) },
+                        leadingIcon = { LodyMenuIcon(LodyIcons.Search) },
+                        onClick = { more = false; actions.onFind?.invoke() },
+                    )
                     if (!creating && busy == null && !actions.archived) {
                         MoreMenuItem(text = { Text(stringResource(R.string.chat_new_tab)) },
                             leadingIcon = { LodyMenuIcon(LodyMenuIcons.Plus) }, onClick = { more = false; onNewTab() })
@@ -4481,13 +4556,33 @@ internal data class MachinePanelData(
 )
 
 @Composable
-private fun MachineItem(name: String, online: Boolean?, load: suspend () -> MachinePanelData) {
+private fun MachineItem(
+    name: String,
+    online: Boolean?,
+    load: suspend () -> MachinePanelData,
+    cloudInfo: CloudMachineDisplayInfo? = null,
+    cloudWakeBusy: Boolean = false,
+    onWakeCloudMachine: (() -> Unit)? = null,
+) {
     val colors = LodyTheme.colors
     val presentation = machineHeaderPresentation(online)
-    val isWarning = presentation.tone == MachineHeaderTone.Warning
+    val cloudStateLabel = cloudInfo?.let { stringResource(CloudMachineFormatting.displayStateShortLabelRes(it.displayState)) }
+    val cloudLongLabel = cloudInfo?.let { stringResource(CloudMachineFormatting.displayStateLabelRes(it.displayState)) }
+    val isWarning = if (cloudInfo != null) {
+        cloudInfo.displayState == CloudMachineDisplayState.ERROR
+    } else {
+        presentation.tone == MachineHeaderTone.Warning
+    }
+    val headerIcon = when {
+        cloudInfo == null -> presentation.icon
+        cloudInfo.displayState == CloudMachineDisplayState.ERROR -> LodyIcons.Alert
+        cloudInfo.displayState == CloudMachineDisplayState.ASLEEP || cloudInfo.displayState == CloudMachineDisplayState.STOPPING -> LodyIcons.Moon
+        else -> LodyIcons.Cloud
+    }
     val iconTint = if (isWarning) colors.warningDefault else colors.iconSecondary
     val textColor = if (isWarning) colors.warningDefault else colors.textSecondary
-    val statusLabel = stringResource(presentation.statusRes)
+    val statusLabel = cloudStateLabel ?: stringResource(presentation.statusRes)
+    val showStatusSuffix = if (cloudInfo != null) cloudInfo.displayState != CloudMachineDisplayState.AWAKE else presentation.showOfflineSuffix
     var open by remember { mutableStateOf(false) }
     var data by remember(name) { mutableStateOf(MachinePanelData(online = online)) }
     LaunchedEffect(open, name) {
@@ -4509,7 +4604,7 @@ private fun MachineItem(name: String, online: Boolean?, load: suspend () -> Mach
             horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
         ) {
             Icon(
-                presentation.icon,
+                headerIcon,
                 contentDescription = null,
                 tint = iconTint,
                 modifier = Modifier.size(LodyIconSize.sm),
@@ -4522,7 +4617,7 @@ private fun MachineItem(name: String, online: Boolean?, load: suspend () -> Mach
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            if (presentation.showOfflineSuffix) {
+            if (showStatusSuffix) {
                 Text(
                     "· $statusLabel",
                     style = LodyTheme.typography.footnote,
@@ -4535,21 +4630,43 @@ private fun MachineItem(name: String, online: Boolean?, load: suspend () -> Mach
         DropdownMenu(open, onDismissRequest = { open = false }) {
             Column(Modifier.widthIn(max = LodyLayout.readableMaxWidth).padding(LodySpacing.lg), verticalArrangement = Arrangement.spacedBy(LodySpacing.md)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
-                    Icon(LodyIcons.Desktop, contentDescription = null, modifier = Modifier.size(LodyIconSize.md))
+                    Icon(if (cloudInfo != null) LodyIcons.Cloud else LodyIcons.Desktop, contentDescription = null, modifier = Modifier.size(LodyIconSize.md))
                     Text(name, style = LodyTheme.typography.bodyEmphasis, modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val panelPresentation = machineHeaderPresentation(data.online)
+                    val panelStatus = cloudLongLabel ?: stringResource(panelPresentation.statusRes)
+                    val panelWarning = if (cloudInfo != null) cloudInfo.displayState == CloudMachineDisplayState.ERROR else panelPresentation.tone == MachineHeaderTone.Warning
                     Text(
-                        stringResource(panelPresentation.statusRes),
+                        panelStatus,
                         style = LodyTheme.typography.footnote,
-                        color = if (panelPresentation.tone == MachineHeaderTone.Warning) colors.warningDefault else colors.textSecondary,
+                        color = if (panelWarning) colors.warningDefault else colors.textSecondary,
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
-                    val ownerName = data.owner?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.machine_owner_unknown)
-                    app.lody.android.home.Avatar(data.owner?.image, ownerName, LodySize.controlSm)
-                    Text(ownerName, style = LodyTheme.typography.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (cloudInfo != null) {
+                    val specText = stringResource(CloudMachineFormatting.shapeCompactLabelRes(cloudInfo.shape))
+                    val regionText = CloudMachineFormatting.regionDisplayLabel(cloudInfo.region)
+                    val metaLine = listOfNotNull(
+                        stringResource(R.string.cloud_machines_badge_label),
+                        specText,
+                        regionText,
+                    ).joinToString(" · ")
+                    Text(metaLine, style = LodyTheme.typography.subhead, color = colors.textSecondary)
+                    if (cloudInfo.isWakeable && onWakeCloudMachine != null) {
+                        LodyGlassCapsuleButton(
+                            text = stringResource(R.string.cloud_machines_compute_wake_action),
+                            onClick = onWakeCloudMachine,
+                            loading = cloudWakeBusy,
+                            enabled = !cloudWakeBusy,
+                            modifier = Modifier.testTag("chat-machine-panel-wake"),
+                        )
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+                        val ownerName = data.owner?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.machine_owner_unknown)
+                        app.lody.android.home.Avatar(data.owner?.image, ownerName, LodySize.controlSm)
+                        Text(ownerName, style = LodyTheme.typography.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(stringResource(when (data.shared) { true -> R.string.machine_shared; false -> R.string.projects_github_private; null -> R.string.machine_visibility_unknown }), style = LodyTheme.typography.subhead, color = colors.textSecondary)
                 }
-                Text(stringResource(when (data.shared) { true -> R.string.machine_shared; false -> R.string.projects_github_private; null -> R.string.machine_visibility_unknown }), style = LodyTheme.typography.subhead, color = colors.textSecondary)
             }
         }
     }

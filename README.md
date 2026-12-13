@@ -48,6 +48,31 @@ keyboard ownership. These layouts use Android window insets without device-brand
 checks or fixed system-bar heights; HarmonyOS APK compatibility still needs
 validation on the affected device/runtime.
 
+## Nightly crash reporting
+
+Only the Nightly release job passes `-Plody.crashlytics=true`. The release variant
+builds a minimal Google Services client under `app/build` from the four public
+FCM properties below. Firebase initializes before Application, so the local
+diagnostics handler chains to the Firebase handler. Debug, M3E and ordinary
+release builds omit the SDK. FCM auto-registration and Analytics stay off.
+
+The SDK stores JVM and native crashes locally and can capture ANRs on supported
+devices. Its automatic upload is always disabled. On restart, `CrashReports`
+releases the pending batch after verifying the same account and fetching its
+usage-sharing preference, independent of the daily PostHog event. Opt-out,
+logout and mismatched or missing ownership disqualify reports. Full reports can
+contain exception text and paths. Local Diagnostics exports stay separate.
+
+Build with `./gradlew -Plody.crashlytics=true :app:assembleRelease`. For a build
+with native libraries, keep unstripped copies with GNU build IDs under
+`app/src/main/jniLibs/<abi>/`. The Nightly job runs
+`:app:uploadCrashlyticsSymbolFileRelease` with the same properties when those
+inputs exist. No symbols can be recovered from stripped third-party dependencies.
+To verify against an isolated Firebase project, use its four matching properties,
+a signed test build and a synthetic account with sharing enabled. Trigger a test
+failure, restart with that account and inspect the issue and build in Crashlytics.
+Check a second run with sharing off and verify the local export still works.
+
 ## Push notifications
 
 The native app supports OneSignal (default) and direct FCM. Only the backend
@@ -290,6 +315,14 @@ Every entry point also loads the title, Markdown description and first 100 gener
 discussion comments with authors. The two reads use independent verified read
 grants and retry independently. A failed comment read leaves the description and
 actions visible. Open GitHub for further comments and inline code reviews.
+
+### Remote preview
+
+Choose **More → Remote preview → Browser** to open a reported dev server.
+The panel opens while the computer connects. You can retry there or close
+and reopen it while the same request is running. Cached pages open immediately
+and check the link in the background. The [preview rules](docs/rules/previews.md)
+cover device previews and the protocol.
 
 ### Project files
 

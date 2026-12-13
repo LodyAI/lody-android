@@ -1057,6 +1057,13 @@ function publish() {
     publishNow();
   }, delayMs);
 }
+function flushPublish() {
+  if (publishTimer !== undefined) {
+    clearTimeout(publishTimer);
+    publishTimer = undefined;
+  }
+  publishNow();
+}
 function publishNow() {
   const meta = catalogs.get('meta');
   if (!meta) return;
@@ -2234,6 +2241,7 @@ const ctx: RuntimeContext = {
   getGrant,
   broker,
   publish,
+  flushPublish,
   projectMeta(flock) {
     projectMeta(flock);
   },

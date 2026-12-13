@@ -20,7 +20,13 @@ class CreateSessionProbeActivity : ComponentActivity() {
         enableEdgeToEdge()
         val presenceMode = intent.getStringExtra("presence")
         val branchMode = intent.getStringExtra("branches")
+        val refresh = ProviderRefreshFixture()
         val service = object : CreationService {
+            override suspend fun refreshableAgents(scope: RuntimeScope, machineId: String) =
+                if (presenceMode == "refresh" && machineId == "machine") setOf("agent") else emptySet()
+            override fun agentRefreshProgress(scope: RuntimeScope) = refresh.progress
+            override suspend fun refreshAgent(scope: RuntimeScope, machineId: String, agentConfigId: String) =
+                refresh.run(machineId, agentConfigId)
             override suspend fun cachedBranches(scope: RuntimeScope, repo: String) =
                 if (branchMode == "cold") null else BranchCache(BranchPage(listOf("main", "feature/cached"), "main"), "feature/cached")
             override suspend fun branches(scope: RuntimeScope, repo: String, page: Int): BranchPage {
@@ -28,7 +34,19 @@ class CreateSessionProbeActivity : ComponentActivity() {
                 check(branchMode != "failed") { "fixture_offline" }
                 return BranchPage(listOf("main", "feature/cached", "feature/refreshed"), "main")
             }
-            override suspend fun options(scope: RuntimeScope, projectId: String?) = CreationOptions(
+            override suspend fun options(scope: RuntimeScope, projectId: String?) = if (presenceMode == "refresh") {
+                val model = if (refresh.refreshed) "GPT-5.4" else "GPT-5.3-Codex"
+                val effort = if (refresh.refreshed) "high" else "medium"
+                val mode = if (refresh.refreshed) CreationChoice("read-only", "Read only") else CreationChoice("agent-auto-review", "Auto review")
+                CreationOptions(
+                    listOf(CreationAgent("agent", "Codex", "machine", "builtin", "codex"),
+                        CreationAgent("claude", "Claude Code", "machine", "builtin", "claude")),
+                    listOf(CreationCapability("machine", "builtin", "codex", listOf(CreationChoice(model, model)),
+                        listOf(mode), mapOf(model to listOf(effort)), defaultModelId = model, defaultEffort = effort,
+                        modeOption = CreationSelectOption("mode", "Mode", "mode", mode.id, listOf(mode)))),
+                    onlineMachineIds = setOf("machine"),
+                )
+            } else CreationOptions(
                 listOf(CreationAgent("agent", "Fixture assistant", "machine", "builtin", "fixture")),
                 listOf(CreationCapability("machine", "builtin", "fixture", listOf(CreationChoice("model", "Fixture model")), listOf(CreationChoice("auto", "Automatic")), mapOf("model" to listOf("low", "high")))),
                 onlineMachineIds = if (presenceMode == "mixed") setOf("machine", "empty") else null,

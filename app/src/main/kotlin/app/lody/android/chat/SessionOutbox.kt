@@ -57,6 +57,7 @@ class SessionOutbox internal constructor(
     private val create: (suspend (RuntimeScope, CreateRequest) -> CreationReceipt)? = null,
     private val retryPending: (suspend (RuntimeScope, String, String) -> String)? = null,
     private val sleep: suspend (Long) -> Unit = { ms -> delay(ms) },
+    internal var onExplicitMachineSend: ((RuntimeScope, String) -> Unit)? = null,
 ) {
     constructor(
         context: Context,
@@ -68,6 +69,7 @@ class SessionOutbox internal constructor(
         create: (suspend (RuntimeScope, CreateRequest) -> CreationReceipt)? = null,
         retryPending: (suspend (RuntimeScope, String, String) -> String)? = null,
         sleep: suspend (Long) -> Unit = { ms -> delay(ms) },
+        onExplicitMachineSend: ((RuntimeScope, String) -> Unit)? = null,
     ) : this(
         storage = SharedPreferencesOutboxStorage(context, FILE + BackendEnvironment.storageSuffix),
         tasks = tasks,
@@ -78,6 +80,7 @@ class SessionOutbox internal constructor(
         create = create,
         retryPending = retryPending,
         sleep = sleep,
+        onExplicitMachineSend = onExplicitMachineSend,
     )
     data class Foreground(
         val live: Boolean = false,
@@ -256,6 +259,7 @@ class SessionOutbox internal constructor(
         if (existing != null && existing.blocksInput) return false
         clearReconcileState(k)
         put(k, record.copy(phase = "waiting", reason = null))
+        onExplicitMachineSend?.invoke(record.scope, record.machineId)
         schedule()
         return true
     }
@@ -326,6 +330,7 @@ class SessionOutbox internal constructor(
         clearReconcileState(k)
         clearCreationRetryState(k)
         put(k, record)
+        onExplicitMachineSend?.invoke(scope, request.machineId)
         // The chat is already on screen and the foreground epoch may be live; start at once.
         schedule()
     }
@@ -341,6 +346,7 @@ class SessionOutbox internal constructor(
         val listed = catalog.value.snapshot?.sessions?.firstOrNull { it.id == sessionId }
         put(k, if (listed != null) existing.copy(phase = "waiting", creation = null, session = listed, cataloged = true, reason = null)
             else existing.copy(phase = "waiting", reason = null))
+        onExplicitMachineSend?.invoke(scope, existing.machineId)
         schedule()
     }
 
@@ -376,6 +382,7 @@ class SessionOutbox internal constructor(
         clearReconcileState(k)
         clearCreationRetryState(k)
         put(k, existing.copy(phase = "waiting", reason = null))
+        onExplicitMachineSend?.invoke(scope, existing.machineId)
         schedule()
     }
 

@@ -4,6 +4,8 @@ import app.lody.android.BackendEnvironment
 import app.lody.android.auth.AccountController
 import app.lody.android.chat.GitHubHttp
 import app.lody.android.chat.GitHubHttpClient
+import app.lody.android.cloud.CloudMachineDisplayInfo
+import app.lody.android.cloud.CloudMachineDisplayState
 import app.lody.android.runtime.MachineRuntimeAgent
 import app.lody.android.runtime.MachineRuntimeItem
 import app.lody.android.runtime.MachineRuntimeProject
@@ -45,7 +47,7 @@ enum class MachinePresence { ONLINE, OFFLINE, UNKNOWN }
 
 enum class MachineOsKind { MAC, WINDOWS, OTHER }
 
-/** One personal machine as the mobile list and detail show it. Cloud machines never become one. */
+/** One machine (personal or Cloud Compute) as the mobile list and detail show it. */
 data class ResolvedMachine(
     val item: MachineRuntimeItem,
     val ownerUserId: String,
@@ -55,10 +57,12 @@ data class ResolvedMachine(
     /** Own, unshared, in a plaintext multi-member workspace whose visibility loaded: the list's lock. */
     val isPrivate: Boolean,
     val presence: MachinePresence,
+    val isCloud: Boolean = false,
+    val cloud: CloudMachineDisplayInfo? = null,
 ) {
     val id: String get() = item.id
-    val displayName: String get() = item.name.ifBlank { item.id }
-    val isOnline: Boolean get() = presence == MachinePresence.ONLINE
+    val displayName: String get() = cloud?.displayName?.takeIf { it.isNotBlank() } ?: item.name.ifBlank { item.id }
+    val isOnline: Boolean get() = cloud?.let { it.displayState == CloudMachineDisplayState.AWAKE } ?: (presence == MachinePresence.ONLINE)
 
     val osKind: MachineOsKind
         get() = when (item.os.lowercase()) {
@@ -99,6 +103,15 @@ data class MachinePermissions(
 ) {
     companion object {
         fun resolve(machine: ResolvedMachine, snapshot: MachinesSnapshot, live: Boolean): MachinePermissions {
+            if (machine.isCloud) {
+                return MachinePermissions(
+                    canRename = false,
+                    canShare = false,
+                    canPing = false,
+                    canRevoke = false,
+                    canRemove = false,
+                )
+            }
             val own = machine.isOwn && live
             val plaintext = !snapshot.encrypted
             val offline = machine.presence == MachinePresence.OFFLINE
@@ -120,13 +133,40 @@ internal object MachinesProjection {
             ownerUserId.startsWith("svc_ws_") ||
             item.ownerUserId.startsWith("svc_ws_")
 
-    fun resolve(snapshot: MachinesSnapshot): List<ResolvedMachine> {
+    fun resolve(
+        snapshot: MachinesSnapshot,
+        cloudInfoById: Map<String, CloudMachineDisplayInfo> = emptyMap(),
+        allowCloud: Boolean = !snapshot.encrypted,
+    ): List<ResolvedMachine> {
         val visById = snapshot.overlay.visibility.associateBy { it.machineId }
         val separatesPrivate = !snapshot.encrypted && snapshot.overlay.isMultiMember && snapshot.overlay.visibilityLoaded
-        return snapshot.machines.mapNotNull { item ->
+        val cloudEnabled = !snapshot.encrypted && allowCloud
+        val activeCloudById = if (cloudEnabled) cloudInfoById else emptyMap()
+        val fromCatalog = snapshot.machines.mapNotNull { item ->
             val vis = visById[item.id]
             val owner = (vis?.ownerUserId?.takeIf { it.isNotBlank() } ?: item.ownerUserId).trim()
-            if (isCloud(item, owner)) return@mapNotNull null
+            val cloudInfo = activeCloudById[item.id]
+            val cloudMachine = isCloud(item, owner) || cloudInfo != null
+            if (!cloudEnabled && cloudMachine) return@mapNotNull null
+            if (cloudMachine) {
+                return@mapNotNull ResolvedMachine(
+                    item = item,
+                    ownerUserId = owner,
+                    isOwn = false,
+                    ownerDisplayName = null,
+                    sharedWithTeam = vis?.sharedWithTeam ?: true,
+                    isPrivate = false,
+                    presence = when {
+                        cloudInfo != null ->
+                            if (cloudInfo.displayState == CloudMachineDisplayState.AWAKE) MachinePresence.ONLINE else MachinePresence.OFFLINE
+                        !snapshot.presenceLive -> MachinePresence.UNKNOWN
+                        item.online -> MachinePresence.ONLINE
+                        else -> MachinePresence.OFFLINE
+                    },
+                    isCloud = true,
+                    cloud = cloudInfo,
+                )
+            }
             val isOwn = snapshot.userId.isNotEmpty() && owner == snapshot.userId
             val shared = vis?.sharedWithTeam ?: false
             ResolvedMachine(
@@ -143,6 +183,31 @@ internal object MachinesProjection {
                 },
             )
         }
+        val catalogIds = fromCatalog.mapTo(hashSetOf()) { it.id }
+        val placeholders = activeCloudById.values.mapNotNull { info ->
+            if (info.machineId in catalogIds) return@mapNotNull null
+            val syntheticItem = MachineRuntimeItem(
+                id = info.machineId,
+                name = info.displayName,
+                os = "linux",
+                cliVersion = "",
+                ownerUserId = "",
+                hostType = "cloud",
+                online = info.displayState == CloudMachineDisplayState.AWAKE,
+            )
+            ResolvedMachine(
+                item = syntheticItem,
+                ownerUserId = "",
+                isOwn = false,
+                ownerDisplayName = null,
+                sharedWithTeam = true,
+                isPrivate = false,
+                presence = if (info.displayState == CloudMachineDisplayState.AWAKE) MachinePresence.ONLINE else MachinePresence.OFFLINE,
+                isCloud = true,
+                cloud = info,
+            )
+        }
+        return fromCatalog + placeholders
     }
 
     private val order = compareByDescending<ResolvedMachine> { it.isOnline }
@@ -162,6 +227,9 @@ internal object MachinesProjection {
             machine.ownerDisplayName,
             machine.osLabel,
             machine.item.cliVersion,
+            if (machine.isCloud) "cloud" else null,
+            machine.cloud?.shape?.wire,
+            machine.cloud?.region,
         ).any { it.lowercase().contains(needle) }
         return MachineGroups(groups.mine.filter(::matches), groups.teammates.filter(::matches))
     }

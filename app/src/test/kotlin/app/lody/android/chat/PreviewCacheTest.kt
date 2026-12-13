@@ -1,5 +1,6 @@
 package app.lody.android.chat
 
+import app.lody.android.runtime.BrowserPreviewReply
 import app.lody.android.runtime.DeviceCommand
 import app.lody.android.runtime.DeviceControlReply
 import app.lody.android.runtime.DevicePlatform
@@ -7,6 +8,7 @@ import app.lody.android.runtime.DevicePreviewState
 import app.lody.android.runtime.PreviewDevice
 import app.lody.android.runtime.PreviewJson
 import app.lody.android.runtime.RuntimeScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -18,6 +20,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PreviewCacheTest {
@@ -144,5 +149,54 @@ class PreviewCacheTest {
         val unconfirmedReply = PreviewJson.browser(JSONObject().put("error", "timeout").put("message", "timed out"))
         assertEquals("timeout", unconfirmedReply.error)
         assertNull(unconfirmedReply.active)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@OptIn(ExperimentalCoroutinesApi::class)
+class BrowserPreviewPanelTest {
+    private val scopeA = RuntimeScope(accountId = "u1", workspaceId = "w1")
+
+    @Test
+    fun openingDoesNotWaitForTheComputerAndALateLinkNeverReopensThePage() = runTest {
+        val cache = PreviewCache(backgroundScope)
+        val panel = BrowserPreviewPanel(this, cache, scopeA, "s1")
+        val reply = CompletableDeferred<BrowserPreviewReply>()
+        panel.open("localhost:3000", {}) { reply.await() }
+        assertTrue(panel.visible)
+        assertTrue(panel.connecting)
+        assertNull(panel.entry)
+        advanceUntilIdle()
+        panel.close()
+        panel.open("localhost:3000", {}) { error("opening again must join the pending request") }
+        panel.close()
+        val url = "https://fresh-test.trycloudflare.com/app"
+        reply.complete(BrowserPreviewReply(url = url))
+        advanceUntilIdle()
+        assertFalse(panel.visible)
+        assertEquals(url, cache.browser(scopeA, "s1")?.url)
+        panel.open("localhost:3000", { it.linkStatus = BrowserLinkStatus.CHECKING }) { error("already cached") }
+        assertTrue(panel.visible)
+        assertEquals(BrowserLinkStatus.CHECKING, panel.entry?.linkStatus)
+    }
+
+    @Test
+    fun failureStaysInThePanelAndRetryCanRecoverWithoutCachingAnInvalidLink() = runTest {
+        val cache = PreviewCache(backgroundScope)
+        val panel = BrowserPreviewPanel(this, cache, scopeA, "s1")
+        panel.open("localhost:3000", {}) { BrowserPreviewReply(error = "port_not_listening") }
+        advanceUntilIdle()
+        assertTrue(panel.visible)
+        assertEquals("port_not_listening", panel.failure?.error)
+        panel.open("localhost:3000", {}) { BrowserPreviewReply(url = "http://localhost:3000") }
+        advanceUntilIdle()
+        assertNull(cache.browser(scopeA, "s1"))
+        assertNull(panel.entry)
+        val url = "https://fresh-test.trycloudflare.com/app"
+        panel.open("localhost:3000", {}) { BrowserPreviewReply(url = url) }
+        advanceUntilIdle()
+        assertNull(panel.failure)
+        assertEquals(url, panel.entry?.url)
     }
 }

@@ -22,3 +22,7 @@ its rules. These triggers bind callers outside the owning directory as well.
 - Repository identity, PR marks, the new-chat permission face, creation keyboard handling or the conversation Tab panel: read the [cross-platform rules](../docs/rules/cross-platform.md), shared with iOS.
 
 - Keep a pending provider switch bound to its computer through queue promotion. Block submission until the target resolves. Never resume or steer the previous provider.
+
+- For [Nightly crash reporting](README.md#nightly-crash-reporting), keep Crashlytics automatic
+  uploads disabled. Release pending reports only for the same verified account after a fresh
+  usage-sharing check. Never add account identifiers, content or credentials as crash context.
