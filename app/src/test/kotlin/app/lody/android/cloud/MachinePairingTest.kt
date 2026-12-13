@@ -9,17 +9,21 @@ import app.lody.android.auth.CredentialStore
 import app.lody.android.auth.Workspace
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.chat.GitHubHttp
+import app.lody.android.home.HomeOnboardingPairing
 import app.lody.android.runtime.RuntimeScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -71,6 +75,87 @@ class MachinePairingTest {
         assertEquals(listOf("request-1"), transport.cancellations)
     }
 
+    @Test fun leavingDuringCreationAndReturningKeepsTheSameCommandAndResumesPolling() = runTest {
+        val transport = PairingTransport(statuses = listOf("pending", "claimed", "registered"))
+        val create = CompletableDeferred<Unit>()
+        transport.awaitCreate = { create.await() }
+        val guide = guide(transport)
+        guide.enterGuide()
+        runCurrent()
+        guide.leaveGuide()
+        create.complete(Unit)
+        runCurrent()
+        val waiting = guide.state as MachinePairingState.Waiting
+        advanceTimeBy(10_000)
+        assertEquals(0, transport.polls)
+        assertTrue(transport.cancellations.isEmpty())
+
+        guide.enterGuide()
+        runCurrent()
+        assertSame(waiting, guide.state)
+        assertEquals(1, transport.polls)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertSame(MachinePairingState.Claimed, guide.state)
+        guide.leaveGuide()
+        advanceTimeBy(5_000)
+        assertEquals(2, transport.polls)
+        guide.enterGuide()
+        runCurrent()
+        assertSame(MachinePairingState.Connected, guide.state)
+        assertEquals(1, transport.creates)
+        assertTrue(transport.cancellations.isEmpty())
+    }
+
+    @Test fun explicitCancelDuringCreationRevokesTheRequestAndLeavesRegenerationToTheUser() = runTest {
+        val transport = PairingTransport()
+        val create = CompletableDeferred<Unit>()
+        transport.awaitCreate = { create.await() }
+        val guide = guide(transport)
+        guide.enterGuide()
+        runCurrent()
+        guide.dismiss()
+        create.complete(Unit)
+        runCurrent()
+        guide.leaveGuide()
+        guide.enterGuide()
+        runCurrent()
+        assertSame(MachinePairingState.Fallback, guide.state)
+        assertEquals(1, transport.creates)
+        assertEquals(listOf("request-1"), transport.cancellations)
+
+        guide.generate()
+        runCurrent()
+        assertEquals(2, transport.creates)
+        assertTrue(guide.state is MachinePairingState.Waiting)
+    }
+
+    @Test fun aRefreshedDeadlineEndsTheHiddenRequestWithoutStartingAnother() = runTest {
+        val transport = PairingTransport(lifetime = 4_000, statusExpiresAt = 7_000)
+        val guide = guide(transport)
+        guide.enterGuide()
+        runCurrent()
+        assertEquals(7_000L, (guide.state as MachinePairingState.Waiting).expiresAt)
+        guide.leaveGuide()
+        advanceTimeBy(5_000)
+        assertTrue(guide.state is MachinePairingState.Waiting)
+        advanceTimeBy(2_000)
+        runCurrent()
+        guide.enterGuide()
+        runCurrent()
+        assertSame(MachinePairingState.Expired, guide.state)
+        assertEquals(1, transport.creates)
+        assertEquals(1, transport.polls)
+        assertEquals(listOf("request-1"), transport.cancellations)
+    }
+
+    private suspend fun TestScope.guide(transport: PairingTransport): HomeOnboardingPairing {
+        val service = pairing(transport)
+        return HomeOnboardingPairing(scope, backgroundScope) { key, visible ->
+            service.connect(key) { visible.first { it } }
+        }
+    }
+
     @Test fun creationFailureAndEncryptedWorkspacesUseFallback() = runTest {
         val failed = PairingTransport(createStatus = 503)
         assertEquals(listOf(MachinePairingState.Fallback), pairing(failed).connect(scope).toList())
@@ -114,9 +199,11 @@ class MachinePairingTest {
     private class PairingTransport(
         var lifetime: Long = 30 * 60 * 1000L,
         private val createStatus: Int = 200,
+        private val statusExpiresAt: Long? = null,
         statuses: List<String> = emptyList(),
     ) : GitHubHttp {
         val statuses = ArrayDeque(statuses)
+        var polls = 0
         var creates = 0
         var awaitCreate: suspend () -> Unit = {}
         val cancellations = mutableListOf<String>()
@@ -139,8 +226,10 @@ class MachinePairingTest {
                 "${BackendEnvironment.convex}/api/query" -> {
                     val id = assertConvexCall(method, token, body, "machinePairing:getRequest")
                     assertEquals("request-$creates", id)
-                    val status = statuses.removeFirstOrNull() ?: "pending"
-                    200 to """{"status":"success","value":{"status":"$status"}}"""
+                    polls++
+                    val value = JSONObject().put("status", statuses.removeFirstOrNull() ?: "pending")
+                    statusExpiresAt?.let { value.put("expiresAt", it) }
+                    200 to """{"status":"success","value":$value}"""
                 }
                 "${BackendEnvironment.convex}/api/mutation" -> {
                     cancellations += assertConvexCall(method, token, body, "machinePairing:cancelRequest")

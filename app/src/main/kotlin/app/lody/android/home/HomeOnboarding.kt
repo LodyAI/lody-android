@@ -31,9 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,44 +63,9 @@ import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTextButton
 import app.lody.android.designsystem.LodyTheme
-import app.lody.android.runtime.RuntimeScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 
-internal val LocalMachinePairing = staticCompositionLocalOf<((RuntimeScope) -> Flow<MachinePairingState>)?> { null }
-
-@Stable
-internal class HomeOnboardingPairing {
-    var state by mutableStateOf<MachinePairingState>(MachinePairingState.Loading)
-        private set
-    var keepGuide by mutableStateOf(false)
-        private set
-    var running by mutableStateOf(true)
-        private set
-    var attempt by mutableIntStateOf(0)
-        private set
-
-    suspend fun observe(observedAttempt: Int, states: Flow<MachinePairingState>) {
-        states.collect { next ->
-            if (running && observedAttempt == attempt) {
-                if (next is MachinePairingState.Waiting || next == MachinePairingState.Connected) keepGuide = true
-                state = next
-            }
-        }
-    }
-
-    fun generate() {
-        state = MachinePairingState.Loading
-        attempt++
-        running = true
-    }
-
-    fun dismiss() {
-        running = false
-        keepGuide = false
-        state = MachinePairingState.Fallback
-    }
-}
+internal val LocalMachinePairing = staticCompositionLocalOf<HomeOnboardingPairing?> { null }
 
 private enum class Copied { Command, Link }
 
