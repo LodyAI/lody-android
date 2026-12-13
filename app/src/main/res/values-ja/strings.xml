@@ -2267,4 +2267,7 @@
     <string name="automation_auto_delivery_start">開始</string>
     <string name="bar_action_auto_deliver">自動デリバリー</string>
     <string name="session_relations_control_failed">ツリー全体を更新できませんでした。接続を確認してすべてのマシンを更新してから、再試行してください。</string>
+    <string name="create_overview_device">デバイス</string>
+    <string name="create_overview_quota">クォータ</string>
+    <string name="create_overview_used">使用済み</string>
 </resources>

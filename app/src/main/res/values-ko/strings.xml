@@ -2267,4 +2267,7 @@
     <string name="automation_auto_delivery_start">시작</string>
     <string name="bar_action_auto_deliver">자동 전달</string>
     <string name="session_relations_control_failed">전체 트리를 업데이트하지 못했습니다. 연결을 확인하고 모든 머신을 업데이트한 뒤 다시 시도하세요.</string>
+    <string name="create_overview_device">기기</string>
+    <string name="create_overview_quota">한도</string>
+    <string name="create_overview_used">사용됨</string>
 </resources>

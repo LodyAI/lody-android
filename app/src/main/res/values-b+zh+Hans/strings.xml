@@ -2289,4 +2289,7 @@
     <string name="automation_auto_delivery_start">开始</string>
     <string name="bar_action_auto_deliver">自动交付</string>
     <string name="session_relations_control_failed">未能更新整棵对话树，请检查连接并更新所有机器后重试。</string>
+    <string name="create_overview_device">设备</string>
+    <string name="create_overview_quota">额度</string>
+    <string name="create_overview_used">已用</string>
 </resources>

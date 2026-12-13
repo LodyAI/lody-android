@@ -2267,4 +2267,7 @@
     <string name="automation_auto_delivery_start">開始</string>
     <string name="bar_action_auto_deliver">自動交付</string>
     <string name="session_relations_control_failed">無法更新整棵對話樹。請檢查連線並更新所有機器後再試。</string>
+    <string name="create_overview_device">裝置</string>
+    <string name="create_overview_quota">額度</string>
+    <string name="create_overview_used">已用</string>
 </resources>

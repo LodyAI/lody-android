@@ -2324,4 +2324,7 @@
     <string name="automation_auto_delivery_start">Start</string>
     <string name="bar_action_auto_deliver">Auto delivery</string>
     <string name="session_relations_control_failed">Could not update the whole tree. Check the connection and update all machines, then retry.</string>
+    <string name="create_overview_device">Device</string>
+    <string name="create_overview_quota">Quota</string>
+    <string name="create_overview_used">Used</string>
 </resources>

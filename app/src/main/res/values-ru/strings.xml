@@ -2375,4 +2375,7 @@
     <string name="automation_auto_delivery_start">Запустить</string>
     <string name="bar_action_auto_deliver">Автодоставка</string>
     <string name="session_relations_control_failed">Не удалось обновить всё дерево. Проверьте подключение, обновите все машины и повторите попытку.</string>
+    <string name="create_overview_device">Устройство</string>
+    <string name="create_overview_quota">Квота</string>
+    <string name="create_overview_used">Использовано</string>
 </resources>

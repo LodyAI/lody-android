@@ -2337,4 +2337,7 @@
     <string name="automation_auto_delivery_start">Iniciar</string>
     <string name="bar_action_auto_deliver">Entrega automática</string>
     <string name="session_relations_control_failed">No se pudo actualizar todo el árbol. Comprueba la conexión, actualiza todas las máquinas y vuelve a intentarlo.</string>
+    <string name="create_overview_device">Dispositivo</string>
+    <string name="create_overview_quota">Cuota</string>
+    <string name="create_overview_used">Usado</string>
 </resources>

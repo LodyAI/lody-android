@@ -1121,5 +1121,17 @@
       "src/runtime/rpc-secret.ts"
     ],
     "note": "Mirrors SessionMeta.autoDelivery catalog projection and remote sessionAutomation control (list/settings/configure/cancel over machine/automation-control + sealed/X-Wing session/automation-control with automationToken broker) from companion lody-ios changes; selectively mirrors the registerAutomation and nonce-cache reset lines in index.ts and lifecycle.ts while keeping unrelated E2EE Roost hunks outside this snapshot. Dependencies and licenses are unchanged."
+  },
+  "machinePresenceResources": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "976af2e260d66ef64ffac4fcf893591b11b2132e",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/396",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/sync.ts",
+      "src/models/machines.ts",
+      "src/runtime/machine-presence.ts"
+    ],
+    "note": "Mirrors optional machineResources (cp/cc/mu/mt/df/dt) extraction on MachinePresence from companion lody-ios#396 cloud-runtime changes for the New Session machine overview. Dependencies and licenses are unchanged."
   }
 }

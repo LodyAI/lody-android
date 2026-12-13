@@ -1016,6 +1016,19 @@ data class SessionSnapshot(
     val composerTurnKey: String? = null,
     val liveStatus: LiveSessionStatus? = null,
 )
+data class MachineResources(
+    val cp: Int,
+    val cc: Int,
+    val mu: Int,
+    val mt: Int,
+    val df: Int? = null,
+    val dt: Int? = null,
+)
+data class MachinePresenceInfo(
+    val live: Boolean = false,
+    val onlineMachineIds: Set<String> = emptySet(),
+    val machineResources: Map<String, MachineResources> = emptyMap(),
+)
 sealed interface RuntimeEvent {
     data class ProvidersChanged(val machineId: String) : RuntimeEvent
     data object RolesChanged : RuntimeEvent
@@ -1023,6 +1036,7 @@ sealed interface RuntimeEvent {
     data class ProviderProgress(val machineId: String, val id: String, val status: String, val percent: Float?) : RuntimeEvent
     /** A refresh is reading [modelName]'s options, [index] of [total] (1-based). */
     data class ProviderRefreshProgress(val machineId: String, val id: String, val modelName: String, val index: Int, val total: Int) : RuntimeEvent
+    data class PresenceUpdated(val presence: MachinePresenceInfo) : RuntimeEvent
     data class CreationChanged(val key: String = "") : RuntimeEvent
     data class SessionUpdated(val snapshot: SessionSnapshot) : RuntimeEvent
     data class SessionCached(val snapshot: SessionSnapshot) : RuntimeEvent

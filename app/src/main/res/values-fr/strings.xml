@@ -2337,4 +2337,7 @@
     <string name="automation_auto_delivery_start">Démarrer</string>
     <string name="bar_action_auto_deliver">Livraison automatique</string>
     <string name="session_relations_control_failed">Impossible de mettre à jour toute l\'arborescence. Vérifiez la connexion, mettez à jour toutes les machines, puis réessayez.</string>
+    <string name="create_overview_device">Appareil</string>
+    <string name="create_overview_quota">Quota</string>
+    <string name="create_overview_used">Utilisé</string>
 </resources>
