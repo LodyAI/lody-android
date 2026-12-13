@@ -7,7 +7,7 @@ its rules. These triggers bind callers outside the owning directory as well.
 
 - Building, installing, testing on, or taking screenshots from any device or emulator: read [Devices and installation](docs/rules/devices.md).
 - The WebView runtime, its owner and lifecycle, the `CloudRuntime` contract or the vendored runtime snapshot: read [Cloud runtime](docs/rules/runtime.md).
-- For catalog sync, copy only from the same generation’s confirmed revision. Publish and cache a complete revision only after its matching `synced`. Recover gaps with a fresh baseline.
+- For catalog sync, copy only from the same generation’s confirmed revision. Publish and cache a complete revision only after its matching `synced`. Recover gaps with a fresh baseline. Keep copied rows immutable and commit row changes with their order in one SQLite transaction against the last saved revision, since writes can be coalesced.
 - Sign-in, credentials, avatars, native HTTP or the runtime's network gates: read [Authentication and network](docs/rules/auth-network.md).
 - Push registration, providers or notification handling: read [Push notifications](docs/rules/push-notifications.md).
 - The catalog repository, its stores, persistence or connection recovery: read [Catalog cache and recovery](docs/rules/catalog-cache.md).

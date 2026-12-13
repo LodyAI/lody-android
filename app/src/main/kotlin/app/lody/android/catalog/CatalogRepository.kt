@@ -224,7 +224,7 @@ class CatalogRepository(private val account: AccountController, private val owne
         )
        }
        if (persistSnapshots && (!unchanged || mutable.value.cacheFailure)) {
-        scheduleWrite(saved, immediate = mutable.value.cacheFailure || owner.state.value.status.phase == RuntimePhase.SUSPENDED)
+        scheduleWrite(saved, immediate = owner.state.value.status.phase == RuntimePhase.SUSPENDED)
        }
       }
       is RuntimeEvent.SyncFailed -> {
