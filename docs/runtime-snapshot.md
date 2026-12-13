@@ -14,6 +14,10 @@ For Roost, snapshot the generated `src/runtime/upstream-roost.js` and the runtim
 licenses. Keep `vendor/upstream-roost/` and `scripts/build-upstream-roost.mjs` in
 the iOS package, where the iOS asset build verifies the generated module.
 
+The `incrementalCatalog` entry mirrors the companion iOS publisher, channel,
+contract and catalog-specific changes to the runtime entry and generated schema.
+Android consumes the same copy ranges and literal rows in its serial decoder.
+
 For an intentional update:
 
 1. Select and record a reviewed upstream commit. Export `packages/cloud-runtime` from the iOS submodule into a temporary directory using `git -C apps/mobile/ios archive <commit> packages/cloud-runtime` and omit the two Roost authoring paths above.

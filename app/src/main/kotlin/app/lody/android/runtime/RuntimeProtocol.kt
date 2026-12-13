@@ -17,6 +17,27 @@ internal object RuntimeProtocol {
         require(result.size <= 128 && result.all { it.length <= 80 })
         return result
     }
+    fun catalogProject(row: JSONObject) = CatalogJson.project(
+        CatalogProject(row.text("id"), row.text("machineId"), row.text("name"), row.text("rootPath")), row,
+    )
+
+    fun catalogSession(row: JSONObject) = CatalogJson.session(
+        CatalogSession(row.text("id"), row.text("machineId"), row.text("projectId"), row.text("title"),
+            row.text("status"), row.get("archived") as Boolean, row.get("pinned") as Boolean, row.text("createdAt")), row,
+    )
+
+    fun catalogSnapshot(revision: Long, catalog: JSONObject, projects: List<CatalogProject>, sessions: List<CatalogSession>) =
+        CatalogSnapshot(revision, projects, sessions, strings(catalog.getJSONArray("machineIds")),
+            CatalogJson.machineNames(catalog), CatalogJson.machineOs(catalog), ProviderUsageJson.parse(catalog),
+            CatalogJson.machineSimulators(catalog), CatalogJson.machineEmulators(catalog), CatalogJson.machineCapabilities(catalog),
+            StatusViewJson.statusView(catalog.optJSONObject("statusView")), StatusViewJson.pinSections(catalog.optJSONArray("pinSections")))
+
+    fun synced(message: JSONObject): RuntimeEvent.Synced {
+        val count = message.nonnegative("streams")
+        require(count <= Int.MAX_VALUE)
+        return RuntimeEvent.Synced(message.nonnegative("revision"), count.toInt())
+    }
+
     fun event(message: JSONObject): RuntimeEvent? = when (val eventType = message.getString("type")) {
         "agentProvidersChanged" -> RuntimeEvent.ProvidersChanged(message.getString("machineId"))
         "agentRolesChanged" -> RuntimeEvent.RolesChanged
@@ -303,19 +324,13 @@ internal object RuntimeProtocol {
         }
         "catalog" -> {
             val catalog = JSONObject(message.get("catalog") as String)
-            val projects = catalog.getJSONArray("projects").objects().map {
-                CatalogJson.project(CatalogProject(it.text("id"), it.text("machineId"), it.text("name"), it.text("rootPath")), it)
-            }
-            val sessions = catalog.getJSONArray("sessions").objects().map {
-                CatalogJson.session(CatalogSession(it.text("id"), it.text("machineId"), it.text("projectId"), it.text("title"), it.text("status"), it.get("archived") as Boolean, it.get("pinned") as Boolean, it.text("createdAt")), it)
-            }
-            RuntimeEvent.CatalogUpdated(CatalogSnapshot(message.nonnegative("revision"), projects, sessions, strings(catalog.getJSONArray("machineIds")), CatalogJson.machineNames(catalog), CatalogJson.machineOs(catalog), ProviderUsageJson.parse(catalog), CatalogJson.machineSimulators(catalog), CatalogJson.machineEmulators(catalog), CatalogJson.machineCapabilities(catalog),
-                StatusViewJson.statusView(catalog.optJSONObject("statusView")), StatusViewJson.pinSections(catalog.optJSONArray("pinSections"))))
+            RuntimeEvent.CatalogUpdated(catalogSnapshot(
+                message.nonnegative("revision"), catalog,
+                catalog.getJSONArray("projects").objects().map(::catalogProject),
+                catalog.getJSONArray("sessions").objects().map(::catalogSession),
+            ))
         }
-        "synced" -> {
-            val count = message.nonnegative("streams"); require(count <= Int.MAX_VALUE)
-            RuntimeEvent.Synced(message.nonnegative("revision"), count.toInt())
-        }
+        "synced" -> synced(message)
         "syncError" -> {
             val reason = message.optString("reason")
             RuntimeEvent.SyncFailed(if (reason in setOf("catalog_limit", "stream_closed", "stalled_cursor", "network_or_auth")) reason else "sync_failed")
@@ -731,7 +746,7 @@ internal object RuntimeProtocol {
         )
     }
     private fun JSONObject.text(key: String) = get(key) as String
-    private fun JSONObject.nonnegative(key: String): Long {
+    fun JSONObject.nonnegative(key: String): Long {
         val value = get(key)
         require(value is Int || value is Long)
         return (value as Number).toLong().also { require(it >= 0) }

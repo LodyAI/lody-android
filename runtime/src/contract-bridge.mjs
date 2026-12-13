@@ -53,9 +53,10 @@ export function contractBridge(runtime, emit) {
   return true;
  }
  globalThis.androidRuntimeMessage=message;
- const ready=call('hello',{protocol:1,gen:1});
+ const ready=call('hello',{protocol:1,gen:1,catalogDeltas:true});
  const invoke=async(method,payload)=>{await ready;return call(method,payload);};
  return {
+  requestCatalog:()=>invoke('requestCatalog',{}),
   ping:async()=>{await invoke('ping');return true;},
   setActive:async active=>{await invoke('setActive',{active});return true;},
   start:async(workspaceId,userId='',active=false,workspaceReadOnly=false)=>{

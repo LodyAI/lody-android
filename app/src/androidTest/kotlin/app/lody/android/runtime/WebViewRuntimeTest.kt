@@ -75,10 +75,7 @@ class WebViewRuntimeTest {
         main {
             generation = runtime.status.generation
             subscription = runtime.observeEvents { received.add(it); latch.countDown() }
-            val catalog = org.json.JSONObject().put("type", "catalog").put("revision", 1)
-                .put("catalog", """{"projects":[],"sessions":[],"machineIds":[]}""")
-            runtime.request("event", JSONArray().put(catalog)) {}
-            runtime.request("event", JSONArray().put(org.json.JSONObject().put("type", "synced").put("revision", 1).put("streams", 1))) {}
+            runtime.request("requestCatalog") {}
             // Bridge callbacks run on this same executor, after suspension is applied.
             runtime.setActive(false)
         }
