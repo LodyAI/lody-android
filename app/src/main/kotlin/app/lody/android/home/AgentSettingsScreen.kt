@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lody.android.R
@@ -402,15 +403,6 @@ private fun AgentListScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(LodySpacing.lg),
         ) {
-            if (state?.busy == true) {
-                item(key = "progress") {
-                    LinearProgressIndicator(
-                        Modifier.fillMaxWidth().padding(horizontal = LodyLayout.screenPaddingX).clip(RoundedCornerShape(LodyRadius.full)),
-                        color = colors.accentFg,
-                        trackColor = colors.fillTertiary,
-                    )
-                }
-            }
             if (state?.error != null) {
                 item(key = "error") {
                     Text(providerError(state.error), Modifier.padding(horizontal = LodyLayout.screenPaddingX), style = LodyTheme.typography.footnote, color = colors.dangerDefault)
@@ -514,6 +506,16 @@ private fun AgentListScreen(
                     }
                 }
             }
+        }
+        // The row owns probe progress. Other reads and writes use the gap below the header
+        // so the subsequent list reload cannot push the provider buttons down.
+        if (state?.busy == true && state.refreshing == null) {
+            LinearProgressIndicator(
+                Modifier.fillMaxWidth().padding(top = padding.calculateTopPadding())
+                    .padding(horizontal = LodyLayout.screenPaddingX).clip(RoundedCornerShape(LodyRadius.full)),
+                color = colors.accentFg,
+                trackColor = colors.fillTertiary,
+            )
         }
     }
 }
@@ -669,11 +671,10 @@ private fun ProviderRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = LodySize.listRowTwoLine)
             .clickable(role = Role.Button, onClick = onEdit)
-            .padding(start = LodySpacing.lg, end = LodySpacing.sm, top = LodySpacing.md, bottom = LodySpacing.md),
+            .padding(start = LodySpacing.lg, end = LodySpacing.sm)
+            .padding(vertical = LodySpacing.md / 2),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
     ) {
         Box(
             Modifier
@@ -684,12 +685,22 @@ private fun ProviderRow(
         ) {
             AgentMark(provider.cliType, provider.agentType, colors.textPrimary, Modifier.size(20.dp))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs)) {
-            Text(provider.name, style = LodyTheme.typography.body, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val meta = subtitle ?: kind
-            if (!meta.isNullOrBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
-                    Text(meta, style = LodyTheme.typography.footnote, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(start = LodySpacing.md, end = LodySpacing.xs)) {
+            // Reserve the same space above any quota strip for the idle and progress states.
+            Column(
+                Modifier.heightIn(min = LodySize.listRowTwoLine),
+                verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs, Alignment.CenterVertically),
+            ) {
+                Text(provider.name, style = LodyTheme.typography.body, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val meta = subtitle ?: kind
+                if (!meta.isNullOrBlank()) {
+                    Text(
+                        meta,
+                        style = LodyTheme.typography.footnote.copy(lineBreak = LineBreak.Heading),
+                        color = colors.textSecondary,
+                        maxLines = if (subtitle == null) 1 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
             if (quotas.isNotEmpty()) {
@@ -722,6 +733,6 @@ private fun ProviderRow(
                 }
             }
         }
-        Icon(LodyIcons.Forward, null, Modifier.padding(end = LodySpacing.sm).size(LodyIconSize.sm), tint = colors.iconTertiary)
+        Icon(LodyIcons.Forward, null, Modifier.padding(horizontal = LodySpacing.sm).size(LodyIconSize.sm), tint = colors.iconTertiary)
     }
 }

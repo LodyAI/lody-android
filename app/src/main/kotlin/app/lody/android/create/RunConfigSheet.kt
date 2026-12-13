@@ -373,7 +373,7 @@ private fun FooterAction(footer: RunConfigFooter, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = LodySize.listRow)
+            .heightIn(min = LodySize.controlLg)
             .clip(RoundedCornerShape(LodyRadius.md))
             .clickable(enabled = !footer.running, role = Role.Button, onClick = onClick)
             .padding(horizontal = LodySpacing.xs, vertical = LodySpacing.xs),
