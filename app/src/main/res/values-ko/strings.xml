@@ -1345,6 +1345,7 @@
     <plurals name="status_tier_count">
         <item quantity="other">대화 %d개</item>
     </plurals>
+    <string name="preferences_crash_reports">활성화하면 앱을 다시 시작할 때 전체 비정상 종료 보고서를 Firebase Crashlytics로 전송합니다. 예외 메시지와 파일 경로가 포함될 수 있습니다.</string>
     <string name="preferences_usage_sharing">Lody 개선을 위해 앱 사용 데이터 공유</string>
     <string name="preferences_sharing_retry">설정을 확인할 수 없습니다. 탭하여 다시 시도하세요.</string>
     <string name="share_image_action">이미지로 공유…</string>

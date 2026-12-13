@@ -1345,6 +1345,7 @@
     <plurals name="status_tier_count">
         <item quantity="other">%d 個對話</item>
     </plurals>
+    <string name="preferences_crash_reports">開啟後，應用程式會在重新啟動時向 Firebase Crashlytics 傳送完整當機報告，可能包含例外訊息和檔案路徑。</string>
     <string name="preferences_usage_sharing">分享應用程式使用資料，協助改進 Lody</string>
     <string name="preferences_sharing_retry">無法確認設定，點一下重試。</string>
     <string name="share_image_action">分享為圖片…</string>

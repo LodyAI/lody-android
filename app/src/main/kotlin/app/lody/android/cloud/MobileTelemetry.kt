@@ -107,6 +107,7 @@ internal class MobileTelemetryCoordinator(
     private val dayStore: MobileTelemetryDayStore,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val fetchPreference: suspend (accountId: String) -> Boolean,
+    private val crashReports: CrashReports? = null,
     private val sendEvent: suspend (url: String, body: String) -> Boolean,
 ) {
     private val mutex = Mutex()
@@ -116,7 +117,8 @@ internal class MobileTelemetryCoordinator(
     private var inFlightKey: String? = null
 
     suspend fun recordActiveIfAllowed(accountId: String) {
-        val captureUrl = config.captureUrl ?: return
+        val captureUrl = config.captureUrl
+        if (captureUrl == null && crashReports?.needsPreference != true) return
         if (!MobileTelemetryPayload.isValidAccountId(accountId)) return
 
         val timestamp: Long
@@ -132,7 +134,7 @@ internal class MobileTelemetryCoordinator(
             if (preferenceByAccount[accountId] == false) return@withLock null
             val now = nowMs()
             val day = MobileTelemetryPayload.utcDayKey(now)
-            if (dayStore.lastRecordedDay(accountId) == day) return@withLock null
+            if (crashReports?.needsPreference != true && dayStore.lastRecordedDay(accountId) == day) return@withLock null
             val candidate = "$accountId:$day"
             if (inFlightKey == candidate) return@withLock null
             inFlightKey = candidate
@@ -154,14 +156,15 @@ internal class MobileTelemetryCoordinator(
 
             val stillValid = mutex.withLock {
                 if (epoch != capturedEpoch || activeAccountId != accountId) return@withLock false
+                crashReports?.onPreference(accountId, allowed)
                 preferenceByAccount[accountId] = allowed
                 if (!allowed) {
                     dayStore.setLastRecordedDay(accountId, null)
                     return@withLock false
                 }
-                true
+                dayStore.lastRecordedDay(accountId) != today
             }
-            if (!stillValid) return
+            if (!stillValid || captureUrl == null) return
 
             val body = MobileTelemetryPayload.activeEventBody(config, accountId, timestamp) ?: return
             val delivered = try {
@@ -189,6 +192,7 @@ internal class MobileTelemetryCoordinator(
         mutex.withLock {
             epoch += 1
             inFlightKey = null
+            crashReports?.onPreference(accountId, enabled)
             preferenceByAccount[accountId] = enabled
             if (!enabled) dayStore.setLastRecordedDay(accountId, null)
         }
@@ -198,6 +202,7 @@ internal class MobileTelemetryCoordinator(
         mutex.withLock {
             epoch += 1
             inFlightKey = null
+            crashReports?.clearAccount()
             activeAccountId = null
             preferenceByAccount.clear()
             dayStore.clearAll()
@@ -221,7 +226,11 @@ class MobileTelemetry(
         .cookieJar(CookieJar.NO_COOKIES)
         .build()
 
+    private val crashReports = openCrashReports(context) { account.authSnapshot()?.accountId }
+    internal val hasCrashReports get() = crashReports != null
+
     private val coordinator = MobileTelemetryCoordinator(
+        crashReports = crashReports,
         config = MobileTelemetryConfig(
             apiKey = BackendEnvironment.postHogKey,
             host = BackendEnvironment.postHogHost,
@@ -261,13 +270,20 @@ class MobileTelemetry(
         }
     }
 
+    override fun onStop(owner: LifecycleOwner) {
+        crashReports?.onForeground(false)
+    }
+
     override fun onStart(owner: LifecycleOwner) {
+        crashReports?.onForeground(true)
         val state = account.state.value
         val userId = if (state.verified) state.account?.id else null
         if (userId != null) trigger(userId)
     }
 
     fun applyPreference(accountId: String, enabled: Boolean) {
+        val current = account.state.value
+        if (!current.verified || current.account?.id != accountId) return
         activeJob?.cancel()
         activeJob = scope.launch {
             coordinator.applyPreference(accountId, enabled)

@@ -1444,6 +1444,7 @@
         <item quantity="one">%d чат</item>
         <item quantity="other">%d чатов</item>
     </plurals>
+    <string name="preferences_crash_reports">При перезапуске полные отчёты о сбоях отправляются в Firebase Crashlytics. Они могут содержать сообщения об исключениях и пути к файлам.</string>
     <string name="preferences_usage_sharing">Делиться данными об использовании приложения, чтобы помогать улучшать Lody</string>
     <string name="preferences_sharing_retry">Не удалось подтвердить настройку. Нажмите, чтобы повторить.</string>
     <string name="share_image_action">Поделиться как изображение…</string>

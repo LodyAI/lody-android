@@ -1345,6 +1345,7 @@
     <plurals name="status_tier_count">
         <item quantity="other">%d 件の会話</item>
     </plurals>
+    <string name="preferences_crash_reports">有効にすると再起動時に完全なクラッシュレポートを Firebase Crashlytics に送信します。例外メッセージやファイルパスが含まれる場合があります。</string>
     <string name="preferences_usage_sharing">アプリの使用状況データを共有して Lody の改善に協力する</string>
     <string name="preferences_sharing_retry">設定を確認できませんでした。タップして再試行してください。</string>
     <string name="share_image_action">画像として共有…</string>

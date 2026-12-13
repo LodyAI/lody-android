@@ -1,5 +1,7 @@
 package app.lody.android.cloud
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -142,5 +144,120 @@ class MobileTelemetryTest {
         configured.recordActiveIfAllowed("local:synthetic")
         configured.recordActiveIfAllowed("user@example.com")
         assertTrue(sent.isEmpty())
+    }
+
+    private class CrashDevice {
+        var owner: String? = null
+        var batch: String? = null
+        var verified: String? = "alice"
+        val delivered = mutableListOf<String>()
+        var active: Boolean? = null
+
+        fun launch(): CrashReports {
+            val previous = owner
+            owner = null
+            return CrashReports(
+                previousOwner = previous,
+                verifiedAccount = { verified },
+                storeOwner = { owner = it },
+                send = { delivered += checkNotNull(batch); batch = null },
+                discard = { batch = null },
+                context = { active = it },
+            )
+        }
+
+        fun crash() {
+            launch().apply {
+                onPending(false)
+                onPreference("alice", true)
+            }
+            batch = "native crash"
+        }
+    }
+
+    @Test
+    fun releasesPreviousCrashOnlyAfterFreshConsentEvenWhenDailyEventWasAlreadySent() = runTest {
+        val device = CrashDevice()
+        device.crash()
+        val reports = device.launch()
+        reports.onPending(true)
+        val store = InMemoryDayStore()
+        store.setLastRecordedDay("alice", "1970-01-01")
+        var offline = true
+        val coordinator = MobileTelemetryCoordinator(
+            config, store, nowMs = { 1L }, crashReports = reports,
+            fetchPreference = { if (offline) error("offline") else true },
+            sendEvent = { _, _ -> throw AssertionError("duplicate daily event") },
+        )
+        coordinator.recordActiveIfAllowed("alice")
+        assertEquals("native crash", device.batch)
+        assertTrue(device.delivered.isEmpty())
+        offline = false
+        coordinator.recordActiveIfAllowed("alice")
+        coordinator.recordActiveIfAllowed("alice")
+        assertEquals(listOf("native crash"), device.delivered)
+        assertNull(device.batch)
+        assertTrue(device.owner != null && device.owner != "alice")
+        reports.onForeground(true)
+        assertEquals(true, device.active)
+        coordinator.applyPreference("alice", false)
+        reports.onForeground(false)
+        assertEquals(true, device.active)
+        assertNull(device.owner)
+    }
+
+    @Test
+    fun lateFirebaseResultCannotReleaseReportsAfterLogoutOptOutOrSwitch() = runTest {
+        for (action in listOf("logout", "disable", "switch", "teardown")) {
+            val device = CrashDevice()
+            device.crash()
+            val reports = device.launch()
+            val coordinator = MobileTelemetryCoordinator(
+                config.copy(apiKey = ""), InMemoryDayStore(), crashReports = reports,
+                fetchPreference = { true }, sendEvent = { _, _ -> false },
+            )
+            coordinator.recordActiveIfAllowed("alice")
+            when (action) {
+                "teardown" -> device.verified = null
+                "logout" -> coordinator.clear()
+                "disable" -> coordinator.applyPreference("alice", false)
+                "switch" -> coordinator.recordActiveIfAllowed("bob")
+            }
+            reports.onPending(true)
+            coordinator.applyPreference("alice", true)
+            assertTrue(device.delivered.isEmpty())
+            assertNull(device.batch)
+            assertNull(device.owner)
+        }
+    }
+
+    @Test
+    fun latePermissionCannotReviveOldBatchAndUnverifiedLaunchCannotTransferOwnership() = runTest {
+        val device = CrashDevice()
+        device.crash()
+        val reports = device.launch()
+        reports.onPending(true)
+        val started = CompletableDeferred<Unit>()
+        val allowed = CompletableDeferred<Boolean>()
+        val coordinator = MobileTelemetryCoordinator(
+            config, InMemoryDayStore(), crashReports = reports,
+            fetchPreference = { started.complete(Unit); allowed.await() },
+            sendEvent = { _, _ -> false },
+        )
+        val request = launch { coordinator.recordActiveIfAllowed("alice") }
+        started.await()
+        coordinator.clear()
+        allowed.complete(true)
+        request.join()
+        assertNull(device.owner)
+        assertNull(device.batch)
+        device.batch = "unknown crash"
+        device.launch().apply {
+            onPreference("bob", true)
+            onPending(true)
+        }
+        assertTrue(device.delivered.isEmpty())
+        assertNull(device.batch)
+        assertNull(device.owner)
     }
 }

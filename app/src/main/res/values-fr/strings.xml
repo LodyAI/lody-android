@@ -1410,6 +1410,7 @@
         <item quantity="many">%d conversations</item>
         <item quantity="other">%d conversations</item>
     </plurals>
+    <string name="preferences_crash_reports">Au redémarrage, les rapports de plantage complets sont envoyés à Firebase Crashlytics. Ils peuvent contenir des messages d’exception et des chemins de fichiers.</string>
     <string name="preferences_usage_sharing">Partager les données d’utilisation pour améliorer Lody</string>
     <string name="preferences_sharing_retry">Impossible de confirmer le réglage. Appuyez pour réessayer.</string>
     <string name="share_image_action">Partager en image…</string>

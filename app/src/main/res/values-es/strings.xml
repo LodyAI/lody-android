@@ -1410,6 +1410,7 @@
         <item quantity="many">%d conversaciones</item>
         <item quantity="other">%d conversaciones</item>
     </plurals>
+    <string name="preferences_crash_reports">Al reiniciar, se envían informes completos de fallos a Firebase Crashlytics. Pueden incluir mensajes de excepción y rutas de archivos.</string>
     <string name="preferences_usage_sharing">Compartir datos de uso de la app para ayudar a mejorar Lody</string>
     <string name="preferences_sharing_retry">No se pudo confirmar la configuración. Toca para reintentar.</string>
     <string name="share_image_action">Compartir como imagen…</string>
