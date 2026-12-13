@@ -521,9 +521,17 @@ class RuntimeProtocolTest {
   assertEquals(listOf("title"), assistant.files.map { it.path })
  }
  @Test fun forkSessionDecodesStateAndTypedRejectReason() {
-  assertEquals(ForkSessionResult.Ready, RuntimeProtocol.forkSession(JSONObject("""{"state":"ready"}""")))
+  assertEquals(ForkSessionResult.Ready(worktreeAvailable = false), RuntimeProtocol.forkSession(JSONObject("""{"state":"ready"}""")))
+  assertEquals(ForkSessionResult.Ready(worktreeAvailable = true), RuntimeProtocol.forkSession(JSONObject("""{"state":"ready","worktreeAvailable":true}""")))
   assertEquals(ForkSessionResult.Created, RuntimeProtocol.forkSession(JSONObject("""{"state":"created"}""")))
+  assertEquals(
+   ForkSessionResult.ConfirmationRequired(ForkConfirmationReason.SourceWorktreeDirty),
+   RuntimeProtocol.forkSession(JSONObject("""{"state":"confirmation_required","reason":"source_worktree_dirty"}""")),
+  )
+  assertEquals(ForkSessionResult.Unknown, RuntimeProtocol.forkSession(JSONObject("""{"state":"confirmation_required","reason":"unknown_reason"}""")))
   assertEquals(ForkSessionResult.Rejected(ForkRejectReason.UnsupportedProvider), RuntimeProtocol.forkSession(JSONObject("""{"state":"rejected","reason":"unsupported_provider"}""")))
+  assertEquals(ForkSessionResult.Rejected(ForkRejectReason.WorktreeUnavailable), RuntimeProtocol.forkSession(JSONObject("""{"state":"rejected","reason":"worktree_unavailable"}""")))
+  assertEquals(ForkSessionResult.Rejected(ForkRejectReason.WorktreeFailed), RuntimeProtocol.forkSession(JSONObject("""{"state":"rejected","reason":"worktree_failed"}""")))
   assertEquals(ForkSessionResult.Rejected(ForkRejectReason.TurnUnavailable), RuntimeProtocol.forkSession(JSONObject("""{"state":"rejected"}""")))
   assertEquals(ForkSessionResult.Unknown, RuntimeProtocol.forkSession(JSONObject("""{"state":"unknown"}""")))
   assertEquals(ForkSessionResult.Unknown, RuntimeProtocol.forkSession(null))

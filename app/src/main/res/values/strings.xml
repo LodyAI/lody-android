@@ -601,6 +601,14 @@
     <string name="message_fork_read_only">This workspace is read-only, so conversations can\'t be forked here. You can still copy the context as Markdown.</string>
     <string name="message_fork_turn_unavailable">This reply can\'t be forked directly. Copy the context as Markdown to continue in a new conversation.</string>
     <string name="message_fork_syncing">Conversation status is still syncing. Wait a moment to fork, or copy the context as Markdown now.</string>
+    <string name="message_fork_new_worktree">Fork to new worktree</string>
+    <string name="message_fork_new_worktree_hint">Starts a new session in a separate Git worktree from the latest committed HEAD. Uncommitted changes stay here.</string>
+    <string name="message_fork_dirty_title">Uncommitted changes found</string>
+    <string name="message_fork_dirty_description">The new worktree starts from the latest committed HEAD. Uncommitted and untracked files will not be copied.</string>
+    <string name="message_fork_dirty_confirm">Continue from committed HEAD</string>
+    <string name="message_fork_cancel">Cancel</string>
+    <string name="message_fork_worktree_unavailable">This project can\'t be forked into a new Git worktree right now. You can still copy the context as Markdown.</string>
+    <string name="message_fork_worktree_failed">Couldn\'t create the new worktree session. You can copy the context as Markdown to continue in a new conversation.</string>
     <string name="message_unavailable">This action isn\'t available for this message.</string>
     <string name="message_unknown">The result is not yet confirmed. Check the conversation before trying again.</string>
     <string name="message_close">Close</string>

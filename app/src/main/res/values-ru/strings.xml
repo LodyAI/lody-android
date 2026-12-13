@@ -628,6 +628,14 @@
     <string name="message_fork_read_only">Это рабочее пространство доступно только для чтения, поэтому ответвление недоступно. Вы по-прежнему можете скопировать контекст как Markdown.</string>
     <string name="message_fork_turn_unavailable">От этого ответа нельзя ответвить диалог напрямую. Скопируйте контекст как Markdown, чтобы продолжить в новом диалоге.</string>
     <string name="message_fork_syncing">Состояние диалога ещё синхронизируется. Подождите немного для ответвления или скопируйте контекст как Markdown сейчас.</string>
+    <string name="message_fork_new_worktree">Ответвить в новый worktree</string>
+    <string name="message_fork_new_worktree_hint">Запускает новый диалог в отдельном Git worktree от последнего коммита HEAD. Незакоммиченные изменения останутся здесь.</string>
+    <string name="message_fork_dirty_title">Обнаружены незакоммиченные изменения</string>
+    <string name="message_fork_dirty_description">Новый worktree создаётся от последнего коммита HEAD. Незакоммиченные и неотслеживаемые файлы скопированы не будут.</string>
+    <string name="message_fork_dirty_confirm">Продолжить от коммита HEAD</string>
+    <string name="message_fork_cancel">Отмена</string>
+    <string name="message_fork_worktree_unavailable">Этот проект сейчас нельзя ответвить в новый Git worktree. Вы по-прежнему можете скопировать контекст как Markdown.</string>
+    <string name="message_fork_worktree_failed">Не удалось создать новый диалог в worktree. Вы можете скопировать контекст как Markdown, чтобы продолжить в новом диалоге.</string>
     <string name="message_unavailable">Это действие недоступно для данного сообщения.</string>
     <string name="message_unknown">Результат ещё не подтверждён. Проверьте чат, прежде чем повторять попытку.</string>
     <string name="message_close">Закрыть</string>

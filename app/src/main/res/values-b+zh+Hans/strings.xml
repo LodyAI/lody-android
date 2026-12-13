@@ -580,6 +580,14 @@
     <string name="message_fork_read_only">当前工作区为只读权限，无法分叉对话。你仍可复制上下文为 Markdown。</string>
     <string name="message_fork_turn_unavailable">当前回复无法直接分叉。你可以复制上下文为 Markdown，在新对话中继续。</string>
     <string name="message_fork_syncing">对话状态仍在同步中，请稍后再试分叉，或先复制上下文为 Markdown。</string>
+    <string name="message_fork_new_worktree">分叉到新 worktree</string>
+    <string name="message_fork_new_worktree_hint">基于最新提交的 HEAD 在独立的 Git worktree 中开启新对话，未提交的更改会留在当前目录。</string>
+    <string name="message_fork_dirty_title">发现未提交的更改</string>
+    <string name="message_fork_dirty_description">新 worktree 将基于最新提交的 HEAD 创建，未提交和未跟踪的文件不会被复制。</string>
+    <string name="message_fork_dirty_confirm">从已提交的 HEAD 继续</string>
+    <string name="message_fork_cancel">取消</string>
+    <string name="message_fork_worktree_unavailable">当前项目暂时无法分叉到新的 Git worktree。你仍可复制上下文为 Markdown。</string>
+    <string name="message_fork_worktree_failed">无法创建新的 worktree 对话。你可以复制上下文为 Markdown，在新对话中继续。</string>
     <string name="message_unavailable">当前消息暂不支持此操作。</string>
     <string name="message_unknown">操作结果尚未确认，请先检查对话，避免重复提交。</string>
     <string name="message_close">关闭</string>

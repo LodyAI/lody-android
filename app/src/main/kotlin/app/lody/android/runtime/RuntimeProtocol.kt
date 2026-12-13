@@ -778,8 +778,12 @@ internal object RuntimeProtocol {
 
     /** Decodes upstream `forkSession` responses into the closed [ForkSessionResult] domain type. */
     fun forkSession(json: JSONObject?): ForkSessionResult = when (json?.optString("state")) {
-        "ready" -> ForkSessionResult.Ready
+        "ready" -> ForkSessionResult.Ready(worktreeAvailable = json.optBoolean("worktreeAvailable", false))
         "created" -> ForkSessionResult.Created
+        "confirmation_required" -> {
+            val reason = ForkConfirmationReason.fromWire(json.optString("reason").takeIf { it.isNotEmpty() })
+            if (reason != null) ForkSessionResult.ConfirmationRequired(reason) else ForkSessionResult.Unknown
+        }
         "rejected" -> ForkSessionResult.Rejected(ForkRejectReason.fromWire(json.optString("reason").takeIf { it.isNotEmpty() }))
         else -> ForkSessionResult.Unknown
     }

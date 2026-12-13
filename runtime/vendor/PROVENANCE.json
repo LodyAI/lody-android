@@ -1084,5 +1084,19 @@
       "src/runtime/preview.ts"
     ],
     "note": "Mirrors direct web preview RPC on previewControl v2 and forwards the per-operation deadline to the machine. Dependencies and licenses are unchanged."
+  },
+  "forkToNewWorktree": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "79da855eb3c8041fb2d586769cb1bcbb006cae58",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/390",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/sessions.ts",
+      "src/runtime/fork-session.ts",
+      "src/runtime/handlers/context.ts",
+      "src/runtime/handlers/sessions.ts",
+      "src/runtime/index.ts"
+    ],
+    "note": "Mirrors fork-to-new-worktree support from companion lody-ios cloud-runtime changes: adds ForkSessionDestination ('shared' | 'new_worktree'), ForkSessionConfirmationReason ('source_worktree_dirty'), worktreeAvailable on ready, worktree_unavailable/worktree_failed rejection reasons, forkWorktreeAvailability + local-project/git-state fallback probe, dirty-worktree confirmation handling without locking targetSessionId on confirmation-required, async worktree saga settlement against :meta publication and :s:<target> forkOperation failure receipts, and synchronous flushPublish before resolving created (selectively mirroring context.ts, sessions.ts, and index.ts while keeping unrelated iOS E2EE Roost/deviceNotes hunks outside this snapshot). Dependencies and licenses are unchanged."
   }
 }

@@ -605,6 +605,14 @@
     <string name="message_fork_read_only">Cet espace de travail est en lecture seule, le fork n\'est donc pas disponible ici. Vous pouvez toujours copier le contexte en Markdown.</string>
     <string name="message_fork_turn_unavailable">Cette réponse ne peut pas être forkée directement. Copiez le contexte en Markdown pour continuer dans une nouvelle conversation.</string>
     <string name="message_fork_syncing">L\'état de la conversation est en cours de synchronisation. Patientez un instant pour forker ou copiez le contexte en Markdown maintenant.</string>
+    <string name="message_fork_new_worktree">Forker dans un nouveau worktree</string>
+    <string name="message_fork_new_worktree_hint">Démarre une nouvelle conversation dans un worktree Git séparé à partir du dernier commit HEAD. Les modifications non validées restent ici.</string>
+    <string name="message_fork_dirty_title">Modifications non validées détectées</string>
+    <string name="message_fork_dirty_description">Le nouveau worktree démarre à partir du dernier commit HEAD. Les fichiers non validés et non suivis ne seront pas copiés.</string>
+    <string name="message_fork_dirty_confirm">Continuer depuis le HEAD validé</string>
+    <string name="message_fork_cancel">Annuler</string>
+    <string name="message_fork_worktree_unavailable">Ce projet ne peut pas être forké dans un nouveau worktree Git pour le moment. Vous pouvez toujours copier le contexte en Markdown.</string>
+    <string name="message_fork_worktree_failed">Impossible de créer la nouvelle conversation dans un worktree. Vous pouvez copier le contexte en Markdown pour continuer dans une nouvelle conversation.</string>
     <string name="message_unavailable">Cette action n\'est pas disponible pour ce message.</string>
     <string name="message_unknown">Le résultat n\'est pas encore confirmé. Vérifiez la conversation avant de réessayer.</string>
     <string name="message_close">Fermer</string>

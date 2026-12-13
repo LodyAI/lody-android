@@ -140,9 +140,19 @@ class ChatRepository(
         sourceSessionId: String,
         sourceTurnId: String,
         targetSessionId: String? = null,
+        destination: ForkDestination = ForkDestination.Shared,
+        acknowledgeDirtySource: Boolean = false,
     ): ForkSessionResult =
         owner.use(scope) {
-            (it.execute(RuntimeCommand.ForkSession(sourceSessionId, sourceTurnId, targetSessionId)) as RuntimeResult.ForkSession).value
+            (it.execute(
+                RuntimeCommand.ForkSession(
+                    sourceSessionId = sourceSessionId,
+                    sourceTurnId = sourceTurnId,
+                    targetSessionId = targetSessionId,
+                    destination = destination,
+                    acknowledgeDirtySource = acknowledgeDirtySource,
+                )
+            ) as RuntimeResult.ForkSession).value
         }
 
     /** Archives or unarchives a conversation; a write, never retried. */

@@ -65,7 +65,13 @@ open class WebViewRuntime internal constructor(
                 .put("action", if (command.targetSessionId == null) "read" else "send")
                 .put("sourceSessionId", command.sourceSessionId)
                 .put("sourceTurnId", command.sourceTurnId)
-                .apply { command.targetSessionId?.let { put("targetSessionId", it) } }
+                .apply {
+                    command.targetSessionId?.let {
+                        put("targetSessionId", it)
+                        put("destination", command.destination.wire)
+                        if (command.acknowledgeDirtySource) put("acknowledgeDirtySource", true)
+                    }
+                }
             val value = call("messageAction", JSONArray().put("fork").put(payload), CommandDeadline.WRITE) as? JSONObject
             RuntimeResult.ForkSession(RuntimeProtocol.forkSession(value))
         }

@@ -562,6 +562,14 @@
     <string name="message_fork_read_only">このワークスペースは読み取り専用のためフォークできません。コンテキストを Markdown としてコピーすることはできます。</string>
     <string name="message_fork_turn_unavailable">この返信からは直接フォークできません。コンテキストを Markdown としてコピーして新しい会話で続けられます。</string>
     <string name="message_fork_syncing">会話の状態を同期中です。しばらくしてからフォークするか、今すぐコンテキストを Markdown としてコピーできます。</string>
+    <string name="message_fork_new_worktree">新しい worktree にフォーク</string>
+    <string name="message_fork_new_worktree_hint">最新のコミット HEAD から別の Git worktree で新しい会話を開始します。未コミットの変更はここに残ります。</string>
+    <string name="message_fork_dirty_title">未コミットの変更があります</string>
+    <string name="message_fork_dirty_description">新しい worktree は最新のコミット HEAD から作成されます。未コミットおよび未追跡のファイルはコピーされません。</string>
+    <string name="message_fork_dirty_confirm">コミット済みの HEAD から続行</string>
+    <string name="message_fork_cancel">キャンセル</string>
+    <string name="message_fork_worktree_unavailable">このプロジェクトは現在、新しい Git worktree にフォークできません。コンテキストを Markdown としてコピーすることはできます。</string>
+    <string name="message_fork_worktree_failed">新しい worktree 会話を作成できませんでした。コンテキストを Markdown としてコピーして新しい会話で続けられます。</string>
     <string name="message_unavailable">このメッセージではこの操作を利用できません。</string>
     <string name="message_unknown">結果がまだ確定していません。会話を確認してからもう一度お試しください。</string>
     <string name="message_close">閉じる</string>

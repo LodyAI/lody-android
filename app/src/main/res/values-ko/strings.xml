@@ -562,6 +562,14 @@
     <string name="message_fork_read_only">이 워크스페이스는 읽기 전용이라 포크할 수 없습니다. 컨텍스트를 Markdown으로 복사할 수는 있습니다.</string>
     <string name="message_fork_turn_unavailable">이 답변에서는 직접 포크할 수 없습니다. 컨텍스트를 Markdown으로 복사해 새 대화에서 이어갈 수 있습니다.</string>
     <string name="message_fork_syncing">대화 상태를 동기화하고 있습니다. 잠시 후 포크하거나 지금 컨텍스트를 Markdown으로 복사할 수 있습니다.</string>
+    <string name="message_fork_new_worktree">새 worktree로 포크</string>
+    <string name="message_fork_new_worktree_hint">최신 커밋 HEAD에서 별도의 Git worktree로 새 대화를 시작합니다. 커밋되지 않은 변경 사항은 여기에 남습니다.</string>
+    <string name="message_fork_dirty_title">커밋되지 않은 변경 사항이 있습니다</string>
+    <string name="message_fork_dirty_description">새 worktree는 최신 커밋 HEAD에서 시작합니다. 커밋되지 않았거나 추적되지 않은 파일은 복사되지 않습니다.</string>
+    <string name="message_fork_dirty_confirm">커밋된 HEAD에서 계속</string>
+    <string name="message_fork_cancel">취소</string>
+    <string name="message_fork_worktree_unavailable">이 프로젝트는 지금 새 Git worktree로 포크할 수 없습니다. 컨텍스트를 Markdown으로 복사할 수 있습니다.</string>
+    <string name="message_fork_worktree_failed">새 worktree 대화를 만들지 못했습니다. 컨텍스트를 Markdown으로 복사해 새 대화에서 계속할 수 있습니다.</string>
     <string name="message_unavailable">이 메시지에서는 이 작업을 사용할 수 없습니다.</string>
     <string name="message_unknown">결과가 아직 확인되지 않았어요. 다시 시도하기 전에 대화를 확인하세요.</string>
     <string name="message_close">닫기</string>

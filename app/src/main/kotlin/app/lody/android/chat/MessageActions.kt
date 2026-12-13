@@ -160,13 +160,15 @@ private fun forkUnavailableMessageRes(reason: ForkRejectReason): Int = when (rea
     ForkRejectReason.Archived -> R.string.message_fork_archived
     ForkRejectReason.ReadOnly -> R.string.message_fork_read_only
     ForkRejectReason.NotReady -> R.string.message_fork_syncing
+    ForkRejectReason.WorktreeUnavailable -> R.string.message_fork_worktree_unavailable
+    ForkRejectReason.WorktreeFailed -> R.string.message_fork_worktree_failed
     ForkRejectReason.TurnUnavailable -> R.string.message_fork_turn_unavailable
 }
 
 /**
  * Single state machine for the Fork bottom sheet.
  *
- * - `Loading` and `Forking` cannot enter copy mode.
+ * - `Loading`, `Forking`, and `ConfirmingDirtyWorktree` cannot enter copy mode.
  * - `Fallback` carries no `targetSessionId` and has no path back to `Ready`/`Forking`, structurally
  *   preventing uncertain-fork replays.
  * - Each open mints a fresh `targetSessionId`, so exact-instance checks (`forkSheet == expected`)
@@ -176,8 +178,22 @@ private sealed interface ForkSheetState {
     val turnId: String
 
     data class Loading(override val turnId: String, val targetSessionId: String) : ForkSheetState
-    data class Ready(override val turnId: String, val targetSessionId: String, val copying: Boolean = false) : ForkSheetState
-    data class Forking(override val turnId: String, val targetSessionId: String) : ForkSheetState
+    data class Ready(
+        override val turnId: String,
+        val targetSessionId: String,
+        val worktreeAvailable: Boolean = false,
+        val copying: Boolean = false,
+    ) : ForkSheetState
+    data class Forking(
+        override val turnId: String,
+        val targetSessionId: String,
+        val destination: ForkDestination,
+        val worktreeAvailable: Boolean,
+    ) : ForkSheetState
+    data class ConfirmingDirtyWorktree(
+        override val turnId: String,
+        val targetSessionId: String,
+    ) : ForkSheetState
     data class Fallback(override val turnId: String, val messageRes: Int, val copying: Boolean = false) : ForkSheetState
 }
 
@@ -267,9 +283,15 @@ internal fun rememberMessageActions(
         tasks.launch {
             val next = try {
                 when (val result = repository.forkSession(scope, sessionId, id)) {
-                    ForkSessionResult.Ready -> ForkSheetState.Ready(id, loading.targetSessionId)
+                    is ForkSessionResult.Ready -> ForkSheetState.Ready(
+                        turnId = id,
+                        targetSessionId = loading.targetSessionId,
+                        worktreeAvailable = result.worktreeAvailable,
+                    )
                     is ForkSessionResult.Rejected -> ForkSheetState.Fallback(id, forkUnavailableMessageRes(result.reason))
-                    ForkSessionResult.Created, ForkSessionResult.Unknown -> ForkSheetState.Fallback(id, R.string.message_fork_turn_unavailable)
+                    ForkSessionResult.Created,
+                    is ForkSessionResult.ConfirmationRequired,
+                    ForkSessionResult.Unknown -> ForkSheetState.Fallback(id, R.string.message_fork_turn_unavailable)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -277,6 +299,65 @@ internal fun rememberMessageActions(
                 ForkSheetState.Fallback(id, R.string.message_fork_syncing)
             }
             if (forkSheet == loading) forkSheet = next
+        }
+    }
+
+    fun sendFork(destination: ForkDestination, acknowledgeDirtySource: Boolean) {
+        val sending = if (acknowledgeDirtySource) {
+            val confirming = forkSheet as? ForkSheetState.ConfirmingDirtyWorktree ?: return
+            ForkSheetState.Forking(
+                turnId = confirming.turnId,
+                targetSessionId = confirming.targetSessionId,
+                destination = ForkDestination.NewWorktree,
+                worktreeAvailable = true,
+            )
+        } else {
+            val ready = forkSheet as? ForkSheetState.Ready ?: return
+            if (ready.copying) return
+            if (destination == ForkDestination.NewWorktree && !ready.worktreeAvailable) return
+            ForkSheetState.Forking(
+                turnId = ready.turnId,
+                targetSessionId = ready.targetSessionId,
+                destination = destination,
+                worktreeAvailable = ready.worktreeAvailable,
+            )
+        }
+        forkSheet = sending
+        tasks.launch {
+            val outcome = try {
+                repository.forkSession(
+                    scope = scope,
+                    sourceSessionId = sessionId,
+                    sourceTurnId = sending.turnId,
+                    targetSessionId = sending.targetSessionId,
+                    destination = destination,
+                    acknowledgeDirtySource = acknowledgeDirtySource,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ForkSessionResult.Unknown
+            }
+            if (forkSheet != sending) return@launch
+            when (outcome) {
+                ForkSessionResult.Created -> {
+                    forkSheet = null
+                    onOpen(sending.targetSessionId)
+                }
+                is ForkSessionResult.ConfirmationRequired -> {
+                    forkSheet = if (!acknowledgeDirtySource && destination == ForkDestination.NewWorktree) {
+                        ForkSheetState.ConfirmingDirtyWorktree(sending.turnId, sending.targetSessionId)
+                    } else {
+                        ForkSheetState.Fallback(sending.turnId, R.string.message_fork_worktree_failed)
+                    }
+                }
+                is ForkSessionResult.Rejected -> {
+                    forkSheet = ForkSheetState.Fallback(sending.turnId, forkUnavailableMessageRes(outcome.reason))
+                }
+                is ForkSessionResult.Ready, ForkSessionResult.Unknown -> {
+                    forkSheet = ForkSheetState.Fallback(sending.turnId, R.string.message_unknown)
+                }
+            }
         }
     }
 
@@ -347,33 +428,16 @@ internal fun rememberMessageActions(
         ForkMessageSheet(
             state = current,
             onDismiss = { if (forkSheet !is ForkSheetState.Forking) forkSheet = null },
-            onForkToNewTab = {
-                val ready = forkSheet as? ForkSheetState.Ready ?: return@ForkMessageSheet
-                if (ready.copying) return@ForkMessageSheet
-                val sending = ForkSheetState.Forking(ready.turnId, ready.targetSessionId)
-                forkSheet = sending
-                tasks.launch {
-                    val outcome = try {
-                        repository.forkSession(scope, sessionId, sending.turnId, sending.targetSessionId)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        ForkSessionResult.Unknown
-                    }
-                    if (forkSheet != sending) return@launch
-                    when (outcome) {
-                        ForkSessionResult.Created -> {
-                            forkSheet = null
-                            onOpen(sending.targetSessionId)
-                        }
-                        is ForkSessionResult.Rejected -> {
-                            forkSheet = ForkSheetState.Fallback(sending.turnId, forkUnavailableMessageRes(outcome.reason))
-                        }
-                        ForkSessionResult.Ready, ForkSessionResult.Unknown -> {
-                            forkSheet = ForkSheetState.Fallback(sending.turnId, R.string.message_unknown)
-                        }
-                    }
-                }
+            onForkToNewTab = { sendFork(ForkDestination.Shared, acknowledgeDirtySource = false) },
+            onForkToNewWorktree = { sendFork(ForkDestination.NewWorktree, acknowledgeDirtySource = false) },
+            onConfirmDirtyWorktree = { sendFork(ForkDestination.NewWorktree, acknowledgeDirtySource = true) },
+            onCancelDirtyWorktree = {
+                val confirming = forkSheet as? ForkSheetState.ConfirmingDirtyWorktree ?: return@ForkMessageSheet
+                forkSheet = ForkSheetState.Ready(
+                    turnId = confirming.turnId,
+                    targetSessionId = confirming.targetSessionId,
+                    worktreeAvailable = true,
+                )
             },
             onCopyContextMarkdown = {
                 val previous = forkSheet
@@ -400,6 +464,9 @@ private fun ForkMessageSheet(
     state: ForkSheetState,
     onDismiss: () -> Unit,
     onForkToNewTab: () -> Unit,
+    onForkToNewWorktree: () -> Unit,
+    onConfirmDirtyWorktree: () -> Unit,
+    onCancelDirtyWorktree: () -> Unit,
     onCopyContextMarkdown: () -> Unit,
 ) {
     val colors = LodyTheme.colors
@@ -438,7 +505,13 @@ private fun ForkMessageSheet(
 
                 is ForkSheetState.Ready, is ForkSheetState.Forking -> {
                     val forking = state is ForkSheetState.Forking
+                    val forkingDestination = (state as? ForkSheetState.Forking)?.destination
+                    val worktreeAvailable = when (state) {
+                        is ForkSheetState.Ready -> state.worktreeAvailable
+                        is ForkSheetState.Forking -> state.worktreeAvailable
+                    }
                     val copying = (state as? ForkSheetState.Ready)?.copying == true
+                    val dividerInset = LodySpacing.md + LodySize.sectionHeader + LodySpacing.md
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -446,15 +519,30 @@ private fun ForkMessageSheet(
                             .background(colors.bgRaised),
                     ) {
                         ForkSheetOptionRow(
-                            icon = LodyIcons.Branch,
+                            icon = LodyIcons.Folder,
                             title = stringResource(R.string.message_fork_new_tab),
                             subtitle = stringResource(R.string.message_fork_explanation),
                             enabled = !forking && !copying,
-                            busy = forking,
+                            busy = forking && forkingDestination == ForkDestination.Shared,
                             onClick = onForkToNewTab,
                         )
+                        if (worktreeAvailable) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = dividerInset),
+                                thickness = 0.5.dp,
+                                color = colors.borderSubtle,
+                            )
+                            ForkSheetOptionRow(
+                                icon = LodyIcons.Branch,
+                                title = stringResource(R.string.message_fork_new_worktree),
+                                subtitle = stringResource(R.string.message_fork_new_worktree_hint),
+                                enabled = !forking && !copying,
+                                busy = forking && forkingDestination == ForkDestination.NewWorktree,
+                                onClick = onForkToNewWorktree,
+                            )
+                        }
                         HorizontalDivider(
-                            modifier = Modifier.padding(start = LodySpacing.md + LodySize.sectionHeader + LodySpacing.md),
+                            modifier = Modifier.padding(start = dividerInset),
                             thickness = 0.5.dp,
                             color = colors.borderSubtle,
                         )
@@ -465,6 +553,49 @@ private fun ForkMessageSheet(
                             enabled = !forking && !copying,
                             busy = copying,
                             onClick = onCopyContextMarkdown,
+                        )
+                    }
+                }
+
+                is ForkSheetState.ConfirmingDirtyWorktree -> {
+                    Text(
+                        text = stringResource(R.string.message_fork_dirty_title),
+                        style = type.subhead.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        text = stringResource(R.string.message_fork_dirty_description),
+                        style = type.body,
+                        color = colors.textSecondary,
+                    )
+                    Button(
+                        onClick = onConfirmDirtyWorktree,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = LodySize.controlLg),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accentSolid,
+                            contentColor = colors.textOnAccent,
+                            disabledContainerColor = colors.fillDisabled,
+                            disabledContentColor = colors.textDisabled,
+                        ),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.message_fork_dirty_confirm),
+                            style = type.body.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                    }
+                    Button(
+                        onClick = onCancelDirtyWorktree,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = LodySize.controlMd),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.bgRaised,
+                            contentColor = colors.textPrimary,
+                        ),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.message_fork_cancel),
+                            style = type.body.copy(fontWeight = FontWeight.Medium),
                         )
                     }
                 }

@@ -605,6 +605,14 @@
     <string name="message_fork_read_only">Este espacio de trabajo es de solo lectura, por lo que no se puede bifurcar aquí. Aún puedes copiar el contexto como Markdown.</string>
     <string name="message_fork_turn_unavailable">Esta respuesta no se puede bifurcar directamente. Copia el contexto como Markdown para continuar en una nueva conversación.</string>
     <string name="message_fork_syncing">El estado de la conversación se está sincronizando. Espera un momento para bifurcar o copia el contexto como Markdown ahora.</string>
+    <string name="message_fork_new_worktree">Bifurcar en un nuevo worktree</string>
+    <string name="message_fork_new_worktree_hint">Inicia una nueva conversación en un worktree de Git independiente desde el último commit HEAD. Los cambios sin confirmar permanecen aquí.</string>
+    <string name="message_fork_dirty_title">Se encontraron cambios sin confirmar</string>
+    <string name="message_fork_dirty_description">El nuevo worktree comienza desde el último commit HEAD. Los archivos sin confirmar y sin seguimiento no se copiarán.</string>
+    <string name="message_fork_dirty_confirm">Continuar desde HEAD confirmado</string>
+    <string name="message_fork_cancel">Cancelar</string>
+    <string name="message_fork_worktree_unavailable">Este proyecto no se puede bifurcar en un nuevo worktree de Git en este momento. Aún puedes copiar el contexto como Markdown.</string>
+    <string name="message_fork_worktree_failed">No se pudo crear la nueva conversación en worktree. Puedes copiar el contexto como Markdown para continuar en una nueva conversación.</string>
     <string name="message_unavailable">Esta acción no está disponible para este mensaje.</string>
     <string name="message_unknown">El resultado aún no está confirmado. Revisa la conversación antes de intentarlo de nuevo.</string>
     <string name="message_close">Cerrar</string>
