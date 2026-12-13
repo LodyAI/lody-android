@@ -36,6 +36,7 @@ interface CreationService {
     /** The model each running [refreshAgent] is reading. */
     fun agentRefreshProgress(scope: RuntimeScope): Flow<RuntimeEvent.ProviderRefreshProgress> = emptyFlow()
     fun observeOptions(scope: RuntimeScope): Flow<CreationOptions?> = flow { emit(options(scope, null)) }
+    fun observePresence(scope: RuntimeScope): Flow<MachinePresenceInfo> = emptyFlow()
     fun observeRoles(scope: RuntimeScope): Flow<List<AgentRole>?> = flow { emit(roles(scope)) }
     fun observeMcpCatalog(scope: RuntimeScope): Flow<McpCatalog?> = flow { emit(mcpCatalog(scope)) }
     suspend fun cachedBranches(scope: RuntimeScope, repo: String): BranchCache? = null
@@ -88,6 +89,10 @@ class CreateSessionRepository(
     }
     override fun agentRefreshProgress(scope: RuntimeScope): Flow<RuntimeEvent.ProviderRefreshProgress> =
         owner.events.filter { it.scope == scope }.mapNotNull { it.event as? RuntimeEvent.ProviderRefreshProgress }
+    override fun observePresence(scope: RuntimeScope): Flow<MachinePresenceInfo> =
+        combine(owner.state, owner.presence) { owned, presence ->
+            if (owned.scope == scope && owned.status.phase == RuntimePhase.READY) presence else MachinePresenceInfo()
+        }.distinctUntilChanged()
     @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
     override fun observeOptions(scope: RuntimeScope): Flow<CreationOptions?> {
         val changes = owner.events.filter {

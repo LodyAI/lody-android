@@ -13,6 +13,8 @@ class RuntimeOwner(private val factory: (RuntimeScope) -> CloudRuntime, private 
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow(OwnedRuntimeState(active = active))
     val state: StateFlow<OwnedRuntimeState> = mutableState.asStateFlow()
+    private val mutablePresence = MutableStateFlow(MachinePresenceInfo())
+    val presence: StateFlow<MachinePresenceInfo> = mutablePresence.asStateFlow()
     private val mutableEvents = MutableSharedFlow<ScopedRuntimeEvent>()
     val events: Flow<ScopedRuntimeEvent> = mutableEvents.asSharedFlow()
     suspend fun activate(scope: RuntimeScope) = withContext(dispatcher) {
@@ -26,7 +28,25 @@ class RuntimeOwner(private val factory: (RuntimeScope) -> CloudRuntime, private 
             current = lease
             mutableState.value = OwnedRuntimeState(scope, runtime.state.value, active)
             lease.tasks.launch { runtime.state.collect { if (current === lease) mutableState.value = OwnedRuntimeState(scope, it, active) } }
-            lease.tasks.launch { runtime.events.collect { if (current === lease && it.generation == runtime.state.value.generation) mutableEvents.emit(ScopedRuntimeEvent(scope, it.event, it.generation)) } }
+            lease.tasks.launch {
+                runtime.events.collect {
+                    if (current === lease && it.generation == runtime.state.value.generation) {
+                        val event = it.event
+                        if (event is RuntimeEvent.PresenceUpdated) {
+                            val previous = mutablePresence.value
+                            val next = event.presence
+                            mutablePresence.value = next
+                            val livenessChanged = previous.live != next.live || previous.onlineMachineIds != next.onlineMachineIds
+                            mutableEvents.emit(ScopedRuntimeEvent(scope, event, it.generation))
+                            if (livenessChanged) {
+                                mutableEvents.emit(ScopedRuntimeEvent(scope, RuntimeEvent.CreationChanged(), it.generation))
+                            }
+                        } else {
+                            mutableEvents.emit(ScopedRuntimeEvent(scope, event, it.generation))
+                        }
+                    }
+                }
+            }
             try { runtime.setActive(active); runtime.start() }
             catch (error: Throwable) { withContext(NonCancellable) { release() }; throw error }
         }
@@ -35,6 +55,7 @@ class RuntimeOwner(private val factory: (RuntimeScope) -> CloudRuntime, private 
         val old = current
         current = null
         mutableState.value = OwnedRuntimeState(active = active)
+        mutablePresence.value = MachinePresenceInfo()
         old?.job?.cancel()
         old?.runtime?.stop()
     }

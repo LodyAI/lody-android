@@ -52,6 +52,8 @@ sealed interface RuntimeCommand {
     /** Per-project settings: worktree scripts, default MCP, history sync/import, local project removal. */
     data class ProjectSettings(val action: ProjectSettingsAction) : RuntimeCommand
     data class SetTabClosed(val id: String, val closed: Boolean) : RuntimeCommand
+    /** Stops or resumes collaboration across a conversation tree (web `setTreeCollaborationStopped`); a write, never replayed. */
+    data class SetCollaborationStopped(val id: String, val stopped: Boolean) : RuntimeCommand
     /** The user's unlink record for one linked PR URL (web `unlinkSessionPullRequestFromUi`); a write, never replayed. */
     data class UnlinkPullRequest(val id: String, val url: String) : RuntimeCommand
     /** Archives or unarchives a conversation (upstream `archiveSession`); a write, never replayed. */
@@ -211,6 +213,8 @@ sealed interface RuntimeCommand {
     ) : RuntimeCommand
     /** One iOS Simulator / Android Emulator lifecycle call for the session (list / start / status / stop). */
     data class DeviceControl(val platform: DevicePlatform, val sessionId: String, val command: DeviceCommand) : RuntimeCommand
+    /** Remote automation control for a plaintext session (list / settings / configure / cancel). */
+    data class SessionAutomation(val sessionId: String, val command: SessionAutomationCommand) : RuntimeCommand
     /**
      * Save / create ([accept]) or dismiss an Agent's proposal in the watched session (upstream
      * `decideProposal`); the outcome is recorded in history. A write, never retried here.
@@ -298,6 +302,7 @@ sealed interface RuntimeResult {
     data class Pong(val healthy: Boolean) : RuntimeResult
     data class Preview(val value: BrowserPreviewReply) : RuntimeResult
     data class Device(val value: DeviceControlReply) : RuntimeResult
+    data class Automation(val value: SessionAutomationReply) : RuntimeResult
     data class Schema(val machineIds: Set<String>, val creationTrials: Map<String, String>) : RuntimeResult
 }
 enum class RuntimeErrorCategory(val readRetryable: Boolean) {
@@ -423,6 +428,108 @@ data class CatalogPullRequest(
  * could not read it, `unsupported` for a provider Lody does not read. iOS: `SessionPullRequestLink`.
  */
 data class CatalogPullRequestLink(val url: String, val repository: String? = null, val number: Int? = null, val reason: String)
+/** Lifecycle state of Auto delivery for a conversation's pull request (`SessionMeta.autoDelivery.state`). */
+enum class AutoDeliveryState(val wire: String) {
+    Pr("pr"),
+    Ci("ci"),
+    Fix("fix"),
+    Conflict("conflict"),
+    Merge("merge"),
+    Ready("ready"),
+    Merged("merged"),
+    Stalled("stalled");
+
+    val isStalled: Boolean get() = this == Stalled
+    val isMerged: Boolean get() = this == Merged
+    val isActiveWork: Boolean get() = this == Fix || this == Conflict || this == Merge
+
+    companion object {
+        fun fromWire(value: String?): AutoDeliveryState? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+/** Merge strategy option for Auto delivery (`autoDeliver.mergeMethod`). */
+enum class AutoDeliverMergeMethod(val wire: String) {
+    Auto("auto"),
+    Squash("squash"),
+    Merge("merge"),
+    Rebase("rebase");
+
+    companion object {
+        fun fromWire(value: String?): AutoDeliverMergeMethod = entries.firstOrNull { it.wire == value } ?: Auto
+    }
+}
+
+/** Auto delivery progress written by the owning machine (`SessionMeta.autoDelivery`). */
+data class CatalogAutoDelivery(
+    val state: AutoDeliveryState,
+    val attempt: Int? = null,
+    val reason: String? = null,
+    val blockReason: String? = null,
+    val prUrl: String? = null,
+    val prIndex: Int? = null,
+    val prTotal: Int? = null,
+    val updatedAt: Long = 0L,
+) {
+    val isStoppedNudge: Boolean get() = state == AutoDeliveryState.Stalled && reason == "stopped"
+}
+
+data class AutomationCompactWhenIdle(
+    val contextTokens: Int = 300_000,
+    val cacheTtlMs: Int = 600_000,
+    val leadTimeMs: Int = 60_000,
+)
+
+data class AutomationAutoDeliverOptions(
+    val fixCi: Boolean = true,
+    val resolveConflicts: Boolean = true,
+    val merge: Boolean = true,
+    val mergeMethod: AutoDeliverMergeMethod = AutoDeliverMergeMethod.Auto,
+    val prUrls: List<String>? = null,
+)
+
+data class AutomationSettings(
+    val recoverCapacity: Boolean? = null,
+    val archiveAfterMerge: Boolean? = null,
+    val compactWhenIdleEnabled: Boolean? = null,
+    val compactWhenIdle: AutomationCompactWhenIdle? = null,
+    val autoDeliverEnabled: Boolean? = null,
+    val autoDeliver: AutomationAutoDeliverOptions? = null,
+)
+
+data class AutomationWaitContinuation(
+    val state: String,
+    val reason: String? = null,
+)
+
+data class AutomationWait(
+    val id: String,
+    val sessionId: String,
+    val reason: String? = null,
+    val state: String,
+    val nextCheckAt: Long,
+    val expiresAt: Long? = null,
+    val lastError: String? = null,
+    val continuation: AutomationWaitContinuation? = null,
+) {
+    val isPollingActive: Boolean get() = state == "waiting" || state == "checking"
+}
+
+sealed interface SessionAutomationCommand {
+    data object ListWaits : SessionAutomationCommand
+    data object GetSettings : SessionAutomationCommand
+    data class Configure(val settings: AutomationSettings) : SessionAutomationCommand
+    data class Cancel(val id: String) : SessionAutomationCommand
+}
+
+data class SessionAutomationReply(
+    val ok: Boolean,
+    val waits: List<AutomationWait>? = null,
+    val settings: AutomationSettings? = null,
+    val error: String? = null,
+    val status: Int? = null,
+)
+
 /** Required identity / state fields first; the rest are optional display fields (times in epoch ms). */
 data class CatalogSession(
     val id: String, val machineId: String, val projectId: String, val title: String, val status: String, val archived: Boolean, val pinned: Boolean, val createdAt: String,
@@ -453,6 +560,8 @@ data class CatalogSession(
     val isTabClosed: Boolean = false,
     val workspaceDirty: Boolean = false,
     val workspaceUnpushed: Boolean = false,
+    /** Auto delivery progress written by the owning machine (`SessionMeta.autoDelivery`). */
+    val autoDelivery: CatalogAutoDelivery? = null,
     /** Present for Project group conversations. */
     val projectRun: CatalogProjectRun? = null,
     /**
@@ -907,6 +1016,19 @@ data class SessionSnapshot(
     val composerTurnKey: String? = null,
     val liveStatus: LiveSessionStatus? = null,
 )
+data class MachineResources(
+    val cp: Int,
+    val cc: Int,
+    val mu: Int,
+    val mt: Int,
+    val df: Int? = null,
+    val dt: Int? = null,
+)
+data class MachinePresenceInfo(
+    val live: Boolean = false,
+    val onlineMachineIds: Set<String> = emptySet(),
+    val machineResources: Map<String, MachineResources> = emptyMap(),
+)
 sealed interface RuntimeEvent {
     data class ProvidersChanged(val machineId: String) : RuntimeEvent
     data object RolesChanged : RuntimeEvent
@@ -914,6 +1036,7 @@ sealed interface RuntimeEvent {
     data class ProviderProgress(val machineId: String, val id: String, val status: String, val percent: Float?) : RuntimeEvent
     /** A refresh is reading [modelName]'s options, [index] of [total] (1-based). */
     data class ProviderRefreshProgress(val machineId: String, val id: String, val modelName: String, val index: Int, val total: Int) : RuntimeEvent
+    data class PresenceUpdated(val presence: MachinePresenceInfo) : RuntimeEvent
     data class CreationChanged(val key: String = "") : RuntimeEvent
     data class SessionUpdated(val snapshot: SessionSnapshot) : RuntimeEvent
     data class SessionCached(val snapshot: SessionSnapshot) : RuntimeEvent
@@ -939,11 +1062,28 @@ data class OwnedRuntimeState(
 fun interface GrantProvider { suspend fun request(scope: RuntimeScope): ShortLivedGrant }
 /** Reads [scope]'s workspace plan projection with the verified account; null (or a throw) fails open. */
 fun interface BillingProvider { suspend fun entitlement(scope: RuntimeScope): org.json.JSONObject? }
+/** Supported short-lived machine request-token operations minted through the verified account. */
+enum class MachineTokenOperation(val wire: String, val path: String) {
+    PreviewToken("previewToken", "/api/session-preview/request-token"),
+    AutomationToken("automationToken", "/api/session-automation/request-token");
+
+    companion object {
+        fun fromWire(value: String): MachineTokenOperation? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+sealed interface MachineTokenResult {
+    data class Token(val value: String) : MachineTokenResult
+    data class Refused(val status: Int) : MachineTokenResult
+}
+
 /**
- * Mints one preview-control request token for [scope] with the verified account: the token string,
- * or the HTTP status (Int) the backend refused with; throws on any other failure.
+ * Mints one short-lived machine control request token (preview or automation) for [scope]
+ * with the verified account; throws on transport, auth, or contract validation failures.
  */
-fun interface MachineTokenProvider { suspend fun mint(scope: RuntimeScope, operation: String, intent: org.json.JSONObject): Any }
+fun interface MachineTokenProvider {
+    suspend fun mint(scope: RuntimeScope, operation: MachineTokenOperation, intent: org.json.JSONObject): MachineTokenResult
+}
 class ShortLivedGrant(
     val token: String,
     val gatewayBaseUrl: String,

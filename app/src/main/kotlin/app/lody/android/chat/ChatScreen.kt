@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -119,6 +120,8 @@ data class ChatContext(
     val machineCapabilities: Map<String, Int> = emptyMap(),
     /** The conversation's Agent Config name from the computer's synced configs, online or not. */
     val agentConfigName: String? = null,
+    /** Whether the session's provider advertises subscription quota recovery support (Web `recoverCapacity` availability). */
+    val quotaRecoverySupported: Boolean = false,
     /** The conversation's Status view layout row (tier, permissions, opened children), if listed. */
     val statusRow: app.lody.android.runtime.StatusViewRow? = null,
     /** The member cannot write the workspace (a viewer, from the live member list): no status actions. */
@@ -1817,9 +1820,52 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // Bumped when a merge state read after Ready for review lands, so the bar recomposes.
     var mergeObserved by remember(scope, id) { mutableIntStateOf(0) }
     val hasRelations = remember(id, context.relatedSessions) { SessionRelations.rows(id, context.relatedSessions).isNotEmpty() }
+    val isPlaintextWorkspace = remember(scope, accountState) {
+        runCatching { application.account.requirePlaintext(scope) }.isSuccess
+    }
+    val automationSupported = isPlaintextWorkspace &&
+        !isDraftTab &&
+        context.session?.archived != true &&
+        context.session?.isTabClosed != true &&
+        !creationUnconfirmed &&
+        (context.machineCapabilities["remoteAutomationControl"] ?: 0) >= 1
+    val autoDeliveryStatus = if (!isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true) {
+        context.session?.autoDelivery
+    } else null
+    val automationController = remember(repository, coroutines, snackbar, resources) {
+        SessionAutomationController(
+            scope = coroutines,
+            call = repository::sessionAutomation,
+            resumeCollaborationCall = { s, sid -> repository.setCollaborationStopped(s, sid, false) },
+            onError = { resId -> coroutines.launch { snackbar.showSnackbar(resources.getString(resId)) } },
+        )
+    }
+    val automationLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(automationController, automationLifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> automationController.setForeground(true)
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> automationController.setForeground(false)
+                else -> Unit
+            }
+        }
+        automationLifecycle.lifecycle.addObserver(observer)
+        if (automationLifecycle.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            automationController.setForeground(true)
+        }
+        onDispose {
+            automationLifecycle.lifecycle.removeObserver(observer)
+            automationController.close()
+        }
+    }
+    SideEffect {
+        automationController.sync(scope, id, automationSupported, autoDeliveryStatus)
+    }
+    val automationState by automationController.state.collectAsState()
+    val canAutoDeliverFromBar = automationState.canAutoDeliverFromBar(automationSupported, context.readOnly)
     val bar = session?.takeUnless { isDraftTab }?.let {
         mergeObserved // read so a landed merge state recomposes the bar
-        SessionInfoBar.of(prUpdates.apply(it), context.repository, busy = running || !canSend)
+        SessionInfoBar.of(prUpdates.apply(it), context.repository, busy = running || !canSend, canAutoDeliver = canAutoDeliverFromBar)
     }
     // Merge / Ready for review go straight to GitHub, one at a time, never retried.
     // The PR whose merge method sheet is open: the bar's PR or one opened from a link.
@@ -2318,9 +2364,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     )
 
     val colors = LodyTheme.colors
-    val isPlaintextWorkspace = remember(scope, accountState) {
-        runCatching { application.account.requirePlaintext(scope) }.isSuccess
-    }
     var activeShareScope by remember { mutableStateOf<Pair<RuntimeScope, String>?>(scope to id) }
     DisposableEffect(scope, id) {
         activeShareScope = scope to id
@@ -2365,6 +2408,19 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             shareSelectionData = null
             shareSelectedIds = emptySet()
         }
+    }
+    val uiContext = LocalContext.current
+    var selectedAutomationNoteId by remember(scope, id) { mutableStateOf<String?>(null) }
+    var automationSettingsOpen by remember(scope, id) { mutableStateOf(false) }
+    var autoDeliveryStartOpen by remember(scope, id) { mutableStateOf(false) }
+    val automationNotes = remember(uiContext, autoDeliveryStatus, automationState.waits, automationState.listError, selectingForShare) {
+        if (selectingForShare) emptyList()
+        else AutomationPresentation.buildNotes(
+            context = uiContext,
+            autoDelivery = autoDeliveryStatus,
+            waits = automationState.waits,
+            statusUnavailable = automationState.listError,
+        )
     }
     BackHandler(enabled = findController.open) { closeFind() }
     BackHandler(enabled = selectingForShare && !sharePreviewOpen) {
@@ -2550,6 +2606,19 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 pendingReplyStartMs = pendingReplyStartMs,
                                 initialUnreadAnchor = enteredUnread && initialFindQuery.isBlank(),
                                 entriesSynchronized = status == "live",
+                                automationNotes = automationNotes,
+                                automationBusy = automationState.busy,
+                                automationClockMs = automationController.clockMs,
+                                onAutomationNoteClick = { note -> selectedAutomationNoteId = note.id },
+                                onAutomationNoteResume = if (automationSupported && !context.readOnly) ({ _ ->
+                                    automationController.resumeCollaboration()
+                                }) else null,
+                                onAutomationNoteSecondaryAction = if (automationSupported && !context.readOnly) ({ note ->
+                                    when (val kind = note.kind) {
+                                        is AutomationNoteKind.AutoDelivery -> automationController.setAutoDeliver(null)
+                                        is AutomationNoteKind.Continuation -> automationController.cancelWait(kind.wait.id)
+                                    }
+                                }) else null,
                                 onAwayFromLatest = onAwayFromLatest,
                                 onPlainTap = dismissKeyboardOnTap,
                                 onBlankTap = dismissKeyboardOnTap,
@@ -2639,6 +2708,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                                 writing != null || action !in bar.actions -> Unit
                                                 action == SessionInfoBar.Action.Merge -> mergeTarget = bar.pullRequest
                                                 action == SessionInfoBar.Action.ReadyForReview -> bar.pullRequest?.let { writePullRequest(it, null) }
+                                                action == SessionInfoBar.Action.AutoDeliver -> autoDeliveryStartOpen = true
                                                 else -> sendText(bar.prompt(action, prompts), emptyList(), emptyList())
                                             }
                                         },
@@ -2906,6 +2976,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 cloudInfo = cloudInfo, cloudWakeBusy = cloudWakeBusy, onWakeCloudMachine = wakeSessionCloudMachine,
                 onBrowseFiles = if (!isDraftTab && ProjectFiles.browsable(context.session, creationUnconfirmed)) ({ browsingFiles = true }) else null,
                 previews = previewMenu.takeIf { !isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace },
+                onAutomationSettings = if (automationSupported) ({ automationSettingsOpen = true; automationController.refreshNow(includeSettings = true) }) else null,
                 status = statusMenu.takeUnless { isDraftTab },
                 onShareImage = if (!isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace && !selectingForShare) startShareImage else null,
                 shareBusy = shareLoading,
@@ -2951,6 +3022,62 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                         coroutines.launchSessionRename(snackbar, resources.getString(R.string.session_rename_failed)) {
                             repository.rename(scope, targetSession.id, nextTitle)
                         }
+                    },
+                )
+            }
+            val selectedAutomationNote = selectedAutomationNoteId?.let { targetId ->
+                automationNotes.firstOrNull { it.id == targetId }
+            }
+            if (selectedAutomationNote != null) {
+                AutomationDetailSheet(
+                    note = selectedAutomationNote,
+                    settings = automationState.settings,
+                    supported = automationSupported,
+                    canMutate = !context.readOnly,
+                    busy = automationState.busy,
+                    clockMs = automationController.clockMs,
+                    onDismiss = { selectedAutomationNoteId = null },
+                    onOpenPullRequest = { url ->
+                        val parsed = PullRequestLink.parse(url)
+                        if (parsed != null) linkedPullRequest = parsed else runCatching { browser.openUri(url) }
+                    },
+                    onUpdateAutoDeliver = { options ->
+                        automationController.setAutoDeliver(
+                            options = options,
+                            onSuccess = if (options == null) ({ selectedAutomationNoteId = null }) else null,
+                        )
+                    },
+                    onCancelWait = { waitId ->
+                        automationController.cancelWait(waitId) { selectedAutomationNoteId = null }
+                    },
+                    onResume = if (automationSupported && !context.readOnly) ({
+                        automationController.resumeCollaboration { selectedAutomationNoteId = null }
+                    }) else null,
+                    onOpenSettings = if (automationSupported) ({
+                        automationSettingsOpen = true
+                        automationController.refreshNow(includeSettings = true)
+                    }) else null,
+                )
+            }
+            if (automationSettingsOpen && automationSupported) {
+                AutomationSettingsSheet(
+                    settings = automationState.settings,
+                    unavailable = automationState.settingsUnavailable,
+                    canMutate = !context.readOnly,
+                    busy = automationState.busy,
+                    recoverCapacitySupported = context.quotaRecoverySupported,
+                    onDismiss = { automationSettingsOpen = false },
+                    onConfigure = { patch -> automationController.configure(patch) },
+                )
+            }
+            if (autoDeliveryStartOpen && automationSupported && !context.readOnly) {
+                val openPullRequests = remember(session) { AutomationPresentation.openPullRequestOptions(session) }
+                AutoDeliveryStartSheet(
+                    openPullRequests = openPullRequests,
+                    busy = automationState.busy,
+                    onDismiss = { autoDeliveryStartOpen = false },
+                    onStart = { options ->
+                        automationController.setAutoDeliver(options) { autoDeliveryStartOpen = false }
                     },
                 )
             }
@@ -3410,7 +3537,7 @@ private const val MoreMenuKeyboardWaitMillis = 800L
 
 /** Floating header: title over the tappable machine subtitle, with conditional Tabs and More. */
 @Composable
-internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, cloudInfo: CloudMachineDisplayInfo? = null, cloudWakeBusy: Boolean = false, onWakeCloudMachine: (() -> Unit)? = null, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null, actions: MoreActions = MoreActions(), leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back) {
+internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, cloudInfo: CloudMachineDisplayInfo? = null, cloudWakeBusy: Boolean = false, onWakeCloudMachine: (() -> Unit)? = null, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, onAutomationSettings: (() -> Unit)? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null, actions: MoreActions = MoreActions(), leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back) {
     var expanded by remember(currentId) { mutableStateOf(false) }
     var history by remember(currentId) { mutableStateOf(false) }
     var restoringId by remember(currentId) { mutableStateOf<String?>(null) }
@@ -3590,6 +3717,11 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                         trailingIcon = { Icon(LodyMenuIcons.ChevronRight, null, modifier = Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary) },
                         modifier = submenuRow(MorePage.Preview),
                         onClick = { openSubmenu(MorePage.Preview) },
+                    )
+                    if (onAutomationSettings != null) MoreMenuItem(
+                        text = { Text(stringResource(R.string.automation_tweaks_title)) },
+                        leadingIcon = { LodyMenuIcon(LodyIcons.Settings) },
+                        onClick = { more = false; onAutomationSettings() },
                     )
                     if (onAddToToday != null) MoreMenuItem(text = { Text(stringResource(R.string.today_action_add_to_today)) },
                         leadingIcon = { LodyMenuIcon(LodyMenuIcons.CalendarPlus) }, onClick = { more = false; onAddToToday() })
@@ -5023,6 +5155,7 @@ private fun actionTitle(action: SessionInfoBar.Action): String = stringResource(
         SessionInfoBar.Action.FixCi -> R.string.bar_action_fix_ci_errors
     SessionInfoBar.Action.ReadyForReview -> R.string.bar_action_ready_for_review
     SessionInfoBar.Action.Merge -> R.string.bar_action_merge
+    SessionInfoBar.Action.AutoDeliver -> R.string.bar_action_auto_deliver
     },
 )
 
@@ -5034,6 +5167,7 @@ private fun actionIcon(action: SessionInfoBar.Action): ImageVector = when (actio
     SessionInfoBar.Action.FixCi -> LodyIcons.Check
     SessionInfoBar.Action.ReadyForReview -> LodyIcons.Eye
     SessionInfoBar.Action.Merge -> LodyIcons.Merge
+    SessionInfoBar.Action.AutoDeliver -> LodyIcons.Send
 }
 
 private class WriteTexts(

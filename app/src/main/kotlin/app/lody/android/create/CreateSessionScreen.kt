@@ -75,6 +75,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -230,6 +231,8 @@ fun CreateSessionScreen(
     val mentions = app.lody.android.chat.rememberMentionState(runtimeScope)
     var runConfig by remember { mutableStateOf(false) }
     var openContext by remember { mutableStateOf<String?>(null) }
+    var inspectedQuota by remember { mutableStateOf<MachineAgentQuotaItem?>(null) }
+    var machinePresence by remember(runtimeScope) { mutableStateOf(MachinePresenceInfo()) }
     var projectPickerOpen by remember { mutableStateOf(false) }
     var browseFolderOpen by remember { mutableStateOf(false) }
     var searchFocused by remember { mutableStateOf(false) }
@@ -575,6 +578,16 @@ fun CreateSessionScreen(
         }
     }
     LaunchedEffect(runtimeScope) {
+        machinePresence = MachinePresenceInfo()
+        try {
+            repository.observePresence(runtimeScope).collect { machinePresence = it }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            machinePresence = MachinePresenceInfo()
+        }
+    }
+    LaunchedEffect(runtimeScope) {
         optionsFresh = false
         options = null
         try { options = repository.cachedOptions(runtimeScope, null) }
@@ -741,71 +754,110 @@ fun CreateSessionScreen(
                 .pointerInput(dismissKeyboard) { detectTapGestures(onTap = { dismissKeyboard(); openContext = null }) },
         ) {
             headerContent?.invoke()
+            val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            val machineOverview = CreateMachineOverviewModel.build(
+                machineId = target.machineId,
+                machineName = target.machineId?.let { catalog.machineNames[it] }.orEmpty(),
+                os = target.machineId?.let { catalog.machineOs[it] },
+                presence = machinePresence,
+                onlineMachineIdsFallback = onlineMachines,
+                agentUsage = target.machineId?.let { snapshot?.agentUsage?.get(it) },
+                activeAgentConfigId = agent?.id,
+            )
             // Bottom-aligned above the composer; an expanded list grows upward and, once the
-            // panel outgrows the space, scrolls (anchored at its bottom).
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState(), reverseScrolling = true)
-                        .padding(horizontal = LodyLayout.screenPaddingX),
-                    verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
-                ) {
-                    ContextPanel(catalog, target, onSearchFocus = { searchFocused = it }, open = openContext, onOpenChange = { openContext = it },
-                        availableMachines = options?.agents?.map { it.machineId }?.toSet().takeIf { onlineMachines != null },
-                        onlineMachines = onlineMachines,
-                        cloudInfoMap = cloudInfoMap,
-                        onMoreProjects = { if (!attempted) projectPickerOpen = true },
-                        onAddLocalProject = if (projectAdding != null || runCatching { application.projectAdding }.getOrNull() != null) {
-                            {
-                                if (!attempted) {
+            // panel outgrows the space, scrolls (anchored at its bottom). When resting with
+            // enough room, the upper canvas shows the selected computer's telemetry and quotas.
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val showOverview = openContext == null &&
+                    !imeVisible &&
+                    machineOverview != null &&
+                    maxHeight >= machineOverview.minimumHeightDp + 168.dp
+                Column(Modifier.fillMaxSize()) {
+                    if (showOverview && machineOverview != null) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = LodyLayout.screenPaddingX),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CreateMachineOverview(
+                                overview = machineOverview,
+                                onInspectQuota = { item ->
                                     dismissKeyboard()
-                                    openContext = null
-                                    browseFolderOpen = true
-                                }
-                            }
-                        } else null,
-                        onChange = { next ->
-                            if (!attempted) {
-                                targetChosen = true
-                                target = next
-                                updatePrefs { prefs -> CreateSessionModel.withTarget(prefs, next) }
-                            }
-                        })
-                    if (github || (branchVisible && branches.page?.git != false)) {
-                        val localWord = stringResource(R.string.create_branch_local)
-                        val remoteWord = stringResource(R.string.create_branch_remote)
-                        BranchLine(branches, branchLoading, branchFailed,
-                            enabled = !attempted && (github || localWorktree),
-                            inactive = !github && !localWorktree,
-                            label = { name -> if (github) name else CreateSessionModel.branchLabel(name, localWord, remoteWord) },
-                            emptyText = stringResource(R.string.create_no_branches),
-                            onSearchFocus = { searchFocused = it }, open = openContext == "branch", onOpenChange = { openContext = if (it) "branch" else null },
-                            onChange = { name ->
-                                branches = branches.select(name)
-                                val key = branchKey ?: branchRepo
-                                scope.launch {
-                                    try { repository.selectBranch(runtimeScope, key, name) }
-                                    catch (cancelled: CancellationException) { throw cancelled }
-                                    catch (_: Exception) { }
-                                }
-                            },
-                            onMore = {
-                                if (!branchLoading) {
-                                    if (!branchFailed && branches.page?.hasMore == true) {
-                                        if (github) branchPage = branches.page?.nextPage ?: 1
-                                        else { localCursor = branches.page?.nextCursor; branchPage++ }
-                                    }
-                                    branchAttempt++
-                                }
-                            })
+                                    if (!attempted) inspectedQuota = item
+                                },
+                            )
+                        }
                     }
-                    // The worktree switch stays directly above the composer; the base-branch line
-                    // it reveals sits above it, as web's pill order.
-                    if (localProject) {
-                        WorktreeChip(target.worktree) {
-                            dismissKeyboard()
-                            if (!attempted) { targetChosen = true; target = target.copy(worktree = it) }
+                    Box(
+                        modifier = if (showOverview) Modifier.fillMaxWidth() else Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.BottomStart,
+                    ) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState(), reverseScrolling = true)
+                                .padding(horizontal = LodyLayout.screenPaddingX),
+                            verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+                        ) {
+                            ContextPanel(catalog, target, onSearchFocus = { searchFocused = it }, open = openContext, onOpenChange = { openContext = it },
+                                availableMachines = options?.agents?.map { it.machineId }?.toSet().takeIf { onlineMachines != null },
+                                onlineMachines = onlineMachines,
+                                cloudInfoMap = cloudInfoMap,
+                                onMoreProjects = { if (!attempted) projectPickerOpen = true },
+                                onAddLocalProject = if (projectAdding != null || runCatching { application.projectAdding }.getOrNull() != null) {
+                                    {
+                                        if (!attempted) {
+                                            dismissKeyboard()
+                                            openContext = null
+                                            browseFolderOpen = true
+                                        }
+                                    }
+                                } else null,
+                                onChange = { next ->
+                                    if (!attempted) {
+                                        targetChosen = true
+                                        target = next
+                                        updatePrefs { prefs -> CreateSessionModel.withTarget(prefs, next) }
+                                    }
+                                })
+                            if (github || (branchVisible && branches.page?.git != false)) {
+                                val localWord = stringResource(R.string.create_branch_local)
+                                val remoteWord = stringResource(R.string.create_branch_remote)
+                                BranchLine(branches, branchLoading, branchFailed,
+                                    enabled = !attempted && (github || localWorktree),
+                                    inactive = !github && !localWorktree,
+                                    label = { name -> if (github) name else CreateSessionModel.branchLabel(name, localWord, remoteWord) },
+                                    emptyText = stringResource(R.string.create_no_branches),
+                                    onSearchFocus = { searchFocused = it }, open = openContext == "branch", onOpenChange = { openContext = if (it) "branch" else null },
+                                    onChange = { name ->
+                                        branches = branches.select(name)
+                                        val key = branchKey ?: branchRepo
+                                        scope.launch {
+                                            try { repository.selectBranch(runtimeScope, key, name) }
+                                            catch (cancelled: CancellationException) { throw cancelled }
+                                            catch (_: Exception) { }
+                                        }
+                                    },
+                                    onMore = {
+                                        if (!branchLoading) {
+                                            if (!branchFailed && branches.page?.hasMore == true) {
+                                                if (github) branchPage = branches.page?.nextPage ?: 1
+                                                else { localCursor = branches.page?.nextCursor; branchPage++ }
+                                            }
+                                            branchAttempt++
+                                        }
+                                    })
+                            }
+                            // The worktree switch stays directly above the composer; the base-branch line
+                            // it reveals sits above it, as web's pill order.
+                            if (localProject) {
+                                WorktreeChip(target.worktree) {
+                                    dismissKeyboard()
+                                    if (!attempted) { targetChosen = true; target = target.copy(worktree = it) }
+                                }
+                            }
                         }
                     }
                 }
@@ -959,6 +1011,12 @@ fun CreateSessionScreen(
             },
         )
     }
+    }
+    inspectedQuota?.let { item ->
+        CreateQuotaDetailSheet(
+            item = item,
+            onDismiss = { inspectedQuota = null },
+        )
     }
     if (runConfig) {
         ModalBottomSheet(

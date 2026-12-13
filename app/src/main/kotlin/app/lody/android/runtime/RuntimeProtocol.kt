@@ -30,7 +30,7 @@ internal object RuntimeProtocol {
         "agentProviderRefreshProgress" -> RuntimeEvent.ProviderRefreshProgress(message.getString("machineId"), message.getString("id"),
             message.optString("modelName").ifBlank { message.getString("modelId") }, message.getInt("index"), message.getInt("total"))
         "agentProviderOperationProgress" -> RuntimeEvent.ProviderProgress(message.getString("machineId"), message.getString("id"), message.getString("status"), (message.opt("percent") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 100f))
-        "machinePresence" -> RuntimeEvent.CreationChanged(message.optString("presence"))
+        "machinePresence" -> RuntimeEvent.PresenceUpdated(parseMachinePresence(message.optString("presence")))
         "creationOptionsChanged" -> RuntimeEvent.CreationChanged()
         "session", "sessionCache" -> {
             val envelope = JSONObject(message.getString("session"))
@@ -787,4 +787,44 @@ internal object RuntimeProtocol {
         "rejected" -> ForkSessionResult.Rejected(ForkRejectReason.fromWire(json.optString("reason").takeIf { it.isNotEmpty() }))
         else -> ForkSessionResult.Unknown
     }
+
+    internal fun parseMachinePresence(raw: String): MachinePresenceInfo {
+        if (raw.isBlank()) return MachinePresenceInfo()
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return MachinePresenceInfo()
+        val live = json.optString("state") == "live"
+        val online = if (live) {
+            val arr = json.optJSONArray("onlineMachineIds")
+            if (arr != null) (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }.toSet() else emptySet()
+        } else {
+            emptySet()
+        }
+        val resources = buildMap {
+            if (!live) return@buildMap
+            val map = json.optJSONObject("machineResources") ?: return@buildMap
+            for (machineId in map.keys()) {
+                val entry = map.optJSONObject(machineId) ?: continue
+                val cp = entry.opt("cp").toNonNegativeInt() ?: continue
+                val cc = entry.opt("cc").toPositiveInt() ?: continue
+                val mu = entry.opt("mu").toNonNegativeInt() ?: continue
+                val mt = entry.opt("mt").toPositiveInt() ?: continue
+                val rawDf = entry.opt("df").takeUnless { it == null || it == JSONObject.NULL }
+                val rawDt = entry.opt("dt").takeUnless { it == null || it == JSONObject.NULL }
+                if ((rawDf == null) != (rawDt == null)) continue
+                val df = rawDf?.toNonNegativeInt()
+                val dt = rawDt?.toPositiveInt()
+                if (rawDf != null && (df == null || dt == null)) continue
+                put(machineId, MachineResources(cp = cp, cc = cc, mu = mu, mt = mt, df = df, dt = dt))
+            }
+        }
+        return MachinePresenceInfo(live = live, onlineMachineIds = online, machineResources = resources)
+    }
+
+    private fun Any?.toNonNegativeInt(): Int? {
+        val number = this as? Number ?: return null
+        val doubleValue = number.toDouble()
+        if (!doubleValue.isFinite() || doubleValue < 0.0 || doubleValue % 1.0 != 0.0) return null
+        return doubleValue.toInt()
+    }
+
+    private fun Any?.toPositiveInt(): Int? = toNonNegativeInt()?.takeIf { it >= 1 }
 }

@@ -1099,9 +1099,44 @@
     ],
     "note": "Mirrors fork-to-new-worktree support from companion lody-ios cloud-runtime changes: adds ForkSessionDestination ('shared' | 'new_worktree'), ForkSessionConfirmationReason ('source_worktree_dirty'), worktreeAvailable on ready, worktree_unavailable/worktree_failed rejection reasons, forkWorktreeAvailability + local-project/git-state fallback probe, dirty-worktree confirmation handling without locking targetSessionId on confirmation-required, async worktree saga settlement against :meta publication and :s:<target> forkOperation failure receipts, and synchronous flushPublish before resolving created (selectively mirroring context.ts, sessions.ts, and index.ts while keeping unrelated iOS E2EE Roost/deviceNotes hunks outside this snapshot). Dependencies and licenses are unchanged."
   },
+  "sessionAutomationStatus": {
+    "repository": "LodyAI/lody-ios",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/395",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/automation.ts",
+      "src/contract/methods.ts",
+      "src/contract/sharing.ts",
+      "src/models/catalog.ts",
+      "src/protocol/catalog.ts",
+      "src/runtime/archive-session.ts",
+      "src/runtime/automation.ts",
+      "src/runtime/handlers/automation.ts",
+      "src/runtime/handlers/context.ts",
+      "src/runtime/handlers/lifecycle.ts",
+      "src/runtime/handlers/sharing.ts",
+      "src/runtime/index.ts",
+      "src/runtime/machine-control.ts",
+      "src/runtime/preview.ts",
+      "src/runtime/rpc-secret.ts"
+    ],
+    "note": "Mirrors SessionMeta.autoDelivery catalog projection and remote sessionAutomation control (list/settings/configure/cancel over machine/automation-control + sealed/X-Wing session/automation-control with automationToken broker) from companion lody-ios changes; selectively mirrors the registerAutomation and nonce-cache reset lines in index.ts and lifecycle.ts while keeping unrelated E2EE Roost hunks outside this snapshot. Dependencies and licenses are unchanged."
+  },
+  "machinePresenceResources": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "976af2e260d66ef64ffac4fcf893591b11b2132e",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/396",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/sync.ts",
+      "src/models/machines.ts",
+      "src/runtime/machine-presence.ts"
+    ],
+    "note": "Mirrors optional machineResources (cp/cc/mu/mt/df/dt) extraction on MachinePresence from companion lody-ios#396 cloud-runtime changes for the New Session machine overview. Dependencies and licenses are unchanged."
+  },
   "incrementalCatalog": {
     "repository": "LodyAI/lody-ios",
-    "commit": "0b75f5d22c6d71e726d75265c1e42b3d42a269dc",
+    "commit": "b9d9f6f99fe826ddd6caa0451aceb5ca355e106c",
     "pullRequest": "https://github.com/LodyAI/lody-ios/pull/397",
     "files": [
       "contract/runtime-contract.json",

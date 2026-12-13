@@ -116,10 +116,10 @@ data class SessionInfoBar(
     )
 
     enum class Action {
-        CreatePr, CreateDraftPr, CommitAndPush, ResolveConflicts, FixCi, ReadyForReview, Merge;
+        CreatePr, CreateDraftPr, CommitAndPush, ResolveConflicts, FixCi, ReadyForReview, Merge, AutoDeliver;
 
-        /** Direct GitHub writes rather than agent prompts. */
-        val direct: Boolean get() = this == Merge || this == ReadyForReview
+        /** Direct writes or modal triggers rather than agent prompts. */
+        val direct: Boolean get() = this == Merge || this == ReadyForReview || this == AutoDeliver
     }
 
     val hasDiff: Boolean get() = hasChanges(added, removed, files)
@@ -149,7 +149,7 @@ data class SessionInfoBar(
         Action.CommitAndPush -> scoped(prompts.commitAndPush)
         Action.ResolveConflicts -> pullRequest?.let { prompts.resolveConflicts.format(it.repository, "#${it.number}", pullRequestUrl) }.orEmpty()
         Action.FixCi -> pullRequest?.let { prompts.fixCi.format(it.repository, "#${it.number}", pullRequestUrl) }.orEmpty()
-        Action.ReadyForReview, Action.Merge -> ""
+        Action.ReadyForReview, Action.Merge, Action.AutoDeliver -> ""
     }
 
     /** Web `withProjectGroupPrScope`: a group conversation publishes every changed member. */
@@ -167,11 +167,11 @@ data class SessionInfoBar(
             "The request applies to each member repository with changes or unpublished commits.",
         ).joinToString(" ")
 
-        fun of(session: CatalogSession, repository: String, busy: Boolean): SessionInfoBar {
+        fun of(session: CatalogSession, repository: String, busy: Boolean, canAutoDeliver: Boolean = false): SessionInfoBar {
             session.projectRun?.takeIf { it.members.isNotEmpty() }?.let { run ->
                 return SessionInfoBar(
                     "", "", null, session.diffAdded, session.diffRemoved,
-                    if (busy) emptyList() else groupActions(session, run), run, files = session.diffFiles,
+                    if (busy) emptyList() else groupActions(session, run, canAutoDeliver), run, files = session.diffFiles,
                 )
             }
             // The machine appends associations; the last one for this repository is the current PR, and
@@ -181,7 +181,7 @@ data class SessionInfoBar(
                 ?: session.pullRequests.lastOrNull()
             return SessionInfoBar(
                 repository, session.branchName.orEmpty(), pr, session.diffAdded, session.diffRemoved,
-                actions(session, pr, repository, busy), files = session.diffFiles, links = links(session, pr),
+                actions(session, pr, repository, busy, canAutoDeliver), files = session.diffFiles, links = links(session, pr),
             )
         }
 
@@ -198,7 +198,7 @@ data class SessionInfoBar(
          * Web keeps Create PR and Commit & Push conversation-wide for a group; PR-bound actions
          * (merge, ready, CI, conflicts) belong to one member's PR and live on that PR's panel.
          */
-        fun groupActions(session: CatalogSession, run: CatalogProjectRun): List<Action> {
+        fun groupActions(session: CatalogSession, run: CatalogProjectRun, canAutoDeliver: Boolean = false): List<Action> {
             val unpublished = session.workspaceDirty || session.workspaceUnpushed || run.members.any { it.dirty || it.unpushed }
             val reported = run.members.any { it.diffAdded != null || it.dirty || it.unpushed }
             // A changed repository without an open PR still needs one. Members used in place have no PR.
@@ -214,17 +214,20 @@ data class SessionInfoBar(
             val create = if (needsPullRequest) listOf(Action.CreatePr, Action.CreateDraftPr) else emptyList()
             val commit = if (unpublished) listOf(Action.CommitAndPush) else emptyList()
             // Without any PR, creating one leads; once PRs exist, unpublished work outranks the rest.
-            return if (run.pullRequests.isEmpty()) create + commit else commit + create
+            val base = if (run.pullRequests.isEmpty()) create + commit else commit + create
+            val hasOpenPr = run.pullRequests.any { it.status == "open" || it.status == "draft" }
+            return if (canAutoDeliver && (hasOpenPr || needsPullRequest || unpublished)) base + Action.AutoDeliver else base
         }
 
-        fun actions(session: CatalogSession, pr: CatalogPullRequest?, repository: String, busy: Boolean): List<Action> {
+        fun actions(session: CatalogSession, pr: CatalogPullRequest?, repository: String, busy: Boolean, canAutoDeliver: Boolean = false): List<Action> {
             if (repository.isEmpty() || busy) return emptyList()
             val dirty = session.workspaceDirty
             if (pr == null) {
                 // Create PR needs anything to base a PR on, committed or not; Commit & Push needs uncommitted work.
                 val changed = dirty || hasChanges(session.diffAdded, session.diffRemoved, session.diffFiles)
-                return (if (changed) listOf(Action.CreatePr, Action.CreateDraftPr) else emptyList()) +
+                val base = (if (changed) listOf(Action.CreatePr, Action.CreateDraftPr) else emptyList()) +
                     (if (dirty) listOf(Action.CommitAndPush) else emptyList())
+                return if (changed && canAutoDeliver) base + Action.AutoDeliver else base
             }
             if (pr.status == "merged" || pr.status == "closed") return emptyList()
             // Unpublished work outranks everything: the PR head is not the author's latest work.
@@ -237,6 +240,7 @@ data class SessionInfoBar(
             // Web `resolveSessionInfoBarGitHubActionIds`: Merge whenever GitHub would accept it, clean
             // or unstable (checks running or failing but not required). A demoted merge stays in the menu.
             if (pr.merge == "c" || pr.merge == "u") actions += Action.Merge
+            if (canAutoDeliver) actions += Action.AutoDeliver
             return actions
         }
     }

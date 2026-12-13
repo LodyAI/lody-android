@@ -29,6 +29,8 @@ internal enum class MachinePairingStatus {
 // Keep the credential out of the object's string representation.
 internal class MachinePairingRequest(val id: String, val expiresAt: Long, val token: String?)
 
+internal data class MachinePairingUpdate(val status: MachinePairingStatus, val expiresAt: Long? = null)
+
 internal class MachinePairingCloud(
     private val convex: ConvexCloud,
     private val http: GitHubHttp = GitHubHttpClient(retryOnConnectionFailure = false),
@@ -46,11 +48,13 @@ internal class MachinePairingCloud(
         return MachinePairingRequest(id, request.optLong("expiresAt"), response.opt("token") as? String)
     }
 
-    suspend fun status(credential: Credential, requestId: String): MachinePairingStatus? {
+    suspend fun status(credential: Credential, requestId: String): MachinePairingUpdate? {
         val value = convex.queryValue(credential, "machinePairing:getRequest", args(requestId))
         return when {
-            value === JSONObject.NULL -> MachinePairingStatus.Expired
-            value is JSONObject -> MachinePairingStatus.parse(value.optString("status"))
+            value === JSONObject.NULL -> MachinePairingUpdate(MachinePairingStatus.Expired)
+            value is JSONObject -> MachinePairingStatus.parse(value.optString("status"))?.let {
+                MachinePairingUpdate(it, value.optLong("expiresAt").takeIf { time -> time > 0 })
+            }
             else -> null
         }
     }
@@ -79,14 +83,13 @@ internal sealed interface MachinePairingState {
     data object Expired : MachinePairingState
 }
 
-/** Owns one request for as long as the onboarding screen collects it. */
+/** One request per collection. Its account/workspace owner controls cancellation. */
 internal class MachinePairing(
     private val account: AccountController,
     private val cloud: MachinePairingCloud,
     private val now: () -> Long = System::currentTimeMillis,
-    private val awaitForeground: suspend () -> Unit = {},
 ) {
-    fun connect(scope: RuntimeScope): Flow<MachinePairingState> = flow {
+    fun connect(scope: RuntimeScope, awaitVisible: suspend () -> Unit = {}): Flow<MachinePairingState> = flow {
         var owner: Credential? = null
         var request: MachinePairingRequest? = null
         var status = MachinePairingStatus.Pending
@@ -94,8 +97,8 @@ internal class MachinePairing(
             try {
                 account.withVerifiedAccount(scope) { credential ->
                     owner = credential
-                    // Finish the bounded, non-retried POST so dismissal can revoke the exact
-                    // request even when the server creates it after the screen closes.
+                    // Finish the bounded, non-retried POST so cancellation can revoke the exact
+                    // request even if creation finishes after the account changes.
                     withContext(NonCancellable) {
                         request = cloud.create(credential, scope.workspaceId)
                     }
@@ -112,15 +115,18 @@ internal class MachinePairing(
                 emit(MachinePairingState.Fallback)
                 return@flow
             }
-            if (created.expiresAt > now()) emit(MachinePairingState.Waiting(command, created.expiresAt))
+            var expiresAt = created.expiresAt
+            if (expiresAt > now()) emit(MachinePairingState.Waiting(command, expiresAt))
 
             // Convex's public query is polled only while this request is active and visible.
             while (status.active) {
-                val remaining = created.expiresAt - now()
+                val remaining = expiresAt - now()
                 if (remaining <= 0) break
                 val next = try {
                     withTimeoutOrNull(remaining) {
-                        awaitForeground()
+                        awaitVisible()
+                        // The wall-clock deadline can pass while Android is asleep.
+                        if (now() >= expiresAt) return@withTimeoutOrNull null
                         account.withVerifiedAccount(scope) { cloud.status(it, created.id) }
                     }
                 } catch (cancelled: CancellationException) {
@@ -130,17 +136,20 @@ internal class MachinePairing(
                 } catch (_: Exception) {
                     null // A temporary read failure leaves the last known state in place.
                 }
-                if (next != null && next != status) {
-                    status = next
-                    when (next) {
-                        MachinePairingStatus.Pending -> Unit
+                if (next != null) {
+                    val deadline = next.expiresAt ?: expiresAt
+                    val changed = next.status != status || deadline != expiresAt
+                    expiresAt = deadline
+                    status = next.status
+                    if (changed) when (status) {
+                        MachinePairingStatus.Pending -> if (expiresAt > now()) emit(MachinePairingState.Waiting(command, expiresAt))
                         MachinePairingStatus.Claimed -> emit(MachinePairingState.Claimed)
                         MachinePairingStatus.Registered -> emit(MachinePairingState.Connected)
                         MachinePairingStatus.Cancelled, MachinePairingStatus.Expired -> emit(MachinePairingState.Expired)
                     }
                 }
                 if (status.active) {
-                    delay((created.expiresAt - now()).coerceIn(0, POLL_INTERVAL_MS))
+                    delay((expiresAt - now()).coerceIn(0, POLL_INTERVAL_MS))
                 }
             }
             if (status.active) emit(MachinePairingState.Expired)
