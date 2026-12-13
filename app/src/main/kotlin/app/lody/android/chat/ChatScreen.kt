@@ -143,6 +143,7 @@ internal data class PreviewMenu(
 internal data class MoreActions(
     val archived: Boolean = false,
     val onWorkspaceChanges: (() -> Unit)? = null,
+    val onFind: (() -> Unit)? = null,
     val onRename: (() -> Unit)? = null,
     val owners: List<OwnerChoice> = emptyList(),
     val onChangeOwner: ((String) -> Unit)? = null,
@@ -237,6 +238,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back,
     /** Horizontal safe-drawing sides applied to the conversation surface; narrows beside split panes. */
     horizontalInsetsSides: WindowInsetsSides = WindowInsetsSides.Horizontal,
+    /** Optional initial full-text search query (iOS `SessionController(findQuery:)`). */
+    initialFindQuery: String = "",
 ) {
     var status by remember(id, scope) { mutableStateOf("syncing") }
     var liveStatus by remember(id, scope) { mutableStateOf<app.lody.android.runtime.LiveSessionStatus?>(null) }
@@ -2328,11 +2331,30 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var sharePreviewOpen by remember(scope, id) { mutableStateOf(false) }
     var shareLoading by remember(scope, id) { mutableStateOf(false) }
     val selectingForShare = shareSelectionData != null
+    val findController = remember(scope, id, initialFindQuery) { ChatFindController(initialFindQuery) }
+    var findBarHeightPx by remember(scope, id) { mutableIntStateOf(0) }
+    LaunchedEffect(findController.open) { if (!findController.open) findBarHeightPx = 0 }
+    LaunchedEffect(isDraftTab, context.session?.isTabClosed) {
+        if (isDraftTab || context.session?.isTabClosed == true) findController.close()
+    }
+    val openFind: () -> Unit = {
+        if (selectingForShare) {
+            sharePreviewOpen = false
+            shareSelectionData = null
+            shareSelectedIds = emptySet()
+        }
+        focusManager.clearFocus()
+        findController.openFind(initialQuery = "", keyboard = true)
+    }
+    val closeFind: () -> Unit = {
+        findController.close()
+        dismissKeyboard()
+    }
     val latestComposerFocused by rememberUpdatedState(composerFocused)
     val latestSelectingForShare by rememberUpdatedState(selectingForShare)
-    val dismissKeyboardOnTap: () -> Unit = remember(dismissKeyboard) {
+    val dismissKeyboardOnTap: () -> Unit = remember(dismissKeyboard, findController) {
         {
-            if (latestComposerFocused && !latestSelectingForShare) {
+            if ((latestComposerFocused || findController.open) && !latestSelectingForShare) {
                 dismissKeyboard()
             }
         }
@@ -2344,6 +2366,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             shareSelectedIds = emptySet()
         }
     }
+    BackHandler(enabled = findController.open) { closeFind() }
     BackHandler(enabled = selectingForShare && !sharePreviewOpen) {
         shareSelectionData = null
         shareSelectedIds = emptySet()
@@ -2371,6 +2394,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 if (candidates.isEmpty()) {
                     snackbar.showSnackbar(shareEmptyText)
                 } else {
+                    findController.close()
                     focusManager.clearFocus()
                     shareSelectionData = loaded
                     shareSelectedIds = emptySet()
@@ -2440,7 +2464,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             )
             val closedOrDraft = context.session?.isTabClosed == true || creationUnconfirmed || isDraftTab
             val liveStatusLabel = if (closedOrDraft) null else rememberLiveStatusLabel(liveStatus)
-            val top = headerRoom
+            val findBarRoom = if (findController.open) with(density) { findBarHeightPx.toDp() } else LodySpacing.none
+            val top = headerRoom + findBarRoom
             val tabletop = app.lody.android.home.LocalLodyWindowMetrics.current.tabletop
             ScopedTabletopTranscriptBox(
                 tabletop = tabletop,
@@ -2523,11 +2548,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 shareSelection = transcriptShareSelection,
                                 liveStatusLabel = liveStatusLabel,
                                 pendingReplyStartMs = pendingReplyStartMs,
-                                initialUnreadAnchor = enteredUnread,
+                                initialUnreadAnchor = enteredUnread && initialFindQuery.isBlank(),
                                 entriesSynchronized = status == "live",
                                 onAwayFromLatest = onAwayFromLatest,
                                 onPlainTap = dismissKeyboardOnTap,
                                 onBlankTap = dismissKeyboardOnTap,
+                                findController = findController,
                             ) }
                     }
                 }
@@ -2830,6 +2856,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             val moreActions = MoreActions(
                 archived = context.session?.archived == true,
                 onWorkspaceChanges = if (reviewable) ({ workspaceChangesScope = DiffScope.Branch }) else null,
+                onFind = if (!isDraftTab && context.session?.isTabClosed != true) openFind else null,
                 onRename = if (canManageMore && context.session?.archived != true) ({ renameOpen = true }) else null,
                 owners = owners,
                 onChangeOwner = if (canManageMore && context.session?.archived != true) ({ userId ->
@@ -2885,6 +2912,22 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 onAddToToday = triggerAddToToday,
                 actions = moreActions,
                 leadingAction = leadingAction)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = findController.open,
+                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) +
+                    androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(200)),
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)) +
+                    androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(150)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = headerRoom),
+            ) {
+                ChatFindBar(
+                    controller = findController,
+                    onDismiss = closeFind,
+                    modifier = Modifier.onSizeChanged { findBarHeightPx = it.height },
+                )
+            }
             if (creationNotice != null) {
                 Text(creationNotice,
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = top).padding(horizontal = TranscriptMargin),
@@ -3496,7 +3539,7 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                         label = "more-parent-dim",
                     )
                     Column(Modifier.fillMaxWidth().alpha(parentAlpha)) {
-                    // iOS `moreMenuElements` order: workspace changes / files / (find) / new Tab /
+                    // iOS `moreMenuElements` order: workspace changes / files / find / new Tab /
                     // closed Tabs / rename / owner / copy / remote preview / Today / share / status /
                     // archive, with Delete alone in the last section as iOS's inline menu. A submenu
                     // opens as a nested panel covering the same header top, as a native `UIMenu` child does.
@@ -3507,6 +3550,11 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                     )
                     if (onBrowseFiles != null) MoreMenuItem(text = { Text(stringResource(R.string.files_title)) },
                         leadingIcon = { LodyMenuIcon(LodyMenuIcons.Folder) }, onClick = { more = false; onBrowseFiles() })
+                    if (actions.onFind != null) MoreMenuItem(
+                        text = { Text(stringResource(R.string.session_action_find)) },
+                        leadingIcon = { LodyMenuIcon(LodyIcons.Search) },
+                        onClick = { more = false; actions.onFind?.invoke() },
+                    )
                     if (!creating && busy == null && !actions.archived) {
                         MoreMenuItem(text = { Text(stringResource(R.string.chat_new_tab)) },
                             leadingIcon = { LodyMenuIcon(LodyMenuIcons.Plus) }, onClick = { more = false; onNewTab() })

@@ -2171,4 +2171,12 @@
     <string name="cloud_machines_updating_spec_indicator">正在調整雲端機器算力規格…</string>
     <string name="cloud_machines_waking_agent_config_hint">雲端機器上線後將自動檢查 Agent 執行環境。</string>
     <string name="cloud_machines_waking_indicator">正在喚醒雲端機器…</string>
+    <string name="session_action_find">尋找</string>
+    <string name="chat_find_placeholder">在對話中尋找</string>
+    <string name="chat_find_no_results">找不到結果</string>
+    <string name="chat_find_previous">上一個符合項目</string>
+    <string name="chat_find_next">下一個符合項目</string>
+    <string name="chat_find_close">關閉尋找</string>
+    <string name="chat_find_done">完成</string>
+    <string name="chat_find_loaded_only">僅限已載入的訊息</string>
 </resources>

@@ -2241,4 +2241,12 @@
     <string name="cloud_machines_updating_spec_indicator">Mise à jour de la taille de calcul…</string>
     <string name="cloud_machines_waking_agent_config_hint">Les vérifications d\'exécution se lanceront automatiquement une fois la machine cloud en ligne.</string>
     <string name="cloud_machines_waking_indicator">Réveil de la machine cloud…</string>
+    <string name="session_action_find">Rechercher</string>
+    <string name="chat_find_placeholder">Rechercher dans la conversation</string>
+    <string name="chat_find_no_results">Aucun résultat</string>
+    <string name="chat_find_previous">Résultat précédent</string>
+    <string name="chat_find_next">Résultat suivant</string>
+    <string name="chat_find_close">Fermer la recherche</string>
+    <string name="chat_find_done">Terminé</string>
+    <string name="chat_find_loaded_only">Messages chargés uniquement</string>
 </resources>

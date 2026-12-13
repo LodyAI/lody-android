@@ -99,9 +99,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import com.mikepenz.markdown.compose.MarkdownSuccess
 import com.mikepenz.markdown.model.ReferenceLinkHandlerImpl
 import com.mikepenz.markdown.model.State as MarkdownRenderState
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -349,6 +351,8 @@ fun ChatTranscript(
     onPlainTap: (() -> Unit)? = null,
     /** Invoked on an unconsumed short tap outside selectable text surfaces, to dismiss an open keyboard. */
     onBlankTap: (() -> Unit)? = null,
+    /** Optional in-conversation full-text search controller (iOS `LodyChatView+Find`). */
+    findController: ChatFindController? = null,
 ) {
     val density = LocalDensity.current
     val freezeMarginPx = with(density) { TranscriptStreamDeferral.FREEZE_MARGIN_DP.dp.roundToPx() }
@@ -365,6 +369,8 @@ fun ChatTranscript(
     }
     var following by remember(state) { mutableStateOf(followState.follows) }
     var animatingToLatest by remember(state) { mutableStateOf(false) }
+    val findOpen = findController?.open == true
+    val quotableEnabled = LocalMessageQuoter.current != null
     val canLoadEarlier by rememberUpdatedState(historyHasMore && !historyLoading)
     val requestEarlier by rememberUpdatedState(loadEarlier)
     val historyScope = rememberCoroutineScope()
@@ -485,9 +491,9 @@ fun ChatTranscript(
         }
     }
 
-    LaunchedEffect(state) {
+    LaunchedEffect(state, findController) {
         snapshotFlow {
-            if (following || !canLoadEarlier) return@snapshotFlow false
+            if (following || findController?.open == true || !canLoadEarlier) return@snapshotFlow false
             val layout = state.layoutInfo
             BottomAnchoredTranscriptGeometry.nearOlderHistoryEdge(
                 totalItemsCount = layout.totalItemsCount,
@@ -523,11 +529,11 @@ fun ChatTranscript(
 
     // Update offscreen streaming deferral as the reader scrolls or streaming turns change.
     val latestGated by rememberUpdatedState(gatedEntries)
-    LaunchedEffect(state) {
+    LaunchedEffect(state, findController) {
         snapshotFlow {
-            // While following at the tail nothing can be deferred: skip reading `state.layoutInfo`
-            // so smooth streaming auto-scroll does not wake this collector 60–120 times per second.
-            if (following) {
+            // While following at the tail or searching nothing can be deferred: skip reading
+            // `state.layoutInfo` so smooth streaming auto-scroll does not wake this collector.
+            if (following || findController?.open == true) {
                 return@snapshotFlow null
             }
             val layout = state.layoutInfo
@@ -873,11 +879,96 @@ fun ChatTranscript(
         }
     }
 
+    val findActiveMatchBounds = remember(state) { FindActiveMatchBounds() }
+    var findExpandUserTarget by remember(state) { mutableStateOf<Pair<String, Int>?>(null) }
+    var findExpandPlanKey by remember(state) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(findController, historyHasMore) {
+        if (findController != null) findController.partial = historyHasMore
+    }
+    LaunchedEffect(findOpen) {
+        if (findOpen) {
+            unreadAnchor.cancel()
+            followState.handle(TranscriptFollowState.Event.Pause)
+            following = followState.follows
+        } else {
+            findExpandUserTarget = null
+            findExpandPlanKey = null
+            findActiveMatchBounds.clear()
+        }
+    }
+    LaunchedEffect(findController, findOpen, displayedEntries, quotableEnabled) {
+        if (findController == null || !findOpen) return@LaunchedEffect
+        snapshotFlow { findController.trimmedQuery to open.toMap() }
+            .collect { (query, openSnapshot) ->
+                val nextIndex = ChatFind.buildIndex(displayedEntries, openSnapshot, query, quotableEnabled)
+                findController.applyIndex(nextIndex, displayedEntries.isNotEmpty())
+            }
+    }
+    val findJumpSerial = findController?.jumpSerial ?: 0
+    LaunchedEffect(state, findController, findJumpSerial) {
+        if (findController == null || !findController.open || findJumpSerial == 0) return@LaunchedEffect
+        val match = findController.selection ?: return@LaunchedEffect
+        unreadAnchor.cancel()
+        anchorRestorer.clear()
+        followState.handle(TranscriptFollowState.Event.Pause)
+        following = followState.follows
+        findActiveMatchBounds.clear()
+        val planKey = match.expandPlanKey
+        val needsExpandPlan = planKey != null && open[planKey] != true
+        findExpandPlanKey = planKey
+        if (needsExpandPlan && planKey != null) open[planKey] = true
+        val userEntryId = match.expandUserEntryId
+        if (userEntryId != null) findExpandUserTarget = userEntryId to findJumpSerial
+        if (needsExpandPlan || userEntryId != null) withFrameNanos { }
+        var index = keys.indexOf(match.scrollRowKey)
+        if (index < 0) {
+            withFrameNanos { }
+            index = keys.indexOf(match.scrollRowKey)
+        }
+        if (index >= 0) {
+            var layout = state.layoutInfo
+            var row = layout.visibleItemsInfo.firstOrNull { it.key == match.scrollRowKey }
+            if (row == null) {
+                state.scrollToItem(index, 0)
+                withFrameNanos { }
+                if (needsExpandPlan || userEntryId != null) withFrameNanos { }
+                layout = state.layoutInfo
+                row = layout.visibleItemsInfo.firstOrNull { it.key == match.scrollRowKey }
+            } else if (findActiveMatchBounds.read(match) == null || needsExpandPlan || userEntryId != null) {
+                withFrameNanos { }
+                layout = state.layoutInfo
+                row = layout.visibleItemsInfo.firstOrNull { it.key == match.scrollRowKey }
+            }
+            if (row != null && layout.viewportEndOffset > layout.afterContentPadding) {
+                val visibleHeight = layout.viewportEndOffset - layout.afterContentPadding
+                val sub = findActiveMatchBounds.read(match)
+                val targetOffsetPx = if (sub != null) row.offset + row.size - sub.first - sub.second else row.offset
+                val targetSizePx = sub?.second ?: row.size
+                val desiredOffset = if (targetSizePx >= visibleHeight) {
+                    visibleHeight - targetSizePx
+                } else {
+                    (visibleHeight - targetSizePx) / 2
+                }
+                val delta = (targetOffsetPx - desiredOffset).toFloat()
+                if (abs(delta) > 1f) state.scrollBy(delta)
+            }
+        }
+    }
+
     // Hoist Markdown theme/component locals ONCE above the LazyColumn so individual Markdown
     // blocks never allocate styles or CompositionLocalProviders during fast scrolling.
     val primaryMarkdown = rememberLodyMarkdownStyleBundle(secondary = false)
     val secondaryMarkdown = rememberLodyMarkdownStyleBundle(secondary = true)
-    val quotableEnabled = LocalMessageQuoter.current != null
+    val transcriptFindState = if (findController != null && findController.open && findController.trimmedQuery.isNotEmpty()) {
+        TranscriptFindState(
+            index = findController.index,
+            activeMatch = findController.selection,
+            jumpSerial = findController.jumpSerial,
+        )
+    } else {
+        null
+    }
     val tapExclusion = remember { TranscriptTapExclusion() }
     CompositionLocalProvider(
         LocalLodyMarkdownBundlePrimary provides primaryMarkdown,
@@ -886,6 +977,10 @@ fun ChatTranscript(
         LocalQuoteHighlightKey provides quoteHighlightKey,
         LocalQuoteExpandTarget provides quoteExpandTarget,
         LocalQuoteSubBlockBounds provides quoteSubBlockBounds,
+        LocalTranscriptFindState provides transcriptFindState,
+        LocalFindExpandUserTarget provides findExpandUserTarget,
+        LocalFindExpandPlanKey provides findExpandPlanKey,
+        LocalFindActiveMatchBounds provides findActiveMatchBounds,
     ) {
         ProvideLodyMarkdownLocals(primaryMarkdown) {
             LazyColumn(
@@ -1180,6 +1275,16 @@ private fun UserTurn(
             if (!expanded) expanded = true
         }
     }
+    var lastFindExpandSerial by remember(entry.id) { mutableIntStateOf(0) }
+    val findExpandTarget = LocalFindExpandUserTarget.current
+    LaunchedEffect(findExpandTarget) {
+        if (findExpandTarget != null && findExpandTarget.first == entry.id && findExpandTarget.second != lastFindExpandSerial) {
+            lastFindExpandSerial = findExpandTarget.second
+            if (!expanded) expanded = true
+        }
+    }
+    val userFindContext = LocalTranscriptFindState.current?.blockContext(entry.id)
+    val userFindRowAnchor = if (userFindContext?.activeMatch != null) remember(entry.id) { FindRowAnchor() } else null
     var overflowing by remember(entry.text) { mutableStateOf(false) }
     var menu by remember(entry.id) { mutableStateOf(false) }
     val highlighted = LocalQuoteHighlightKey.current == entry.id
@@ -1203,6 +1308,7 @@ private fun UserTurn(
     var localViewer by rememberSaveable(entry.id) { mutableStateOf<Int?>(null) }
     val segments = remember(entry.text, entry.references, entry.quotes) { MessageQuotes.segments(entry.text, entry.references, entry.quotes) }
     val clipboard = LocalClipboardManager.current
+    val userBody: @Composable () -> Unit = {
     BoxWithConstraints {
         // iOS measures the whole user label at the width the bubble actually gets; the row's
         // horizontal insets, the avatar and one gap come off the window width first, so a phone
@@ -1214,6 +1320,7 @@ private fun UserTurn(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (userFindRowAnchor != null) Modifier.onGloballyPositioned { userFindRowAnchor.coords = it } else Modifier)
                 .background(highlightTint, RoundedCornerShape(LodyRadius.md))
                 .padding(horizontal = LodySpacing.sm)
                 .padding(top = LodySpacing.lg, bottom = LodySpacing.xl),
@@ -1353,7 +1460,7 @@ private fun UserTurn(
                 }
                 if (entry.quotes.isEmpty()) {
                     if (entry.text.isNotBlank()) Column(bubble) {
-                        ReferenceText(entry.text, entry.references, lines, { if (!expanded) overflowing = it }, body)
+                        ReferenceText(entry.text, entry.references, lines, { if (!expanded) overflowing = it }, body, findLeafKey = 0L)
                         disclosure()
                     }
                 } else Column(bubble) {
@@ -1368,13 +1475,14 @@ private fun UserTurn(
                                 else -> LodySpacing.md
                             })
                             when (segment) {
-                                is MessageQuotes.Segment.Plain -> ReferenceText(segment.text, segment.references, cap, { if (!expanded && it) overflowing = true }, gap)
+                                is MessageQuotes.Segment.Plain -> ReferenceText(segment.text, segment.references, cap, { if (!expanded && it) overflowing = true }, gap, findLeafKey = index.toLong())
                                 is MessageQuotes.Segment.Quote -> QuoteSnapshot(
                                     MessageQuotes.preview(segment.snapshot),
                                     gap.clip(RoundedCornerShape(LodyRadius.sm)).combinedClickable(onClick = { onQuoteClick(entry.id, segment.snapshot) }, onLongClick = { menu = true }),
                                     maxLines = cap,
                                     linked = true,
                                     onOverflow = { if (!expanded && it) overflowing = true },
+                                    findLeafKey = index.toLong(),
                                 )
                             }
                         }
@@ -1416,6 +1524,16 @@ private fun UserTurn(
                 Avatar(entry.who.image, entry.who.name, UserAvatarSize, Modifier.padding(top = UserHeaderHeight + LodySpacing.xs))
             }
         }
+    }
+    }
+    if (userFindContext != null) {
+        CompositionLocalProvider(
+            LocalBlockFindContext provides userFindContext,
+            LocalFindRowAnchor provides userFindRowAnchor,
+            content = userBody,
+        )
+    } else {
+        userBody()
     }
     imageViewer?.takeIf { it in images.indices }?.let { start ->
         ImageViewer(images, start) { imageViewer = null }
@@ -1566,17 +1684,39 @@ private fun referencedText(
 
 /** User text with its references read as the composer's chips: accent text on a rounded capsule behind each line's run. */
 @Composable
-private fun ReferenceText(text: String, references: List<app.lody.android.runtime.MessageReference>, maxLines: Int, onOverflow: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+private fun ReferenceText(
+    text: String,
+    references: List<app.lody.android.runtime.MessageReference>,
+    maxLines: Int,
+    onOverflow: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    findLeafKey: Long? = null,
+) {
     val colors = LodyTheme.colors
     var layout by remember(text) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    val annotated = remember(text, references, colors.accentOnSubtle) { referencedText(text, references, colors.accentOnSubtle) }
+    val findHighlight = if (findLeafKey != null && LocalBlockFindContext.current != null) {
+        rememberLeafFindHighlight(annotated, findLeafKey, layout)
+    } else {
+        LeafFindHighlight.None
+    }
     Text(
-        referencedText(text, references, colors.accentOnSubtle),
+        annotated,
         style = LodyTheme.typography.reading,
         color = colors.textPrimary,
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
         onTextLayout = { layout = it; onOverflow(it.hasVisualOverflow) },
-        modifier = modifier.drawBehind { layout?.let { drawReferenceChips(it, references, colors.accentSubtle) } },
+        modifier = modifier
+            .then(findHighlight.trackModifier)
+            .drawBehind {
+                layout?.let { currentLayout ->
+                    drawReferenceChips(currentLayout, references, colors.accentSubtle)
+                    if (findHighlight.active) {
+                        drawFindHighlights(currentLayout, findHighlight.matches, findHighlight.activeLocalIndex, findHighlight.accentColor)
+                    }
+                }
+            },
     )
 }
 
@@ -1675,18 +1815,25 @@ internal fun DeliveryMark(delivery: Delivery) {
  * triggers `animateContentSize()` overlap.
  */
 @Composable
-fun MarkdownBlock(text: String, modifier: Modifier = Modifier, secondary: Boolean = false) {
+fun MarkdownBlock(text: String, modifier: Modifier = Modifier, secondary: Boolean = false, findBlockKey: String? = null) {
     val parsed = remember(text) { ChatMarkdownStore.getOrParse(text) }
-    MarkdownBlock(parsed, modifier, secondary)
+    MarkdownBlock(parsed, modifier, secondary, findBlockKey)
 }
 
 @Composable
-internal fun MarkdownBlock(parsed: ParsedMarkdownBlock, modifier: Modifier = Modifier, secondary: Boolean = false) {
+internal fun MarkdownBlock(parsed: ParsedMarkdownBlock, modifier: Modifier = Modifier, secondary: Boolean = false, findBlockKey: String? = null) {
     val mermaid = parsed.mermaidSource
     if (mermaid != null) {
         MermaidBlock(mermaid, modifier) { MarkdownText(parsed, modifier, secondary) }
     } else {
-        MarkdownText(parsed, modifier, secondary)
+        val blockFind = if (findBlockKey != null) LocalTranscriptFindState.current?.blockContext(findBlockKey) else null
+        if (blockFind != null) {
+            CompositionLocalProvider(LocalBlockFindContext provides blockFind) {
+                MarkdownText(parsed, modifier, secondary)
+            }
+        } else {
+            MarkdownText(parsed, modifier, secondary)
+        }
     }
 }
 

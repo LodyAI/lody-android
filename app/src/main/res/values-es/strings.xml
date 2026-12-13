@@ -2241,4 +2241,12 @@
     <string name="cloud_machines_updating_spec_indicator">Actualizando el tamaño de cómputo…</string>
     <string name="cloud_machines_waking_agent_config_hint">Las comprobaciones de entorno se ejecutarán automáticamente cuando la máquina en la nube esté en línea.</string>
     <string name="cloud_machines_waking_indicator">Activando máquina en la nube…</string>
+    <string name="session_action_find">Buscar</string>
+    <string name="chat_find_placeholder">Buscar en la conversación</string>
+    <string name="chat_find_no_results">Sin resultados</string>
+    <string name="chat_find_previous">Coincidencia anterior</string>
+    <string name="chat_find_next">Siguiente coincidencia</string>
+    <string name="chat_find_close">Cerrar búsqueda</string>
+    <string name="chat_find_done">Listo</string>
+    <string name="chat_find_loaded_only">Solo mensajes cargados</string>
 </resources>

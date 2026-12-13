@@ -2193,4 +2193,12 @@
     <string name="cloud_machines_updating_spec_indicator">正在调整云端机器算力规格…</string>
     <string name="cloud_machines_waking_agent_config_hint">云端机器上线后将自动检测 Agent 运行环境。</string>
     <string name="cloud_machines_waking_indicator">正在唤醒云端机器…</string>
+    <string name="session_action_find">查找</string>
+    <string name="chat_find_placeholder">查找对话</string>
+    <string name="chat_find_no_results">无结果</string>
+    <string name="chat_find_previous">上一处匹配</string>
+    <string name="chat_find_next">下一处匹配</string>
+    <string name="chat_find_close">关闭查找</string>
+    <string name="chat_find_done">完成</string>
+    <string name="chat_find_loaded_only">仅已加载的消息</string>
 </resources>

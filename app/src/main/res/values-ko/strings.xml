@@ -2171,4 +2171,12 @@
     <string name="cloud_machines_updating_spec_indicator">클라우드 머신 사양을 변경하는 중…</string>
     <string name="cloud_machines_waking_agent_config_hint">클라우드 머신이 온라인이 되면 런타임 확인이 자동으로 실행됩니다.</string>
     <string name="cloud_machines_waking_indicator">클라우드 머신 깨우는 중…</string>
+    <string name="session_action_find">찾기</string>
+    <string name="chat_find_placeholder">대화에서 찾기</string>
+    <string name="chat_find_no_results">결과 없음</string>
+    <string name="chat_find_previous">이전 결과</string>
+    <string name="chat_find_next">다음 결과</string>
+    <string name="chat_find_close">찾기 닫기</string>
+    <string name="chat_find_done">완료</string>
+    <string name="chat_find_loaded_only">불러온 메시지만 검색</string>
 </resources>

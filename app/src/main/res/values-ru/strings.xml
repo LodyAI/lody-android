@@ -2279,4 +2279,12 @@
     <string name="cloud_machines_updating_spec_indicator">Обновление конфигурации облачной машины…</string>
     <string name="cloud_machines_waking_agent_config_hint">Проверка среды выполнения запустится автоматически, как только облачная машина выйдет в сеть.</string>
     <string name="cloud_machines_waking_indicator">Пробуждение облачной машины…</string>
+    <string name="session_action_find">Найти</string>
+    <string name="chat_find_placeholder">Найти в диалоге</string>
+    <string name="chat_find_no_results">Нет результатов</string>
+    <string name="chat_find_previous">Предыдущее совпадение</string>
+    <string name="chat_find_next">Следующее совпадение</string>
+    <string name="chat_find_close">Закрыть поиск</string>
+    <string name="chat_find_done">Готово</string>
+    <string name="chat_find_loaded_only">Только загруженные сообщения</string>
 </resources>

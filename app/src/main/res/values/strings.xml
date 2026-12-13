@@ -2228,4 +2228,12 @@
     <string name="cloud_machines_updating_spec_indicator">Updating cloud machine compute size…</string>
     <string name="cloud_machines_waking_agent_config_hint">Runtime checks will run automatically once the cloud machine is online.</string>
     <string name="cloud_machines_waking_indicator">Waking cloud machine…</string>
+    <string name="session_action_find">Find</string>
+    <string name="chat_find_placeholder">Find in conversation</string>
+    <string name="chat_find_no_results">No results</string>
+    <string name="chat_find_previous">Previous match</string>
+    <string name="chat_find_next">Next match</string>
+    <string name="chat_find_close">Close find</string>
+    <string name="chat_find_done">Done</string>
+    <string name="chat_find_loaded_only">Loaded messages only</string>
 </resources>

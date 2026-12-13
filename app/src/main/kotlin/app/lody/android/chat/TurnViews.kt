@@ -99,6 +99,7 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -275,53 +276,65 @@ private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondar
     if (markdown == null || markdown.blocks.isEmpty()) return
     val parsedBlocks = markdown.resolvedParsedBlocks()
     if (quotable && !markdown.streaming && parsedBlocks.size > 1) {
-        item(key = "$key#0", contentType = "markdown-run") {
+        val runKey = "$key#0"
+        item(key = runKey, contentType = "markdown-run") {
             val colors = LodyTheme.colors
             val activeHighlight = LocalQuoteHighlightKey.current
             val bounds = LocalQuoteSubBlockBounds.current
+            val findState = LocalTranscriptFindState.current
+            val findRowAnchor = if (findState?.activeMatch?.scrollRowKey == runKey) remember(runKey) { FindRowAnchor() } else null
             val runHighlighted = activeHighlight == key
             val runHighlightTint by animateColorAsState(
                 targetValue = if (runHighlighted) colors.accentSubtle else Color.Transparent,
                 animationSpec = tween(durationMillis = if (runHighlighted) 180 else 500),
                 label = "quoteHighlightRun",
             )
-            QuotableSelection(
-                Modifier
-                    .padding(horizontal = TranscriptMargin)
-                    .background(runHighlightTint, RoundedCornerShape(LodyRadius.sm)),
-            ) {
-                Column {
-                    parsedBlocks.forEachIndexed { index, parsed ->
-                        val spacing = markdownBlockSpacing(parsedBlocks, index, trailingBottomDp = 12)
-                        val blockKey = "$key#$index"
-                        val blockHighlighted = activeHighlight == blockKey
-                        val blockHighlightTint by animateColorAsState(
-                            targetValue = if (blockHighlighted) colors.accentSubtle else Color.Transparent,
-                            animationSpec = tween(durationMillis = if (blockHighlighted) 180 else 500),
-                            label = "quoteHighlightBlock",
-                        )
-                        val trackBounds = if (blockHighlighted && bounds != null) {
-                            Modifier.onGloballyPositioned { coords ->
-                                bounds.record(
-                                    blockKey = blockKey,
-                                    topInRowPx = coords.positionInParent().y.roundToInt(),
-                                    heightPx = coords.size.height,
-                                )
+            val runBody: @Composable () -> Unit = {
+                QuotableSelection(
+                    Modifier
+                        .then(if (findRowAnchor != null) Modifier.onGloballyPositioned { findRowAnchor.coords = it } else Modifier)
+                        .padding(horizontal = TranscriptMargin)
+                        .background(runHighlightTint, RoundedCornerShape(LodyRadius.sm)),
+                ) {
+                    Column {
+                        parsedBlocks.forEachIndexed { index, parsed ->
+                            val spacing = markdownBlockSpacing(parsedBlocks, index, trailingBottomDp = 12)
+                            val blockKey = "$key#$index"
+                            val blockHighlighted = activeHighlight == blockKey
+                            val blockHighlightTint by animateColorAsState(
+                                targetValue = if (blockHighlighted) colors.accentSubtle else Color.Transparent,
+                                animationSpec = tween(durationMillis = if (blockHighlighted) 180 else 500),
+                                label = "quoteHighlightBlock",
+                            )
+                            val trackBounds = if (blockHighlighted && bounds != null) {
+                                Modifier.onGloballyPositioned { coords ->
+                                    bounds.record(
+                                        blockKey = blockKey,
+                                        topInRowPx = coords.positionInParent().y.roundToInt(),
+                                        heightPx = coords.size.height,
+                                    )
+                                }
+                            } else {
+                                Modifier
                             }
-                        } else {
-                            Modifier
+                            MarkdownBlock(
+                                parsed,
+                                Modifier
+                                    .fillMaxWidth()
+                                    .then(trackBounds)
+                                    .padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)
+                                    .background(blockHighlightTint, RoundedCornerShape(LodyRadius.sm)),
+                                secondary = secondary,
+                                findBlockKey = blockKey,
+                            )
                         }
-                        MarkdownBlock(
-                            parsed,
-                            Modifier
-                                .fillMaxWidth()
-                                .then(trackBounds)
-                                .padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)
-                                .background(blockHighlightTint, RoundedCornerShape(LodyRadius.sm)),
-                            secondary = secondary,
-                        )
                     }
                 }
+            }
+            if (findRowAnchor != null) {
+                CompositionLocalProvider(LocalFindRowAnchor provides findRowAnchor, content = runBody)
+            } else {
+                runBody()
             }
         }
         return
@@ -333,6 +346,8 @@ private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondar
         item(key = rowKey, contentType = type) {
             val colors = LodyTheme.colors
             val activeHighlight = LocalQuoteHighlightKey.current
+            val findState = LocalTranscriptFindState.current
+            val findRowAnchor = if (findState?.activeMatch?.scrollRowKey == rowKey) remember(rowKey) { FindRowAnchor() } else null
             val highlighted = activeHighlight == rowKey || activeHighlight == key
             val highlightTint by animateColorAsState(
                 targetValue = if (highlighted) colors.accentSubtle else Color.Transparent,
@@ -340,11 +355,19 @@ private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondar
                 label = "quoteHighlight",
             )
             val modifier = Modifier
+                .then(if (findRowAnchor != null) Modifier.onGloballyPositioned { findRowAnchor.coords = it } else Modifier)
                 .padding(horizontal = TranscriptMargin)
                 .padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)
                 .background(highlightTint, RoundedCornerShape(LodyRadius.sm))
-            if (quotable) QuotableSelection(modifier) { MarkdownBlock(parsed, secondary = secondary) }
-            else MarkdownBlock(parsed, modifier, secondary = secondary)
+            val rowBody: @Composable () -> Unit = {
+                if (quotable) QuotableSelection(modifier) { MarkdownBlock(parsed, secondary = secondary, findBlockKey = rowKey) }
+                else MarkdownBlock(parsed, modifier, secondary = secondary, findBlockKey = rowKey)
+            }
+            if (findRowAnchor != null) {
+                CompositionLocalProvider(LocalFindRowAnchor provides findRowAnchor, content = rowBody)
+            } else {
+                rowBody()
+            }
         }
     }
 }

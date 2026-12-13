@@ -529,12 +529,18 @@ internal fun QuoteSnapshot(
     maxLines: Int = Int.MAX_VALUE,
     linked: Boolean = false,
     onOverflow: (Boolean) -> Unit = {},
+    findLeafKey: Long? = null,
 ) {
     val colors = LodyTheme.colors
     // The bubble clips this row to a rounded rect, and the last line's underline sits just below
     // the text bounds; reserve that strip so the final line keeps its underline too.
     val underlineReserve = with(LocalDensity.current) { QuoteUnderlineOffset.toDp() + QuoteUnderlineStroke.toDp() }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val findHighlight = if (findLeafKey != null && LocalBlockFindContext.current != null) {
+        rememberLeafFindHighlight(remember(snapshot) { androidx.compose.ui.text.AnnotatedString(snapshot) }, findLeafKey, layout)
+    } else {
+        LeafFindHighlight.None
+    }
     val underline = if (linked) Modifier.drawBehind {
         val result = layout ?: return@drawBehind
         val stroke = QuoteUnderlineStroke.toPx()
@@ -560,7 +566,8 @@ internal fun QuoteSnapshot(
             },
             modifier = Modifier.weight(1f, fill = false)
                 .then(if (linked) Modifier.padding(bottom = underlineReserve) else Modifier)
-                .then(underline),
+                .then(underline)
+                .then(findHighlight.drawModifier(layout)),
         )
     }
 }

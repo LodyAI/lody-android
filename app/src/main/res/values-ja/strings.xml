@@ -2171,4 +2171,12 @@
     <string name="cloud_machines_updating_spec_indicator">クラウドマシンのスペックを変更中…</string>
     <string name="cloud_machines_waking_agent_config_hint">クラウドマシンがオンラインになると、ランタイムの確認が自動的に実行されます。</string>
     <string name="cloud_machines_waking_indicator">クラウドマシンを起動中…</string>
+    <string name="session_action_find">検索</string>
+    <string name="chat_find_placeholder">会話内を検索</string>
+    <string name="chat_find_no_results">結果なし</string>
+    <string name="chat_find_previous">前の一致</string>
+    <string name="chat_find_next">次の一致</string>
+    <string name="chat_find_close">検索を閉じる</string>
+    <string name="chat_find_done">完了</string>
+    <string name="chat_find_loaded_only">読み込み済みのメッセージのみ</string>
 </resources>
