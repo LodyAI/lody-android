@@ -203,8 +203,6 @@ internal fun SessionContextOverlay(
     sections: List<HomeSection>,
     status: StatusListControls?,
     archivedList: Boolean,
-    canReorder: Boolean,
-    onEnterReorder: () -> Unit,
     peekSession: ((String) -> Flow<SessionSnapshot?>)?,
     onOpenChat: () -> Unit,
     onDismiss: () -> Unit,
@@ -304,13 +302,8 @@ internal fun SessionContextOverlay(
                                 sections = sections,
                                 status = status,
                                 archivedList = archivedList,
-                                canReorder = canReorder,
                                 sectionsOpen = sectionsOpen,
                                 onToggleSections = { sectionsOpen = !sectionsOpen },
-                                onEnterReorder = {
-                                    onDismiss()
-                                    onEnterReorder()
-                                },
                                 close = onDismiss,
                             )
                         }
@@ -506,10 +499,8 @@ private fun SessionContextMenuCard(
     sections: List<HomeSection>,
     status: StatusListControls?,
     archivedList: Boolean,
-    canReorder: Boolean,
     sectionsOpen: Boolean,
     onToggleSections: () -> Unit,
-    onEnterReorder: () -> Unit,
     close: () -> Unit,
 ) {
     val colors = LodyTheme.colors
@@ -526,6 +517,13 @@ private fun SessionContextMenuCard(
             }
             if (status != null && chat.canPrefer) {
                 add(QuickMenuTile(stringResource(R.string.status_action_move_section), LodyMenuIcons.Folder, onToggleSections))
+            }
+            // Settling a pinned conversation unpins it into Settled (the planner's rule, as on desktop).
+            if (row.settle && actions != null) {
+                add(QuickMenuTile(stringResource(R.string.status_swipe_settle), LodyMenuIcons.CheckCircle) {
+                    close()
+                    actions.settle(row.target)
+                })
             }
         } else {
             if (row.status && actions != null) {
@@ -657,17 +655,26 @@ private fun SessionContextMenuCard(
             }
         }
 
-        if (canReorder) {
+        // Desktop's parent actions: attach or re-parent through a picker, or detach as standalone.
+        row.setParent?.let { pick ->
             LodyDropdownMenuItem(
-                text = { Text(stringResource(R.string.status_action_reorder), style = LodyTheme.typography.body, color = colors.textPrimary) },
-                leadingIcon = { LodyMenuIcon(LodyIcons.Sort) },
+                text = { Text(stringResource(if (row.hasParent) R.string.status_parent_change else R.string.status_parent_set), style = LodyTheme.typography.body, color = colors.textPrimary) },
+                leadingIcon = { LodyMenuIcon(LodyMenuIcons.Branch) },
                 modifier = Modifier.height(LodyMenuItemHeight),
-                onClick = onEnterReorder,
+                onClick = { close(); pick() },
+            )
+        }
+        row.detach?.let { detach ->
+            LodyDropdownMenuItem(
+                text = { Text(stringResource(R.string.status_parent_detach), style = LodyTheme.typography.body, color = colors.textPrimary) },
+                leadingIcon = { LodyMenuIcon(LodyMenuIcons.Link) },
+                modifier = Modifier.height(LodyMenuItemHeight),
+                onClick = { close(); detach() },
             )
         }
 
         val hasLowerActions = row.rename != null || row.addToToday != null || row.archive != null
-        val hasOrganizeAbove = canReorder || (!chat.pinned && status != null && chat.canPrefer)
+        val hasOrganizeAbove = row.setParent != null || (!chat.pinned && status != null && chat.canPrefer)
         if (hasLowerActions && hasOrganizeAbove) {
             ContextMenuDivider()
         }

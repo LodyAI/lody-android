@@ -5,9 +5,10 @@ import app.lody.android.runtime.StatusViewCommand
 import app.lody.android.runtime.StatusViewTarget
 
 /**
- * One reorderable position in the Home list: a section header or a family (a root row; its opened
- * children render inside it and move with it). Keys never name the section, so a row keeps its
- * key while it is dragged across sections.
+ * One reorderable position in the Home list: a section header or a row. Opened children are rows
+ * of their own right after their opener, so each drags alone (like the desktop sidebar); a dragged
+ * opener lifts its children and carries them back on release. Keys never name the section, so a
+ * row keeps its key while it is dragged across sections.
  */
 sealed interface ListSlot {
     val key: String
@@ -36,9 +37,9 @@ sealed interface ListSlot {
  * so the runtime resolves it against its current order. Native code never orders rows itself.
  */
 object StatusMoves {
-    /** Header and root slots, in display order; an expanded, empty Focus gets a [ListSlot.Gap]. */
+    /** Header and row slots (children after their opener), in display order; an expanded, empty Focus gets a [ListSlot.Gap]. */
     fun slots(sections: List<HomeSection>, settledExpanded: Boolean = false): List<ListSlot> = sections.flatMap { section ->
-        val rows = section.visibleChats(settledExpanded).filter { it.nestedUnder == null }.map { ListSlot.Row(section.id, it) }
+        val rows = section.visibleChats(settledExpanded).map { ListSlot.Row(section.id, it) }
         val gap = rows.isEmpty() && !section.collapsed && (section.header as? HomeSection.Header.Tier)?.tier == StatusTier.Focus
         listOf(ListSlot.Header(section)) + rows + listOfNotNull(ListSlot.Gap(section).takeIf { gap })
     }
@@ -75,6 +76,20 @@ object StatusMoves {
         return settle(slots.toMutableList().apply { add(destination, removeAt(source)) })
     }
 
+    /** A dragged opener's slots without its children: they travel with it, out of sight. */
+    fun lift(slots: List<ListSlot>, id: String): List<ListSlot> =
+        slots.filterNot { it is ListSlot.Row && it.chat.nestedUnder == id }
+
+    /** Puts [id]'s children (from [original]) back right after it, wherever it was dropped. */
+    fun carry(slots: List<ListSlot>, original: List<ListSlot>, id: String): List<ListSlot> {
+        val kids = original.filter { it is ListSlot.Row && it.chat.nestedUnder == id }
+        if (kids.isEmpty()) return slots
+        val bare = lift(slots, id)
+        val index = bare.indexOfFirst { it.key == ListSlot.rowKey(id) }
+        if (index < 0) return slots
+        return bare.toMutableList().apply { addAll(index + 1, kids) }
+    }
+
     /** Recomputes gaps after a move: an emptied Focus gains its gap, a filled one loses it. */
     fun settle(slots: List<ListSlot>): List<ListSlot> {
         val bare = slots.filter { it !is ListSlot.Gap }
@@ -101,14 +116,15 @@ object StatusMoves {
     }
 
     /**
-     * The section a row sits in and the root it sits in front of. Directly under a collapsed
+     * The section a row sits in and the top-level row it sits in front of (children are skipped:
+     * they have no manual order). Directly under a collapsed
      * header the row goes to the top of that section, as a drop on a header does.
      */
     fun place(slots: List<ListSlot>, id: String): Pair<HomeSection, String?>? {
         val index = slots.indexOfFirst { it.key == ListSlot.rowKey(id) }
         if (index < 0) return null
         val header = slots.subList(0, index).lastOrNull { it is ListSlot.Header } as? ListSlot.Header ?: return null
-        val next = slots.drop(index + 1).firstOrNull { it !is ListSlot.Gap }
+        val next = slots.drop(index + 1).firstOrNull { it !is ListSlot.Gap && !(it is ListSlot.Row && it.chat.nestedUnder != null) }
         val before = (next as? ListSlot.Row)?.chat?.id
             ?: roots(header.section).firstOrNull { it.id != id }?.id?.takeIf { header.section.collapsed && slots[index - 1] === header }
         return header.section to before

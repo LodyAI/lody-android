@@ -38,7 +38,7 @@ class StatusViewTest {
         .put("focus", JSONArray()
             .put(row("old", "focus", "children" to JSONArray().put(row("kid", "focus"))))
             .put(row("woke", "focus", "woken" to true, "unread" to true, "activityAt" to 9_000))
-            .put(row("new", "focus")))
+            .put(row("new", "focus", "idle" to true)))
         .put("later", JSONArray().put(row("snoozed", "later", "snoozedUntil" to 50_000)))
         .put("settled", JSONArray())
         .put("canManageSections", true)
@@ -54,7 +54,8 @@ class StatusViewTest {
         session("tab", 9).copy(parentSessionId = "old"),
     )
 
-    private fun snapshot(view: StatusView? = StatusViewJson.statusView(JSONObject().put("mine", layoutJson).put("team", layoutJson).put("nowMs", 1_000).put("sectionsLoaded", true))) = CatalogSnapshot(
+    private fun snapshot(view: StatusView? = StatusViewJson.statusView(JSONObject().put("mine", layoutJson).put("team", layoutJson).put("nowMs", 1_000).put("sectionsLoaded", true)
+        .put("parents", JSONObject().put("kid", "old")))) = CatalogSnapshot(
         1, listOf(CatalogProject("p", "m", "Lody", "/l")), sessions, listOf("m"), statusView = view,
         pinSections = listOf(PinSection("maint", "Maintenance", "a0")),
     )
@@ -107,6 +108,8 @@ class StatusViewTest {
 
     @Test fun layoutAndSessionFieldsSurviveTheCatalogCache() {
         val view = snapshot().statusView!!
+        assertEquals(mapOf("kid" to "old"), view.parents)
+        assertTrue(view.team.focus.first { it.id == "new" }.idle)
         assertEquals(view, StatusViewJson.statusView(JSONObject(StatusViewJson.putStatusView(view).toString())))
         assertEquals(listOf(PinSection("maint", "Maintenance", "a0")), StatusViewJson.pinSections(JSONArray(StatusViewJson.putPinSections(snapshot().pinSections).toString())))
         val meta = session("x", 1).copy(orderKey = "a1", pinSectionId = "maint", snoozedUntil = 5, settledAt = 6, focusRestoredAt = 7)
@@ -129,6 +132,9 @@ class StatusViewTest {
         same("""{"type":"snooze","sessionId":"a","until":5,"includeOpened":true}""", StatusViewCommand.Snooze("a", 5, true))
         same("""{"type":"setPinned","sessionId":"a","pinned":false}""", StatusViewCommand.SetPinned("a", false))
         same("""{"type":"moveSection","sectionId":"s","beforeId":null}""", StatusViewCommand.MoveSection("s", null))
+        // A parent write is runtime setParentConversation(sessionId, parentConversationId); null detaches.
+        assertEquals("""["a","b"]""", StatusViewJson.parentArgs(StatusViewCommand.SetParent("a", "b")).toString())
+        assertEquals("""["a",null]""", StatusViewJson.parentArgs(StatusViewCommand.SetParent("a", null)).toString())
         assertEquals(listOf("tomorrowMorning"), StatusViewJson.presets(JSONObject("""{"nowMs":1,"presets":[{"id":"tomorrowMorning","until":9,"countdown":"9h"},{"id":"bad"},{"until":3}]}""")).map { it.id })
     }
 
@@ -186,6 +192,11 @@ class StatusViewTest {
         // Pinned ones may be waiting for their section to be read, so they stay hidden; so do others' chats in My tasks.
         val pinned = snapshot().let { it.copy(sessions = it.sessions + session("pending", 20).copy(pinned = true)) }
         assertFalse(ChatListModel.home(pinned, HomeGrouping.Status).flatMap { it.chats }.any { it.id == "pending" })
+        // Only the optimistic placement is native: several unlisted chats keep the catalog's order
+        // (newest creation first), never re-sorted by activity; a sub-conversation waits for the layout.
+        val several = snapshot().let { it.copy(sessions = listOf(session("second", 5).copy(lastMessageAt = 1), session("first", 30)) + it.sessions + session("sub", 40)) }
+            .let { it.copy(statusView = it.statusView!!.copy(parents = it.statusView!!.parents.orEmpty() + ("sub" to "old"))) }
+        assertEquals(listOf("second", "first", "old"), ChatListModel.home(several, HomeGrouping.Status).first { it.id == "status-focus" }.chats.take(3).map { it.id })
         val others = snapshot().let { it.copy(sessions = it.sessions + session("pending", 20).copy(userId = "someone")) }
         assertFalse(ChatListModel.home(others, HomeGrouping.Status, owner = "me").flatMap { it.chats }.any { it.id == "pending" })
     }
@@ -196,7 +207,11 @@ class StatusViewTest {
             session("grandchild", 3).copy(openedBySessionId = "child", settledAt = 4), session("gone", 4).copy(openedBySessionId = "root", archived = true),
             session("tab", 5).copy(parentSessionId = "root"),
         )
-        assertEquals(listOf("child", "grandchild"), ChatListModel.openedTree(sessions, "root").map { it.id })
+        // The tree follows the runtime's parents at any depth and in any tier; archived rows and Tabs never follow.
+        val parents = mapOf("child" to "root", "grandchild" to "child", "gone" to "root")
+        assertEquals(listOf("child", "grandchild"), ChatListModel.openedTree(sessions, parents, "root").map { it.id })
+        // A conversation re-parented elsewhere no longer follows its opener.
+        assertEquals(emptyList<String>(), ChatListModel.openedTree(sessions, parents + ("child" to "gone"), "root").map { it.id })
         val undo = ChatListModel.restore(sessions, listOf("root", "child", "grandchild"), StatusTier.Focus, now = 10_000)
         assertEquals(listOf(StatusViewCommand.MoveToFocus("root", false), StatusViewCommand.Snooze("child", 50_000, false), StatusViewCommand.Settle("grandchild", false)), undo)
         // A snooze that expired since is restored as Focus, never as a past wake-up the runtime would refuse.
@@ -286,6 +301,32 @@ class StatusViewTest {
         assertNull(StatusMoves.drop(original, original, "new"))
         // Headers never move.
         assertEquals(original, StatusMoves.swap(original, "header/status-focus", ListSlot.rowKey("new")))
+    }
+
+    @Test fun childRowsAreTheirOwnSlotsAndDragAlone() {
+        val original = slots()
+        // Each child is its own slot right after its opener, so it can be dragged on its own.
+        val focus = original.dropWhile { it.key != "header/status-focus" }.drop(1).takeWhile { it !is ListSlot.Header }
+        assertEquals(listOf("row/old", "row/kid", "row/woke", "row/new"), focus.map { it.key })
+        // A child dropped into a pin section is moved there itself, in front of that section's root.
+        assertEquals(StatusViewCommand.Move("kid", StatusViewTarget.Pinned(null), "pin"),
+            StatusMoves.drop(moved("kid", "header/pinned"), original, "kid"))
+        // Shuffled within its own family it changes nothing (children have no manual order).
+        assertNull(StatusMoves.drop(original, original, "kid"))
+        // A drop names the next top-level row, never a child, as the row it lands in front of.
+        assertEquals(StatusViewCommand.Move("new", StatusViewTarget.Focus, "woke"),
+            StatusMoves.drop(moved("new", ListSlot.rowKey("kid")), original, "new"))
+    }
+
+    @Test fun aDraggedOpenerCarriesItsChildrenBackOnRelease() {
+        val original = slots()
+        val lifted = StatusMoves.lift(original, "old")
+        assertFalse(lifted.any { it.key == "row/kid" })
+        val dropped = StatusMoves.swap(lifted, ListSlot.rowKey("old"), ListSlot.rowKey("new"))
+        assertEquals(StatusViewCommand.Move("old", StatusViewTarget.Focus, null), StatusMoves.drop(dropped, original, "old"))
+        val landed = StatusMoves.carry(dropped, original, "old")
+        assertEquals(listOf("row/woke", "row/new", "row/old", "row/kid"),
+            landed.dropWhile { it.key != "header/status-focus" }.drop(1).takeWhile { it !is ListSlot.Header }.map { it.key })
     }
 
     @Test fun theFirstHeaderAcceptsRowsAtTheTopOfItsSection() {

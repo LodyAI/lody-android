@@ -22,6 +22,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.platform.LocalViewConfiguration
 import sh.calvin.reorderable.ReorderableItem
 import androidx.compose.ui.platform.LocalWindowInfo
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -418,6 +420,9 @@ fun ChatListScreen(
     val readOnlyNow by androidx.compose.runtime.rememberUpdatedState(readOnly)
     val statusActions = rememberStatusActions(statusView.takeUnless { readOnly }, snackbar, statusList) { snapshotNow?.sessions.orEmpty() }
     val statusFailed = stringResource(R.string.status_write_failed)
+    val dropRefused = stringResource(R.string.status_drop_refused)
+    // The row whose parent conversation is being chosen.
+    var parentFor by remember { mutableStateOf<ChatItem?>(null) }
     // A section name prompt: (section id or null for a new one, its name, the row to move into a new one).
     var sectionDialog by remember { mutableStateOf<Triple<String?, String, String?>?>(null) }
     var deleting by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -481,23 +486,58 @@ fun ChatListScreen(
                     if (!ok) snackbar.showSnackbar(statusFailed)
                 }
             }
+            // A drop the runtime refused (no writes) says so; an error says the write failed.
+            val drop: (app.lody.android.runtime.StatusViewCommand.Move, (Boolean) -> Unit) -> Unit = { command, done ->
+                notices.launch {
+                    if (readOnlyNow) { done(false); return@launch }
+                    val writes = try { statusView.run(command, statusList) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { -1 }
+                    done(writes > 0)
+                    if (writes == 0) snackbar.showSnackbar(dropRefused) else if (writes < 0) snackbar.showSnackbar(statusFailed)
+                }
+            }
             StatusListControls(
                 actions = statusActions,
                 run = run,
+                drop = drop,
+                parentOf = { id -> snapshotNow?.let { ChatListModel.parentOf(it, id) } },
+                onPickParent = { chat -> parentFor = chat },
                 manageSections = manageSections,
                 onNewSection = { moving -> sectionDialog = Triple(null, "", moving) },
                 onRenameSection = { id, name -> sectionDialog = Triple(id, name, null) },
                 onDeleteSection = { id, name -> deleting = id to name },
                 target = { chat ->
                     val tree = snapshotNow?.let { ChatListModel.openedTree(it, chat.id) }.orEmpty()
-                    StatusTarget(chat.id, chat.tier, tree.map { it.id }, tree.count { ChatListModel.attention(it) == ChatAttention.Running })
+                    // Where pinned rows sit in this scope's layout, so Undo after Settle pins them back.
+                    val layout = snapshotNow?.statusView?.let { if (statusList == app.lody.android.runtime.StatusViewScope.Mine) it.mine else it.team }
+                    StatusTarget(chat.id, chat.tier, tree.map { it.id }, tree.count { ChatListModel.attention(it) == ChatAttention.Running }, ChatListModel.pinPlaces(layout))
                 },
                 pinSections = pinSections,
             )
         }
     }
     LaunchedEffect(readOnly) {
-        if (readOnly) { sectionDialog = null; deleting = null }
+        if (readOnly) { sectionDialog = null; deleting = null; parentFor = null }
+    }
+    parentFor.takeUnless { readOnly }?.let { chat ->
+        val candidates = remember(chat.id, state.snapshot) {
+            state.snapshot?.let { snapshot ->
+                val projects = snapshot.projects.associateBy { it.id }
+                ChatListModel.parentCandidates(snapshot, chat.id).map { session ->
+                    ParentCandidate(session.id, session.title, projects[session.projectId]?.name.orEmpty())
+                }
+            }.orEmpty()
+        }
+        val hasParent = state.snapshot?.let { ChatListModel.parentOf(it, chat.id) } != null
+        ParentPickerSheet(
+            stringResource(if (hasParent) R.string.status_parent_change else R.string.status_parent_set),
+            candidates,
+            onDismiss = { parentFor = null },
+        ) { parentId ->
+            parentFor = null
+            statusControls?.run?.invoke(app.lody.android.runtime.StatusViewCommand.SetParent(chat.id, parentId)) {}
+        }
     }
     sectionDialog.takeUnless { readOnly }?.let { (id, name, moving) ->
         SectionNameDialog(stringResource(if (id == null) R.string.status_section_new else R.string.status_section_rename), name, onDismiss = { sectionDialog = null }) { next ->
@@ -520,24 +560,9 @@ fun ChatListScreen(
     }
     // The view menu's Archived switch (iOS `HomeArchive`): in memory, so every launch opens on open chats.
     var archived by remember { mutableStateOf(false) }
-    // Explicit handle-based reorder mode entered from a row's context menu and exited via top-right Done.
-    var reordering by remember { mutableStateOf(false) }
     // The Schedules view menu's Show finished switch: in memory, so ended schedules start hidden.
     var showFinished by remember { mutableStateOf(false) }
     val sections = remember(state.snapshot, grouping, owner, archived) { state.snapshot?.let { ChatListModel.home(it, grouping, owner, archived = archived) }.orEmpty() }
-    val canReorderAny = remember(sections, statusControls, archived, searching, tab, readOnly) {
-        tab == HomeTab.Chats && !archived && !searching && !readOnly && statusControls != null &&
-            sections.any { section ->
-                val target = StatusMoves.target(section)
-                val allowsSection = target != null || section.header is HomeSection.Header.Tier
-                allowsSection && section.chats.any { chat ->
-                    chat.nestedUnder == null && (if (section.header is HomeSection.Header.Pinned) chat.canPrefer else chat.canManage || chat.canPrefer)
-                }
-            }
-    }
-    LaunchedEffect(canReorderAny, state.workspaceId) {
-        if (!canReorderAny && reordering) reordering = false
-    }
     // An empty Chats page has no LazyColumn to emit scroll samples, so expand the bar here.
     LaunchedEffect(tab, searching, sections.isEmpty()) {
         if (tab == HomeTab.Chats && !searching && sections.isEmpty()) {
@@ -547,8 +572,7 @@ fun ChatListScreen(
     }
     val archivedTimeline = remember(state.snapshot, archived) { if (archived) state.snapshot?.let { ChatListModel.timeline(it, archived = true) }.orEmpty() else emptyList() }
 
-    BackHandler(enabled = reordering) { reordering = false }
-    BackHandler(enabled = searching && !reordering) { closeSearch() }
+    BackHandler(enabled = searching) { closeSearch() }
 
     // Settings pages take the same back gesture as a conversation, with Home held underneath.
     SettingsNavigator(
@@ -695,10 +719,6 @@ fun ChatListScreen(
                         Text(stringResource(R.string.home_batch_count, archiveEditing.selected.size), style = LodyTheme.typography.headline, color = LodyTheme.colors.textPrimary)
                         LodyGlassCapsuleButton(stringResource(android.R.string.cancel), onClick = archiveEditing::cancel, enabled = !archiveEditing.busy)
                     }
-                    reordering -> ReorderTopBar(
-                        onDone = { reordering = false },
-                        insetsSides = WindowInsetsSides.Top + topBarHorizontalSides,
-                    )
                     searching -> SearchTopBar(
                         query,
                         onQueryChange = { query = it },
@@ -730,7 +750,7 @@ fun ChatListScreen(
                     if (plan.values.any { it.isEmpty() }) notice(archiveResources.getString(R.string.session_delete_busy))
                     else archiveEditing.confirmation = plan
                 }
-            } else if (!searching && !reordering && !(tab == HomeTab.Today && hideBottomBarForToday)) {
+            } else if (!searching && !(tab == HomeTab.Today && hideBottomBarForToday)) {
                 if (sidebarHost != null) {
                     val addsSchedule = sidebarHost.activeDestination == RegularDetailDestination.Schedules
                     InboxPadBar(
@@ -906,7 +926,7 @@ fun ChatListScreen(
                 // The catalog placeholder (loading / offline) wins; a loaded catalog without archived chats says so.
                 empty = if (archived && state.snapshot != null) stringResource(R.string.home_archived_empty) else state.placeholder,
                 listState = chatsListState,
-                projectIndex = !archived && !reordering && grouping == HomeGrouping.Project,
+                projectIndex = !archived && grouping == HomeGrouping.Project,
                 onProjectIndexJump = { barScroll.ignoreJump() },
                 owners = state.members.takeIf { it.isNotEmpty() },
                 settledExpanded = settledExpanded,
@@ -917,8 +937,6 @@ fun ChatListScreen(
                 onAddToToday = addToTodayAction.takeIf { !archived },
                 archivedList = archived,
                 status = statusControls.takeIf { !archived },
-                reordering = reordering,
-                onEnterReorder = { if (canReorderAny) reordering = true },
                 peekSession = peekSession,
                 selectedSessionId = selectedSessionId,
             )
@@ -1071,37 +1089,6 @@ internal fun HomeTopBar(
                 onSearch = onSearch,
                 menu = { menu(menuOpen) { menuOpen = false } },
             )
-        },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = homePageColor(), scrolledContainerColor = homePageColor()),
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ReorderTopBar(
-    onDone: () -> Unit,
-    insetsSides: WindowInsetsSides = WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
-) {
-    val colors = LodyTheme.colors
-    TopAppBar(
-        expandedHeight = LodySize.touchTarget + LodySpacing.sm,
-        windowInsets = WindowInsets.safeDrawing.only(insetsSides),
-        title = {
-            Text(
-                stringResource(R.string.status_action_reorder),
-                style = LodyTheme.typography.headline,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        actions = {
-            Box(Modifier.padding(end = LodyLayout.screenPaddingX)) {
-                LodyGlassCapsuleButton(
-                    text = stringResource(R.string.status_reorder_done),
-                    onClick = onDone,
-                )
-            }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = homePageColor(), scrolledContainerColor = homePageColor()),
     )
@@ -1837,11 +1824,11 @@ private fun InboxPadBar(
 // MARK: - Lists
 
 /**
- * Flat groups with a text header. Each family (a root row and its opened children) is one list
- * item, so it moves as a unit. With [status], rows offer the Status view actions: a long press
- * opens the context menu with a tail preview of the conversation, and tapping Reorder enters
- * handle-based reorder mode; swipes reveal Settle / Later (Focus / Archive on Settled) trailing
- * and pin / unpin leading. Settled folds after [ChatListModel.SETTLED_LIMIT] conversations.
+ * Flat groups with a text header. Each row (opened children included) is its own list item. With
+ * [status], rows offer the Status view actions: a long press opens the context menu with a tail
+ * preview of the conversation, and moving while still pressed turns into a drag (a dragged opener
+ * carries its children); swipes reveal Settle / Later (Focus / Archive on Settled) trailing and
+ * pin / unpin leading. Settled folds after [ChatListModel.SETTLED_LIMIT] conversations.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1866,8 +1853,6 @@ internal fun HomeList(
     onAddToToday: ((ChatItem) -> Unit)? = null,
     archivedList: Boolean = false,
     status: StatusListControls? = null,
-    reordering: Boolean = false,
-    onEnterReorder: () -> Unit = {},
     peekSession: ((String) -> kotlinx.coroutines.flow.Flow<app.lody.android.runtime.SessionSnapshot?>)? = null,
     selectedSessionId: String? = null,
     onOpenChat: (ChatItem) -> Unit,
@@ -1908,23 +1893,24 @@ internal fun HomeList(
     LaunchedEffect(shown, archiveSelection) {
         archiveSelection?.update(shown.flatMap { it.visibleChats(true) }.mapTo(mutableSetOf()) { it.id })
     }
-    val reorder = status != null && pinsLabels && !archivedList
-    val reorderActive = reorder && reordering
+    val reorder = status != null && pinsLabels && !archivedList && archiveSelection?.active != true
     // Drags reorder [ListSlot]s locally; the dropped order is held until the catalog reads back.
     val computed = remember(shown, settledExpanded) { StatusMoves.slots(shown, settledExpanded) }
     var drag by remember { mutableStateOf<HeldOrder?>(null) }
     val held = drag
     val windowInfo = LocalWindowInfo.current
     val windowFocused = windowInfo.isWindowFocused
+    val slop = LocalViewConfiguration.current.touchSlop
     BackHandler(enabled = held?.dragging == true) { drag = null }
     LaunchedEffect(windowFocused) {
         if (!windowFocused && drag?.dragging == true) drag = null
     }
-    LaunchedEffect(reorderActive) {
-        if (!reorderActive && drag?.dragging == true) drag = null
+    LaunchedEffect(reorder) {
+        if (!reorder && drag?.dragging == true) drag = null
     }
     // The dropped order holds until the catalog shows the row where it landed, or until two
-    // catalogs arrived after the write without it (another change won); a failed write releases.
+    // catalogs arrived after the write without it (another change won); a failed or refused write
+    // releases it at once, and a read back that never comes after [HOLD_TIMEOUT_MS].
     LaunchedEffect(computed) {
         val current = drag ?: return@LaunchedEffect
         val command = current.command ?: return@LaunchedEffect
@@ -1933,17 +1919,23 @@ internal fun HomeList(
             current.written -> drag = if (current.misses + 1 >= HOLD_MISSES) null else current.copy(misses = current.misses + 1)
         }
     }
+    val holding = held?.command.takeIf { held?.dragging == false }
+    LaunchedEffect(holding) {
+        if (holding == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(HOLD_TIMEOUT_MS)
+        if (drag?.command === holding) drag = null
+    }
     val slots = held?.slots ?: computed
-    // Unfolded, so a folding family keeps its children composed while they animate away.
-    val families = remember(sections) { sections.flatMap { it.chats }.groupBy { it.nestedUnder ?: it.id } }
     val haptics = LocalHapticFeedback.current
     val direction = LocalLayoutDirection.current
     // The list sits below the app bar. Only the bottom bar overlaps its viewport.
     val reorderState = rememberReorderableLazyListState(listState, scrollThresholdPadding = PaddingValues(bottom = padding.calculateBottomPadding())) { from, to ->
         val current = drag?.takeIf { it.dragging } ?: return@rememberReorderableLazyListState
         val target = to.key as String
-        val next = StatusMoves.swap(current.slots, from.key as String, target)
-        val moved = next !== current.slots
+        // A dragged opener lifts its children on its first move; they land with it on release.
+        val base = if (current.moved) current.slots else StatusMoves.lift(current.slots, (from.key as String).removePrefix(ListSlot.rowKey("")))
+        val next = StatusMoves.swap(base, from.key as String, target)
+        val moved = next !== base
         drag = current.copy(
             slots = if (moved) StatusMoves.settle(next) else current.slots,
             moved = current.moved || moved,
@@ -1955,12 +1947,6 @@ internal fun HomeList(
     }
     var menuFor by remember { mutableStateOf<String?>(null) }
     var openSwipeId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(reordering) {
-        if (reordering) {
-            menuFor = null
-            openSwipeId = null
-        }
-    }
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress && openSwipeId != null) openSwipeId = null
     }
@@ -2005,7 +1991,7 @@ internal fun HomeList(
                             SectionTitle(
                                 titles[section.id].orEmpty(), logo, collapsed = if (pinsLabels) section.collapsed else null, onToggle = { toggleGroup(section.id) },
                                 count = section.rootCount.takeIf { section.header is HomeSection.Header.Tier || (section.header is HomeSection.Header.Pinned && section.collapsed) },
-                                menu = status?.takeIf { reorder && !reordering && it.manageSections && section.header is HomeSection.Header.Pinned }?.let { controls ->
+                                menu = status?.takeIf { reorder && it.manageSections && section.header is HomeSection.Header.Pinned }?.let { controls ->
                                     { close -> SectionMenu(section, sectionOrder, controls, close) }
                                 },
                                 first = index == 0,
@@ -2014,7 +2000,7 @@ internal fun HomeList(
                         if (pinsLabels) {
                             stickyHeader(key = slot.key) {
                                 // Headers are drop targets, never dragged: crossing one moves a row into the next section.
-                                if (reorderActive) ReorderableItem(reorderState, slot.key, animateItemModifier = Modifier) { header() } else header()
+                                if (reorder) ReorderableItem(reorderState, slot.key, animateItemModifier = Modifier) { header() } else header()
                             }
                         } else {
                             item(key = slot.key) { header() }
@@ -2023,7 +2009,7 @@ internal fun HomeList(
                     is ListSlot.Gap -> {
                         // An empty Focus's landing slot: a drop target when rows can move, else just its hint.
                         item(key = slot.key) {
-                            if (reorderActive) ReorderableItem(reorderState, slot.key) { MoreRow(focusDrop, {}, enabled = false) }
+                            if (reorder) ReorderableItem(reorderState, slot.key) { MoreRow(focusDrop, {}, enabled = false) }
                             else MoreRow(focusDrop, {}, Modifier.animateItem(), enabled = false)
                         }
                     }
@@ -2031,16 +2017,15 @@ internal fun HomeList(
                         val section = open ?: return@forEachIndexed
                         // A dropped row stays out of a collapsed section; only a dragged one must stay composed.
                         if (section.collapsed && held?.dragging != true) return@forEachIndexed
-                        val root = slot.chat
-                        val kids = families[root.id].orEmpty().filter { it.nestedUnder == root.id }
+                        val chat = slot.chat
                         val allowsSection = StatusMoves.target(section) != null || section.header is HomeSection.Header.Tier
-                        val movable = allowsSection && (if (section.header is HomeSection.Header.Pinned) root.canPrefer else root.canManage || root.canPrefer)
+                        // Children drag on their own, like the desktop sidebar's child rows.
+                        val movable = reorder && allowsSection && (if (section.header is HomeSection.Header.Pinned) chat.canPrefer else chat.canManage || chat.canPrefer)
                         item(key = slot.key) {
-                            val family = @Composable { dragHandle: (() -> Modifier)?, dragging: Boolean ->
-                                FamilyRows(
+                            val row = @Composable { press: (() -> Modifier)?, dragging: Boolean, modifier: Modifier ->
+                                ListRow(
                                     section = section,
-                                    root = root,
-                                    kids = kids,
+                                    chat = chat,
                                     details = details,
                                     now = now,
                                     owners = owners,
@@ -2052,59 +2037,61 @@ internal fun HomeList(
                                     onAddToToday = onAddToToday,
                                     status = status.takeIf { pinsLabels },
                                     sections = shown,
-                                    menuOpen = menuFor == root.id,
+                                    menuOpen = menuFor == chat.id,
                                     onMenu = { open ->
                                         if (open) openSwipeId = null
-                                        menuFor = if (open) root.id else null
+                                        menuFor = if (open) chat.id else if (menuFor == chat.id) null else menuFor
                                     },
                                     openSwipeId = openSwipeId,
                                     onOpenSwipe = { openSwipeId = it },
-                                    reordering = reorderActive,
-                                    canReorderRoot = reorder && movable,
-                                    onEnterReorder = onEnterReorder,
                                     peekSession = peekSession,
-                                    dragHandle = dragHandle,
+                                    press = press,
                                     dragging = dragging,
                                     selectedSessionId = selectedSessionId,
                                     onOpenChat = onOpenChat,
+                                    modifier = modifier,
                                 )
                             }
-                            if (reorderActive) {
+                            if (reorder) {
                                 ReorderableItem(reorderState, slot.key) { dragging ->
-                                    family(
-                                        if (!movable) null else {
-                                            {
-                                                Modifier.draggableHandle(
-                                                    onDragStarted = {
-                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        menuFor = null
-                                                        openSwipeId = null
-                                                        // From the order on screen (a previous drop may still be held).
-                                                        drag = HeldOrder(slots, slots, dragging = true)
-                                                    },
-                                                    onDragStopped = {
-                                                        val current = drag?.takeIf { it.dragging } ?: return@draggableHandle
-                                                        // A header drop becomes the top of that section on release.
-                                                        val landed = StatusMoves.belowHeader(current.slots, root.id, current.target)
-                                                        val moved = current.moved || landed !== current.slots
-                                                        val command = if (moved) StatusMoves.drop(landed, current.original, root.id) else null
-                                                        if (windowInfo.isWindowFocused && moved && command != null) {
-                                                            val dropped = current.copy(slots = landed, dragging = false, command = command)
-                                                            drag = dropped
-                                                            status.run(command) { ok ->
-                                                                if (drag === dropped) drag = if (ok) dropped.copy(written = true) else null
-                                                            }
-                                                        } else {
-                                                            drag = null
-                                                        }
-                                                    },
-                                                )
+                                    val gesture = remember { DragGesture() }
+                                    row(if (!movable) null else { -> Modifier.draggableHandle(
+                                        onDragStarted = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            menuFor = null
+                                            openSwipeId = null
+                                            // From the order on screen (a previous drop may still be held).
+                                            drag = HeldOrder(slots, slots, dragging = true)
+                                        },
+                                        onDragStopped = {
+                                            val current = drag?.takeIf { it.dragging } ?: return@draggableHandle
+                                            // A header drop becomes the top of that section on release.
+                                            val landed = StatusMoves.belowHeader(current.slots, chat.id, current.target)
+                                            val moved = current.moved || landed !== current.slots
+                                            val command = if (moved) StatusMoves.drop(landed, current.original, chat.id) else null
+                                            // A cancelled gesture (back swipe, notification shade) never writes or opens the menu;
+                                            // a press released without moving opens the menu.
+                                            when (StatusMoves.release(gesture.ended && windowInfo.isWindowFocused, moved, gesture.travelled, slop, command)) {
+                                                StatusMoves.Release.Menu -> {
+                                                    drag = null
+                                                    openSwipeId = null
+                                                    menuFor = chat.id
+                                                }
+                                                StatusMoves.Release.Revert -> drag = null
+                                                StatusMoves.Release.Commit -> {
+                                                    // The opener's children land right after it.
+                                                    val dropped = current.copy(slots = StatusMoves.carry(landed, current.original, chat.id), dragging = false, command = command)
+                                                    drag = dropped
+                                                    status.drop(command!!) { ok ->
+                                                        if (drag === dropped) drag = if (ok) dropped.copy(written = true) else null
+                                                    }
+                                                }
                                             }
                                         },
-                                        dragging,
-                                    )
+                                        dragGestureDetector = gesture,
+                                    ) }, dragging, Modifier)
                                 }
-                            } else family(null, false)
+                            } else row(null, false, Modifier.animateItem())
                         }
                     }
                 }
@@ -2129,6 +2116,32 @@ private data class HeldOrder(
 /** Catalogs a written drop may wait through for its own read back before the order is released. */
 private const val HOLD_MISSES = 2
 
+/** The longest a dropped order is held waiting for its read back. */
+private const val HOLD_TIMEOUT_MS = 5_000L
+
+/**
+ * The long-press drag detector, recording how the gesture finished: the drag library reports a
+ * normal release, a cancel and a disposal through the same `onDragStopped`.
+ */
+private class DragGesture : sh.calvin.reorderable.DragGestureDetector {
+    var ended = false
+        private set
+    var travelled = 0f
+        private set
+
+    override suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detect(
+        onDragStart: (androidx.compose.ui.geometry.Offset) -> Unit,
+        onDragEnd: () -> Unit,
+        onDragCancel: () -> Unit,
+        onDrag: (change: androidx.compose.ui.input.pointer.PointerInputChange, dragAmount: androidx.compose.ui.geometry.Offset) -> Unit,
+    ) = detectDragGesturesAfterLongPress(
+        onDragStart = { ended = false; travelled = 0f; onDragStart(it) },
+        onDragEnd = { ended = true; onDragEnd() },
+        onDragCancel = { ended = false; onDragCancel() },
+        onDrag = { change, amount -> travelled += amount.getDistance(); onDrag(change, amount) },
+    )
+}
+
 /**
  * What the Home list needs for Status view actions: the action host (Later sheet, questions,
  * Undo), a raw command runner reporting success, and whether section management is offered.
@@ -2145,6 +2158,12 @@ internal class StatusListControls(
     val target: (ChatItem) -> StatusTarget = { StatusTarget(it.id, it.tier) },
     /** Every pin section by id and name, the default (null, null) first, even while it is hidden. */
     val pinSections: List<Pair<String?, String?>> = listOf(null to null),
+    /** A dropped row's move: a refusal (no writes) says the drop was not allowed, an error that it failed. */
+    val drop: (app.lody.android.runtime.StatusViewCommand.Move, (Boolean) -> Unit) -> Unit = run,
+    /** The row's parent by the runtime's rule, for "Change parent…" and "Detach as standalone". */
+    val parentOf: (String) -> String? = { null },
+    /** Opens the parent picker for a row; null offers no parent actions. */
+    val onPickParent: ((ChatItem) -> Unit)? = null,
 )
 
 @Composable
@@ -2166,13 +2185,12 @@ private fun SectionMenu(section: HomeSection, order: List<String>, controls: Sta
     entry(R.string.status_section_delete) { controls.onDeleteSection(id, header.name.orEmpty()) }
 }
 
-/** A root row, its swipe actions and context menu, then its opened children (with their own). */
+/** One row (an opener or an opened child) with its swipe actions and context menu. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FamilyRows(
+private fun ListRow(
     section: HomeSection,
-    root: ChatItem,
-    kids: List<ChatItem>,
+    chat: ChatItem,
     details: Set<ChatRowDetail>,
     now: Long,
     owners: Map<String, WorkspaceMember>?,
@@ -2188,127 +2206,70 @@ private fun FamilyRows(
     onMenu: (Boolean) -> Unit,
     openSwipeId: String?,
     onOpenSwipe: (String?) -> Unit,
-    reordering: Boolean,
-    canReorderRoot: Boolean,
-    onEnterReorder: () -> Unit,
     peekSession: ((String) -> kotlinx.coroutines.flow.Flow<app.lody.android.runtime.SessionSnapshot?>)?,
-    dragHandle: (() -> Modifier)?,
+    /** The long-press drag handle (a long press without a move opens the menu); null when the row cannot move. */
+    press: (() -> Modifier)?,
     dragging: Boolean,
     selectedSessionId: String? = null,
     onOpenChat: (ChatItem) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val rowDetails = { chat: ChatItem ->
-        if ((section.header is HomeSection.Header.Project || section.header is HomeSection.Header.Chats) && chat.nestedUnder == null) details - ChatRowDetail.Project
-        else details
+    val root = chat.nestedUnder == null
+    val rowDetails = when {
+        // The global Settled group of the time and project groupings names each row's project.
+        section.showsPlace -> details + ChatRowDetail.Project
+        // A project header already names the project, so its top-level rows drop it.
+        (section.header is HomeSection.Header.Project || section.header is HomeSection.Header.Chats) && root -> details - ChatRowDetail.Project
+        else -> details
     }
-    // An owner missing from the member cache keeps its trailing space empty instead of a "?" avatar.
-    val owner = { chat: ChatItem -> owners?.get(chat.ownerId) }
     val labels = RowLabels.current()
     val move = { command: app.lody.android.runtime.StatusViewCommand? -> command?.let { status?.run?.invoke(it) {} }; Unit }
-    val rootActions = rowActions(root, section, sections, status, onSetArchived, onRename, onAddToToday, archivedList, labels)
-    val rootHasMenu = rootActions.hasMenu || canReorderRoot
-    val up = status?.let { StatusMoves.by(section, root, -1) }
-    val down = status?.let { StatusMoves.by(section, root, 1) }
-    val expanded = root.treeParent && root.id !in folded
+    val actions = rowActions(chat, section, sections, status, onSetArchived, onRename, onAddToToday, archivedList, labels)
+    val up = status?.takeIf { root }?.let { StatusMoves.by(section, chat, -1) }
+    val down = status?.takeIf { root }?.let { StatusMoves.by(section, chat, 1) }
+    val expanded = chat.treeParent && chat.id !in folded
     val foldLabel = stringResource(if (expanded) R.string.home_tree_collapse else R.string.home_tree_expand)
     val semantics = buildList {
-        if (root.treeParent) add(CustomAccessibilityAction(foldLabel) { toggleOpener(root.id); true })
+        if (chat.treeParent) add(CustomAccessibilityAction(foldLabel) { toggleOpener(chat.id); true })
         if (up != null) add(CustomAccessibilityAction(labels.moveUp) { move(up); true })
         if (down != null) add(CustomAccessibilityAction(labels.moveDown) { move(down); true })
-        if (!reordering && rootHasMenu) add(CustomAccessibilityAction(labels.actions) { onMenu(true); true })
+        if (actions.hasMenu) add(CustomAccessibilityAction(labels.actions) { onMenu(true); true })
     }
-    Column(Modifier.graphicsLayer { if (dragging) { shadowElevation = 12f; alpha = 0.96f } }.background(if (dragging) LodyTheme.colors.bgRaised else Color.Transparent)) {
+    Column(modifier.graphicsLayer { if (dragging) { shadowElevation = 12f; alpha = 0.96f } }.background(if (dragging) LodyTheme.colors.bgRaised else Color.Transparent)) {
         SwipeActions(
-            rootActions.leading.takeIf { !reordering && !dragging },
-            rootActions.trailing.takeIf { !reordering && !dragging }.orEmpty(),
-            isOpen = !reordering && openSwipeId == root.id,
-            onOpenChange = { open -> onOpenSwipe(if (open) root.id else if (openSwipeId == root.id) null else openSwipeId) },
+            actions.leading.takeIf { !dragging },
+            actions.trailing.takeIf { !dragging }.orEmpty(),
+            isOpen = openSwipeId == chat.id,
+            onOpenChange = { open -> onOpenSwipe(if (open) chat.id else if (openSwipeId == chat.id) null else openSwipeId) },
         ) { swiped ->
             ChatRow(
-                chat = root,
-                details = rowDetails(root),
+                chat = chat,
+                details = rowDetails,
                 now = now,
-                owner = owner(root),
-                expanded = if (root.treeParent) root.id !in folded else null,
-                onToggle = { toggleOpener(root.id) },
-                menuOpen = !reordering && menuOpen,
-                onMenu = if (!reordering && rootHasMenu) onMenu else null,
-                reordering = reordering,
-                dragHandle = dragHandle,
+                owner = owners?.get(chat.ownerId),
+                expanded = if (chat.treeParent) expanded else null,
+                onToggle = { toggleOpener(chat.id) },
+                menuOpen = menuOpen,
+                onMenu = if (actions.hasMenu) onMenu else null,
+                press = press,
                 actions = semantics,
-                treeLine = !swiped,
-                selected = selectedSessionId != null && root.id == selectedSessionId,
+                treeLine = !swiped && !dragging,
+                selected = selectedSessionId != null && chat.id == selectedSessionId,
                 menu = { close ->
                     SessionContextOverlay(
-                        chat = root,
+                        chat = chat,
                         section = section,
-                        row = rootActions,
+                        row = actions,
                         sections = sections,
                         status = status,
                         archivedList = archivedList,
-                        canReorder = canReorderRoot,
-                        onEnterReorder = onEnterReorder,
                         peekSession = peekSession,
-                        onOpenChat = { onOpenChat(root) },
+                        onOpenChat = { onOpenChat(chat) },
                         onDismiss = close,
                     )
                 },
-                onClick = if (reordering) null else { -> onOpenChat(root) },
+                onClick = { onOpenChat(chat) },
             )
-        }
-        // Opened children move with their opener (no drag or Move up / down) but take every other action.
-        // The opener's chevron folds the family; the trunk runs down from it through these rows.
-        AnimatedVisibility(expanded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-            Column {
-                kids.forEach { kid ->
-                    var kidMenu by remember { mutableStateOf(false) }
-                    LaunchedEffect(reordering) {
-                        if (reordering && kidMenu) kidMenu = false
-                    }
-                    val kidActions = rowActions(kid, section, sections, status, onSetArchived, onRename, onAddToToday, archivedList, labels)
-                    val kidSemantics = buildList {
-                        if (!reordering && kidActions.hasMenu) add(CustomAccessibilityAction(labels.actions) { kidMenu = true; true })
-                    }
-                    SwipeActions(
-                        kidActions.leading.takeIf { !reordering && !dragging },
-                        kidActions.trailing.takeIf { !reordering && !dragging }.orEmpty(),
-                        isOpen = !reordering && openSwipeId == kid.id,
-                        onOpenChange = { open -> onOpenSwipe(if (open) kid.id else if (openSwipeId == kid.id) null else openSwipeId) },
-                    ) { swiped ->
-                        ChatRow(
-                            chat = kid,
-                            details = rowDetails(kid),
-                            now = now,
-                            owner = owner(kid),
-                            menuOpen = !reordering && kidMenu,
-                            onMenu = if (!reordering && kidActions.hasMenu) { open: Boolean ->
-                                if (open) onOpenSwipe(null)
-                                kidMenu = open
-                            } else null,
-                            reordering = reordering,
-                            actions = kidSemantics,
-                            treeLine = !swiped,
-                            selected = selectedSessionId != null && kid.id == selectedSessionId,
-                            menu = { close ->
-                                SessionContextOverlay(
-                                    chat = kid,
-                                    section = section,
-                                    row = kidActions,
-                                    sections = sections,
-                                    status = status,
-                                    archivedList = archivedList,
-                                    canReorder = false,
-                                    onEnterReorder = onEnterReorder,
-                                    peekSession = peekSession,
-                                    onOpenChat = { onOpenChat(kid) },
-                                    onDismiss = close,
-                                )
-                            },
-                            onClick = if (reordering) null else { -> onOpenChat(kid) },
-                        )
-                    }
-                }
-            }
         }
     }
 }
@@ -2326,8 +2287,13 @@ internal class RowActions(
     val addToToday: (() -> Unit)?,
     val leading: SwipeAction?,
     val trailing: List<SwipeAction>,
+    /** Opens the parent picker ("Set / Change parent conversation…"). */
+    val setParent: (() -> Unit)? = null,
+    /** Clears the parent ("Detach as standalone"); only for a row that has one. */
+    val detach: (() -> Unit)? = null,
+    val hasParent: Boolean = false,
 ) {
-    val hasMenu get() = status || pin != null || rename != null || archive != null || addToToday != null
+    val hasMenu get() = status || settle || pin != null || rename != null || archive != null || addToToday != null || setParent != null
 }
 
 @Composable
@@ -2351,11 +2317,16 @@ private fun rowActions(
     // metadata decides Settle and Move to Focus there.
     val carried = tier == app.lody.android.runtime.StatusTier.Pinned && !chat.pinned
     val status = actions != null && chat.canManage && tier != null && (tier != app.lody.android.runtime.StatusTier.Pinned || carried)
+    // A pinned row can be settled, which unpins it (the planner's rule, as on desktop); Undo pins it back.
+    val settlePinned = actions != null && chat.canManage && tier == app.lody.android.runtime.StatusTier.Pinned && !carried
+    val customSection = (section.header as? HomeSection.Header.Pinned)?.sectionId != null
     val settled = if (carried) chat.ownSettled else tier == app.lody.android.runtime.StatusTier.Settled
     val later = if (carried) chat.ownSnoozedUntil != null else tier == app.lody.android.runtime.StatusTier.Later
     val target = controls?.target?.invoke(chat) ?: StatusTarget(chat.id, tier)
     val pin = controls?.takeIf { chat.canPrefer }?.let { c -> { c.run(app.lody.android.runtime.StatusViewCommand.SetPinned(chat.id, !chat.pinned)) {} } }
     val trailing = buildList {
+        // In a custom pin section a trailing swipe settles the pinned row.
+        if (settlePinned && customSection) add(SwipeAction(labels.settle, LodyIcons.Check, SwipeTone.Success) { actions!!.settle(target) })
         if (status && !settled) {
             add(SwipeAction(labels.settle, LodyIcons.Check, SwipeTone.Success) { actions!!.settle(target) })
             add(SwipeAction(labels.later, LodyIcons.Clock, SwipeTone.Warning) { actions!!.later(target) })
@@ -2374,7 +2345,15 @@ private fun rowActions(
             onClick = it,
         )
     }
-    return RowActions(target, status, settle = status && !settled, focus = status && (settled || later), pin, rename, archive, addToToday, leading, trailing)
+    // Desktop's parent actions: any active row the member may manage, except an internal Tab.
+    val parentId = controls?.parentOf?.invoke(chat.id)
+    val parents = controls?.takeIf { !archivedList && chat.canManage && chat.tier != null }
+    val setParent = parents?.onPickParent?.let { pick -> { pick(chat) } }
+    val detach = parents?.takeIf { parentId != null }?.let { c -> { c.run(app.lody.android.runtime.StatusViewCommand.SetParent(chat.id, null)) {} } }
+    return RowActions(
+        target, status, settle = (status && !settled) || settlePinned, focus = status && (settled || later), pin, rename, archive, addToToday, leading, trailing,
+        setParent = setParent, detach = detach, hasParent = parentId != null,
+    )
 }
 
 /** Localized row action labels, resolved once per row. */
@@ -2888,10 +2867,8 @@ private fun ChatRow(
     menuOpen: Boolean = false,
     onMenu: ((Boolean) -> Unit)? = null,
     menu: @Composable (close: () -> Unit) -> Unit = {},
-    /** Whether handle-based reorder mode is active. */
-    reordering: Boolean = false,
-    /** Leading drag-handle modifier for movable root rows during reorder mode. */
-    dragHandle: (() -> Modifier)? = null,
+    /** A long-press drag handle that replaces the plain long press (a long press without a move opens the menu). */
+    press: (() -> Modifier)? = null,
     actions: List<CustomAccessibilityAction> = emptyList(),
     /** False while the row is swiped aside, so its tree rail does not travel with the content. */
     treeLine: Boolean = true,
@@ -2921,32 +2898,15 @@ private fun ChatRow(
     if (menuOpen && onMenu != null) {
         menu { onMenu(false) }
     }
+    // Folded, the opener's status mark stands for its hidden children; TalkBack hears each count.
+    val childSummary = chat.childCounts.takeIf { expanded == false && it.isNotEmpty() }?.let { counts ->
+        ChatListModel.FOLDED_PRIORITY.mapNotNull { attention -> counts[attention]?.let { foldedCount(attention, it) } }.joinToString(", ")
+    }
+    val idleLabel = stringResource(R.string.status_idle)
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AnimatedVisibility(
-            visible = reordering,
-            enter = fadeIn(tween(LodyMotion.menuEnterMillis, easing = LodyMotion.smoothOut)) + expandHorizontally(LodySpring.size()),
-            exit = fadeOut(tween(LodyMotion.menuExitMillis, easing = LodyMotion.softInOut)) + shrinkHorizontally(LodySpring.size()),
-        ) {
-            if (dragHandle != null) {
-                val dragLabel = stringResource(R.string.status_drag_handle)
-                Box(
-                    modifier = Modifier
-                        .width(ReorderHandleSlotWidth)
-                        .heightIn(min = LodySize.listRow)
-                        .then(dragHandle())
-                        .padding(start = LodyLayout.screenPaddingX)
-                        .semantics { contentDescription = dragLabel },
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Glyph(LodyIcons.Grip, colors.iconTertiary, LodyIconSize.md)
-                }
-            } else {
-                Spacer(Modifier.width(ReorderHandleSlotWidth))
-            }
-        }
         Column(
             Modifier
                 .weight(1f)
@@ -2966,7 +2926,9 @@ private fun ChatRow(
                         // Child rows sit on the 40 dp control height, as on iOS (`LodySize.controlMd`).
                         .heightIn(min = if (nested) LodySize.controlMd else LodySize.listRow)
                         .then(
-                            if (onClick != null || onMenu != null) {
+                            if (press != null && editing == null) {
+                                Modifier.clickable(onClick = { onClick?.invoke() }).then(press())
+                            } else if (onClick != null || onMenu != null) {
                                 Modifier.combinedClickable(
                                     onClick = { if (editing != null) editing.toggle(chat.id) else onClick?.invoke() },
                                     onLongClick = onMenu?.takeIf { editing == null }?.let { toggle ->
@@ -3009,9 +2971,14 @@ private fun ChatRow(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        // Folded, only the hidden children's most urgent status stays on the opener.
+                        // Folded, only the hidden children's most urgent status stays on the opener
+                        // (Waiting > Working > Failed > Unread, as on desktop), with every count described.
                         if (expanded == false) chat.childAttention?.let { child ->
-                            Box(Modifier.padding(start = LodySpacing.sm).size(LodyIconSize.sm), contentAlignment = Alignment.Center) { AttentionGlyph(child) }
+                            Box(
+                                Modifier.padding(start = LodySpacing.sm).size(LodyIconSize.sm)
+                                    .then(if (childSummary != null) Modifier.semantics { contentDescription = childSummary } else Modifier),
+                                contentAlignment = Alignment.Center,
+                            ) { AttentionGlyph(child) }
                         }
                         if (chat.attention != null) {
                             Box(Modifier.padding(start = LodySpacing.sm).size(LodyIconSize.sm), contentAlignment = Alignment.Center) { AttentionGlyph(chat.attention) }
@@ -3030,6 +2997,11 @@ private fun ChatRow(
                                 Glyph(LodyIcons.Clock, colors.iconTertiary, LodyIconSize.xs)
                                 Text(left, style = type.footnote.copy(fontFeatureSettings = "tnum"), color = colors.textTertiary, maxLines = 1)
                             }
+                        }
+                        // Seven quiet days earn a subtle mark only; the row stays where it is (never settled).
+                        if (chat.idle && chat.attention == null && wakes == null) {
+                            Glyph(LodyIcons.Moon, colors.iconTertiary, LodyIconSize.xs,
+                                Modifier.padding(start = LodySpacing.sm).semantics { contentDescription = idleLabel })
                         }
                         if (chat.attention == null && wakes == null) chat.activityAt?.let { at ->
                             Text(
@@ -3095,8 +3067,6 @@ private fun ChatRow(
     }
 }
 
-/** Leading slot reserved for the drag grip handle during explicit reorder mode. */
-private val ReorderHandleSlotWidth = 40.dp
 
 /**
  * F's tree geometry. A root row keeps a 16 dp column so its title starts at 32 dp; a child steps
@@ -3224,6 +3194,15 @@ private fun Glyph(icon: ImageVector, tint: Color, size: Dp = LodyIconSize.md, mo
 }
 
 /** Web `SessionRowStatusIndicator`: alert when failed, hand when waiting, working grid, unread dot. */
+/** One folded count for TalkBack ("2 waiting"). */
+@Composable
+private fun foldedCount(attention: ChatAttention, count: Int): String = when (attention) {
+    ChatAttention.Waiting -> pluralStringResource(R.plurals.status_folded_waiting, count, count)
+    ChatAttention.Running -> pluralStringResource(R.plurals.status_folded_working, count, count)
+    ChatAttention.Failed -> pluralStringResource(R.plurals.status_folded_failed, count, count)
+    ChatAttention.Unread -> pluralStringResource(R.plurals.status_folded_unread, count, count)
+}
+
 @Composable
 internal fun AttentionGlyph(attention: ChatAttention) {
     val colors = LodyTheme.colors
