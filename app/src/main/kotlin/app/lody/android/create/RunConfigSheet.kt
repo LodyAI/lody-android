@@ -388,7 +388,7 @@ private fun FooterAction(footer: RunConfigFooter, onClick: () -> Unit) {
             Text(
                 footer.title,
                 style = LodyTheme.typography.body,
-                color = if (footer.running) colors.textSecondary else colors.textPrimary,
+                color = colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
