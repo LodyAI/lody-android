@@ -748,9 +748,11 @@ private fun StepDetailCard(entryId: String, tool: TurnItem.Tool, details: StepDe
             detail.blocks.isEmpty() && detail.rawInput.isNullOrBlank() -> Text(stringResource(R.string.chat_step_detail_empty), style = type.footnote, color = colors.textTertiary)
             else -> androidx.compose.foundation.text.selection.SelectionContainer(Modifier.excludesKeyboardTapDismiss()) {
                 androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
-                    for (block in detail.blocks) DetailBlock(block)
+                    detail.blocks.forEachIndexed { index, block ->
+                        DetailBlock(block, keyPrefix = "${entryId}:${tool.id}:$index")
+                    }
                     if (detail.blocks.isEmpty() && !detail.rawInput.isNullOrBlank()) {
-                        DetailBlock(StepBlock.Code(detail.rawInput))
+                        DetailBlock(StepBlock.Code(detail.rawInput), keyPrefix = "${entryId}:${tool.id}:rawInput")
                     }
                     if (detail.truncated) Text(stringResource(R.string.chat_step_detail_truncated), style = type.caption, color = colors.textTertiary)
                 }
@@ -760,7 +762,7 @@ private fun StepDetailCard(entryId: String, tool: TurnItem.Tool, details: StepDe
 }
 
 @Composable
-private fun DetailBlock(block: StepBlock) {
+private fun DetailBlock(block: StepBlock, keyPrefix: String = "") {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
     val code = type.footnote.copy(fontFamily = type.code.fontFamily)
@@ -789,6 +791,14 @@ private fun DetailBlock(block: StepBlock) {
             for (line in added) DiffLine("+ $line", colors.diffAddedText, colors.diffAddedBg, code)
         }
         is StepBlock.Text -> Text(block.text, style = type.footnote, color = colors.textSecondary)
+        is StepBlock.Image -> androidx.compose.foundation.text.selection.DisableSelection {
+            InlineBytesImage(
+                id = keyPrefix.ifEmpty { block.fileName },
+                fileName = block.fileName,
+                mimeType = block.mimeType,
+                bytes = block.bytes,
+            )
+        }
     }
 }
 

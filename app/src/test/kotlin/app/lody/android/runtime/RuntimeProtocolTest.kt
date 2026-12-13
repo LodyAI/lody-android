@@ -648,4 +648,31 @@ class RuntimeProtocolTest {
   assertEquals("", thoughtOnly.text)
   assertEquals(listOf(TurnItem.Thought("th-only", "Interrupted before answering.")), thoughtOnly.items)
  }
+
+ @Test fun detailDecodesSafeRasterToolImagesAndDropsUnsafeOrMalformedOnes() {
+  val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+  val pngBase64 = java.util.Base64.getEncoder().encodeToString(pngBytes)
+  val jpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+  val jpegBase64 = java.util.Base64.getEncoder().encodeToString(jpegBytes)
+  val detail = RuntimeProtocol.detail(
+   JSONObject(
+    """{"blocks":[
+      {"type":"content","content":{"type":"image","mimeType":"image/png","data":"${pngBase64.take(4)}\n${pngBase64.drop(4)}"}},
+      {"type":"content","content":{"type":"image","uri":"data:image/jpg;base64,$jpegBase64"}},
+      {"type":"content","content":{"type":"image","mimeType":"image/svg+xml","data":"PHN2Zy8+"}},
+      {"type":"content","content":{"type":"image","mimeType":"image/png","uri":"https://evil.example/a.png"}},
+      {"type":"content","content":{"type":"image","mimeType":"image/png","data":"not***base64"}},
+      {"type":"content","content":{"type":"text","text":"Chart rendered"}}
+    ]}"""
+   )
+  )
+  assertEquals(
+   listOf(
+    StepBlock.Image(mimeType = "image/png", bytes = pngBytes, fileName = "image.png"),
+    StepBlock.Image(mimeType = "image/jpeg", bytes = jpegBytes, fileName = "image.jpg"),
+    StepBlock.Text("Chart rendered"),
+   ),
+   detail.blocks,
+  )
+ }
 }

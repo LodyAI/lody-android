@@ -1413,6 +1413,11 @@ private fun UserTurn(
                         verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
                     ) {
                         val files = LocalSessionFiles.current
+                        val onEditMessage = if (entry.id == actions.editable && entry.quotes.isEmpty()) {
+                            { actions.edit(entry.id) }
+                        } else {
+                            null
+                        }
                         var picture = 0
                         var localTile = 0
                         entry.attachments.forEach { attachment ->
@@ -1421,13 +1426,14 @@ private fun UserTurn(
                             if (image != null) {
                                 // Open by position: structurally equal images must not all page to the first.
                                 val index = picture++
-                                AttachmentImageTile(image, onClick = { imageViewer = index })
+                                AttachmentImageTile(image, onClick = { imageViewer = index }, onEditMessage = onEditMessage)
                             } else if (local != null && attachment.image) {
                                 val index = localTile++
                                 LocalAttachmentImageTile(
                                     local, attachment.name,
                                     fallback = { AttachmentChip(attachment.name, attachment.image) },
                                     onClick = { localViewer = index },
+                                    onEditMessage = onEditMessage,
                                 )
                             } else {
                                 val file = attachment.file

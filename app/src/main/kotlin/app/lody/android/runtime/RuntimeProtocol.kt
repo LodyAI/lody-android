@@ -485,6 +485,7 @@ internal object RuntimeProtocol {
                 val args = block.optJSONArray("args")?.let { array -> (0 until array.length()).map { array.optString(it) } }.orEmpty()
                 (listOf(text) + args).joinToString(" ")
             }
+            val content = block.optJSONObject("content")
             when {
                 block.optString("type") == "diff" -> StepBlock.Diff(block.optString("path"), block.optString("oldText"), block.optString("newText"))
                 command != null -> StepBlock.Command(command, block.optString("cwd").ifBlank { null })
@@ -492,7 +493,13 @@ internal object RuntimeProtocol {
                     block.optString("output"),
                     block.optJSONObject("exitStatus")?.let { (it.opt("exitCode") as? Number)?.toInt() },
                 )
-                else -> (block.optString("text").ifBlank { block.optJSONObject("content")?.optString("text").orEmpty() })
+                block.optString("type") == "content" && content?.optString("type") == "image" ->
+                    decodeToolImage(
+                        mimeType = content.opt("mimeType") as? String,
+                        data = content.opt("data") as? String,
+                        uri = content.opt("uri") as? String,
+                    )
+                else -> (block.optString("text").ifBlank { content?.optString("text").orEmpty() })
                     .takeIf { it.isNotBlank() }?.let { StepBlock.Text(it) }
             }
         }.toMutableList()
@@ -827,4 +834,37 @@ internal object RuntimeProtocol {
     }
 
     private fun Any?.toPositiveInt(): Int? = toNonNegativeInt()?.takeIf { it >= 1 }
+
+    private const val MAX_TOOL_IMAGE_BASE64_CHARS = 20 * 1024 * 1024
+    private const val MAX_TOOL_IMAGE_BYTES = 15 * 1024 * 1024
+    private val SAFE_TOOL_IMAGE_MIME_TYPES = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
+
+    internal fun decodeToolImage(mimeType: String?, data: String?, uri: String?): StepBlock.Image? {
+        val rawMime: String
+        val rawBase64: String
+        if (!data.isNullOrBlank()) {
+            rawMime = mimeType ?: return null
+            rawBase64 = data
+        } else if (!uri.isNullOrBlank() && uri.startsWith("data:", ignoreCase = true)) {
+            val comma = uri.indexOf(',')
+            if (comma == -1) return null
+            val header = uri.substring(5, comma)
+            val parts = header.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.lastOrNull()?.equals("base64", ignoreCase = true) != true) return null
+            rawMime = parts.firstOrNull() ?: return null
+            rawBase64 = uri.substring(comma + 1)
+        } else {
+            return null
+        }
+        val normalized = rawMime.substringBefore(';').trim().lowercase().let {
+            if (it == "image/jpg") "image/jpeg" else it
+        }
+        if (normalized !in SAFE_TOOL_IMAGE_MIME_TYPES) return null
+        val cleaned = rawBase64.filterNot { it.isWhitespace() }
+        if (cleaned.isEmpty() || cleaned.length > MAX_TOOL_IMAGE_BASE64_CHARS) return null
+        val bytes = runCatching { java.util.Base64.getDecoder().decode(cleaned) }.getOrNull() ?: return null
+        if (bytes.isEmpty() || bytes.size > MAX_TOOL_IMAGE_BYTES) return null
+        val extension = app.lody.android.chat.imageExtensionForMime(normalized)
+        return StepBlock.Image(mimeType = normalized, bytes = bytes, fileName = "image.$extension")
+    }
 }

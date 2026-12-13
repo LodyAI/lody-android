@@ -23,6 +23,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -150,25 +152,67 @@ private val CardShape = RoundedCornerShape(16.dp)
 
 @Composable
 private fun SingleImage(image: TurnImage, onOpen: () -> Unit) {
+    val sessionCtx = LocalSessionImageContext.current
+    val haptics = LocalHapticFeedback.current
+    val viewerItem = remember(image, sessionCtx) { turnImageViewerItem(image, sessionCtx) }
+    var menuOpen by remember(image.id) { mutableStateOf(false) }
     BoxWithConstraints {
         val ratio = ((image.width ?: 4).toFloat() / (image.height ?: 3).toFloat()).coerceIn(0.1f, 10f)
         val side = min(240.dp, maxWidth * 0.84f)
         val size = if (ratio >= 1) Modifier.width(side).aspectRatio(ratio) else Modifier.width(side * ratio).aspectRatio(ratio)
         val label = stringResource(R.string.chat_image_label, image.fileName)
-        val open = stringResource(R.string.chat_image_open)
-        ImageCard(image, load = true, ContentScale.Fit, size
-            .clickable(onClickLabel = open, role = Role.Image, onClick = onOpen)
-            .semantics { contentDescription = label })
+        Box {
+            ImageCard(
+                image,
+                load = true,
+                ContentScale.Fit,
+                size.semantics { contentDescription = label },
+                onOpen = onOpen,
+                onLongPress = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    menuOpen = true
+                },
+            )
+            ImageActionMenu(expanded = menuOpen, image = viewerItem, onDismiss = { menuOpen = false })
+        }
     }
 }
 
 /** A user turn's uploaded picture, sized as iOS `ChatMessageAttachmentsCell`'s compact tile. */
 @Composable
-internal fun AttachmentImageTile(image: TurnImage, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AttachmentImageTile(
+    image: TurnImage,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onEditMessage: (() -> Unit)? = null,
+) {
+    val sessionCtx = LocalSessionImageContext.current
+    val haptics = LocalHapticFeedback.current
+    val viewerItem = remember(image, sessionCtx) { turnImageViewerItem(image, sessionCtx) }
+    var menuOpen by remember(image.id) { mutableStateOf(false) }
     val label = stringResource(R.string.chat_image_label, image.fileName)
-    ImageCard(image, load = true, ContentScale.Crop, modifier
-        .size(AttachmentTileWidth, AttachmentTileHeight)
-        .semantics { contentDescription = label }, compact = true, onOpen = onClick)
+    Box(modifier) {
+        ImageCard(
+            image,
+            load = true,
+            ContentScale.Crop,
+            Modifier
+                .size(AttachmentTileWidth, AttachmentTileHeight)
+                .semantics { contentDescription = label },
+            compact = true,
+            onOpen = onClick,
+            onLongPress = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                menuOpen = true
+            },
+        )
+        ImageActionMenu(
+            expanded = menuOpen,
+            image = viewerItem,
+            onDismiss = { menuOpen = false },
+            onEditMessage = onEditMessage,
+        )
+    }
 }
 
 // iOS sizes tiles from the grid: 76 pt high, about 112 pt wide on a 360 dp screen.
@@ -182,10 +226,20 @@ private val AttachmentTileHeight = 76.dp
  */
 @Composable
 internal fun LocalAttachmentImageTile(
-    uri: String, name: String, modifier: Modifier = Modifier, fallback: @Composable () -> Unit, onClick: () -> Unit,
+    uri: String,
+    name: String,
+    modifier: Modifier = Modifier,
+    fallback: @Composable () -> Unit,
+    onClick: () -> Unit,
+    onEditMessage: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val parsed = remember(uri) { Uri.parse(uri) }
+    val viewerItem = remember(parsed, name) {
+        pendingAttachmentViewerItem(PendingAttachment(id = uri, uri = parsed, name = name, mime = "", size = 0L, image = true))
+    }
+    var menuOpen by remember(uri) { mutableStateOf(false) }
     val request = remember(parsed, context) {
         ImageRequest.Builder(context)
             .data(parsed)
@@ -204,18 +258,120 @@ internal fun LocalAttachmentImageTile(
     val ready = state is AsyncImagePainter.State.Success
     val label = stringResource(R.string.chat_image_label, name)
     val open = stringResource(R.string.chat_image_open)
-    Box(
-        modifier
-            .size(AttachmentTileWidth, AttachmentTileHeight)
-            .clip(CardShape)
-            .background(imageCardSurfaceColor(LodyTheme.colors))
-            .border(0.5.dp, LodyTheme.colors.borderSubtle, CardShape)
-            .semantics { contentDescription = label }
-            .clickable(enabled = ready, onClickLabel = open, role = Role.Image, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Image(painter = painter, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        if (!ready) CircularProgressIndicator(Modifier.size(LodyIconSize.md), strokeWidth = 2.dp, color = LodyTheme.colors.iconSecondary)
+    Box(modifier) {
+        Box(
+            Modifier
+                .size(AttachmentTileWidth, AttachmentTileHeight)
+                .clip(CardShape)
+                .background(imageCardSurfaceColor(LodyTheme.colors))
+                .border(0.5.dp, LodyTheme.colors.borderSubtle, CardShape)
+                .semantics { contentDescription = label }
+                .combinedClickable(
+                    enabled = ready,
+                    onClickLabel = open,
+                    role = Role.Image,
+                    onClick = onClick,
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menuOpen = true
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(painter = painter, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (!ready) CircularProgressIndicator(Modifier.size(LodyIconSize.md), strokeWidth = 2.dp, color = LodyTheme.colors.iconSecondary)
+        }
+        ImageActionMenu(
+            expanded = menuOpen,
+            image = viewerItem,
+            onDismiss = { menuOpen = false },
+            onEditMessage = onEditMessage,
+        )
+    }
+}
+
+/**
+ * In-memory image decoded from a tool-call content block (`StepBlock.Image`): renders inline in a
+ * bounded rounded frame, opens [MediaImageViewer] on tap, and offers Copy / Save / Share on long press.
+ */
+@Composable
+internal fun InlineBytesImage(
+    id: String,
+    fileName: String,
+    mimeType: String,
+    bytes: ByteArray,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val colors = LodyTheme.colors
+    val viewerItem = remember(id, fileName, mimeType, bytes) {
+        bytesImageViewerItem(id = id, fileName = fileName, mimeType = mimeType, bytes = bytes)
+    }
+    var viewerOpen by remember(id) { mutableStateOf(false) }
+    var menuOpen by remember(id) { mutableStateOf(false) }
+    val request = remember(id, bytes, context) {
+        ImageRequest.Builder(context)
+            .data(bytes)
+            .size(LocalAttachmentImages.THUMBNAIL_MAX_SIDE, LocalAttachmentImages.THUMBNAIL_MAX_SIDE)
+            .diskCachePolicy(CachePolicy.DISABLED)
+            .memoryCachePolicy(CachePolicy.DISABLED)
+            .build()
+    }
+    val painter = rememberAsyncImagePainter(
+        model = request,
+        imageLoader = lodyImageLoader(),
+        contentScale = ContentScale.Fit,
+    )
+    val state by painter.state.collectAsState()
+    val ready = state is AsyncImagePainter.State.Success
+    val failed = state is AsyncImagePainter.State.Error
+    val label = stringResource(R.string.chat_image_label, fileName)
+    val open = stringResource(R.string.chat_image_open)
+    Box(modifier) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp, max = 280.dp)
+                .clip(CardShape)
+                .background(imageCardSurfaceColor(colors))
+                .border(0.5.dp, colors.borderSubtle, CardShape)
+                .semantics { contentDescription = label }
+                .combinedClickable(
+                    enabled = ready,
+                    onClickLabel = open,
+                    role = Role.Image,
+                    onClick = { viewerOpen = true },
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menuOpen = true
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painter,
+                contentDescription = null,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                contentScale = ContentScale.Fit,
+            )
+            if (!ready && !failed) {
+                CircularProgressIndicator(Modifier.size(LodyIconSize.md), strokeWidth = 2.dp, color = colors.iconSecondary)
+            }
+            if (failed) {
+                Text(
+                    stringResource(R.string.chat_image_failed),
+                    modifier = Modifier.padding(LodySpacing.sm),
+                    style = LodyTheme.typography.caption,
+                    color = colors.textSecondary,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        ImageActionMenu(expanded = menuOpen, image = viewerItem, onDismiss = { menuOpen = false })
+    }
+    if (viewerOpen) {
+        MediaImageViewer(listOf(viewerItem), start = 0) { viewerOpen = false }
     }
 }
 
@@ -235,10 +391,15 @@ internal fun imageStackShowsCardStatus(depth: Int): Boolean = depth == 0
 
 @Composable
 private fun ImageStack(images: List<TurnImage>, top: Int, onTop: (Int) -> Unit, onOpen: (Int) -> Unit) {
+    val sessionCtx = LocalSessionImageContext.current
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val coroutines = rememberCoroutineScope()
     val count = images.size
+    var topLoaded by remember(images, top) { mutableStateOf(false) }
+    val onTopLoaded = remember(images, top) { { loaded: Boolean -> topLoaded = loaded } }
+    var menuOpen by remember(images, top) { mutableStateOf(false) }
+    val topViewerItem = remember(images[top], sessionCtx) { turnImageViewerItem(images[top], sessionCtx) }
     // Each card's own horizontal offset: the dragged top card, one leaving to the back, or the
     // previous one sliding back in from the right.
     val offsets = remember(images.map { it.id }) { images.associate { it.id to Animatable(0f) } }
@@ -253,6 +414,7 @@ private fun ImageStack(images: List<TurnImage>, top: Int, onTop: (Int) -> Unit, 
         val previous = stringResource(R.string.chat_image_previous)
         val open = stringResource(R.string.chat_image_open)
         fun move(delta: Int) {
+            menuOpen = false
             val leaving = images[top].id
             val target = (top + delta + count) % count
             val arriving = images[target].id
@@ -294,7 +456,19 @@ private fun ImageStack(images: List<TurnImage>, top: Int, onTop: (Int) -> Unit, 
                             coroutines.launch { card.snapTo(card.value + dx) }
                         }
                     }
-                    .clickable(onClickLabel = open, role = Role.Image) { onOpen(top) }
+                    .combinedClickable(
+                        onClickLabel = open,
+                        role = Role.Image,
+                        onClick = { onOpen(top) },
+                        onLongClick = if (topLoaded && sessionCtx != null) {
+                            {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                menuOpen = true
+                            }
+                        } else {
+                            null
+                        },
+                    )
                     .semantics {
                         contentDescription = label
                         stateDescription = page
@@ -329,9 +503,11 @@ private fun ImageStack(images: List<TurnImage>, top: Int, onTop: (Int) -> Unit, 
                                 }
                                 .dropShadow(CardShape, LodyElevations.card.shadow()),
                             showStatus = imageStackShowsCardStatus(depth),
+                            onLoaded = if (depth == 0) onTopLoaded else null,
                         )
                     }
                 }
+                ImageActionMenu(expanded = menuOpen, image = topViewerItem, onDismiss = { menuOpen = false })
             }
             Text(
                 page,
@@ -350,8 +526,15 @@ private const val LOADING_SPINNER_DELAY_MS = 150L
 /** A rounded card that loads one thumbnail (with Coil fetcher disk reuse/fallback) and bounded Media backoff. */
 @Composable
 private fun ImageCard(
-    image: TurnImage, load: Boolean, scale: ContentScale, modifier: Modifier,
-    compact: Boolean = false, showStatus: Boolean = true, onOpen: (() -> Unit)? = null,
+    image: TurnImage,
+    load: Boolean,
+    scale: ContentScale,
+    modifier: Modifier,
+    compact: Boolean = false,
+    showStatus: Boolean = true,
+    onOpen: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
+    onLoaded: ((Boolean) -> Unit)? = null,
 ) {
     val sessionCtx = LocalSessionImageContext.current
     val colors = LodyTheme.colors
@@ -432,6 +615,7 @@ private fun ImageCard(
     }
     val failed = sessionCtx == null || errorAction is ImageLoadErrorAction.Fail
     val hasSuccess = painterState is AsyncImagePainter.State.Success
+    LaunchedEffect(hasSuccess, onLoaded) { onLoaded?.invoke(hasSuccess) }
     val rawLoading = sessionCtx != null && load && !failed && !hasSuccess
     var showSpinner by remember(image.id, sessionCtx, load) { mutableStateOf(false) }
     LaunchedEffect(rawLoading) {
@@ -445,7 +629,12 @@ private fun ImageCard(
 
     val open = stringResource(R.string.chat_image_open)
     val action = if (onOpen != null && !(failed && compact)) {
-        Modifier.clickable(onClickLabel = open, role = Role.Image, onClick = onOpen)
+        Modifier.combinedClickable(
+            onClickLabel = open,
+            role = Role.Image,
+            onClick = onOpen,
+            onLongClick = if (hasSuccess && onLongPress != null) onLongPress else null,
+        )
     } else {
         Modifier
     }
@@ -494,6 +683,123 @@ private interface ViewerImage {
     suspend fun original(context: Context, imageLoader: ImageLoader): ByteArray?
 }
 
+private fun turnImageViewerItem(image: TurnImage, sessionCtx: SessionImageContext?): ViewerImage {
+    val encrypted = image.isEncrypted
+    return object : ViewerImage {
+        override val id: String = image.id
+        override val fileName: String = image.fileName
+        override val available: Boolean = sessionCtx != null
+        override val allowSave: Boolean = true
+        override val autoRetry: Boolean = true
+        override val declaredMime: String? = image.encryption?.mimeType
+        override val data: Any? = sessionCtx?.let { ctx ->
+            if (encrypted) ctx.encryptedRequest(image) else ctx.originalUrl(image)
+        }
+        override val memoryCacheKey: String? = if (encrypted) null else sessionCtx?.originalMemoryKey(image)
+        override val placeholderMemoryCacheKey: String? = if (encrypted) null else sessionCtx?.thumbnailMemoryKey(image)
+        override val diskCacheKey: String? = if (encrypted) null else sessionCtx?.originalDiskKey(image)
+        override val diskCachePolicy: CachePolicy = if (encrypted) CachePolicy.DISABLED else CachePolicy.ENABLED
+        override suspend fun original(context: Context, imageLoader: ImageLoader): ByteArray? {
+            val ctx = sessionCtx ?: return null
+            if (encrypted) {
+                val request = ImageRequest.Builder(context.applicationContext)
+                    .data(ctx.encryptedRequest(image))
+                    .size(Size.ORIGINAL)
+                    .memoryCachePolicy(CachePolicy.DISABLED)
+                    .diskCachePolicy(CachePolicy.DISABLED)
+                    .build()
+                val result = imageLoader.execute(request)
+                if (result !is coil3.request.SuccessResult) return null
+                return withContext(Dispatchers.Default) {
+                    val bitmap = result.image.toBitmap()
+                    java.io.ByteArrayOutputStream().use { out ->
+                        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                        out.toByteArray()
+                    }
+                }
+            }
+            return readCachedOriginalBytes(
+                context = context,
+                imageLoader = imageLoader,
+                url = ctx.originalUrl(image),
+                diskCacheKey = ctx.originalDiskKey(image),
+            )
+        }
+    }
+}
+
+private fun pendingAttachmentViewerItem(item: PendingAttachment): ViewerImage = object : ViewerImage {
+    override val id: String = item.id
+    override val fileName: String = item.name
+    override val available: Boolean = true
+    override val allowSave: Boolean = false
+    override val autoRetry: Boolean = false
+    override val declaredMime: String? = item.mime.ifBlank { null }
+    override val data: Any = item.uri
+    override val memoryCacheKey: String = localAttachmentFullKey(item.uri)
+    override val placeholderMemoryCacheKey: String = localAttachmentThumbKey(item.uri)
+    override val diskCacheKey: String? = null
+    override val diskCachePolicy: CachePolicy = CachePolicy.DISABLED
+    override suspend fun original(context: Context, imageLoader: ImageLoader): ByteArray? =
+        LocalAttachmentImages.readBytes(context.contentResolver, item.uri)
+}
+
+private fun bytesImageViewerItem(id: String, fileName: String, mimeType: String, bytes: ByteArray): ViewerImage = object : ViewerImage {
+    override val id: String = id
+    override val fileName: String = fileName
+    override val available: Boolean = bytes.isNotEmpty()
+    override val allowSave: Boolean = true
+    override val autoRetry: Boolean = false
+    override val declaredMime: String = mimeType
+    override val data: Any = bytes
+    override val memoryCacheKey: String? = null
+    override val placeholderMemoryCacheKey: String? = null
+    override val diskCacheKey: String? = null
+    override val diskCachePolicy: CachePolicy = CachePolicy.DISABLED
+    override suspend fun original(context: Context, imageLoader: ImageLoader): ByteArray = bytes
+}
+
+@Composable
+private fun ImageActionMenu(
+    expanded: Boolean,
+    image: ViewerImage?,
+    onDismiss: () -> Unit,
+    offset: DpOffset = DpOffset(0.dp, 0.dp),
+    onEditMessage: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val imageLoader = lodyImageLoader()
+    val coroutines = rememberCoroutineScope()
+    DropdownMenu(expanded = expanded && image != null, onDismissRequest = onDismiss, offset = offset) {
+        if (image != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.chat_image_copy)) },
+                leadingIcon = { Icon(LodyIcons.Copy, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
+                onClick = { onDismiss(); ImageActions.run(context, imageLoader, image, ImageActions.Kind.COPY, coroutines) },
+            )
+            if (image.allowSave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.chat_image_save)) },
+                    leadingIcon = { Icon(LodyIcons.Download, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
+                    onClick = { onDismiss(); ImageActions.run(context, imageLoader, image, ImageActions.Kind.SAVE, coroutines) },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.chat_image_share)) },
+                leadingIcon = { Icon(LodyIcons.Share, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
+                onClick = { onDismiss(); ImageActions.run(context, imageLoader, image, ImageActions.Kind.SHARE, coroutines) },
+            )
+            if (onEditMessage != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.message_edit)) },
+                    leadingIcon = { Icon(LodyIcons.Edit, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
+                    onClick = { onDismiss(); onEditMessage() },
+                )
+            }
+        }
+    }
+}
+
 /**
  * Full-screen viewer (iOS `ChatImagePreview`): pages through the turn's images, pinch and
  * double-tap zoom, a tap toggles the controls, swiping down (or up) closes it, and a long press
@@ -502,77 +808,14 @@ private interface ViewerImage {
 @Composable
 internal fun ImageViewer(images: List<TurnImage>, start: Int, onDismiss: (Int) -> Unit) {
     val sessionCtx = LocalSessionImageContext.current
-    val items = remember(images, sessionCtx) {
-        images.map { image ->
-            val encrypted = image.isEncrypted
-            object : ViewerImage {
-                override val id: String = image.id
-                override val fileName: String = image.fileName
-                override val available: Boolean = sessionCtx != null
-                override val allowSave: Boolean = true
-                override val autoRetry: Boolean = true
-                override val declaredMime: String? = image.encryption?.mimeType
-                override val data: Any? = sessionCtx?.let { ctx ->
-                    if (encrypted) ctx.encryptedRequest(image) else ctx.originalUrl(image)
-                }
-                override val memoryCacheKey: String? = if (encrypted) null else sessionCtx?.originalMemoryKey(image)
-                override val placeholderMemoryCacheKey: String? = if (encrypted) null else sessionCtx?.thumbnailMemoryKey(image)
-                override val diskCacheKey: String? = if (encrypted) null else sessionCtx?.originalDiskKey(image)
-                override val diskCachePolicy: CachePolicy = if (encrypted) CachePolicy.DISABLED else CachePolicy.ENABLED
-                override suspend fun original(context: Context, imageLoader: ImageLoader): ByteArray? {
-                    val ctx = sessionCtx ?: return null
-                    if (encrypted) {
-                        val request = ImageRequest.Builder(context.applicationContext)
-                            .data(ctx.encryptedRequest(image))
-                            .size(Size.ORIGINAL)
-                            .memoryCachePolicy(CachePolicy.DISABLED)
-                            .diskCachePolicy(CachePolicy.DISABLED)
-                            .build()
-                        val result = imageLoader.execute(request)
-                        if (result !is coil3.request.SuccessResult) return null
-                        return withContext(Dispatchers.Default) {
-                            val bitmap = result.image.toBitmap()
-                            java.io.ByteArrayOutputStream().use { out ->
-                                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
-                                out.toByteArray()
-                            }
-                        }
-                    }
-                    return readCachedOriginalBytes(
-                        context = context,
-                        imageLoader = imageLoader,
-                        url = ctx.originalUrl(image),
-                        diskCacheKey = ctx.originalDiskKey(image),
-                    )
-                }
-            }
-        }
-    }
+    val items = remember(images, sessionCtx) { images.map { turnImageViewerItem(it, sessionCtx) } }
     MediaImageViewer(items, start, onDismiss)
 }
 
 /** Full-screen viewer for picked local composer image attachments before upload. */
 @Composable
 internal fun PendingImageViewer(images: List<PendingAttachment>, start: Int, onDismiss: (Int) -> Unit) {
-    val items = remember(images) {
-        images.map { item ->
-            object : ViewerImage {
-                override val id: String = item.id
-                override val fileName: String = item.name
-                override val available: Boolean = true
-                override val allowSave: Boolean = false
-                override val autoRetry: Boolean = false
-                override val declaredMime: String? = item.mime.ifBlank { null }
-                override val data: Any = item.uri
-                override val memoryCacheKey: String = localAttachmentFullKey(item.uri)
-                override val placeholderMemoryCacheKey: String = localAttachmentThumbKey(item.uri)
-                override val diskCacheKey: String? = null
-                override val diskCachePolicy: CachePolicy = CachePolicy.DISABLED
-                override suspend fun original(context: Context, imageLoader: ImageLoader): ByteArray? =
-                    LocalAttachmentImages.readBytes(context.contentResolver, item.uri)
-            }
-        }
-    }
+    val items = remember(images) { images.map(::pendingAttachmentViewerItem) }
     MediaImageViewer(items, start, onDismiss)
 }
 
@@ -690,28 +933,11 @@ private fun MediaImageViewer(images: List<ViewerImage>, start: Int, onDismiss: (
                     // Long-press menu, anchored where the finger was.
                     val at = menuAt
                     Box(Modifier.offset { IntOffset(at?.x?.toInt() ?: 0, at?.y?.toInt() ?: 0) }.size(1.dp)) {
-                        DropdownMenu(expanded = at != null, onDismissRequest = { menuAt = null }, offset = DpOffset(0.dp, 0.dp)) {
-                            val image = images.getOrNull(pager.currentPage)
-                            if (image != null) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.chat_image_copy)) },
-                                    leadingIcon = { Icon(LodyIcons.Copy, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
-                                    onClick = { menuAt = null; ImageActions.run(context, imageLoader, image, ImageActions.Kind.COPY, coroutines) },
-                                )
-                                if (image.allowSave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.chat_image_save)) },
-                                        leadingIcon = { Icon(LodyIcons.Download, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
-                                        onClick = { menuAt = null; ImageActions.run(context, imageLoader, image, ImageActions.Kind.SAVE, coroutines) },
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.chat_image_share)) },
-                                    leadingIcon = { Icon(LodyIcons.Share, contentDescription = null, modifier = Modifier.size(LodyIconSize.md)) },
-                                    onClick = { menuAt = null; ImageActions.run(context, imageLoader, image, ImageActions.Kind.SHARE, coroutines) },
-                                )
-                            }
-                        }
+                        ImageActionMenu(
+                            expanded = at != null,
+                            image = images.getOrNull(pager.currentPage),
+                            onDismiss = { menuAt = null },
+                        )
                     }
                 }
             }

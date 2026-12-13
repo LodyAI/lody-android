@@ -1176,6 +1176,20 @@ sealed interface StepBlock {
     data class Output(val text: String, val exitCode: Int? = null) : StepBlock
     data class Diff(val path: String, val oldText: String, val newText: String) : StepBlock
     data class Text(val text: String) : StepBlock
+    data class Image(val mimeType: String, val bytes: ByteArray, val fileName: String = "image") : StepBlock {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Image) return false
+            return mimeType == other.mimeType && fileName == other.fileName && bytes.contentEquals(other.bytes)
+        }
+
+        override fun hashCode(): Int {
+            var result = mimeType.hashCode()
+            result = 31 * result + bytes.contentHashCode()
+            result = 31 * result + fileName.hashCode()
+            return result
+        }
+    }
 }
 
 /** One file a turn changed (upstream entry `fileDiffs`). */
