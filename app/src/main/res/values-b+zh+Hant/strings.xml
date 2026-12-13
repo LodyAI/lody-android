@@ -167,6 +167,7 @@
     <string name="create_sending">正在建立對話並傳送…</string>
     <string name="create_open_result">開啟對話</string>
     <string name="create_agent">助理</string>
+    <string name="create_agent_refresh">重新整理 %1$s</string>
     <string name="create_role">角色</string>
     <string name="create_role_none">無</string>
     <string name="create_role_unavailable_machine">這台電腦已不在此工作區中</string>

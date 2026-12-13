@@ -7,6 +7,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,7 +18,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,10 +32,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import app.lody.android.R
 import app.lody.android.designsystem.LodyIconSize
+import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodyLayout
 import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySize
@@ -56,6 +65,8 @@ internal sealed interface RunConfigRow {
         val locked: Boolean = false,
         /** Known display label when the active value is not present in [options] (e.g. historical session value). */
         val valueLabel: String? = null,
+        /** One action under the expanded options, set off by a divider (the Agent row's refresh). */
+        val footer: RunConfigFooter? = null,
     ) : RunConfigRow
 
     data class Switch(
@@ -64,6 +75,17 @@ internal sealed interface RunConfigRow {
         val checked: Boolean,
     ) : RunConfigRow
 }
+
+/**
+ * An action row under a [RunConfigRow.Select]'s options. While [running] it shows progress, names
+ * its [status] and ignores taps; otherwise [status] reports the last outcome ([statusIsError]).
+ */
+internal data class RunConfigFooter(
+    val title: String,
+    val running: Boolean = false,
+    val status: String? = null,
+    val statusIsError: Boolean = false,
+)
 
 /** Typed user actions emitted by [ComposerRunConfigSheet] (shared by conversation and new-chat composers). */
 internal sealed interface ComposerRunConfigAction {
@@ -76,6 +98,8 @@ internal sealed interface ComposerRunConfigAction {
     data class ToggleFast(val on: Boolean) : ComposerRunConfigAction
     data class PickOption(val optionId: String, val value: String) : ComposerRunConfigAction
     data class ToggleOption(val optionId: String, val on: Boolean) : ComposerRunConfigAction
+    /** Refresh the selected agent's models and modes on its computer. */
+    data object RefreshAgent : ComposerRunConfigAction
 }
 
 /**
@@ -109,6 +133,8 @@ internal fun ComposerRunConfigSheet(
     modeLabel: String? = null,
     recents: List<PickerOption> = emptyList(),
     onRecent: (String) -> Unit = {},
+    /** The selected agent's refresh at the foot of the Agent options; null hides it. */
+    agentRefresh: RunConfigFooter? = null,
     onAction: (ComposerRunConfigAction) -> Unit,
 ) {
     val unavailableReasons = mapOf(
@@ -144,6 +170,7 @@ internal fun ComposerRunConfigSheet(
                     label = agentLabel ?: stringResource(R.string.create_agent),
                     options = agentOptions,
                     locked = agentLocked,
+                    footer = agentRefresh,
                 ),
             )
         }
@@ -212,6 +239,7 @@ internal fun ComposerRunConfigSheet(
         title = title,
         recents = recents,
         onRecent = onRecent,
+        onFooter = { rowId -> if (rowId == ROW_AGENT) onAction(ComposerRunConfigAction.RefreshAgent) },
         onSelect = { rowId, value ->
             when {
                 rowId == ROW_ROLE -> onAction(ComposerRunConfigAction.PickRole(value.takeIf { it != ROW_ROLE_NONE }))
@@ -244,6 +272,7 @@ internal fun RunConfigSheet(
     title: String = stringResource(R.string.create_run_config),
     recents: List<PickerOption> = emptyList(),
     onRecent: (String) -> Unit = {},
+    onFooter: (String) -> Unit = {},
     onSelect: (String, String) -> Unit,
     onToggle: (String, Boolean) -> Unit = { _, _ -> },
 ) {
@@ -314,6 +343,8 @@ internal fun RunConfigSheet(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
+                        // A refresh keeps running with the list closed; the row still shows it.
+                        if (row.footer?.running == true && open != row.id) RefreshSpinner()
                         if (!row.locked && row.options.isNotEmpty()) PopupIndicator()
                     }
                     AnimatedVisibility(
@@ -321,12 +352,63 @@ internal fun RunConfigSheet(
                         enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
                         exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
                     ) {
-                        OptionList(row.options, null, "", { id -> open = null; onSelect(row.id, id) }, null, expandsToContent = true)
+                        Column {
+                            OptionList(row.options, null, "", { id -> open = null; onSelect(row.id, id) }, null, expandsToContent = true)
+                            row.footer?.let { footer ->
+                                HorizontalDivider(color = colors.borderSubtle, modifier = Modifier.padding(vertical = LodySpacing.xxs))
+                                FooterAction(footer) { onFooter(row.id) }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+/** Laid out like an option (mark, title, footnote) so it reads as part of the list, but in accent ink as an action. */
+@Composable
+private fun FooterAction(footer: RunConfigFooter, onClick: () -> Unit) {
+    val colors = LodyTheme.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = LodySize.listRow)
+            .clip(RoundedCornerShape(LodyRadius.md))
+            .clickable(enabled = !footer.running, role = Role.Button, onClick = onClick)
+            .padding(horizontal = LodySpacing.xs, vertical = LodySpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+    ) {
+        Box(Modifier.size(LodyIconSize.md), contentAlignment = Alignment.Center) {
+            if (footer.running) RefreshSpinner()
+            else Icon(LodyIcons.Refresh, contentDescription = null, tint = colors.accentFg, modifier = Modifier.size(LodyIconSize.md))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                footer.title,
+                style = LodyTheme.typography.body,
+                color = if (footer.running) colors.textSecondary else colors.accentFg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            footer.status?.let { status ->
+                Text(
+                    status,
+                    style = LodyTheme.typography.footnote,
+                    color = if (footer.statusIsError) colors.dangerDefault else colors.textTertiary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RefreshSpinner() {
+    CircularProgressIndicator(Modifier.size(LodyIconSize.sm), color = LodyTheme.colors.iconSecondary, strokeWidth = 1.5.dp)
 }
 
 private val RunConfigLabelWidth = LodySize.controlLg * 2

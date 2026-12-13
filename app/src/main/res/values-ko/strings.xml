@@ -167,6 +167,7 @@
     <string name="create_sending">대화 생성 및 전송 중…</string>
     <string name="create_open_result">대화 열기</string>
     <string name="create_agent">어시스턴트</string>
+    <string name="create_agent_refresh">%1$s 새로고침</string>
     <string name="create_role">역할</string>
     <string name="create_role_none">없음</string>
     <string name="create_role_unavailable_machine">이 컴퓨터는 더 이상 워크스페이스에 없습니다</string>

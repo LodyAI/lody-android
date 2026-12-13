@@ -167,6 +167,7 @@
     <string name="create_sending">会話を作成して送信中…</string>
     <string name="create_open_result">会話を開く</string>
     <string name="create_agent">アシスタント</string>
+    <string name="create_agent_refresh">%1$s を更新</string>
     <string name="create_role">ロール</string>
     <string name="create_role_none">なし</string>
     <string name="create_role_unavailable_machine">このコンピューターは現在ワークスペースに含まれていません</string>

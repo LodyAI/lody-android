@@ -36,6 +36,14 @@ class RuntimeAgentProviderService(private val owner: RuntimeOwner) : AgentProvid
     }
 }
 
+internal data class ProviderRowActions(
+    val refreshVisible: Boolean,
+    val refreshEnabled: Boolean,
+    val refreshing: Boolean,
+    val menuVisible: Boolean,
+    val menuEnabled: Boolean,
+)
+
 /** One screen/scope owns reads; writes are never replayed, and stale display never grants editing. */
 internal class AgentSettingsState(private val service: AgentProviderService, private val scope: RuntimeScope) {
     private val operations = Mutex()
@@ -76,6 +84,23 @@ internal class AgentSettingsState(private val service: AgentProviderService, pri
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { live = false; error = "provider_load_failed" }
         finally { busy = false }
+    }
+    /**
+     * A provider row's trailing actions. Refresh (models and modes) shows wherever the owner may
+     * refresh this provider and stays in place, disabled with progress, while any refresh runs, so
+     * the row does not jump; the "…" menu keeps the remaining write (Delete).
+     */
+    fun rowActions(machine: ProviderMachine?, provider: AgentProvider): ProviderRowActions {
+        val idle = refreshing == null
+        val refreshVisible = live && machine?.canManage == true && !provider.readOnly && !provider.needsReview
+        val menuVisible = live && machine?.canChange == true && !provider.readOnly
+        return ProviderRowActions(
+            refreshVisible = refreshVisible,
+            refreshEnabled = refreshVisible && idle,
+            refreshing = refreshing == provider.id,
+            menuVisible = menuVisible,
+            menuEnabled = menuVisible && idle,
+        )
     }
     fun canManage(machine: ProviderMachine?) = live && !busy && machine?.canManage == true
     /** Adding, editing and removing Agents or their setups; the machine may refuse these though it is online. */

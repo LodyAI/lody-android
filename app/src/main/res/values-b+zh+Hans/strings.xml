@@ -185,6 +185,7 @@
     <string name="create_sending">正在创建对话并发送…</string>
     <string name="create_open_result">打开对话</string>
     <string name="create_agent">助手</string>
+    <string name="create_agent_refresh">刷新 %1$s</string>
     <string name="create_role">角色</string>
     <string name="create_role_none">无</string>
     <string name="create_role_unavailable_machine">这台电脑已不在工作区中</string>

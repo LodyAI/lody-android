@@ -169,6 +169,7 @@
     <string name="create_sending">Création de la conversation et envoi…</string>
     <string name="create_open_result">Ouvrir la conversation</string>
     <string name="create_agent">Assistant</string>
+    <string name="create_agent_refresh">Actualiser %1$s</string>
     <string name="create_role">Rôle</string>
     <string name="create_role_none">Aucun</string>
     <string name="create_role_unavailable_machine">Cet ordinateur n’est plus dans l’espace de travail</string>

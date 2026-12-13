@@ -24,6 +24,15 @@ interface CreationOptionsStore {
 
 interface CreationService {
     suspend fun refreshCapability(scope: RuntimeScope, agentConfigId: String) {}
+    /**
+     * The computer's agents this account may refresh from new chat (owned, online, not awaiting
+     * review, not read-only); null where unknown, which hides the action.
+     */
+    suspend fun refreshableAgents(scope: RuntimeScope, machineId: String): Set<String>? = null
+    /** Settings › Agents' refresh: forces the agent's capabilities on its computer and reads every model's options. */
+    suspend fun refreshAgent(scope: RuntimeScope, machineId: String, agentConfigId: String): ProviderProbe = error("provider_probe_unavailable")
+    /** The model each running [refreshAgent] is reading. */
+    fun agentRefreshProgress(scope: RuntimeScope): Flow<RuntimeEvent.ProviderRefreshProgress> = emptyFlow()
     fun observeOptions(scope: RuntimeScope): Flow<CreationOptions?> = flow { emit(options(scope, null)) }
     fun observeRoles(scope: RuntimeScope): Flow<List<AgentRole>?> = flow { emit(roles(scope)) }
     fun observeMcpCatalog(scope: RuntimeScope): Flow<McpCatalog?> = flow { emit(mcpCatalog(scope)) }
@@ -66,6 +75,16 @@ class CreateSessionRepository(
     override suspend fun refreshCapability(scope: RuntimeScope, agentConfigId: String) {
         owner.use(scope) { it.execute(RuntimeCommand.GetCreationOptions(null, agentConfigId)) }
     }
+    override suspend fun refreshableAgents(scope: RuntimeScope, machineId: String): Set<String> =
+        CreationAgentRefresh.refreshable(
+            owner.use(scope) { (it.execute(RuntimeCommand.AgentProviders(ProviderAction.ListMachine(machineId))) as RuntimeResult.AgentProviders).value },
+            machineId,
+        )
+    override suspend fun refreshAgent(scope: RuntimeScope, machineId: String, agentConfigId: String): ProviderProbe = owner.use(scope) {
+        (it.execute(RuntimeCommand.ProviderProbe(machineId, agentConfigId, readModelOptions = true)) as RuntimeResult.ProviderProbe).value
+    }
+    override fun agentRefreshProgress(scope: RuntimeScope): Flow<RuntimeEvent.ProviderRefreshProgress> =
+        owner.events.filter { it.scope == scope }.mapNotNull { it.event as? RuntimeEvent.ProviderRefreshProgress }
     @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
     override fun observeOptions(scope: RuntimeScope): Flow<CreationOptions?> {
         val changes = owner.events.filter {

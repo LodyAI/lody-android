@@ -516,6 +516,19 @@ fun CreateSessionScreen(
             catch (_: Exception) { /* Cached choices remain usable for display. */ }
         }
     }
+    // "Refresh <agent>" in the Agent options: Settings' refresh for the selected agent, offered
+    // only where Settings offers it (owned, online, reviewed, not read-only).
+    val agentRefresh = remember(repository, runtimeScope) { CreationAgentRefresh(repository, runtimeScope) }
+    LaunchedEffect(agentRefresh) { repository.agentRefreshProgress(runtimeScope).collect(agentRefresh::onProgress) }
+    val machineOnline = optionsFresh && target.machineId?.let { onlineMachines?.contains(it) } == true
+    var refreshableAgents by remember(runtimeScope, target.machineId) { mutableStateOf<Set<String>?>(null) }
+    LaunchedEffect(runtimeScope, target.machineId, machineOnline, runConfig) {
+        val machine = target.machineId
+        if (!runConfig || !machineOnline || machine == null) return@LaunchedEffect
+        try { refreshableAgents = repository.refreshableAgents(runtimeScope, machine) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Unknown keeps the last answer; none hides the action. */ }
+    }
     // The shared runtime refuses a GitHub creation without a branch, even for an empty repository.
     val branchReady = when {
         github -> branch.isNotBlank()
@@ -1015,6 +1028,24 @@ fun CreateSessionScreen(
                     }
                     runConfig = false
                 },
+                agentRefresh = agent?.takeIf { machineOnline && refreshableAgents?.contains(it.id) == true }?.let { selected ->
+                    val running = agentRefresh.running?.id == selected.id
+                    val outcome = agentRefresh.outcome?.takeIf { it.agentId == selected.id }
+                    RunConfigFooter(
+                        title = stringResource(R.string.create_agent_refresh, selected.name),
+                        // Another agent's refresh also blocks this one; the runtime reads one at a time.
+                        running = agentRefresh.running != null,
+                        status = when {
+                            running -> app.lody.android.home.refreshLine(agentRefresh.progress)
+                            agentRefresh.running != null -> stringResource(R.string.settings_agent_refreshing)
+                            outcome is CreationAgentRefresh.Outcome.Done -> stringResource(R.string.settings_agent_refresh_done)
+                            outcome is CreationAgentRefresh.Outcome.AuthRequired -> stringResource(R.string.settings_agent_auth_required)
+                            outcome is CreationAgentRefresh.Outcome.Failed -> app.lody.android.home.providerError(outcome.code)
+                            else -> null
+                        },
+                        statusIsError = outcome is CreationAgentRefresh.Outcome.AuthRequired || outcome is CreationAgentRefresh.Outcome.Failed,
+                    )
+                },
                 showRole = roles != null && agents.isNotEmpty(),
                 roleItems = roleItems,
                 activeRoleId = activeRole?.role?.id,
@@ -1090,6 +1121,10 @@ fun CreateSessionScreen(
                     is ComposerRunConfigAction.ToggleOption -> {
                         runConfigUserEdited = true
                         extraOptionPicks = extraOptionPicks + (action.optionId to action.on)
+                    }
+                    ComposerRunConfigAction.RefreshAgent -> agent?.let { selected ->
+                        // The page's scope: closing the sheet does not cancel a refresh that the machine finishes anyway.
+                        scope.launch { agentRefresh.refresh(selected)?.let { fresh -> options = fresh } }
                     }
                 }
             }

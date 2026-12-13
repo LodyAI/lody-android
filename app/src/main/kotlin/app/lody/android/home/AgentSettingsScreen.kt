@@ -482,10 +482,8 @@ private fun AgentListScreen(
                                     provider = provider,
                                     catalog = data?.catalog.orEmpty(),
                                     quotas = home.snapshot?.agentUsage?.get(machine.id)?.forProvider(provider).orEmpty(),
-                                    subtitle = if (state?.refreshing == provider.id) compactRefreshLine(state.refreshProgress) else null,
-                                    refreshing = state?.refreshing == provider.id,
-                                    actionsEnabled = state?.canManage(machine) == true && !provider.readOnly,
-                                    canDelete = canChange,
+                                    subtitle = if (state?.refreshing == provider.id) refreshLine(state.refreshProgress) else null,
+                                    actions = state?.rowActions(machine, provider) ?: ProviderRowActions(false, false, false, false, false),
                                     onEdit = { onEditProvider(provider) },
                                     onUsage = { onUsage(provider) },
                                     onRefresh = { onRefreshProvider(provider) },
@@ -604,11 +602,6 @@ private fun SetupRow(
     }
 }
 
-@Composable
-private fun compactRefreshLine(progress: RuntimeEvent.ProviderRefreshProgress?): String =
-    if (progress == null) stringResource(R.string.settings_agent_refreshing)
-    else "${progress.index}/${progress.total} · ${progress.modelName}"
-
 /** "Reading options for <model> (3/40)" while a refresh reads models; "Refreshing…" before the first. */
 @Composable
 internal fun refreshLine(progress: RuntimeEvent.ProviderRefreshProgress?): String =
@@ -657,16 +650,14 @@ internal fun providerError(code: String?): String = stringResource(when (code) {
     else -> R.string.settings_agent_write_unknown
 })
 
-/** Rounded brand mark, name, compact kind/progress & quota strip, plus disclosure chevron & overflow menu. */
+/** Rounded brand mark, name, kind/progress & quota strip, then refresh, the overflow menu and the disclosure chevron. */
 @Composable
 private fun ProviderRow(
     provider: AgentProvider,
     catalog: List<ProviderCatalogEntry>,
     quotas: List<UsageQuota>,
     subtitle: String?,
-    refreshing: Boolean,
-    actionsEnabled: Boolean,
-    canDelete: Boolean,
+    actions: ProviderRowActions,
     onEdit: () -> Unit,
     onUsage: () -> Unit,
     onRefresh: () -> Unit,
@@ -698,9 +689,6 @@ private fun ProviderRow(
             val meta = subtitle ?: kind
             if (!meta.isNullOrBlank()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
-                    if (refreshing) {
-                        CircularProgressIndicator(Modifier.size(12.dp), color = colors.accentFg, strokeWidth = 1.5.dp)
-                    }
                     Text(meta, style = LodyTheme.typography.footnote, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -708,14 +696,29 @@ private fun ProviderRow(
                 ProviderQuotaLine(quotas, onClick = onUsage)
             }
         }
-        if (actionsEnabled) {
+        if (actions.refreshVisible) {
+            // Same quiet trailing style as "…"; while this provider refreshes the glyph turns into
+            // progress and the secondary line names the model being read.
+            IconButton(enabled = actions.refreshEnabled, onClick = onRefresh) {
+                if (actions.refreshing) {
+                    CircularProgressIndicator(Modifier.size(LodyIconSize.sm), color = colors.iconSecondary, strokeWidth = 1.5.dp)
+                } else {
+                    Icon(
+                        LodyIcons.Refresh,
+                        stringResource(R.string.settings_agent_refresh_models),
+                        Modifier.size(LodyIconSize.sm),
+                        tint = if (actions.refreshEnabled) colors.iconSecondary else colors.iconTertiary,
+                    )
+                }
+            }
+        }
+        if (actions.menuVisible) {
             Box {
-                IconButton(onClick = { menu = true }) {
-                    Icon(LodyIcons.More, stringResource(R.string.settings_agent_more), Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary)
+                IconButton(enabled = actions.menuEnabled, onClick = { menu = true }) {
+                    Icon(LodyIcons.More, stringResource(R.string.settings_agent_more), Modifier.size(LodyIconSize.sm), tint = if (actions.menuEnabled) colors.iconSecondary else colors.iconTertiary)
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_refresh_models)) }, onClick = { menu = false; onRefresh() })
-                    if (canDelete) DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_delete), color = colors.dangerDefault) }, onClick = { menu = false; onDelete() })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_delete), color = colors.dangerDefault) }, onClick = { menu = false; onDelete() })
                 }
             }
         }

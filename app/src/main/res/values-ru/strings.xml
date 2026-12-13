@@ -170,6 +170,7 @@
     <string name="create_sending">Создание чата и отправка…</string>
     <string name="create_open_result">Открыть чат</string>
     <string name="create_agent">Ассистент</string>
+    <string name="create_agent_refresh">Обновить %1$s</string>
     <string name="create_role">Роль</string>
     <string name="create_role_none">Нет</string>
     <string name="create_role_unavailable_machine">Этого компьютера больше нет в рабочем пространстве</string>

@@ -186,6 +186,7 @@
     <string name="create_sending">Creating conversation and sending…</string>
     <string name="create_open_result">Open conversation</string>
     <string name="create_agent">Assistant</string>
+    <string name="create_agent_refresh">Refresh %1$s</string>
     <string name="create_role">Role</string>
     <string name="create_role_none">None</string>
     <string name="create_role_unavailable_machine">This computer is no longer in the workspace</string>

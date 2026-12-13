@@ -169,6 +169,7 @@
     <string name="create_sending">Creando conversación y enviando…</string>
     <string name="create_open_result">Abrir conversación</string>
     <string name="create_agent">Asistente</string>
+    <string name="create_agent_refresh">Actualizar %1$s</string>
     <string name="create_role">Rol</string>
     <string name="create_role_none">Ninguno</string>
     <string name="create_role_unavailable_machine">Este equipo ya no está en el espacio de trabajo</string>

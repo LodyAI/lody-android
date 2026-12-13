@@ -239,6 +239,10 @@ class AgentSettingsTest {
         val frame = RuntimeEvent.ProviderRefreshProgress(machine.id, provider.id, "GPT-6 Astra", 2, 7)
         state.onRefreshProgress(frame)
         assertEquals(frame, state.refreshProgress)
+        // The row keeps its refresh button in place, disabled with progress, and "…" waits too.
+        assertEquals(ProviderRowActions(refreshVisible = true, refreshEnabled = false, refreshing = true, menuVisible = true, menuEnabled = false), state.rowActions(machine, provider))
+        val sibling = provider.copy(id = "sibling")
+        assertEquals(ProviderRowActions(refreshVisible = true, refreshEnabled = false, refreshing = false, menuVisible = true, menuEnabled = false), state.rowActions(machine, sibling))
         assertFalse("a second refresh waits for the first", state.refreshModels(provider))
         finish.complete(Unit)
         assertTrue(pending.await())
@@ -246,6 +250,27 @@ class AgentSettingsTest {
         assertNull(state.refreshProgress)
         assertEquals(2, lists)
         assertTrue(state.canManage(machine))
+        assertEquals(ProviderRowActions(refreshVisible = true, refreshEnabled = true, refreshing = false, menuVisible = true, menuEnabled = true), state.rowActions(machine, provider))
+    }
+    @Test fun rowRefreshShowsOnlyWhereTheOwnerMayRefreshAndDeleteStaysInTheMenu() = runTest {
+        val state = AgentSettingsState(object : AgentProviderService {
+            override suspend fun perform(scope: RuntimeScope, action: ProviderAction) = snapshot()
+        }, scope)
+        // Nothing before the list is live.
+        assertFalse(state.rowActions(machine, provider).refreshVisible)
+        state.refresh()
+        val blocked = machine.copy(agentBlock = "outdated")
+        // A machine that refuses Agent changes still refreshes; Delete (the menu) goes away.
+        assertEquals(ProviderRowActions(true, true, false, false, false), state.rowActions(blocked, provider))
+        assertFalse(state.rowActions(machine.copy(online = false), provider).refreshVisible)
+        assertFalse(state.rowActions(machine.copy(readOnly = true), provider).refreshVisible)
+        assertEquals(ProviderRowActions(false, false, false, false, false), state.rowActions(machine, provider.copy(readOnly = true)))
+        // An Agent awaiting review cannot be refreshed, but may still be deleted.
+        assertEquals(ProviderRowActions(false, false, false, true, true), state.rowActions(machine, provider.copy(needsReview = true)))
+        val parsed = AgentProviderJson.result(org.json.JSONObject(
+            """{"machines":[],"providers":[{"id":"a","machineId":"m","name":"A","cliType":"builtin","agentType":"codex","readOnly":false,"needsReview":true},{"id":"b","machineId":"m","name":"B","cliType":"builtin","agentType":"codex","readOnly":false}],"setups":[],"catalog":[]}"""
+        )).providers
+        assertEquals(listOf(true, false), parsed.map { it.needsReview })
     }
 
     @Test fun draftOmitsUntouchedServerFieldsParsesCustomCommandAndClearsSecrets() {

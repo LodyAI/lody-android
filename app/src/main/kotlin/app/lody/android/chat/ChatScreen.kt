@@ -3040,6 +3040,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                         composerConfig = composerConfig.edit { it.withOption(action.optionId, action.value) }
                     is app.lody.android.create.ComposerRunConfigAction.ToggleOption ->
                         composerConfig = composerConfig.edit { it.withOption(action.optionId, action.on) }
+                    // The conversation sheet offers no agent refresh.
+                    app.lody.android.create.ComposerRunConfigAction.RefreshAgent -> Unit
                 }
             }
         }
