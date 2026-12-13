@@ -52,6 +52,7 @@ object CatalogJson {
         diffFiles = json.optJSONObject("diff")?.optCount("files"),
         workspaceDirty = json.opt("workspaceDirty") == true,
         workspaceUnpushed = json.opt("workspaceUnpushed") == true,
+        autoDelivery = json.optJSONObject("autoDelivery")?.let(::autoDelivery),
         projectRun = json.optJSONObject("projectRun")?.let(::projectRun),
         iosSimulatorPreviewRequestId = json.optText("iosSimulatorPreviewRequestId"),
         androidEmulatorPreviewRequestId = json.optText("androidEmulatorPreviewRequestId"),
@@ -195,7 +196,34 @@ object CatalogJson {
         }
         if (session.workspaceDirty) put("workspaceDirty", true)
         if (session.workspaceUnpushed) put("workspaceUnpushed", true)
+        session.autoDelivery?.let { put("autoDelivery", putAutoDelivery(it)) }
     }
+
+    private fun autoDelivery(json: JSONObject): CatalogAutoDelivery? {
+        val state = json.optText("state")?.takeIf {
+            it in setOf("pr", "ci", "fix", "conflict", "merge", "ready", "merged", "stalled")
+        } ?: return null
+        return CatalogAutoDelivery(
+            state = state,
+            attempt = json.optCount("attempt")?.takeIf { it > 0 },
+            reason = json.optText("reason"),
+            blockReason = json.optText("blockReason"),
+            prUrl = json.optText("prUrl"),
+            prIndex = json.optCount("prIndex")?.takeIf { it > 0 },
+            prTotal = json.optCount("prTotal")?.takeIf { it > 0 },
+            updatedAt = json.optMillis("updatedAt") ?: 0L,
+        )
+    }
+
+    private fun putAutoDelivery(delivery: CatalogAutoDelivery): JSONObject =
+        JSONObject().put("state", delivery.state).put("updatedAt", delivery.updatedAt).apply {
+            delivery.attempt?.let { put("attempt", it) }
+            delivery.reason?.let { put("reason", it) }
+            delivery.blockReason?.let { put("blockReason", it) }
+            delivery.prUrl?.let { put("prUrl", it) }
+            delivery.prIndex?.let { put("prIndex", it) }
+            delivery.prTotal?.let { put("prTotal", it) }
+        }
 
     private fun putPullRequest(pr: CatalogPullRequest): JSONObject =
         JSONObject().put("repository", pr.repository).put("number", pr.number).put("status", pr.status).apply {

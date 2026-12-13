@@ -1075,5 +1075,21 @@
       "src/runtime/handlers/content.ts"
     ],
     "note": "Mirrors readFileChunk (512 KiB chunked file/download-chunk RPC gated on machine protocolCapabilities.fileDownload >= 1, up to 100 MiB for paid workspaces) from companion lody-ios#384 cloud-runtime changes. Dependencies and licenses are unchanged."
+  },
+  "sessionAutomationStatus": {
+    "repository": "LodyAI/lody-ios",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/automation.ts",
+      "src/contract/methods.ts",
+      "src/contract/sharing.ts",
+      "src/models/catalog.ts",
+      "src/protocol/catalog.ts",
+      "src/runtime/automation.ts",
+      "src/runtime/handlers/automation.ts",
+      "src/runtime/handlers/lifecycle.ts",
+      "src/runtime/index.ts"
+    ],
+    "note": "Mirrors SessionMeta.autoDelivery catalog projection and remote sessionAutomation control (list/settings/configure/cancel over machine/automation-control + sealed/X-Wing session/automation-control with automationToken broker) from companion lody-ios changes; selectively mirrors the registerAutomation and nonce-cache reset lines in index.ts and lifecycle.ts while keeping unrelated E2EE Roost hunks outside this snapshot. Dependencies and licenses are unchanged."
   }
 }

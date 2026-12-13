@@ -146,7 +146,8 @@ internal class ReadOnlyCloudRuntime(
         val tokens = machineRequestTokens
         lifetime?.launch {
             val intent = runCatching { JSONObject(request.intent) }.getOrNull()
-            val value = if (tokens == null || request.operation != "previewToken" || intent == null || intent.optString("workspaceId") != scope.workspaceId) {
+            val supportedOp = request.operation == "previewToken" || request.operation == "automationToken"
+            val value = if (tokens == null || !supportedOp || intent == null || intent.optString("workspaceId") != scope.workspaceId) {
                 null
             } else {
                 val reply = withTimeoutOrNull(55_000L) {

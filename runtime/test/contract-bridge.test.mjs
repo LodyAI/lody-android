@@ -200,6 +200,10 @@ test('previewToken share requests go to native once, only for this workspace, an
  ask('t3','workspace');
  bridge.machineToken('t3',null);
  assert.deepEqual([sent.at(-1).kind,sent.at(-1).error.code],['error','machine_token_unavailable']);
+ ask('a1','workspace','automationToken');
+ assert.deepEqual(events.at(-1),{type:'machineToken',requestId:'a1',operation:'automationToken',intent:JSON.stringify(intent('workspace'))});
+ bridge.machineToken('a1',{value:{status:403,extra:'dropped'}});
+ assert.deepEqual(sent.at(-1).payload,{value:{status:403}});
  const before=events.length;
  ask('t4','other');
  ask('t5','workspace','saveSecret');

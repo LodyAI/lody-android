@@ -27,6 +27,17 @@ class MachineRequestTokensTest {
         assertEquals("scoped-preview-token", token)
     }
 
+    @Test fun mintsAutomationTokenForVerifiedAccountAndWorkspace() = runBlocking {
+        val token = MachineRequestTokens(GitHubHttp { _, url, _, _ ->
+            assertEquals(true, url.endsWith("/api/session-automation/request-token"))
+            200 to JSONObject()
+                .put("requesterUserId", "account")
+                .put("requestToken", "scoped-automation-token")
+                .toString()
+        }).mint(Credential("token"), scope, "automationToken", previewIntent())
+        assertEquals("scoped-automation-token", token)
+    }
+
     @Test fun refusedPreviewTokenReturnsHttpStatus() = runBlocking {
         val status = MachineRequestTokens(GitHubHttp { _, _, _, _ ->
             403 to "Forbidden"

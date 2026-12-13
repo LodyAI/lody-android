@@ -14,11 +14,15 @@ import org.json.JSONObject
 internal class MachineRequestTokens(private val http: GitHubHttp = GitHubHttpClient(retryOnConnectionFailure = false)) {
     class Failure(code: String) : Exception(code)
 
-    /** Returns a scoped preview proof or an HTTP status code when the server refuses it. */
+    /** Returns a scoped machine proof or an HTTP status code when the server refuses it. */
     suspend fun mint(credential: Credential, scope: RuntimeScope, operation: String, intent: JSONObject): Any {
         if (intent.optString("workspaceId") != scope.workspaceId) throw Failure("workspace_changed")
-        if (operation != "previewToken") throw Failure("invalid_operation")
-        val (status, body) = http.request("POST", "${BackendEnvironment.site}/api/session-preview/request-token", credential.token, intent)
+        val path = when (operation) {
+            "previewToken" -> "/api/session-preview/request-token"
+            "automationToken" -> "/api/session-automation/request-token"
+            else -> throw Failure("invalid_operation")
+        }
+        val (status, body) = http.request("POST", "${BackendEnvironment.site}$path", credential.token, intent)
         if (status !in 200..299) return status
         val response = JSONObject(body)
         if (response.optString("requesterUserId") != scope.accountId) throw Failure("requester_mismatch")

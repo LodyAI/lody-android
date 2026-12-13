@@ -1,7 +1,7 @@
 // Translate Android's native command surface to the shared runtime envelope contract.
 export function contractBridge(runtime, emit) {
  const pending=new Map(), grants=new Map(), tokens=new Map(), localGrants=new Set(), reserves=new Map(); let serial=0, workspace='', user='', cachedGrant=null, prefetchedGrant=null;
- const tokenOperations=new Set(['previewToken']);
+ const tokenOperations=new Set(['previewToken','automationToken']);
  const receive=envelope=>runtime.receive(JSON.stringify(envelope));
  function contractError(code){
   const normalized=typeof code==='string'&&code?code:'runtime_error';
@@ -47,7 +47,7 @@ export function contractBridge(runtime, emit) {
  function machineToken(requestId,reply){
   const item=tokens.get(requestId);if(!item)return false;tokens.delete(requestId);clearTimeout(item.timer);
   const e=item.e, value=reply && typeof reply==='object' ? reply.value : undefined;
-  const valid=(typeof value==='string' && value.length>0 && value.length<=8192) || (e.payload.operation==='previewToken' && value && typeof value==='object' && Number.isInteger(value.status));
+  const valid=(typeof value==='string' && value.length>0 && value.length<=8192) || (tokenOperations.has(e.payload.operation) && value && typeof value==='object' && Number.isInteger(value.status));
   if(valid)receive({...e,kind:'result',payload:{value:typeof value==='string'?value:{status:value.status}}});
   else receive({...e,kind:'error',payload:undefined,error:{code:'machine_token_unavailable',retryable:false}});
   return true;
@@ -98,6 +98,7 @@ export function contractBridge(runtime, emit) {
   // The free-plan turn quota alone (no write), asked before native uploads a turn's attachments.
   checkTurnQuota:args=>invoke('checkTurnQuota',{sessionId:args.sessionId,billingEntitlement:args.billingEntitlement??null}),
   setTabClosed:args=>invoke('setTabClosed',args),
+  setCollaborationStopped:args=>invoke('setCollaborationStopped',args),
   // The user's unlink record for one linked PR; the catalog hides it at once.
   unlinkPullRequest:args=>invoke('unlinkPullRequest',args),
   archiveSession:args=>invoke('archiveSession',args),
@@ -158,6 +159,7 @@ export function contractBridge(runtime, emit) {
   sessionLiveStatus:args=>invoke('sessionLiveStatus',args),
   // Managed web preview (create / revoke) and device previews (list / start / status / stop); results carry {error} in band.
   sessionPreview:args=>invoke('sessionPreview',args),
+  sessionAutomation:args=>invoke('sessionAutomation',args),
   iosSimulatorControl:args=>invoke('iosSimulatorControl',args),
   androidEmulatorControl:args=>invoke('androidEmulatorControl',args),
   // An Agent's Role or schedule proposal: save / create or dismiss it and record the outcome.

@@ -343,6 +343,12 @@ fun ChatTranscript(
     initialUnreadAnchor: Boolean = false,
     /** True once the transcript entries came from a live-synchronized feed snapshot. */
     entriesSynchronized: Boolean = true,
+    /** Trailing in-conversation automation status notes (Auto delivery and continuation waits). */
+    automationNotes: List<AutomationNoteItem> = emptyList(),
+    automationBusy: Boolean = false,
+    onAutomationNoteClick: (AutomationNoteItem) -> Unit = {},
+    onAutomationNoteResume: ((AutomationNoteItem) -> Unit)? = null,
+    onAutomationNoteSecondaryAction: ((AutomationNoteItem) -> Unit)? = null,
     /** Whether the reader left the tail: not following and more than the resume distance above it (iOS `scrollVisible`). */
     onAwayFromLatest: (Boolean) -> Unit = {},
     /** Invoked when a plain non-actionable user turn body is tapped, to dismiss an open keyboard. */
@@ -929,6 +935,19 @@ fun ChatTranscript(
                                 statusLabel = liveStatusLabel,
                                 startedAtMs = pendingReplyStartMs,
                             )
+                        }
+                    }
+                    if (automationNotes.isNotEmpty()) {
+                        for (note in automationNotes) {
+                            item(key = "automation#${note.id}", contentType = "automation-note") {
+                                AutomationNoteChip(
+                                    note = note,
+                                    onClick = { onAutomationNoteClick(note) },
+                                    busy = automationBusy,
+                                    onResume = onAutomationNoteResume?.let { handler -> ({ handler(note) }) },
+                                    onSecondaryAction = onAutomationNoteSecondaryAction?.let { handler -> ({ handler(note) }) },
+                                )
+                            }
                         }
                     }
                     // Stable bottom-most anchor (index 0 in the bottom-anchored LazyColumn): pins
