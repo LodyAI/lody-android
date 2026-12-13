@@ -110,7 +110,7 @@ class StatusViewTest {
         assertEquals(view, StatusViewJson.statusView(JSONObject(StatusViewJson.putStatusView(view).toString())))
         assertEquals(listOf(PinSection("maint", "Maintenance", "a0")), StatusViewJson.pinSections(JSONArray(StatusViewJson.putPinSections(snapshot().pinSections).toString())))
         val meta = session("x", 1).copy(orderKey = "a1", pinSectionId = "maint", snoozedUntil = 5, settledAt = 6, focusRestoredAt = 7)
-        assertEquals(meta, CatalogJson.session(session("x", 1), JSONObject(CatalogJson.putSession(JSONObject(), meta).toString())).copy(lastMessageAt = 1))
+        assertEquals(meta, CatalogJson.session(session("x", 1), JSONObject(CatalogJson.putSession(meta).toString())).copy(lastMessageAt = 1))
         // A malformed layout drops to null instead of rejecting the catalog.
         assertNull(StatusViewJson.statusView(JSONObject().put("mine", JSONObject().put("focus", JSONArray().put(JSONObject().put("tier", "focus")))).put("team", JSONObject())))
         assertNull(StatusViewJson.statusView(JSONObject().put("mine", JSONObject().put("focus", JSONArray().put(row("a", "nowhere")))).put("team", JSONObject())))

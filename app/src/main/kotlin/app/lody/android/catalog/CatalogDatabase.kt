@@ -26,9 +26,9 @@ internal class CatalogDatabase(val file: File) {
             // A new writer has no copy identities. Replace the old baseline atomically.
             if (committed.isEmpty()) db.execSQL("DELETE FROM catalog")
             db.compileStatement("INSERT INTO catalog(value) VALUES (?)").use { insert ->
-                fun row(value: Any, encode: () -> JSONObject): Long {
+                fun <T : Any> row(value: T, encode: (T) -> JSONObject): Long {
                     val id = committed[value] ?: run {
-                        insert.bindString(1, encode().toString())
+                        insert.bindString(1, encode(value).toString())
                         insert.executeInsert()
                     }
                     next[value] = id
@@ -36,9 +36,9 @@ internal class CatalogDatabase(val file: File) {
                 }
                 val header = JSONObject().put("account", scope.accountId).put("workspace", scope.workspaceId)
                     .put("revision", snapshot.revision).put("syncedAt", saved.syncedAt)
-                    .put("nowMs", snapshot.statusView?.nowMs).put("metadata", row(meta) { encodeMetadata(meta) })
-                    .put("projects", JSONArray(snapshot.projects.map { row(it) { encodeProject(it) } }))
-                    .put("sessions", JSONArray(snapshot.sessions.map { row(it) { encodeSession(it) } }))
+                    .put("nowMs", snapshot.statusView?.nowMs).put("metadata", row(meta, CatalogJson::putMetadata))
+                    .put("projects", JSONArray(snapshot.projects.map { row(it, CatalogJson::putProject) }))
+                    .put("sessions", JSONArray(snapshot.sessions.map { row(it, CatalogJson::putSession) }))
                 db.execSQL("INSERT OR REPLACE INTO catalog VALUES (0, ?)", arrayOf(header.toString()))
             }
             db.compileStatement("DELETE FROM catalog WHERE id = ?").use { delete ->
@@ -52,27 +52,6 @@ internal class CatalogDatabase(val file: File) {
         committed = next
         metadata = meta
     }
-
-    private fun encodeProject(project: CatalogProject) = CatalogJson.putProject(
-        JSONObject().put("id", project.id).put("machineId", project.machineId)
-            .put("name", project.name).put("rootPath", project.rootPath), project,
-    )
-
-    private fun encodeSession(session: CatalogSession) = CatalogJson.putSession(
-        JSONObject().put("id", session.id).put("machineId", session.machineId).put("projectId", session.projectId)
-            .put("title", session.title).put("status", session.status).put("archived", session.archived)
-            .put("pinned", session.pinned).put("createdAt", session.createdAt), session,
-    )
-
-    private fun encodeMetadata(snapshot: CatalogSnapshot) =
-        JSONObject().put("machineIds", JSONArray(snapshot.machineIds))
-            .put("machineNames", JSONObject(snapshot.machineNames))
-            .put("machineOs", JSONObject(snapshot.machineOs))
-            .put("machineSimulators", JSONObject(snapshot.machineSimulators))
-            .put("machineEmulators", JSONObject(snapshot.machineEmulators))
-            .put("machineCapabilities", CatalogJson.putMachineCapabilities(snapshot.machineCapabilities))
-            .put("pinSections", StatusViewJson.putPinSections(snapshot.pinSections))
-            .apply { snapshot.statusView?.let { put("statusView", StatusViewJson.putStatusView(it)) } }
 
     companion object {
         const val MAX_BYTES = 64L * 1024 * 1024
@@ -103,8 +82,8 @@ internal class CatalogDatabase(val file: File) {
                 val array = header.getJSONArray(key)
                 return List(array.length()) { parse(row(array, it)) }
             }
-            return SavedCatalog(RuntimeProtocol.catalogSnapshot(header.getLong("revision"), meta,
-                rows("projects", RuntimeProtocol::catalogProject), rows("sessions", RuntimeProtocol::catalogSession)),
+            return SavedCatalog(CatalogJson.snapshot(header.getLong("revision"), meta,
+                rows("projects", CatalogJson::project), rows("sessions", CatalogJson::session)),
                 header.getLong("syncedAt"))
         }
     }

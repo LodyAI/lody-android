@@ -12,20 +12,15 @@ class CatalogJsonTest {
         branchName = "feat/x", baseBranch = baseBranch,
     )
 
-    @Test fun `the catalog row carries the base branch the Copy menu offers`() {
-        val read = CatalogJson.session(session(), JSONObject().put("branchName", "feat/x").put("baseBranch", "main"))
-        assertEquals("feat/x", read.branchName)
-        assertEquals("main", read.baseBranch)
-    }
-
-    @Test fun `the base branch survives the disk cache round trip`() {
-        val cached = CatalogJson.putSession(JSONObject(), session(baseBranch = "main"))
-        assertEquals("main", cached.optString("baseBranch"))
-        assertEquals("main", CatalogJson.session(session(), cached).baseBranch)
+    @Test fun `the Copy menu retains the branch and base branch after a cache round trip`() {
+        val row = session(baseBranch = "main")
+        val saved = CatalogJson.putSession(row)
+        assertEquals("main", saved.getString("baseBranch"))
+        assertEquals(row, CatalogJson.session(JSONObject(saved.toString())))
     }
 
     @Test fun `a row without a base branch reads null and writes nothing`() {
         assertNull(CatalogJson.session(session(), JSONObject()).baseBranch)
-        assertEquals(false, CatalogJson.putSession(JSONObject(), session()).has("baseBranch"))
+        assertEquals(false, CatalogJson.putSession(session()).has("baseBranch"))
     }
 }

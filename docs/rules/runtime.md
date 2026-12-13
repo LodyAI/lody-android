@@ -16,7 +16,7 @@ Read before changing the WebView runtime, its owner and lifecycle, the `CloudRun
 
 - Initialize bundled WASM asynchronously.
 
-- Negotiate incremental catalogs. Bind copy ranges to the confirmed base in one generation and publish only the complete revision at its matching `synced`. Keep staging and rejection inside the serial decoder. A gap requests one baseline. A late request callback must never change a newer wait. Reject oversized catalogs as a sync failure while keeping the runtime available for later revisions.
+- Negotiate incremental catalogs. Bind copy ranges to the confirmed base in one generation and publish only the complete revision at its matching `synced`. Keep staging and rejection inside the serial decoder. A gap requests one baseline. The refresh retains its identity and deadline as frames arrive. Neither an old heartbeat nor a late callback can clear a newer wait. Reject oversized catalogs as a sync failure while keeping the runtime available for later revisions.
 
 - Run JS, JVM owner/protocol tests and Android WebView tests for runtime changes. Snapshot drift checks are part of asset generation; update hashes and provenance only after reviewing an intentional source update. See `docs/runtime-snapshot.md`.
 

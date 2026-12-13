@@ -3,17 +3,28 @@ package app.lody.android.runtime
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Optional catalog display fields, shared by the runtime bridge (`RuntimeProtocol`) and the disk
- * cache (`AtomicCatalogStore`). Required fields stay strictly parsed by those callers; these are
- * lenient so a missing, null or malformed extra never rejects a catalog or an older cache file.
- */
+/** Required wire fields are strict. Optional fields also enrich older, partial Outbox records. */
 object CatalogJson {
-    fun project(base: CatalogProject, json: JSONObject) = base.copy(
+    fun snapshot(revision: Long, json: JSONObject, projects: List<CatalogProject>, sessions: List<CatalogSession>): CatalogSnapshot {
+        val machines = json.getJSONArray("machineIds")
+        return CatalogSnapshot(revision, projects, sessions, List(machines.length()) { machines.get(it) as String },
+            stringMap(json, "machineNames"), stringMap(json, "machineOs"), ProviderUsageJson.parse(json),
+            machineSimulators(json), machineEmulators(json), machineCapabilities(json),
+            StatusViewJson.statusView(json.optJSONObject("statusView")), StatusViewJson.pinSections(json.optJSONArray("pinSections")))
+    }
+
+    fun project(json: JSONObject) = CatalogProject(
+        json.get("id") as String, json.get("machineId") as String, json.get("name") as String, json.get("rootPath") as String,
         repoFullName = json.optText("repoFullName"),
         repositories = json.optJSONArray("repositories")?.let { array ->
             (0 until array.length()).mapNotNull { (array.opt(it) as? String)?.takeIf(String::isNotBlank) }.distinct()
         }.orEmpty(),
+    )
+
+    fun session(json: JSONObject) = session(
+        CatalogSession(json.get("id") as String, json.get("machineId") as String, json.get("projectId") as String,
+            json.get("title") as String, json.get("status") as String, json.get("archived") as Boolean,
+            json.get("pinned") as Boolean, json.get("createdAt") as String), json,
     )
 
     fun session(base: CatalogSession, json: JSONObject) = base.copy(
@@ -115,21 +126,15 @@ object CatalogJson {
                 }
         }))
 
-    /** Optional `machineNames` object; non-string or empty names are skipped. */
-    fun machineNames(json: JSONObject): Map<String, String> = stringMap(json, "machineNames")
-
-    /** Optional `machineOs` object (computer id to OS). */
-    fun machineOs(json: JSONObject): Map<String, String> = stringMap(json, "machineOs")
-
     /** Optional `machineSimulators` object (computer id to `available` / `upgrade-required`). */
-    fun machineSimulators(json: JSONObject): Map<String, String> =
+    private fun machineSimulators(json: JSONObject): Map<String, String> =
         stringMap(json, "machineSimulators").filterValues { it == "available" || it == "upgrade-required" }
 
     /** Optional `machineEmulators` object (computer id to `available`). */
-    fun machineEmulators(json: JSONObject): Map<String, String> = stringMap(json, "machineEmulators").filterValues { it == "available" }
+    private fun machineEmulators(json: JSONObject): Map<String, String> = stringMap(json, "machineEmulators").filterValues { it == "available" }
 
     /** Optional `machineCapabilities` object (computer id to capability name -> version). */
-    fun machineCapabilities(json: JSONObject): Map<String, Map<String, Int>> {
+    private fun machineCapabilities(json: JSONObject): Map<String, Map<String, Int>> {
         val raw = json.optJSONObject("machineCapabilities") ?: return emptyMap()
         return raw.keys().asSequence().mapNotNull { machineId ->
             val capsObj = raw.optJSONObject(machineId) ?: return@mapNotNull null
@@ -140,7 +145,7 @@ object CatalogJson {
         }.toMap()
     }
 
-    fun putMachineCapabilities(map: Map<String, Map<String, Int>>): JSONObject = JSONObject().apply {
+    private fun putMachineCapabilities(map: Map<String, Map<String, Int>>): JSONObject = JSONObject().apply {
         map.forEach { (machineId, caps) ->
             if (caps.isNotEmpty()) put(machineId, JSONObject(caps))
         }
@@ -151,12 +156,34 @@ object CatalogJson {
         return names.keys().asSequence().mapNotNull { id -> names.optText(id)?.let { id to it } }.toMap()
     }
 
-    fun putProject(json: JSONObject, project: CatalogProject): JSONObject = json.apply {
+    fun putMetadata(snapshot: CatalogSnapshot) =
+        JSONObject().put("machineIds", JSONArray(snapshot.machineIds))
+            .put("machineNames", JSONObject(snapshot.machineNames))
+            .put("machineOs", JSONObject(snapshot.machineOs))
+            .put("machineSimulators", JSONObject(snapshot.machineSimulators))
+            .put("machineEmulators", JSONObject(snapshot.machineEmulators))
+            .put("machineCapabilities", putMachineCapabilities(snapshot.machineCapabilities))
+            .put("pinSections", StatusViewJson.putPinSections(snapshot.pinSections))
+            .apply { snapshot.statusView?.let { put("statusView", StatusViewJson.putStatusView(it)) } }
+
+    fun putProject(project: CatalogProject) = JSONObject().apply {
+        put("id", project.id)
+        put("machineId", project.machineId)
+        put("name", project.name)
+        put("rootPath", project.rootPath)
         project.repoFullName?.let { put("repoFullName", it) }
         if (project.repositories.isNotEmpty()) put("repositories", JSONArray(project.repositories))
     }
 
-    fun putSession(json: JSONObject, session: CatalogSession): JSONObject = json.apply {
+    fun putSession(session: CatalogSession) = JSONObject().apply {
+        put("id", session.id)
+        put("machineId", session.machineId)
+        put("projectId", session.projectId)
+        put("title", session.title)
+        put("status", session.status)
+        put("archived", session.archived)
+        put("pinned", session.pinned)
+        put("createdAt", session.createdAt)
         put("isTabClosed", session.isTabClosed)
         session.branchName?.let { put("branchName", it) }
         session.baseBranch?.let { put("baseBranch", it) }

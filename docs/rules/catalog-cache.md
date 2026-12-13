@@ -4,7 +4,7 @@ Read before changing the catalog repository, its stores, persistence or connecti
 
 - `CatalogRepository` owns the selected workspace, one runtime subscription and the typed display projection. Pages observe its StateFlow; they never own a WebView or parse cache JSON.
 
-- `CatalogStore` / `AccountContextStore` are suspend ports. Keep account context in AtomicFile and each plaintext catalog in a scoped SQLite database under noBackupFilesDir. The IO worker reuses immutable rows by identity and advances its index only after the transaction commits. No credentials, CRDT replicas, cursors or send intents belong in this cache.
+- `CatalogStore` / `AccountContextStore` are suspend ports. Keep account context in AtomicFile and each plaintext catalog in a scoped SQLite database under noBackupFilesDir. The IO worker reuses immutable rows by identity and advances its index only after the transaction commits. Use the same CatalogJson field mapping for the bridge, cache and Outbox. Keep required bridge fields strict and preserve the defaults for older Outbox entries. No credentials, CRDT replicas, cursors or send intents belong in this cache.
 
 - Cached account/workspace context is unverified. Grant requests require online account validation. Login switching, logout and credential revocation cancel owned work before clearing projections. Network failures retain cached display, never label it LIVE.
 

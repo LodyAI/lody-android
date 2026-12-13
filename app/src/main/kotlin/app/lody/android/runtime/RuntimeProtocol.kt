@@ -17,21 +17,6 @@ internal object RuntimeProtocol {
         require(result.size <= 128 && result.all { it.length <= 80 })
         return result
     }
-    fun catalogProject(row: JSONObject) = CatalogJson.project(
-        CatalogProject(row.text("id"), row.text("machineId"), row.text("name"), row.text("rootPath")), row,
-    )
-
-    fun catalogSession(row: JSONObject) = CatalogJson.session(
-        CatalogSession(row.text("id"), row.text("machineId"), row.text("projectId"), row.text("title"),
-            row.text("status"), row.get("archived") as Boolean, row.get("pinned") as Boolean, row.text("createdAt")), row,
-    )
-
-    fun catalogSnapshot(revision: Long, catalog: JSONObject, projects: List<CatalogProject>, sessions: List<CatalogSession>) =
-        CatalogSnapshot(revision, projects, sessions, strings(catalog.getJSONArray("machineIds")),
-            CatalogJson.machineNames(catalog), CatalogJson.machineOs(catalog), ProviderUsageJson.parse(catalog),
-            CatalogJson.machineSimulators(catalog), CatalogJson.machineEmulators(catalog), CatalogJson.machineCapabilities(catalog),
-            StatusViewJson.statusView(catalog.optJSONObject("statusView")), StatusViewJson.pinSections(catalog.optJSONArray("pinSections")))
-
     fun synced(message: JSONObject): RuntimeEvent.Synced {
         val count = message.nonnegative("streams")
         require(count <= Int.MAX_VALUE)
@@ -324,10 +309,10 @@ internal object RuntimeProtocol {
         }
         "catalog" -> {
             val catalog = JSONObject(message.get("catalog") as String)
-            RuntimeEvent.CatalogUpdated(catalogSnapshot(
+            RuntimeEvent.CatalogUpdated(CatalogJson.snapshot(
                 message.nonnegative("revision"), catalog,
-                catalog.getJSONArray("projects").objects().map(::catalogProject),
-                catalog.getJSONArray("sessions").objects().map(::catalogSession),
+                catalog.getJSONArray("projects").objects().map(CatalogJson::project),
+                catalog.getJSONArray("sessions").objects().map(CatalogJson::session),
             ))
         }
         "synced" -> synced(message)

@@ -423,12 +423,12 @@ class ChatListModelTest {
         assertNull(ChatListModel.attention(recovered))
         assertEquals(ProjectCard.Summary.Open, ProjectCards.pressing(recovered))
         // The cached catalog keeps the failure across a restart.
-        val restored = CatalogJson.session(base, JSONObject(CatalogJson.putSession(JSONObject(), failed).toString()))
+        val restored = CatalogJson.session(base, JSONObject(CatalogJson.putSession(failed).toString()))
         assertEquals(ChatAttention.Failed, ChatListModel.attention(restored))
         // Viewing or closing the failed Tab retires the list failure mark and persists across cache reloads.
         val seen = failed.copy(lastSeenFailedUserMsgId = "turn-2")
         assertNull(ChatListModel.attention(seen))
-        val restoredSeen = CatalogJson.session(base, JSONObject(CatalogJson.putSession(JSONObject(), seen).toString()))
+        val restoredSeen = CatalogJson.session(base, JSONObject(CatalogJson.putSession(seen).toString()))
         assertNull(ChatListModel.attention(restoredSeen))
         assertNull(ChatListModel.attention(failed.copy(isTabClosed = true)))
         // Waiting and running sibling Tabs outrank an unseen failed main Tab.

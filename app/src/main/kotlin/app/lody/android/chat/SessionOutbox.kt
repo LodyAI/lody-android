@@ -914,19 +914,7 @@ class SessionOutbox internal constructor(
                 put("title", creation.title)
             })
         }
-        record.session?.let { session ->
-            put("session", JSONObject().apply {
-                put("id", session.id)
-                put("machineId", session.machineId)
-                put("projectId", session.projectId)
-                put("title", session.title)
-                put("status", session.status)
-                put("archived", session.archived)
-                put("pinned", session.pinned)
-                put("createdAt", session.createdAt)
-                CatalogJson.putSession(this, session)
-            })
-        }
+        record.session?.let { put("session", CatalogJson.putSession(it)) }
         record.projectMcpKey?.let { put("projectMcpKey", it) }
         if (record.cataloged) put("cataloged", true)
         record.queuedAt?.let { put("queuedAt", it) }

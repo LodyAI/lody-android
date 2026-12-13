@@ -68,7 +68,9 @@ class WebViewCloudRuntime internal constructor(
     // Main thread only. A refresh object also fences its own asynchronous reply.
     private sealed interface CatalogWait {
         data object Deferred : CatalogWait
-        class Pending(val refresh: Boolean, var deadline: Long, var revision: Long? = null) : CatalogWait
+        sealed class Pending(var deadline: Long) : CatalogWait { abstract val revision: Long? }
+        class Receiving(deadline: Long, override val revision: Long) : Pending(deadline)
+        class Refreshing(deadline: Long) : Pending(deadline) { override var revision: Long? = null }
     }
     private var catalogWait: CatalogWait? = null
     private var catalogPausedAt: Long? = null
@@ -119,7 +121,7 @@ class WebViewCloudRuntime internal constructor(
                     val projection = catalog
                     decoder.execute { projection.expire(revision) }
                 }
-                if (wait.refresh) deliverEvent(RuntimeEvent.SyncFailed("catalog_refresh_timeout"))
+                if (wait is CatalogWait.Refreshing) deliverEvent(RuntimeEvent.SyncFailed("catalog_refresh_timeout"))
                 else requestCatalogBaseline()
             }
             if (health.timedOut(now)) {
@@ -308,10 +310,10 @@ class WebViewCloudRuntime internal constructor(
     }
 
     private fun requestCatalogBaseline() {
-        if (!ready || (catalogWait as? CatalogWait.Pending)?.refresh == true) return
+        if (!ready || catalogWait is CatalogWait.Refreshing) return
         if (catalogWait != CatalogWait.Deferred) deliverEvent(RuntimeEvent.SyncFailed("catalog_revision_gap"))
         if (!active) { catalogWait = CatalogWait.Deferred; return }
-        val wait = CatalogWait.Pending(true, SystemClock.elapsedRealtime() + CommandDeadline.QUERY.milliseconds)
+        val wait = CatalogWait.Refreshing(SystemClock.elapsedRealtime() + CommandDeadline.QUERY.milliseconds)
         catalogWait = wait
         request("requestCatalog", deadline = CommandDeadline.QUERY) { result ->
             if (catalogWait !== wait || result.isSuccess) return@request
@@ -321,13 +323,13 @@ class WebViewCloudRuntime internal constructor(
     }
 
     private fun deliverCatalog(result: CatalogDelta.Result) {
-        val pending = catalogWait as? CatalogWait.Pending
         when (result) {
-            is CatalogDelta.Result.Started -> {
-                if (pending?.refresh == true) pending.revision = result.revision
-                else if (catalogWait != CatalogWait.Deferred) {
+            is CatalogDelta.Result.Started -> when (val wait = catalogWait) {
+                is CatalogWait.Refreshing -> wait.revision = result.revision
+                CatalogWait.Deferred -> Unit
+                is CatalogWait.Receiving, null -> {
                     val deadline = (catalogPausedAt ?: SystemClock.elapsedRealtime()) + CommandDeadline.QUERY.milliseconds
-                    catalogWait = CatalogWait.Pending(false, deadline, result.revision)
+                    catalogWait = CatalogWait.Receiving(deadline, result.revision)
                 }
             }
             CatalogDelta.Result.Gap -> requestCatalogBaseline()

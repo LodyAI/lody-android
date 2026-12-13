@@ -36,13 +36,17 @@ internal class CatalogDelta {
         }
     }
 
-    private class Batch(val revision: Long, val base: Long, val total: Int, old: CatalogSnapshot?, metadata: List<String>) {
+    // A copy always takes both decoded rows and metadata fragments from the same revision.
+    private class Baseline(val snapshot: CatalogSnapshot, val metadata: List<String>)
+
+    private class Batch(val revision: Long, val total: Int, previous: Baseline?, val nowMs: Long?) {
+        val old = previous?.snapshot
+        val base = old?.revision ?: 0L
         var index = 0
         var characters = 0L
-        var nowMs: Long? = null
-        val projects = Table(old?.projects.orEmpty()) { RuntimeProtocol.catalogProject(JSONObject(it)) }
-        val sessions = Table(old?.sessions.orEmpty()) { RuntimeProtocol.catalogSession(JSONObject(it)) }
-        val fields = Table(metadata) { it }
+        val projects = Table(old?.projects.orEmpty()) { CatalogJson.project(JSONObject(it)) }
+        val sessions = Table(old?.sessions.orEmpty()) { CatalogJson.session(JSONObject(it)) }
+        val fields = Table(previous?.metadata.orEmpty()) { it }
     }
 
     sealed interface Result {
@@ -53,8 +57,7 @@ internal class CatalogDelta {
     }
 
     private var rejected: Long? = null
-    private var confirmed: CatalogSnapshot? = null
-    private var metadata = emptyList<String>()
+    private var confirmed: Baseline? = null
     private var batch: Batch? = null
 
     fun expire(revision: Long) { if (batch?.revision == revision) batch = null }
@@ -84,15 +87,14 @@ internal class CatalogDelta {
         val total = frame.get("total") as Int
         require(total in 1..4096 && index in 0 until total)
         if (index == 0) {
-            require(revision > (confirmed?.revision ?: 0))
+            val previous = confirmed?.takeIf { base != 0L }
+            require(revision > (confirmed?.snapshot?.revision ?: 0))
+            require(base == 0L || (previous?.snapshot?.revision == base && revision == base + 1))
             rejected = null
-            require(base == 0L || (base == confirmed?.revision && revision == base + 1))
-            batch = if (base == 0L) Batch(revision, base, total, null, emptyList())
-                    else Batch(revision, base, total, confirmed, metadata)
+            batch = Batch(revision, total, previous, (frame.opt("nowMs") as? Number)?.toLong())
         }
         val current = requireNotNull(batch)
         require(current.index == index && current.total == total && current.base == base && current.revision == revision)
-        if (index == 0) current.nowMs = (frame.opt("nowMs") as? Number)?.toLong()
         current.characters += characters
         if (current.characters > 64L * 1024 * 1024) {
             batch = null
@@ -114,7 +116,7 @@ internal class CatalogDelta {
         val current = batch
         batch = null
         if (current == null) {
-            require(confirmed?.revision == revision)
+            require(confirmed?.snapshot?.revision == revision)
             return null
         }
         require(current.index == current.total && current.revision == revision)
@@ -123,16 +125,15 @@ internal class CatalogDelta {
         val sessions = current.sessions.result
         val snapshot = if (current.fields.changed) {
             val fields = JSONObject(current.fields.result.joinToString(""))
-            RuntimeProtocol.catalogSnapshot(revision, fields, projects, sessions)
+            CatalogJson.snapshot(revision, fields, projects, sessions)
         } else {
-            requireNotNull(confirmed).copy(revision = revision, projects = projects, sessions = sessions)
+            requireNotNull(current.old).copy(revision = revision, projects = projects, sessions = sessions)
         }
         val nowMs = current.nowMs
         val next = if (nowMs != null && snapshot.statusView != null) {
             snapshot.copy(statusView = snapshot.statusView.copy(nowMs = nowMs))
         } else snapshot
-        metadata = current.fields.result
-        confirmed = next
+        confirmed = Baseline(next, current.fields.result)
         return next
     }
 }
