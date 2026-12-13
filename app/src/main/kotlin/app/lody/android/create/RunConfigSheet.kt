@@ -366,7 +366,7 @@ internal fun RunConfigSheet(
     }
 }
 
-/** Laid out like an option (mark, title, footnote) so it reads as part of the list, but in accent ink as an action. */
+/** Laid out and inked like an option (mark, title, footnote), so it reads as the list's last row; the divider and glyph mark it as an action. */
 @Composable
 private fun FooterAction(footer: RunConfigFooter, onClick: () -> Unit) {
     val colors = LodyTheme.colors
@@ -382,13 +382,13 @@ private fun FooterAction(footer: RunConfigFooter, onClick: () -> Unit) {
     ) {
         Box(Modifier.size(LodyIconSize.md), contentAlignment = Alignment.Center) {
             if (footer.running) RefreshSpinner()
-            else Icon(LodyIcons.Refresh, contentDescription = null, tint = colors.accentFg, modifier = Modifier.size(LodyIconSize.md))
+            else Icon(LodyIcons.Refresh, contentDescription = null, tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.md))
         }
         Column(Modifier.weight(1f)) {
             Text(
                 footer.title,
                 style = LodyTheme.typography.body,
-                color = if (footer.running) colors.textSecondary else colors.accentFg,
+                color = if (footer.running) colors.textSecondary else colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
