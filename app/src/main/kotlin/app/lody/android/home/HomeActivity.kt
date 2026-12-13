@@ -1467,6 +1467,8 @@ private fun chatContext(catalog: CatalogState, id: String, title: String, user: 
             snapshot?.agentUsage?.get(session.machineId)?.configs?.firstOrNull { it.id == config }?.name?.ifBlank { null }
         },
         statusRow = snapshot?.let { ChatListModel.layoutRow(it, id) },
+        parents = snapshot?.statusView?.parents.orEmpty(),
+        pinPlaces = ChatListModel.pinPlaces(snapshot?.statusView?.team),
     )
 }
 

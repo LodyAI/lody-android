@@ -117,6 +117,10 @@ data class ChatContext(
     val agentConfigName: String? = null,
     /** The conversation's Status view layout row (tier, permissions, opened children), if listed. */
     val statusRow: app.lody.android.runtime.StatusViewRow? = null,
+    /** The runtime's resolved parent rows (`statusView.parents`): the sub-conversation tree for actions. */
+    val parents: Map<String, String> = emptyMap(),
+    /** Where each pinned row sits, so an Undo after settling a pinned conversation pins it back. */
+    val pinPlaces: Map<String, app.lody.android.home.ChatListModel.PinPlace> = emptyMap(),
     /** The member cannot write the workspace (a viewer, from the live member list): no status actions. */
     val readOnly: Boolean = false,
 )
@@ -872,14 +876,16 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val statusMenu = statusRow?.takeIf { statusActions != null && it.canManage }?.let { row ->
         val conversation = context.relatedSessions.firstOrNull { it.id == row.id }
         // A conversation the layout carries under a pinned opener is not pinned itself: its own
-        // snooze / settle metadata decides the actions. A pinned one takes none here.
+        // snooze / settle metadata decides the actions. A pinned one can only be settled (which
+        // unpins it, like desktop); Undo pins it back where it sat.
         val carried = row.tier == app.lody.android.runtime.StatusTier.Pinned
-        if (carried && conversation?.pinned != false) return@let null
-        val settled = if (carried) conversation?.settledAt != null else row.tier == app.lody.android.runtime.StatusTier.Settled
-        val later = if (carried) conversation?.snoozedUntil != null else row.tier == app.lody.android.runtime.StatusTier.Later
-        val tree = app.lody.android.home.ChatListModel.openedTree(context.relatedSessions, row.id)
-        val target = app.lody.android.home.StatusTarget(row.id, row.tier, tree.map { it.id }, tree.count { it.status in RunningStatuses })
-        StatusMenu(settle = !settled, focus = settled || later, { statusActions!!.later(target) }, { statusActions!!.settle(target) }, { statusActions!!.focus(target) })
+        val pinned = carried && conversation?.pinned != false
+        val settled = !pinned && if (carried) conversation?.settledAt != null else row.tier == app.lody.android.runtime.StatusTier.Settled
+        val later = !pinned && if (carried) conversation?.snoozedUntil != null else row.tier == app.lody.android.runtime.StatusTier.Later
+        val tree = app.lody.android.home.ChatListModel.openedTree(context.relatedSessions, context.parents, row.id)
+        val target = app.lody.android.home.StatusTarget(row.id, row.tier, tree.map { it.id }, tree.count { it.status in RunningStatuses }, context.pinPlaces)
+        if (pinned) return@let StatusMenu(later = false, settle = true, focus = false, { }, { statusActions!!.settle(target) }, { })
+        StatusMenu(later = true, settle = !settled, focus = settled || later, { statusActions!!.later(target) }, { statusActions!!.settle(target) }, { statusActions!!.focus(target) })
     }
     val forgetFailure = stringResource(R.string.chat_forget_failed)
     val recoverFailure = stringResource(R.string.chat_recover_failed)
@@ -3160,7 +3166,7 @@ internal fun assistantTurnFacts(messages: List<SessionMessage>): Pair<Boolean, S
 private const val UncommittedCacheTtlMs = 5_000L
 
 /** The conversation page's Status view actions; [tier] decides which apply. */
-internal class StatusMenu(val settle: Boolean, val focus: Boolean, val onLater: () -> Unit, val onSettle: () -> Unit, val onFocus: () -> Unit)
+internal class StatusMenu(val later: Boolean, val settle: Boolean, val focus: Boolean, val onLater: () -> Unit, val onSettle: () -> Unit, val onFocus: () -> Unit)
 
 /**
  * Matches iOS `SessionController+Send.connection(_:)` and `ChatOverlay.slot(connection:liveStatus:)`:
@@ -3575,7 +3581,7 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                         when (openPage) {
                             MorePage.Status -> {
                                 if (status != null) {
-                                    MoreMenuItem(
+                                    if (status.later) MoreMenuItem(
                                         text = { Text(stringResource(R.string.status_later)) },
                                         leadingIcon = { LodyMenuIcon(LodyMenuIcons.Clock) },
                                         onClick = { more = false; page = MorePage.Main; status.onLater() },

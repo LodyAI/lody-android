@@ -1377,9 +1377,6 @@
     <string name="status_action_unpin">Открепить</string>
     <string name="status_action_move_section">Перенести в раздел</string>
     <string name="status_action_move_top">Переместить в начало</string>
-    <string name="status_action_reorder">Изменить порядок</string>
-    <string name="status_reorder_done">Готово</string>
-    <string name="status_drag_handle">Перетащите для сортировки</string>
     <string name="home_preview_empty">Пока нет сообщений</string>
     <string name="status_action_move_up">Переместить выше</string>
     <string name="status_action_move_down">Переместить ниже</string>
@@ -1397,6 +1394,37 @@
     <string name="status_focused_done">Перенесено в «Фокус»</string>
     <string name="status_undo">Отменить</string>
     <string name="status_write_failed">Не удалось обновить. Повторите попытку.</string>
+    <string name="status_drop_refused">Этот разговор нельзя переместить сюда.</string>
+    <string name="status_parent_set">Задать родительский разговор…</string>
+    <string name="status_parent_change">Изменить родительский разговор…</string>
+    <string name="status_parent_detach">Сделать самостоятельным</string>
+    <string name="status_parent_search">Поиск разговоров</string>
+    <string name="status_parent_empty">Нет разговоров для выбора.</string>
+    <string name="status_idle">Без активности 7 дней</string>
+    <plurals name="status_folded_waiting">
+        <item quantity="one">%d ожидает</item>
+        <item quantity="few">%d ожидают</item>
+        <item quantity="many">%d ожидают</item>
+        <item quantity="other">%d ожидают</item>
+    </plurals>
+    <plurals name="status_folded_working">
+        <item quantity="one">%d работает</item>
+        <item quantity="few">%d работают</item>
+        <item quantity="many">%d работают</item>
+        <item quantity="other">%d работают</item>
+    </plurals>
+    <plurals name="status_folded_failed">
+        <item quantity="one">%d с ошибкой</item>
+        <item quantity="few">%d с ошибкой</item>
+        <item quantity="many">%d с ошибкой</item>
+        <item quantity="other">%d с ошибкой</item>
+    </plurals>
+    <plurals name="status_folded_unread">
+        <item quantity="one">%d непрочитанный</item>
+        <item quantity="few">%d непрочитанных</item>
+        <item quantity="many">%d непрочитанных</item>
+        <item quantity="other">%d непрочитанных</item>
+    </plurals>
     <string name="status_returns_in">Вернётся в «Фокус» через %1$s</string>
     <string name="status_countdown_days">%1$dд</string>
     <string name="status_countdown_hours">%1$dч</string>

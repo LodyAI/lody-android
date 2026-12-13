@@ -40,6 +40,8 @@ data class ChatItem(
     /** While in Later: when it wakes (the row's countdown). */
     val snoozedUntil: Long? = null,
     val woken: Boolean = false,
+    /** Quiet for seven days in Focus or the Pinned area (the layout's display-only idle mark). */
+    val idle: Boolean = false,
     /** Later / Settle / Move to Focus / reorder in Focus. */
     val canManage: Boolean = false,
     /** Pin, unpin and pin placement. */
@@ -49,7 +51,7 @@ data class ChatItem(
     /** The session's own snooze / settle metadata, for rows the layout carries under a pinned opener. */
     val ownSnoozedUntil: Long? = null,
     val ownSettled: Boolean = false,
-    /** The chat that opened this one (resolved like iOS `SessionRows.tree`), if any. */
+    /** The parent row the runtime resolved (catalog `statusView.parents`), if any. */
     val openerId: String? = null,
     /** Set by [ChatListModel.nest]: shown nested under this row id. */
     val nestedUnder: String? = null,
@@ -60,6 +62,8 @@ data class ChatItem(
     val childCount: Int = 0,
     /** Hidden children only; never replaces the parent row status. */
     val childAttention: ChatAttention? = null,
+    /** Folded children per status (waiting, working, failed, unread), for the opener's description. */
+    val childCounts: Map<ChatAttention, Int> = emptyMap(),
     val ownerId: String? = null,
 ) {
     val unread: Boolean get() = attention == ChatAttention.Unread
@@ -91,6 +95,8 @@ data class HomeSection(
     val collapsed: Boolean = false,
     /** A pin section's rows that the view scope hid (named under its rows while expanded). */
     val hiddenCount: Int = 0,
+    /** Rows name their project: the global Settled group of the time and project groupings. */
+    val showsPlace: Boolean = false,
 ) {
     val rootCount: Int get() = chats.count { it.nestedUnder == null }
     /** Settled folds behind "Show all" past [ChatListModel.SETTLED_LIMIT] conversations. */
@@ -218,13 +224,20 @@ object ChatListModel {
                 HomeSection(pinSectionKey(group.sectionId), HomeSection.Header.Pinned(group.sectionId, group.name), rows(group.rows, items), hiddenCount = group.hiddenCount)
             }
             val rest = if (grouping == HomeGrouping.Status) tiers(layout, items, pending(snapshot, layout, owner, items)) else {
-                val lifted = layout.pinned.flatMap { group -> group.rows.flatMap { listOf(it) + it.children } }.mapTo(mutableSetOf()) { it.id }
+                // Explicitly settled conversations leave their time or project group for one global
+                // Settled group at the end, in the layout's order (newest settle first).
+                val settled = flatten(layout.settled).mapTo(mutableSetOf()) { it.id }
+                val lifted = layout.pinned.flatMap { group -> flatten(group.rows) }.mapTo(mutableSetOf()) { it.id } + settled
                 val listed = scoped.sessions.filterNot { it.id in lifted || conversation(it.id, all(scoped)) in lifted }
                 // Time and project groups keep their native order; each row still carries its layout facts.
-                val laidOut = flatten(layout.focus + layout.later + layout.settled).associateBy { it.id }
-                grouped(scoped.copy(sessions = listed), grouping, today, zone).map { section ->
+                val laidOut = flatten(layout.focus + layout.later).associateBy { it.id }
+                val groups = grouped(scoped.copy(sessions = listed), grouping, today, zone).map { section ->
                     section.copy(chats = section.chats.map { chat -> laidOut[chat.id]?.let { laid(chat, it).copy(activityAt = chat.activityAt) } ?: chat })
                 }
+                val settledRows = rows(layout.settled, items)
+                groups + listOfNotNull(
+                    HomeSection(tierKey(StatusTier.Settled), HomeSection.Header.Tier(StatusTier.Settled), settledRows, showsPlace = true).takeIf { settledRows.isNotEmpty() },
+                )
             }
             return pinned + rest
         }
@@ -263,18 +276,22 @@ object ChatListModel {
             .map { (tier, rows) -> HomeSection(tierKey(tier), HomeSection.Header.Tier(tier), (if (tier == StatusTier.Focus) pending else emptyList()) + rows(rows, items)) }
 
     /**
-     * Unpinned conversations no layout lists yet: a chat created on this phone shows at once
-     * instead of after its read back. They take no status action until the layout lists them.
+     * Unpinned top-level conversations no layout lists yet: a chat created on this phone shows at
+     * the top of Focus at once (where the runtime's `newSessionOrder` puts it) instead of after its
+     * read back. Only that optimistic placement is native: they keep the catalog's order (newest
+     * creation first, as each new chat takes the top) and take no status action until listed.
      * Pinned ones stay hidden (a pinned row may be waiting for its section to be read).
      */
     private fun pending(snapshot: CatalogSnapshot, layout: StatusViewLayout, owner: String?, items: Map<String, ChatItem>): List<ChatItem> {
         val listed = (snapshot.statusView?.team?.ids.orEmpty() + layout.ids).toSet()
-        val all = all(snapshot)
+        val parents = parents(snapshot)
         return snapshot.sessions
-            .filter { !it.archived && !isTab(it) && !it.pinned && it.id !in listed && opener(it, all) == null && (owner == null || it.userId == null || it.userId == owner) }
+            .filter { !it.archived && !isTab(it) && !it.pinned && it.id !in listed && it.id !in parents && (owner == null || it.userId == null || it.userId == owner) }
             .mapNotNull { items[it.id]?.copy(tier = StatusTier.Focus, nestedUnder = null, treeParent = false, childCount = 0) }
-            .sortedByDescending { it.activityAt ?: Long.MIN_VALUE }
     }
+
+    /** The runtime's resolved parent rows; empty without a layout (an older runtime or cache), so nothing nests. */
+    private fun parents(snapshot: CatalogSnapshot): Map<String, String> = snapshot.statusView?.parents.orEmpty()
 
     /**
      * Layout rows in layout order, each root followed by its opened children one level down (as
@@ -311,6 +328,7 @@ object ChatListModel {
         tier = row.tier,
         snoozedUntil = row.snoozedUntil,
         woken = row.woken,
+        idle = row.idle,
         canManage = row.canManage,
         canPrefer = row.canPrefer,
     )
@@ -370,7 +388,7 @@ object ChatListModel {
     /** Non-archived (or, with [archived], only archived) rows, newest activity first, carrying their project for the detail line. */
     private fun homeItems(snapshot: CatalogSnapshot, archived: Boolean = false): List<ChatItem> {
         val projects = snapshot.projects.associateBy { it.id }
-        val all = snapshot.sessions.associateBy { it.id }
+        val parents = parents(snapshot)
         val attention = conversationAttention(snapshot.sessions)
         val tabUnread = tabUnread(snapshot.sessions)
         return snapshot.sessions
@@ -379,7 +397,7 @@ object ChatListModel {
                 val unassigned = isChat(session.projectId)
                 val project = projects[session.projectId]?.takeUnless { isChat(it.id) }
                 item(session, project?.name.orEmpty(), project?.repoFullName != null, attention[session.id], placeIsChat = unassigned)
-                    .copy(openerId = opener(session, all), repository = project?.repoFullName, tabUnread = session.id in tabUnread)
+                    .copy(openerId = parents[session.id], repository = project?.repoFullName, tabUnread = session.id in tabUnread)
             }
             .sortedByDescending { it.activityAt ?: Long.MIN_VALUE }
     }
@@ -410,24 +428,43 @@ object ChatListModel {
         return result
     }
 
+    /** Where a pinned row sat: its pin section (null is the default) and the root it sat in front of. */
+    data class PinPlace(val sectionId: String?, val beforeId: String?)
+
     /**
      * The commands an Undo sends to put [ids] back as they were before a Later, Settle or Move to
      * Focus. Each session is restored on its own (never as a tree): a future snooze is snoozed
      * again, an explicit settle settled again, anything else (including a snooze that expired since)
      * moved back to Focus. [rootTier] is the root's tier before the action, for an implicit Settled.
+     * A row that was pinned (settling unpins it) is then pinned again at its place in [pins].
      */
-    fun restore(sessions: List<CatalogSession>, ids: List<String>, rootTier: StatusTier?, now: Long): List<app.lody.android.runtime.StatusViewCommand> {
+    fun restore(
+        sessions: List<CatalogSession>,
+        ids: List<String>,
+        rootTier: StatusTier?,
+        now: Long,
+        pins: Map<String, PinPlace> = emptyMap(),
+    ): List<app.lody.android.runtime.StatusViewCommand> {
         val all = sessions.associateBy { it.id }
-        return ids.mapIndexedNotNull { index, id ->
-            val session = all[id] ?: return@mapIndexedNotNull null
+        return ids.flatMapIndexed { index, id ->
+            val session = all[id] ?: return@flatMapIndexed emptyList()
             val until = session.snoozedUntil?.takeIf { it > now }
-            when {
+            val tier = when {
                 until != null -> app.lody.android.runtime.StatusViewCommand.Snooze(id, until, false)
                 session.settledAt != null || (index == 0 && rootTier == StatusTier.Settled) -> app.lody.android.runtime.StatusViewCommand.Settle(id, false)
                 else -> app.lody.android.runtime.StatusViewCommand.MoveToFocus(id, false)
             }
+            val pin = pins[id]?.takeIf { session.pinned }?.let { place ->
+                app.lody.android.runtime.StatusViewCommand.Move(id, app.lody.android.runtime.StatusViewTarget.Pinned(place.sectionId), place.beforeId)
+            }
+            listOfNotNull(tier, pin)
         }
     }
+
+    /** Where each pinned row of [layout] sits, for an Undo that pins it back. */
+    fun pinPlaces(layout: StatusViewLayout?): Map<String, PinPlace> = layout?.pinned.orEmpty().flatMap { group ->
+        group.rows.mapIndexed { index, row -> row.id to PinPlace(group.sectionId, group.rows.getOrNull(index + 1)?.id) }
+    }.toMap()
 
     /** Conversations whose open internal Tabs (same machine, not side panels) have unread output. */
     private fun tabUnread(sessions: List<CatalogSession>): Set<String> {
@@ -438,14 +475,14 @@ object ChatListModel {
     }
 
     /**
-     * The conversation's opened sub-conversations at any depth and in any tier (non-archived, Tabs
-     * excluded): what Later, Settle and Move to Focus may carry along.
+     * The conversation's sub-conversations at any depth and in any tier (non-archived, Tabs
+     * excluded) by the runtime's parent rule: what Later, Settle and Move to Focus may carry along,
+     * the same tree the runtime's planner follows.
      */
-    fun openedTree(snapshot: CatalogSnapshot, id: String): List<CatalogSession> = openedTree(snapshot.sessions, id)
+    fun openedTree(snapshot: CatalogSnapshot, id: String): List<CatalogSession> = openedTree(snapshot.sessions, parents(snapshot), id)
 
-    fun openedTree(sessions: List<CatalogSession>, id: String): List<CatalogSession> {
-        val all = sessions.associateBy { it.id }
-        val byOpener = sessions.filter { !it.archived && !isTab(it) }.groupBy { opener(it, all) }
+    fun openedTree(sessions: List<CatalogSession>, parents: Map<String, String>, id: String): List<CatalogSession> {
+        val byOpener = sessions.filter { !it.archived && !isTab(it) }.groupBy { parents[it.id] }
         val out = mutableListOf<CatalogSession>()
         val seen = mutableSetOf(id)
         var frontier = listOf(id)
@@ -458,13 +495,18 @@ object ChatListModel {
     }
 
     /**
-     * Only opened chats nest under their opener (web `buildOpenedBySessionTree`). A chat opened
-     * from inside a Tab nests under the conversation that Tab belongs to.
+     * The conversations [id] may take as its parent (desktop `filterValidParentConversationCandidates`):
+     * active conversations other than itself and its sub-conversations at any depth, by the
+     * runtime's parent rule, newest activity first. The runtime validates the choice again.
      */
-    private fun opener(session: CatalogSession, all: Map<String, CatalogSession>): String? =
-        listOfNotNull(session.openedBySessionId, session.openedByRootSessionId)
-            .map { conversation(it, all) }
-            .firstOrNull { it != session.id && all[it]?.archived == session.archived }
+    fun parentCandidates(snapshot: CatalogSnapshot, id: String): List<CatalogSession> {
+        val excluded = openedTree(snapshot, id).mapTo(mutableSetOf(id)) { it.id }
+        return snapshot.sessions.filter { !it.archived && !isTab(it) && it.id !in excluded }
+            .sortedByDescending { activityAt(it) ?: Long.MIN_VALUE }
+    }
+
+    /** The row [id] nests under by the runtime's parent rule, if any. */
+    fun parentOf(snapshot: CatalogSnapshot, id: String): String? = parents(snapshot)[id]
 
     /** The listed conversation a session id stands for: a Tab resolves to its parent. */
     private fun conversation(id: String, all: Map<String, CatalogSession>): String {
@@ -611,15 +653,19 @@ object ChatListModel {
         return chats.mapNotNull { chat ->
             when {
                 chat.nestedUnder in folded -> null
-                chat.treeParent && chat.id in folded -> chat.copy(childAttention = mostUrgent(family[chat.id].orEmpty()))
+                chat.treeParent && chat.id in folded -> family[chat.id].orEmpty().let { kids ->
+                    chat.copy(childAttention = mostUrgent(kids), childCounts = FOLDED_PRIORITY.associateWith { wanted -> kids.count { it.attention == wanted } }.filterValues { it > 0 })
+                }
                 else -> chat
             }
         }
     }
 
+    /** Desktop's folded-parent order: Waiting > Working > Failed > Unread. */
+    val FOLDED_PRIORITY = listOf(ChatAttention.Waiting, ChatAttention.Running, ChatAttention.Failed, ChatAttention.Unread)
+
     private fun mostUrgent(chats: List<ChatItem>): ChatAttention? =
-        listOf(ChatAttention.Failed, ChatAttention.Waiting, ChatAttention.Running, ChatAttention.Unread)
-            .firstOrNull { wanted -> chats.any { it.attention == wanted } }
+        FOLDED_PRIORITY.firstOrNull { wanted -> chats.any { it.attention == wanted } }
 
     /** Keeps only matching chats; groups without matches drop out. */
     fun search(groups: List<ChatGroup>, query: String): List<ChatGroup> {

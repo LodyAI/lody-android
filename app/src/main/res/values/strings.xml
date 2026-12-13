@@ -1340,9 +1340,6 @@
     <string name="status_action_unpin">Unpin</string>
     <string name="status_action_move_section">Move to section</string>
     <string name="status_action_move_top">Move to top</string>
-    <string name="status_action_reorder">Reorder</string>
-    <string name="status_reorder_done">Done</string>
-    <string name="status_drag_handle">Drag to reorder</string>
     <string name="home_preview_empty">No messages yet</string>
     <string name="status_action_move_up">Move up</string>
     <string name="status_action_move_down">Move down</string>
@@ -1360,6 +1357,29 @@
     <string name="status_focused_done">Moved to Focus</string>
     <string name="status_undo">Undo</string>
     <string name="status_write_failed">Could not update. Try again.</string>
+    <string name="status_drop_refused">That conversation can’t go there.</string>
+    <string name="status_parent_set">Set parent conversation…</string>
+    <string name="status_parent_change">Change parent conversation…</string>
+    <string name="status_parent_detach">Detach as standalone</string>
+    <string name="status_parent_search">Search conversations</string>
+    <string name="status_parent_empty">No conversations to choose.</string>
+    <string name="status_idle">Idle for 7 days</string>
+    <plurals name="status_folded_waiting">
+        <item quantity="one">%d waiting</item>
+        <item quantity="other">%d waiting</item>
+    </plurals>
+    <plurals name="status_folded_working">
+        <item quantity="one">%d working</item>
+        <item quantity="other">%d working</item>
+    </plurals>
+    <plurals name="status_folded_failed">
+        <item quantity="one">%d failed</item>
+        <item quantity="other">%d failed</item>
+    </plurals>
+    <plurals name="status_folded_unread">
+        <item quantity="one">%d unread</item>
+        <item quantity="other">%d unread</item>
+    </plurals>
     <string name="status_returns_in">Returns to Focus in %1$s</string>
     <string name="status_countdown_days">%1$dd</string>
     <string name="status_countdown_hours">%1$dh</string>

@@ -6,6 +6,10 @@ import app.lody.android.runtime.CatalogPullRequest
 import app.lody.android.runtime.CatalogSession
 import app.lody.android.runtime.CatalogSnapshot
 import app.lody.android.runtime.StatusTier
+import app.lody.android.runtime.StatusView
+import app.lody.android.runtime.StatusViewLayout
+import app.lody.android.runtime.StatusViewPinGroup
+import app.lody.android.runtime.StatusViewRow
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -155,17 +159,19 @@ class ChatListModelTest {
             parent.copy(id = "child", openedBySessionId = "parent"),
             parent.copy(id = "other", projectId = "p-alpha"),
             parent.copy(id = "plain", projectId = "m:unassigned"),
-        )), HomeGrouping.Project)
+        ), statusView = parents("child" to "parent")), HomeGrouping.Project)
         fun rendered(folded: Set<String>) = sections.map { it.copy(chats = ChatListModel.fold(it.chats, folded)) }
         fun assertDestinations(groups: List<HomeSection>, expected: List<Int>) {
             val targets = projectIndexTargets(groups)
             assertEquals(expected, targets)
-            // A family's children render inside their root's item, never as list items of their own.
-            val items = groups.flatMap { listOf(it.id) + it.chats.filter { chat -> chat.nestedUnder == null }.map(ChatItem::id) }
+            // Every shown row is a list item of its own (children too, so each can drag alone).
+            val items = groups.flatMap { listOf(it.id) + it.chats.map(ChatItem::id) }
             assertEquals(groups.map(HomeSection::id), targets.map(items::get))
         }
-        assertDestinations(rendered(emptySet()), listOf(0, 2, 4, 6))
-        assertDestinations(rendered(setOf("parent")), listOf(0, 2, 4, 6))
+        // The empty layout pins nothing, so "pin" lists in its project: header, pin, parent, child.
+        assertDestinations(rendered(emptySet()), listOf(0, 4, 6))
+        // Folded, the child is no item and every later header moves up one.
+        assertDestinations(rendered(setOf("parent")), listOf(0, 3, 5))
         assertEquals(emptyList<Int>(), projectIndexTargets(emptyList()))
     }
 
@@ -220,18 +226,25 @@ class ChatListModelTest {
         }
         val mine = snapshot.copy(sessions = snapshot.sessions.map { it.copy(userId = if (it.pinned) "other" else "me") })
         assertFalse(ChatListModel.home(mine, HomeGrouping.Time, "me").any { it.id == "pinned" })
-        val family = snapshot.copy(sessions = listOf(
-            session("parent", "p-zed", pinned = true, at = "2026-10-01T00:00:00Z"),
-            session("child", "p-alpha", at = "2026-10-06T00:00:00Z").copy(openedBySessionId = "parent"),
-        ))
-        assertEquals(listOf("parent", "child"), ChatListModel.home(family, HomeGrouping.Status).single().chats.map { it.id })
+        // The runtime's layout carries the child under its pinned parent.
+        val pinnedLayout = StatusViewLayout(pinned = listOf(StatusViewPinGroup(null, null, listOf(StatusViewRow("parent", StatusTier.Pinned, listOf(StatusViewRow("child", StatusTier.Pinned)))))))
+        val family = snapshot.copy(
+            sessions = listOf(
+                session("parent", "p-zed", pinned = true, at = "2026-10-01T00:00:00Z"),
+                session("child", "p-alpha", at = "2026-10-06T00:00:00Z").copy(openedBySessionId = "parent"),
+            ),
+            statusView = StatusView(pinnedLayout, pinnedLayout, parents = mapOf("child" to "parent")),
+        )
+        for (grouping in HomeGrouping.entries) {
+            assertEquals(listOf("parent", "child"), ChatListModel.home(family, grouping).first().chats.map { it.id })
+        }
     }
 
     @Test fun childrenAlwaysFollowParentBucketAcrossProjectsDatesAndStatuses() {
         val parent = session("parent", "p-zed", at = "2026-10-01T00:00:00Z")
         val child = session("child", "p-alpha", status = "running", at = "2026-10-06T00:00:00Z").copy(openedBySessionId = "parent")
         val tab = session("tab", "p-alpha", status = "waiting", at = "2026-10-06T00:00:00Z").copy(parentSessionId = "parent")
-        val data = snapshot.copy(sessions = listOf(child, tab, parent))
+        val data = snapshot.copy(sessions = listOf(child, tab, parent), statusView = parents("child" to "parent"))
         // Tabs belong to their conversation and never list (web `sessionListAtom`).
         val expected = listOf("parent", "child")
         val time = ChatListModel.timeline(data, LocalDate.parse("2026-10-06"), ZoneOffset.UTC)
@@ -464,17 +477,15 @@ class ChatListModelTest {
         assertEquals(emptyList<String>(), ids("nobody"))
     }
 
+    /** A catalog Status view carrying only the runtime's resolved parents (empty layouts). */
+    private fun parents(vararg pairs: Pair<String, String>) = StatusView(StatusViewLayout(), StatusViewLayout(), parents = mapOf(*pairs))
+
     @Test
     fun nestsOpenedChatsUnderTheirRootOpenerInTheSameGroup() {
+        // The runtime resolved #1 and #5 (opened from a Tab of #2) under #2; native code only follows that map.
         val opened = snapshot.copy(
-            sessions = snapshot.sessions.map {
-                when (it.id) {
-                    // #2 opened #1 and #5; #5's opener is a Tab of #2, which resolves to #2.
-                    "1" -> it.copy(openedBySessionId = "2")
-                    "5" -> it.copy(openedBySessionId = "t", openedByRootSessionId = "t")
-                    else -> it
-                }
-            } + CatalogSession("t", "m", "p-zed", "Tab", "idle", false, false, "2026-09-01T00:00:00Z", parentSessionId = "2"),
+            sessions = snapshot.sessions + CatalogSession("t", "m", "p-zed", "Tab", "idle", false, false, "2026-09-01T00:00:00Z", parentSessionId = "2"),
+            statusView = parents("1" to "2", "5" to "2"),
         )
         val zed = ChatListModel.byProject(opened).first { it.header == HomeSection.Header.Project("zed") }.chats
         // The family takes its freshest member's (#5) place; the Tab itself never lists.
@@ -486,7 +497,7 @@ class ChatListModelTest {
         assertTrue(zed[0].treeParent)
         assertEquals(listOf(2, 0, 0), zed.map { it.childCount })
         // A child from a different project follows its parent and retains its project label.
-        val other = opened.copy(sessions = opened.sessions.map { if (it.id == "3") it.copy(openedBySessionId = "2") else it })
+        val other = opened.copy(statusView = parents("1" to "2", "5" to "2", "3" to "2"))
         val crossProject = ChatListModel.byProject(other).first { it.header == HomeSection.Header.Project("zed") }.chats.first { it.id == "3" }
         assertEquals("2", crossProject.nestedUnder)
         assertEquals("Alpha", crossProject.place)
@@ -509,5 +520,84 @@ class ChatListModelTest {
         val separate = ChatListModel.fold(runningParent, setOf("p"))[0]
         assertEquals(ChatAttention.Failed, separate.attention)
         assertEquals(ChatAttention.Waiting, separate.childAttention)
+    }
+    @Test
+    fun explicitlySettledConversationsCollectInOneSettledGroupAtTheEndOfTimeAndProjectGroupings() {
+        // The runtime's layout: settled rows newest settle first; a quiet Focus row is only marked idle.
+        val layout = StatusViewLayout(
+            focus = listOf(StatusViewRow("2", StatusTier.Focus), StatusViewRow("3", StatusTier.Focus, idle = true), StatusViewRow("6", StatusTier.Focus)),
+            settled = listOf(StatusViewRow("1", StatusTier.Settled, canManage = true)),
+            pinned = listOf(StatusViewPinGroup(null, null, listOf(StatusViewRow("5", StatusTier.Pinned)))),
+        )
+        val data = snapshot.copy(statusView = StatusView(layout, layout))
+        for (grouping in listOf(HomeGrouping.Time, HomeGrouping.Project)) {
+            val sections = ChatListModel.home(data, grouping, today = LocalDate.parse("2026-10-06"), zone = ZoneOffset.UTC)
+            val settled = sections.last()
+            assertEquals("status-settled", settled.id)
+            assertEquals(HomeSection.Header.Tier(StatusTier.Settled), settled.header)
+            assertEquals(listOf("1"), settled.chats.map { it.id })
+            // The global group names each row's project, starts collapsed and keeps the layout's facts.
+            assertTrue(settled.showsPlace)
+            assertEquals("zed", settled.chats.single().place)
+            assertEquals(StatusTier.Settled, settled.chats.single().tier)
+            assertTrue(ChatListModel.collapsedByDefault(settled.id))
+            assertEquals(1, sections.flatMap { it.chats }.count { it.id == "1" })
+            // Seven quiet days never settle: the row stays in its group with the idle mark.
+            assertTrue(sections.dropLast(1).flatMap { it.chats }.first { it.id == "3" }.idle)
+        }
+        // Nothing settled, no Settled group.
+        val none = StatusViewLayout(focus = layout.focus + StatusViewRow("1", StatusTier.Focus))
+        assertFalse(ChatListModel.home(snapshot.copy(statusView = StatusView(none, none)), HomeGrouping.Time).any { it.id == "status-settled" })
+    }
+
+    @Test
+    fun foldedOpenerShowsWaitingThenWorkingThenFailedThenUnreadWithCounts() {
+        val chats = listOf(
+            ChatItem("p", "p", null, treeParent = true),
+            ChatItem("a", "a", ChatAttention.Failed, nestedUnder = "p"),
+            ChatItem("b", "b", ChatAttention.Running, nestedUnder = "p"),
+            ChatItem("c", "c", ChatAttention.Unread, nestedUnder = "p"),
+            ChatItem("d", "d", ChatAttention.Failed, nestedUnder = "p", lastChild = true),
+        )
+        val folded = ChatListModel.fold(chats, setOf("p")).single()
+        assertEquals(ChatAttention.Running, folded.childAttention)
+        assertEquals(mapOf(ChatAttention.Running to 1, ChatAttention.Failed to 2, ChatAttention.Unread to 1), folded.childCounts)
+        val waiting = ChatListModel.fold(chats + ChatItem("e", "e", ChatAttention.Waiting, nestedUnder = "p"), setOf("p")).single()
+        assertEquals(ChatAttention.Waiting, waiting.childAttention)
+        assertEquals(ChatAttention.Failed, ChatListModel.fold(chats.filter { it.attention != ChatAttention.Running }, setOf("p")).single().childAttention)
+    }
+
+    @Test
+    fun parentPickerOffersActiveConversationsOutsideTheOwnSubtree() {
+        val data = snapshot.copy(
+            sessions = snapshot.sessions + CatalogSession("t", "m", "p-zed", "Tab", "idle", false, false, "2026-09-01T00:00:00Z", parentSessionId = "2"),
+            statusView = parents("1" to "2", "3" to "1"),
+        )
+        // Itself, its sub-conversations at any depth, archived chats and Tabs are never candidates.
+        assertEquals(listOf("6", "5"), ChatListModel.parentCandidates(data, "2").map { it.id })
+        assertEquals("2", ChatListModel.parentOf(data, "1"))
+        assertNull(ChatListModel.parentOf(data, "2"))
+    }
+
+    @Test
+    fun undoingASettleOnAPinnedRowPinsItBackInPlace() {
+        val layout = StatusViewLayout(pinned = listOf(
+            StatusViewPinGroup(null, null, listOf(StatusViewRow("5", StatusTier.Pinned))),
+            StatusViewPinGroup("s", "Release", listOf(StatusViewRow("a", StatusTier.Pinned), StatusViewRow("b", StatusTier.Pinned))),
+        ))
+        val places = ChatListModel.pinPlaces(layout)
+        assertEquals(ChatListModel.PinPlace("s", "b"), places["a"])
+        assertEquals(ChatListModel.PinPlace("s", null), places["b"])
+        val pinned = session("a", "p-zed", pinned = true, at = "2026-10-01T00:00:00Z").copy(pinSectionId = "s")
+        assertEquals(
+            listOf(
+                app.lody.android.runtime.StatusViewCommand.MoveToFocus("a", false),
+                app.lody.android.runtime.StatusViewCommand.Move("a", app.lody.android.runtime.StatusViewTarget.Pinned("s"), "b"),
+            ),
+            ChatListModel.restore(listOf(pinned), listOf("a"), StatusTier.Pinned, now = 0, pins = places),
+        )
+        // An unpinned row restores its tier only.
+        assertEquals(listOf(app.lody.android.runtime.StatusViewCommand.MoveToFocus("a", false)),
+            ChatListModel.restore(listOf(pinned.copy(pinned = false)), listOf("a"), StatusTier.Focus, now = 0, pins = places))
     }
 }

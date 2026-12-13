@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import app.lody.android.R
 import app.lody.android.designsystem.*
 import app.lody.android.runtime.SnoozePreset
@@ -38,8 +39,15 @@ interface StatusViewService {
  * The conversation a status action applies to: its tier now and its opened sub-conversations at
  * any depth and tier ([opened], [working] of them running), for the "apply to opened
  * sub-conversations too?" question and for an Undo that restores each session as it was.
+ * [pins] holds where pinned rows sat, so an Undo after settling (which unpins) pins them back.
  */
-data class StatusTarget(val id: String, val tier: StatusTier?, val opened: List<String> = emptyList(), val working: Int = 0) {
+data class StatusTarget(
+    val id: String,
+    val tier: StatusTier?,
+    val opened: List<String> = emptyList(),
+    val working: Int = 0,
+    val pins: Map<String, ChatListModel.PinPlace> = emptyMap(),
+) {
     val children: Int get() = opened.size
 }
 
@@ -104,7 +112,7 @@ fun rememberStatusActions(
         }
         // Undo puts every affected session back as it was, each on its own, read before the write.
         val restore = if (pending.kind == StatusActions.Kind.Focus) emptyList() else ChatListModel.restore(
-            sessions(), listOf(target.id) + if (includeOpened) target.opened else emptyList(), target.tier, app.lody.android.runtime.StatusClock.now(),
+            sessions(), listOf(target.id) + if (includeOpened) target.opened else emptyList(), target.tier, app.lody.android.runtime.StatusClock.now(), target.pins,
         )
         scope.launch {
             // Zero writes is a refusal (or nothing to change): the row stays where it was.
@@ -223,6 +231,45 @@ private fun CustomTime(is24Hour: Boolean, zone: ZoneId, onPick: (Long) -> Unit) 
             modifier = Modifier.padding(horizontal = LodySpacing.md))
         Row(Modifier.fillMaxWidth().padding(LodySpacing.sm), horizontalArrangement = Arrangement.End) {
             LodyTextButton(onClick = { if (future) onPick(chosen!!) }, enabled = future) { Text(stringResource(R.string.status_later_confirm)) }
+        }
+    }
+}
+
+/** A conversation the parent picker offers: its title and where it lives. */
+internal data class ParentCandidate(val id: String, val title: String, val place: String)
+
+/**
+ * "Set / Change parent conversation…" (desktop's parent picker): a searchable list of the
+ * conversations [ChatListModel.parentCandidates] allows, filtered by title or project. The runtime
+ * validates the choice again before it writes `parentConversationId`.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ParentPickerSheet(title: String, candidates: List<ParentCandidate>, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val colors = LodyTheme.colors
+    var query by remember { mutableStateOf("") }
+    val shown = remember(candidates, query) {
+        val needle = query.trim()
+        if (needle.isEmpty()) candidates
+        else candidates.filter { it.title.contains(needle, ignoreCase = true) || it.place.contains(needle, ignoreCase = true) }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.bgBase) {
+        Column(Modifier.fillMaxWidth().padding(bottom = LodySpacing.lg)) {
+            Text(title, style = LodyTheme.typography.headline, color = colors.textPrimary, maxLines = 1,
+                modifier = Modifier.padding(horizontal = LodyLayout.screenPaddingX, vertical = LodySpacing.sm))
+            OutlinedTextField(
+                query, { query = it }, singleLine = true,
+                placeholder = { Text(stringResource(R.string.status_parent_search)) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = LodyLayout.screenPaddingX),
+            )
+            if (shown.isEmpty()) Text(stringResource(R.string.status_parent_empty), style = LodyTheme.typography.footnote, color = colors.textSecondary,
+                modifier = Modifier.padding(horizontal = LodyLayout.screenPaddingX, vertical = LodySpacing.md))
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+                items(shown.size, key = { shown[it].id }) { index ->
+                    val candidate = shown[index]
+                    SheetRow(candidate.title, candidate.place.ifBlank { null }) { onPick(candidate.id) }
+                }
+            }
         }
     }
 }

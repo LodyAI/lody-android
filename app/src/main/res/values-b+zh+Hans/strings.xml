@@ -1312,9 +1312,6 @@
     <string name="status_action_unpin">取消置顶</string>
     <string name="status_action_move_section">移动到分组</string>
     <string name="status_action_move_top">移到顶部</string>
-    <string name="status_action_reorder">移动排序</string>
-    <string name="status_reorder_done">完成</string>
-    <string name="status_drag_handle">拖动排序</string>
     <string name="home_preview_empty">暂无消息</string>
     <string name="status_action_move_up">上移</string>
     <string name="status_action_move_down">下移</string>
@@ -1332,6 +1329,25 @@
     <string name="status_focused_done">已移回进行中</string>
     <string name="status_undo">撤销</string>
     <string name="status_write_failed">未能更新，请重试。</string>
+    <string name="status_drop_refused">该对话不能放在这里。</string>
+    <string name="status_parent_set">设置父对话…</string>
+    <string name="status_parent_change">更改父对话…</string>
+    <string name="status_parent_detach">脱离为独立对话</string>
+    <string name="status_parent_search">搜索对话</string>
+    <string name="status_parent_empty">没有可选择的对话。</string>
+    <string name="status_idle">已闲置 7 天</string>
+    <plurals name="status_folded_waiting">
+        <item quantity="other">%d 个等待中</item>
+    </plurals>
+    <plurals name="status_folded_working">
+        <item quantity="other">%d 个运行中</item>
+    </plurals>
+    <plurals name="status_folded_failed">
+        <item quantity="other">%d 个失败</item>
+    </plurals>
+    <plurals name="status_folded_unread">
+        <item quantity="other">%d 个未读</item>
+    </plurals>
     <string name="status_returns_in">将在 %1$s 后回到进行中</string>
     <string name="status_countdown_days">%1$d天</string>
     <string name="status_countdown_hours">%1$d小时</string>

@@ -1290,9 +1290,6 @@
     <string name="status_action_unpin">ピン留めを解除</string>
     <string name="status_action_move_section">セクションへ移動</string>
     <string name="status_action_move_top">一番上へ移動</string>
-    <string name="status_action_reorder">並び替え</string>
-    <string name="status_reorder_done">完了</string>
-    <string name="status_drag_handle">ドラッグして並び替え</string>
     <string name="home_preview_empty">メッセージはまだありません</string>
     <string name="status_action_move_up">上へ移動</string>
     <string name="status_action_move_down">下へ移動</string>
@@ -1310,6 +1307,25 @@
     <string name="status_focused_done">「フォーカス」に移動しました</string>
     <string name="status_undo">元に戻す</string>
     <string name="status_write_failed">更新できませんでした。もう一度お試しください。</string>
+    <string name="status_drop_refused">この会話はここに移動できません。</string>
+    <string name="status_parent_set">親の会話を設定…</string>
+    <string name="status_parent_change">親の会話を変更…</string>
+    <string name="status_parent_detach">独立した会話にする</string>
+    <string name="status_parent_search">会話を検索</string>
+    <string name="status_parent_empty">選択できる会話がありません。</string>
+    <string name="status_idle">7 日間アイドル</string>
+    <plurals name="status_folded_waiting">
+        <item quantity="other">待機中 %d 件</item>
+    </plurals>
+    <plurals name="status_folded_working">
+        <item quantity="other">実行中 %d 件</item>
+    </plurals>
+    <plurals name="status_folded_failed">
+        <item quantity="other">失敗 %d 件</item>
+    </plurals>
+    <plurals name="status_folded_unread">
+        <item quantity="other">未読 %d 件</item>
+    </plurals>
     <string name="status_returns_in">%1$s後にフォーカスへ戻ります</string>
     <string name="status_countdown_days">%1$d日</string>
     <string name="status_countdown_hours">%1$d時間</string>

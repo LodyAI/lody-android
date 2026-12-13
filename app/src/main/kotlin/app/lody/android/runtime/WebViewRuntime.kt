@@ -138,7 +138,11 @@ open class WebViewRuntime internal constructor(
             RuntimeResult.GeneratedTitle(outcome)
         }
         is RuntimeCommand.StatusView -> {
-            val value = call("statusViewCommand", JSONArray().put(StatusViewJson.command(command.command)).put(command.scope?.key ?: JSONObject.NULL), CommandDeadline.WRITE) as JSONObject
+            val value = when (val status = command.command) {
+                // A parent write is its own runtime method, never planned against a list.
+                is app.lody.android.runtime.StatusViewCommand.SetParent -> call("setParentConversation", StatusViewJson.parentArgs(status), CommandDeadline.WRITE)
+                else -> call("statusViewCommand", JSONArray().put(StatusViewJson.command(status)).put(command.scope?.key ?: JSONObject.NULL), CommandDeadline.WRITE)
+            } as JSONObject
             RuntimeResult.StatusViewWrites((value.opt("writes") as? Number)?.toInt()?.coerceAtLeast(0) ?: 0)
         }
         RuntimeCommand.SnoozePresets -> RuntimeResult.SnoozePresets(StatusViewJson.presets(call("snoozePresets", deadline = CommandDeadline.QUERY) as JSONObject))

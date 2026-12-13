@@ -1290,9 +1290,6 @@
     <string name="status_action_unpin">고정 해제</string>
     <string name="status_action_move_section">섹션으로 이동</string>
     <string name="status_action_move_top">맨 위로 이동</string>
-    <string name="status_action_reorder">순서 변경</string>
-    <string name="status_reorder_done">완료</string>
-    <string name="status_drag_handle">드래그하여 순서 변경</string>
     <string name="home_preview_empty">아직 메시지가 없습니다</string>
     <string name="status_action_move_up">위로 이동</string>
     <string name="status_action_move_down">아래로 이동</string>
@@ -1310,6 +1307,25 @@
     <string name="status_focused_done">집중으로 이동됨</string>
     <string name="status_undo">실행 취소</string>
     <string name="status_write_failed">업데이트하지 못했습니다. 다시 시도해 주세요.</string>
+    <string name="status_drop_refused">이 대화는 여기로 옮길 수 없습니다.</string>
+    <string name="status_parent_set">상위 대화 설정…</string>
+    <string name="status_parent_change">상위 대화 변경…</string>
+    <string name="status_parent_detach">독립 대화로 분리</string>
+    <string name="status_parent_search">대화 검색</string>
+    <string name="status_parent_empty">선택할 수 있는 대화가 없습니다.</string>
+    <string name="status_idle">7일 동안 유휴</string>
+    <plurals name="status_folded_waiting">
+        <item quantity="other">대기 중 %d개</item>
+    </plurals>
+    <plurals name="status_folded_working">
+        <item quantity="other">실행 중 %d개</item>
+    </plurals>
+    <plurals name="status_folded_failed">
+        <item quantity="other">실패 %d개</item>
+    </plurals>
+    <plurals name="status_folded_unread">
+        <item quantity="other">읽지 않음 %d개</item>
+    </plurals>
     <string name="status_returns_in">%1$s 후 집중으로 복귀</string>
     <string name="status_countdown_days">%1$d일</string>
     <string name="status_countdown_hours">%1$d시간</string>

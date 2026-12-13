@@ -1347,9 +1347,6 @@
     <string name="status_action_unpin">Désépingler</string>
     <string name="status_action_move_section">Déplacer vers une section</string>
     <string name="status_action_move_top">Déplacer tout en haut</string>
-    <string name="status_action_reorder">Réorganiser</string>
-    <string name="status_reorder_done">Terminé</string>
-    <string name="status_drag_handle">Glisser pour réorganiser</string>
     <string name="home_preview_empty">Aucun message pour l’instant</string>
     <string name="status_action_move_up">Monter</string>
     <string name="status_action_move_down">Descendre</string>
@@ -1367,6 +1364,33 @@
     <string name="status_focused_done">Déplacée vers Focus</string>
     <string name="status_undo">Annuler</string>
     <string name="status_write_failed">Impossible de mettre à jour. Réessayez.</string>
+    <string name="status_drop_refused">Cette conversation ne peut pas aller ici.</string>
+    <string name="status_parent_set">Définir la conversation parente…</string>
+    <string name="status_parent_change">Changer la conversation parente…</string>
+    <string name="status_parent_detach">Détacher comme autonome</string>
+    <string name="status_parent_search">Rechercher des conversations</string>
+    <string name="status_parent_empty">Aucune conversation à choisir.</string>
+    <string name="status_idle">Inactive depuis 7 jours</string>
+    <plurals name="status_folded_waiting">
+        <item quantity="one">%d en attente</item>
+        <item quantity="many">%d en attente</item>
+        <item quantity="other">%d en attente</item>
+    </plurals>
+    <plurals name="status_folded_working">
+        <item quantity="one">%d en cours</item>
+        <item quantity="many">%d en cours</item>
+        <item quantity="other">%d en cours</item>
+    </plurals>
+    <plurals name="status_folded_failed">
+        <item quantity="one">%d en échec</item>
+        <item quantity="many">%d en échec</item>
+        <item quantity="other">%d en échec</item>
+    </plurals>
+    <plurals name="status_folded_unread">
+        <item quantity="one">%d non lue</item>
+        <item quantity="many">%d non lues</item>
+        <item quantity="other">%d non lues</item>
+    </plurals>
     <string name="status_returns_in">Revient dans Focus dans %1$s</string>
     <string name="status_countdown_days">%1$dj</string>
     <string name="status_countdown_hours">%1$dh</string>

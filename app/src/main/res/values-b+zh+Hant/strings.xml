@@ -1290,9 +1290,6 @@
     <string name="status_action_unpin">取消釘選</string>
     <string name="status_action_move_section">移至分區</string>
     <string name="status_action_move_top">移至最上方</string>
-    <string name="status_action_reorder">移動排序</string>
-    <string name="status_reorder_done">完成</string>
-    <string name="status_drag_handle">拖動排序</string>
     <string name="home_preview_empty">尚無訊息</string>
     <string name="status_action_move_up">上移</string>
     <string name="status_action_move_down">下移</string>
@@ -1310,6 +1307,25 @@
     <string name="status_focused_done">已移回進行中</string>
     <string name="status_undo">復原</string>
     <string name="status_write_failed">無法更新，請重試。</string>
+    <string name="status_drop_refused">此對話不能放在這裡。</string>
+    <string name="status_parent_set">設定父對話…</string>
+    <string name="status_parent_change">變更父對話…</string>
+    <string name="status_parent_detach">脫離為獨立對話</string>
+    <string name="status_parent_search">搜尋對話</string>
+    <string name="status_parent_empty">沒有可選擇的對話。</string>
+    <string name="status_idle">已閒置 7 天</string>
+    <plurals name="status_folded_waiting">
+        <item quantity="other">%d 個等待中</item>
+    </plurals>
+    <plurals name="status_folded_working">
+        <item quantity="other">%d 個執行中</item>
+    </plurals>
+    <plurals name="status_folded_failed">
+        <item quantity="other">%d 個失敗</item>
+    </plurals>
+    <plurals name="status_folded_unread">
+        <item quantity="other">%d 個未讀</item>
+    </plurals>
     <string name="status_returns_in">將於 %1$s 後回到進行中</string>
     <string name="status_countdown_days">%1$d天</string>
     <string name="status_countdown_hours">%1$d小時</string>

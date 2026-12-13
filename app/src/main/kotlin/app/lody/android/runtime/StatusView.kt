@@ -13,7 +13,7 @@ enum class StatusTier(val key: String) { Pinned("pinned"), Focus("focus"), Later
 data class StatusViewRow(
     val id: String,
     val tier: StatusTier,
-    /** Opened-by children rendered under this row, in layout order. */
+    /** Logical child rows (shared `resolveStatusViewParentRowId`) rendered under this row, in layout order. */
     val children: List<StatusViewRow> = emptyList(),
     val activityAt: Long = 0,
     val unread: Boolean = false,
@@ -21,6 +21,8 @@ data class StatusViewRow(
     val snoozedUntil: Long? = null,
     /** An expired snooze floating at the top of Focus. */
     val woken: Boolean = false,
+    /** Quiet for seven days in Focus or the Pinned area: a display mark only, never a tier. */
+    val idle: Boolean = false,
     /** Later / Settle / Move to Focus / reorder in Focus. */
     val canManage: Boolean = false,
     /** Pin, unpin and pin placement. */
@@ -55,7 +57,19 @@ data class StatusViewLayout(
  * Team needs no runtime round trip. [nowMs] is the server-clock instant they were computed at;
  * [sectionsLoaded] stays false until the workspace pin-section rows have been read once.
  */
-data class StatusView(val mine: StatusViewLayout, val team: StatusViewLayout, val nowMs: Long = 0, val sectionsLoaded: Boolean = true)
+data class StatusView(
+    val mine: StatusViewLayout,
+    val team: StatusViewLayout,
+    val nowMs: Long = 0,
+    val sectionsLoaded: Boolean = true,
+    /**
+     * Each open conversation's parent row as the runtime resolves it (shared
+     * `resolveStatusViewParentRowId`: `parentConversationId`, an explicit null detaching, else its
+     * opener; Tabs map to their owner, archived ones nest nowhere); absent for top-level rows.
+     * Native lists nest and count sub-conversations by this map alone; null from an older runtime or cache.
+     */
+    val parents: Map<String, String>? = null,
+)
 
 /** A workspace pin section row (`['pinSection', id]` → `{ name, orderKey }`). */
 data class PinSection(val id: String, val name: String, val orderKey: String? = null)
@@ -91,6 +105,12 @@ sealed interface StatusViewCommand {
     data class RenameSection(val sectionId: String, val name: String) : StatusViewCommand
     data class DeleteSection(val sectionId: String) : StatusViewCommand
     data class MoveSection(val sectionId: String, val beforeId: String?) : StatusViewCommand
+    /**
+     * Set/Change parent conversation, or Detach as standalone ([parentConversationId] null). Not a
+     * planner command: it travels as runtime `setParentConversation` ([StatusViewJson.parentArgs]),
+     * which validates it as desktop `validateSetParentConversation` and writes it itself.
+     */
+    data class SetParent(val sessionId: String, val parentConversationId: String?) : StatusViewCommand
 }
 
 /** Lenient decoding: a malformed layout drops to null, never rejecting the catalog or a cache file. */
@@ -100,8 +120,15 @@ object StatusViewJson {
     fun statusView(json: JSONObject?): StatusView? {
         if (json == null) return null
         return try {
-            StatusView(layout(json.getJSONObject("mine")), layout(json.getJSONObject("team")), json.millis("nowMs") ?: 0, json.opt("sectionsLoaded") != false)
+            StatusView(layout(json.getJSONObject("mine")), layout(json.getJSONObject("team")), json.millis("nowMs") ?: 0, json.opt("sectionsLoaded") != false, parents(json.optJSONObject("parents")))
         } catch (_: Exception) { null }
+    }
+
+    private fun parents(json: JSONObject?): Map<String, String>? {
+        if (json == null) return null
+        return json.keys().asSequence().take(MAX_ROWS).mapNotNull { id ->
+            (json.opt(id) as? String)?.takeIf { id.isNotEmpty() && it.isNotEmpty() && it != id }?.let { id to it }
+        }.toMap()
     }
 
     fun layout(json: JSONObject): StatusViewLayout {
@@ -139,6 +166,7 @@ object StatusViewJson {
             json.opt("unread") == true,
             json.millis("snoozedUntil"),
             json.opt("woken") == true,
+            json.opt("idle") == true,
             json.opt("canManage") == true,
             json.opt("canPrefer") == true,
         )
@@ -155,6 +183,7 @@ object StatusViewJson {
 
     fun putStatusView(view: StatusView): JSONObject = JSONObject().put("mine", putLayout(view.mine)).put("team", putLayout(view.team))
         .put("nowMs", view.nowMs).put("sectionsLoaded", view.sectionsLoaded)
+        .apply { view.parents?.let { put("parents", JSONObject(it)) } }
 
     fun putLayout(layout: StatusViewLayout): JSONObject = JSONObject()
         .put("pinned", JSONArray(layout.pinned.map { group ->
@@ -170,7 +199,7 @@ object StatusViewJson {
     private fun putRow(row: StatusViewRow): JSONObject = JSONObject()
         .put("id", row.id).put("tier", row.tier.key).put("children", JSONArray(row.children.map(::putRow)))
         .put("activityAt", row.activityAt).put("unread", row.unread).put("snoozedUntil", row.snoozedUntil ?: JSONObject.NULL)
-        .put("woken", row.woken).put("canManage", row.canManage).put("canPrefer", row.canPrefer)
+        .put("woken", row.woken).put("idle", row.idle).put("canManage", row.canManage).put("canPrefer", row.canPrefer)
 
     fun putPinSections(sections: List<PinSection>): JSONArray = JSONArray(sections.map { section ->
         JSONObject().put("id", section.id).put("name", section.name).apply { section.orderKey?.let { put("orderKey", it) } }
@@ -192,7 +221,12 @@ object StatusViewJson {
         is StatusViewCommand.RenameSection -> JSONObject().put("type", "renameSection").put("sectionId", command.sectionId).put("name", command.name)
         is StatusViewCommand.DeleteSection -> JSONObject().put("type", "deleteSection").put("sectionId", command.sectionId)
         is StatusViewCommand.MoveSection -> JSONObject().put("type", "moveSection").put("sectionId", command.sectionId).put("beforeId", command.beforeId ?: JSONObject.NULL)
+        is StatusViewCommand.SetParent -> error("setParent travels as setParentConversation")
     }
+
+    /** The bridge's `setParentConversation(sessionId, parentConversationId)` arguments; null detaches. */
+    fun parentArgs(command: StatusViewCommand.SetParent): org.json.JSONArray =
+        org.json.JSONArray().put(command.sessionId).put(command.parentConversationId ?: JSONObject.NULL)
 
     /** `snoozePresets` → `{ nowMs, presets: [{ id, until, countdown }] }`; malformed entries are skipped. */
     fun presets(json: JSONObject): List<SnoozePreset> {
