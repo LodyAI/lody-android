@@ -209,8 +209,6 @@ private fun MoreMenuItem(
     )
 }
 
-private data class BrowserEmptyDialogState(val stoppedLabel: String? = null)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, context: ChatContext, onBack: () -> Unit, onSelectTab: (String) -> Unit = {}, persistDraft: Boolean = false, statusView: app.lody.android.home.StatusViewService? = null,
@@ -2003,12 +2001,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var devicePage by remember(scope, id) { mutableStateOf<DevicePlatform?>(null) }
     var simulatorUpgrade by remember(scope, id) { mutableStateOf(false) }
     var emulatorUpgrade by remember(scope, id) { mutableStateOf(false) }
-    var browserEmptyDialog by remember(scope, id) { mutableStateOf<BrowserEmptyDialogState?>(null) }
-    var browserOpen by remember(scope, id) { mutableStateOf(false) }
-    var browserEntry by remember(scope, id) { mutableStateOf(application.previewCache.browser(scope, id)) }
+    var browserEmptyDialog by remember(scope, id) { mutableStateOf(false) }
+    val browserPanel = remember(scope, id) { BrowserPreviewPanel(coroutines, application.previewCache, scope, id) }
     var browserBusy by remember(scope, id) { mutableStateOf(false) }
     var browserCheckJob by remember(scope, id) { mutableStateOf<Job?>(null) }
-    DisposableEffect(scope, id) { onDispose { browserCheckJob?.cancel() } }
+    DisposableEffect(scope, id) { onDispose { browserCheckJob?.cancel(); browserPanel.dispose() } }
     val openDevice: (DevicePlatform) -> Unit = { platform ->
         if (platform == DevicePlatform.IOS && context.machineSimulator == "upgrade-required") { simulatorUpgrade = true }
         else { devicePage = platform }
@@ -2055,42 +2052,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             catch (_: Exception) { entry.linkStatus = BrowserLinkStatus.UNCONFIRMED }
         }
     }
-    val openBrowserPreview: () -> Unit = open@{
-        val cached = application.previewCache.browser(scope, id)
-        if (cached != null && PreviewUrls.origin(cached.url) != null) {
-            browserEntry = cached
-            browserOpen = true
-            verifyCachedBrowser(cached)
-            return@open
-        }
-        if (browserBusy) return@open
-        browserBusy = true
-        coroutines.launch {
-            val message = try {
-                val reply = repository.browserPreview(scope, id, BrowserPreviewAction.CREATE)
-                when {
-                    RemotePreviewPolicy.isBrowserServerStoppedError(reply.error) -> {
-                        browserEmptyDialog = BrowserEmptyDialogState(stoppedLabel = browserCandidate?.label)
-                        null
-                    }
-                    reply.error != null -> previewTexts.error(reply.error, reply.message)
-                    PreviewUrls.origin(reply.url) == null -> previewTexts.generic
-                    else -> {
-                        val entry = application.previewCache.storeBrowser(
-                            scope, id, reply.url!!,
-                            PreviewCache.resolveExpiresAt(reply.expiresAt),
-                            browserCandidate?.label.orEmpty(),
-                        )
-                        entry.linkStatus = BrowserLinkStatus.IDLE
-                        browserEntry = entry
-                        browserOpen = true
-                        null
-                    }
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { previewTexts.failed }
-            finally { browserBusy = false }
-            if (message != null) snackbar.showSnackbar(message)
+    val openBrowserPreview: () -> Unit = {
+        if (!browserBusy) {
+            browserPanel.open(browserCandidate?.label.orEmpty(), verifyCachedBrowser) {
+                repository.browserPreview(scope, id, BrowserPreviewAction.CREATE)
+            }
         }
     }
     val copyBrowserLink: () -> Unit = copy@{
@@ -2100,7 +2066,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             android.widget.Toast.makeText(appContext, previewCopiedText, android.widget.Toast.LENGTH_SHORT).show()
             return@copy
         }
-        if (browserBusy) return@copy
+        if (browserBusy || browserPanel.connecting) return@copy
         browserBusy = true
         coroutines.launch {
             val message = try {
@@ -2114,7 +2080,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             PreviewCache.resolveExpiresAt(reply.expiresAt),
                             browserCandidate?.label.orEmpty(),
                         )
-                        browserEntry = entry
                         previewClipboard.setText(androidx.compose.ui.text.AnnotatedString(entry.url))
                         android.widget.Toast.makeText(appContext, previewCopiedText, android.widget.Toast.LENGTH_SHORT).show()
                         null
@@ -2127,7 +2092,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
     }
     val regenerateBrowserPreview: () -> Unit = regen@{
-        val entry = browserEntry ?: application.previewCache.browser(scope, id) ?: return@regen
+        val entry = browserPanel.entry ?: application.previewCache.browser(scope, id) ?: return@regen
         if (browserBusy || entry.linkStatus == BrowserLinkStatus.REGENERATING) return@regen
         browserCheckJob?.cancel()
         browserBusy = true
@@ -2162,7 +2127,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
     }
     val stopBrowserPreview: (Boolean) -> Unit = stop@{ stopProcess ->
-        if (browserBusy) return@stop
+        if (browserBusy || browserPanel.connecting) return@stop
         browserCheckJob?.cancel()
         browserBusy = true
         coroutines.launch {
@@ -2172,8 +2137,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     reply.error != null -> previewTexts.error(reply.error, reply.message)
                     else -> {
                         application.previewCache.removeBrowser(scope, id)
-                        browserEntry = null
-                        browserOpen = false
+                        browserPanel.dispose()
                         if (stopProcess) previewTexts.stoppedWithProcess else previewTexts.stopped
                     }
                 }
@@ -2200,7 +2164,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         )
         when (decision) {
             RemotePreviewDecision.OpenBrowser -> openBrowserPreview()
-            RemotePreviewDecision.BrowserEmpty -> browserEmptyDialog = BrowserEmptyDialogState(stoppedLabel = null)
+            RemotePreviewDecision.BrowserEmpty -> browserEmptyDialog = true
             is RemotePreviewDecision.OpenDevice -> openDevice(decision.platform)
             RemotePreviewDecision.RequiresMacOS -> coroutines.launch { snackbar.showSnackbar(previewIosRequiresMacOs) }
             RemotePreviewDecision.OwnerOnly -> coroutines.launch { snackbar.showSnackbar(previewOwnerOnly) }
@@ -2251,31 +2215,23 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         text = { Text(stringResource(R.string.preview_android_upgrade, context.machineName)) },
         confirmButton = { TextButton(onClick = { emulatorUpgrade = false }) { Text(stringResource(R.string.preview_ok)) } },
     )
-    browserEmptyDialog?.let { state ->
+    if (browserEmptyDialog) {
         AlertDialog(
-            onDismissRequest = { browserEmptyDialog = null },
+            onDismissRequest = { browserEmptyDialog = false },
             title = { Text(stringResource(R.string.preview_browser_empty_title)) },
-            text = {
-                Text(
-                    if (!state.stoppedLabel.isNullOrBlank()) {
-                        stringResource(R.string.preview_browser_stopped_message, state.stoppedLabel)
-                    } else {
-                        stringResource(R.string.preview_browser_empty_message)
-                    },
-                )
-            },
+            text = { Text(stringResource(R.string.preview_browser_empty_message)) },
             confirmButton = {
                 TextButton(
                     enabled = canEdit,
                     onClick = {
-                        browserEmptyDialog = null
+                        browserEmptyDialog = false
                         prompt = RemotePreviewPolicy.appendDraftPrompt(prompt, previewBrowserPrompt)
                         runCatching { composerFocusRequester.requestFocus() }
                     },
                 ) { Text(stringResource(R.string.preview_browser_empty_insert)) }
             },
             dismissButton = {
-                TextButton(onClick = { browserEmptyDialog = null }) { Text(stringResource(R.string.preview_cancel)) }
+                TextButton(onClick = { browserEmptyDialog = false }) { Text(stringResource(R.string.preview_cancel)) }
             },
         )
     }
@@ -2284,16 +2240,24 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         val canShutdown = if (platform == DevicePlatform.ANDROID) supportsAndroidShutdown else supportsIosShutdown
         DevicePreviewPage(entry.session, cached = entry, canShutdownDevice = canShutdown) { devicePage = null }
     }
-    if (browserOpen) browserEntry?.let { entry ->
+    if (browserPanel.visible) {
         BrowserPreviewPage(
             label = browserCandidate?.label.orEmpty(),
-            entry = entry,
+            entry = browserPanel.entry,
+            failure = browserPanel.failure,
+            onRetry = openBrowserPreview,
+            onInsert = if (!canEdit) null else ({
+                browserPanel.close()
+                prompt = RemotePreviewPolicy.appendDraftPrompt(prompt, previewBrowserPrompt)
+                runCatching { composerFocusRequester.requestFocus() }
+                Unit
+            }),
             stopping = browserBusy,
             canStopProcess = supportsPreviewStopProcess,
             onRegenerate = regenerateBrowserPreview,
             onStop = stopBrowserPreview,
             onCopy = copyBrowserLink,
-            onClose = { browserOpen = false },
+            onClose = browserPanel::close,
         )
     }
     val prompts = SessionInfoBar.Prompts(

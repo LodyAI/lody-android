@@ -280,6 +280,10 @@ fallback and `shortcutCloud` host bridge removed.
 
 ## Previews
 
+The `directWebPreview` snapshot uses workspace RPC directly for web previews on
+`previewControl` v2 computers. Legacy computers, device control and stopping the
+server still require signed requests.
+
 The bridge forwards `sessionPreview`, `iosSimulatorControl` and `androidEmulatorControl` to the
 snapshot unchanged, with the verified identity, and answers the runtime's `shareRequest`
 `previewToken` host call through the native machine-proof broker

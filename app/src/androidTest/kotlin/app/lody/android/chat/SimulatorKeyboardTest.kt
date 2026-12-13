@@ -13,10 +13,62 @@ import app.lody.android.R
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.diagnostics.CreateSessionProbeActivity
 import app.lody.android.runtime.*
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.*
 import org.junit.Test
 
 class SimulatorKeyboardTest {
+    @Test fun browserShowsConnectingBeforeTheComputerRepliesAndKeepsFailuresInPlace() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val ui = instrumentation.uiAutomation
+        val context = instrumentation.targetContext
+        val reply = CompletableDeferred<BrowserPreviewReply>()
+        val failureRendered = CountDownLatch(1)
+        fun shown(text: String, node: AccessibilityNodeInfo? = ui.rootInActiveWindow): Boolean {
+            if (node == null) return false
+            if (node.text?.toString() == text || node.contentDescription?.toString() == text) return true
+            return (0 until node.childCount).any { shown(text, node.getChild(it)) }
+        }
+        ActivityScenario.launch(CreateSessionProbeActivity::class.java).use { scenario ->
+            try {
+                ui.executeAndWaitForEvent({
+                    scenario.onActivity { activity -> activity.setContent {
+                        val scope = rememberCoroutineScope()
+                        val panel = remember {
+                            BrowserPreviewPanel(scope, PreviewCache(scope), RuntimeScope("user", "workspace"), "session")
+                        }
+                        androidx.compose.runtime.LaunchedEffect(panel) {
+                            panel.open("localhost:3000", {}) { reply.await() }
+                        }
+                        if (panel.failure != null) androidx.compose.runtime.SideEffect { failureRendered.countDown() }
+                        LodyTheme {
+                            if (panel.visible) BrowserPreviewPage(
+                                label = "localhost:3000", entry = panel.entry, failure = panel.failure,
+                                onRetry = {}, onInsert = null, stopping = false, onRegenerate = {},
+                                onStop = {}, onCopy = {}, onClose = panel::close,
+                            )
+                        }
+                    } }
+                }, { shown(context.getString(R.string.preview_phase_connecting)) }, 15000)
+            } catch (error: Throwable) {
+                // End the loading animation so ActivityScenario can reach idle during teardown.
+                reply.complete(BrowserPreviewReply(error = "failed"))
+                throw error
+            }
+            assertFalse(reply.isCompleted)
+            reply.complete(BrowserPreviewReply(error = "failed", message = "Fixture unavailable"))
+            // Updating the dialog in place need not produce a window accessibility event.
+            assertTrue(failureRendered.await(15, TimeUnit.SECONDS))
+            instrumentation.waitForIdleSync()
+            if (android.os.Build.VERSION.SDK_INT >= 34) ui.clearCache()
+            assertTrue(shown("Fixture unavailable"))
+            assertTrue(shown(context.getString(R.string.chat_retry)))
+            assertTrue(shown(context.getString(R.string.preview_close)))
+        }
+    }
+
     @Test fun unavailableGuestKeyboardShowsAnErrorAndLeavesTheHostImeClosed() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val ui = instrumentation.uiAutomation

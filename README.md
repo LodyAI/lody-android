@@ -316,6 +316,14 @@ discussion comments with authors. The two reads use independent verified read
 grants and retry independently. A failed comment read leaves the description and
 actions visible. Open GitHub for further comments and inline code reviews.
 
+### Remote preview
+
+Choose **More → Remote preview → Browser** to open a reported dev server.
+The panel opens while the computer connects. You can retry there or close
+and reopen it while the same request is running. Cached pages open immediately
+and check the link in the background. The [preview rules](docs/rules/previews.md)
+cover device previews and the protocol.
+
 ### Project files
 
 Conversation More offers Project files for a live conversation in a local project

@@ -9,13 +9,53 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.lody.android.runtime.*
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import java.net.URI
 
 /** Background health check status for a cached managed browser preview link. */
 enum class BrowserLinkStatus { IDLE, CHECKING, NEEDS_REGENERATE, REGENERATING, UNCONFIRMED }
+
+/** The page can close and reopen while its single create request is outstanding. */
+internal class BrowserPreviewPanel(
+    private val tasks: CoroutineScope,
+    private val cache: PreviewCache,
+    private val scope: RuntimeScope,
+    private val id: String,
+) {
+    var visible by mutableStateOf(false); private set
+    var entry by mutableStateOf<PreviewCache.BrowserEntry?>(null); private set
+    var failure by mutableStateOf<BrowserPreviewReply?>(null); private set
+    private var request: Job? = null
+    val connecting get() = request?.isActive == true
+
+    fun open(label: String, verify: (PreviewCache.BrowserEntry) -> Unit, create: suspend () -> BrowserPreviewReply) {
+        visible = true
+        if (connecting) return
+        failure = null
+        entry = cache.browser(scope, id)?.takeIf { PreviewUrls.origin(it.url) != null }
+        entry?.let { verify(it); return }
+        request = tasks.launch {
+            val reply = try { create() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { BrowserPreviewReply(error = "failed") }
+            ensureActive()
+            val url = reply.url
+            if (reply.error != null || url == null || PreviewUrls.origin(url) == null) {
+                failure = reply
+            } else {
+                entry = cache.storeBrowser(scope, id, url, PreviewCache.resolveExpiresAt(reply.expiresAt), label)
+            }
+        }
+    }
+
+    fun close() { visible = false }
+    fun dispose() { request?.cancel(); close(); entry = null }
+}
 
 /** Owns a parked [WebView], its swappable activity context, and cache identity [tag]. */
 internal class WebViewSlot<T> {

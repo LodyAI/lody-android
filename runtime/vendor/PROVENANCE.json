@@ -1075,5 +1075,14 @@
       "src/runtime/handlers/content.ts"
     ],
     "note": "Mirrors readFileChunk (512 KiB chunked file/download-chunk RPC gated on machine protocolCapabilities.fileDownload >= 1, up to 100 MiB for paid workspaces) from companion lody-ios#384 cloud-runtime changes. Dependencies and licenses are unchanged."
+  },
+  "directWebPreview": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "5c894b7bccc83b026bd26bb8bf77be32a670f056",
+    "files": [
+      "src/runtime/handlers/sharing.ts",
+      "src/runtime/preview.ts"
+    ],
+    "note": "Mirrors direct web preview RPC on previewControl v2 and forwards the per-operation deadline to the machine. Dependencies and licenses are unchanged."
   }
 }
