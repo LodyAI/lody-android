@@ -2237,8 +2237,10 @@ private fun ListRow(
     }
     Column(modifier.graphicsLayer { if (dragging) { shadowElevation = 12f; alpha = 0.96f } }.background(if (dragging) LodyTheme.colors.bgRaised else Color.Transparent)) {
         SwipeActions(
-            actions.leading.takeIf { !dragging },
-            actions.trailing.takeIf { !dragging }.orEmpty(),
+            // Keep the swipe container mounted during a long press. Removing it disposes the
+            // active drag handle before it receives the move or release.
+            actions.leading,
+            actions.trailing,
             isOpen = openSwipeId == chat.id,
             onOpenChange = { open -> onOpenSwipe(if (open) chat.id else if (openSwipeId == chat.id) null else openSwipeId) },
         ) { swiped ->
