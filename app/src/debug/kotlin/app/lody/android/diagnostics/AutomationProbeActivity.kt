@@ -36,6 +36,8 @@ import app.lody.android.chat.SessionInfoBar
 import app.lody.android.chat.TurnIdentity
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.runtime.AutoDeliverMergeMethod
+import app.lody.android.runtime.AutoDeliveryState
 import app.lody.android.runtime.AutomationAutoDeliverOptions
 import app.lody.android.runtime.AutomationCompactWhenIdle
 import app.lody.android.runtime.AutomationSettings
@@ -75,7 +77,7 @@ private fun AutomationProbeScreen(initialMode: String) {
     val autoDelivery = remember(initialMode) {
         if (initialMode == "start") null
         else CatalogAutoDelivery(
-            state = "fix",
+            state = AutoDeliveryState.Fix,
             attempt = 2,
             prUrl = "https://github.com/LodyAI/Lody/pull/31",
             prIndex = 1,
@@ -122,7 +124,7 @@ private fun AutomationProbeScreen(initialMode: String) {
                     fixCi = true,
                     resolveConflicts = true,
                     merge = false,
-                    mergeMethod = "squash",
+                    mergeMethod = AutoDeliverMergeMethod.Squash,
                 ),
             ),
         )
@@ -133,7 +135,6 @@ private fun AutomationProbeScreen(initialMode: String) {
             autoDelivery = autoDelivery,
             waits = waits,
             statusUnavailable = false,
-            nowMs = nowMs,
         )
     }
     var selectedNote by remember(initialMode, notes) {

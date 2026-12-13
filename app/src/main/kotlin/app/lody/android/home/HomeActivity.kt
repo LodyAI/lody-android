@@ -1466,14 +1466,10 @@ private fun chatContext(catalog: CatalogState, id: String, title: String, user: 
         agentConfigName = session?.agentConfigId?.let { config ->
             snapshot?.agentUsage?.get(session.machineId)?.configs?.firstOrNull { it.id == config }?.name?.ifBlank { null }
         },
-        quotaRecoverySupported = session?.let { s ->
-            s.agentType == "codex" || (
-                !s.agentConfigId.isNullOrBlank() &&
-                    snapshot?.agentUsage?.get(s.machineId)?.configs?.firstOrNull {
-                        it.id == s.agentConfigId && it.provider == s.agentType
-                    }?.let { it.eligible && it.rateLimitsAvailable } == true
-            )
-        } ?: false,
+        quotaRecoverySupported = app.lody.android.chat.AutomationPresentation.isQuotaRecoverySupported(
+            session = session,
+            agentUsage = snapshot?.agentUsage.orEmpty(),
+        ),
         statusRow = snapshot?.let { ChatListModel.layoutRow(it, id) },
     )
 }

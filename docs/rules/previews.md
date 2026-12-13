@@ -4,12 +4,12 @@ Read before changing the conversation's web preview, iOS Simulator or Android Em
 
 - Previews use the shared runtime's calls unchanged: `sessionPreview` (`create` / `revoke`), `iosSimulatorControl` and `androidEmulatorControl` (`list` / `start` / `status` / `stop`). The bridge exposes them as `sessionPreview`, `iosSimulatorControl` and `androidEmulatorControl` with the verified identity, and `CloudRuntime` carries them as `RuntimeCommand.SessionPreview` and `RuntimeCommand.DeviceControl`. Native deadlines (340 s and 110 s) stay above the bridge's (335 s and 105 s), which stay above the runtime's own budgets (330 s and 100 s). Failures arrive in band as an error code with the computer's message; start, stop, create and revoke are never retried.
 
-- Preview proofs use the `previewToken` operation of `shareRequest`. The
+- Machine control proofs (`MachineTokenOperation`: `previewToken` and `automationToken`) use `shareRequest`. The
   bridge forwards the scoped intent through a `machineToken` event and accepts
-  one `machineTokenReply`. The native host posts the intent to
-  `${site}/api/session-preview/request-token` under `AccountController.withVerifiedAccount`
-  and checks the returned account. HTTP refusals return their status.
-  The same bridge also supports scoped `historyToken` requests for Roost.
+  one `machineTokenReply`. The native host posts the intent to the operation's
+  endpoint (`/api/session-preview/request-token` or `/api/session-automation/request-token`)
+  under `AccountController.withVerifiedAccount` and checks the returned account.
+  HTTP refusals return `MachineTokenResult.Refused(status)`.
 
 
 - The conversation's More menu exposes a "Remote preview" submenu (`PreviewMenu` / `RemotePreviewPolicy`, for open non-draft non-archived conversations in verified plaintext workspaces) with Browser, iOS Simulator and Android Emulator entries. Browser opens a reported candidate (showing its `host:port` subtitle when present) or opens an empty/stopped-server dialog whose primary action appends a concise dev-server start/report request into the composer draft without auto-sending. A returned link opens only when it is HTTPS on a `*.trycloudflare.com` tunnel without credentials or port (`PreviewUrls`). The in-app page loads only that origin; a tapped link elsewhere opens in the browser, and no native bridge is exposed to the previewed page.

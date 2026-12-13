@@ -406,9 +406,41 @@ data class CatalogPullRequest(
  * could not read it, `unsupported` for a provider Lody does not read. iOS: `SessionPullRequestLink`.
  */
 data class CatalogPullRequestLink(val url: String, val repository: String? = null, val number: Int? = null, val reason: String)
+/** Lifecycle state of Auto delivery for a conversation's pull request (`SessionMeta.autoDelivery.state`). */
+enum class AutoDeliveryState(val wire: String) {
+    Pr("pr"),
+    Ci("ci"),
+    Fix("fix"),
+    Conflict("conflict"),
+    Merge("merge"),
+    Ready("ready"),
+    Merged("merged"),
+    Stalled("stalled");
+
+    val isStalled: Boolean get() = this == Stalled
+    val isMerged: Boolean get() = this == Merged
+    val isActiveWork: Boolean get() = this == Fix || this == Conflict || this == Merge
+
+    companion object {
+        fun fromWire(value: String?): AutoDeliveryState? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+/** Merge strategy option for Auto delivery (`autoDeliver.mergeMethod`). */
+enum class AutoDeliverMergeMethod(val wire: String) {
+    Auto("auto"),
+    Squash("squash"),
+    Merge("merge"),
+    Rebase("rebase");
+
+    companion object {
+        fun fromWire(value: String?): AutoDeliverMergeMethod = entries.firstOrNull { it.wire == value } ?: Auto
+    }
+}
+
 /** Auto delivery progress written by the owning machine (`SessionMeta.autoDelivery`). */
 data class CatalogAutoDelivery(
-    val state: String,
+    val state: AutoDeliveryState,
     val attempt: Int? = null,
     val reason: String? = null,
     val blockReason: String? = null,
@@ -416,7 +448,9 @@ data class CatalogAutoDelivery(
     val prIndex: Int? = null,
     val prTotal: Int? = null,
     val updatedAt: Long = 0L,
-)
+) {
+    val isStoppedNudge: Boolean get() = state == AutoDeliveryState.Stalled && reason == "stopped"
+}
 
 data class AutomationCompactWhenIdle(
     val contextTokens: Int = 300_000,
@@ -428,7 +462,7 @@ data class AutomationAutoDeliverOptions(
     val fixCi: Boolean = true,
     val resolveConflicts: Boolean = true,
     val merge: Boolean = true,
-    val mergeMethod: String = "auto",
+    val mergeMethod: AutoDeliverMergeMethod = AutoDeliverMergeMethod.Auto,
     val prUrls: List<String>? = null,
 )
 
@@ -455,7 +489,9 @@ data class AutomationWait(
     val expiresAt: Long? = null,
     val lastError: String? = null,
     val continuation: AutomationWaitContinuation? = null,
-)
+) {
+    val isPollingActive: Boolean get() = state == "waiting" || state == "checking"
+}
 
 sealed interface SessionAutomationCommand {
     data object ListWaits : SessionAutomationCommand
@@ -990,11 +1026,28 @@ data class OwnedRuntimeState(
 fun interface GrantProvider { suspend fun request(scope: RuntimeScope): ShortLivedGrant }
 /** Reads [scope]'s workspace plan projection with the verified account; null (or a throw) fails open. */
 fun interface BillingProvider { suspend fun entitlement(scope: RuntimeScope): org.json.JSONObject? }
+/** Supported short-lived machine request-token operations minted through the verified account. */
+enum class MachineTokenOperation(val wire: String, val path: String) {
+    PreviewToken("previewToken", "/api/session-preview/request-token"),
+    AutomationToken("automationToken", "/api/session-automation/request-token");
+
+    companion object {
+        fun fromWire(value: String): MachineTokenOperation? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+sealed interface MachineTokenResult {
+    data class Token(val value: String) : MachineTokenResult
+    data class Refused(val status: Int) : MachineTokenResult
+}
+
 /**
- * Mints one preview-control request token for [scope] with the verified account: the token string,
- * or the HTTP status (Int) the backend refused with; throws on any other failure.
+ * Mints one short-lived machine control request token (preview or automation) for [scope]
+ * with the verified account; throws on transport, auth, or contract validation failures.
  */
-fun interface MachineTokenProvider { suspend fun mint(scope: RuntimeScope, operation: String, intent: org.json.JSONObject): Any }
+fun interface MachineTokenProvider {
+    suspend fun mint(scope: RuntimeScope, operation: MachineTokenOperation, intent: org.json.JSONObject): MachineTokenResult
+}
 class ShortLivedGrant(
     val token: String,
     val gatewayBaseUrl: String,

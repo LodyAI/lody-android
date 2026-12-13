@@ -2,6 +2,7 @@ package app.lody.android.chat
 
 import android.content.Context
 import android.text.format.DateUtils
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,14 +14,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,12 +54,32 @@ import app.lody.android.designsystem.LodyGlassFormSheet
 import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodyRadius
+import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.runtime.ProviderUsage
+import app.lody.android.runtime.AutoDeliverMergeMethod
+import app.lody.android.runtime.AutoDeliveryState
 import app.lody.android.runtime.AutomationAutoDeliverOptions
 import app.lody.android.runtime.AutomationSettings
 import app.lody.android.runtime.AutomationWait
 import app.lody.android.runtime.CatalogAutoDelivery
+import app.lody.android.runtime.CatalogSession
+import app.lody.android.runtime.RuntimeScope
+import app.lody.android.runtime.SessionAutomationCommand
+import app.lody.android.runtime.SessionAutomationReply
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.text.DateFormat
 import java.util.Date
 
@@ -75,7 +99,7 @@ data class AutomationNoteItem(
     val icon: AutomationNoteIcon,
     val title: String,
     val detail: String,
-    val timeText: String? = null,
+    val nextCheckAtMs: Long? = null,
     val canCancel: Boolean = false,
     val isStoppedNudge: Boolean = false,
 )
@@ -85,28 +109,432 @@ data class AutoDeliveryPullRequestOption(
     val label: String,
 )
 
+/**
+ * Pure JVM-testable descriptor for a visible continuation wait before string resolution.
+ */
+data class AutomationWaitSpec(
+    val tone: AutomationNoteTone,
+    val icon: AutomationNoteIcon,
+    val customTitle: String?,
+    @param:StringRes val detailRes: Int,
+    val nextCheckAtMs: Long?,
+    val canCancel: Boolean,
+    val isStoppedNudge: Boolean,
+)
+
+/**
+ * Owns remote automation polling, countdown ticking, and serialized mutations for one open
+ * conversation (Android counterpart to iOS `SessionAutomationStore` and Web `useLocalSessionContinuation`).
+ *
+ * Invariants:
+ * - **Generation fencing**: every `(scope, sessionId, supported)` transition increments `generation`,
+ *   cancels active poll/tick jobs, and resets `inFlightMutations = 0; busy = false`, ensuring late
+ *   responses from a previous session can never overwrite state or leak `busy = true`.
+ * - **Poll/mutation fencing**: every mutation bumps `settingsEpoch` so an in-flight `GetSettings`
+ *   poll started before a `Configure` write cannot overwrite the freshly written settings.
+ * - **Isolated countdown clock**: 10-second `clockMs` ticks publish to a dedicated `StateFlow<Long>`
+ *   read only by leaf waiting chips / detail sheets, never recomposing `ChatScreen`.
+ * - **Serialized mutations**: writes (`configure`, `cancelWait`, `resumeCollaboration`) execute
+ *   strictly in FIFO order under `mutationMutex` with an `inFlightMutations` counter; failures
+ *   report a localized error resource via `onError` and trigger a fresh read without auto-replay.
+ */
+internal class SessionAutomationController(
+    private val scope: CoroutineScope,
+    private val call: suspend (RuntimeScope, String, SessionAutomationCommand) -> SessionAutomationReply,
+    private val resumeCollaborationCall: suspend (RuntimeScope, String) -> Unit,
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+    private val sleep: suspend (Long) -> Unit = { delay(it) },
+    private val onError: (Int) -> Unit = {},
+) {
+    data class Target(
+        val runtimeScope: RuntimeScope,
+        val sessionId: String,
+    )
+
+    data class State(
+        val waits: List<AutomationWait> = emptyList(),
+        val settings: AutomationSettings? = null,
+        val listError: Boolean = false,
+        val settingsUnavailable: Boolean = false,
+        val busy: Boolean = false,
+    ) {
+        fun canAutoDeliverFromBar(supported: Boolean, readOnly: Boolean): Boolean =
+            supported &&
+                !readOnly &&
+                !settingsUnavailable &&
+                settings != null &&
+                settings.autoDeliverEnabled != true
+    }
+
+    private enum class DeliveryKey {
+        None,
+        Active,
+        Merged;
+
+        companion object {
+            fun of(autoDelivery: CatalogAutoDelivery?): DeliveryKey = when {
+                autoDelivery == null -> None
+                autoDelivery.state.isMerged -> Merged
+                else -> Active
+            }
+        }
+    }
+
+    private val _state = MutableStateFlow(State())
+    val state: StateFlow<State> = _state.asStateFlow()
+
+    private val _clockMs = MutableStateFlow(nowMs())
+    val clockMs: StateFlow<Long> = _clockMs.asStateFlow()
+
+    private var target: Target? = null
+    private var foreground = false
+    private var settingsLoaded = false
+    private var generation = 0L
+    private var settingsEpoch = 0L
+    private var inFlightMutations = 0
+    private var lastDeliveryKey = DeliveryKey.None
+    private var pollJob: Job? = null
+    private var tickJob: Job? = null
+    private val mutationMutex = Mutex()
+
+    fun sync(
+        runtimeScope: RuntimeScope,
+        sessionId: String,
+        supported: Boolean,
+        autoDelivery: CatalogAutoDelivery?,
+    ) {
+        val nextTarget = if (supported) Target(runtimeScope, sessionId) else null
+        val deliveryKey = DeliveryKey.of(autoDelivery)
+        val deliveryChanged = deliveryKey != lastDeliveryKey
+        lastDeliveryKey = deliveryKey
+
+        val targetChanged = nextTarget != target
+        target = nextTarget
+
+        if (targetChanged) {
+            generation++
+            settingsEpoch++
+            cancelTimers()
+            settingsLoaded = false
+            inFlightMutations = 0
+            _state.value = State()
+            _clockMs.value = nowMs()
+        }
+
+        if (nextTarget == null || !foreground) {
+            cancelTimers()
+            return
+        }
+
+        if (targetChanged || deliveryChanged) {
+            refreshNow(includeSettings = true)
+        }
+    }
+
+    fun setForeground(active: Boolean) {
+        if (foreground == active) return
+        foreground = active
+        if (!active) {
+            cancelTimers()
+            return
+        }
+        if (target != null) {
+            refreshNow(includeSettings = true)
+        }
+    }
+
+    fun refreshNow(includeSettings: Boolean = true) {
+        val currentTarget = target ?: return
+        if (!foreground) return
+        pollJob?.cancel()
+        val currentGen = generation
+        pollJob = scope.launch {
+            runPollLoop(currentTarget, currentGen, initialIncludeSettings = includeSettings)
+        }
+    }
+
+    fun close() {
+        foreground = false
+        generation++
+        cancelTimers()
+    }
+
+    fun configure(patch: AutomationSettings, onSuccess: (() -> Unit)? = null) {
+        runSerializedMutation(
+            refreshAfterSuccess = false,
+            errorRes = R.string.automation_continuation_settings_unknown,
+            markFailure = { it.copy(settingsUnavailable = true) },
+            onSuccess = onSuccess,
+        ) { currentTarget ->
+            val reply = call(currentTarget.runtimeScope, currentTarget.sessionId, SessionAutomationCommand.Configure(patch))
+            if (!reply.ok) return@runSerializedMutation false
+            settingsEpoch++
+            reply.settings?.let { updated ->
+                settingsLoaded = true
+                _state.value = _state.value.copy(settings = updated, settingsUnavailable = false)
+            }
+            true
+        }
+    }
+
+    fun setAutoDeliver(options: AutomationAutoDeliverOptions?, onSuccess: (() -> Unit)? = null) {
+        val patch = if (options != null) {
+            AutomationSettings(autoDeliverEnabled = true, autoDeliver = options)
+        } else {
+            AutomationSettings(autoDeliverEnabled = false)
+        }
+        configure(patch, onSuccess = onSuccess)
+    }
+
+    fun cancelWait(waitId: String, onSuccess: (() -> Unit)? = null) {
+        runSerializedMutation(
+            refreshAfterSuccess = true,
+            errorRes = R.string.automation_continuation_cancel_unknown,
+            markFailure = { it.copy(listError = true) },
+            onSuccess = onSuccess,
+        ) { currentTarget ->
+            call(currentTarget.runtimeScope, currentTarget.sessionId, SessionAutomationCommand.Cancel(waitId)).ok
+        }
+    }
+
+    fun resumeCollaboration(onSuccess: (() -> Unit)? = null) {
+        runSerializedMutation(
+            refreshAfterSuccess = true,
+            errorRes = R.string.session_relations_control_failed,
+            markFailure = { it },
+            onSuccess = onSuccess,
+        ) { currentTarget ->
+            resumeCollaborationCall(currentTarget.runtimeScope, currentTarget.sessionId)
+            true
+        }
+    }
+
+    private fun runSerializedMutation(
+        refreshAfterSuccess: Boolean,
+        @StringRes errorRes: Int,
+        markFailure: (State) -> State,
+        onSuccess: (() -> Unit)?,
+        operation: suspend (Target) -> Boolean,
+    ) {
+        val currentTarget = target ?: return
+        val currentGen = generation
+        inFlightMutations++
+        _state.value = _state.value.copy(busy = true)
+
+        scope.launch {
+            var succeeded = false
+            try {
+                mutationMutex.withLock {
+                    if (generation != currentGen || target != currentTarget) return@withLock
+                    try {
+                        val ok = operation(currentTarget)
+                        if (generation != currentGen || target != currentTarget) return@withLock
+                        if (ok) {
+                            succeeded = true
+                            onSuccess?.invoke()
+                        } else {
+                            _state.value = markFailure(_state.value)
+                            onError(errorRes)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        if (generation != currentGen || target != currentTarget) return@withLock
+                        _state.value = markFailure(_state.value)
+                        onError(errorRes)
+                    }
+                }
+            } finally {
+                if (generation == currentGen && target == currentTarget) {
+                    inFlightMutations = (inFlightMutations - 1).coerceAtLeast(0)
+                    if (inFlightMutations == 0) {
+                        _state.value = _state.value.copy(busy = false)
+                    }
+                    if (!succeeded || refreshAfterSuccess) {
+                        refreshNow(includeSettings = true)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun runPollLoop(currentTarget: Target, currentGen: Long, initialIncludeSettings: Boolean) {
+        var includeSettings = initialIncludeSettings
+        while (generation == currentGen && target == currentTarget && foreground) {
+            val fetchSettings = includeSettings || !settingsLoaded
+            val epochAtStart = settingsEpoch
+            val (listReply, settingsReply) = coroutineScope {
+                val listDeferred = async {
+                    try {
+                        call(currentTarget.runtimeScope, currentTarget.sessionId, SessionAutomationCommand.ListWaits)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                val settingsDeferred = if (fetchSettings) {
+                    async {
+                        try {
+                            call(currentTarget.runtimeScope, currentTarget.sessionId, SessionAutomationCommand.GetSettings)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                } else {
+                    null
+                }
+                listDeferred.await() to settingsDeferred?.await()
+            }
+
+            if (generation != currentGen || target != currentTarget || !foreground) return
+
+            val loadedWaits = listReply?.takeIf { it.ok }?.waits
+            val loadedSettings = if (fetchSettings) settingsReply?.takeIf { it.ok }?.settings else null
+            val settingsFresh = settingsEpoch == epochAtStart
+
+            var next = _state.value
+            next = if (loadedWaits != null) {
+                next.copy(waits = loadedWaits, listError = false)
+            } else {
+                next.copy(listError = true)
+            }
+            if (fetchSettings && settingsFresh) {
+                next = if (loadedSettings != null) {
+                    settingsLoaded = true
+                    next.copy(settings = loadedSettings, settingsUnavailable = false)
+                } else {
+                    next.copy(settingsUnavailable = true)
+                }
+            }
+            _state.value = next
+            _clockMs.value = nowMs()
+            updateTicker(currentTarget, currentGen)
+
+            val settingsFailed = fetchSettings && settingsFresh && loadedSettings == null
+            if (loadedWaits == null || settingsFailed) {
+                includeSettings = settingsFailed || !settingsLoaded
+                sleep(ERROR_RETRY_DELAY_MS)
+                continue
+            }
+
+            val activeWaits = loadedWaits.filter { it.isPollingActive }
+            if (activeWaits.isEmpty()) return
+
+            val now = nowMs()
+            val soonestMs = activeWaits.minOf { (it.nextCheckAt - now).coerceAtLeast(0L) }.coerceAtMost(MAX_POLL_DELAY_MS)
+            val pollDelayMs = (soonestMs + POLL_LEAD_BUFFER_MS).coerceIn(MIN_POLL_DELAY_MS, MAX_POLL_DELAY_MS)
+            includeSettings = false
+            sleep(pollDelayMs)
+        }
+    }
+
+    private fun updateTicker(currentTarget: Target, currentGen: Long) {
+        val hasWaiting = _state.value.waits.any { it.isPollingActive }
+        if (!foreground || !hasWaiting) {
+            tickJob?.cancel()
+            tickJob = null
+            return
+        }
+        if (tickJob?.isActive == true) return
+        tickJob = scope.launch {
+            while (generation == currentGen && target == currentTarget && foreground) {
+                sleep(CLOCK_TICK_MS)
+                if (generation != currentGen || target != currentTarget || !foreground) break
+                _clockMs.value = nowMs()
+            }
+            tickJob = null
+        }
+    }
+
+    private fun cancelTimers() {
+        pollJob?.cancel()
+        pollJob = null
+        tickJob?.cancel()
+        tickJob = null
+    }
+
+    companion object {
+        const val ERROR_RETRY_DELAY_MS = 15_000L
+        const val MIN_POLL_DELAY_MS = 30_000L
+        const val MAX_POLL_DELAY_MS = 60_000L
+        const val POLL_LEAD_BUFFER_MS = 2_000L
+        const val CLOCK_TICK_MS = 10_000L
+    }
+}
+
 object AutomationPresentation {
     private const val NOW_SOON_MS = 5_000L
     private const val MINUTE_MS = 60_000L
     private const val HOUR_MS = 60L * MINUTE_MS
     private const val DAY_MS = 24L * HOUR_MS
 
-    private val GH_PR = Regex("/([^/]+/[^/]+)/pull/(\\d+)", RegexOption.IGNORE_CASE)
     private val GL_MR = Regex("/([^/]+/[^/]+)/-/merge_requests/(\\d+)", RegexOption.IGNORE_CASE)
 
     val defaultAutoDeliverOptions = AutomationAutoDeliverOptions(
         fixCi = true,
         resolveConflicts = true,
         merge = true,
-        mergeMethod = "auto",
+        mergeMethod = AutoDeliverMergeMethod.Auto,
     )
 
+    private enum class WaitPhase {
+        Waiting,
+        Matched,
+        Failed,
+        Expired,
+        Cancelled,
+        Unknown;
+
+        companion object {
+            fun classify(state: String, contState: String?): WaitPhase {
+                val normalized = if (state == "checking") "waiting" else state
+                return when {
+                    normalized == "matched" && contState == "failed" -> Failed
+                    normalized == "matched" && (contState == "cancelled" || contState == "superseded") -> Cancelled
+                    normalized == "waiting" -> Waiting
+                    normalized == "matched" -> Matched
+                    normalized == "failed" -> Failed
+                    normalized == "expired" -> Expired
+                    normalized == "cancelled" -> Cancelled
+                    else -> Unknown
+                }
+            }
+        }
+    }
+
     fun shortPrLabel(url: String): String {
-        GH_PR.find(url)?.let { return "${it.groupValues[1]}#${it.groupValues[2]}" }
+        PullRequestLink.parse(url)?.let { return "${it.repository}#${it.number}" }
         GL_MR.find(url)?.let { return "${it.groupValues[1]}!${it.groupValues[2]}" }
         return url
     }
 
+    fun openPullRequestOptions(session: CatalogSession?): List<AutoDeliveryPullRequestOption> {
+        val prs = session?.projectRun?.takeIf { it.members.isNotEmpty() }?.pullRequests
+            ?: session?.pullRequests.orEmpty()
+        return prs.asSequence()
+            .filter { it.status == "open" || it.status == "draft" }
+            .map { pr ->
+                val url = pr.url ?: PullRequestLink(pr.repository, pr.number).url
+                AutoDeliveryPullRequestOption(url = url, label = shortPrLabel(url))
+            }
+            .distinctBy { it.url }
+            .toList()
+    }
+
+    fun isQuotaRecoverySupported(session: CatalogSession?, agentUsage: Map<String, ProviderUsage>): Boolean {
+        if (session == null) return false
+        if (session.agentType == "codex") return true
+        val configId = session.agentConfigId?.takeIf { it.isNotBlank() } ?: return false
+        val config = agentUsage[session.machineId]?.configs?.firstOrNull {
+            it.id == configId && it.provider == session.agentType
+        } ?: return false
+        return config.eligible && config.rateLimitsAvailable
+    }
+
+    @StringRes
     fun autoDeliveryBlockReasonRes(blockReason: String): Int? = when (blockReason) {
         "permission_denied" -> R.string.automation_auto_delivery_block_permission_denied
         "permission_unconfirmed" -> R.string.automation_auto_delivery_block_permission_unconfirmed
@@ -154,31 +582,29 @@ object AutomationPresentation {
     }
 
     fun autoDeliveryStatusLabel(context: Context, status: CatalogAutoDelivery): String = when (status.state) {
-        "pr" -> context.getString(R.string.automation_auto_delivery_state_pr)
-        "ci" -> context.getString(R.string.automation_auto_delivery_state_ci)
-        "fix" -> context.getString(R.string.automation_auto_delivery_state_fix, status.attempt ?: 1)
-        "conflict" -> context.getString(R.string.automation_auto_delivery_state_conflict, status.attempt ?: 1)
-        "merge" -> context.getString(R.string.automation_auto_delivery_state_merge)
-        "ready" -> context.getString(R.string.automation_auto_delivery_state_ready)
-        "merged" -> context.getString(R.string.automation_auto_delivery_state_merged)
-        "stalled" -> context.getString(R.string.automation_auto_delivery_state_stalled, autoDeliveryStallReasonText(context, status))
-        else -> status.state
+        AutoDeliveryState.Pr -> context.getString(R.string.automation_auto_delivery_state_pr)
+        AutoDeliveryState.Ci -> context.getString(R.string.automation_auto_delivery_state_ci)
+        AutoDeliveryState.Fix -> context.getString(R.string.automation_auto_delivery_state_fix, status.attempt ?: 1)
+        AutoDeliveryState.Conflict -> context.getString(R.string.automation_auto_delivery_state_conflict, status.attempt ?: 1)
+        AutoDeliveryState.Merge -> context.getString(R.string.automation_auto_delivery_state_merge)
+        AutoDeliveryState.Ready -> context.getString(R.string.automation_auto_delivery_state_ready)
+        AutoDeliveryState.Merged -> context.getString(R.string.automation_auto_delivery_state_merged)
+        AutoDeliveryState.Stalled -> context.getString(R.string.automation_auto_delivery_state_stalled, autoDeliveryStallReasonText(context, status))
     }
 
     fun autoDeliveryNote(context: Context, status: CatalogAutoDelivery): AutomationNoteItem {
         val baseTitle = context.getString(R.string.automation_auto_delivery_title)
         val title = if ((status.prTotal ?: 0) > 1) "$baseTitle (${status.prIndex ?: 1}/${status.prTotal})" else baseTitle
-        val tone = when (status.state) {
-            "stalled" -> AutomationNoteTone.Attention
-            "fix", "conflict", "merge" -> AutomationNoteTone.Active
+        val tone = when {
+            status.state.isStalled -> AutomationNoteTone.Attention
+            status.state.isActiveWork -> AutomationNoteTone.Active
             else -> AutomationNoteTone.Calm
         }
         val icon = when (status.state) {
-            "stalled" -> AutomationNoteIcon.Alert
-            "merged" -> AutomationNoteIcon.Check
+            AutoDeliveryState.Stalled -> AutomationNoteIcon.Alert
+            AutoDeliveryState.Merged -> AutomationNoteIcon.Check
             else -> AutomationNoteIcon.Send
         }
-        val isStoppedNudge = status.state == "stalled" && status.reason == "stopped"
         return AutomationNoteItem(
             id = "auto-delivery",
             kind = AutomationNoteKind.AutoDelivery(status),
@@ -186,8 +612,8 @@ object AutomationPresentation {
             icon = icon,
             title = title,
             detail = autoDeliveryStatusLabel(context, status),
-            canCancel = status.state != "merged",
-            isStoppedNudge = isStoppedNudge,
+            canCancel = !status.state.isMerged,
+            isStoppedNudge = status.isStoppedNudge,
         )
     }
 
@@ -208,106 +634,111 @@ object AutomationPresentation {
     fun formatAbsoluteDate(ms: Long): String =
         DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(ms))
 
-    fun describeWait(
-        context: Context,
-        wait: AutomationWait,
-        nowMs: Long,
-        statusUnavailable: Boolean,
-    ): AutomationNoteItem? {
-        val rawPhase = if (wait.state == "checking") "waiting" else wait.state
+    /** Pure state-machine classifier for a wait row (testable on JVM without Android `Context`). */
+    fun describeWaitSpec(wait: AutomationWait, statusUnavailable: Boolean): AutomationWaitSpec? {
         val contState = wait.continuation?.state
-        val phase = when {
-            rawPhase == "matched" && contState == "failed" -> "failed"
-            rawPhase == "matched" && (contState == "cancelled" || contState == "superseded") -> "cancelled"
-            rawPhase in setOf("waiting", "matched", "failed", "expired", "cancelled") -> rawPhase
-            else -> "unknown"
-        }
-        if (phase == "expired" || phase == "cancelled") return null
-        if (phase == "matched" && contState == "settled") return null
+        val phase = WaitPhase.classify(wait.state, contState)
+        if (phase == WaitPhase.Expired || phase == WaitPhase.Cancelled) return null
+        if (phase == WaitPhase.Matched && contState == "settled") return null
 
-        val trimmed = wait.reason?.trim().orEmpty()
-        val title = trimmed.ifEmpty { context.getString(R.string.automation_continuation_fallback_title) }
-        val isStoppedBlock = contState == "blocked" && wait.continuation.reason == "target_stopped"
-
+        val isStoppedBlock = contState == "blocked" && wait.continuation?.reason == "target_stopped"
         val tone: AutomationNoteTone
-        val detailRes: Int
-        val timeText: String?
+        val baseDetailRes: Int
+        val nextCheckAtMs: Long?
         val canCancel: Boolean
+
         when (phase) {
-            "failed" -> {
+            WaitPhase.Failed -> {
                 tone = AutomationNoteTone.Attention
-                detailRes = R.string.automation_continuation_detail_failed
-                timeText = null
+                baseDetailRes = R.string.automation_continuation_detail_failed
+                nextCheckAtMs = null
                 canCancel = true
             }
-            "unknown" -> {
+            WaitPhase.Unknown -> {
                 tone = AutomationNoteTone.Calm
-                detailRes = R.string.automation_continuation_detail_source_unknown
-                timeText = null
+                baseDetailRes = R.string.automation_continuation_detail_source_unknown
+                nextCheckAtMs = null
                 canCancel = true
             }
-            "waiting" -> {
+            WaitPhase.Waiting -> {
                 tone = AutomationNoteTone.Calm
-                detailRes = if (statusUnavailable) R.string.automation_continuation_detail_source_unknown else R.string.automation_continuation_detail_waiting
-                timeText = nextCheckText(context, wait.nextCheckAt, nowMs)
+                baseDetailRes = R.string.automation_continuation_detail_waiting
+                nextCheckAtMs = wait.nextCheckAt
                 canCancel = true
             }
-            else -> {
-                timeText = null
+            WaitPhase.Matched -> {
+                nextCheckAtMs = null
                 when {
                     isStoppedBlock -> {
                         tone = AutomationNoteTone.Attention
-                        detailRes = R.string.automation_continuation_detail_blocked_stopped
+                        baseDetailRes = R.string.automation_continuation_detail_blocked_stopped
                         canCancel = true
                     }
                     statusUnavailable -> {
                         tone = AutomationNoteTone.Attention
-                        detailRes = R.string.automation_continuation_detail_blocked_unavailable
+                        baseDetailRes = R.string.automation_continuation_detail_blocked_unavailable
                         canCancel = true
                     }
                     contState == "running" -> {
                         tone = AutomationNoteTone.Active
-                        detailRes = R.string.automation_continuation_detail_running
+                        baseDetailRes = R.string.automation_continuation_detail_running
                         canCancel = false
                     }
                     contState == "blocked" -> {
                         tone = AutomationNoteTone.Attention
-                        detailRes = R.string.automation_continuation_detail_blocked_unavailable
+                        baseDetailRes = R.string.automation_continuation_detail_blocked_unavailable
                         canCancel = true
                     }
                     contState == "queued" -> {
                         tone = AutomationNoteTone.Active
-                        detailRes = R.string.automation_continuation_detail_queued
+                        baseDetailRes = R.string.automation_continuation_detail_queued
                         canCancel = true
                     }
                     else -> {
                         tone = AutomationNoteTone.Active
-                        detailRes = R.string.automation_continuation_detail_delivery_unknown
+                        baseDetailRes = R.string.automation_continuation_detail_delivery_unknown
                         canCancel = false
                     }
                 }
             }
+            WaitPhase.Expired, WaitPhase.Cancelled -> return null
         }
 
         val icon = when {
-            detailRes == R.string.automation_continuation_detail_delivery_unknown -> AutomationNoteIcon.Clock
+            baseDetailRes == R.string.automation_continuation_detail_delivery_unknown -> AutomationNoteIcon.Clock
             tone == AutomationNoteTone.Attention -> AutomationNoteIcon.Alert
             tone == AutomationNoteTone.Active -> AutomationNoteIcon.Sun
             else -> AutomationNoteIcon.Moon
         }
-        val detail = context.getString(
-            if (statusUnavailable) R.string.automation_continuation_status_unavailable else detailRes,
+        val detailRes = if (statusUnavailable) R.string.automation_continuation_status_unavailable else baseDetailRes
+
+        return AutomationWaitSpec(
+            tone = tone,
+            icon = icon,
+            customTitle = wait.reason?.trim()?.takeIf { it.isNotEmpty() },
+            detailRes = detailRes,
+            nextCheckAtMs = nextCheckAtMs,
+            canCancel = canCancel,
+            isStoppedNudge = !statusUnavailable && isStoppedBlock,
         )
+    }
+
+    fun describeWait(
+        context: Context,
+        wait: AutomationWait,
+        statusUnavailable: Boolean,
+    ): AutomationNoteItem? {
+        val spec = describeWaitSpec(wait, statusUnavailable) ?: return null
         return AutomationNoteItem(
             id = "wait:${wait.id}",
             kind = AutomationNoteKind.Continuation(wait, statusUnavailable),
-            tone = tone,
-            icon = icon,
-            title = title,
-            detail = detail,
-            timeText = timeText,
-            canCancel = canCancel,
-            isStoppedNudge = !statusUnavailable && isStoppedBlock,
+            tone = spec.tone,
+            icon = spec.icon,
+            title = spec.customTitle ?: context.getString(R.string.automation_continuation_fallback_title),
+            detail = context.getString(spec.detailRes),
+            nextCheckAtMs = spec.nextCheckAtMs,
+            canCancel = spec.canCancel,
+            isStoppedNudge = spec.isStoppedNudge,
         )
     }
 
@@ -316,19 +747,19 @@ object AutomationPresentation {
         autoDelivery: CatalogAutoDelivery?,
         waits: List<AutomationWait>,
         statusUnavailable: Boolean,
-        nowMs: Long,
     ): List<AutomationNoteItem> = buildList {
         if (autoDelivery != null) add(autoDeliveryNote(context, autoDelivery))
         for (wait in waits) {
-            describeWait(context, wait, nowMs, statusUnavailable)?.let(::add)
+            describeWait(context, wait, statusUnavailable)?.let(::add)
         }
     }
 
-    fun mergeMethodLabelRes(method: String): Int = when (method) {
-        "squash" -> R.string.automation_auto_delivery_merge_method_squash
-        "merge" -> R.string.automation_auto_delivery_merge_method_merge
-        "rebase" -> R.string.automation_auto_delivery_merge_method_rebase
-        else -> R.string.automation_auto_delivery_merge_method_auto
+    @StringRes
+    fun mergeMethodLabelRes(method: AutoDeliverMergeMethod): Int = when (method) {
+        AutoDeliverMergeMethod.Auto -> R.string.automation_auto_delivery_merge_method_auto
+        AutoDeliverMergeMethod.Squash -> R.string.automation_auto_delivery_merge_method_squash
+        AutoDeliverMergeMethod.Merge -> R.string.automation_auto_delivery_merge_method_merge
+        AutoDeliverMergeMethod.Rebase -> R.string.automation_auto_delivery_merge_method_rebase
     }
 }
 
@@ -342,10 +773,23 @@ private fun AutomationNoteIcon.vector(): ImageVector = when (this) {
 }
 
 @Composable
+private fun rememberNextCheckText(nextCheckAtMs: Long?, clockMs: StateFlow<Long>?): String? {
+    if (nextCheckAtMs == null) return null
+    val context = LocalContext.current
+    val now = if (clockMs != null) {
+        clockMs.collectAsState().value
+    } else {
+        remember(nextCheckAtMs) { System.currentTimeMillis() }
+    }
+    return AutomationPresentation.nextCheckText(context, nextCheckAtMs, now)
+}
+
+@Composable
 internal fun AutomationNoteChip(
     note: AutomationNoteItem,
     onClick: () -> Unit,
     busy: Boolean = false,
+    clockMs: StateFlow<Long>? = null,
     onResume: (() -> Unit)? = null,
     onSecondaryAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -398,17 +842,18 @@ internal fun AutomationNoteChip(
             }
             if (onResume != null || (note.canCancel && onSecondaryAction != null)) {
                 Row(
-                    modifier = Modifier.padding(start = 24.dp),
+                    modifier = Modifier.padding(start = LodySpacing.xl),
                     horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (onResume != null) {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .heightIn(min = LodySize.controlSm)
+                                .clip(RoundedCornerShape(LodyRadius.full))
                                 .background(if (busy) colors.accentDefault.copy(alpha = 0.45f) else colors.accentDefault)
                                 .clickable(enabled = !busy, role = Role.Button, onClick = onResume)
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                                .padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -422,10 +867,11 @@ internal fun AutomationNoteChip(
                     if (note.canCancel && onSecondaryAction != null) {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .heightIn(min = LodySize.controlSm)
+                                .clip(RoundedCornerShape(LodyRadius.full))
                                 .background(colors.bgRaised)
                                 .clickable(enabled = !busy, role = Role.Button, onClick = onSecondaryAction)
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -441,6 +887,8 @@ internal fun AutomationNoteChip(
         }
         return
     }
+
+    val timeText = rememberNextCheckText(note.nextCheckAtMs, clockMs)
     val background = when (note.tone) {
         AutomationNoteTone.Attention -> colors.warningDefault.copy(alpha = 0.12f)
         AutomationNoteTone.Active -> colors.accentDefault.copy(alpha = 0.10f)
@@ -451,7 +899,7 @@ internal fun AutomationNoteChip(
         AutomationNoteTone.Active -> colors.accentDefault
         AutomationNoteTone.Calm -> colors.iconSecondary
     }
-    val spoken = listOfNotNull(note.title, note.detail.takeIf { it.isNotBlank() }, note.timeText).joinToString(", ")
+    val spoken = listOfNotNull(note.title, note.detail.takeIf { it.isNotBlank() }, timeText).joinToString(", ")
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -488,9 +936,9 @@ internal fun AutomationNoteChip(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (!note.timeText.isNullOrBlank()) {
+        if (!timeText.isNullOrBlank()) {
             Text(
-                text = "· ${note.timeText}",
+                text = "· $timeText",
                 style = LodyTheme.typography.caption,
                 color = colors.textTertiary,
                 maxLines = 1,
@@ -506,7 +954,6 @@ internal fun AutomationNoteChip(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AutomationDetailSheet(
     note: AutomationNoteItem,
@@ -514,6 +961,7 @@ internal fun AutomationDetailSheet(
     supported: Boolean,
     canMutate: Boolean,
     busy: Boolean,
+    clockMs: StateFlow<Long>? = null,
     onDismiss: () -> Unit,
     onOpenPullRequest: ((String) -> Unit)?,
     onUpdateAutoDeliver: (AutomationAutoDeliverOptions?) -> Unit,
@@ -521,8 +969,10 @@ internal fun AutomationDetailSheet(
     onResume: (() -> Unit)? = null,
     onOpenSettings: (() -> Unit)?,
 ) {
-    val context = LocalContext.current
     val colors = LodyTheme.colors
+    val nextCheckText = rememberNextCheckText(note.nextCheckAtMs, clockMs)
+    val nowMs = if (clockMs != null) clockMs.collectAsState().value else remember(note.id) { System.currentTimeMillis() }
+
     LodyGlassFormSheet(
         title = note.title,
         closeLabel = stringResource(R.string.message_close),
@@ -556,7 +1006,9 @@ internal fun AutomationDetailSheet(
             is AutomationNoteKind.AutoDelivery -> {
                 val status = kind.status
                 val prUrl = status.prUrl?.takeIf { it.isNotBlank() }
-                val blockReason = if (status.state == "stalled" && status.reason == "request_blocked") status.blockReason?.takeIf { it.isNotBlank() } else null
+                val blockReason = if (status.state.isStalled && status.reason == "request_blocked") {
+                    status.blockReason?.takeIf { it.isNotBlank() }
+                } else null
                 val hasMeta = prUrl != null || blockReason != null || status.updatedAt > 0L
                 if (hasMeta) {
                     LodyFormSection {
@@ -582,7 +1034,7 @@ internal fun AutomationDetailSheet(
                             if (!first) LodyFormDivider()
                             val rel = DateUtils.getRelativeTimeSpanString(
                                 status.updatedAt,
-                                System.currentTimeMillis(),
+                                nowMs,
                                 DateUtils.MINUTE_IN_MILLIS,
                                 DateUtils.FORMAT_ABBREV_RELATIVE,
                             ).toString()
@@ -595,7 +1047,7 @@ internal fun AutomationDetailSheet(
                 }
 
                 val opts = settings?.autoDeliver
-                if (status.state != "merged" && supported && canMutate && opts != null) {
+                if (!status.state.isMerged && supported && canMutate && opts != null) {
                     AutoDeliverOptionsSection(
                         options = opts,
                         enabled = !busy,
@@ -616,13 +1068,13 @@ internal fun AutomationDetailSheet(
                     }
                     LodyGlassCapsuleButton(
                         text = stringResource(
-                            if (status.state == "merged") R.string.automation_common_dismiss else R.string.automation_auto_delivery_turn_off,
+                            if (status.state.isMerged) R.string.automation_common_dismiss else R.string.automation_auto_delivery_turn_off,
                         ),
                         onClick = { onUpdateAutoDeliver(null) },
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !busy,
                         loading = busy,
-                        role = if (status.state != "merged") LodyGlassButtonRole.Destructive else LodyGlassButtonRole.Primary,
+                        role = if (!status.state.isMerged) LodyGlassButtonRole.Destructive else LodyGlassButtonRole.Primary,
                     )
                 }
             }
@@ -630,7 +1082,7 @@ internal fun AutomationDetailSheet(
             is AutomationNoteKind.Continuation -> {
                 val wait = kind.wait
                 val lastError = wait.lastError?.takeIf { it.isNotBlank() }
-                val hasMeta = lastError != null || !note.timeText.isNullOrBlank() || (wait.expiresAt ?: 0L) > 0L
+                val hasMeta = lastError != null || !nextCheckText.isNullOrBlank() || (wait.expiresAt ?: 0L) > 0L
                 if (hasMeta) {
                     LodyFormSection {
                         var first = true
@@ -642,12 +1094,12 @@ internal fun AutomationDetailSheet(
                                 value = clipped,
                             )
                         }
-                        if (!note.timeText.isNullOrBlank()) {
+                        if (!nextCheckText.isNullOrBlank()) {
                             if (!first) LodyFormDivider()
                             first = false
                             AutomationMetaRow(
                                 label = stringResource(R.string.automation_continuation_next_check),
-                                value = note.timeText,
+                                value = nextCheckText,
                             )
                         }
                         val expiresAt = wait.expiresAt
@@ -828,8 +1280,9 @@ internal fun AutoDeliveryStartSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !busy, role = Role.Checkbox) {
-                                selectedUrls = if (selected) selectedUrls - pr.url else selectedUrls + pr.url
+                            .heightIn(min = LodySize.controlLg)
+                            .toggleable(value = selected, enabled = !busy, role = Role.Checkbox) { checked ->
+                                selectedUrls = if (checked) selectedUrls + pr.url else selectedUrls - pr.url
                             }
                             .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
                         verticalAlignment = Alignment.CenterVertically,
@@ -929,7 +1382,7 @@ private fun AutoDeliverOptionsSection(
                     horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
                 ) {
-                    listOf("auto", "squash", "merge", "rebase").forEach { method ->
+                    AutoDeliverMergeMethod.entries.forEach { method ->
                         FilterChip(
                             selected = options.mergeMethod == method,
                             onClick = { if (enabled) onChange(options.copy(mergeMethod = method)) },
@@ -953,7 +1406,11 @@ private fun AutomationSwitchRow(
 ) {
     val colors = LodyTheme.colors
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm),
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = LodySize.controlLg)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
     ) {
@@ -963,7 +1420,7 @@ private fun AutomationSwitchRow(
                 Text(description, style = LodyTheme.typography.footnote, color = colors.textSecondary)
             }
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -973,6 +1430,7 @@ private fun AutomationMetaRow(label: String, value: String, onClick: (() -> Unit
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = LodySize.controlLg)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
         verticalAlignment = Alignment.CenterVertically,

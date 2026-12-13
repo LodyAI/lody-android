@@ -1,22 +1,41 @@
 package app.lody.android.chat
 
+import app.lody.android.R
 import app.lody.android.home.ChatAttention
 import app.lody.android.home.ChatListModel
+import app.lody.android.runtime.ProviderUsage
+import app.lody.android.runtime.ProviderUsageConfig
+import app.lody.android.runtime.AutoDeliverMergeMethod
+import app.lody.android.runtime.AutoDeliveryState
 import app.lody.android.runtime.AutomationAutoDeliverOptions
 import app.lody.android.runtime.AutomationJson
 import app.lody.android.runtime.AutomationSettings
+import app.lody.android.runtime.AutomationWait
+import app.lody.android.runtime.AutomationWaitContinuation
 import app.lody.android.runtime.CatalogAutoDelivery
 import app.lody.android.runtime.CatalogJson
+import app.lody.android.runtime.CatalogPullRequest
 import app.lody.android.runtime.CatalogSession
+import app.lody.android.runtime.RuntimeScope
 import app.lody.android.runtime.SessionAutomationCommand
+import app.lody.android.runtime.SessionAutomationReply
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ChatAutomationTest {
-    @Test fun catalogJsonRoundTripsAutoDeliveryAndDropsUnknownStates() {
+    private val scope = RuntimeScope("u-1", "ws-1")
+
+    @Test fun catalogJsonRoundTripsTypedAutoDeliveryAndDropsUnknownStates() {
         val base = CatalogSession("s-1", "m-1", "github:LodyAI/Lody", "Fix CI", "idle", false, false, "2026-12-01T00:00:00Z")
         val raw = JSONObject().put(
             "autoDelivery",
@@ -32,7 +51,7 @@ class ChatAutomationTest {
         val parsed = CatalogJson.session(base, raw)
         assertEquals(
             CatalogAutoDelivery(
-                state = "stalled",
+                state = AutoDeliveryState.Stalled,
                 reason = "request_blocked",
                 blockReason = "permission_denied",
                 prUrl = "https://github.com/LodyAI/Lody/pull/42",
@@ -43,8 +62,7 @@ class ChatAutomationTest {
             parsed.autoDelivery,
         )
         val saved = JSONObject().apply { CatalogJson.putSession(this, parsed) }
-        val restored = CatalogJson.session(base, saved)
-        assertEquals(parsed.autoDelivery, restored.autoDelivery)
+        assertEquals(parsed.autoDelivery, CatalogJson.session(base, saved).autoDelivery)
 
         val invalid = CatalogJson.session(base, JSONObject().put("autoDelivery", JSONObject().put("state", "bogus")))
         assertNull(invalid.autoDelivery)
@@ -60,7 +78,7 @@ class ChatAutomationTest {
             archived = false,
             pinned = false,
             createdAt = "2026-12-01T00:00:00Z",
-            autoDelivery = CatalogAutoDelivery(state = "stalled", reason = "ci_limit", updatedAt = 1L),
+            autoDelivery = CatalogAutoDelivery(state = AutoDeliveryState.Stalled, reason = "ci_limit", updatedAt = 1L),
         )
         assertEquals(ChatAttention.Waiting, ChatListModel.attention(stalled))
         assertEquals(ChatAttention.Running, ChatListModel.attention(stalled.copy(status = "running")))
@@ -68,17 +86,16 @@ class ChatAutomationTest {
         assertNull(ChatListModel.attention(stalled.copy(archived = true)))
     }
 
-    @Test fun automationJsonEncodesCommandsAndParsesReplies() {
+    @Test fun automationJsonHandlesUnknownMergeMethodsAndMalformedWaits() {
         val cfg = AutomationJson.command(
             SessionAutomationCommand.Configure(
                 AutomationSettings(
                     recoverCapacity = true,
                     autoDeliverEnabled = true,
-                    autoDeliver = AutomationAutoDeliverOptions(fixCi = true, resolveConflicts = false, merge = true, mergeMethod = "squash"),
+                    autoDeliver = AutomationAutoDeliverOptions(mergeMethod = AutoDeliverMergeMethod.Squash),
                 ),
             ),
         )
-        assertEquals("configure", cfg.getString("action"))
         assertEquals("squash", cfg.getJSONObject("settings").getJSONObject("autoDeliver").getString("mergeMethod"))
 
         val reply = AutomationJson.reply(
@@ -86,24 +103,181 @@ class ChatAutomationTest {
                 .put("ok", true)
                 .put(
                     "waits",
-                    JSONArray().put(
-                        JSONObject()
-                            .put("id", "w-1")
-                            .put("sessionId", "s-1")
-                            .put("reason", "Wait for CI")
-                            .put("state", "waiting")
-                            .put("nextCheckAt", 1700000060000L),
-                    ),
+                    JSONArray()
+                        .put(JSONObject().put("id", "missing-fields"))
+                        .put(
+                            JSONObject()
+                                .put("id", "w-1")
+                                .put("sessionId", "s-1")
+                                .put("state", "waiting")
+                                .put("nextCheckAt", 1700000060000L),
+                        ),
+                )
+                .put(
+                    "settings",
+                    JSONObject()
+                        .put("autoDeliverEnabled", true)
+                        .put("autoDeliver", JSONObject().put("mergeMethod", "unknown_future")),
                 ),
         )
-        assertEquals(true, reply.ok)
-        assertEquals(1, reply.waits?.size)
-        assertEquals("w-1", reply.waits?.first()?.id)
+        assertEquals(listOf("w-1"), reply.waits?.map { it.id })
+        assertEquals(AutoDeliverMergeMethod.Auto, reply.settings?.autoDeliver?.mergeMethod)
     }
 
-    @Test fun shortPrLabelFormatsGitHubAndGitLabUrls() {
-        assertEquals("LodyAI/Lody#42", AutomationPresentation.shortPrLabel("https://github.com/LodyAI/Lody/pull/42"))
-        assertEquals("org/repo!7", AutomationPresentation.shortPrLabel("https://gitlab.com/org/repo/-/merge_requests/7"))
+    @Test fun describeWaitSpecFiltersTerminalAndGatesStoppedNudge() {
+        val stopped = AutomationWait(
+            id = "w-stop",
+            sessionId = "s-1",
+            reason = "Resume review",
+            state = "matched",
+            nextCheckAt = 1_000L,
+            continuation = AutomationWaitContinuation("blocked", "target_stopped"),
+        )
+        val live = AutomationPresentation.describeWaitSpec(stopped, statusUnavailable = false)
+        assertEquals(AutomationNoteTone.Attention, live?.tone)
+        assertEquals(R.string.automation_continuation_detail_blocked_stopped, live?.detailRes)
+        assertEquals(true, live?.isStoppedNudge)
+        assertEquals(true, live?.canCancel)
+
+        val stale = AutomationPresentation.describeWaitSpec(stopped, statusUnavailable = true)
+        assertEquals(R.string.automation_continuation_status_unavailable, stale?.detailRes)
+        assertEquals(false, stale?.isStoppedNudge)
+
+        val running = AutomationWait(
+            id = "w-run",
+            sessionId = "s-1",
+            state = "matched",
+            nextCheckAt = 1_000L,
+            continuation = AutomationWaitContinuation("running"),
+        )
+        assertEquals(false, AutomationPresentation.describeWaitSpec(running, statusUnavailable = false)?.canCancel)
+
+        assertNull(AutomationPresentation.describeWaitSpec(stopped.copy(state = "expired"), statusUnavailable = false))
+        assertNull(
+            AutomationPresentation.describeWaitSpec(
+                stopped.copy(continuation = AutomationWaitContinuation("settled")),
+                statusUnavailable = false,
+            ),
+        )
+        assertNull(
+            AutomationPresentation.describeWaitSpec(
+                stopped.copy(continuation = AutomationWaitContinuation("superseded")),
+                statusUnavailable = false,
+            ),
+        )
+    }
+
+    @Test fun quotaRecoveryAndOpenPrOptionsFollowCatalogRules() {
+        val codex = CatalogSession("s-1", "m-1", "github:a/b", "T", "idle", false, false, "2026-12-01T00:00:00Z", agentType = "codex")
+        assertTrue(AutomationPresentation.isQuotaRecoverySupported(codex, emptyMap()))
+
+        val claude = codex.copy(agentType = "claude", agentConfigId = "cfg-1")
+        val eligible = mapOf(
+            "m-1" to ProviderUsage(
+                configs = listOf(ProviderUsageConfig(id = "cfg-1", provider = "claude", eligible = true, rateLimitsAvailable = true, name = "Claude")),
+                quotas = emptyList(),
+            ),
+        )
+        val ineligible = mapOf(
+            "m-1" to ProviderUsage(
+                configs = listOf(ProviderUsageConfig(id = "cfg-1", provider = "claude", eligible = true, rateLimitsAvailable = false, name = "Claude")),
+                quotas = emptyList(),
+            ),
+        )
+        assertTrue(AutomationPresentation.isQuotaRecoverySupported(claude, eligible))
+        assertFalse(AutomationPresentation.isQuotaRecoverySupported(claude, ineligible))
+
+        val sessionWithPrs = codex.copy(
+            pullRequests = listOf(
+                CatalogPullRequest("LodyAI/Lody", 31, "open", url = "https://github.com/LodyAI/Lody/pull/31"),
+                CatalogPullRequest("LodyAI/Lody", 31, "open", url = "https://github.com/LodyAI/Lody/pull/31"),
+                CatalogPullRequest("LodyAI/Lody", 32, "merged", url = "https://github.com/LodyAI/Lody/pull/32"),
+                CatalogPullRequest("LodyAI/lody-ios", 12, "draft"),
+            ),
+        )
+        val options = AutomationPresentation.openPullRequestOptions(sessionWithPrs)
+        assertEquals(
+            listOf(
+                AutoDeliveryPullRequestOption("https://github.com/LodyAI/Lody/pull/31", "LodyAI/Lody#31"),
+                AutoDeliveryPullRequestOption("https://github.com/LodyAI/lody-ios/pull/12", "LodyAI/lody-ios#12"),
+            ),
+            options,
+        )
+    }
+
+    @Test fun controllerFencesStaleSettingsPollAndTargetSwitches() = runTest {
+        val firstSettingsGate = CompletableDeferred<SessionAutomationReply>()
+        val cancelGate = CompletableDeferred<SessionAutomationReply>()
+        val sleepDelays = mutableListOf<Long>()
+        val errors = mutableListOf<Int>()
+        var listCalls = 0
+        val wait = AutomationWait("w-1", "s-a", "CI", "waiting", nextCheckAt = 1_045_000L)
+
+        val controller = SessionAutomationController(
+            scope = this,
+            call = { _, sid, cmd ->
+                when (cmd) {
+                    SessionAutomationCommand.ListWaits -> {
+                        listCalls++
+                        SessionAutomationReply(ok = true, waits = if (sid == "s-a") listOf(wait) else emptyList())
+                    }
+                    SessionAutomationCommand.GetSettings -> {
+                        if (sid == "s-a" && !firstSettingsGate.isCompleted) firstSettingsGate.await()
+                        else SessionAutomationReply(ok = true, settings = AutomationSettings(recoverCapacity = false))
+                    }
+                    is SessionAutomationCommand.Configure ->
+                        SessionAutomationReply(ok = true, settings = cmd.settings)
+                    is SessionAutomationCommand.Cancel -> cancelGate.await()
+                }
+            },
+            resumeCollaborationCall = { _, _ -> },
+            nowMs = { 1_000_000L },
+            sleep = { delayMs ->
+                sleepDelays.add(delayMs)
+                CompletableDeferred<Unit>().await()
+            },
+            onError = { errors.add(it) },
+        )
+
+        // 1. Start foreground load; while GetSettings is in-flight, Configure writes recoverCapacity=true.
+        //    The late GetSettings reply (recoverCapacity=false) MUST NOT overwrite the fresh write.
+        controller.setForeground(true)
+        controller.sync(scope, "s-a", supported = true, autoDelivery = null)
+        advanceUntilIdle()
+        assertEquals(1, listCalls)
+
+        controller.configure(AutomationSettings(recoverCapacity = true))
+        advanceUntilIdle()
+        assertEquals(true, controller.state.value.settings?.recoverCapacity)
+
+        firstSettingsGate.complete(SessionAutomationReply(ok = true, settings = AutomationSettings(recoverCapacity = false)))
+        advanceUntilIdle()
+        assertEquals(true, controller.state.value.settings?.recoverCapacity)
+        assertTrue(sleepDelays.contains(47_000L))
+
+        // 2. Switching target mid-mutation resets busy immediately and fences late failure from s-a.
+        controller.cancelWait("w-1")
+        advanceUntilIdle()
+        assertTrue(controller.state.value.busy)
+
+        controller.sync(scope, "s-b", supported = true, autoDelivery = null)
+        advanceUntilIdle()
+        assertFalse(controller.state.value.busy)
+        assertTrue(controller.state.value.waits.isEmpty())
+
+        cancelGate.complete(SessionAutomationReply(ok = false, error = "late"))
+        advanceUntilIdle()
+        assertFalse(controller.state.value.busy)
+        assertTrue(errors.isEmpty())
+
+        // 3. Backgrounding stops timers; returning to foreground triggers a fresh read.
+        val beforeBg = listCalls
+        controller.setForeground(false)
+        controller.setForeground(true)
+        advanceUntilIdle()
+        assertEquals(beforeBg + 1, listCalls)
+
+        controller.close()
     }
 
     @Test fun infoBarAppendsAutoDeliverLastWhenEligible() {
@@ -117,7 +291,7 @@ class ChatAutomationTest {
             machineId = "m-1",
             createdAt = "2026-12-01T00:00:00Z",
             pullRequests = listOf(
-                app.lody.android.runtime.CatalogPullRequest(
+                CatalogPullRequest(
                     repository = "LodyAI/Lody",
                     number = 31,
                     status = "open",
@@ -126,9 +300,13 @@ class ChatAutomationTest {
                 ),
             ),
         )
-        val withAuto = SessionInfoBar.of(session, "LodyAI/Lody", busy = false, canAutoDeliver = true)
-        assertEquals(listOf(SessionInfoBar.Action.FixCi, SessionInfoBar.Action.Merge, SessionInfoBar.Action.AutoDeliver), withAuto.actions)
-        val withoutAuto = SessionInfoBar.of(session, "LodyAI/Lody", busy = false, canAutoDeliver = false)
-        assertEquals(listOf(SessionInfoBar.Action.FixCi, SessionInfoBar.Action.Merge), withoutAuto.actions)
+        assertEquals(
+            listOf(SessionInfoBar.Action.FixCi, SessionInfoBar.Action.Merge, SessionInfoBar.Action.AutoDeliver),
+            SessionInfoBar.of(session, "LodyAI/Lody", busy = false, canAutoDeliver = true).actions,
+        )
+        assertEquals(
+            listOf(SessionInfoBar.Action.FixCi, SessionInfoBar.Action.Merge),
+            SessionInfoBar.of(session, "LodyAI/Lody", busy = false, canAutoDeliver = false).actions,
+        )
     }
 }

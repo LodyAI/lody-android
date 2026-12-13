@@ -200,9 +200,7 @@ object CatalogJson {
     }
 
     private fun autoDelivery(json: JSONObject): CatalogAutoDelivery? {
-        val state = json.optText("state")?.takeIf {
-            it in setOf("pr", "ci", "fix", "conflict", "merge", "ready", "merged", "stalled")
-        } ?: return null
+        val state = AutoDeliveryState.fromWire(json.optText("state")) ?: return null
         return CatalogAutoDelivery(
             state = state,
             attempt = json.optCount("attempt")?.takeIf { it > 0 },
@@ -216,7 +214,7 @@ object CatalogJson {
     }
 
     private fun putAutoDelivery(delivery: CatalogAutoDelivery): JSONObject =
-        JSONObject().put("state", delivery.state).put("updatedAt", delivery.updatedAt).apply {
+        JSONObject().put("state", delivery.state.wire).put("updatedAt", delivery.updatedAt).apply {
             delivery.attempt?.let { put("attempt", it) }
             delivery.reason?.let { put("reason", it) }
             delivery.blockReason?.let { put("blockReason", it) }

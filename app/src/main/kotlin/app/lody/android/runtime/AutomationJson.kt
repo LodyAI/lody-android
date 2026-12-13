@@ -34,7 +34,7 @@ internal object AutomationJson {
                     .put("fixCi", d.fixCi)
                     .put("resolveConflicts", d.resolveConflicts)
                     .put("merge", d.merge)
-                    .put("mergeMethod", d.mergeMethod)
+                    .put("mergeMethod", d.mergeMethod.wire)
                     .apply {
                         if (!d.prUrls.isNullOrEmpty()) put("prUrls", JSONArray(d.prUrls))
                     },
@@ -96,7 +96,7 @@ internal object AutomationJson {
                 fixCi = d.opt("fixCi") != false,
                 resolveConflicts = d.opt("resolveConflicts") != false,
                 merge = d.opt("merge") != false,
-                mergeMethod = d.optString("mergeMethod").ifBlank { "auto" },
+                mergeMethod = AutoDeliverMergeMethod.fromWire(d.optString("mergeMethod")),
                 prUrls = urls?.takeIf { it.isNotEmpty() },
             )
         }

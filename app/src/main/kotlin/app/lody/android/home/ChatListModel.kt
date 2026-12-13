@@ -168,7 +168,7 @@ object ChatListModel {
         return when {
             status == ChatAttention.Waiting -> status
             status == ChatAttention.Running -> status
-            session.awaitingUserSince != null || (!session.isTabClosed && !session.archived && session.autoDelivery?.state == "stalled") -> ChatAttention.Waiting
+            session.awaitingUserSince != null || (!session.isTabClosed && !session.archived && session.autoDelivery?.state?.isStalled == true) -> ChatAttention.Waiting
             status == ChatAttention.Failed -> status
             latestTurnFailed(session) -> ChatAttention.Failed
             isUnread(session) -> ChatAttention.Unread

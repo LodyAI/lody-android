@@ -18,7 +18,7 @@ import {
   setWorkspaceSocketGrant,
   streamsWebSocketEnabled,
 } from '../live-read.ts';
-import { clearAutomationRuntimeNonceCache } from '../automation';
+import { clearMachineControlNonceCaches } from '../machine-control';
 import { resetSharedRpcReplies } from '../machine-rpc';
 import { sessionActionMeta } from '../fork-session';
 import { machineSupportsSessionHistoryProtocol } from '../upstream-roost.js';
@@ -210,7 +210,7 @@ export function registerLifecycle(ctx: RuntimeContext) {
         catalogStartedForScope = '';
         stopSessions();
         resetSharedRpcReplies();
-        clearAutomationRuntimeNonceCache();
+        clearMachineControlNonceCaches();
         ctx.closeTodayPages?.();
         ctx.cancelLocalProjectBrowsers?.();
         state.workspaceReplica = undefined;

@@ -182,7 +182,7 @@ test('browse files forwards listDir and readFile to the shared runtime unchanged
  assert.deepEqual([sent.at(-1).method,sent.at(-1).payload],['readFile',{sessionId:'s',path:'a.md'}]);
  delete globalThis.androidRuntimeMessage;
 });
-test('previewToken share requests go to native once, only for this workspace, and pass status refusals through',async()=>{
+test('previewToken and automationToken share requests go to native once, only for this workspace, and pass status refusals through',async()=>{
  const sent=[], events=[];
  const runtime={receive(text){const e=JSON.parse(text);sent.push(e);if(e.kind==='request')globalThis.androidRuntimeMessage({type:'envelope',envelope:JSON.stringify({...e,kind:'result',payload:{}})});}};
  const bridge=contractBridge(runtime,e=>events.push(e));

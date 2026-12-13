@@ -346,6 +346,7 @@ fun ChatTranscript(
     /** Trailing in-conversation automation status notes (Auto delivery and continuation waits). */
     automationNotes: List<AutomationNoteItem> = emptyList(),
     automationBusy: Boolean = false,
+    automationClockMs: kotlinx.coroutines.flow.StateFlow<Long>? = null,
     onAutomationNoteClick: (AutomationNoteItem) -> Unit = {},
     onAutomationNoteResume: ((AutomationNoteItem) -> Unit)? = null,
     onAutomationNoteSecondaryAction: ((AutomationNoteItem) -> Unit)? = null,
@@ -939,11 +940,15 @@ fun ChatTranscript(
                     }
                     if (automationNotes.isNotEmpty()) {
                         for (note in automationNotes) {
-                            item(key = "automation#${note.id}", contentType = "automation-note") {
+                            item(
+                                key = "automation#${note.id}",
+                                contentType = if (note.isStoppedNudge) "automation-nudge" else "automation-note",
+                            ) {
                                 AutomationNoteChip(
                                     note = note,
                                     onClick = { onAutomationNoteClick(note) },
                                     busy = automationBusy,
+                                    clockMs = automationClockMs,
                                     onResume = onAutomationNoteResume?.let { handler -> ({ handler(note) }) },
                                     onSecondaryAction = onAutomationNoteSecondaryAction?.let { handler -> ({ handler(note) }) },
                                 )

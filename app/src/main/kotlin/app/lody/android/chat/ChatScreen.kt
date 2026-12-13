@@ -1778,9 +1778,52 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // Bumped when a merge state read after Ready for review lands, so the bar recomposes.
     var mergeObserved by remember(scope, id) { mutableIntStateOf(0) }
     val hasRelations = remember(id, context.relatedSessions) { SessionRelations.rows(id, context.relatedSessions).isNotEmpty() }
+    val isPlaintextWorkspace = remember(scope, accountState) {
+        runCatching { application.account.requirePlaintext(scope) }.isSuccess
+    }
+    val automationSupported = isPlaintextWorkspace &&
+        !isDraftTab &&
+        context.session?.archived != true &&
+        context.session?.isTabClosed != true &&
+        !creationUnconfirmed &&
+        (context.machineCapabilities["remoteAutomationControl"] ?: 0) >= 1
+    val autoDeliveryStatus = if (!isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true) {
+        context.session?.autoDelivery
+    } else null
+    val automationController = remember(repository, coroutines, snackbar, resources) {
+        SessionAutomationController(
+            scope = coroutines,
+            call = repository::sessionAutomation,
+            resumeCollaborationCall = { s, sid -> repository.setCollaborationStopped(s, sid, false) },
+            onError = { resId -> coroutines.launch { snackbar.showSnackbar(resources.getString(resId)) } },
+        )
+    }
+    val automationLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(automationController, automationLifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> automationController.setForeground(true)
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> automationController.setForeground(false)
+                else -> Unit
+            }
+        }
+        automationLifecycle.lifecycle.addObserver(observer)
+        if (automationLifecycle.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            automationController.setForeground(true)
+        }
+        onDispose {
+            automationLifecycle.lifecycle.removeObserver(observer)
+            automationController.close()
+        }
+    }
+    SideEffect {
+        automationController.sync(scope, id, automationSupported, autoDeliveryStatus)
+    }
+    val automationState by automationController.state.collectAsState()
+    val canAutoDeliverFromBar = automationState.canAutoDeliverFromBar(automationSupported, context.readOnly)
     val bar = session?.takeUnless { isDraftTab }?.let {
         mergeObserved // read so a landed merge state recomposes the bar
-        SessionInfoBar.of(prUpdates.apply(it), context.repository, busy = running || !canSend)
+        SessionInfoBar.of(prUpdates.apply(it), context.repository, busy = running || !canSend, canAutoDeliver = canAutoDeliverFromBar)
     }
     // Merge / Ready for review go straight to GitHub, one at a time, never retried.
     // The PR whose merge method sheet is open: the bar's PR or one opened from a link.
@@ -2307,9 +2350,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     )
 
     val colors = LodyTheme.colors
-    val isPlaintextWorkspace = remember(scope, accountState) {
-        runCatching { application.account.requirePlaintext(scope) }.isSuccess
-    }
     var activeShareScope by remember { mutableStateOf<Pair<RuntimeScope, String>?>(scope to id) }
     DisposableEffect(scope, id) {
         activeShareScope = scope to id
@@ -2337,183 +2377,16 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
     }
     val uiContext = LocalContext.current
-    val automationSupported = isPlaintextWorkspace &&
-        !isDraftTab &&
-        context.session?.archived != true &&
-        context.session?.isTabClosed != true &&
-        !creationUnconfirmed &&
-        (context.machineCapabilities["remoteAutomationControl"] ?: 0) >= 1
-    var automationWaits by remember(scope, id) { mutableStateOf<List<app.lody.android.runtime.AutomationWait>>(emptyList()) }
-    var automationSettings by remember(scope, id) { mutableStateOf<app.lody.android.runtime.AutomationSettings?>(null) }
-    var automationListError by remember(scope, id) { mutableStateOf(false) }
-    var automationSettingsUnavailable by remember(scope, id) { mutableStateOf(false) }
-    var automationBusy by remember(scope, id) { mutableStateOf(false) }
-    var automationRefreshTick by remember(scope, id) { mutableIntStateOf(0) }
-    var automationClockMs by remember(scope, id) { mutableStateOf(System.currentTimeMillis()) }
     var selectedAutomationNoteId by remember(scope, id) { mutableStateOf<String?>(null) }
     var automationSettingsOpen by remember(scope, id) { mutableStateOf(false) }
-    val automationMutex = remember(scope, id) { kotlinx.coroutines.sync.Mutex() }
-    val autoDeliveryStatus = if (!isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true) {
-        context.session?.autoDelivery
-    } else null
-    val autoDeliveryActiveKey = when {
-        autoDeliveryStatus == null -> "none"
-        autoDeliveryStatus.state == "merged" -> "merged"
-        else -> "active"
-    }
-    val automationLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    LaunchedEffect(scope, id, automationSupported, autoDeliveryActiveKey, automationRefreshTick, automationLifecycle) {
-        if (!automationSupported) {
-            automationWaits = emptyList()
-            automationSettings = null
-            automationListError = false
-            automationSettingsUnavailable = false
-            return@LaunchedEffect
-        }
-        automationLifecycle.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-            var settingsLoaded = automationSettings != null
-            var includeSettings = true
-            while (true) {
-                val fetchSettings = includeSettings || !settingsLoaded
-                val listReply = runCatching {
-                    repository.sessionAutomation(scope, id, app.lody.android.runtime.SessionAutomationCommand.ListWaits)
-                }.getOrElse { err ->
-                    if (err is CancellationException) throw err
-                    null
-                }
-                val settingsReply = if (fetchSettings) {
-                    runCatching {
-                        repository.sessionAutomation(scope, id, app.lody.android.runtime.SessionAutomationCommand.GetSettings)
-                    }.getOrElse { err ->
-                        if (err is CancellationException) throw err
-                        null
-                    }
-                } else null
-                val loadedWaits = listReply?.takeIf { it.ok }?.waits
-                val loadedSettings = settingsReply?.takeIf { it.ok }?.settings
-                if (loadedWaits != null) {
-                    automationWaits = loadedWaits
-                    automationListError = false
-                } else {
-                    automationListError = true
-                }
-                if (loadedSettings != null) {
-                    automationSettings = loadedSettings
-                    settingsLoaded = true
-                    automationSettingsUnavailable = false
-                } else if (fetchSettings) {
-                    automationSettingsUnavailable = true
-                }
-                automationClockMs = System.currentTimeMillis()
-                val settingsFailed = fetchSettings && loadedSettings == null
-                if (loadedWaits == null || settingsFailed) {
-                    includeSettings = settingsFailed || !settingsLoaded
-                    delay(15_000L)
-                    continue
-                }
-                val activeWaits = loadedWaits.filter { it.state == "waiting" || it.state == "checking" }
-                if (activeWaits.isEmpty()) break
-                val now = System.currentTimeMillis()
-                val soonestMs = activeWaits.minOf { (it.nextCheckAt - now).coerceAtLeast(0L) }.coerceAtMost(60_000L)
-                val pollDelayMs = (soonestMs + 2_000L).coerceIn(30_000L, 60_000L)
-                includeSettings = false
-                delay(pollDelayMs)
-            }
-        }
-    }
-    LaunchedEffect(automationWaits, automationLifecycle) {
-        if (automationWaits.none { it.state == "waiting" || it.state == "checking" }) return@LaunchedEffect
-        automationLifecycle.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-            while (true) {
-                delay(10_000L)
-                automationClockMs = System.currentTimeMillis()
-            }
-        }
-    }
-    fun runAutomationMutation(
-        command: app.lody.android.runtime.SessionAutomationCommand,
-        isCancel: Boolean,
-        onSuccess: (() -> Unit)? = null,
-    ) {
-        if (!automationSupported || context.readOnly) return
-        coroutines.launch {
-            automationMutex.lock()
-            automationBusy = true
-            var ok = false
-            try {
-                val reply = repository.sessionAutomation(scope, id, command)
-                if (reply.ok) {
-                    ok = true
-                    reply.settings?.let {
-                        automationSettings = it
-                        automationSettingsUnavailable = false
-                    }
-                    onSuccess?.invoke()
-                } else {
-                    if (isCancel) automationListError = true else automationSettingsUnavailable = true
-                    snackbar.showSnackbar(
-                        resources.getString(
-                            if (isCancel) R.string.automation_continuation_cancel_unknown
-                            else R.string.automation_continuation_settings_unknown,
-                        ),
-                    )
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (isCancel) automationListError = true else automationSettingsUnavailable = true
-                snackbar.showSnackbar(
-                    resources.getString(
-                        if (isCancel) R.string.automation_continuation_cancel_unknown
-                        else R.string.automation_continuation_settings_unknown,
-                    ),
-                )
-            } finally {
-                automationBusy = false
-                automationMutex.unlock()
-                if (!ok || isCancel) automationRefreshTick++
-            }
-        }
-    }
-    val canAutoDeliverFromBar = automationSupported &&
-        !context.readOnly &&
-        !automationSettingsUnavailable &&
-        automationSettings != null &&
-        automationSettings?.autoDeliverEnabled != true
-    val actionBarModel = if (canAutoDeliverFromBar && session != null && !isDraftTab) {
-        mergeObserved
-        SessionInfoBar.of(prUpdates.apply(session), context.repository, busy = running || !canSend, canAutoDeliver = true)
-    } else {
-        bar
-    }
     var autoDeliveryStartOpen by remember(scope, id) { mutableStateOf(false) }
-    fun resumeAutomationCollaboration(onSuccess: (() -> Unit)? = null) {
-        if (!automationSupported || context.readOnly) return
-        coroutines.launch {
-            automationMutex.lock()
-            automationBusy = true
-            try {
-                repository.setCollaborationStopped(scope, id, false)
-                onSuccess?.invoke()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                snackbar.showSnackbar(resources.getString(R.string.session_relations_control_failed))
-            } finally {
-                automationBusy = false
-                automationMutex.unlock()
-                automationRefreshTick++
-            }
-        }
-    }
-    val automationNotes = remember(uiContext, autoDeliveryStatus, automationWaits, automationListError, automationClockMs, selectingForShare) {
+    val automationNotes = remember(uiContext, autoDeliveryStatus, automationState.waits, automationState.listError, selectingForShare) {
         if (selectingForShare) emptyList()
         else AutomationPresentation.buildNotes(
             context = uiContext,
             autoDelivery = autoDeliveryStatus,
-            waits = automationWaits,
-            statusUnavailable = automationListError,
-            nowMs = automationClockMs,
+            waits = automationState.waits,
+            statusUnavailable = automationState.listError,
         )
     }
     BackHandler(enabled = selectingForShare && !sharePreviewOpen) {
@@ -2693,23 +2566,16 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 initialUnreadAnchor = enteredUnread,
                                 entriesSynchronized = status == "live",
                                 automationNotes = automationNotes,
-                                automationBusy = automationBusy,
+                                automationBusy = automationState.busy,
+                                automationClockMs = automationController.clockMs,
                                 onAutomationNoteClick = { note -> selectedAutomationNoteId = note.id },
                                 onAutomationNoteResume = if (automationSupported && !context.readOnly) ({ _ ->
-                                    resumeAutomationCollaboration()
+                                    automationController.resumeCollaboration()
                                 }) else null,
                                 onAutomationNoteSecondaryAction = if (automationSupported && !context.readOnly) ({ note ->
                                     when (val kind = note.kind) {
-                                        is AutomationNoteKind.AutoDelivery -> runAutomationMutation(
-                                            command = app.lody.android.runtime.SessionAutomationCommand.Configure(
-                                                app.lody.android.runtime.AutomationSettings(autoDeliverEnabled = false),
-                                            ),
-                                            isCancel = false,
-                                        )
-                                        is AutomationNoteKind.Continuation -> runAutomationMutation(
-                                            command = app.lody.android.runtime.SessionAutomationCommand.Cancel(kind.wait.id),
-                                            isCancel = true,
-                                        )
+                                        is AutomationNoteKind.AutoDelivery -> automationController.setAutoDeliver(null)
+                                        is AutomationNoteKind.Continuation -> automationController.cancelWait(kind.wait.id)
                                     }
                                 }) else null,
                                 onAwayFromLatest = onAwayFromLatest,
@@ -2765,15 +2631,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom)),
                         ) {
                             Column(Modifier.fillMaxWidth().onSizeChanged { chromeHeightPx = it.height }) {
-                                if (actionBarModel != null) {
+                                if (bar != null) {
                                     ChatActionBar(
-                                        actionBarModel,
+                                        bar,
                                         writing = writing,
                                         // iOS `ChatComposerView.queueGap`: 8 pt under a shown bar while
                                         // the queue is present, 0 without it.
                                         queueGap = if (queueRows.isNotEmpty()) LodySpacing.sm else 0.dp,
                                         // `writing` changes with every begin/finish, so this read recomposes with it.
-                                        pullRequestBusy = writing != null && actionBarModel.pullRequest?.let(prUpdates::writes) == true,
+                                        pullRequestBusy = writing != null && bar.pullRequest?.let(prUpdates::writes) == true,
                                         onOpenPrimaryPullRequest = { actionBarPullRequest = ActionBarPullRequest.Primary },
                                         onOpenGroupMemberPullRequest = { memberId -> actionBarPullRequest = ActionBarPullRequest.GroupMember(memberId) },
                                         onOpenWorkspaceChanges = { workspaceChangesScope = it },
@@ -2797,11 +2663,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                         onAction = { action ->
                                             // Only while still offered, so a menu left open cannot act for a state that moved on.
                                             when {
-                                                writing != null || action !in actionBarModel.actions -> Unit
-                                                action == SessionInfoBar.Action.Merge -> mergeTarget = actionBarModel.pullRequest
-                                                action == SessionInfoBar.Action.ReadyForReview -> actionBarModel.pullRequest?.let { writePullRequest(it, null) }
+                                                writing != null || action !in bar.actions -> Unit
+                                                action == SessionInfoBar.Action.Merge -> mergeTarget = bar.pullRequest
+                                                action == SessionInfoBar.Action.ReadyForReview -> bar.pullRequest?.let { writePullRequest(it, null) }
                                                 action == SessionInfoBar.Action.AutoDeliver -> autoDeliveryStartOpen = true
-                                                else -> sendText(actionBarModel.prompt(action, prompts), emptyList(), emptyList())
+                                                else -> sendText(bar.prompt(action, prompts), emptyList(), emptyList())
                                             }
                                         },
                                         onCopied = { coroutines.launch { snackbar.showSnackbar(it) } },
@@ -3058,7 +2924,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             ChatHeader(context.title, context.tabs, context.closedTabs, id, false, changingTab, onBack, onSelectTab, createTab, changeTab, context.machineName, machineOnline, loadMachine,
                 onBrowseFiles = if (!isDraftTab && ProjectFiles.browsable(context.session, creationUnconfirmed)) ({ browsingFiles = true }) else null,
                 previews = previewMenu.takeIf { !isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace },
-                onAutomationSettings = if (automationSupported) ({ automationSettingsOpen = true; automationRefreshTick++ }) else null,
+                onAutomationSettings = if (automationSupported) ({ automationSettingsOpen = true; automationController.refreshNow(includeSettings = true) }) else null,
                 status = statusMenu.takeUnless { isDraftTab },
                 onShareImage = if (!isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace && !selectingForShare) startShareImage else null,
                 shareBusy = shareLoading,
@@ -3097,82 +2963,53 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             if (selectedAutomationNote != null) {
                 AutomationDetailSheet(
                     note = selectedAutomationNote,
-                    settings = automationSettings,
+                    settings = automationState.settings,
                     supported = automationSupported,
                     canMutate = !context.readOnly,
-                    busy = automationBusy,
+                    busy = automationState.busy,
+                    clockMs = automationController.clockMs,
                     onDismiss = { selectedAutomationNoteId = null },
                     onOpenPullRequest = { url ->
                         val parsed = PullRequestLink.parse(url)
                         if (parsed != null) linkedPullRequest = parsed else runCatching { browser.openUri(url) }
                     },
                     onUpdateAutoDeliver = { options ->
-                        val patch = if (options != null) {
-                            app.lody.android.runtime.AutomationSettings(autoDeliverEnabled = true, autoDeliver = options)
-                        } else {
-                            app.lody.android.runtime.AutomationSettings(autoDeliverEnabled = false)
-                        }
-                        runAutomationMutation(
-                            command = app.lody.android.runtime.SessionAutomationCommand.Configure(patch),
-                            isCancel = false,
+                        automationController.setAutoDeliver(
+                            options = options,
                             onSuccess = if (options == null) ({ selectedAutomationNoteId = null }) else null,
                         )
                     },
                     onCancelWait = { waitId ->
-                        runAutomationMutation(
-                            command = app.lody.android.runtime.SessionAutomationCommand.Cancel(waitId),
-                            isCancel = true,
-                            onSuccess = { selectedAutomationNoteId = null },
-                        )
+                        automationController.cancelWait(waitId) { selectedAutomationNoteId = null }
                     },
                     onResume = if (automationSupported && !context.readOnly) ({
-                        resumeAutomationCollaboration(onSuccess = { selectedAutomationNoteId = null })
+                        automationController.resumeCollaboration { selectedAutomationNoteId = null }
                     }) else null,
                     onOpenSettings = if (automationSupported) ({
                         automationSettingsOpen = true
-                        automationRefreshTick++
+                        automationController.refreshNow(includeSettings = true)
                     }) else null,
                 )
             }
             if (automationSettingsOpen && automationSupported) {
                 AutomationSettingsSheet(
-                    settings = automationSettings,
-                    unavailable = automationSettingsUnavailable,
+                    settings = automationState.settings,
+                    unavailable = automationState.settingsUnavailable,
                     canMutate = !context.readOnly,
-                    busy = automationBusy,
+                    busy = automationState.busy,
                     recoverCapacitySupported = context.quotaRecoverySupported,
                     onDismiss = { automationSettingsOpen = false },
-                    onConfigure = { patch ->
-                        runAutomationMutation(
-                            command = app.lody.android.runtime.SessionAutomationCommand.Configure(patch),
-                            isCancel = false,
-                        )
-                    },
+                    onConfigure = { patch -> automationController.configure(patch) },
                 )
             }
             if (autoDeliveryStartOpen && automationSupported && !context.readOnly) {
-                val openPullRequests = remember(session) {
-                    val prs = session?.projectRun?.takeIf { it.members.isNotEmpty() }?.pullRequests
-                        ?: session?.pullRequests.orEmpty()
-                    prs.filter { it.status == "open" || it.status == "draft" }
-                        .map { pr ->
-                            val url = pr.url ?: "https://github.com/${pr.repository}/pull/${pr.number}"
-                            AutoDeliveryPullRequestOption(url = url, label = AutomationPresentation.shortPrLabel(url))
-                        }
-                        .distinctBy { it.url }
-                }
+                val openPullRequests = remember(session) { AutomationPresentation.openPullRequestOptions(session) }
                 AutoDeliveryStartSheet(
                     openPullRequests = openPullRequests,
-                    busy = automationBusy,
+                    busy = automationState.busy,
                     onDismiss = { autoDeliveryStartOpen = false },
                     onStart = { options ->
-                        runAutomationMutation(
-                            command = app.lody.android.runtime.SessionAutomationCommand.Configure(
-                                app.lody.android.runtime.AutomationSettings(autoDeliverEnabled = true, autoDeliver = options),
-                            ),
-                            isCancel = false,
-                            onSuccess = { autoDeliveryStartOpen = false },
-                        )
+                        automationController.setAutoDeliver(options) { autoDeliveryStartOpen = false }
                     },
                 )
             }
