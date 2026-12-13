@@ -295,7 +295,7 @@ test('status view commands, presets, read receipts and the read-only start satis
  const {runtimeCalls}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
  const sent=[];
  // Answer as the shared channel does: params failing a method's schema are `invalid_params`.
- const results={statusViewCommand:{writes:2},snoozePresets:{nowMs:1,presets:[{id:'oneHour',until:3600001,countdown:'1h'}]},controlTurn:{state:'accepted'}};
+ const results={statusViewCommand:{writes:2},setParentConversation:{writes:1},snoozePresets:{nowMs:1,presets:[{id:'oneHour',until:3600001,countdown:'1h'}]},controlTurn:{state:'accepted'}};
  const runtime={receive(text){const e=JSON.parse(text);if(e.kind!=='request')return;sent.push(e);
   const spec=runtimeCalls[e.method];
   const reply=e.method==='hello'?{...e,kind:'result',payload:{}}
@@ -320,6 +320,11 @@ test('status view commands, presets, read receipts and the read-only start satis
   assert.deepEqual(await bridge.statusViewCommand({workspaceId:'workspace',command:native}),{writes:2},native.type);
  // Runtime-only planner commands are refused at the boundary.
  await assert.rejects(bridge.statusViewCommand({workspaceId:'workspace',command:{type:'touchOnSend',sessionId:'s'}}),/invalid_params/);
+ // Set / Change parent and Detach as standalone write parentConversationId through their own method.
+ assert.deepEqual(await bridge.setParentConversation({workspaceId:'workspace',sessionId:'s',parentConversationId:'p'}),{writes:1});
+ assert.deepEqual(await bridge.setParentConversation({workspaceId:'workspace',sessionId:'s',parentConversationId:null}),{writes:1});
+ assert.deepEqual(sent.at(-1).payload,{workspaceId:'workspace',sessionId:'s',parentConversationId:null});
+ await assert.rejects(bridge.setParentConversation({workspaceId:'workspace',sessionId:'s'}),/invalid_params/);
  assert.equal((await bridge.snoozePresets({})).presets[0].until,3600001);
  assert.deepEqual(await bridge.conversationShareMessages({workspaceId:'workspace',sessionId:'s'}),{});
  await assert.rejects(bridge.conversationShareMessages({workspaceId:'workspace',sessionId:''}),/invalid_params/);

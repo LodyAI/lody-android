@@ -112,6 +112,8 @@ export function contractBridge(runtime, emit) {
   // Status view: one planned command (Later, Settle, Move to Focus, pin, move, sections) and the Later presets.
   statusViewCommand:args=>invoke('statusViewCommand',args),
   snoozePresets:args=>invoke('snoozePresets',args),
+  // Set / Change parent conversation (a session id) or Detach as standalone (null), validated as desktop.
+  setParentConversation:args=>invoke('setParentConversation',args),
   markSessionRead:args=>invoke('markSessionRead',args),
   markSessionUnread:args=>invoke('markSessionUnread',args),
   todayListDates:args=>invoke('todayListDates',args),

@@ -296,6 +296,11 @@
       "result": "Empty",
       "timeoutMs": 10000
     },
+    "parentConversationCandidates": {
+      "params": "ParentConversationCandidatesParams",
+      "result": "ParentConversationCandidatesResult",
+      "timeoutMs": 10000
+    },
     "ping": { "params": "Empty", "result": "Empty", "timeoutMs": 5000 },
     "pinSession": {
       "params": "PinSessionParams",
@@ -406,6 +411,11 @@
       "params": "SetActiveParams",
       "result": "Empty",
       "timeoutMs": 10000
+    },
+    "setParentConversation": {
+      "params": "SetParentConversationParams",
+      "result": "StatusViewCommandResult",
+      "timeoutMs": 45000
     },
     "setSessionOwner": {
       "params": "SetSessionOwnerParams",
@@ -4522,6 +4532,21 @@
       },
       "required": ["sessionId"]
     },
+    "ParentConversationCandidatesParams": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "required": ["workspaceId", "sessionId"]
+    },
+    "ParentConversationCandidatesResult": {
+      "type": "object",
+      "properties": {
+        "ids": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["ids"]
+    },
     "PinSection": {
       "type": "object",
       "properties": {
@@ -6643,6 +6668,20 @@
       "properties": { "active": { "type": "boolean" } },
       "required": ["active"]
     },
+    "SetParentConversationParams": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "parentConversationId": {
+          "anyOf": [
+            { "type": "string", "minLength": 1, "maxLength": 200 },
+            { "type": "null" }
+          ]
+        }
+      },
+      "required": ["workspaceId", "sessionId", "parentConversationId"]
+    },
     "SetSessionOwnerParams": {
       "type": "object",
       "properties": {
@@ -7091,20 +7130,6 @@
             }
           },
           "required": ["type", "sectionId", "beforeId"]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": { "type": "string", "const": "setParent" },
-            "sessionId": { "type": "string", "minLength": 1, "maxLength": 200 },
-            "parentConversationId": {
-              "anyOf": [
-                { "type": "string", "minLength": 1, "maxLength": 200 },
-                { "type": "null" }
-              ]
-            }
-          },
-          "required": ["type", "sessionId", "parentConversationId"]
         }
       ]
     },

@@ -92,9 +92,9 @@ export const CatalogStatusView = z
     /** False until the workspace `pinSection` rows have been read once. */
     sectionsLoaded: z.boolean(),
     /**
-     * Each conversation's parent row (shared `resolveStatusViewParentRowId`), archived ones
-     * included; absent for top-level rows. Native lists nest and count sub-conversations by
-     * this map in every grouping and never resolve a parent themselves.
+     * Each open conversation's parent row by the shared rule
+     * (`resolveStatusViewParentRowId`); roots are absent. Hosts use it for the
+     * time and project trees and the opened sub-conversation question.
      */
     parents: z.record(z.string(), z.string()).optional(),
   })
@@ -158,16 +158,6 @@ export const StatusViewCommand = z
       sectionId,
       beforeId: sectionId.nullable(),
     }),
-    /**
-     * Set/Change parent conversation (a session id; a Tab resolves to its conversation) or
-     * Detach as standalone (`null`), validated as desktop `validateSetParentConversation`.
-     * Not a planner command: the runtime writes `parentConversationId` itself.
-     */
-    z.object({
-      type: z.literal('setParent'),
-      sessionId,
-      parentConversationId: sessionId.nullable(),
-    }),
   ])
   .meta({ id: 'StatusViewCommand' });
 export type StatusViewCommand = z.infer<typeof StatusViewCommand>;
@@ -205,3 +195,24 @@ export const SnoozePreset = z
 export const SnoozePresetsResult = z
   .object({ nowMs: z.number(), presets: z.array(SnoozePreset) })
   .meta({ id: 'SnoozePresetsResult' });
+
+/** Set or clear a conversation's logical parent (session meta `parentConversationId`). */
+export const SetParentConversationParams = z
+  .object({
+    workspaceId: z.string().min(1),
+    sessionId,
+    /** The new parent conversation; `null` detaches it as standalone. */
+    parentConversationId: sessionId.nullable(),
+  })
+  .meta({ id: 'SetParentConversationParams' });
+
+export const ParentConversationCandidatesParams = z
+  .object({ workspaceId: z.string().min(1), sessionId })
+  .meta({ id: 'ParentConversationCandidatesParams' });
+
+export const ParentConversationCandidatesResult = z
+  .object({
+    /** Open root conversations that can become the parent without a cycle. */
+    ids: z.array(z.string()),
+  })
+  .meta({ id: 'ParentConversationCandidatesResult' });

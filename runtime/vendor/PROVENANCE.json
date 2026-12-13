@@ -1079,25 +1079,33 @@
   "statusViewDesktopParity": {
     "repository": "LodyAI/lody-ios",
     "branch": "feat/status-view-desktop-parity",
-    "commit": null,
-    "files": [
-      "contract/fixtures/catalog-status-view.json",
-      "contract/runtime-contract.json",
-      "src/contract/status-view.ts",
-      "src/models/catalog.ts",
-      "src/protocol/catalog.ts",
-      "src/protocol/lody-shared/provenance.json",
-      "src/protocol/lody-shared/status-view/command.ts",
-      "src/protocol/lody-shared/status-view/index.ts",
-      "src/protocol/lody-shared/status-view/layout.ts",
-      "src/protocol/lody-shared/status-view/opened-by-tree.ts",
-      "src/protocol/lody-shared/status-view/tiers.ts",
-      "src/protocol/lody-shared/status-view/vectors/commands.json",
-      "src/protocol/lody-shared/status-view/vectors/layout.json",
-      "src/runtime/handlers/status-view.ts",
-      "src/runtime/index.ts",
-      "src/runtime/status-view.ts"
+    "commits": [
+      "36f4b8b2f81c0fa621a528bffbc79f9c4d6b6d86",
+      "1de65de07dba06157e35540336758d7da6b1f66b"
     ],
-    "note": "Status view desktop parity. The shared status-view modules and vectors are re-vendored verbatim from Lody bc8c09e09 (feat/status-view-explicit-settled-alignment: explicit settle only, StatusViewRow.idle, settled by settledAt desc, resolveStatusViewParentRowId; includes main #3976 and #4085); meta.ts is not vendored (it imports ../schema) and index.ts records that adaptation. The lody-shared files, provenance and the contract's idle field were copied byte for byte from the parallel lody-ios working tree on the same branch, which had not committed yet (commit null). The runtime projection (parentConversationId and tri-state unreadMessageAt in the catalog, openedById via resolveStatusViewParentRowId, CatalogStatusView.parents, the setParent statusViewCommand validated as desktop validateSetParentConversation) was implemented here first and must land in lody-ios identically before the next whole-package refresh. runtime-contract.json takes only the status-view hunks the iOS generator produces. Dependencies and licenses are unchanged."
+    "files": [
+      "runtime/vendor/cloud-runtime/README.md",
+      "runtime/vendor/cloud-runtime/contract/fixtures/catalog-status-view.json",
+      "runtime/vendor/cloud-runtime/contract/runtime-contract.json",
+      "runtime/vendor/cloud-runtime/src/contract/methods.ts",
+      "runtime/vendor/cloud-runtime/src/contract/status-view.ts",
+      "runtime/vendor/cloud-runtime/src/models/catalog.ts",
+      "runtime/vendor/cloud-runtime/src/protocol/catalog.ts",
+      "runtime/vendor/cloud-runtime/src/protocol/lody-shared/README.md",
+      "runtime/vendor/cloud-runtime/src/protocol/lody-shared/provenance.json",
+      "runtime/vendor/cloud-runtime/src/protocol/lody-shared/status-view/command.ts",
+      "runtime/vendor/cloud-runtime/src/protocol/lody-shared/status-view/index.ts",
+      "runtime/vendor/cloud-runtime/src/protocol/lody-shared/status-view/layout.ts",
+      "runtime/vendor/cloud-runtime/src/protocol/lody-shared/status-view/opened-by-tree.ts",
+      "runtime/vendor/cloud-runtime/src/protocol/lody-shared/status-view/tiers.ts",
+      "runtime/vendor/cloud-runtime/src/protocol/lody-shared/status-view/vectors/commands.json",
+      "runtime/vendor/cloud-runtime/src/protocol/lody-shared/status-view/vectors/layout.json",
+      "runtime/vendor/cloud-runtime/src/runtime/handlers/status-view.ts",
+      "runtime/vendor/cloud-runtime/src/runtime/index.ts",
+      "runtime/vendor/cloud-runtime/src/runtime/status-view.ts",
+      "src/runtime/session-parent.ts"
+    ],
+    "apply": "git -C apps/mobile/ios diff 36f4b8b2^ 1de65de0 -- packages/cloud-runtime | git -C apps/mobile/android apply -p3 --directory=runtime/vendor/cloud-runtime",
+    "note": "Status view desktop parity, applied as the two lody-ios commits' cloud-runtime diff onto this snapshot (the rest of the package stays at the pinned commit), so every touched file except README.md, runtime-contract.json, contract/status-view.ts and methods.ts is byte-identical to lody-ios 1de65de0; those four carry only these hunks on older bases. 36f4b8b2 re-vendors the shared status-view modules and vectors verbatim from Lody bc8c09e09 (explicit settle only, StatusViewRow.idle, settled by settledAt desc, resolveStatusViewParentRowId; includes main #3976 and #4085); meta.ts is not vendored (it imports ../schema). 1de65de0 projects parentConversationId and tri-state unreadMessageAt, nests rows by resolveStatusViewParentRowId, publishes statusView.parents, and adds setParentConversation / parentConversationCandidates (session-parent.ts, a port of desktop validateSetParentConversation). Android first implemented an equivalent setParent statusViewCommand and replaced it with this lody-ios design before committing it further. Dependencies and licenses are unchanged."
   }
 }

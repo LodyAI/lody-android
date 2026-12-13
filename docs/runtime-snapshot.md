@@ -38,6 +38,13 @@ vendors the shared Lody layout, planner and golden vectors under
 `src/protocol/lody-shared`; `runtime/test/status-view.test.mjs` runs every vector against
 those copies. `runtime/contract/fixtures.json` `catalogStatusView` is the snapshot's
 synthetic `catalog-status-view.json`, the Kotlin golden catalog; a test keeps them equal.
+The desktop-parity refresh (PROVENANCE `statusViewDesktopParity`: lody-ios `36f4b8b2` and
+`1de65de0`, Lody `bc8c09e09`) nests rows by the shared `resolveStatusViewParentRowId`
+(`parentConversationId`, an explicit `null` detaching, else the opener), publishes the result
+as `statusView.parents` for native families and sub-conversation counts, marks
+seven-day-quiet rows `idle` without settling them, and adds `setParentConversation`
+(bridged as `setParentConversation(sessionId, parentConversationId)`; Kotlin
+`StatusViewCommand.SetParent`), validated like desktop `validateSetParentConversation`.
 Since that refresh the snapshot also presents `message_quote` spans in history and accepts
 `quotes` on sends; Android keeps its own quote adapter in `runtime/src` and strips `quotes`
 before the shared send, so quotes are written once. Android's send hook (`runtime/src/network.mjs`) also does what the shared `sendTurn` handler adds

@@ -49,7 +49,8 @@ test('the Kotlin Later countdown table is what the shared formatter returns',asy
 // The runtime's projection: parents, unread, idle and the parent write, as desktop resolves them.
 const {Flock}=await import('@loro-dev/flock-wasm/base64');
 const {projectRows}=await import('../vendor/cloud-runtime/src/protocol/catalog.ts');
-const {catalogStatusView,statusViewState,planSetParent,applyParentWrite}=await import('../vendor/cloud-runtime/src/runtime/status-view.ts');
+const {catalogStatusView,statusViewState}=await import('../vendor/cloud-runtime/src/runtime/status-view.ts');
+const {applyParentConversation,parentConversationCandidates}=await import('../vendor/cloud-runtime/src/runtime/session-parent.ts');
 const {CatalogStatusView}=await import('../vendor/cloud-runtime/src/contract/status-view.ts');
 const NOW=Date.UTC(2026,10,21,12), DAY=86_400_000;
 const session=(id,fields={})=>({id,machineId:'m1',title:id,status:'idle',archived:false,pinned:false,userId:'u1',projectId:'m1:unassigned',createdAt:new Date(NOW-60_000).toISOString(),lastMessageAt:NOW-60_000,lastReadAt:NOW-60_000,...fields});
@@ -116,39 +117,32 @@ test('seven quiet days mark a row idle and never settle it; unreadMessageAt null
  assert.equal(view.team.settled[0].idle,false);
 });
 
-test('setting a parent follows desktop validateSetParentConversation',()=>{
+test('setting a parent follows desktop validateSetParentConversation',async()=>{
  const src=sources([
   session('a'),session('b',{openedBySessionId:'a'}),session('c',{parentConversationId:'b'}),
   session('tab',{parentSessionId:'a'}),session('old',{archived:true}),
   session('theirs',{machineId:'m2'}),
  ]);
- const code=(id,parent)=>{try{planSetParent(src,id,parent);return 'ok';}catch(error){return error.message;}};
- assert.deepEqual(planSetParent(src,'b',null),{sessionId:'b',parentConversationId:null});
+ const written=[];
+ const meta={flock:new Flock('meta'),client:{async append({part}){written.push(JSON.parse(new TextDecoder().decode(part.body.subarray(4))));return {ok:true};}}};
+ const code=async(id,parent,from=src)=>{try{await applyParentConversation(from,meta,id,parent);return 'ok';}catch(error){return error.message;}};
+ assert.equal(await code('b',null),'ok');
  // A Tab target resolves to its conversation.
- assert.deepEqual(planSetParent(src,'c','tab'),{sessionId:'c',parentConversationId:'a'});
- assert.equal(code('a','a'),'self_parent');
- assert.equal(code('a','c'),'cycle');
- assert.equal(code('tab','b'),'child_tab_unsupported');
- assert.equal(code('old','a'),'session_archived');
- assert.equal(code('a','old'),'parent_archived');
- assert.equal(code('a','nope'),'parent_not_found');
- assert.equal(code('nope','a'),'session_not_found');
- assert.equal(code('theirs','a'),'not_permitted');
- assert.equal(code('a','theirs'),'not_permitted');
- const readOnly={...src,readOnly:true};
- assert.throws(()=>planSetParent(readOnly,'b',null),/not_permitted/);
-});
-
-test('the parent write appends an explicit null once',async()=>{
- const appended=[];
- const flock=new Flock('meta');
- flock.set(['m','session-b','parentConversationId'],'a');
- const meta={flock,client:{async append({part}){appended.push(JSON.parse(new TextDecoder().decode(part.body.subarray(4))));return {ok:true};}}};
- assert.equal(await applyParentWrite({sessionId:'b',parentConversationId:null},meta),1);
- assert.equal(appended.length,1);
- // The wire entry carries the value null (a detach), not a deletion (no `d`), as desktop's upsertDocMeta.
- const entry=appended[0].entries[JSON.stringify(['m','session-b','parentConversationId'])];
+ assert.equal(await code('c','tab'),'ok');
+ assert.equal(meta.flock.get(['m','session-c','parentConversationId']),'a');
+ assert.equal(await code('a','a'),'self_parent');
+ assert.equal(await code('a','c'),'cycle');
+ assert.equal(await code('tab','b'),'child_tab_unsupported');
+ assert.equal(await code('old','a'),'session_archived');
+ assert.equal(await code('a','old'),'parent_archived');
+ assert.equal(await code('a','nope'),'parent_not_found');
+ assert.equal(await code('nope','a'),'session_not_found');
+ assert.equal(await code('theirs','a'),'forbidden');
+ assert.equal(await code('a','theirs'),'forbidden');
+ assert.equal(await code('b',null,{...src,readOnly:true}),'forbidden');
+ // The detach went out as an explicit null value (no deletion), as desktop's upsertDocMeta.
+ const entry=written[0].entries[JSON.stringify(['m','session-b','parentConversationId'])];
  assert.ok(entry&&'d' in entry&&entry.d===null,JSON.stringify(entry));
- await applyParentWrite({sessionId:'b',parentConversationId:'c'},meta);
- assert.equal(flock.get(['m','session-b','parentConversationId']),'c');
+ // Candidates leave out the row itself, its sub-conversations, Tabs and archived ones; the picker uses the same rule.
+ assert.deepEqual(parentConversationCandidates('a',src.catalog.sessions).map(s=>s.id),['theirs']);
 });
