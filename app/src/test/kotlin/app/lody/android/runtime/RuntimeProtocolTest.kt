@@ -4,6 +4,41 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 class RuntimeProtocolTest {
+ @Test fun incrementalCatalogCommitsCompleteRevisionsAndRebasesAfterMissingParts() {
+  val delta = CatalogDelta()
+  fun frame(revision: Int, base: Int, index: Int, total: Int, table: String, runs: String, size: Int = 100) =
+   delta.receive(JSONObject().put("type", "catalogDelta").put("revision", revision).put("baseRevision", base)
+    .put("index", index).put("total", total).put("table", table).put("runs", org.json.JSONArray(runs)), size)
+  fun sync(revision: Int) = delta.receive(JSONObject("""{"type":"synced","revision":$revision,"streams":2}"""), 0)
+  fun committed(revision: Int) = (sync(revision) as CatalogDelta.Result.Committed).snapshot
+  fun insert(value: String) = org.json.JSONArray().put(JSONObject().put("type","insert").put("rows", org.json.JSONArray().put(value))).toString()
+  fun baseline(revision: Int, id: String) {
+   frame(revision, 0, 0, 3, "projects", insert("""{"id":"$id","name":"P","machineId":"m","rootPath":""}"""))
+   frame(revision, 0, 1, 3, "sessions", "[]")
+   frame(revision, 0, 2, 3, "metadata", insert("""{"machineIds":["m"],"machineNames":{"m":"laptop"}}"""))
+  }
+  baseline(1, "p")
+  val first = committed(1)!!
+  assertEquals("p", first.projects.single().id)
+  frame(2, 1, 0, 2, "projects", "[]")
+  assertEquals(CatalogDelta.Result.Gap, sync(2))
+  assertEquals(CatalogDelta.Result.Gap, frame(3, 2, 0, 1, "projects", "[]"))
+  assertEquals(CatalogDelta.Result.Gap, frame(2, 1, 0, 1, "projects", """[{"type":"copy","source":0,"count":2}]"""))
+  frame(2, 1, 0, 1, "projects", "[]")
+  val removed = committed(2)!!
+  assertTrue(removed.projects.isEmpty())
+  assertEquals("laptop", removed.machineNames["m"])
+  assertNull(committed(2))
+  assertEquals(CatalogDelta.Result.Limit, frame(3, 2, 0, 1, "projects", "[]", 64 * 1024 * 1024 + 1))
+  assertNull(sync(3))
+  frame(4, 0, 0, 3, "projects", "[]")
+  delta.expire(4)
+  assertEquals(CatalogDelta.Result.Gap, sync(4))
+  baseline(5, "replacement")
+  assertEquals("replacement", committed(5)!!.projects.single().id)
+  assertEquals("p", first.projects.single().id)
+ }
+
  private val fixtures=JSONObject(File(System.getProperty("runtime.fixtures")).readText())
  private fun operationMessages(items: String): List<SessionMessage> = (RuntimeProtocol.event(JSONObject().put("type", "session").put("sessionId", "s")
   .put("session", """{"v":1,"status":"live","entries":[{"id":"event","role":"system","items":$items}]}""")) as RuntimeEvent.SessionUpdated).snapshot.messages
@@ -521,9 +556,17 @@ class RuntimeProtocolTest {
   assertEquals(listOf("title"), assistant.files.map { it.path })
  }
  @Test fun forkSessionDecodesStateAndTypedRejectReason() {
-  assertEquals(ForkSessionResult.Ready, RuntimeProtocol.forkSession(JSONObject("""{"state":"ready"}""")))
+  assertEquals(ForkSessionResult.Ready(worktreeAvailable = false), RuntimeProtocol.forkSession(JSONObject("""{"state":"ready"}""")))
+  assertEquals(ForkSessionResult.Ready(worktreeAvailable = true), RuntimeProtocol.forkSession(JSONObject("""{"state":"ready","worktreeAvailable":true}""")))
   assertEquals(ForkSessionResult.Created, RuntimeProtocol.forkSession(JSONObject("""{"state":"created"}""")))
+  assertEquals(
+   ForkSessionResult.ConfirmationRequired(ForkConfirmationReason.SourceWorktreeDirty),
+   RuntimeProtocol.forkSession(JSONObject("""{"state":"confirmation_required","reason":"source_worktree_dirty"}""")),
+  )
+  assertEquals(ForkSessionResult.Unknown, RuntimeProtocol.forkSession(JSONObject("""{"state":"confirmation_required","reason":"unknown_reason"}""")))
   assertEquals(ForkSessionResult.Rejected(ForkRejectReason.UnsupportedProvider), RuntimeProtocol.forkSession(JSONObject("""{"state":"rejected","reason":"unsupported_provider"}""")))
+  assertEquals(ForkSessionResult.Rejected(ForkRejectReason.WorktreeUnavailable), RuntimeProtocol.forkSession(JSONObject("""{"state":"rejected","reason":"worktree_unavailable"}""")))
+  assertEquals(ForkSessionResult.Rejected(ForkRejectReason.WorktreeFailed), RuntimeProtocol.forkSession(JSONObject("""{"state":"rejected","reason":"worktree_failed"}""")))
   assertEquals(ForkSessionResult.Rejected(ForkRejectReason.TurnUnavailable), RuntimeProtocol.forkSession(JSONObject("""{"state":"rejected"}""")))
   assertEquals(ForkSessionResult.Unknown, RuntimeProtocol.forkSession(JSONObject("""{"state":"unknown"}""")))
   assertEquals(ForkSessionResult.Unknown, RuntimeProtocol.forkSession(null))

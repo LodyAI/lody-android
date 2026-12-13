@@ -7,6 +7,8 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -40,6 +42,7 @@ class MachinePairingDeviceTest {
     @Test fun pairingStaysVisibleThroughCatalogUpdateAndCanBeRegenerated() {
         val workspace = Workspace("demo", "Demo workspace", contentMode = WorkspaceContentMode.PLAINTEXT)
         val snapshot = mutableStateOf<CatalogSnapshot?>(null)
+        val tab = mutableStateOf(HomeTab.Chats)
         val next = MutableStateFlow<MachinePairingState?>(null)
         val attempts = AtomicInteger()
         val ended = AtomicInteger()
@@ -60,7 +63,11 @@ class MachinePairingDeviceTest {
             scenario.onActivity { activity ->
                 activity.setContent {
                     LodyTheme(darkTheme = false) {
-                        CompositionLocalProvider(LocalMachinePairing provides connect) {
+                        val tasks = rememberCoroutineScope()
+                        val pairing = remember {
+                            HomeOnboardingPairing(RuntimeScope("demo-user", workspace.id), tasks) { scope, _ -> connect(scope) }
+                        }
+                        CompositionLocalProvider(LocalMachinePairing provides pairing) {
                             ChatListScreen(
                                 state = ChatListUiState(
                                     workspaceName = workspace.name, initial = "D", sync = HomeSyncState.Live,
@@ -70,7 +77,7 @@ class MachinePairingDeviceTest {
                                 ),
                                 onSelectWorkspace = {}, onSignOut = {}, onOpenChat = {}, onNewChat = {},
                                 scope = RuntimeScope("demo-user", workspace.id),
-                                hostMode = HomeListHostMode.Compact(HomeTab.Chats, {}, SettingsPage.Root, {}),
+                                hostMode = HomeListHostMode.Compact(tab.value, { tab.value = it }, SettingsPage.Root, {}),
                             )
                         }
                     }
@@ -82,6 +89,12 @@ class MachinePairingDeviceTest {
             awaitText(R.string.home_pairing_waiting)
             awaitNode { it.text?.contains(command(1)) == true }
             awaitNode { it.text?.matches(Regex("Expires in [0-9]+:[0-9]{2}")) == true }
+            scenario.onActivity { tab.value = HomeTab.Settings }
+            instrumentation.waitForIdleSync()
+            assertEquals(0, ended.get())
+            scenario.onActivity { tab.value = HomeTab.Chats }
+            awaitNode { it.text?.contains(command(1)) == true }
+            assertEquals(1, attempts.get())
             capture("waiting")
             val copy = awaitNode { it.contentDescription?.toString() == context.getString(R.string.home_onboarding_copy_command) }
             click(copy)

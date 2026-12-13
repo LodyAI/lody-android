@@ -5,6 +5,7 @@ import app.lody.android.create.BranchCache
 import app.lody.android.create.BranchPage
 import android.content.Context
 import android.util.AtomicFile
+import android.database.sqlite.SQLiteDatabase
 import app.lody.android.auth.*
 import app.lody.android.runtime.*
 import kotlinx.coroutines.Dispatchers
@@ -16,7 +17,7 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
-/** Whole display snapshots, serialized on IO. No tokens, CRDT replicas or cursors. */
+/** Display projections, serialized on IO. No tokens, CRDT replicas or cursors. */
 internal class AtomicCatalogStore(context: Context, name: String = "catalog") : CatalogStore, CreationOptionsStore, WorkspaceMemberStore, app.lody.android.schedules.ScheduleStore, app.lody.android.home.SettingsSnapshotStore {
     init { require(name.matches(Regex("[a-zA-Z0-9_-]+"))) }
     private val directory = File(context.noBackupFilesDir, name + app.lody.android.BackendEnvironment.storageSuffix)
@@ -26,6 +27,12 @@ internal class AtomicCatalogStore(context: Context, name: String = "catalog") : 
     private fun catalogFile(scope: RuntimeScope): File {
         val digest = MessageDigest.getInstance("SHA-256").digest((scope.accountId + "\u0000" + scope.workspaceId).toByteArray())
         return File(directory, digest.joinToString("") { "%02x".format(it) } + ".json")
+    }
+    private val catalogName = Regex("[0-9a-f]{64}\\.(sqlite|json)")
+    private var database: CatalogDatabase? = null
+    private fun databaseFile(scope: RuntimeScope) = File(directory, catalogFile(scope).nameWithoutExtension + ".sqlite")
+    private fun deleteCatalog(file: File) {
+        if (file.extension == "sqlite") SQLiteDatabase.deleteDatabase(file) else AtomicFile(file).delete()
     }
     private fun load(file: File, maximum: Long = 8L * 1024 * 1024): JSONObject? {
         val atomic = AtomicFile(file)
@@ -204,9 +211,15 @@ internal class AtomicCatalogStore(context: Context, name: String = "catalog") : 
     }
     override suspend fun saveAccount(account: Account) = io {
         val previous = context()
-        if (previous != null && previous.account.id != account.id) directory.deleteRecursively()
-        previous?.account?.workspaces?.filter { old -> account.id != previous.account.id || account.workspaces.none { it.id == old.id } }?.forEach {
-            AtomicFile(catalogFile(RuntimeScope(previous.account.id, it.id))).delete()
+        if (previous != null && previous.account.id != account.id) {
+            database = null
+            directory.deleteRecursively()
+        }
+        previous?.account?.workspaces?.filter { old -> account.workspaces.none { it.id == old.id && it.contentMode != WorkspaceContentMode.E2EE } }?.forEach {
+            val scope = RuntimeScope(previous.account.id, it.id)
+            if (database?.file == databaseFile(scope)) database = null
+            deleteCatalog(catalogFile(scope))
+            deleteCatalog(databaseFile(scope))
         }
         directory.listFiles()?.filter { (it.name.startsWith("options-") || it.name.startsWith("roles-") || it.name.startsWith("branches-") || it.name.startsWith("members-") || it.name.startsWith("schedules-") || it.name.startsWith("runconfig-")) && it.name.endsWith(".json") }?.forEach { file ->
             val cached = load(file)
@@ -220,40 +233,34 @@ internal class AtomicCatalogStore(context: Context, name: String = "catalog") : 
     }
     override suspend fun read(scope: RuntimeScope): SavedCatalog? = io {
         if (!owns(scope)) return@io null
-        val file = catalogFile(scope)
-        val data = load(file) ?: return@io null
-        try {
-            require(data.getString("account") == scope.accountId && data.getString("workspace") == scope.workspaceId)
-            SavedCatalog(CatalogSnapshot(data.getLong("revision"),
-                data.getJSONArray("projects").objects().map { CatalogJson.project(CatalogProject(it.getString("id"), it.getString("machineId"), it.getString("name"), it.getString("rootPath")), it) },
-                data.getJSONArray("sessions").objects().map { CatalogJson.session(CatalogSession(it.getString("id"), it.getString("machineId"), it.getString("projectId"), it.getString("title"), it.getString("status"), it.getBoolean("archived"), it.getBoolean("pinned"), it.getString("createdAt")), it) },
-                data.getJSONArray("machines").let { array -> (0 until array.length()).map { array.getString(it) } },
-                CatalogJson.machineNames(data), CatalogJson.machineOs(data),
-                machineSimulators = CatalogJson.machineSimulators(data), machineEmulators = CatalogJson.machineEmulators(data), machineCapabilities = CatalogJson.machineCapabilities(data),
-                statusView = StatusViewJson.statusView(data.optJSONObject("statusView")), pinSections = StatusViewJson.pinSections(data.optJSONArray("pinSections"))), data.getLong("syncedAt"))
-        } catch (_: Exception) { AtomicFile(file).delete(); null }
+        val file = databaseFile(scope)
+        if (file.exists()) {
+            try { return@io CatalogDatabase.read(file, scope) }
+            catch (_: Exception) { database = null }
+        }
+        // A failed first commit can leave an empty database beside the legacy file.
+        val legacy = load(catalogFile(scope)) ?: return@io null
+        try { CatalogDatabase.legacy(legacy, scope) } catch (_: Exception) { null }
     }
     override suspend fun write(scope: RuntimeScope, catalog: SavedCatalog) = io {
         require(owns(scope)) { "cache_scope_changed" }
-        val snapshot = catalog.snapshot
-        val data = JSONObject().put("account", scope.accountId).put("workspace", scope.workspaceId)
-            .put("revision", snapshot.revision).put("syncedAt", catalog.syncedAt).put("machines", JSONArray(snapshot.machineIds))
-            .put("machineNames", JSONObject(snapshot.machineNames))
-            .put("machineOs", JSONObject(snapshot.machineOs))
-            .put("machineSimulators", JSONObject(snapshot.machineSimulators))
-            .put("machineEmulators", JSONObject(snapshot.machineEmulators))
-            .put("machineCapabilities", CatalogJson.putMachineCapabilities(snapshot.machineCapabilities))
-            .put("pinSections", StatusViewJson.putPinSections(snapshot.pinSections))
-            .apply { snapshot.statusView?.let { put("statusView", StatusViewJson.putStatusView(it)) } }
-            .put("projects", JSONArray(snapshot.projects.map { CatalogJson.putProject(JSONObject().put("id", it.id).put("machineId", it.machineId).put("name", it.name).put("rootPath", it.rootPath), it) }))
-            .put("sessions", JSONArray(snapshot.sessions.map { CatalogJson.putSession(JSONObject().put("id", it.id).put("machineId", it.machineId).put("projectId", it.projectId).put("title", it.title).put("status", it.status).put("archived", it.archived).put("pinned", it.pinned).put("createdAt", it.createdAt), it) }))
-        val target = catalogFile(scope)
-        save(target, data)
-        // Bound disk use to eight recently updated workspace projections (<=64 MiB).
-        directory.listFiles()?.filter { it.name.endsWith(".json") && !it.name.startsWith("options-") && !it.name.startsWith("roles-") && !it.name.startsWith("branches-") && !it.name.startsWith("members-") && !it.name.startsWith("schedules-") && !it.name.startsWith("runconfig-") && !it.name.startsWith("settings-") && it != accountFile && it != target }
-            ?.sortedByDescending { it.lastModified() }?.drop(7)?.forEach { AtomicFile(it).delete() }
+        val file = databaseFile(scope)
+        val target = database?.takeIf { it.file == file && file.exists() } ?: CatalogDatabase(file)
+        target.write(scope, catalog)
+        database = target
+        AtomicFile(catalogFile(scope)).delete()
+        // Keep at most eight workspaces and 64 MiB of catalog files, newest first.
+        var bytes = file.length()
+        directory.listFiles()?.filter { it != file && catalogName.matches(it.name) }
+            ?.sortedByDescending { it.lastModified() }?.forEachIndexed { index, old ->
+                bytes += old.length()
+                if (index >= 7 || bytes > CatalogDatabase.MAX_BYTES) deleteCatalog(old)
+            }
         Unit
     }
-    override suspend fun clear() = io { check(!directory.exists() || directory.deleteRecursively()); Unit }
+    override suspend fun clear() = io {
+        database = null
+        check(!directory.exists() || directory.deleteRecursively())
+    }
     private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 }

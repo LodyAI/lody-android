@@ -47,7 +47,7 @@ class WebViewCloudRuntime internal constructor(
         data class HostReady(val capabilities: Set<String>) : DecodedMessage
         data object CapabilityMismatch : DecodedMessage
         data class Reply(val id: String, val error: String?, val value: Any?) : DecodedMessage
-        data object BridgeError : DecodedMessage
+        data class BridgeError(val reason: String) : DecodedMessage
         data object Ready : DecodedMessage
         data class Diagnostic(val stage: String, val stream: String?, val code: String?) : DecodedMessage
         data class SessionTrace(
@@ -59,10 +59,21 @@ class WebViewCloudRuntime internal constructor(
             val ageMs: Double?,
             val attempts: Double?,
         ) : DecodedMessage
-        data class Event(val synced: Boolean, val event: RuntimeEvent?) : DecodedMessage
+        data class Event(val event: RuntimeEvent) : DecodedMessage
+        data class Catalog(val result: CatalogDelta.Result) : DecodedMessage
         data object Invalid : DecodedMessage
     }
     private val chunks = ChunkAssembler()
+    private var catalog = CatalogDelta()
+    // Main thread only. A refresh object also fences its own asynchronous reply.
+    private sealed interface CatalogWait {
+        data object Deferred : CatalogWait
+        sealed class Pending(var deadline: Long) : CatalogWait { abstract val revision: Long? }
+        class Receiving(deadline: Long, override val revision: Long) : Pending(deadline)
+        class Refreshing(deadline: Long) : Pending(deadline) { override var revision: Long? = null }
+    }
+    private var catalogWait: CatalogWait? = null
+    private var catalogPausedAt: Long? = null
     private val eventListeners = linkedSetOf<(RuntimeEmission) -> Unit>()
     private val pending = linkedMapOf<String, Pending>()
     override var status = RuntimeStatus()
@@ -103,6 +114,16 @@ class WebViewCloudRuntime internal constructor(
             }
             if (synchronized(chunkLock) { chunks.expire(now) }) { recover("bridge_chunk_timeout"); return }
             if (!started || !active || tickGeneration != status.generation) return
+            val wait = catalogWait as? CatalogWait.Pending
+            if (wait != null && now >= wait.deadline) {
+                catalogWait = null
+                wait.revision?.let { revision ->
+                    val projection = catalog
+                    decoder.execute { projection.expire(revision) }
+                }
+                if (wait is CatalogWait.Refreshing) deliverEvent(RuntimeEvent.SyncFailed("catalog_refresh_timeout"))
+                else requestCatalogBaseline()
+            }
             if (health.timedOut(now)) {
                 recover("watchdog_timeout")
                 return
@@ -218,7 +239,8 @@ class WebViewCloudRuntime internal constructor(
                 if (data.length > 192 * 1024) { recover("bridge_message_too_large"); return@addWebMessageListener }
                 val receivedAt = SystemClock.elapsedRealtime()
                 if (ready) health.acknowledged(receivedAt)
-                decoder.execute { decodeFrame(generation, data, receivedAt) }
+                val projection = catalog
+                decoder.execute { decodeFrame(generation, data, receivedAt, projection) }
             }
             owned.loadUrl(url)
             handler.removeCallbacks(tick)
@@ -226,20 +248,24 @@ class WebViewCloudRuntime internal constructor(
         } catch (_: Exception) { fail("webview_unavailable") }
     }
     private fun denied() = WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(byteArrayOf()))
-    private fun decodeFrame(generation: Long, data: String, receivedAt: Long) {
+    private fun decodeFrame(generation: Long, data: String, receivedAt: Long, projection: CatalogDelta) {
         if (generation != chunksGeneration) return
         val decoded = try {
             val frame = JSONObject(data)
+            var length = data.length
             val message = if (frame.optString("type") == "bridgeChunk") {
                 val text = synchronized(chunkLock) {
                     if (generation != chunksGeneration) return
                     chunks.add(frame.getString("id"), frame.getInt("index"), frame.getInt("total"), frame.getString("data"), receivedAt)
                 } ?: return
+                length = text.length
                 JSONObject(text)
-            } else {
-                frame
+            } else frame
+            when (message.optString("type")) {
+                "catalogDelta", "synced" -> DecodedMessage.Catalog(projection.receive(message, length) ?: return)
+                "catalog" -> DecodedMessage.Catalog(CatalogDelta.Result.Gap)
+                else -> decodeMessage(message) ?: return
             }
-            decodeMessage(message)
         } catch (_: Exception) {
             DecodedMessage.Invalid
         }
@@ -249,7 +275,7 @@ class WebViewCloudRuntime internal constructor(
             deliverDecoded(decoded)
         }
     }
-    private fun decodeMessage(message: JSONObject): DecodedMessage = when (val type = message.optString("type")) {
+    private fun decodeMessage(message: JSONObject): DecodedMessage? = when (message.optString("type")) {
         "hostReady" -> try {
             DecodedMessage.HostReady(RuntimeProtocol.capabilities(message))
         } catch (_: Exception) {
@@ -260,7 +286,11 @@ class WebViewCloudRuntime internal constructor(
             error = if (message.has("error")) message.getString("error") else null,
             value = if (message.has("error")) null else message.opt("value"),
         )
-        "bridgeError" -> DecodedMessage.BridgeError
+        "bridgeError" -> DecodedMessage.BridgeError(when (message.optString("code")) {
+            "message_too_large" -> "bridge_message_too_large"
+            "duplicate_request" -> "bridge_duplicate_request"
+            else -> "bridge_transport_error"
+        })
         "ready" -> DecodedMessage.Ready
         "diagnostic" -> DecodedMessage.Diagnostic(
             stage = message.optString("stage"),
@@ -276,11 +306,53 @@ class WebViewCloudRuntime internal constructor(
             ageMs = (message.opt("ageMs") as? Number)?.toDouble(),
             attempts = (message.opt("attempts") as? Number)?.toDouble(),
         )
-        else -> DecodedMessage.Event(
-            synced = type == "synced",
-            event = RuntimeProtocol.event(message),
-        )
+        else -> RuntimeProtocol.event(message)?.let { DecodedMessage.Event(it) }
     }
+
+    private fun requestCatalogBaseline() {
+        if (!ready || catalogWait is CatalogWait.Refreshing) return
+        if (catalogWait != CatalogWait.Deferred) deliverEvent(RuntimeEvent.SyncFailed("catalog_revision_gap"))
+        if (!active) { catalogWait = CatalogWait.Deferred; return }
+        val wait = CatalogWait.Refreshing(SystemClock.elapsedRealtime() + CommandDeadline.QUERY.milliseconds)
+        catalogWait = wait
+        request("requestCatalog", deadline = CommandDeadline.QUERY) { result ->
+            if (catalogWait !== wait || result.isSuccess) return@request
+            catalogWait = if (active) null else CatalogWait.Deferred
+            if (active) deliverEvent(RuntimeEvent.SyncFailed("catalog_refresh_failed"))
+        }
+    }
+
+    private fun deliverCatalog(result: CatalogDelta.Result) {
+        when (result) {
+            is CatalogDelta.Result.Started -> when (val wait = catalogWait) {
+                is CatalogWait.Refreshing -> wait.revision = result.revision
+                CatalogWait.Deferred -> Unit
+                is CatalogWait.Receiving, null -> {
+                    val deadline = (catalogPausedAt ?: SystemClock.elapsedRealtime()) + CommandDeadline.QUERY.milliseconds
+                    catalogWait = CatalogWait.Receiving(deadline, result.revision)
+                }
+            }
+            CatalogDelta.Result.Gap -> requestCatalogBaseline()
+            CatalogDelta.Result.Limit -> deliverEvent(RuntimeEvent.SyncFailed("catalog_limit"))
+            is CatalogDelta.Result.Committed -> {
+                if (result.snapshot == null && catalogWait != null) return
+                catalogWait = null
+                result.snapshot?.let { deliverEvent(RuntimeEvent.CatalogUpdated(it)) }
+                deliverEvent(result.synced)
+            }
+        }
+    }
+
+    private fun deliverEvent(event: RuntimeEvent) {
+        if (event == RuntimeEvent.SyncFailed("catalog_limit")) catalogWait = null
+        if (event is RuntimeEvent.Synced) ConnectionTrace.mark("synced")
+        if (event is RuntimeEvent.Synced || event is RuntimeEvent.SyncFailed) health.endBootstrap("meta")
+        if (!ready) return
+        // Already posted catalog pairs survive suspension. Other events require an active consumer.
+        if (!active && event !is RuntimeEvent.CatalogUpdated && event !is RuntimeEvent.Synced && event !is RuntimeEvent.SyncFailed) return
+        eventListeners.toList().forEach { it(RuntimeEmission(status.generation, event)) }
+    }
+
     private fun deliverDecoded(decoded: DecodedMessage) {
         if (decoded is DecodedMessage.Invalid) {
             recover("invalid_bridge_message")
@@ -288,6 +360,7 @@ class WebViewCloudRuntime internal constructor(
         }
         if (ready) health.acknowledged(SystemClock.elapsedRealtime())
         when (decoded) {
+            is DecodedMessage.Catalog -> deliverCatalog(decoded.result)
             is DecodedMessage.HostReady -> {
                 if (ready) { fail("duplicate_host_ready"); return }
                 ready = true
@@ -301,7 +374,7 @@ class WebViewCloudRuntime internal constructor(
                 if (decoded.error != null) callback(Result.failure(RuntimeFailure(decoded.error)))
                 else callback(Result.success(decoded.value))
             }
-            DecodedMessage.BridgeError -> recover("bridge_transport_error")
+            is DecodedMessage.BridgeError -> recover(decoded.reason)
             DecodedMessage.Ready -> Unit
             is DecodedMessage.Diagnostic -> {
                 ConnectionTrace.diagnostic(
@@ -327,19 +400,7 @@ class WebViewCloudRuntime internal constructor(
                 }
             }
             is DecodedMessage.SessionTrace -> recordSessionTrace(decoded)
-            is DecodedMessage.Event -> {
-                if (decoded.synced) ConnectionTrace.mark("synced")
-                val event = decoded.event ?: return
-                if (decoded.synced || event is RuntimeEvent.SyncFailed) {
-                    health.endBootstrap("meta")
-                }
-                if (!ready) return
-                // A catalog already posted by JS may arrive after native suspension. Keep
-                // its revision pair: unchanged recovery can emit only `synced` later.
-                // Host requests and session events still require a foreground consumer.
-                if (!active && event !is RuntimeEvent.CatalogUpdated && event !is RuntimeEvent.Synced && event !is RuntimeEvent.SyncFailed) return
-                eventListeners.toList().forEach { it(RuntimeEmission(status.generation, event)) }
-            }
+            is DecodedMessage.Event -> deliverEvent(decoded.event)
             DecodedMessage.Invalid -> Unit
         }
     }
@@ -401,6 +462,7 @@ class WebViewCloudRuntime internal constructor(
             if (ready) request("setActive", JSONArray().put(false)) {}
             this.active = false
             val now = SystemClock.elapsedRealtime()
+            catalogPausedAt = now
             health.suspend(now)
             synchronized(chunkLock) { chunks.suspend(now) }
             handler.removeCallbacks(tick)
@@ -410,6 +472,8 @@ class WebViewCloudRuntime internal constructor(
         } else {
             this.active = true
             val now = SystemClock.elapsedRealtime()
+            catalogPausedAt?.let { start -> (catalogWait as? CatalogWait.Pending)?.let { it.deadline += now - start } }
+            catalogPausedAt = null
             health.resume(now)
             synchronized(chunkLock) { chunks.resume(now) }
             if (!started) return
@@ -418,6 +482,7 @@ class WebViewCloudRuntime internal constructor(
             val phase = if (ready) RuntimePhase.READY else RuntimePhase.STARTING
             publish(status.copy(phase = phase))
             if (ready) request("setActive", JSONArray().put(true)) {}
+            if (catalogWait == CatalogWait.Deferred) requestCatalogBaseline()
             handler.post(tick)
         }
     }
@@ -446,6 +511,9 @@ class WebViewCloudRuntime internal constructor(
         handler.removeCallbacks(tick)
         ready = false
         health.clearBootstrap()
+        catalog = CatalogDelta()
+        catalogWait = null
+        catalogPausedAt = null
         val nextGeneration = status.generation + 1
         synchronized(chunkLock) {
             chunksGeneration = nextGeneration

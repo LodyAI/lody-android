@@ -116,6 +116,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -609,10 +610,7 @@ fun ChatListScreen(
         selectedWorkspace != null && it.workspaceId == selectedWorkspace.id &&
             selectedWorkspace.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT
     }
-    val connectMachine = LocalMachinePairing.current
-    val onboardingPairing = if (inOnboardingTab && pairingScope != null && connectMachine != null) {
-        remember(pairingScope, connectMachine) { HomeOnboardingPairing() }
-    } else null
+    val onboardingPairing = LocalMachinePairing.current?.takeIf { it.scope == pairingScope }
     // Start on a loaded, empty catalog. An active flow stays visible when the new machine
     // enters the catalog, so registration feedback and another command remain available.
     val emptyCatalog = state.snapshot?.let { it.machineIds.isEmpty() && it.sessions.isEmpty() } == true
@@ -896,11 +894,9 @@ fun ChatListScreen(
                 )
             }
             showOnboarding -> {
-                if (onboardingPairing != null && pairingScope != null && connectMachine != null && onboardingPairing.running) {
-                    val attempt = onboardingPairing.attempt
-                    LaunchedEffect(onboardingPairing, attempt) {
-                        onboardingPairing.observe(attempt, connectMachine(pairingScope))
-                    }
+                DisposableEffect(onboardingPairing) {
+                    onboardingPairing?.enterGuide()
+                    onDispose { onboardingPairing?.leaveGuide() }
                 }
                 Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
                     HomeOnboarding(padding, onboardingPairing)

@@ -4,6 +4,7 @@
         <activity android:name="app.lody.android.diagnostics.MachinesProbeActivity" android:exported="true" android:windowSoftInputMode="adjustResize" />
         <activity android:name="app.lody.android.diagnostics.ProjectSettingsProbeActivity" android:exported="true" android:windowSoftInputMode="adjustResize" />
         <activity android:name="app.lody.android.diagnostics.RenameSessionProbeActivity" android:exported="true" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="app.lody.android.diagnostics.AutomationProbeActivity" android:exported="true" android:windowSoftInputMode="adjustResize" />
         <activity android:name="app.lody.android.diagnostics.ImageStatesProbeActivity" android:exported="true" />
         <activity android:name="app.lody.android.diagnostics.ComposerMotionProbeActivity" android:exported="true" android:windowSoftInputMode="adjustResize" />
         <activity android:name="app.lody.android.diagnostics.DiffProbeActivity" android:exported="true" />
@@ -12,6 +13,8 @@
         <activity android:name="app.lody.android.diagnostics.CloudProbeActivity" android:exported="true" />
         <activity android:name="app.lody.android.diagnostics.RuntimeDetailsActivity" android:exported="false" />
         <activity android:name="app.lody.android.diagnostics.ChatStreamProbeActivity" android:exported="true" android:label="Chat stream probe" android:windowSoftInputMode="adjustResize">
+        </activity>
+        <activity android:name="app.lody.android.diagnostics.ChatFindProbeActivity" android:exported="true" android:label="Chat find probe" android:windowSoftInputMode="adjustResize">
         </activity>
         <activity android:name="app.lody.android.diagnostics.SyntaxThemeProbeActivity" android:exported="true" android:label="Syntax themes">
         </activity>

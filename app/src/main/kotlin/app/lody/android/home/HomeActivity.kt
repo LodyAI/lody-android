@@ -695,7 +695,7 @@ class HomeActivity : ComponentActivity() {
                     LocalLodyWindowMetrics provides windowMetrics,
                     LocalLodyInspector provides activeInspectorController,
                     LocalCreateWorkspace provides openCreateWorkspace,
-                    LocalMachinePairing provides if (account.verified) app.machinePairing::connect else null,
+                    LocalMachinePairing provides if (account.verified) app.machinePairing.current else null,
                 ) {
                 Box(Modifier.fillMaxSize()) {
                     if (user == null) {
@@ -1466,6 +1466,10 @@ private fun chatContext(catalog: CatalogState, id: String, title: String, user: 
         agentConfigName = session?.agentConfigId?.let { config ->
             snapshot?.agentUsage?.get(session.machineId)?.configs?.firstOrNull { it.id == config }?.name?.ifBlank { null }
         },
+        quotaRecoverySupported = app.lody.android.chat.AutomationPresentation.isQuotaRecoverySupported(
+            session = session,
+            agentUsage = snapshot?.agentUsage.orEmpty(),
+        ),
         statusRow = snapshot?.let { ChatListModel.layoutRow(it, id) },
         parents = snapshot?.statusView?.parents.orEmpty(),
         pinPlaces = ChatListModel.pinPlaces(snapshot?.statusView?.team),

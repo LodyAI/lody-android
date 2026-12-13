@@ -243,6 +243,7 @@ internal class RoleEditorDraft(
             is ComposerRunConfigAction.ToggleFast -> setFastToggle(action.on, machineId)
             is ComposerRunConfigAction.PickOption -> setConfigOption(action.optionId, action.value, machineId)
             is ComposerRunConfigAction.ToggleOption -> setConfigOption(action.optionId, action.on, machineId)
+            ComposerRunConfigAction.RefreshAgent -> Unit
         }
     }
 

@@ -1,5 +1,6 @@
 package app.lody.android.catalog
 
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.platform.app.InstrumentationRegistry
 import app.lody.android.auth.*
 import app.lody.android.runtime.*
@@ -122,17 +123,43 @@ class CatalogStoreTest {
    reopened.clear(); assertNull(store.readContext()); assertNull(store.read(scope))
   } finally { store.clear() }
  }
- @Test fun corruptOrOversizedCacheIsDiscardedWithoutLosingAccount() = runBlocking {
+ @Test fun largeCatalogRestoresAndChangesOnlyInsertedRowsInOneTransaction() = runBlocking {
+  val store = AtomicCatalogStore(context, "catalog-rows")
+  try {
+   store.clear(); store.saveAccount(account)
+   val title = "x".repeat(2048)
+   val sessions = List(4500) { saved.snapshot.sessions.single().copy(id = "s$it", title = title) }
+   val full = saved.copy(snapshot = saved.snapshot.copy(sessions = sessions))
+   store.write(scope, full)
+   val file = File(context.noBackupFilesDir, "catalog-rows" + app.lody.android.BackendEnvironment.storageSuffix)
+    .listFiles()!!.single { it.extension == "sqlite" }
+   assertTrue(file.length() > 8L * 1024 * 1024)
+   val cold = AtomicCatalogStore(context, "catalog-rows")
+   assertEquals(full, cold.read(scope))
+   fun sql(statement: String) = SQLiteDatabase.openOrCreateDatabase(file, null).use { it.execSQL(statement) }
+   sql("""CREATE TRIGGER preserve_copy BEFORE INSERT ON catalog WHEN NEW.value LIKE '%"id":"s1"%'
+          BEGIN SELECT RAISE(ABORT, 'copy rewritten'); END""")
+   sql("CREATE TRIGGER reject_index BEFORE INSERT ON catalog WHEN NEW.id = 0 BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+   val next = saved.copy(snapshot = saved.snapshot.copy(revision = 101, sessions = listOf(sessions[1], sessions[0].copy(title = "changed"))))
+   assertTrue(runCatching { store.write(scope, next) }.isFailure)
+   assertEquals(full, cold.read(scope))
+   sql("DROP TRIGGER reject_index")
+   store.write(scope, next)
+   assertEquals(next, cold.read(scope))
+   store.saveAccount(account.copy(workspaces = emptyList()))
+   assertFalse(file.exists())
+  } finally { store.clear() }
+ }
+ @Test fun corruptCacheIsDiscardedWithoutLosingAccount() = runBlocking {
   val store = AtomicCatalogStore(context, "cache-corrupt")
   try {
    store.clear();store.saveAccount(account);store.write(scope,saved)
-   val files = File(context.noBackupFilesDir,"cache-corrupt").listFiles()!!.filter {it.name != "account.json"}
-   assertEquals(1,files.size)
-   files.single().writeText("not valid json")
+   val file = File(context.noBackupFilesDir, "cache-corrupt" + app.lody.android.BackendEnvironment.storageSuffix)
+    .listFiles()!!.single { it.extension == "sqlite" }
+   file.writeText("invalid database")
    assertNull(store.read(scope));assertEquals(account,store.readContext()!!.account)
    store.write(scope,saved)
-   files.single().outputStream().use {out -> repeat(9) {out.write(ByteArray(1024*1024))}}
-   assertNull(store.read(scope)); assertEquals(account,store.readContext()!!.account)
+   assertEquals(saved,store.read(scope))
   } finally {store.clear()}
  }
 }

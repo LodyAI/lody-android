@@ -46,7 +46,12 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import app.lody.android.LodyApplication
+import app.lody.android.cloud.CloudMachineDisplayInfo
+import app.lody.android.cloud.CloudMachineDisplayState
+import app.lody.android.cloud.CloudMachineFormatting
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -104,6 +109,11 @@ fun ScheduleEditorScreen(
     BackHandler(onBack = onClose)
     val colors = LodyTheme.colors
     val scope = rememberCoroutineScope()
+    val appContext = LocalContext.current.applicationContext
+    val cloudRepo = remember(appContext) { runCatching { (appContext as? LodyApplication)?.cloudMachines }.getOrNull() }
+    val cloudInfoMap by remember(cloudRepo, state.scope.workspaceId) {
+        cloudRepo?.observeDisplayInfo(state.scope.workspaceId) ?: kotlinx.coroutines.flow.emptyFlow()
+    }.collectAsState(initial = emptyMap())
     val failures = FailureTexts.current()
     // A new schedule's id is chosen once, so retrying its creation reuses it.
     val id = rememberSaveable { scheduleId ?: ScheduleForms.newId() }
@@ -159,6 +169,9 @@ fun ScheduleEditorScreen(
 
     fun write(action: String, draft: app.lody.android.runtime.ScheduleDraft? = null, done: () -> Unit = {}) {
         if (busy) return
+        if (action == "run") {
+            cloudRepo?.ensureAwakeForExplicitAction(state.scope, current?.machineId ?: form?.machineId)
+        }
         val request = ScheduleForms.request(action, id, draft, unknown)
         busy = true; error = null
         scope.launch {
@@ -253,7 +266,7 @@ fun ScheduleEditorScreen(
                 if (current?.scheduledMessage != true) {
                     EditorSection(stringResource(R.string.schedules_section_when)) { Timing(value, zone, zoneId, fields, edit) }
                     EditorSection(stringResource(R.string.schedules_section_run_with)) {
-                        Target(value, current, options, snapshot, state.list?.ownedMachineIds, fields, edit)
+                        Target(value, current, options, snapshot, state.list?.ownedMachineIds, cloudInfoMap, fields, edit)
                         Destination(value, fields, edit)
                     }
                 }
@@ -299,9 +312,25 @@ private fun EditorSection(title: String, content: @Composable ColumnScope.() -> 
 
 /** Computer, Agent, Model, Mode and Project; choices come from the live creation options. */
 @Composable
-private fun Target(form: ScheduleForm, item: ScheduleItem?, options: CreationOptions?, snapshot: CatalogSnapshot?, owned: Set<String>?, enabled: Boolean, edit: (ScheduleForm) -> Unit) {
+private fun Target(
+    form: ScheduleForm,
+    item: ScheduleItem?,
+    options: CreationOptions?,
+    snapshot: CatalogSnapshot?,
+    owned: Set<String>?,
+    cloudInfoMap: Map<String, CloudMachineDisplayInfo>,
+    enabled: Boolean,
+    edit: (ScheduleForm) -> Unit,
+) {
     val agents = options?.agents.orEmpty()
     val machineName = { machineId: String -> snapshot?.machineNames?.get(machineId) ?: item?.takeIf { it.machineId == machineId }?.machineName ?: machineId }
+    val machineChoiceLabel: @Composable (String) -> String = { machineId ->
+        val name = machineName(machineId)
+        val cloud = cloudInfoMap[machineId]
+        if (cloud != null && cloud.displayState != CloudMachineDisplayState.AWAKE) {
+            "$name · ${stringResource(CloudMachineFormatting.displayStateShortLabelRes(cloud.displayState))}"
+        } else name
+    }
     // A schedule runs only on its owner's computer; a stored computer that went away stays listed.
     val machines = (agents.map { it.machineId }.filter { owned?.contains(it) != false } + listOfNotNull(form.machineId)).distinct()
     val machineAgents = agents.filter { it.machineId == form.machineId }
@@ -311,7 +340,7 @@ private fun Target(form: ScheduleForm, item: ScheduleItem?, options: CreationOpt
     val choose = stringResource(R.string.schedules_choose)
     val default = stringResource(R.string.schedules_default)
     Group {
-        Choice(stringResource(R.string.schedules_computer), form.machineId?.let(machineName) ?: choose, machines.map { it to machineName(it) }, enabled) { machine ->
+        Choice(stringResource(R.string.schedules_computer), form.machineId?.let { machineChoiceLabel(it) } ?: choose, machines.map { it to machineChoiceLabel(it) }, enabled) { machine ->
             if (machine == form.machineId) return@Choice
             val first = agents.firstOrNull { it.machineId == machine }
             // A local project belongs to its computer; GitHub repositories run anywhere.

@@ -23,7 +23,7 @@ class SessionInfoBarTest {
         assertTrue(bar.hasDiff && bar.hasContext)
         assertEquals(2, bar.files)
         assertEquals(0, bar.added + bar.removed)
-        val stored = CatalogJson.putSession(JSONObject(), parsed)
+        val stored = CatalogJson.putSession(parsed)
         val restored = CatalogJson.session(session(), stored)
         assertEquals(2, restored.diffFiles)
         val mixed = SessionInfoBar.of(restored.copy(diffAdded = 3, diffRemoved = 1), "", false)
@@ -202,7 +202,7 @@ class SessionInfoBarTest {
             .put(JSONObject().put("url", "https://gitlab.com/a/b/-/merge_requests/3").put("reason", "unsupported"))
             .put(JSONObject().put("url", "https://github.com/a/b/pull/5").put("reason", "invented")))
         val parsed = CatalogJson.session(session(), raw)
-        val restored = CatalogJson.session(session(), CatalogJson.putSession(JSONObject(), parsed))
+        val restored = CatalogJson.session(session(), CatalogJson.putSession(parsed))
         assertEquals(parsed.pullRequestLinks, restored.pullRequestLinks)
         assertEquals(listOf("checking", "unsupported"), restored.pullRequestLinks.map { it.reason })
 
@@ -326,7 +326,7 @@ class SessionInfoBarTest {
             member("proto", "acme/proto").copy(depth = 1, submodule = true),
             member("docs", null, access = "link"),
         ))
-        val saved = CatalogJson.putSession(JSONObject(), group().copy(projectRun = run))
+        val saved = CatalogJson.putSession(group().copy(projectRun = run))
         val restored = CatalogJson.session(session(), JSONObject(saved.toString()))
         assertEquals(run, restored.projectRun)
         // A malformed member is skipped, never the session.

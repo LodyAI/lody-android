@@ -2,6 +2,7 @@
 // (Chrome 120+) and AbortSignal.timeout (Chrome 103+); the bundles target Chrome 100.
 import '../vendor/cloud-runtime/src/runtime/platform-fallbacks.ts';
 import './abort-signal-timeout.mjs';
+import {CatalogPublication} from '../vendor/cloud-runtime/src/runtime/catalog-publication.ts';
 import {contractBridge} from './contract-bridge.mjs';
 import '../vendor/cloud-runtime/src/runtime/index.ts';
 import {createCommands} from './create-commands.mjs';
@@ -64,9 +65,30 @@ globalThis.androidDispatch = createDispatcher(runtime, emit, {
   echo: value => value,
   delay: (ms, signal) => new Promise((resolve,reject)=>{const timer=setTimeout(()=>resolve(true),Math.min(ms,20000));signal.addEventListener('abort',()=>{clearTimeout(timer);reject(Error('cancelled'));},{once:true});}),
   large: count => '中文😀'.repeat(count),
+  requestCatalog: () => {
+    const channel = {catalogDeltas:true, emit:(type, payload)=>emit({type,...payload})};
+    new CatalogPublication().publish(channel,{projects:[],machineIds:['recovered'],sessions:[]},0,2);
+    return true;
+  },
+  largeCatalog: () => {
+    const title = '目录 😀'.repeat(120);
+    const sessions = Array.from({length:6500}, (_, index) => ({
+      id:'s'+index, machineId:'m', projectId:'p', title, status:'idle',
+      archived:false, pinned:false, createdAt:'2026-12-13',
+    }));
+    const catalog = {projects:[],machineIds:['m'],sessions};
+    const publication = new CatalogPublication();
+    const channel = {catalogDeltas:true, emit:(type, payload)=>emit({type,...payload})};
+    publication.publish(channel, catalog, 0, 2);
+    const changed = sessions.slice();
+    changed[1] = {...changed[1],title:'updated'};
+    changed.shift();
+    publication.publish(channel, {...catalog,sessions:changed}, 0, 2);
+    return new TextEncoder().encode(JSON.stringify(catalog)).byteLength;
+  },
   event: value => {emit(value);return true;},
   stall: () => { const end=performance.now()+12000; while(performance.now()<end){}; return true; },
   // Verifies the native navigation boundary without network credentials.
   navigate: () => { location.href='https://example.invalid/escape'; return true; },
 });
-emit({type:'hostReady', protocol:HOST_PROTOCOL, capabilities:[...CORE_CAPABILITIES,"creationOptions","createSession","sendText","compatibility","echo","delay","large","event","stall","navigate"]});
+emit({type:'hostReady', protocol:HOST_PROTOCOL, capabilities:[...CORE_CAPABILITIES,"creationOptions","createSession","sendText","compatibility","echo","delay","large","largeCatalog","requestCatalog","event","stall","navigate"]});

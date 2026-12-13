@@ -69,6 +69,12 @@ class CatalogRepositoryTest {
   store.failWrite=true
   old.source.emit(RuntimeEvent.CatalogUpdated(snapshot));old.source.emit(RuntimeEvent.Synced(50,1));runCurrent()
   assertEquals(ConnectionPhase.LIVE,repo.state.value.phase);assertTrue(repo.state.value.cacheFailure)
+  store.failWrite=false
+  old.source.emit(RuntimeEvent.Synced(50,1));runCurrent()
+  old.source.emit(RuntimeEvent.CatalogUpdated(snapshot.copy(revision=51)));old.source.emit(RuntimeEvent.Synced(51,1));runCurrent()
+  assertNull(store.values[key])
+  advanceTimeBy(15_000);runCurrent()
+  assertEquals(51L,store.values[key]?.snapshot?.revision);assertFalse(repo.state.value.cacheFailure)
   repo.select(user.workspaces[1]).join();runCurrent()
   old.source.emit(RuntimeEvent.CatalogUpdated(snapshot));old.source.emit(RuntimeEvent.Synced(50,1));runCurrent()
   assertEquals("Other",repo.state.value.workspace?.name);assertEquals(0,repo.state.value.projects)

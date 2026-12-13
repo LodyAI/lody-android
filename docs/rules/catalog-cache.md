@@ -4,11 +4,11 @@ Read before changing the catalog repository, its stores, persistence or connecti
 
 - `CatalogRepository` owns the selected workspace, one runtime subscription and the typed display projection. Pages observe its StateFlow; they never own a WebView or parse cache JSON.
 
-- `CatalogStore` / `AccountContextStore` are suspend ports. The current AtomicFile implementation stores bounded whole snapshots under noBackupFilesDir; a future database implementation can replace it when queries require it. No credentials, CRDT replicas, cursors or send intents belong in this cache.
+- `CatalogStore` / `AccountContextStore` are suspend ports. Keep account context in AtomicFile and each plaintext catalog in a scoped SQLite database under noBackupFilesDir. The IO worker reuses immutable rows by identity and advances its index only after the transaction commits. Use the same CatalogJson field mapping for the bridge, cache and Outbox. Keep required bridge fields strict and preserve the defaults for older Outbox entries. No credentials, CRDT replicas, cursors or send intents belong in this cache.
 
 - Cached account/workspace context is unverified. Grant requests require online account validation. Login switching, logout and credential revocation cancel owned work before clearing projections. Network failures retain cached display, never label it LIVE.
 
-- Only a matching catalog + synced event pair may persist. Stamp `RuntimeEmission.generation` at native receipt before buffering; never infer the origin generation at collection time. Revisions restart per generation. Preserve the confirmed sync or failure across same-generation suspension; READY alone cannot clear either. Catalog pairs already posted before suspension remain consumable, with PAUSED presentation until foreground resumes. Unchanged confirmed snapshots do not rewrite the cache unless a previous write failed.
+- Only a matching catalog + synced event pair may persist. Stamp `RuntimeEmission.generation` at native receipt before buffering; never infer the origin generation at collection time. Revisions restart per generation. Preserve the confirmed sync or failure across same-generation suspension; READY alone cannot clear either. Catalog pairs already posted before suspension remain consumable, with PAUSED presentation until foreground resumes. Unchanged confirmed snapshots do not rewrite the cache unless a previous write failed. Coalesce retries on the same schedule as ordinary updates.
 
 - Persist with a scope-owned conflated worker; disk latency must not backpressure cloud event delivery. Cancel and join the worker before clearing/switching its scope.
 

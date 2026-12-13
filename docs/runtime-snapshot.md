@@ -14,6 +14,10 @@ For Roost, snapshot the generated `src/runtime/upstream-roost.js` and the runtim
 licenses. Keep `vendor/upstream-roost/` and `scripts/build-upstream-roost.mjs` in
 the iOS package, where the iOS asset build verifies the generated module.
 
+The `incrementalCatalog` entry mirrors the companion iOS publisher, channel,
+contract and catalog-specific changes to the runtime entry and generated schema.
+Android consumes the same copy ranges and literal rows in its serial decoder.
+
 For an intentional update:
 
 1. Select and record a reviewed upstream commit. Export `packages/cloud-runtime` from the iOS submodule into a temporary directory using `git -C apps/mobile/ios archive <commit> packages/cloud-runtime` and omit the two Roost authoring paths above.
@@ -287,6 +291,10 @@ fallback and `shortcutCloud` host bridge removed.
 
 ## Previews
 
+The `directWebPreview` snapshot uses workspace RPC directly for web previews on
+`previewControl` v2 computers. Legacy computers, device control and stopping the
+server still require signed requests.
+
 The bridge forwards `sessionPreview`, `iosSimulatorControl` and `androidEmulatorControl` to the
 snapshot unchanged, with the verified identity, and answers the runtime's `shareRequest`
 `previewToken` host call through the native machine-proof broker
@@ -421,3 +429,7 @@ The `filePreviewMaxBytes5MiB` update at `2a66196f` ([lody-ios#366](https://githu
 The `agentRoleFullConfig` update at `41fa5728` ([lody-ios#381](https://github.com/LodyAI/lody-ios/pull/381)) mirrors `src/contract/settings.ts`, `src/models/agent-roles.ts`, `src/models/send.ts`, `src/protocol/agent-roles.ts`, `src/protocol/config-options.ts`, `src/runtime/agent-roles.ts`, `src/runtime/handlers/projects.ts`, `src/runtime/handlers/settings.ts`, and `src/runtime/role-settings.ts` verbatim—plus selective `isSensitiveOption` / shared catch-up / `targets`-only updates in `src/runtime/create-session.ts`, `src/runtime/handlers/context.ts`, and `src/runtime/handlers/proposals.ts`—from the companion `lody-ios` change: `AgentRoleSnapshot` exposes role-safe `capabilities` (filtering sensitive option keys during projection via `isSensitiveOption`) and live `onlineMachineIds`; `agentRoles` `save` accepts `targets` authoring (`machineId`, `agentConfigId`, `alias`, `runConfig`), writing v1 for single-target (dropping alias) and v2 for multi-target while preserving stored `memory` bindings and future fields, enforcing mention-slug uniqueness across name and aliases, and canonicalizing `runConfig` for conflict and no-op revision checks. Dependencies and licenses are unchanged.
 
 The `readFileChunkDownload` update ([lody-ios#384](https://github.com/LodyAI/lody-ios/pull/384)) mirrors `contract/runtime-contract.json`, `src/contract/files.ts`, `src/contract/methods.ts`, `src/runtime/files.ts`, and `src/runtime/handlers/content.ts` verbatim from `apps/mobile/ios/packages/cloud-runtime`, adding single-chunk `readFileChunk` (`file/download-chunk`, 512 KiB chunks with project-group `rootId` splitting, gated on machine `protocolCapabilities.fileDownload >= 1`) so native Kotlin can stream files larger than the `file/preview` ceiling directly to disk (up to 100 MiB) while staying well under the 8 MiB WebView bridge message limit. Dependencies and licenses are unchanged.
+
+The `forkToNewWorktree` update at `79da855e` ([lody-ios#390](https://github.com/LodyAI/lody-ios/pull/390)) mirrors `contract/runtime-contract.json`, `src/contract/sessions.ts`, and `src/runtime/fork-session.ts` verbatim—plus selective `flushPublish` and `forkSession` worktree hunks in `src/runtime/handlers/context.ts`, `src/runtime/handlers/sessions.ts`, and `src/runtime/index.ts`—from the companion `lody-ios` change: extends `forkSession` with `destination` (`shared` / `new_worktree`), `acknowledgeDirtySource`, `worktreeAvailable` on `ready`, `confirmation_required` (`source_worktree_dirty`) without locking `targetSessionId`, typed `worktree_unavailable` / `worktree_failed` rejections, `local-project/git-state` probing when local project `git` is absent from Machine Flock, async settlement racing `:meta` publication against `:s:<target>` `forkOperation` failure receipts, and synchronous `flushPublish` before resolving `created`. Dependencies and licenses are unchanged.
+
+The `sessionAutomationStatus` update mirrors `contract/runtime-contract.json`, `src/contract/{automation,methods,sharing}.ts`, `src/models/catalog.ts`, `src/protocol/catalog.ts`, `src/runtime/{automation,machine-control,preview,rpc-secret,archive-session}.ts`, and `src/runtime/handlers/{automation,context,sharing}.ts` verbatim—plus the `registerAutomation` and `clearMachineControlNonceCaches` hooks in `src/runtime/index.ts` and `src/runtime/handlers/lifecycle.ts`—from the companion `lody-ios` change: projects `SessionMeta.autoDelivery` onto catalog sessions and adds `sessionAutomation` (`list`, `settings`, `configure`, `cancel` over `machine/automation-control` + sealed/X-Wing `session/automation-control`, plaintext workspaces and `remoteAutomationControl >= 1` machines only). Android extends `contract-bridge.mjs`, `MachineRequestTokens.kt`, and `ReadOnlyCloudRuntime.kt` to broker `automationToken` against `${site}/api/session-automation/request-token` alongside `previewToken`, using the existing Machine RPC streams with no network-gate expansions. Dependencies and licenses are unchanged.

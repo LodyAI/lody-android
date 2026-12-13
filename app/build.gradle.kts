@@ -1,9 +1,57 @@
+import com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsExtension
+import com.google.gms.googleservices.GoogleServicesTask
 import java.io.File
 import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
+    alias(libs.plugins.google.services) apply false
+    alias(libs.plugins.firebase.crashlytics) apply false
+}
+
+val crashlytics = providers.gradleProperty("lody.crashlytics").orNull == "true"
+val firebaseOptions = listOf("APP_ID", "API_KEY", "PROJECT_ID", "SENDER_ID").associateWith {
+    providers.gradleProperty("LODY_FIREBASE_$it").getOrElse("")
+}
+if (crashlytics) {
+    require(firebaseOptions.values.all { it.isNotBlank() }) {
+        "Crashlytics requires all four LODY_FIREBASE_* client properties"
+    }
+    apply(plugin = "com.google.gms.google-services")
+    apply(plugin = "com.google.firebase.crashlytics")
+
+    // Share the exact same public client options as FCM. Do not stage the full CI secret.
+    val clientJson = groovy.json.JsonOutput.toJson(mapOf(
+        "project_info" to mapOf(
+            "project_id" to firebaseOptions.getValue("PROJECT_ID"),
+            "project_number" to firebaseOptions.getValue("SENDER_ID"),
+        ),
+        "client" to listOf(mapOf(
+            "client_info" to mapOf(
+                "mobilesdk_app_id" to firebaseOptions.getValue("APP_ID"),
+                "android_client_info" to mapOf("package_name" to "ai.lody.android"),
+            ),
+            "api_key" to listOf(mapOf("current_key" to firebaseOptions.getValue("API_KEY"))),
+        )),
+    ))
+    val clientFile = layout.buildDirectory.file("generated/firebase/release/google-services.json")
+    val writeClient = tasks.register("writeReleaseFirebaseClient") {
+        inputs.property("clientJson", clientJson)
+        outputs.file(clientFile)
+        doLast { clientFile.get().asFile.writeText(clientJson) }
+    }
+    androidComponents.onVariants { variant ->
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        tasks.named<GoogleServicesTask>("process${name}GoogleServices") {
+            if (variant.buildType == "release") {
+                dependsOn(writeClient)
+                googleServicesJsonFiles.set(clientFile.map { listOf(it.asFile) })
+            } else {
+                enabled = false
+            }
+        }
+    }
 }
 
 // Android Studio starts Gradle from the GUI session, whose PATH may omit Homebrew or nvm.
@@ -76,8 +124,8 @@ android {
         versionName = mobileVersionName
         buildConfigField("String", "ONESIGNAL_APP_ID", "\"${providers.gradleProperty("LODY_ONESIGNAL_APP_ID").getOrElse("930dcd5c-3534-46aa-805d-f279f008f80b")}\"")
         // Public Firebase client options, never a service-account key.
-        for (key in listOf("APP_ID", "API_KEY", "PROJECT_ID", "SENDER_ID")) {
-            buildConfigField("String", "FIREBASE_$key", "\"${providers.gradleProperty("LODY_FIREBASE_$key").getOrElse("")}\"")
+        for ((key, value) in firebaseOptions) {
+            buildConfigField("String", "FIREBASE_$key", groovy.json.JsonOutput.toJson(value))
         }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -108,6 +156,12 @@ android {
             if (hasAndroidSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
+            if (crashlytics) {
+                configure<CrashlyticsExtension> {
+                    nativeSymbolUploadEnabled = true
+                    unstrippedNativeLibsDir = file("src/main/jniLibs")
+                }
+            }
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -119,6 +173,10 @@ android {
     }
 
     sourceSets {
+        for (type in buildTypes) {
+            val adapter = if (type.name == "release" && crashlytics) "crashlytics" else "noCrashlytics"
+            getByName(type.name).kotlin.directories.add("src/$adapter/kotlin")
+        }
         getByName("main") {
             kotlin.directories.add("build/generated/uniffi/kotlin")
         }
@@ -138,6 +196,9 @@ dependencies {
     implementation(libs.browser)
     implementation(libs.onesignal)
     implementation(libs.firebase.messaging)
+    if (crashlytics) {
+        releaseImplementation(libs.firebase.crashlytics.ndk)
+    }
     implementation(libs.okhttp)
     testImplementation(libs.okhttp.mockwebserver)
     implementation(libs.coil.compose)

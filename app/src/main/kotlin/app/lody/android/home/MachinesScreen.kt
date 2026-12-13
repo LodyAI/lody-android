@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,8 +83,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.lody.android.R
+import app.lody.android.LodyApplication
 import app.lody.android.auth.Workspace
 import app.lody.android.auth.WorkspaceContentMode
+import app.lody.android.cloud.CloudMachineDisplayInfo
+import app.lody.android.cloud.CloudMachineDisplayState
+import app.lody.android.cloud.CloudMachineFormatting
+import app.lody.android.cloud.CloudMachinesRepository
 import app.lody.android.chat.pageHeaderFade
 import app.lody.android.designsystem.LocalLodyBackdrop
 import app.lody.android.designsystem.LocalLodyGlassPage
@@ -133,9 +139,9 @@ private sealed interface PingState {
 }
 
 /**
- * Settings › Machines: a headerless two-group list (mine, then teammates'), a hero-led detail with
- * only the rows the user can act on, and Rename / Folders / Agents. All floating chrome uses
- * `LodyGlass` over a live screen backdrop. Cloud machines never appear.
+ * Settings › Machines: a headerless two-group list (mine, then teammates'/workspace cloud machines),
+ * a hero-led detail with only the rows the user can act on (including Cloud Compute wake/sleep),
+ * and Rename / Folders / Agents. All floating chrome uses `LodyGlass` over a live screen backdrop.
  */
 @Composable
 internal fun MachinesScreen(
@@ -146,6 +152,7 @@ internal fun MachinesScreen(
     onBack: () -> Unit,
 ) {
     val encrypted = workspace?.contentMode == WorkspaceContentMode.E2EE
+    val allowCloud = workspace?.contentMode == WorkspaceContentMode.PLAINTEXT
     val tasks = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
@@ -158,8 +165,20 @@ internal fun MachinesScreen(
     var route by remember(scope, encrypted) { mutableStateOf<MachineRoute>(MachineRoute.List) }
     var renameDirty by remember(scope, encrypted) { mutableStateOf(false) }
     var requestVersion by remember(scope, encrypted) { mutableIntStateOf(0) }
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val cloudRepo = remember(appContext) { runCatching { (appContext as? LodyApplication)?.cloudMachines }.getOrNull() }
+    val cloudInfoMap by remember(cloudRepo, scope?.workspaceId, allowCloud) {
+        val wsId = scope?.workspaceId
+        if (allowCloud && cloudRepo != null && !wsId.isNullOrEmpty()) {
+            cloudRepo.observeDisplayInfo(wsId)
+        } else {
+            kotlinx.coroutines.flow.emptyFlow()
+        }
+    }.collectAsState(initial = emptyMap())
 
-    val resolved = remember(snapshot) { snapshot?.let(MachinesProjection::resolve).orEmpty() }
+    val resolved = remember(snapshot, cloudInfoMap, allowCloud) {
+        snapshot?.let { MachinesProjection.resolve(it, cloudInfoMap, allowCloud = allowCloud) }.orEmpty()
+    }
 
     fun refresh(userInitiated: Boolean = false) {
         if (service == null || scope == null) {
@@ -179,6 +198,24 @@ internal fun MachinesScreen(
                 live = true
                 failed = false
                 cache?.writeSettings(scope, "machines", MachinesSnapshotJson.encode(loaded))
+                if (allowCloud && cloudRepo != null) {
+                    if (loaded.presenceLive) {
+                        cloudRepo.updateRealOnlineMachineIds(
+                            scope.workspaceId,
+                            loaded.machines.filter { it.online }.mapTo(linkedSetOf()) { it.id },
+                        )
+                    }
+                    tasks.launch {
+                        try {
+                            cloudRepo.refresh(scope, force = userInitiated)
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 if (requestVersion != version) return@launch
                 failed = true
@@ -268,6 +305,7 @@ internal fun MachinesScreen(
                     live = live,
                     service = service!!,
                     scope = scope!!,
+                    cloudRepo = cloudRepo,
                     snackbar = snackbar,
                     onBack = { route = MachineRoute.List },
                     onRename = { route = MachineRoute.Rename(target.id) },
@@ -564,15 +602,28 @@ private fun LazyListScope.machineGroups(groups: MachineGroups, onOpen: (String) 
 @Composable
 private fun MachineListRow(machine: ResolvedMachine, onClick: () -> Unit) {
     val colors = LodyTheme.colors
-    val owner = if (machine.isOwn) null else machine.ownerDisplayName ?: stringResource(R.string.machines_owner_unknown)
-    val presence = presenceWord(machine.presence)
+    val owner = if (machine.isOwn || machine.isCloud) null else machine.ownerDisplayName ?: stringResource(R.string.machines_owner_unknown)
+    val cloudSubtitle = if (machine.isCloud) {
+        machine.cloud?.let { info ->
+            val stateLabel = if (info.displayState == CloudMachineDisplayState.PROVISIONING) {
+                stringResource(CloudMachineFormatting.provisionStageLabelRes(info.provisionStage))
+            } else {
+                stringResource(CloudMachineFormatting.displayStateShortLabelRes(info.displayState))
+            }
+            "${stringResource(CloudMachineFormatting.shapeCompactLabelRes(info.shape))} · $stateLabel"
+        } ?: stringResource(R.string.cloud_machines_badge_label)
+    } else null
+    val subtitle = cloudSubtitle ?: owner
+    val presence = if (machine.isCloud && machine.cloud != null) {
+        stringResource(CloudMachineFormatting.displayStateShortLabelRes(machine.cloud.displayState))
+    } else presenceWord(machine.presence)
     val privateWord = stringResource(R.string.machines_private)
-    val label = listOfNotNull(machine.displayName, owner, presence, privateWord.takeIf { machine.isPrivate }).joinToString(", ")
+    val label = listOfNotNull(machine.displayName, subtitle, presence, privateWord.takeIf { machine.isPrivate }).joinToString(", ")
     Row(
         Modifier
             .padding(horizontal = LodySpacing.lg)
             .fillMaxWidth()
-            .heightIn(min = if (owner == null) LodySize.controlLg else LodySize.listRowTwoLine)
+            .heightIn(min = if (subtitle == null) LodySize.controlLg else LodySize.listRowTwoLine)
             .testTag("machine:${machine.id}")
             .semantics(mergeDescendants = true) { contentDescription = label }
             .clickable(role = Role.Button, onClick = onClick)
@@ -589,9 +640,9 @@ private fun MachineListRow(machine: ResolvedMachine, onClick: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (owner != null) {
+            if (subtitle != null) {
                 Text(
-                    owner,
+                    subtitle,
                     style = LodyTheme.typography.footnote,
                     color = colors.textSecondary,
                     maxLines = 1,
@@ -694,6 +745,7 @@ private fun MachineDetailPage(
     live: Boolean,
     service: MachinesService,
     scope: RuntimeScope,
+    cloudRepo: CloudMachinesRepository?,
     snackbar: SnackbarHostState,
     onBack: () -> Unit,
     onRename: () -> Unit,
@@ -703,9 +755,14 @@ private fun MachineDetailPage(
     onRemoved: () -> Unit,
 ) {
     val colors = LodyTheme.colors
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val tasks = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val permissions = MachinePermissions.resolve(machine, snapshot, live)
+    val activeCloud = if (!snapshot.encrypted && machine.isCloud) machine.cloud else null
+    var cloudBusy by remember(machine.id) { mutableStateOf(false) }
+    val wakeFailedFallback = stringResource(R.string.cloud_machines_compute_wake_failed)
+    val sleepFailedFallback = stringResource(R.string.cloud_machines_compute_sleep_failed)
 
     var menuOpen by remember { mutableStateOf(false) }
     var ping by remember(machine.id) { mutableStateOf<PingState>(PingState.Idle) }
@@ -784,6 +841,141 @@ private fun MachineDetailPage(
         ) {
             item(key = "hero") {
                 MachineHero(machine, onClick = onRename.takeIf { permissions.canRename })
+            }
+
+            if (activeCloud != null) item(key = "cloud-compute") {
+                val powerText = if (activeCloud.displayState == CloudMachineDisplayState.PROVISIONING) {
+                    stringResource(CloudMachineFormatting.provisionStageLabelRes(activeCloud.provisionStage))
+                } else {
+                    stringResource(CloudMachineFormatting.displayStateLabelRes(activeCloud.displayState))
+                }
+                val specText = stringResource(CloudMachineFormatting.shapeLabelRes(activeCloud.shape))
+                val regionText = CloudMachineFormatting.regionDisplayLabel(activeCloud.region)
+                val sanitizedError = if (activeCloud.displayState == CloudMachineDisplayState.ERROR) {
+                    activeCloud.sanitizedLastError(stringResource(R.string.cloud_machines_compute_error_fallback))
+                } else null
+                val wakingState = activeCloud.displayState == CloudMachineDisplayState.WAKING
+
+                Column {
+                    Text(
+                        stringResource(R.string.cloud_machines_compute_title),
+                        style = LodyTheme.typography.footnote,
+                        color = colors.textTertiary,
+                        modifier = Modifier
+                            .padding(horizontal = LodyLayout.screenPaddingX, vertical = LodySpacing.xs)
+                            .semantics { heading() },
+                    )
+                    SettingsGroup {
+                        MachineLine(
+                            title = stringResource(R.string.cloud_machines_compute_power_state_label),
+                            icon = if (activeCloud.displayState == CloudMachineDisplayState.ASLEEP || activeCloud.displayState == CloudMachineDisplayState.STOPPING) {
+                                LodyIcons.Moon
+                            } else {
+                                LodyIcons.Activity
+                            },
+                            subtitle = powerText,
+                            tint = if (activeCloud.displayState == CloudMachineDisplayState.ERROR) colors.warningDefault else null,
+                            chevron = false,
+                        )
+                        MachineLine(
+                            title = stringResource(R.string.cloud_machines_compute_spec_label),
+                            icon = LodyIcons.Cpu,
+                            chevron = false,
+                            trailing = {
+                                Text(specText, style = LodyTheme.typography.body, color = colors.textSecondary)
+                            },
+                        )
+                        if (regionText != null) {
+                            MachineLine(
+                                title = stringResource(R.string.cloud_machines_region_label),
+                                icon = LodyIcons.Compass,
+                                chevron = false,
+                                trailing = {
+                                    Text(regionText, style = LodyTheme.typography.body, color = colors.textSecondary)
+                                },
+                            )
+                        }
+                        if (sanitizedError != null) {
+                            MachineLine(
+                                title = stringResource(R.string.cloud_machines_power_state_error),
+                                icon = LodyIcons.Alert,
+                                tint = colors.warningDefault,
+                                subtitle = sanitizedError,
+                                chevron = false,
+                            )
+                        }
+                        if (activeCloud.isWakeable || wakingState) {
+                            val canWakeNow = activeCloud.isWakeable && !cloudBusy && !busy
+                            MachineLine(
+                                title = stringResource(
+                                    if (wakingState) R.string.cloud_machines_waking_indicator else R.string.cloud_machines_compute_wake_action,
+                                ),
+                                icon = LodyIcons.Play,
+                                tint = if (canWakeNow) colors.accentFg else colors.textTertiary,
+                                enabled = canWakeNow,
+                                chevron = false,
+                                modifier = Modifier.testTag("machine-cloud-wake"),
+                                onClick = {
+                                    if (cloudRepo == null) return@MachineLine
+                                    cloudBusy = true
+                                    tasks.launch {
+                                        try {
+                                            cloudRepo.wakeManually(scope, machine.id)
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
+                                        } catch (error: Throwable) {
+                                            snackbar.showSnackbar(
+                                                CloudMachineFormatting.mapOperationError(error, resources, wakeFailedFallback),
+                                            )
+                                        } finally {
+                                            cloudBusy = false
+                                        }
+                                    }
+                                },
+                                trailing = {
+                                    if (cloudBusy || wakingState) SmallSpinner()
+                                },
+                            )
+                        }
+                        if (live && activeCloud.displayState == CloudMachineDisplayState.AWAKE && snapshot.overlay.isWorkspaceAdmin) {
+                            val canSleepNow = !cloudBusy && !busy
+                            MachineLine(
+                                title = stringResource(R.string.cloud_machines_compute_sleep_action),
+                                icon = LodyIcons.Moon,
+                                tint = if (canSleepNow) colors.textPrimary else colors.textTertiary,
+                                enabled = canSleepNow,
+                                chevron = false,
+                                modifier = Modifier.testTag("machine-cloud-sleep"),
+                                onClick = {
+                                    if (cloudRepo == null) return@MachineLine
+                                    cloudBusy = true
+                                    tasks.launch {
+                                        try {
+                                            cloudRepo.sleepNow(scope, machine.id)
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
+                                        } catch (error: Throwable) {
+                                            snackbar.showSnackbar(
+                                                CloudMachineFormatting.mapOperationError(error, resources, sleepFailedFallback),
+                                            )
+                                        } finally {
+                                            cloudBusy = false
+                                        }
+                                    }
+                                },
+                                trailing = {
+                                    if (cloudBusy) SmallSpinner()
+                                },
+                            )
+                        }
+                    }
+                    Text(
+                        stringResource(R.string.cloud_machines_compute_auto_sleep_note),
+                        style = LodyTheme.typography.footnote,
+                        color = colors.textSecondary,
+                        modifier = Modifier.padding(horizontal = LodyLayout.screenPaddingX, vertical = LodySpacing.sm),
+                    )
+                }
             }
 
             if (permissions.canShare) item(key = "share") {
@@ -939,9 +1131,25 @@ private fun MachineDetailPage(
 @Composable
 private fun MachineHero(machine: ResolvedMachine, onClick: (() -> Unit)?) {
     val colors = LodyTheme.colors
-    val owner = if (machine.isOwn) null else machine.ownerDisplayName ?: stringResource(R.string.machines_owner_unknown)
-    val secondary = listOfNotNull(owner, machine.systemLine.takeIf { it.isNotBlank() }).joinToString(" · ")
-    val presence = presenceWord(machine.presence)
+    val owner = if (machine.isOwn || machine.isCloud) null else machine.ownerDisplayName ?: stringResource(R.string.machines_owner_unknown)
+    val cloudDetail = if (machine.isCloud) {
+        machine.cloud?.let { info ->
+            val stateLabel = if (info.displayState == CloudMachineDisplayState.PROVISIONING) {
+                stringResource(CloudMachineFormatting.provisionStageLabelRes(info.provisionStage))
+            } else {
+                stringResource(CloudMachineFormatting.displayStateShortLabelRes(info.displayState))
+            }
+            listOfNotNull(
+                stringResource(CloudMachineFormatting.shapeLabelRes(info.shape)),
+                stateLabel,
+                CloudMachineFormatting.regionDisplayLabel(info.region),
+            ).joinToString(" · ")
+        } ?: stringResource(R.string.cloud_machines_badge_label)
+    } else null
+    val secondary = cloudDetail ?: listOfNotNull(owner, machine.systemLine.takeIf { it.isNotBlank() }).joinToString(" · ")
+    val presence = if (machine.isCloud && machine.cloud != null) {
+        stringResource(CloudMachineFormatting.displayStateShortLabelRes(machine.cloud.displayState))
+    } else presenceWord(machine.presence)
     val renameLabel = stringResource(R.string.machines_rename)
     Row(
         Modifier
@@ -963,10 +1171,15 @@ private fun MachineHero(machine: ResolvedMachine, onClick: (() -> Unit)?) {
                 Modifier.fillMaxSize().clip(RoundedCornerShape(LodyRadius.lg)).background(colors.fillSecondary),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(machineGlyph(machine.osKind), null, Modifier.size(LodyIconSize.xl), tint = colors.textSecondary)
+                Icon(
+                    if (machine.isCloud) LodyIcons.Cloud else machineGlyph(machine.osKind),
+                    null,
+                    Modifier.size(LodyIconSize.xl),
+                    tint = colors.textSecondary,
+                )
             }
-            StatusDot(
-                machine.presence,
+            CloudAwareStatusDot(
+                machine = machine,
                 size = LodyIconSize.xs,
                 ring = LodyStroke.focus,
                 modifier = Modifier.align(Alignment.BottomEnd).offset(LodySpacing.xs, LodySpacing.xs),
@@ -1319,14 +1532,49 @@ private fun SmallSpinner() {
 @Composable
 private fun MachineGlyph(machine: ResolvedMachine) {
     Box(Modifier.size(LodyIconSize.md)) {
-        Icon(machineGlyph(machine.osKind), null, Modifier.fillMaxSize(), tint = LodyTheme.colors.textSecondary)
-        StatusDot(
-            machine.presence,
+        Icon(
+            if (machine.isCloud) LodyIcons.Cloud else machineGlyph(machine.osKind),
+            null,
+            Modifier.fillMaxSize(),
+            tint = LodyTheme.colors.textSecondary,
+        )
+        CloudAwareStatusDot(
+            machine = machine,
             size = LodySize.dot,
             ring = LodyStroke.strong,
             modifier = Modifier.align(Alignment.BottomEnd).offset(LodySpacing.xxs, LodySpacing.xxs),
         )
     }
+}
+
+@Composable
+private fun CloudAwareStatusDot(
+    machine: ResolvedMachine,
+    size: Dp,
+    ring: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val cloudState = machine.cloud?.displayState
+    if (cloudState == null) {
+        StatusDot(machine.presence, size = size, ring = ring, modifier = modifier)
+        return
+    }
+    val fill = when (cloudState) {
+        CloudMachineDisplayState.AWAKE -> LodyTheme.colors.successDefault
+        CloudMachineDisplayState.WAKING,
+        CloudMachineDisplayState.UPDATING_SPEC,
+        CloudMachineDisplayState.PROVISIONING -> LodyTheme.colors.accentDefault
+        CloudMachineDisplayState.ERROR -> LodyTheme.colors.warningDefault
+        CloudMachineDisplayState.ASLEEP,
+        CloudMachineDisplayState.STOPPING -> LodyTheme.colors.iconTertiary
+    }
+    Box(
+        modifier
+            .size(size + ring * 2)
+            .background(LodyTheme.colors.bgBase, CircleShape)
+            .padding(ring)
+            .background(fill, CircleShape),
+    )
 }
 
 /** Green online, grey offline, nothing when presence is unknown; ringed in the page colour so it reads on the glyph. */

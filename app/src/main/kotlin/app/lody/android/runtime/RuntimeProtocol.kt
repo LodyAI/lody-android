@@ -17,6 +17,12 @@ internal object RuntimeProtocol {
         require(result.size <= 128 && result.all { it.length <= 80 })
         return result
     }
+    fun synced(message: JSONObject): RuntimeEvent.Synced {
+        val count = message.nonnegative("streams")
+        require(count <= Int.MAX_VALUE)
+        return RuntimeEvent.Synced(message.nonnegative("revision"), count.toInt())
+    }
+
     fun event(message: JSONObject): RuntimeEvent? = when (val eventType = message.getString("type")) {
         "agentProvidersChanged" -> RuntimeEvent.ProvidersChanged(message.getString("machineId"))
         "agentRolesChanged" -> RuntimeEvent.RolesChanged
@@ -24,7 +30,7 @@ internal object RuntimeProtocol {
         "agentProviderRefreshProgress" -> RuntimeEvent.ProviderRefreshProgress(message.getString("machineId"), message.getString("id"),
             message.optString("modelName").ifBlank { message.getString("modelId") }, message.getInt("index"), message.getInt("total"))
         "agentProviderOperationProgress" -> RuntimeEvent.ProviderProgress(message.getString("machineId"), message.getString("id"), message.getString("status"), (message.opt("percent") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 100f))
-        "machinePresence" -> RuntimeEvent.CreationChanged(message.optString("presence"))
+        "machinePresence" -> RuntimeEvent.PresenceUpdated(parseMachinePresence(message.optString("presence")))
         "creationOptionsChanged" -> RuntimeEvent.CreationChanged()
         "session", "sessionCache" -> {
             val envelope = JSONObject(message.getString("session"))
@@ -303,19 +309,13 @@ internal object RuntimeProtocol {
         }
         "catalog" -> {
             val catalog = JSONObject(message.get("catalog") as String)
-            val projects = catalog.getJSONArray("projects").objects().map {
-                CatalogJson.project(CatalogProject(it.text("id"), it.text("machineId"), it.text("name"), it.text("rootPath")), it)
-            }
-            val sessions = catalog.getJSONArray("sessions").objects().map {
-                CatalogJson.session(CatalogSession(it.text("id"), it.text("machineId"), it.text("projectId"), it.text("title"), it.text("status"), it.get("archived") as Boolean, it.get("pinned") as Boolean, it.text("createdAt")), it)
-            }
-            RuntimeEvent.CatalogUpdated(CatalogSnapshot(message.nonnegative("revision"), projects, sessions, strings(catalog.getJSONArray("machineIds")), CatalogJson.machineNames(catalog), CatalogJson.machineOs(catalog), ProviderUsageJson.parse(catalog), CatalogJson.machineSimulators(catalog), CatalogJson.machineEmulators(catalog), CatalogJson.machineCapabilities(catalog),
-                StatusViewJson.statusView(catalog.optJSONObject("statusView")), StatusViewJson.pinSections(catalog.optJSONArray("pinSections"))))
+            RuntimeEvent.CatalogUpdated(CatalogJson.snapshot(
+                message.nonnegative("revision"), catalog,
+                catalog.getJSONArray("projects").objects().map(CatalogJson::project),
+                catalog.getJSONArray("sessions").objects().map(CatalogJson::session),
+            ))
         }
-        "synced" -> {
-            val count = message.nonnegative("streams"); require(count <= Int.MAX_VALUE)
-            RuntimeEvent.Synced(message.nonnegative("revision"), count.toInt())
-        }
+        "synced" -> synced(message)
         "syncError" -> {
             val reason = message.optString("reason")
             RuntimeEvent.SyncFailed(if (reason in setOf("catalog_limit", "stream_closed", "stalled_cursor", "network_or_auth")) reason else "sync_failed")
@@ -731,7 +731,7 @@ internal object RuntimeProtocol {
         )
     }
     private fun JSONObject.text(key: String) = get(key) as String
-    private fun JSONObject.nonnegative(key: String): Long {
+    fun JSONObject.nonnegative(key: String): Long {
         val value = get(key)
         require(value is Int || value is Long)
         return (value as Number).toLong().also { require(it >= 0) }
@@ -778,9 +778,53 @@ internal object RuntimeProtocol {
 
     /** Decodes upstream `forkSession` responses into the closed [ForkSessionResult] domain type. */
     fun forkSession(json: JSONObject?): ForkSessionResult = when (json?.optString("state")) {
-        "ready" -> ForkSessionResult.Ready
+        "ready" -> ForkSessionResult.Ready(worktreeAvailable = json.optBoolean("worktreeAvailable", false))
         "created" -> ForkSessionResult.Created
+        "confirmation_required" -> {
+            val reason = ForkConfirmationReason.fromWire(json.optString("reason").takeIf { it.isNotEmpty() })
+            if (reason != null) ForkSessionResult.ConfirmationRequired(reason) else ForkSessionResult.Unknown
+        }
         "rejected" -> ForkSessionResult.Rejected(ForkRejectReason.fromWire(json.optString("reason").takeIf { it.isNotEmpty() }))
         else -> ForkSessionResult.Unknown
     }
+
+    internal fun parseMachinePresence(raw: String): MachinePresenceInfo {
+        if (raw.isBlank()) return MachinePresenceInfo()
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return MachinePresenceInfo()
+        val live = json.optString("state") == "live"
+        val online = if (live) {
+            val arr = json.optJSONArray("onlineMachineIds")
+            if (arr != null) (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }.toSet() else emptySet()
+        } else {
+            emptySet()
+        }
+        val resources = buildMap {
+            if (!live) return@buildMap
+            val map = json.optJSONObject("machineResources") ?: return@buildMap
+            for (machineId in map.keys()) {
+                val entry = map.optJSONObject(machineId) ?: continue
+                val cp = entry.opt("cp").toNonNegativeInt() ?: continue
+                val cc = entry.opt("cc").toPositiveInt() ?: continue
+                val mu = entry.opt("mu").toNonNegativeInt() ?: continue
+                val mt = entry.opt("mt").toPositiveInt() ?: continue
+                val rawDf = entry.opt("df").takeUnless { it == null || it == JSONObject.NULL }
+                val rawDt = entry.opt("dt").takeUnless { it == null || it == JSONObject.NULL }
+                if ((rawDf == null) != (rawDt == null)) continue
+                val df = rawDf?.toNonNegativeInt()
+                val dt = rawDt?.toPositiveInt()
+                if (rawDf != null && (df == null || dt == null)) continue
+                put(machineId, MachineResources(cp = cp, cc = cc, mu = mu, mt = mt, df = df, dt = dt))
+            }
+        }
+        return MachinePresenceInfo(live = live, onlineMachineIds = online, machineResources = resources)
+    }
+
+    private fun Any?.toNonNegativeInt(): Int? {
+        val number = this as? Number ?: return null
+        val doubleValue = number.toDouble()
+        if (!doubleValue.isFinite() || doubleValue < 0.0 || doubleValue % 1.0 != 0.0) return null
+        return doubleValue.toInt()
+    }
+
+    private fun Any?.toPositiveInt(): Int? = toNonNegativeInt()?.takeIf { it >= 1 }
 }

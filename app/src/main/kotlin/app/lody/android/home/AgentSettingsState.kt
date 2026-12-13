@@ -36,6 +36,14 @@ class RuntimeAgentProviderService(private val owner: RuntimeOwner) : AgentProvid
     }
 }
 
+internal data class ProviderRowActions(
+    val refreshVisible: Boolean,
+    val refreshEnabled: Boolean,
+    val refreshing: Boolean,
+    val menuVisible: Boolean,
+    val menuEnabled: Boolean,
+)
+
 /** One screen/scope owns reads; writes are never replayed, and stale display never grants editing. */
 internal class AgentSettingsState(private val service: AgentProviderService, private val scope: RuntimeScope) {
     private val operations = Mutex()
@@ -52,8 +60,10 @@ internal class AgentSettingsState(private val service: AgentProviderService, pri
         if (progress.id == refreshing) refreshProgress = progress
     }
     /** Refreshes one provider through every model, then reads the list again. Never replayed. */
-    suspend fun refreshModels(provider: AgentProvider): Boolean {
-        if (busy || !live || !canManage(snapshot?.machines?.find { it.id == provider.machineId })) return false
+    var readyCloudIds: Set<String> = emptySet()
+
+    suspend fun refreshModels(provider: AgentProvider, readyCloudIds: Set<String> = this.readyCloudIds): Boolean {
+        if (busy || !live || !canManage(snapshot?.machines?.find { it.id == provider.machineId }, readyCloudIds)) return false
         if (!operations.tryLock()) return false
         busy = true; error = null; authRequired = false
         refreshing = provider.id; refreshProgress = null
@@ -77,9 +87,28 @@ internal class AgentSettingsState(private val service: AgentProviderService, pri
         catch (_: Exception) { live = false; error = "provider_load_failed" }
         finally { busy = false }
     }
-    fun canManage(machine: ProviderMachine?) = live && !busy && machine?.canManage == true
+    fun rowActions(
+        machine: ProviderMachine?,
+        provider: AgentProvider,
+        readyCloudIds: Set<String> = this.readyCloudIds,
+    ): ProviderRowActions {
+        val idle = refreshing == null
+        val manageable = machine != null && !machine.readOnly && (machine.online || machine.id in readyCloudIds)
+        val refreshVisible = live && manageable && !provider.readOnly && !provider.needsReview
+        val menuVisible = live && manageable && machine?.agentBlock == null && !provider.readOnly
+        return ProviderRowActions(
+            refreshVisible = refreshVisible,
+            refreshEnabled = refreshVisible && idle,
+            refreshing = refreshing == provider.id,
+            menuVisible = menuVisible,
+            menuEnabled = menuVisible && idle,
+        )
+    }
+    fun canManage(machine: ProviderMachine?, readyCloudIds: Set<String> = this.readyCloudIds) =
+        live && !busy && machine != null && !machine.readOnly && (machine.online || machine.id in readyCloudIds)
     /** Adding, editing and removing Agents or their setups; the machine may refuse these though it is online. */
-    fun canChange(machine: ProviderMachine?) = live && !busy && machine?.canChange == true
+    fun canChange(machine: ProviderMachine?, readyCloudIds: Set<String> = this.readyCloudIds) =
+        canManage(machine, readyCloudIds) && machine?.agentBlock == null
     suspend fun perform(action: ProviderAction): Boolean {
         if (busy || !live || action == ProviderAction.List) return false
         val machineId = when (action) {

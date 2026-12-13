@@ -140,9 +140,19 @@ class ChatRepository(
         sourceSessionId: String,
         sourceTurnId: String,
         targetSessionId: String? = null,
+        destination: ForkDestination = ForkDestination.Shared,
+        acknowledgeDirtySource: Boolean = false,
     ): ForkSessionResult =
         owner.use(scope) {
-            (it.execute(RuntimeCommand.ForkSession(sourceSessionId, sourceTurnId, targetSessionId)) as RuntimeResult.ForkSession).value
+            (it.execute(
+                RuntimeCommand.ForkSession(
+                    sourceSessionId = sourceSessionId,
+                    sourceTurnId = sourceTurnId,
+                    targetSessionId = targetSessionId,
+                    destination = destination,
+                    acknowledgeDirtySource = acknowledgeDirtySource,
+                )
+            ) as RuntimeResult.ForkSession).value
         }
 
     /** Archives or unarchives a conversation; a write, never retried. */
@@ -213,6 +223,10 @@ class ChatRepository(
 
     suspend fun setTabClosed(scope: RuntimeScope, id: String, closed: Boolean) {
         owner.use(scope) { it.execute(RuntimeCommand.SetTabClosed(id, closed)) }
+    }
+
+    suspend fun setCollaborationStopped(scope: RuntimeScope, id: String, stopped: Boolean) {
+        owner.use(scope) { it.execute(RuntimeCommand.SetCollaborationStopped(id, stopped)) }
     }
 
     suspend fun createTab(scope: RuntimeScope, parentId: String, id: String, title: String): CreationReceipt =
@@ -357,6 +371,14 @@ class ChatRepository(
     /** One iOS Simulator / Android Emulator lifecycle call for the session; start and stop are never retried. */
     suspend fun deviceControl(scope: RuntimeScope, platform: DevicePlatform, sessionId: String, command: DeviceCommand): DeviceControlReply =
         owner.use(scope) { (it.execute(RuntimeCommand.DeviceControl(platform, sessionId, command)) as RuntimeResult.Device).value }
+
+    /** Remote automation read or mutation for a plaintext session (list / settings / configure / cancel). */
+    suspend fun sessionAutomation(
+        scope: RuntimeScope,
+        sessionId: String,
+        command: SessionAutomationCommand,
+    ): SessionAutomationReply =
+        owner.use(scope) { (it.execute(RuntimeCommand.SessionAutomation(sessionId, command)) as RuntimeResult.Automation).value }
 
     /** Stops the running turn; never retried (a lost reply is reported, not replayed). */
     suspend fun stop(scope: RuntimeScope, sessionId: String, machineId: String, turnId: String) {

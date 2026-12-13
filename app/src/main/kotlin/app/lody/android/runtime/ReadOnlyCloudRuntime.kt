@@ -141,23 +141,24 @@ internal class ReadOnlyCloudRuntime(
             }
         }
     }
-    /** Delivers the scoped preview proof to the current generation. */
+    /** Delivers a scoped machine control proof (preview or automation) to the current generation. */
     private fun mint(request: RuntimeEvent.MachineTokenRequested, generation: Long) {
         val tokens = machineRequestTokens
         lifetime?.launch {
             val intent = runCatching { JSONObject(request.intent) }.getOrNull()
-            val value = if (tokens == null || request.operation != "previewToken" || intent == null || intent.optString("workspaceId") != scope.workspaceId) {
+            val operation = MachineTokenOperation.fromWire(request.operation)
+            val value = if (tokens == null || operation == null || intent == null || intent.optString("workspaceId") != scope.workspaceId) {
                 null
             } else {
                 val reply = withTimeoutOrNull(55_000L) {
-                    try { Result.success(tokens.mint(scope, request.operation, intent)) }
+                    try { Result.success(tokens.mint(scope, operation, intent)) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (error: Exception) { Result.failure(error) }
                 }
                 when (val minted = reply?.getOrNull()) {
-                    is String -> JSONObject().put("value", minted)
-                    is Int -> JSONObject().put("value", JSONObject().put("status", minted))
-                    else -> null
+                    is MachineTokenResult.Token -> JSONObject().put("value", minted.value)
+                    is MachineTokenResult.Refused -> JSONObject().put("value", JSONObject().put("status", minted.status))
+                    null -> null
                 }
             }
             if (state.value.generation != generation) return@launch

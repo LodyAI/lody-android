@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,6 +38,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.lody.android.R
 import app.lody.android.designsystem.*
+import app.lody.android.runtime.BrowserPreviewReply
 import app.lody.android.runtime.DevicePlatform
 import app.lody.android.runtime.PreviewDevice
 import kotlinx.coroutines.launch
@@ -123,7 +125,10 @@ private fun PreviewDisconnectButton(
 @Composable
 internal fun BrowserPreviewPage(
     label: String,
-    entry: PreviewCache.BrowserEntry,
+    entry: PreviewCache.BrowserEntry?,
+    failure: BrowserPreviewReply?,
+    onRetry: () -> Unit,
+    onInsert: (() -> Unit)?,
     stopping: Boolean,
     canStopProcess: Boolean = false,
     onRegenerate: () -> Unit,
@@ -133,10 +138,32 @@ internal fun BrowserPreviewPage(
 ) {
     val context = LocalContext.current
     val colors = LodyTheme.colors
-    val title = entry.title.ifBlank { label }
-    val status = entry.linkStatus
-
     FullScreenPage(onClose) {
+        if (entry == null) {
+            PageBar(stringResource(R.string.preview_browser), label, onClose) {}
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (failure == null) {
+                    Waiting(stringResource(R.string.preview_phase_connecting))
+                } else {
+                    val stopped = RemotePreviewPolicy.isBrowserServerStoppedError(failure.error)
+                    val message = when {
+                        !stopped -> previewErrorText(failure.error, failure.message)
+                        label.isBlank() -> stringResource(R.string.preview_browser_empty_message)
+                        else -> stringResource(R.string.preview_browser_stopped_message, label)
+                    }
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(LodySpacing.xl), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(message, style = LodyTheme.typography.body, color = colors.textSecondary)
+                        TextButton(onClick = onRetry) { Text(stringResource(R.string.chat_retry)) }
+                        if (stopped && onInsert != null) {
+                            TextButton(onClick = onInsert) { Text(stringResource(R.string.preview_browser_empty_insert)) }
+                        }
+                    }
+                }
+            }
+            return@FullScreenPage
+        }
+        val title = entry.title.ifBlank { label }
+        val status = entry.linkStatus
         PageBar(title, label.takeIf { it != title }, onClose) {
             if (status == BrowserLinkStatus.NEEDS_REGENERATE) {
                 IconButton(onClick = onRegenerate) { Icon(LodyIcons.Refresh, stringResource(R.string.preview_link_regenerate), tint = colors.accentFg, modifier = Modifier.size(LodyIconSize.md)) }

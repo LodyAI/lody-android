@@ -9,6 +9,8 @@ import androidx.webkit.WebViewCompat
 import app.lody.android.diagnostics.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -70,11 +72,41 @@ class RuntimeOwnerDeviceTest {
         val value = runtime.call("large", JSONArray().put(180_000), CommandDeadline.QUERY)
         assertTrue("Large Unicode reply differs", value == "中文😀".repeat(180_000))
         assertEquals(emptySet<String>(), (runtime.execute(RuntimeCommand.InspectSchema) as RuntimeResult.Schema).machineIds)
-        val event = CoroutineScope(currentCoroutineContext()).async(start = CoroutineStart.UNDISPATCHED) { withTimeout(5000) { runtime.events.first() } }
-        // Upstream emits a JSON STRING in catalog, not a nested object.
-        val catalog = """{"projects":[],"sessions":[],"machineIds":["machine-fixture"]}"""
-        runtime.call("event", JSONArray().put(JSONObject().put("type", "catalog").put("revision", 7).put("catalog", catalog)))
-        assertEquals(RuntimeEvent.CatalogUpdated(CatalogSnapshot(7, emptyList(), emptyList(), listOf("machine-fixture"))), event.await().event)
+    }
+    @Test fun missingCatalogBaseRequestsFreshRowsOnTheSameRuntime() = runtimeTest { runtime ->
+        val generation = runtime.state.value.generation
+        val events = CoroutineScope(currentCoroutineContext()).async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(15_000) { runtime.events.take(3).toList() }
+        }
+        val orphan = JSONObject("""{"type":"catalogDelta","revision":6,"baseRevision":5,"index":0,"total":1,"table":"sessions","runs":[]}""")
+        runtime.call("event", JSONArray().put(orphan))
+        val (failure, catalog, synced) = events.await()
+        assertEquals(RuntimeEvent.SyncFailed("catalog_revision_gap"), failure.event)
+        assertEquals(listOf("recovered"), (catalog.event as RuntimeEvent.CatalogUpdated).snapshot.machineIds)
+        assertEquals(RuntimeEvent.Synced(1, 2), synced.event)
+        assertEquals(generation, runtime.state.value.generation)
+    }
+
+    @Test fun largeCatalogArrivesCompleteBeforeSyncWithoutRestart() = runtimeTest { runtime ->
+        val generation = runtime.state.value.generation
+        val events = CoroutineScope(currentCoroutineContext()).async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(30_000) { runtime.events.take(4).toList() }
+        }
+        val bytes = runtime.call("largeCatalog", deadline = CommandDeadline.QUERY) as Number
+        assertTrue(bytes.toLong() > 8 * 1024 * 1024)
+        val (catalog, synced, changed, nextSync) = events.await()
+        val snapshot = (catalog.event as RuntimeEvent.CatalogUpdated).snapshot
+        assertEquals(1L, snapshot.revision)
+        assertEquals(6500, snapshot.sessions.size)
+        assertEquals("s6499", snapshot.sessions.last().id)
+        assertEquals("目录 😀".repeat(120), snapshot.sessions.last().title)
+        assertEquals(RuntimeEvent.Synced(1, 2), synced.event)
+        val next = (changed.event as RuntimeEvent.CatalogUpdated).snapshot
+        assertEquals(6499, next.sessions.size)
+        assertEquals("updated", next.sessions.first().title)
+        assertSame(snapshot.sessions.last(), next.sessions.last())
+        assertEquals(RuntimeEvent.Synced(2, 2), nextSync.event)
+        assertEquals(generation, runtime.state.value.generation)
     }
     @Test fun sessionProjectionCrossesTheActualWebViewBridge() = runtimeTest { runtime ->
         val event = CoroutineScope(currentCoroutineContext()).async(start = CoroutineStart.UNDISPATCHED) {
@@ -98,11 +130,11 @@ class RuntimeOwnerDeviceTest {
     @Test fun partialBridgeMessageSurvivesBackgroundSuspension() = runtimeTest { runtime ->
         val received = CoroutineScope(currentCoroutineContext()).async(start = CoroutineStart.UNDISPATCHED) { withTimeout(15_000) { runtime.events.first() } }
         fun chunk(index: Int, data: String) = JSONArray().put(JSONObject().put("type", "bridgeChunk").put("id", "background-fixture").put("index", index).put("total", 2).put("data", data))
-        runtime.call("event", chunk(0, """{"type":"synced","revision":1,"""))
+        runtime.call("event", chunk(0, """{"type":"agentRoles"""))
         val generation = runtime.state.value.generation
         runtime.setActive(false); delay(6000); runtime.setActive(true)
-        runtime.call("event", chunk(1, """"streams":1}"""))
-        assertEquals(RuntimeEvent.Synced(1,1), received.await().event)
+        runtime.call("event", chunk(1, """Changed"}"""))
+        assertEquals(RuntimeEvent.RolesChanged, received.await().event)
         assertEquals(generation, runtime.state.value.generation)
     }
     @Test fun queryDeadlineAllowsWorkBeyondControlDeadline() = runtimeTest { runtime ->

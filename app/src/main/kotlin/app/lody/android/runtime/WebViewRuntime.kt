@@ -65,7 +65,13 @@ open class WebViewRuntime internal constructor(
                 .put("action", if (command.targetSessionId == null) "read" else "send")
                 .put("sourceSessionId", command.sourceSessionId)
                 .put("sourceTurnId", command.sourceTurnId)
-                .apply { command.targetSessionId?.let { put("targetSessionId", it) } }
+                .apply {
+                    command.targetSessionId?.let {
+                        put("targetSessionId", it)
+                        put("destination", command.destination.wire)
+                        if (command.acknowledgeDirtySource) put("acknowledgeDirtySource", true)
+                    }
+                }
             val value = call("messageAction", JSONArray().put("fork").put(payload), CommandDeadline.WRITE) as? JSONObject
             RuntimeResult.ForkSession(RuntimeProtocol.forkSession(value))
         }
@@ -77,6 +83,10 @@ open class WebViewRuntime internal constructor(
         }
         is RuntimeCommand.SetTabClosed -> {
             call("setTabClosed", JSONArray().put(command.id).put(command.closed), CommandDeadline.WRITE)
+            RuntimeResult.Accepted
+        }
+        is RuntimeCommand.SetCollaborationStopped -> {
+            call("setCollaborationStopped", JSONArray().put(command.id).put(command.stopped), CommandDeadline.WRITE)
             RuntimeResult.Accepted
         }
         is RuntimeCommand.UnlinkPullRequest -> {
@@ -434,6 +444,11 @@ open class WebViewRuntime internal constructor(
             val args = JSONArray().put(command.sessionId).put(PreviewJson.command(command.platform, command.command))
             val value = call(command.platform.method, args, CommandDeadline.DEVICE_CONTROL)
             RuntimeResult.Device(PreviewJson.reply(command.platform, value as? JSONObject ?: JSONObject()))
+        }
+        is RuntimeCommand.SessionAutomation -> {
+            val args = JSONArray().put(command.sessionId).put(AutomationJson.command(command.command))
+            val value = call("sessionAutomation", args, CommandDeadline.QUERY)
+            RuntimeResult.Automation(AutomationJson.reply(value as? JSONObject ?: JSONObject()))
         }
         RuntimeCommand.Ping -> RuntimeResult.Pong(call("ping") as? Boolean ?: throw RuntimeException(runtimeFault("invalid_ping_reply")))
         RuntimeCommand.InspectSchema -> {

@@ -219,13 +219,14 @@ test('stopping a catalog during transport recovery prevents late publication and
 
 test('healthy metadata publishes with missing or failed machine streams and keeps their last known projects',async()=>{
  const {transform}=await import('esbuild');
- const start=source.indexOf('let revision =');
+ const {CatalogPublication}=await import('../vendor/cloud-runtime/src/runtime/catalog-publication.ts');
+ const start=source.indexOf('let lastPublishedAt =');
  const js=(await transform(source.slice(start,source.indexOf('\nfunction watch(',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
  const events=[], tasks=[];
  const meta={projects:[{id:'meta-project',name:'Meta'}],sessions:[{id:'s',createdAt:'2026-01-01'}],machineIds:['good','bad','pending']};
  const catalogs=new Map([['meta',meta],['good',{projects:[{id:'good-project',name:'Good'}]}],['bad',{projects:[{id:'cached-project',name:'Cached'}]}]]);
  const unhealthy=new Set(['bad']);
- const context={setTimeout:task=>{tasks.push(task);return tasks.length;},catalogs,unhealthy,watchers:new Map(),machineReplicas:new Map(),state:{knownProjects:[],pinSections:{sections:[],loaded:false},presence:idlePresence()},gitRepos:new Map(),
+ const context={publication:new CatalogPublication(),setTimeout:task=>{tasks.push(task);return tasks.length;},catalogs,unhealthy,watchers:new Map(),machineReplicas:new Map(),state:{knownProjects:[],pinSections:{sections:[],loaded:false},presence:idlePresence()},gitRepos:new Map(),
   // Before metadata the Status view has no sources, so publication carries no layout.
   statusSources:()=>undefined,catalogStatusView:()=>undefined,statusViewNextChangeAt:()=>null,scheduleStatusRefresh(){},
   // The change signature includes the clock calibration, so a new offset republishes.

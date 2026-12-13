@@ -58,7 +58,7 @@ export function createCommands(runtime, sendTurn, identity, machineRpc) {
    let scope, agent, capability, role;
    try {
     scope=identity();
-    const available=await options(parentSessionId || group!==undefined?undefined:input.projectId);
+    const available=await options(parentSessionId || group!==undefined?undefined:input.projectId, undefined, true);
     agent=available.agents.find(a=>a.id===input.agentConfigId && a.machineId===input.machineId);
     if(!agent)throw Error('agent_unavailable');
     capability=available.capabilities.find(c=>c.machineId===agent.machineId && c.agentConfigId===agent.id) ?? available.capabilities.find(c=>c.machineId===agent.machineId && !c.agentConfigId && c.cliType===agent.cliType && c.agentType===agent.agentType);
@@ -192,7 +192,7 @@ export function createCommands(runtime, sendTurn, identity, machineRpc) {
     choice[field]=input[key];
    }
    if(input.switchAgentConfigId!==undefined) {
-    const target=(await options(null)).agents.find(a=>a.id===input.switchAgentConfigId && a.machineId===input.machineId && a.cliType===input.cliType && a.agentType===input.agentType);
+    const target=(await options(null, undefined, true)).agents.find(a=>a.id===input.switchAgentConfigId && a.machineId===input.machineId && a.cliType===input.cliType && a.agentType===input.agentType);
     if(!target)return {state:'not_sent',reason:'session_not_ready'};
     choice.switchAgentConfigId=target.id;
    }

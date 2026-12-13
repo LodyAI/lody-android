@@ -33,7 +33,10 @@ class AgentSettingsProbeActivity : ComponentActivity() {
             ProviderCatalogEntry("custom", "Custom", "custom", "custom"),
         ))
         var authentication: ProviderAuthState? = null
+        val refresh = ProviderRefreshFixture()
         val service = object : AgentProviderService {
+            override fun refreshProgress(scope: RuntimeScope) = refresh.progress
+            override suspend fun refreshModels(scope: RuntimeScope, machineId: String, id: String) = refresh.run(machineId, id)
             override suspend fun operation(scope: RuntimeScope, machineId: String, id: String?, action: String, cliType: String?, agentType: String?) = ProviderOperation(action, true,
                 if (action.startsWith("binary")) "installed" else null, if (action == "pi-extension-scan") listOf(ProviderChoice("/synthetic/extension", "Fixture extension")) else emptyList(), "1.0-fixture", null, null, null)
             override suspend fun detail(scope: RuntimeScope, machineId: String, id: String) = ProviderDetail(id, machineId, "fixture-revision", "Synthetic provider", listOf("EXAMPLE_TOKEN"), emptyMap(), emptyMap(), emptyList(), emptyMap(), null, null,
