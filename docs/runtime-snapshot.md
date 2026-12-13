@@ -43,7 +43,7 @@ vendors the shared Lody layout, planner and golden vectors under
 those copies. `runtime/contract/fixtures.json` `catalogStatusView` is the snapshot's
 synthetic `catalog-status-view.json`, the Kotlin golden catalog; a test keeps them equal.
 The desktop-parity refresh (PROVENANCE `statusViewDesktopParity`: lody-ios `36f4b8b2` and
-`1de65de0`, Lody `bc8c09e09`) nests rows by the shared `resolveStatusViewParentRowId`
+`1de65de0`, Lody `266d50695`) nests rows by the shared `resolveStatusViewParentRowId`
 (`parentConversationId`, an explicit `null` detaching, else the opener), publishes the result
 as `statusView.parents` for native families and sub-conversation counts, marks
 seven-day-quiet rows `idle` without settling them, and adds `setParentConversation`

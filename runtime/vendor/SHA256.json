@@ -67,7 +67,7 @@
   "src/protocol/conversation-share-image.ts": "6c1cbb7ff58920c6d9c6f1ef0cb0529e6e7ceffbd8e8f3a0c34f91476bd2ad07",
   "src/protocol/lody-shared/ids.ts": "bf483ab8b5656971a85f12dd075dbe0fa2296dafd0e1e2cd0fbc838ff150705c",
   "src/protocol/lody-shared/pinned-sections.ts": "f358398b13acb207ebb05bc6600deb4df868630c941f5847cd139c1ae3a50e6c",
-  "src/protocol/lody-shared/provenance.json": "9172fa8c40ec4b4e3fe9f6281a65f8a230f0decee99ceab395d24a981c856d60",
+  "src/protocol/lody-shared/provenance.json": "aad8c9fc3ba070fcfea3c97d1e256d62b97a4640b510f74202ecf62fa929174f",
   "src/protocol/lody-shared/README.md": "9e6e3d22a263bb0817696a37f7ff81c36a5924228937dc0283289698e7704c30",
   "src/protocol/lody-shared/session-link-schemes.d.mts": "23352fd6652dbe23c7ca06db55998ec635dc33d67bc3270b654088e8073761b0",
   "src/protocol/lody-shared/session-link-schemes.mjs": "eb6656c51dc26f2eb2f726ca4f40d96ce4783405020dc75a79bbf6baaf421db4",
