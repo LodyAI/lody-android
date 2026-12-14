@@ -1675,26 +1675,78 @@ internal fun buildCodeHighlights(
     isDark: Boolean,
     theme: SyntaxTheme?,
 ): AnnotatedString {
-    val syntaxLanguage = language?.trim()?.takeIf { it.isNotEmpty() }?.let { SyntaxLanguage.getByName(it) }
-    val highlights = Highlights.Builder()
-        .theme(theme ?: SyntaxThemes.atom(isDark))
-        .code(code)
-        .let { if (syntaxLanguage != null) it.language(syntaxLanguage) else it }
-        .build()
-        .getHighlights()
+    val name = language?.trim().orEmpty()
+    val syntaxLanguage = if (name.equals("golang", ignoreCase = true)) SyntaxLanguage.GO
+        else SyntaxLanguage.getByName(name) ?: SyntaxLanguage.DEFAULT
+    val palette = theme ?: SyntaxThemes.atom(isDark)
+    fun style(rgb: Int) = SpanStyle(color = Color(rgb).copy(alpha = 1f))
     return buildAnnotatedString {
         append(code)
+        val source = if (syntaxLanguage == SyntaxLanguage.GO) {
+            highlightGoLiteralsAndComments(code, style(palette.string), style(palette.comment), style(palette.multilineComment))
+        } else code
+        val highlights = Highlights.Builder()
+            .theme(palette)
+            .code(source)
+            .language(syntaxLanguage)
+            .build()
+            .getHighlights()
         for (highlight in highlights) {
             val start = highlight.location.start.coerceIn(0, code.length)
             val end = highlight.location.end.coerceIn(start, code.length)
             if (end <= start) continue
             val spanStyle = when (highlight) {
-                is ColorHighlight -> SpanStyle(color = Color(highlight.rgb).copy(alpha = 1f))
+                is ColorHighlight -> style(highlight.rgb)
                 is BoldHighlight -> SpanStyle(fontWeight = FontWeight.Bold)
             }
             addStyle(style = spanStyle, start = start, end = end)
         }
     }
+}
+
+// Highlights finds comments before strings in every language, so '#' hides its closing
+// quote and the next rune can turn intervening Go code into a string. Scan in source
+// order, leaving equal-width blanks for the library's keyword and operator passes.
+internal fun AnnotatedString.Builder.highlightGoLiteralsAndComments(
+    code: String,
+    literal: SpanStyle,
+    lineComment: SpanStyle,
+    blockComment: SpanStyle,
+): String {
+    val masked = code.toCharArray()
+    var i = 0
+    while (i < code.length) {
+        val start = i
+        val first = code[i++]
+        val style = when {
+            first == '/' && code.getOrNull(i) == '/' -> {
+                while (i < code.length && code[i] != '\n' && code[i] != '\r') i++
+                lineComment
+            }
+            first == '/' && code.getOrNull(i) == '*' -> {
+                val close = code.indexOf("*/", i + 1)
+                i = if (close < 0) code.length else close + 2
+                blockComment
+            }
+            first == '`' -> {
+                val close = code.indexOf('`', i)
+                i = if (close < 0) code.length else close + 1
+                literal
+            }
+            first == '\'' || first == '"' -> {
+                while (i < code.length && code[i] != '\n' && code[i] != '\r') {
+                    val ch = code[i++]
+                    if (ch == first) break
+                    if (ch == '\\' && i < code.length && code[i] != '\n' && code[i] != '\r') i++
+                }
+                literal
+            }
+            else -> continue
+        }
+        addStyle(style, start, i)
+        masked.fill(' ', start, i)
+    }
+    return masked.concatToString()
 }
 
 @Composable

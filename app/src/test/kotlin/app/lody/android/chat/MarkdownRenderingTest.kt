@@ -1,6 +1,9 @@
 package app.lody.android.chat
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
 import java.io.File
@@ -32,6 +35,49 @@ class MarkdownRenderingTest {
             findFirst(child, type)?.let { return it }
         }
         return null
+    }
+
+    @Test
+    fun goFenceKeepsQuotedCommentMarkersSeparateFromFollowingCode() {
+        val code = """
+            if marker == '#' {
+                continue
+            }
+            if marker != '.' {
+                return "https://example.org/#section"
+            }
+            // don't parse '#'
+            quote := '\'' /* " */
+            raw := `first
+            // second`
+            for item := range items {
+        """.trimIndent()
+        val fence = requireNotNull(ChatMarkdownStore.parseBlock("```go\n$code\n```").codeFence)
+        val literal = SpanStyle(color = Color.Green)
+        val lineComment = SpanStyle(color = Color.Gray)
+        val blockComment = SpanStyle(color = Color.Blue)
+        val builder = AnnotatedString.Builder().apply { append(fence.code) }
+        val source = builder.highlightGoLiteralsAndComments(fence.code, literal, lineComment, blockComment)
+        val rendered = builder.toAnnotatedString()
+
+        assertEquals(code, rendered.text)
+        assertEquals(
+            listOf(
+                "'#'" to literal,
+                "'.'" to literal,
+                "\"https://example.org/#section\"" to literal,
+                "// don't parse '#'" to lineComment,
+                "'\\''" to literal,
+                "/* \" */" to blockComment,
+                "`first\n// second`" to literal,
+            ),
+            rendered.spanStyles.map { code.substring(it.start, it.end) to it.item },
+        )
+        // The keyword pass must see the original offsets and no quotes or comment markers.
+        assertEquals(code.length, source.length)
+        assertEquals(code.indexOf("continue"), source.indexOf("continue"))
+        assertEquals(code.indexOf("range"), source.indexOf("range"))
+        assertFalse(source.any { it in "'\"`#/" })
     }
 
     @Test
