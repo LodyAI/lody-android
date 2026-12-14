@@ -49,7 +49,7 @@ test('the Kotlin Later countdown table is what the shared formatter returns',asy
 // The runtime's projection: parents, unread, idle and the parent write, as desktop resolves them.
 const {Flock}=await import('@loro-dev/flock-wasm/base64');
 const {projectRows}=await import('../vendor/cloud-runtime/src/protocol/catalog.ts');
-const {catalogStatusView,statusViewState}=await import('../vendor/cloud-runtime/src/runtime/status-view.ts');
+const {catalogStatusView,sessionPermissions,statusViewState}=await import('../vendor/cloud-runtime/src/runtime/status-view.ts');
 const {applyParentConversation,parentConversationCandidates}=await import('../vendor/cloud-runtime/src/runtime/session-parent.ts');
 const {CatalogStatusView}=await import('../vendor/cloud-runtime/src/contract/status-view.ts');
 const NOW=Date.UTC(2026,10,21,12), DAY=86_400_000;
@@ -145,4 +145,25 @@ test('setting a parent follows desktop validateSetParentConversation',async()=>{
  assert.ok(entry&&'d' in entry&&entry.d===null,JSON.stringify(entry));
  // Candidates leave out the row itself, its sub-conversations, Tabs and archived ones; the picker uses the same rule.
  assert.deepEqual(parentConversationCandidates('a',src.catalog.sessions).map(s=>s.id),['theirs']);
+});
+
+test('plaintext workspace cloud machine local-project sessions are manageable without explicit project share',()=>{
+ const cloudSession=session('cloud-local',{machineId:'cloud-1',projectId:'cloud-1:local:app',userId:'u2'});
+ const meta={machineOwners:{'cloud-1':'svc_ws_ws-1'}};
+ const catalogs=new Map([['cloud-1',{projects:[{id:'cloud-1:local:app',sharedWithTeam:false}]}]]);
+ assert.equal(sessionPermissions(cloudSession,meta,catalogs,'u1',{workspaceId:'ws-1',workspaceMode:'plaintext'}).canManage,true);
+ // E2EE workspaces must fail closed for svc_ws_* cloud machines.
+ assert.equal(sessionPermissions(cloudSession,meta,catalogs,'u1',{workspaceId:'ws-1',workspaceMode:'e2ee'}).canManage,false);
+ // A cloud machine belonging to another workspace must not grant access.
+ assert.equal(sessionPermissions(cloudSession,meta,catalogs,'u1',{workspaceId:'ws-other',workspaceMode:'plaintext'}).canManage,false);
+ // A teammate's unshared personal machine local project remains non-manageable.
+ assert.equal(sessionPermissions(cloudSession,{machineOwners:{'cloud-1':'u2'}},catalogs,'u1',{workspaceId:'ws-1',workspaceMode:'plaintext'}).canManage,false);
+ // Verify StatusViewSources forwards workspaceId/workspaceMode into statusViewState.
+ const state=statusViewState(sources([cloudSession],{
+  catalog:{sessions:[cloudSession],machineOwners:{'cloud-1':'svc_ws_ws-1'}},
+  machineCatalogs:catalogs,
+  workspaceId:'ws-1',
+  workspaceMode:'plaintext',
+ }),'team');
+ assert.equal(state.sessions.find(s=>s.id==='cloud-local')?.canManage,true);
 });

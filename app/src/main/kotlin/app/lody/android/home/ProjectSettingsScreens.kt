@@ -125,9 +125,12 @@ internal sealed interface ProjectTarget {
         val name: String,
         val rootPath: String,
         val owned: Boolean,
+        val sharedCloud: Boolean = false,
         val visibilityRow: VisibilityRow?,
         val conversationCount: Int,
-    ) : ProjectTarget
+    ) : ProjectTarget {
+        val canManageResources: Boolean get() = owned || sharedCloud
+    }
 
     data class Github(val repo: GitHubProjectItem) : ProjectTarget
 
@@ -139,7 +142,7 @@ internal sealed interface ProjectTarget {
 
     val location: String
         get() = when (this) {
-            is Local -> if (owned) rootPath else ""
+            is Local -> if (canManageResources) rootPath else ""
             is Github -> repo.repoFullName
         }
 }
@@ -296,6 +299,7 @@ internal fun ProjectsSettingsHost(
                 visibility?.snapshot?.ownedMachineIds != null -> key.machineId in visibility.snapshot!!.ownedMachineIds!!
                 else -> false
             }
+            val sharedCloud = visibility?.snapshot?.isSharedCloudMachine(key.machineId) == true
             val title = catalogProj?.name?.ifEmpty { null } ?: key.localProjectId
             ProjectTarget.Local(
                 machineId = key.machineId,
@@ -304,8 +308,9 @@ internal fun ProjectsSettingsHost(
                 online = presence?.let { key.machineId in it },
                 localProjectId = key.localProjectId,
                 name = title,
-                rootPath = if (owned) catalogProj?.rootPath.orEmpty() else "",
+                rootPath = if (owned || sharedCloud) catalogProj?.rootPath.orEmpty() else "",
                 owned = owned,
+                sharedCloud = sharedCloud,
                 visibilityRow = visRow,
                 conversationCount = sessionCounts[fullId] ?: 0,
             )
@@ -1087,8 +1092,8 @@ private fun ProjectDetailPage(
                     }
                 }
 
-                // Danger zone (owned local projects)
-                if (target is ProjectTarget.Local && target.owned) {
+                // Danger zone (owned or shared Cloud Machine local projects)
+                if (target is ProjectTarget.Local && target.canManageResources) {
                     ProjectSectionCard {
                         Row(
                             Modifier
@@ -1222,7 +1227,7 @@ private fun ProjectWorktreePage(
     val dirty = currentConfig.bash.orEmpty().trim() != savedConfig.bash.orEmpty().trim() ||
         currentConfig.powershell.orEmpty().trim() != savedConfig.powershell.orEmpty().trim()
     val canEdit = !loading && !saving && when (target) {
-        is ProjectTarget.Local -> target.owned && !isOffline
+        is ProjectTarget.Local -> target.canManageResources && !isOffline
         is ProjectTarget.Github -> true
     }
 

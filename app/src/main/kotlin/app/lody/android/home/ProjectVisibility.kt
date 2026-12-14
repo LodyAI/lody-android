@@ -47,17 +47,31 @@ data class VisibilitySnapshot(
     val rows: List<VisibilityRow>,
     val ownedMachineIds: Set<String>? = null,
     val githubRepos: List<GitHubProjectItem> = emptyList(),
+    val sharedCloudMachineIds: Set<String>? = null,
 ) {
+    fun isSharedCloudMachine(machineId: String): Boolean =
+        sharedCloudMachineIds?.contains(machineId) == true
+
     /**
      * Registrations plus, as desktop does, a private row for each catalog project on the user's own
-     * computer that has no registration yet.
+     * computer and a shared row for each catalog project on a shared workspace Cloud Machine.
      */
     fun effectiveRows(projects: List<CatalogProject>): List<VisibilityRow> {
-        val owned = ownedMachineIds?.takeIf { it.isNotEmpty() } ?: return rows
+        val owned = ownedMachineIds.orEmpty()
+        val sharedCloud = sharedCloudMachineIds.orEmpty()
+        if (owned.isEmpty() && sharedCloud.isEmpty()) return rows
         val keys = rows.mapTo(mutableSetOf()) { it.key }
-        val added = projects.filter { it.machineId in owned }.mapNotNull { project ->
+        val added = projects.mapNotNull { project ->
             val local = ProjectVisibilityModel.localId(project) ?: return@mapNotNull null
-            VisibilityRow(project.machineId, local, userId, sharedWithTeam = false, updatedAt = 0.0).takeIf { keys.add(it.key) }
+            when {
+                project.machineId in owned ->
+                    VisibilityRow(project.machineId, local, userId, sharedWithTeam = false, updatedAt = 0.0)
+                        .takeIf { keys.add(it.key) }
+                project.machineId in sharedCloud ->
+                    VisibilityRow(project.machineId, local, "svc_ws", sharedWithTeam = true, updatedAt = 1.0)
+                        .takeIf { keys.add(it.key) }
+                else -> null
+            }
         }
         return rows + added
     }
@@ -112,10 +126,12 @@ internal object ProjectVisibilityModel {
         for (row in effective) {
             val project = byId["${row.machineId}:local:${row.localProjectId}"]
             val owned = row.ownerUserId == snapshot?.userId
+            val sharedCloud = snapshot?.isSharedCloudMachine(row.machineId) == true
+            val canViewPath = owned || sharedCloud
             add(row.machineId, Item(
                 "visibility:${row.key}",
                 project?.name?.ifEmpty { null } ?: row.localProjectId,
-                if (owned) project?.rootPath.orEmpty() else null,
+                if (canViewPath) project?.rootPath.orEmpty() else null,
                 if (row.sharedWithTeam) State.Shared else State.Private,
                 row.takeIf { owned },
             ))
@@ -143,14 +159,15 @@ internal typealias ProjectVisibilityCall = suspend (kind: String, path: String, 
 internal object ProjectVisibilityCloud {
     suspend fun list(workspace: String, user: String, call: ProjectVisibilityCall): VisibilitySnapshot {
         val rows = rows(call("query", "localProjects:listVisibleLocalProjects", scope(workspace)))
-        val owned = owned(workspace, user, call)
+        val machines = visibleMachines(workspace, user, call)
         val github = enabledGithubRepos(workspace, call)
-        return VisibilitySnapshot(user, rows, owned, github)
+        return VisibilitySnapshot(user, rows, machines?.owned, github, machines?.sharedCloud)
     }
 
     suspend fun set(workspace: String, user: String, row: VisibilityRow, shared: Boolean, call: ProjectVisibilityCall): VisibilitySnapshot {
         val rows = rows(call("query", "localProjects:listVisibleLocalProjects", scope(workspace)))
-        val owned = owned(workspace, user, call)
+        val machines = visibleMachines(workspace, user, call)
+        val owned = machines?.owned
         val existing = rows.firstOrNull { it.key == row.key }
         if (existing != null) { if (existing.ownerUserId != user) throw ProjectVisibilityFailure("forbidden") }
         else if (owned?.contains(row.machineId) != true) throw ProjectVisibilityFailure("forbidden")
@@ -160,7 +177,7 @@ internal object ProjectVisibilityCloud {
         val fresh = rows(call("query", "localProjects:listVisibleLocalProjects", scope(workspace)))
         if (fresh.none { it.key == row.key && it.sharedWithTeam == shared }) throw ProjectVisibilityFailure("write_unknown")
         val github = enabledGithubRepos(workspace, call)
-        return VisibilitySnapshot(user, fresh, owned, github)
+        return VisibilitySnapshot(user, fresh, owned, github, machines?.sharedCloud)
     }
 
     suspend fun setGithubWorktree(
@@ -180,9 +197,9 @@ internal object ProjectVisibilityCloud {
             .put("config", config.toWireScriptsJson())) as? JSONObject
         if (result?.opt("updated") != true) throw ProjectVisibilityFailure("write_unknown")
         val rows = rows(call("query", "localProjects:listVisibleLocalProjects", scope(workspace)))
-        val owned = owned(workspace, user, call)
+        val machines = visibleMachines(workspace, user, call)
         val github = enabledGithubRepos(workspace, call)
-        return VisibilitySnapshot(user, rows, owned, github)
+        return VisibilitySnapshot(user, rows, machines?.owned, github, machines?.sharedCloud)
     }
 
     private suspend fun enabledGithubRepos(workspace: String, call: ProjectVisibilityCall): List<GitHubProjectItem> = try {
@@ -206,13 +223,31 @@ internal object ProjectVisibilityCloud {
 
     private fun scope(workspace: String) = JSONObject().put("workspaceId", workspace)
 
+    private data class VisibleMachines(val owned: Set<String>, val sharedCloud: Set<String>)
+
     /** Like desktop; a failed machine read only leaves unregistered projects unknown. */
-    private suspend fun owned(workspace: String, user: String, call: ProjectVisibilityCall): Set<String>? = try {
+    private suspend fun visibleMachines(workspace: String, user: String, call: ProjectVisibilityCall): VisibleMachines? = try {
         val rows = call("query", "machines:listVisibleMachines", scope(workspace)) as? JSONArray ?: throw ProjectVisibilityFailure("invalid")
         if (rows.length() > 10000) throw ProjectVisibilityFailure("invalid")
-        (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
-            .filter { it.optString("ownerUserId") == user }
-            .mapNotNullTo(mutableSetOf()) { it.optString("machineId").ifEmpty { null } }
+        val principal = if (workspace.isNotEmpty()) "svc_ws_$workspace" else ""
+        val owned = mutableSetOf<String>()
+        val sharedCloud = mutableSetOf<String>()
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            val machineId = row.optString("machineId").ifEmpty { continue }
+            val ownerUserId = row.optString("ownerUserId")
+            if (ownerUserId == user) {
+                owned += machineId
+            } else if (
+                principal.isNotEmpty() &&
+                ownerUserId == principal &&
+                row.opt("sharedWithTeam") == true &&
+                ((row.opt("updatedAt") as? Number)?.toDouble()?.let { it.isFinite() && it > 0.0 } == true)
+            ) {
+                sharedCloud += machineId
+            }
+        }
+        VisibleMachines(owned, sharedCloud)
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { null }
 
@@ -352,6 +387,7 @@ internal object ProjectVisibilityCache {
             .put("ownerUserId", it.ownerUserId).put("sharedWithTeam", it.sharedWithTeam).put("updatedAt", it.updatedAt) }))
         .apply {
             value.ownedMachineIds?.let { put("ownedMachineIds", JSONArray(it.sorted())) }
+            value.sharedCloudMachineIds?.let { put("sharedCloudMachineIds", JSONArray(it.sorted())) }
             if (value.githubRepos.isNotEmpty()) {
                 put("githubRepos", JSONArray(value.githubRepos.map { repo ->
                     JSONObject().put("repoFullName", repo.repoFullName).put("name", repo.name).put("private", repo.private)
@@ -365,6 +401,7 @@ internal object ProjectVisibilityCache {
 
     fun decode(value: JSONObject): VisibilitySnapshot {
         val owned = value.optJSONArray("ownedMachineIds")?.let { ids -> (0 until ids.length()).mapTo(mutableSetOf()) { ids.getString(it) } }
+        val sharedCloud = value.optJSONArray("sharedCloudMachineIds")?.let { ids -> (0 until ids.length()).mapTo(mutableSetOf()) { ids.getString(it) } }
         val repos = value.optJSONArray("githubRepos")?.let { arr ->
             (0 until arr.length()).mapNotNull { i ->
                 val obj = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -378,6 +415,6 @@ internal object ProjectVisibilityCache {
                 )
             }
         }.orEmpty()
-        return VisibilitySnapshot(value.getString("userId").also { require(it.isNotEmpty()) }, ProjectVisibilityCloud.rows(value.getJSONArray("rows")), owned, repos)
+        return VisibilitySnapshot(value.getString("userId").also { require(it.isNotEmpty()) }, ProjectVisibilityCloud.rows(value.getJSONArray("rows")), owned, repos, sharedCloud)
     }
 }

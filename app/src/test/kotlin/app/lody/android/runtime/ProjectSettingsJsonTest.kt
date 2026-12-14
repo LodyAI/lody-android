@@ -240,4 +240,43 @@ class ProjectSettingsJsonTest {
         }.exceptionOrNull()
         assertEquals("write_unknown", (rejected as ProjectVisibilityFailure).message)
     }
+
+    @Test fun sharedCloudMachineProjectsAppearAsSharedWithoutPerProjectRowsAndRoundTripCache() = runTest {
+        val snapshot = ProjectVisibilityCloud.list(workspace = "ws-1", user = "u-1") { _, name, _ ->
+            when (name) {
+                "localProjects:listVisibleLocalProjects" -> JSONArray()
+                "machines:listVisibleMachines" -> JSONArray()
+                    .put(JSONObject().put("machineId", "m-own").put("ownerUserId", "u-1").put("sharedWithTeam", false).put("updatedAt", 10.0))
+                    .put(JSONObject().put("machineId", "cloud-1").put("ownerUserId", "svc_ws_ws-1").put("sharedWithTeam", true).put("updatedAt", 20.0))
+                    .put(JSONObject().put("machineId", "cloud-wrong-ws").put("ownerUserId", "svc_ws_other").put("sharedWithTeam", true).put("updatedAt", 20.0))
+                    .put(JSONObject().put("machineId", "cloud-unshared").put("ownerUserId", "svc_ws_ws-1").put("sharedWithTeam", false).put("updatedAt", 20.0))
+                "github:listWorkspaceReposWithStatus" -> JSONArray()
+                else -> error("unexpected $name")
+            }
+        }
+        assertEquals(setOf("m-own"), snapshot.ownedMachineIds)
+        assertEquals(setOf("cloud-1"), snapshot.sharedCloudMachineIds)
+
+        val decoded = app.lody.android.home.ProjectVisibilityCache.decode(
+            app.lody.android.home.ProjectVisibilityCache.encode(snapshot),
+        )
+        assertEquals(snapshot.sharedCloudMachineIds, decoded.sharedCloudMachineIds)
+
+        val catalog = CatalogSnapshot(
+            revision = 1L,
+            projects = listOf(
+                CatalogProject(id = "cloud-1:local:app", name = "Cloud App", machineId = "cloud-1", rootPath = "/workspace/app"),
+                CatalogProject(id = "cloud-wrong-ws:local:hidden", name = "Hidden", machineId = "cloud-wrong-ws", rootPath = "/workspace/hidden"),
+            ),
+            sessions = emptyList(),
+            machineIds = listOf("cloud-1", "cloud-wrong-ws"),
+        )
+        val machines = app.lody.android.home.ProjectVisibilityModel.machines(decoded, catalog)
+        assertEquals(listOf("cloud-1"), machines.map { it.machineId })
+        val item = machines.single().items.single()
+        assertEquals("Cloud App", item.title)
+        assertEquals("/workspace/app", item.path)
+        assertEquals(app.lody.android.home.ProjectVisibilityModel.State.Shared, item.state)
+        assertEquals(null, item.editable)
+    }
 }

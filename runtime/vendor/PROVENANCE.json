@@ -1179,5 +1179,18 @@
       "src/runtime/catalog-publication.ts"
     ],
     "note": "Companion catalog delta contract and runtime. index.ts and the generated schema apply only the catalog hunks to the Android snapshot, excluding unrelated iOS changes. No dependency changes."
+  },
+  "cloudMachineLocalProjectAccess": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "3c3af8bdca482d2d3dcda9f8ec854515f2783256",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/404",
+    "files": [
+      "src/runtime/handlers/projects.ts",
+      "src/runtime/handlers/schedules.ts",
+      "src/runtime/index.ts",
+      "src/runtime/project-settings.ts",
+      "src/runtime/status-view.ts"
+    ],
+    "note": "Mirrors companion lody-ios#404 Cloud Machine local-project access fixes: admits shared plaintext workspace Cloud Machines (workspaceMode !== 'e2ee' and owner === 'svc_ws_<workspaceId>') in Status view sessionPermissions, project-settings default MCP and deleteLocalProject, and schedules ownedMachineIds/requireMachine while keeping E2EE and cross-workspace principals fail-closed. status-view.ts, project-settings.ts, and handlers/schedules.ts are byte-identical to lody-ios 3c3af8bd; handlers/projects.ts and index.ts apply only the workspaceMode/workspaceId forwarding hunks while keeping unrelated iOS changes outside this snapshot. Dependencies, contract and licenses are unchanged."
   }
 }
