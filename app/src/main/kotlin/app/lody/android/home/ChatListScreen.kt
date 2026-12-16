@@ -945,7 +945,7 @@ fun ChatListScreen(
                     onPreferences = { setSettingsPage(SettingsPage.Preferences) },
                     onRoles = { setSettingsPage(SettingsPage.Roles) },
                     onShortcuts = { setSettingsPage(SettingsPage.Shortcuts) },
-                    onGitHub = { setSettingsPage(SettingsPage.GitHub) },
+                    onGitIntegrations = { setSettingsPage(SettingsPage.GitIntegrations) },
                     onProjects = { setSettingsPage(SettingsPage.Projects) },
                     onMembers = { setSettingsPage(SettingsPage.Members) },
                     onUsage = { setSettingsPage(SettingsPage.Usage) },

@@ -309,7 +309,7 @@ class ControlBoundsTest {
                         onPreferences = { openedPreferences.countDown() },
                         onRoles = {},
                         onShortcuts = {},
-                        onGitHub = {},
+                        onGitIntegrations = {},
                         onProjects = {},
                         onMembers = {},
                         onUsage = {},

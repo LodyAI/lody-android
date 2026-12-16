@@ -411,7 +411,7 @@ internal fun ProviderSwitchRow(
             Icon(icon, null, Modifier.size(LodyIconSize.md), tint = if (enabled) colors.iconSecondary else colors.iconDisabled)
         }
         Text(label, Modifier.weight(1f), style = LodyTheme.typography.body, color = if (enabled) colors.textPrimary else colors.textDisabled)
-        Switch(checked = checked, enabled = enabled, onCheckedChange = onChange)
+        LodySettingsSwitch(checked = checked, enabled = enabled, onCheckedChange = onChange)
     }
 }
 

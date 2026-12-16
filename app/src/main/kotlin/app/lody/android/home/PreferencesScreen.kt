@@ -77,7 +77,7 @@ internal fun PreferencesScreen(accountId: String?, onBack: () -> Unit) {
                         title = stringResource(R.string.preferences_live_activities),
                         icon = LodyIcons.Activity,
                         trailing = {
-                            Switch(
+                            LodySettingsSwitch(
                                 checked = liveActivitiesEnabled,
                                 onCheckedChange = { enabled ->
                                     liveActivitiesEnabled = enabled
@@ -91,7 +91,7 @@ internal fun PreferencesScreen(accountId: String?, onBack: () -> Unit) {
                         title = stringResource(R.string.preferences_sealed_lock_screen),
                         icon = LodyIcons.Bell,
                         trailing = {
-                            Switch(
+                            LodySettingsSwitch(
                                 checked = sealedLockScreen,
                                 onCheckedChange = { enabled ->
                                     sealedLockScreen = enabled
@@ -156,5 +156,5 @@ private fun UsageSharingPreference(accountId: String) {
             else -> null
         },
         onClick = if (failed) ({ scope.launch { sync(null) }; Unit }) else null,
-        trailing = { enabled?.let { value -> Switch(checked = value, enabled = !busy, onCheckedChange = { scope.launch { sync(it) } }) } })
+        trailing = { enabled?.let { value -> LodySettingsSwitch(checked = value, enabled = !busy, onCheckedChange = { scope.launch { sync(it) } }) } })
 }

@@ -49,6 +49,8 @@ sealed interface RuntimeCommand {
     data class ShortcutSettings(val action: ShortcutSettingsAction) : RuntimeCommand
     /** Workspace Machines settings: list, rename, offline remove or ping. */
     data class MachineSettings(val action: MachineSettingsAction) : RuntimeCommand
+    /** GitLab instances on the user's own computers; every operation is sealed to that computer. */
+    data class GitHosts(val action: GitHostsAction) : RuntimeCommand
     /** Per-project settings: worktree scripts, default MCP, history sync/import, local project removal. */
     data class ProjectSettings(val action: ProjectSettingsAction) : RuntimeCommand
     data class SetTabClosed(val id: String, val closed: Boolean) : RuntimeCommand
@@ -244,6 +246,7 @@ sealed interface RuntimeResult {
     data class RoleSettings(val value: RoleSettingsSnapshot) : RuntimeResult
     data class ShortcutSettings(val value: ShortcutSettingsResult) : RuntimeResult
     data class MachineSettings(val value: MachineRuntimeResult) : RuntimeResult
+    data class GitHosts(val value: GitHostsOutcome) : RuntimeResult
     data class ProjectSettings(val value: ProjectSettingsOutcome) : RuntimeResult
     data class MessageAction(val value: org.json.JSONObject) : RuntimeResult
     data class ForkSession(val value: ForkSessionResult) : RuntimeResult

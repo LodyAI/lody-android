@@ -46,6 +46,8 @@ open class WebViewRuntime internal constructor(
             if (command.action is ShortcutSettingsAction.Save) CommandDeadline.WRITE else CommandDeadline.QUERY) as JSONObject))
         is RuntimeCommand.MachineSettings -> RuntimeResult.MachineSettings(MachineSettingsJson.result(call("machineSettings", JSONArray().put(MachineSettingsJson.request(command.action)),
             if (command.action is MachineSettingsAction.Rename || command.action is MachineSettingsAction.Remove) CommandDeadline.WRITE else CommandDeadline.QUERY) as JSONObject))
+        // Discovery probes and connection tests may each take the computer's full 35 s.
+        is RuntimeCommand.GitHosts -> RuntimeResult.GitHosts(GitHostsJson.outcome(call("gitHosts", JSONArray().put(GitHostsJson.request(command.action)), CommandDeadline.WRITE) as JSONObject))
         is RuntimeCommand.ProjectSettings -> RuntimeResult.ProjectSettings(ProjectSettingsJson.result(call("projectSettings", JSONArray().put(ProjectSettingsJson.request(command.action)),
             when (command.action) {
                 is ProjectSettingsAction.SyncHistory,

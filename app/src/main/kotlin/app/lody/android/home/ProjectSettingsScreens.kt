@@ -33,7 +33,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -64,6 +63,7 @@ import androidx.compose.ui.window.DialogProperties
 import app.lody.android.R
 import app.lody.android.create.CreationService
 import app.lody.android.designsystem.LocalLodyBackdrop
+import app.lody.android.designsystem.LodySettingsSwitch
 import app.lody.android.designsystem.LocalLodyGlassPage
 import app.lody.android.designsystem.LodyGlassButtonRole
 import app.lody.android.designsystem.LodyGlassCapsuleButton
@@ -999,7 +999,7 @@ private fun ProjectDetailPage(
                                 if (visibility.writing) {
                                     LodyLoadingIndicator(Modifier.size(LodyIconSize.sm))
                                 }
-                                Switch(
+                                LodySettingsSwitch(
                                     checked = visRow.sharedWithTeam,
                                     enabled = visibility.editable && !deleting,
                                     onCheckedChange = { checked ->
@@ -1622,7 +1622,7 @@ private fun ProjectDefaultMcpPage(
                                                 )
                                             }
                                         }
-                                        Switch(
+                                        LodySettingsSwitch(
                                             checked = server.id in selected,
                                             enabled = current.canManage && !saving,
                                             onCheckedChange = { toggle(server.id, it) },

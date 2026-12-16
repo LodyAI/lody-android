@@ -285,6 +285,8 @@ internal class GitHubSettingsState(private val service: GitHubSettingsService, v
 
     companion object {
         const val PERSONAL = "personal"
+        /** The last complete read for [scope], for the Git integrations summary row. */
+        fun cached(scope: RuntimeScope): GitHubSettingsData? = remembered?.takeIf { it.first == scope }?.second
         /** Process memory only (one scope). */
         @Volatile private var remembered: Pair<RuntimeScope, GitHubSettingsData>? = null
     }

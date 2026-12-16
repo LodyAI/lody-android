@@ -1,5 +1,13 @@
 package app.lody.android.home
 
+import app.lody.android.runtime.GitHostAuthMode
+import app.lody.android.runtime.GitHostCandidate
+import app.lody.android.runtime.GitHostInput
+import app.lody.android.runtime.GitHostSummary
+import app.lody.android.runtime.GitHostsAction
+import app.lody.android.runtime.GitHostsJson
+import app.lody.android.runtime.GitHostsOutcome
+import app.lody.android.runtime.RuntimeException
 import app.lody.android.runtime.RuntimeScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -186,5 +194,94 @@ class GitHubSettingsTest {
         assertTrue(GitHubSettingsModel.repositories(data, "absent").isEmpty())
         assertEquals("https://avatars.githubusercontent.com/octo-cat?size=96", GitHubSettingsModel.avatarUrl("octo-cat"))
         assertNull(GitHubSettingsModel.avatarUrl("../x"))
+    }
+
+    /** A synthetic computer behind `gitHosts`: it keeps only what each upsert sends, as the CLI does. */
+    private class Computer {
+        val hosts = linkedMapOf<String, GitHostSummary>()
+        val sent = mutableListOf<GitHostInput>()
+        var refuse: String? = null
+        val found = listOf(GitHostCandidate("gitlab.example.com", "https://gitlab.example.com", sshHosts = listOf("gl"), projectNames = listOf("team/app")))
+        fun run(action: GitHostsAction): GitHostsOutcome = when (action) {
+            GitHostsAction.Machines -> error("unused")
+            is GitHostsAction.List -> GitHostsOutcome(hosts = hosts.values.toList(), discovered = found.map { it.copy(alreadyConfigured = it.id in hosts) })
+            is GitHostsAction.Upsert -> refuse?.let { GitHostsOutcome(error = it) } ?: run {
+                sent += action.input
+                val id = java.net.URI(action.input.baseUrl).host
+                val previous = hosts[id]
+                val saved = GitHostSummary(
+                    id, action.input.baseUrl, action.input.displayName, action.input.sshHosts, action.input.authMode, action.input.envVar,
+                    hasToken = when { action.input.token != null -> true; action.input.clearToken -> false; else -> previous?.hasToken == true },
+                )
+                hosts[id] = saved
+                GitHostsOutcome(host = saved, hosts = hosts.values.toList())
+            }
+            is GitHostsAction.Test -> error("unused")
+            is GitHostsAction.Remove -> { hosts.remove(action.instanceId); GitHostsOutcome(hosts = hosts.values.toList()) }
+        }
+    }
+
+    @Test
+    fun `GitLab quick add, edit and remove keep what the phone does not edit`() = runTest {
+        val computer = Computer()
+        val state = GitLabState({ _, action -> computer.run(action) }, scope)
+        state.refresh("mac")
+        assertEquals(listOf("gitlab.example.com"), GitLabModel.offered(state.discovered["mac"]).map { it.id })
+
+        val added = state.write("mac", GitHostsAction.Upsert("mac", GitLabModel.quickAdd(state.discovered.getValue("mac").single())))
+        assertNull(added.error)
+        assertEquals(listOf("gl"), state.host("mac", "gitlab.example.com")!!.sshHosts)
+        assertTrue("a saved instance is no longer offered", GitLabModel.offered(state.discovered["mac"]).isEmpty())
+
+        // Edit with a token: the URL is fixed, SSH aliases are resent, the token goes once.
+        var existing = state.host("mac", "gitlab.example.com")!!
+        state.write("mac", GitHostsAction.Upsert("mac", GitLabModel.editInput(existing, "https://other", "Work", GitHostAuthMode.Pat, " glpat-x ", clearToken = false, envVar = "")))
+        existing = state.host("mac", "gitlab.example.com")!!
+        assertEquals("https://gitlab.example.com", existing.baseUrl)
+        assertEquals(listOf("gl"), existing.sshHosts)
+        assertEquals("Work", existing.displayName)
+        assertTrue(existing.hasToken)
+        assertEquals("glpat-x", GitHostsJson.input(computer.sent.last()).getString("token"))
+        assertFalse("the token never reaches logs", computer.sent.last().toString().contains("glpat"))
+
+        // An empty field keeps the saved token; switching to env drops it from the request.
+        val keep = GitLabModel.editInput(existing, "", "Work", GitHostAuthMode.Pat, "", clearToken = false, envVar = "")
+        assertFalse(GitHostsJson.input(keep).has("token") || GitHostsJson.input(keep).has("clearToken"))
+        val env = GitLabModel.editInput(existing, "", "Work", GitHostAuthMode.Env, "glpat-y", clearToken = false, envVar = " WORK_TOKEN ")
+        assertFalse(GitHostsJson.input(env).has("token"))
+        assertEquals("WORK_TOKEN", GitHostsJson.input(env).getString("envVar"))
+        assertFalse(GitLabModel.canSave(existing, "", GitHostAuthMode.Env, " "))
+
+        state.write("mac", GitHostsAction.Upsert("mac", GitLabModel.editInput(existing, "", "Work", GitHostAuthMode.Pat, "", clearToken = true, envVar = "")))
+        assertFalse(state.host("mac", "gitlab.example.com")!!.hasToken)
+
+        // The computer's refusal comes back as its own words and leaves the list alone.
+        computer.refuse = "baseUrl must use https"
+        val refused = state.write("mac", GitHostsAction.Upsert("mac", GitHostInput("http://x")))
+        assertEquals("baseUrl must use https", refused.error)
+        assertEquals(1, state.hosts.getValue("mac").size)
+
+        state.write("mac", GitHostsAction.Remove("mac", "gitlab.example.com"))
+        assertNull(state.host("mac", "gitlab.example.com"))
+    }
+
+    @Test
+    fun `GitLab replies decode and runtime codes stay apart from the computer's message`() {
+        val outcome = GitHostsJson.outcome(JSONObject()
+            .put("machines", JSONArray().put(JSONObject().put("id", "m").put("name", "Mac").put("os", "darwin").put("online", true).put("outdated", true)))
+            .put("hosts", JSONArray().put(JSONObject().put("id", "h").put("baseUrl", "https://git.corp/").put("authMode", "pat").put("hasToken", true)
+                .put("status", "unauthenticated").put("source", "cli").put("checkedAtMs", 5L))))
+        val machine = outcome.machines!!.single()
+        assertFalse("outdated computers cannot be opened", GitLabModel.openable(machine))
+        val host = outcome.hosts!!.single()
+        assertEquals(GitHostAuthMode.Pat, host.authMode)
+        assertEquals("unauthenticated", host.status)
+        assertEquals(5L, host.checkedAtMs)
+        assertEquals("git.corp", GitLabModel.title(host))
+        assertEquals("upsert", GitHostsJson.request(GitHostsAction.Upsert("m", GitHostInput("https://git.corp", authMode = GitHostAuthMode.Pat))).getString("action"))
+
+        val fault = assertThrows(RuntimeException::class.java) { GitHostsJson.outcome(JSONObject().put("failure", "machine_outdated")) }
+        assertEquals(GitLabFailure.Code("machine_outdated"), GitLabFailure.of(fault))
+        assertEquals("not found", GitHostsJson.outcome(JSONObject().put("error", "not found")).error)
     }
 }

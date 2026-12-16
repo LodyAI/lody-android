@@ -13,7 +13,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +30,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import app.lody.android.R
 import app.lody.android.designsystem.LodyFormActionRow
+import app.lody.android.designsystem.LodySettingsSwitch
 import app.lody.android.designsystem.LodyFormDivider
 import app.lody.android.designsystem.LodyFormNotice
 import app.lody.android.designsystem.LodyFormSection
@@ -446,7 +446,7 @@ private fun MachineSharingPolicySection(
                     style = LodyTheme.typography.body,
                     color = colors.textPrimary,
                 )
-                Switch(checked = autoShareNewMachines, onCheckedChange = onToggleAutoShare, enabled = !busy)
+                LodySettingsSwitch(checked = autoShareNewMachines, onCheckedChange = onToggleAutoShare, enabled = !busy)
             }
             LodyFormDivider()
             Row(
@@ -460,7 +460,7 @@ private fun MachineSharingPolicySection(
                     style = LodyTheme.typography.body,
                     color = colors.textPrimary,
                 )
-                Switch(checked = allowMemberCreation, onCheckedChange = onToggleMemberCreation, enabled = !busy)
+                LodySettingsSwitch(checked = allowMemberCreation, onCheckedChange = onToggleMemberCreation, enabled = !busy)
             }
             rules.forEach { rule ->
                 LodyFormDivider()
@@ -480,7 +480,7 @@ private fun MachineSharingPolicySection(
                             color = colors.textSecondary,
                         )
                     }
-                    Switch(
+                    LodySettingsSwitch(
                         checked = rule.sharedWithWorkspace,
                         onCheckedChange = { shared -> onToggleRule(rule.machineId, shared, rule.allowAgentExecution) },
                         enabled = !busy,

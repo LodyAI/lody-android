@@ -370,7 +370,7 @@ write retry identity handling are unchanged. Open last chat uses Home navigation
 ## Settings
 
 Settings Home mirrors iOS flat groups with account/workspace controls, preferences,
-Agent settings, Agent Roles, prompt shortcuts, GitHub, Projects, Members, AI Usage, About (with Open Source Licenses) and sign-out. There is no Machines, Published shares or
+Agent settings, Agent Roles, prompt shortcuts, Git integrations, Projects, Members, AI Usage, About (with Open Source Licenses) and sign-out. There is no Machines, Published shares or
 Agent conversation sync destination, and archived chats live behind the Chats view menu's Archived switch.
 
 ### Project groups
@@ -431,16 +431,28 @@ the fresh read (the save base) arrives, and while the page is open up to 20 unca
 are read one at a time in the background. Changed or removed entries drop their bodies; at
 most 64 bodies are kept.
 
-GitHub (`GitHubSettingsScreen`) mirrors iOS Settings › GitHub: personal identity with an
-"Act as you" switch (turning it on needs a live authorization), Manage GitHub App for owners
-and admins (the App's install page in the browser; the page re-reads on return), then the
-workspace repositories with owner logos, Material switches and a search field. `GitHubSettingsCloud`
+Git integrations (`GitIntegrationsScreen`) mirrors iOS Settings › Git integrations, one level
+at a time: GitHub and GitLab rows, then each provider's page. GitHub (`GitHubSettingsPage`) shows
+personal identity with an "Act as you" switch (turning it on needs a live authorization), Manage
+GitHub App for owners and admins (the App's install page in the browser; the page re-reads on
+return) and a Repositories row with the enabled count, which opens the workspace repositories
+with owner logos, switches and a search capsule (`GitHubRepositoriesPage`). `GitHubSettingsCloud`
 ports iOS `WorkspaceSettingsCloud.github` over Convex with the verified account: writes check the
 row first, are never retried, and count only after a read back. The last complete read shows at
 once from process memory while a quiet refresh runs; because the list rarely changes its switches
 work straight away (each write re-reads the role and repositories), and a write supersedes that
 refresh. A flipped switch shows at once; a failed or unknown write rolls it back and locks writes
 until a fresh read (`GitHubSettingsTest`).
+
+GitLab instances belong to each computer. The GitLab page lists your own computers (online
+first); only online, up-to-date ones open. A computer's page lists its configured instances,
+offers the ones discovery found with one-tap Add, and adds one by hand; an instance page shows
+status, account, server version, authentication and last check, with Test connection, Edit and
+Remove. Every request goes through the vendored `gitHosts` call (`git-host-commands.mjs`, Kotlin
+`RuntimeCommand.GitHosts`, `GitLabState`). Edits resend the SSH aliases, name and variable name the
+phone does not edit, because the computer drops omitted ones. Tokens are write-only: never shown,
+never stored, cleared when the editor closes; an empty field keeps the saved token. The
+computer's own refusal (`error`) is shown as written; runtime codes (`failure`) are translated.
 
 Agent settings select one machine above its provider list (online and own machines
 first); the top bar's "+" adds a provider to it, and the last list shows from process

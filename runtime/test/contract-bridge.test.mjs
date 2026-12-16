@@ -489,3 +489,33 @@ test('an Agent change refused by the machine keeps its reason and hides every ot
  const adapter=providerCommands({async agentProviders(){throw Error('machine said: secret-token');}},()=>({workspaceId:'workspace',userId:'user'}));
  assert.deepEqual(await adapter.agentProviders({action:'save',id:'a',machineId:'m',base:null,fields:{}}),{error:'provider_write_unknown'});
 });
+
+test('GitLab settings requests carry the native identity and keep runtime codes apart from computer messages', async () => {
+ const {gitHostCommands} = await import('../src/git-host-commands.mjs');
+ const scope = {workspaceId:'workspace', userId:'owner'};
+ const requests = [];
+ const bridge = contractBridge({receive(text) {
+  const request = JSON.parse(text);
+  if (request.method === 'gitHosts') requests.push(request.payload);
+  if (request.method === 'gitHosts' && request.payload.action === 'test') {
+   globalThis.androidRuntimeMessage({type:'envelope', envelope:{...request, kind:'error', error:{code:'machine_unavailable', retryable:false}}});
+   return;
+  }
+  const payload = request.method === 'gitHosts' ? {error:'Invalid Git host URL'} : {};
+  globalThis.androidRuntimeMessage({type:'envelope', envelope:{...request, kind:'result', payload}});
+ }}, () => {});
+ try {
+  const commands = gitHostCommands(bridge, () => scope);
+  const input = {baseUrl:'https://git.example.com', authMode:'token', token:'glpat-x'};
+  assert.deepEqual(
+   await commands.gitHosts({action:'upsert', machineId:'m1', input, workspaceId:'other', userId:'other'}),
+   {error:'Invalid Git host URL'},
+  );
+  assert.deepEqual(requests[0], {action:'upsert', machineId:'m1', input, ...scope});
+  assert.deepEqual(await commands.gitHosts({action:'test', machineId:'m1', instanceId:'gitlab:x'}), {failure:'machine_unavailable'});
+  assert.deepEqual(await commands.gitHosts({action:'drop'}), {failure:'git_hosts_invalid'});
+  assert.deepEqual(await gitHostCommands(bridge, () => undefined).gitHosts({action:'machines'}), {failure:'not_connected'});
+ } finally {
+  delete globalThis.androidRuntimeMessage;
+ }
+});

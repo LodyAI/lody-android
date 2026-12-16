@@ -152,7 +152,7 @@
     "files": [
       "src/runtime/mention-expansion.ts"
     ],
-    "note": "An @session:/@role: chip written straight after non-ASCII text (`\u8ba9@role:<id>`) expands to its reference at send, so the transcript shows the Role's name instead of the legacy `Role` fallback. Mirrored verbatim from the iOS runtime source in the same change."
+    "note": "An @session:/@role: chip written straight after non-ASCII text (`让@role:<id>`) expands to its reference at send, so the transcript shows the Role's name instead of the legacy `Role` fallback. Mirrored verbatim from the iOS runtime source in the same change."
   },
   "perModelConfigOptions": {
     "files": [
@@ -1208,5 +1208,17 @@
       "src/runtime/prompt-suggestions.ts"
     ],
     "note": "Mirrors companion lody-ios shared read-only `:meta` ephemeral transport (`ephemeral-channel.ts`, `machine-presence.ts`, `prompt-suggestions.ts`) and `promptSuggestions` contract event (`PromptSuggestionEntry` / `PromptSuggestionsEvent`). `src/contract/sync.ts`, `src/runtime/ephemeral-channel.ts`, `src/runtime/machine-presence.ts`, and `src/runtime/prompt-suggestions.ts` are byte-identical to lody-ios; contract and lifecycle files apply only the ephemeral/prompt-suggestions hunks while keeping unrelated iOS changes outside this snapshot. Dependencies and licenses are unchanged."
+  },
+  "gitHosts": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "1ff76be7ec6db1efd68bd519a06ae7fd3a0da504",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/git-hosts.ts",
+      "src/contract/methods.ts",
+      "src/runtime/git-hosts.ts",
+      "src/runtime/handlers/settings.ts"
+    ],
+    "note": "Mirrors the companion lody-ios gitHosts settings call (Settings › Git integrations › GitLab): actions machines/list/upsert/test/remove sealed to the computer through machine/git-host-control; authMode auto/pat/env/cli; tokens are write-only. Applied as the commit diff against a0d563b5, since the snapshot is curated. Android binds it in runtime/src/git-host-commands.mjs."
   }
 }

@@ -107,7 +107,7 @@ enum class SettingsPage {
     Preferences,
     General,
     Shortcuts,
-    GitHub,
+    GitIntegrations,
     Members,
     Machines,
     Projects,
@@ -192,7 +192,7 @@ internal fun SettingsNavigator(
                 onBack = closePage,
             )
             SettingsPage.Shortcuts -> ShortcutsScreen(state, deps.shortcutSettings, scope, deps.settingsCache, onBack = closePage)
-            SettingsPage.GitHub -> GitHubSettingsScreen(deps.githubSettings, scope, onBack = closePage)
+            SettingsPage.GitIntegrations -> GitIntegrationsScreen(deps.githubSettings, scope, onBack = closePage)
             SettingsPage.Members -> WorkspaceMembersScreen(
                 deps.workspace,
                 scope,
@@ -268,7 +268,7 @@ internal fun SettingsHome(
     onPreferences: () -> Unit,
     onRoles: () -> Unit,
     onShortcuts: () -> Unit,
-    onGitHub: () -> Unit,
+    onGitIntegrations: () -> Unit,
     onProjects: () -> Unit,
     onMembers: () -> Unit,
     onUsage: () -> Unit,
@@ -328,7 +328,7 @@ internal fun SettingsHome(
                     SettingsLine(stringResource(R.string.settings_roles), LodyIcons.User, onClick = onRoles)
                     SettingsLine(stringResource(R.string.settings_shortcuts), LodyIcons.File, onClick = onShortcuts)
                     SettingsLine(stringResource(R.string.settings_projects), LodyIcons.Folder, onClick = onProjects)
-                    SettingsLine(stringResource(R.string.settings_github), LodyIcons.Github, onClick = onGitHub)
+                    SettingsLine(stringResource(R.string.settings_git_integrations), LodyIcons.Branch, onClick = onGitIntegrations)
                     SettingsLine(stringResource(R.string.settings_usage), LodyIcons.StateRunning, onClick = onUsage)
                 }
             } else {
@@ -350,7 +350,7 @@ internal fun SettingsHome(
         item {
             SettingsGroup {
                 SettingsLine(stringResource(R.string.settings_developer_mode), LodyIcons.Settings, trailing = {
-                    Switch(checked = developer, onCheckedChange = {
+                    LodySettingsSwitch(checked = developer, onCheckedChange = {
                         developer = it
                         RoostPreferences.setDeveloper(context, it)
                     })
@@ -358,21 +358,21 @@ internal fun SettingsHome(
                 if (developer) {
                     SettingsLine(stringResource(R.string.settings_roost_history), LodyIcons.Server,
                         subtitle = stringResource(R.string.settings_roost_history_hint), trailing = {
-                            Switch(checked = roost, onCheckedChange = {
+                            LodySettingsSwitch(checked = roost, onCheckedChange = {
                                 roost = it
                                 RoostPreferences.setExperiment(context, it)
                             })
                         })
                     SettingsLine(stringResource(R.string.settings_rust_runtime), LodyIcons.Lock,
                         subtitle = stringResource(R.string.settings_rust_runtime_hint), trailing = {
-                            Switch(checked = rustExposure, onCheckedChange = {
+                            LodySettingsSwitch(checked = rustExposure, onCheckedChange = {
                                 rustExposure = it
                                 app.lody.android.runtime.rust.RustRuntimePreferences.setRustExposureEnabled(context, it)
                             })
                         })
                     SettingsLine(stringResource(R.string.settings_webview_fallback), LodyIcons.Lock,
                         subtitle = stringResource(R.string.settings_webview_fallback_hint), trailing = {
-                            Switch(checked = webViewFallback, onCheckedChange = {
+                            LodySettingsSwitch(checked = webViewFallback, onCheckedChange = {
                                 webViewFallback = it
                                 app.lody.android.runtime.rust.RustRuntimePreferences.setWebViewFallback(context, it)
                             })

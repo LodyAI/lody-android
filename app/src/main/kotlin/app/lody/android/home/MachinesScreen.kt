@@ -41,7 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -92,6 +91,7 @@ import app.lody.android.cloud.CloudMachineFormatting
 import app.lody.android.cloud.CloudMachinesRepository
 import app.lody.android.chat.pageHeaderFade
 import app.lody.android.designsystem.LocalLodyBackdrop
+import app.lody.android.designsystem.LodySettingsSwitch
 import app.lody.android.designsystem.LocalLodyGlassPage
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
 import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
@@ -1515,7 +1515,7 @@ private fun MachineSwitchLine(
     ) {
         Icon(icon, null, Modifier.size(LodyIconSize.md), tint = colors.textSecondary)
         Text(title, Modifier.weight(1f), style = LodyTheme.typography.body, color = colors.textPrimary)
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+        LodySettingsSwitch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
