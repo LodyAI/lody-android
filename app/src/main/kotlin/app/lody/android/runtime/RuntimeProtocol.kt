@@ -10,6 +10,21 @@ internal object RuntimeProtocol {
     private val ModelInfoMetadataKeys = arrayOf("modelId", "name", "thoughtLevel")
     private val TokenUsageMetadataKeys = arrayOf("inputTokens", "outputTokens", "reasoningOutputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
 
+    private fun parsePromptSuggestions(raw: JSONArray?): List<PromptSuggestionEntry> {
+        if (raw == null || raw.length() == 0) return emptyList()
+        val limit = minOf(raw.length(), PromptSuggestionEntry.MAX_ENTRIES)
+        val result = ArrayList<PromptSuggestionEntry>(limit)
+        for (index in 0 until limit) {
+            val item = raw.optJSONObject(index) ?: continue
+            PromptSuggestionEntry.parse(
+                machineId = item.opt("machineId") as? String,
+                sessionId = item.opt("sessionId") as? String,
+                text = item.opt("text") as? String,
+            )?.let(result::add)
+        }
+        return result
+    }
+
     fun capabilities(message: JSONObject): Set<String> {
         require(message.get("protocol") == 2)
         val result = strings(message.getJSONArray("capabilities")).toSet()
@@ -31,6 +46,7 @@ internal object RuntimeProtocol {
             message.optString("modelName").ifBlank { message.getString("modelId") }, message.getInt("index"), message.getInt("total"))
         "agentProviderOperationProgress" -> RuntimeEvent.ProviderProgress(message.getString("machineId"), message.getString("id"), message.getString("status"), (message.opt("percent") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 100f))
         "machinePresence" -> RuntimeEvent.PresenceUpdated(parseMachinePresence(message.optString("presence")))
+        "promptSuggestions" -> RuntimeEvent.PromptSuggestionsUpdated(parsePromptSuggestions(message.optJSONArray("suggestions")))
         "creationOptionsChanged" -> RuntimeEvent.CreationChanged()
         "session", "sessionCache" -> {
             val envelope = JSONObject(message.getString("session"))

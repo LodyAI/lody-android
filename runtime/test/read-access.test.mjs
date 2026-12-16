@@ -236,6 +236,8 @@ test('the Streams socket carries exactly the reads and appends the HTTP gate all
   {type:'append',reqId:4,stream:'lody/workspace:rpc:req:machine-1',contentType:'application/json',payload:new TextEncoder().encode('{}')},
   {type:'eph_join',alias:4,baseAlias:1,channel:'presence',noEcho:false},
   {type:'eph_join',alias:5,stream:'lody/workspace:meta',channel:'presence',noEcho:false},
+  {type:'eph_join',alias:7,baseAlias:1,channel:'prompt-suggestions',noEcho:false},
+  {type:'eph_join',alias:8,stream:'lody/workspace:meta',channel:'prompt-suggestions',noEcho:false},
   {type:'leave',alias:1},
  ];
  const {access,natives}=socketAccess();
@@ -261,7 +263,9 @@ test('the Streams socket carries exactly the reads and appends the HTTP gate all
   [{type:'join',alias:2,stream:'lody/workspace:rpc:res:machine-1:reply-1',offsetMode:'tail',noEcho:false},{type:'leave',alias:2},{type:'append',reqId:3,alias:2,contentType:octet,payload:new Uint8Array([1])}],
   [{type:'eph_join',alias:4,stream:'lody/workspace:meta',channel:'typing',noEcho:false}],
   [{type:'eph_join',alias:4,stream:'lody/workspace:s:session-1',channel:'presence',noEcho:false}],
+  [{type:'eph_join',alias:4,stream:'lody/workspace:s:session-1',channel:'prompt-suggestions',noEcho:false}],
   [{type:'eph_pub',stream:'lody/workspace:meta',channel:'presence',payload:new Uint8Array([1])}],
+  [{type:'eph_pub',stream:'lody/workspace:meta',channel:'prompt-suggestions',payload:new Uint8Array([1])}],
  ];
  for(const sequence of denied.slice(1)){
   const {access,natives}=socketAccess();
@@ -312,10 +316,13 @@ test('validated shardHostSuffix admits only allowlisted shard origins for scoped
  assert.equal(await (await access.fetch('https://write-d.streams.example.org/ds/lody/workspace%3As%3As1',{method:'POST'})).text(),'ok');
  assert.equal(await (await access.fetch('https://api-b.streams.example.org/ds/lody/workspace%3Amf%3Am1')).text(),'ok');
  assert.equal(await (await access.fetch('https://presence.streams.example.org/ds/lody/workspace%3Ameta?ephemeral=presence')).text(),'ok');
+ assert.equal(await (await access.fetch('https://presence.streams.example.org/ds/lody/workspace%3Ameta?ephemeral=prompt-suggestions')).text(),'ok');
+ await assert.rejects(access.fetch('https://presence.streams.example.org/ds/lody/workspace%3Ameta?ephemeral=presence',{method:'POST'}),/network_denied/);
+ await assert.rejects(access.fetch('https://presence.streams.example.org/ds/lody/workspace%3Ameta?ephemeral=prompt-suggestions',{method:'POST'}),/network_denied/);
  await assert.rejects(access.fetch('https://evil-a.streams.example.org/ds/lody/workspace%3Ameta'),/network_denied/);
  await assert.rejects(access.fetch('https://control-a.streams.example.org/ds/lody/other%3Ameta'),/network_denied/);
  await assert.rejects(access.fetch('https://control-a.streams.example.org/ds/ws'),/network_denied/);
- assert.equal(calls.length,4);
+ assert.equal(calls.length,5);
  // Malformed shard suffixes (leading dot, single label, local) are ignored without opening extra origins.
  for(const bad of ['.streams.example.org','localhost','bad.local','bad..example.org','user@example.org']) {
   access.configure({gatewayBaseUrl:'https://api.streams.example.org',workspaceId:'workspace',shardHostSuffix:bad});
@@ -369,4 +376,58 @@ test('machine presence joins through the gated socket read-only and releases it 
  stop();
  for(let i=0;i<2000 && !natives[0].closed;i++)await new Promise(resolve=>setTimeout(resolve,0));
  assert.equal(natives[0].closed,true);
+});
+
+// The vendored prompt-suggestions watcher, built with the switch on, through the gated socket.
+test('prompt suggestions join through the gated socket read-only, receive live updates, and release on stop',async t=>{
+ const {build}=await import('esbuild');
+ const {mkdir,rm,writeFile}=await import('node:fs/promises');
+ const {EphemeralStore}=await import('loro-crdt');
+ const root=new URL('../',import.meta.url).pathname;
+ const result=await build({absWorkingDir:root,entryPoints:['vendor/cloud-runtime/src/runtime/prompt-suggestions.ts'],bundle:true,packages:'external',format:'esm',platform:'node',write:false,define:{LODY_MOBILE_STREAMS_WS:'true'}});
+ const dir=`${root}node_modules/.cache/lody-android-tests`;await mkdir(dir,{recursive:true});
+ const file=`${dir}/prompt-suggestions-${process.pid}.mjs`;await writeFile(file,result.outputFiles[0].text);
+ let watchPromptSuggestions, promptSuggestionKey, PROMPT_SUGGESTION_TTL_MS;
+ try{({watchPromptSuggestions,promptSuggestionKey,PROMPT_SUGGESTION_TTL_MS}=await import(file));}finally{await rm(file,{force:true});}
+ const sent=[], natives=[];
+ let activeAlias;
+ class NativeWebSocket {
+  constructor(url){this.url=url;this.protocol='loro-ds-v1.1';this.closed=false;natives.push(this);queueMicrotask(()=>this.onopen?.({}));}
+  push(frame){const data=encodeServerFrame(frame,true).slice().buffer;queueMicrotask(()=>this.closed||this.onmessage?.({data}));}
+  send(data){
+   const frame=decodeClientFrame(data,true);sent.push(frame);
+   if(frame.type==='auth')this.push({type:'auth_ok',reqId:frame.reqId,expiresAtUnixSec:BigInt(Math.floor(Date.now()/1000)+3600)});
+   if(frame.type==='eph_join'){
+    activeAlias=frame.alias;
+    this.push({type:'eph_join_ok',alias:frame.alias});
+    const store=new EphemeralStore(PROMPT_SUGGESTION_TTL_MS);
+    store.set(promptSuggestionKey('m1','s1'),{machineId:'m1',sessionId:'s1',result:{type:'completed',text:'Run tests and check lint'}});
+    this.push({type:'eph_data',alias:frame.alias,isBootstrap:true,payload:store.encodeAll()});
+    store.destroy();
+   }
+   if(frame.type==='leave')this.push({type:'left',alias:frame.alias,serverInitiated:false});
+  }
+  close(code){this.closed=true;this.onclose?.({code:code??1000});}
+ }
+ const access=createReadAccess(async()=>new Response(null,{status:426,headers:{'Sec-WebSocket-Protocol':'loro-ds-v1.1'}}),()=>{},{NativeWebSocket});
+ access.configure(config);
+ const previous={fetch:globalThis.fetch,WebSocket:globalThis.WebSocket};
+ globalThis.fetch=access.fetch;globalThis.WebSocket=access.WebSocket;
+ const published=[];
+ const stop=watchPromptSuggestions('workspace',async()=>({token:'grant',gatewayBaseUrl:config.gatewayBaseUrl}),value=>published.push(value));
+ t.after(()=>{stop();Object.assign(globalThis,previous);});
+ for(let i=0;i<2000 && (published.at(-1)?.length??0)===0;i++)await new Promise(resolve=>setTimeout(resolve,0));
+ assert.deepEqual(published.at(-1),[{machineId:'m1',sessionId:'s1',text:'Run tests and check lint'}]);
+ assert.equal(natives[0].closed,false);
+ assert.deepEqual(sent.filter(frame=>frame.type.startsWith('eph')).map(frame=>[frame.type,frame.stream,frame.channel]),[['eph_join','lody/workspace:meta','prompt-suggestions']]);
+ const nextStore=new EphemeralStore(PROMPT_SUGGESTION_TTL_MS);
+ nextStore.set(promptSuggestionKey('m1','s2'),{machineId:'m1',sessionId:'s2',result:{type:'completed',text:'Commit the changes'}});
+ natives[0].push({type:'eph_data',alias:activeAlias,isBootstrap:false,payload:nextStore.encodeAll()});
+ nextStore.destroy();
+ for(let i=0;i<2000 && (published.at(-1)?.length??0)<2;i++)await new Promise(resolve=>setTimeout(resolve,0));
+ assert.deepEqual(published.at(-1),[{machineId:'m1',sessionId:'s1',text:'Run tests and check lint'},{machineId:'m1',sessionId:'s2',text:'Commit the changes'}]);
+ stop();
+ for(let i=0;i<2000 && !natives[0].closed;i++)await new Promise(resolve=>setTimeout(resolve,0));
+ assert.equal(natives[0].closed,true);
+ assert.deepEqual(published.at(-1),[]);
 });

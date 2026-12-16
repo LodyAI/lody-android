@@ -61,6 +61,7 @@ import {
   catalogBootstrapSlots,
 } from './catalog-sync';
 import { watchMachinePresence } from './machine-presence';
+import { watchPromptSuggestions } from './prompt-suggestions';
 import {
   applyStatusViewWrites,
   catalogStatusView,
@@ -562,10 +563,18 @@ function retryAfterOf(error: unknown): number {
 
 const streamErrorFrom = streamErrorFromResult;
 
-let stopPresence: (() => void) | undefined;
+let stopPresenceWatch: (() => void) | undefined;
+let stopPromptSuggestionsWatch: (() => void) | undefined;
+function stopPresence() {
+  stopPresenceWatch?.();
+  stopPresenceWatch = undefined;
+  stopPromptSuggestionsWatch?.();
+  stopPromptSuggestionsWatch = undefined;
+  state.getLiveSessionPresence = undefined;
+}
 function startPresence() {
-  stopPresence?.();
-  stopPresence = watchMachinePresence(
+  stopPresence();
+  stopPresenceWatch = watchMachinePresence(
     state.workspace,
     getGrant,
     (value) => {
@@ -584,6 +593,17 @@ function startPresence() {
             : undefined,
       );
       refreshSessionLiveStatus();
+    },
+  );
+  if (!state.workspace || state.workspaceMode === 'e2ee') {
+    channel.emit('promptSuggestions', { suggestions: [] });
+    return;
+  }
+  stopPromptSuggestionsWatch = watchPromptSuggestions(
+    state.workspace,
+    getGrant,
+    (suggestions) => {
+      channel.emit('promptSuggestions', { suggestions });
     },
   );
 }
@@ -2279,11 +2299,7 @@ const ctx: RuntimeContext = {
   stopSessionPrefetch,
   watch,
   startPresence,
-  stopPresence: () => {
-    stopPresence?.();
-    stopPresence = undefined;
-    state.getLiveSessionPresence = undefined;
-  },
+  stopPresence,
   e2ee: e2eeSession,
   signIntent: async (input) => {
     if (state.workspaceMode !== 'e2ee') return undefined;

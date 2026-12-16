@@ -1192,5 +1192,21 @@
       "src/runtime/status-view.ts"
     ],
     "note": "Mirrors companion lody-ios#404 Cloud Machine local-project access fixes: admits shared plaintext workspace Cloud Machines (workspaceMode !== 'e2ee' and owner === 'svc_ws_<workspaceId>') in Status view sessionPermissions, project-settings default MCP and deleteLocalProject, and schedules ownedMachineIds/requireMachine while keeping E2EE and cross-workspace principals fail-closed. status-view.ts, project-settings.ts, and handlers/schedules.ts are byte-identical to lody-ios 3c3af8bd; handlers/projects.ts and index.ts apply only the workspaceMode/workspaceId forwarding hunks while keeping unrelated iOS changes outside this snapshot. Dependencies, contract and licenses are unchanged."
+  },
+  "promptSuggestions": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "a0d563b5dfaa8feb445340eb07746b13440ab967",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/429",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/methods.ts",
+      "src/contract/sync.ts",
+      "src/runtime/ephemeral-channel.ts",
+      "src/runtime/handlers/lifecycle.ts",
+      "src/runtime/index.ts",
+      "src/runtime/machine-presence.ts",
+      "src/runtime/prompt-suggestions.ts"
+    ],
+    "note": "Mirrors companion lody-ios shared read-only `:meta` ephemeral transport (`ephemeral-channel.ts`, `machine-presence.ts`, `prompt-suggestions.ts`) and `promptSuggestions` contract event (`PromptSuggestionEntry` / `PromptSuggestionsEvent`). `src/contract/sync.ts`, `src/runtime/ephemeral-channel.ts`, `src/runtime/machine-presence.ts`, and `src/runtime/prompt-suggestions.ts` are byte-identical to lody-ios; contract and lifecycle files apply only the ephemeral/prompt-suggestions hunks while keeping unrelated iOS changes outside this snapshot. Dependencies and licenses are unchanged."
   }
 }

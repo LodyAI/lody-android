@@ -4,6 +4,10 @@ const SHARD_SUFFIX_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-
 const CONTROL_SHARDS = ['a', 'b', 'c'];
 const WRITE_SHARDS = ['a', 'b', 'c', 'd'];
 const API_SHARDS = ['a', 'b'];
+const READ_ONLY_EPHEMERAL_CHANNELS = new Set([
+ 'presence',
+ 'prompt-suggestions',
+]);
 const WRITE_BLOCKED_ERROR_CODES = new Set([
  'space_read_only',
  'space_quota_exceeded',
@@ -26,7 +30,8 @@ function shardOriginsFor(suffix) {
  * Network permission comes only from the native-validated workspace grant, plus one exact
  * credential-free read: the server time ([timeUrl], `GET <worker>/api/time`) the Status view
  * clock calibrates against. With [NativeWebSocket], the grant origin's `loro-ds-v1` socket
- * carries exactly the reads and appends HTTP may make, plus read-only workspace presence.
+ * carries exactly the reads and appends HTTP may make, plus read-only workspace presence and
+ * prompt-suggestions channels.
  */
 export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket}={}) {
  let config, active=true;
@@ -54,6 +59,7 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket}={
   let stream;try{stream=decodeURIComponent(parts[0])}catch{return false}
   const read=['GET','HEAD'].includes(request.method);
   if(parts.length===2 && !read)return false;
+  if(url.searchParams.has('ephemeral') && !read)return false;
   if(stream===config.workspace+':meta')return read || request.method==='POST';
   if(new RegExp('^'+config.workspace+':mf:[a-zA-Z0-9_-]{1,128}$').test(stream))return read || request.method==='POST';
   // Schedules: the Flock registry and one schedule's Loro doc are each created, read and appended.
@@ -146,8 +152,9 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket}={
   if(!name || name.includes('/'))return false;
   return allowed(new Request(config.origin+config.prefix+encodeURIComponent(name),{method}));
  }
- // JOIN = GET, APPEND = POST, `createIfNotFound` = PUT. Presence is read-only: an ephemeral
- // JOIN of this workspace's `:meta` presence channel; this runtime publishes no presence.
+ // JOIN = GET, APPEND = POST, `createIfNotFound` = PUT. Ephemeral channels (`presence` and
+ // `prompt-suggestions`) are read-only JOINs of this workspace's `:meta` stream; this runtime
+ // never publishes ephemeral updates.
  function permitted(frame, aliases) {
   if(['ping','pong','auth'].includes(frame.type))return true;
   if(frame.type==='leave'){aliases.delete(frame.alias);return true;}
@@ -163,7 +170,7 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket}={
   }
   if(frame.type==='eph_join'){
    const stream=frame.stream ?? aliases.get(frame.baseAlias);
-   if(frame.channel!=='presence' || stream!==`lody/${config.workspace}:meta` || !permits(stream,'GET'))return false;
+   if(!READ_ONLY_EPHEMERAL_CHANNELS.has(frame.channel) || stream!==`lody/${config.workspace}:meta` || !permits(stream,'GET'))return false;
    aliases.set(frame.alias,stream);
    return true;
   }

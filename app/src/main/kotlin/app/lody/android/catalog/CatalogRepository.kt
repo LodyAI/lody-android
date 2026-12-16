@@ -247,6 +247,7 @@ class CatalogRepository(private val account: AccountController, private val owne
       }
       is RuntimeEvent.SessionUpdated, is RuntimeEvent.SessionCached -> Unit
       is RuntimeEvent.PresenceUpdated -> Unit
+      is RuntimeEvent.PromptSuggestionsUpdated -> Unit
       is RuntimeEvent.CreationChanged -> Unit
       is RuntimeEvent.McpCatalogChanged -> Unit
       is RuntimeEvent.TodayPageUpdated, is RuntimeEvent.TodayDatesChanged -> Unit

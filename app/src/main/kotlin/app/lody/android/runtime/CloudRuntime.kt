@@ -1029,6 +1029,36 @@ data class MachinePresenceInfo(
     val onlineMachineIds: Set<String> = emptySet(),
     val machineResources: Map<String, MachineResources> = emptyMap(),
 )
+/** Validated non-blank, length-bounded advisory prompt suggestion text. */
+@JvmInline
+value class PromptSuggestionText private constructor(val value: String) {
+    companion object {
+        const val MAX_LENGTH = 16_384
+
+        fun parse(raw: String?): PromptSuggestionText? =
+            raw?.takeIf { it.isNotBlank() && it.length <= MAX_LENGTH }?.let(::PromptSuggestionText)
+    }
+}
+
+/** One validated advisory next-prompt suggestion for a conversation (`?ephemeral=prompt-suggestions`). */
+@ConsistentCopyVisibility
+data class PromptSuggestionEntry private constructor(
+    val machineId: String,
+    val sessionId: String,
+    val text: PromptSuggestionText,
+) {
+    companion object {
+        const val MAX_ID_LENGTH = 256
+        const val MAX_ENTRIES = 512
+
+        fun parse(machineId: String?, sessionId: String?, text: String?): PromptSuggestionEntry? {
+            val validMachine = machineId?.takeIf { it.isNotBlank() && it.length <= MAX_ID_LENGTH } ?: return null
+            val validSession = sessionId?.takeIf { it.isNotBlank() && it.length <= MAX_ID_LENGTH } ?: return null
+            val validText = PromptSuggestionText.parse(text) ?: return null
+            return PromptSuggestionEntry(machineId = validMachine, sessionId = validSession, text = validText)
+        }
+    }
+}
 sealed interface RuntimeEvent {
     data class ProvidersChanged(val machineId: String) : RuntimeEvent
     data object RolesChanged : RuntimeEvent
@@ -1037,6 +1067,7 @@ sealed interface RuntimeEvent {
     /** A refresh is reading [modelName]'s options, [index] of [total] (1-based). */
     data class ProviderRefreshProgress(val machineId: String, val id: String, val modelName: String, val index: Int, val total: Int) : RuntimeEvent
     data class PresenceUpdated(val presence: MachinePresenceInfo) : RuntimeEvent
+    data class PromptSuggestionsUpdated(val suggestions: List<PromptSuggestionEntry>) : RuntimeEvent
     data class CreationChanged(val key: String = "") : RuntimeEvent
     data class SessionUpdated(val snapshot: SessionSnapshot) : RuntimeEvent
     data class SessionCached(val snapshot: SessionSnapshot) : RuntimeEvent

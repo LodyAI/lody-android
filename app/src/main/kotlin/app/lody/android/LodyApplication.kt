@@ -113,6 +113,8 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
 
     /** In-memory cache keeping active web and device previews alive across conversation switches; cleared on logout. */
     val previewCache by lazy { app.lody.android.chat.PreviewCache(applicationScope) }
+    /** In-memory workspace prompt suggestions and per-session answered suppression; cleared on logout. */
+    val promptSuggestions = app.lody.android.chat.PromptSuggestionsStore()
     lateinit var pullRequests: app.lody.android.chat.PullRequestWriter
     lateinit var mergeStates: app.lody.android.chat.PullRequestMergeReader
     lateinit var branches: app.lody.android.chat.PullRequestBranches
@@ -249,6 +251,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         e2eeStore = E2eeSessionStore(workspaceModePins)
 
         runtimeOwner = RuntimeOwner(::createRuntime, Dispatchers.Main.immediate, ::admitRuntime)
+        promptSuggestions.attach(runtimeOwner, applicationScope)
         val cache = AtomicCatalogStore(this)
         memberCache = cache
         settingsCache = cache
@@ -342,6 +345,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             scheduleCache.invalidate()
             if (::todaySnapshots.isInitialized) applicationScope.launch { todaySnapshots.clear() }
             previewCache.clearAll()
+            promptSuggestions.clear()
             prepared = null
             cloud.disconnect()
         }

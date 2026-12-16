@@ -1162,6 +1162,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             snackbar.showSnackbar(reasonText)
         }
     }
+    val isPlaintextWorkspace = remember(scope, accountState) {
+        runCatching { application.account.requirePlaintext(scope) }.isSuccess
+    }
+    val promptSuggestion by remember(application, scope, session?.machineId, id, isPlaintextWorkspace, isDraftTab, canEdit) {
+        val machineId = session?.machineId
+        if (!isPlaintextWorkspace || isDraftTab || !canEdit || machineId.isNullOrBlank()) {
+            kotlinx.coroutines.flow.flowOf(null)
+        } else {
+            application.promptSuggestions.observe(scope, machineId, id)
+        }
+    }.collectAsState(initial = null)
     fun sendText(
         text: String,
         files: List<PendingAttachment>,
@@ -1244,6 +1255,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             ),
         )
         if (!accepted) return
+        promptSuggestion?.let { answered ->
+            application.promptSuggestions.markAnswered(scope, session.machineId, id, answered)
+        }
         composerConfig = composerConfig.onSubmitted()
         onAccepted()
     }
@@ -1826,9 +1840,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // Bumped when a merge state read after Ready for review lands, so the bar recomposes.
     var mergeObserved by remember(scope, id) { mutableIntStateOf(0) }
     val hasRelations = remember(id, context.relatedSessions) { SessionRelations.rows(id, context.relatedSessions).isNotEmpty() }
-    val isPlaintextWorkspace = remember(scope, accountState) {
-        runCatching { application.account.requirePlaintext(scope) }.isSuccess
-    }
     val automationSupported = isPlaintextWorkspace &&
         !isDraftTab &&
         context.session?.archived != true &&
@@ -2822,6 +2833,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                         }
                                     },
                                     onSaveQueueEdit = saveQueueEdit,
+                                    promptSuggestion = promptSuggestion,
+                                    onApplyPromptSuggestion = { suggestion ->
+                                        val accepted = suggestion.value
+                                        val next = androidx.compose.ui.text.input.TextFieldValue(
+                                            text = accepted,
+                                            selection = androidx.compose.ui.text.TextRange(accepted.length),
+                                        )
+                                        field = next
+                                        prompt = next.text
+                                        runCatching { composerFocusRequester.requestFocus() }
+                                    },
                                 )
                             }
                             // Docked between the prompt and the keyboard; rows never take focus, so the keyboard stays.
@@ -4068,6 +4090,8 @@ internal fun ChatComposer(
     onCancelQueueEdit: () -> Unit = {},
     onRemoveKeptAttachment: (String) -> Unit = {},
     onSaveQueueEdit: () -> Unit = {},
+    promptSuggestion: app.lody.android.runtime.PromptSuggestionText? = null,
+    onApplyPromptSuggestion: (app.lody.android.runtime.PromptSuggestionText) -> Unit = {},
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
@@ -4270,6 +4294,9 @@ internal fun ChatComposer(
             // At rest the line holds +, the prompt, the agent's mark ⌄ and Send; open, only the prompt.
             Row(Modifier.fillMaxWidth().heightIn(min = LodySize.controlLg - LodySpacing.xs * 2), verticalAlignment = Alignment.CenterVertically) {
                 if (!expanded) Plus()
+                val visibleSuggestion = promptSuggestion?.takeIf {
+                    active && !isQueueEditing && prompt.text.isEmpty() && prompt.composition == null
+                }
                 BasicTextField(
                     value = prompt,
                     visualTransformation = referencePresentation,
@@ -4287,8 +4314,51 @@ internal fun ChatComposer(
                         .semantics { contentDescription = placeholder },
                     decorationBox = { inner ->
                         Box {
-                            if (prompt.text.isEmpty()) Text(placeholder, style = type.body, color = colors.textPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            inner()
+                            if (visibleSuggestion != null) {
+                                inner()
+                                val applyLabel = stringResource(R.string.chat_composer_prompt_suggestion_apply)
+                                val applyDesc = stringResource(R.string.chat_composer_prompt_suggestion_apply_desc)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = if (editing) LodySpacing.xs else 0.dp)
+                                        .testTag("composer-prompt-suggestion"),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .height(LodySize.chipSm)
+                                            .clip(RoundedCornerShape(LodyRadius.full))
+                                            .background(colors.fillSecondary)
+                                            .clickable(role = Role.Button) { onApplyPromptSuggestion(visibleSuggestion) }
+                                            .semantics { contentDescription = applyDesc }
+                                            .padding(horizontal = LodySpacing.sm)
+                                            .testTag("composer-prompt-suggestion-apply"),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = applyLabel,
+                                            style = type.caption,
+                                            color = colors.textPrimary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    Text(
+                                        text = visibleSuggestion.value,
+                                        style = type.body,
+                                        color = colors.textSecondary,
+                                        maxLines = if (expanded) 3 else 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("composer-prompt-suggestion-text"),
+                                    )
+                                }
+                            } else {
+                                if (prompt.text.isEmpty()) Text(placeholder, style = type.body, color = colors.textPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                inner()
+                            }
                         }
                     },
                 )

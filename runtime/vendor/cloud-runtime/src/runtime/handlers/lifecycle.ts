@@ -208,6 +208,7 @@ export function registerLifecycle(ctx: RuntimeContext) {
         nextMode !== (state.workspaceMode ?? 'plaintext');
       if (scopeChanged) {
         catalogStartedForScope = '';
+        ctx.stopPresence();
         stopSessions();
         resetSharedRpcReplies();
         clearMachineControlNonceCaches();
