@@ -138,14 +138,32 @@ class TodayTests {
     }
 
     @Test
-    fun imagesOnOtherMachinesOrEncryptedShowPlaceholdersWithoutDownloading() {
+    fun imagesOnOtherMachinesShowPlaceholdersAndEncryptedOnesResolve() {
         val cloud = TodayImageRef("ta_1", TodayImageTransport.Cloud, null, "image/png", 1, 10, 10, null, null, null, encrypted = false)
         assertNull(cloud.unavailableReason)
-        assertEquals(TodayImageUnavailable.Encrypted, cloud.copy(encrypted = true).unavailableReason)
+        // today_resolve_image decrypts encrypted images, so they load like any cloud image.
+        assertNull(cloud.copy(encrypted = true).unavailableReason)
         assertEquals(
             TodayImageUnavailable.OtherMachine,
             cloud.copy(transport = TodayImageTransport.Local, machineId = "m1").unavailableReason,
         )
+    }
+
+    @Test
+    fun tablesRenderFromTheirStructureAndFallBackToTheGfmText() {
+        val gfm = "| A | B |\n|---|--:|\n| 1 | 2 |"
+        val base = TodayNodeRow("1@1", null, 0, gfm, emptyList(), false, false, 0, kind = TodayNodeKind.Table)
+        assertEquals(TodayGfmTable.parse(gfm), todayTableOf(base))
+        val structured = TodayGfmTable(listOf("X"), listOf(TodayTableAlign.Center), listOf(listOf("y")))
+        assertEquals(structured, todayTableOf(base.copy(table = structured)))
+        assertNull(todayTableOf(base.copy(kind = TodayNodeKind.Text, table = structured)))
+    }
+
+    @Test
+    fun thumbHashPixelsConvertFromRgbaBytesToArgbInts() {
+        val rgba = byteArrayOf(0x10, 0x20, 0x30, 0xFF.toByte(), 0xFF.toByte(), 0x00, 0x80.toByte(), 0x40)
+        val argb = todayRgbaToArgb(rgba)
+        assertEquals(listOf(0xFF102030.toInt(), 0x40FF0080), argb.toList())
     }
 
     @Test

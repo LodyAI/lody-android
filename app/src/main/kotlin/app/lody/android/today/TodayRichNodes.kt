@@ -24,20 +24,18 @@ data class TodayImageRef(
     val displayHeight: Double?,
     val alt: String?,
     val encrypted: Boolean,
+    /** Standard-base64 ThumbHash for the blurred placeholder, when the writer stored one. */
+    val thumbhash: String? = null,
 ) {
     /**
-     * Images this phone can never download: encrypted ones (no `today-asset` key context yet)
-     * and local-only images, which live in another computer's daemon store.
+     * Images this phone can never download: local-only images live in another computer's daemon
+     * store. Encrypted cloud images resolve (`today_resolve_image` decrypts them).
      */
     val unavailableReason: TodayImageUnavailable?
-        get() = when {
-            encrypted -> TodayImageUnavailable.Encrypted
-            transport == TodayImageTransport.Local -> TodayImageUnavailable.OtherMachine
-            else -> null
-        }
+        get() = if (transport == TodayImageTransport.Local) TodayImageUnavailable.OtherMachine else null
 }
 
-enum class TodayImageUnavailable { Encrypted, OtherMachine }
+enum class TodayImageUnavailable { OtherMachine }
 
 /** The §4 box, in the same unit as the `available` width it was computed for. */
 data class TodayImageBox(val width: Int, val height: Int, val fullHeight: Int, val cropped: Boolean)
@@ -53,7 +51,13 @@ data class TodayNodeLink(
 )
 
 /** Native helpers behind the rich renderers; production calls the UniFFI free functions. */
+/** A decoded ThumbHash preview (at most 32 px per side), as ARGB pixels row by row. */
+class TodayThumbHash(val width: Int, val height: Int, val argb: IntArray)
+
 interface TodayRichNative {
+    /** Decodes [hash]; `null` when it is malformed or the native library is unavailable. */
+    fun thumbhash(hash: String): TodayThumbHash? = null
+
     fun imageBox(image: TodayImageRef, available: Double, expanded: Boolean): TodayImageBox?
     fun nodeLink(
         workspaceId: String,
@@ -159,9 +163,16 @@ data class TodayGfmTable(
     }
 }
 
-/** The table a row renders: parsed from its GFM `text` (the only table source rows carry today). */
+/** The table a row renders: its structured grid, else its GFM `text` parsed (rows from older writers). */
 fun todayTableOf(row: TodayNodeRow): TodayGfmTable? =
-    if (row.kind == TodayNodeKind.Table) TodayGfmTable.parse(row.text) else null
+    if (row.kind == TodayNodeKind.Table) row.table ?: TodayGfmTable.parse(row.text) else null
+
+/** UniFFI RGBA bytes (row-major, 4 per pixel) as Android ARGB ints. */
+fun todayRgbaToArgb(rgba: ByteArray): IntArray = IntArray(rgba.size / 4) { index ->
+    val at = index * 4
+    fun channel(offset: Int) = rgba[at + offset].toInt() and 0xFF
+    (channel(3) shl 24) or (channel(0) shl 16) or (channel(1) shl 8) or channel(2)
+}
 
 /**
  * Decode sampling for Today images: the largest power-of-two `inSampleSize` that still keeps the

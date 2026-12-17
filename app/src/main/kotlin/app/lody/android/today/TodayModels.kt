@@ -64,6 +64,8 @@ data class TodayNodeRow(
     /** Code blocks: lowercase fence language, may be empty. */
     val lang: String? = null,
     val image: TodayImageRef? = null,
+    /** Table rows: the structured grid; `text` keeps its GFM projection. */
+    val table: TodayGfmTable? = null,
 ) {
     val isEmptyLeaf: Boolean
         get() = text.trim().isEmpty() && !hasChildren && todo == null && image == null && kind == TodayNodeKind.Text

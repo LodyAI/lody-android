@@ -132,7 +132,23 @@ data class MobileTodayRow(
     val kind: MobileTodayNodeKind = MobileTodayNodeKind.TEXT,
     val lang: String? = null,
     val image: MobileTodayImage? = null,
+    val table: MobileTodayTable? = null,
 )
+
+enum class MobileTodayTableAlign {
+    LEFT,
+    CENTER,
+    RIGHT,
+}
+
+/** Mirrors UniFFI `MobileTodayTable`: plain-text cells (`|` unescaped, `<br>` as newlines). */
+data class MobileTodayTable(
+    val header: List<String>,
+    val align: List<MobileTodayTableAlign?>,
+    val rows: List<List<String>>,
+)
+
+data class MobileTodayThumbHashImage(val width: Int, val height: Int, val rgba: ByteArray)
 
 enum class MobileTodayNodeKind {
     TEXT,
@@ -158,6 +174,7 @@ data class MobileTodayImage(
     val displayHeight: Double?,
     val alt: String?,
     val encrypted: Boolean,
+    val thumbhash: String? = null,
 )
 
 data class MobileTodayImageBox(val width: Int, val height: Int, val fullHeight: Int, val cropped: Boolean)
@@ -1053,6 +1070,7 @@ internal class ReflectionUniFfiClient private constructor(
                 },
                 lang = optionalProp(raw, "lang") as? String,
                 image = optionalProp(raw, "image")?.let(::convertTodayImage),
+                table = optionalProp(raw, "table")?.let(::convertTodayTable),
             )
         }
 
@@ -1072,6 +1090,21 @@ internal class ReflectionUniFfiClient private constructor(
             displayHeight = (prop(raw, "displayHeight") as? Number)?.toDouble(),
             alt = prop(raw, "alt") as? String,
             encrypted = prop(raw, "encrypted") as Boolean,
+            thumbhash = optionalProp(raw, "thumbhash") as? String,
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        private fun convertTodayTable(raw: Any): MobileTodayTable = MobileTodayTable(
+            header = prop(raw, "header") as List<String>,
+            align = (prop(raw, "align") as List<Any?>).map { value ->
+                when ((value as? Enum<*>)?.name) {
+                    "LEFT" -> MobileTodayTableAlign.LEFT
+                    "CENTER" -> MobileTodayTableAlign.CENTER
+                    "RIGHT" -> MobileTodayTableAlign.RIGHT
+                    else -> null
+                }
+            },
+            rows = prop(raw, "rows") as List<List<String>>,
         )
 
         /** Native record for [image], for the UniFFI free functions that take one. */
@@ -1082,7 +1115,7 @@ internal class ReflectionUniFfiClient private constructor(
                 Class.forName("$UNIFFI_PKG.MobileTodayImage"),
                 listOf(
                     image.assetId, transport, image.machineId, image.mime, image.bytes, image.width, image.height,
-                    image.displayWidth, image.displayHeight, image.alt, image.encrypted,
+                    image.displayWidth, image.displayHeight, image.alt, image.encrypted, image.thumbhash,
                 ),
             )
         }
@@ -1102,6 +1135,23 @@ internal class ReflectionUniFfiClient private constructor(
                 height = prop(box, "height").asIntOrNull() ?: 0,
                 fullHeight = prop(box, "fullHeight").asIntOrNull() ?: 0,
                 cropped = prop(box, "cropped") as Boolean,
+            )
+        }
+
+        /** UniFFI `today_thumbhash_rgba`: a ≤ 32 px RGBA preview of a ThumbHash. */
+        internal fun todayThumbhashRgba(hash: String): MobileTodayThumbHashImage {
+            val image = try {
+                topLevel("todayThumbhashRgba", 1).invoke(null, hash)!!
+            } catch (e: InvocationTargetException) {
+                val target = e.targetException ?: e
+                val code = runCatching { prop(target, "code") as? String }.getOrNull()
+                if (code != null) throw MobileClientException(code, target.message.orEmpty(), target)
+                throw target
+            }
+            return MobileTodayThumbHashImage(
+                width = prop(image, "width").asIntOrNull() ?: 0,
+                height = prop(image, "height").asIntOrNull() ?: 0,
+                rgba = prop(image, "rgba") as ByteArray,
             )
         }
 

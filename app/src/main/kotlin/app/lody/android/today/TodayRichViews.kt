@@ -263,10 +263,8 @@ fun TodayRowImageView(
     val unavailable = image.unavailableReason
     if (unavailable != null) {
         TodayImagePlaceholder(
-            text = stringResource(
-                if (unavailable == TodayImageUnavailable.Encrypted) R.string.today_image_encrypted else R.string.today_image_other_machine,
-            ),
-            icon = if (unavailable == TodayImageUnavailable.Encrypted) LodyIcons.Lock else LodyIcons.HardDrive,
+            text = stringResource(R.string.today_image_other_machine),
+            icon = LodyIcons.HardDrive,
             colors = colors,
             modifier = modifier,
         )
@@ -311,7 +309,8 @@ fun TodayRowImageView(
                         )
                     },
             ) {
-                TodayImageLoadingPlaceholder(image = image, colors = colors, modifier = Modifier.size(box.width.dp, box.height.dp))
+                val preview = remember(image.thumbhash) { image.thumbhash?.let(host.native::thumbhash) }
+                TodayImageLoadingPlaceholder(preview = preview, colors = colors, modifier = Modifier.size(box.width.dp, box.height.dp))
                 val shownTiles = tiles
                 if (shownTiles != null && !failed) {
                     Column(Modifier.size(box.width.dp, box.height.dp)) {
@@ -358,13 +357,20 @@ fun TodayRowImageView(
 }
 
 /**
- * Fills an image's reserved box until its pixels arrive (and behind a failure message). The single
- * place a preview of [image] belongs once rows carry one; today it is the flat card fill.
+ * Fills an image's reserved box until its pixels arrive (and behind a failure message): the
+ * ThumbHash preview scaled up (it is already blurred at ≤ 32 px), or the flat card fill when the
+ * image has none or it does not decode.
  */
-@Suppress("UNUSED_PARAMETER")
 @Composable
-private fun TodayImageLoadingPlaceholder(image: TodayImageRef, colors: TodayColors, modifier: Modifier = Modifier) {
-    Box(modifier.background(colors.cardFill))
+private fun TodayImageLoadingPlaceholder(preview: TodayThumbHash?, colors: TodayColors, modifier: Modifier = Modifier) {
+    val bitmap = remember(preview) {
+        preview?.let { Bitmap.createBitmap(it.argb, it.width, it.height, Bitmap.Config.ARGB_8888).asImageBitmap() }
+    }
+    Box(modifier.background(colors.cardFill)) {
+        if (bitmap != null) {
+            Image(bitmap = bitmap, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.matchParentSize())
+        }
+    }
 }
 
 @Composable

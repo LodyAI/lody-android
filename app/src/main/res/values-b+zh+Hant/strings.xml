@@ -1541,7 +1541,6 @@
     <string name="today_code_show_less">收合</string>
     <string name="today_image_expand">展開</string>
     <string name="today_image_collapse">收合</string>
-    <string name="today_image_encrypted">加密圖片，行動裝置暫不支援檢視。</string>
     <string name="today_image_other_machine">圖片儲存在另一台電腦上</string>
     <string name="today_image_failed">圖片載入失敗，輕點重試。</string>
     <string name="today_image_default_alt">圖片</string>

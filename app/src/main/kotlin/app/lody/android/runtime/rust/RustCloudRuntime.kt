@@ -59,7 +59,9 @@ import app.lody.android.today.TodayCommandOutcome
 import app.lody.android.today.TodayExtractOutput
 import app.lody.android.today.TodayFocusTarget
 import app.lody.android.today.TodayMentionRef
+import app.lody.android.today.TodayGfmTable
 import app.lody.android.today.TodayNodeKind
+import app.lody.android.today.TodayTableAlign
 import app.lody.android.today.TodayNodeRow
 import app.lody.android.today.TodayPageModel
 import app.lody.android.today.TodayPasteKind
@@ -1798,6 +1800,19 @@ internal class RustCloudRuntime internal constructor(
         },
         lang = row.lang,
         image = row.image?.toToday(),
+        table = row.table?.let { grid ->
+            TodayGfmTable(
+                header = grid.header,
+                alignments = grid.header.indices.map { index ->
+                    when (grid.align.getOrNull(index)) {
+                        MobileTodayTableAlign.CENTER -> TodayTableAlign.Center
+                        MobileTodayTableAlign.RIGHT -> TodayTableAlign.End
+                        MobileTodayTableAlign.LEFT, null -> TodayTableAlign.Start
+                    }
+                },
+                rows = grid.rows.map { cells -> List(grid.header.size) { index -> cells.getOrElse(index) { "" } } },
+            )
+        },
     )
 
     private fun mapTodayMention(mention: MobileTodayMention): TodayMentionRef =

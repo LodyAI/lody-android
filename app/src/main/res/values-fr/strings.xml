@@ -1618,7 +1618,6 @@
     <string name="today_code_show_less">Afficher moins</string>
     <string name="today_image_expand">Agrandir</string>
     <string name="today_image_collapse">Réduire</string>
-    <string name="today_image_encrypted">Image chiffrée. Pas encore disponible sur mobile.</string>
     <string name="today_image_other_machine">Image stockée sur un autre ordinateur</string>
     <string name="today_image_failed">Impossible de charger l’image. Touchez pour réessayer.</string>
     <string name="today_image_default_alt">Image</string>

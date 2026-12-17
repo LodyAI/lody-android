@@ -20,6 +20,9 @@ import app.lody.android.today.TodayMentionRef
 import app.lody.android.today.TodayPasteKind
 import app.lody.android.today.TodaySyncStatus
 import app.lody.android.today.TodayTodo
+import app.lody.android.today.todayTableOf
+import app.lody.android.today.TodayTableAlign
+import app.lody.android.today.TodayGfmTable
 import app.lody.android.today.TodayImageTransport
 import app.lody.android.today.TodayNodeKind
 import kotlinx.coroutines.async
@@ -228,15 +231,27 @@ class RustTodayAndE2eeCutoverTest {
             displayHeight = null,
             alt = "screenshot",
             encrypted = false,
+            thumbhash = "1QcSHQRnh493V4dIh4eXh1h4kJUI",
         )
-        fun row(id: String, kind: MobileTodayNodeKind, lang: String?, image: MobileTodayImage?) = MobileTodayRow(
+        val grid = MobileTodayTable(
+            header = listOf("Name", "Pipe | cell"),
+            align = listOf(null, MobileTodayTableAlign.RIGHT),
+            rows = listOf(listOf("a", "b\nc"), listOf("d")),
+        )
+        fun row(
+            id: String,
+            kind: MobileTodayNodeKind,
+            lang: String?,
+            image: MobileTodayImage?,
+            table: MobileTodayTable? = null,
+        ) = MobileTodayRow(
             id = id, parentId = null, depth = 0, text = "a\nb", mentions = emptyList(), collapsed = false,
-            hasChildren = false, descendantCount = 0, todo = null, kind = kind, lang = lang, image = image,
+            hasChildren = false, descendantCount = 0, todo = null, kind = kind, lang = lang, image = image, table = table,
         )
         val fakeNative = FakeFullRustNativeClient(
             extraRows = listOf(
                 row("2@1", MobileTodayNodeKind.CODE, "kotlin", null),
-                row("3@1", MobileTodayNodeKind.TABLE, null, null),
+                row("3@1", MobileTodayNodeKind.TABLE, null, null, table = grid),
                 row("4@1", MobileTodayNodeKind.TEXT, null, image),
             ),
         )
@@ -263,11 +278,21 @@ class RustTodayAndE2eeCutoverTest {
         assertEquals(TodayNodeKind.Text, rows[0].kind)
         assertEquals(TodayNodeKind.Code to "kotlin", rows[1].kind to rows[1].lang)
         assertEquals(TodayNodeKind.Table, rows[2].kind)
+        // The structured grid wins over the row text (which here is not even a table); ragged rows are padded.
+        assertEquals(
+            TodayGfmTable(
+                header = listOf("Name", "Pipe | cell"),
+                alignments = listOf(TodayTableAlign.Start, TodayTableAlign.End),
+                rows = listOf(listOf("a", "b\nc"), listOf("d", "")),
+            ),
+            todayTableOf(rows[2]),
+        )
         val mapped = rows[3].image!!
         assertEquals(image.assetId, mapped.assetId)
         assertEquals(TodayImageTransport.Cloud, mapped.transport)
         assertEquals(1200L to 12000L, mapped.width to mapped.height)
         assertEquals(600.0, mapped.displayWidth!!, 0.0)
+        assertEquals("1QcSHQRnh493V4dIh4eXh1h4kJUI", mapped.thumbhash)
         assertNull(mapped.unavailableReason)
         assertFalse(rows[3].isEmptyLeaf)
 

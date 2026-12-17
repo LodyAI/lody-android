@@ -1601,7 +1601,6 @@
     <string name="today_code_show_less">Show less</string>
     <string name="today_image_expand">Expand</string>
     <string name="today_image_collapse">Collapse</string>
-    <string name="today_image_encrypted">Encrypted image. Not available on mobile yet.</string>
     <string name="today_image_other_machine">Image stored on another computer</string>
     <string name="today_image_failed">Couldn’t load image. Tap to retry.</string>
     <string name="today_image_default_alt">Image</string>

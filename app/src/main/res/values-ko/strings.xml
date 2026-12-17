@@ -1541,7 +1541,6 @@
     <string name="today_code_show_less">접기</string>
     <string name="today_image_expand">펼치기</string>
     <string name="today_image_collapse">접기</string>
-    <string name="today_image_encrypted">암호화된 이미지입니다. 모바일에서는 아직 볼 수 없습니다.</string>
     <string name="today_image_other_machine">이미지가 다른 컴퓨터에 저장되어 있습니다</string>
     <string name="today_image_failed">이미지를 불러오지 못했습니다. 탭하여 다시 시도하세요.</string>
     <string name="today_image_default_alt">이미지</string>

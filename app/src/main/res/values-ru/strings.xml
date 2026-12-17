@@ -1658,7 +1658,6 @@
     <string name="today_code_show_less">Свернуть</string>
     <string name="today_image_expand">Развернуть</string>
     <string name="today_image_collapse">Свернуть</string>
-    <string name="today_image_encrypted">Зашифрованное изображение. Пока недоступно на мобильных устройствах.</string>
     <string name="today_image_other_machine">Изображение хранится на другом компьютере</string>
     <string name="today_image_failed">Не удалось загрузить изображение. Нажмите, чтобы повторить.</string>
     <string name="today_image_default_alt">Изображение</string>

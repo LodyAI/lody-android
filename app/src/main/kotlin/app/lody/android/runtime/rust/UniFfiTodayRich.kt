@@ -6,11 +6,14 @@ import app.lody.android.today.TodayImageRef
 import app.lody.android.today.TodayImageTransport
 import app.lody.android.today.TodayNodeLink
 import app.lody.android.today.TodayRichNative
+import app.lody.android.today.TodayThumbHash
+import app.lody.android.today.todayRgbaToArgb
 
 /**
- * Today rich-node helpers backed by the UniFFI free functions `today_image_display_box_for` and
- * `today_node_link`. Both are pure; without the packaged `liblody_mobile_uniffi.so` they answer
- * `null` and the UI hides the dependent control.
+ * Today rich-node helpers backed by the UniFFI free functions `today_image_display_box_for`,
+ * `today_thumbhash_rgba` and `today_node_link`. All are pure; without the packaged
+ * `liblody_mobile_uniffi.so` they answer `null` and the UI falls back (no box, flat placeholder,
+ * no Copy link).
  */
 internal object UniFfiTodayRich : TodayRichNative {
     private const val TAG = "UniFfiTodayRich"
@@ -21,6 +24,14 @@ internal object UniFfiTodayRich : TodayRichNative {
             val box = ReflectionUniFfiClient.todayImageDisplayBox(image.toBridge(), available, expanded)
             TodayImageBox(box.width, box.height, box.fullHeight, box.cropped)
         }.onFailure { Log.w(TAG, "todayImageDisplayBoxFor failed", it) }.getOrNull()
+    }
+
+    override fun thumbhash(hash: String): TodayThumbHash? {
+        if (!UniFfiMobileClientFactory.isNativeLibraryAvailable()) return null
+        return runCatching {
+            val image = ReflectionUniFfiClient.todayThumbhashRgba(hash)
+            TodayThumbHash(image.width, image.height, todayRgbaToArgb(image.rgba))
+        }.onFailure { Log.w(TAG, "todayThumbhashRgba failed", it) }.getOrNull()
     }
 
     override fun nodeLink(
@@ -52,6 +63,7 @@ internal fun TodayImageRef.toBridge(): MobileTodayImage = MobileTodayImage(
     displayHeight = displayHeight,
     alt = alt,
     encrypted = encrypted,
+    thumbhash = thumbhash,
 )
 
 internal fun MobileTodayImage.toToday(): TodayImageRef = TodayImageRef(
@@ -66,4 +78,5 @@ internal fun MobileTodayImage.toToday(): TodayImageRef = TodayImageRef(
     displayHeight = displayHeight,
     alt = alt,
     encrypted = encrypted,
+    thumbhash = thumbhash,
 )
