@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -473,6 +474,8 @@ fun TodayActiveEditor(
     colors: TodayColors,
     textStyle: TextStyle,
     modifier: Modifier = Modifier,
+    /** Code nodes edit as plain multi-line text: Enter and pastes insert, nothing splits or merges. */
+    codeMode: Boolean = false,
     onCommitEdit: (text: String, mentions: List<TodayMentionRef>, caret: Int) -> Unit,
     onSplit: (offset: Int) -> Unit,
     onEnterOnEmpty: () -> Unit,
@@ -528,7 +531,7 @@ fun TodayActiveEditor(
     }
     LaunchedEffect(fieldValue.text, fieldValue.selection, fieldValue.composition) {
         controller.currentCaretOffset = fieldValue.selection.end
-        if (fieldValue.composition == null && fieldValue.selection.collapsed) {
+        if (!codeMode && fieldValue.composition == null && fieldValue.selection.collapsed) {
             onMentionTriggerChanged(TodayRichTextCodec.detectMentionTrigger(fieldValue.text, fieldValue.selection.end))
         } else {
             onMentionTriggerChanged(null)
@@ -614,7 +617,7 @@ fun TodayActiveEditor(
                 return@BasicTextField
             }
             // Detect single newline typed by soft keyboard -> split or enterOnEmpty.
-            if (!allowNextNewline && next.text.length == prev.text.length + 1 && prev.selection.collapsed) {
+            if (!codeMode && !allowNextNewline && next.text.length == prev.text.length + 1 && prev.selection.collapsed) {
                 val insPos = prev.selection.start.coerceIn(0, prev.text.length)
                 if (insPos < next.text.length && next.text[insPos] == '\n') {
                     flush()
@@ -636,7 +639,7 @@ fun TodayActiveEditor(
             }
             // Detect multi-line paste or same-workspace lody://session link paste.
             val delta = next.text.length - prev.text.length
-            if (delta > 1) {
+            if (delta > 1 && !codeMode) {
                 val start = prev.selection.min.coerceIn(0, prev.text.length)
                 val end = (start + delta + prev.selection.length).coerceIn(start, next.text.length)
                 val inserted = next.text.substring(start, end)
@@ -653,15 +656,19 @@ fun TodayActiveEditor(
             }
             fieldValue = next
         },
-        textStyle = textStyle.copy(color = doneColor),
+        textStyle = if (codeMode) LodyTheme.typography.code.copy(color = colors.label) else textStyle.copy(color = doneColor),
         cursorBrush = SolidColor(colors.accent),
         visualTransformation = visualTransformation,
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        keyboardOptions = if (codeMode) {
+            KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false)
+        } else {
+            KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+        },
         modifier = modifier
             .fillMaxWidth()
             .focusRequester(focusRequester)
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && event.key == Key.Backspace) {
+                if (!codeMode && event.type == KeyEventType.KeyDown && event.key == Key.Backspace) {
                     if (fieldValue.composition == null && fieldValue.selection.collapsed && fieldValue.selection.start == 0) {
                         flush()
                         onMergeWithPrevious()
@@ -678,6 +685,7 @@ fun TodayActiveEditor(
  */
 @Composable
 fun TodayOutlineRow(
+    date: String,
     row: TodayNodeRow,
     isEditing: Boolean,
     isBlockSelected: Boolean,
@@ -822,8 +830,9 @@ fun TodayOutlineRow(
             }
         }
 
-        // Column 3: Content (static rich text in browse mode, or single active editor).
-        Box(
+        // Column 3: Content (static rich text, code or table in browse mode, or the single active editor),
+        // then the node's image.
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
@@ -833,25 +842,7 @@ fun TodayOutlineRow(
                     bottom = TodayIndentMetrics.ROW_VERTICAL_PADDING_DP.dp,
                 ),
         ) {
-            if (isEditing && !isMultiSelecting) {
-                TodayActiveEditor(
-                    row = row,
-                    initialCaretOffset = initialCaretOffset,
-                    toEnd = caretToEnd,
-                    controller = editorController,
-                    snapshot = snapshot,
-                    members = members,
-                    colors = colors,
-                    textStyle = bodyStyle,
-                    onCommitEdit = onCommitEdit,
-                    onSplit = onSplit,
-                    onEnterOnEmpty = onEnterOnEmpty,
-                    onMergeWithPrevious = onMergeWithPrevious,
-                    onPasteText = onPasteText,
-                    onSelectedMentionChanged = onSelectedMentionChanged,
-                    onMentionTriggerChanged = onMentionTriggerChanged,
-                )
-            } else {
+            val browseText: @Composable () -> Unit = {
                 TodayBrowseRichText(
                     text = row.text,
                     mentions = row.mentions,
@@ -864,6 +855,50 @@ fun TodayOutlineRow(
                     onTapProse = onTapProse,
                     onTapSessionMention = onTapSessionMention,
                     onTapMemberMention = onTapMemberMention,
+                    onLongPress = onLongPress,
+                )
+            }
+            when {
+                // Tables are read-only on native: their structure is edited on desktop and Web.
+                isEditing && !isMultiSelecting && row.kind != TodayNodeKind.Table -> TodayActiveEditor(
+                    row = row,
+                    initialCaretOffset = initialCaretOffset,
+                    toEnd = caretToEnd,
+                    controller = editorController,
+                    snapshot = snapshot,
+                    members = members,
+                    colors = colors,
+                    textStyle = bodyStyle,
+                    codeMode = row.kind == TodayNodeKind.Code,
+                    onCommitEdit = onCommitEdit,
+                    onSplit = onSplit,
+                    onEnterOnEmpty = onEnterOnEmpty,
+                    onMergeWithPrevious = onMergeWithPrevious,
+                    onPasteText = onPasteText,
+                    onSelectedMentionChanged = onSelectedMentionChanged,
+                    onMentionTriggerChanged = onMentionTriggerChanged,
+                )
+                row.kind == TodayNodeKind.Code -> TodayCodeBlockView(
+                    text = row.text,
+                    lang = row.lang,
+                    colors = colors,
+                    onTapCode = onTapProse,
+                    onLongPress = onLongPress,
+                )
+                row.kind == TodayNodeKind.Table -> {
+                    // Text that is not a GFM table shows as text.
+                    val table = remember(row.text) { TodayGfmTable.parse(row.text) }
+                    if (table != null) TodayTableView(table = table, colors = colors, onLongPress = onLongPress) else browseText()
+                }
+                else -> browseText()
+            }
+            row.image?.let { image ->
+                TodayRowImageView(
+                    date = date,
+                    nodeId = row.id,
+                    image = image,
+                    colors = colors,
+                    modifier = Modifier.padding(top = 6.dp),
                     onLongPress = onLongPress,
                 )
             }

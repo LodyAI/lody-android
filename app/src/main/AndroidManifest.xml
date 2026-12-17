@@ -108,6 +108,7 @@
                 <data android:scheme="https" />
                 <data android:host="lody.ai" />
                 <data android:pathPattern="/.*/sessions/.*" />
+                <data android:pathPattern="/.*/today" />
                 <data android:pathPrefix="/invite" />
                 <data android:pathPrefix="/join" />
                 <data android:pathPrefix="/e2ee/invite" />

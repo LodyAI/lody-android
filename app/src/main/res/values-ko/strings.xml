@@ -1534,6 +1534,17 @@
     <string name="today_action_collapse">접기</string>
     <string name="today_action_convert_to_task">작업으로 변환</string>
     <string name="today_action_copy">복사</string>
+    <string name="today_code_label">코드</string>
+    <string name="today_code_copy">코드 복사</string>
+    <string name="today_toast_code_copied">코드를 복사했습니다</string>
+    <string name="today_code_show_all">전체 %1$d줄 보기</string>
+    <string name="today_code_show_less">접기</string>
+    <string name="today_image_expand">펼치기</string>
+    <string name="today_image_collapse">접기</string>
+    <string name="today_image_encrypted">암호화된 이미지입니다. 모바일에서는 아직 볼 수 없습니다.</string>
+    <string name="today_image_other_machine">이미지가 다른 컴퓨터에 저장되어 있습니다</string>
+    <string name="today_image_failed">이미지를 불러오지 못했습니다. 탭하여 다시 시도하세요.</string>
+    <string name="today_image_default_alt">이미지</string>
     <string name="today_action_copy_link">링크 복사</string>
     <string name="today_action_copy_markdown">Markdown 복사</string>
     <string name="today_action_delete">삭제</string>

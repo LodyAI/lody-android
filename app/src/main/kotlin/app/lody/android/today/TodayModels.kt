@@ -60,9 +60,13 @@ data class TodayNodeRow(
     val hasChildren: Boolean,
     val descendantCount: Int,
     val todo: TodayTodo? = null,
+    val kind: TodayNodeKind = TodayNodeKind.Text,
+    /** Code blocks: lowercase fence language, may be empty. */
+    val lang: String? = null,
+    val image: TodayImageRef? = null,
 ) {
     val isEmptyLeaf: Boolean
-        get() = text.trim().isEmpty() && !hasChildren && todo == null
+        get() = text.trim().isEmpty() && !hasChildren && todo == null && image == null && kind == TodayNodeKind.Text
 }
 
 sealed interface TodayFocusTarget {
@@ -271,6 +275,8 @@ data class TodayDeepLink(
     val workspaceId: String,
     val ownerUserId: String,
     val date: String,
+    /** The node to open in Focus view (a Loro TreeID `counter@peer`). */
+    val focusNodeId: String? = null,
 )
 
 object TodayDateHelper {
@@ -338,14 +344,24 @@ object TodayDateHelper {
         "lody://session/${encodeURIComponent(sessionId)}?workspace=${encodeURIComponent(workspaceId)}"
 
     /**
-     * Parses `lody://today/<encodedUserId>/<YYYY-MM-DD>?workspace=<workspaceId>` per specs/deep-links.md.
-     * Rejects non-canonical percent-encoding, control characters, path traversal, and invalid dates.
+     * Parses a Today link per specs/deep-links.md and the rich-node contract §2:
+     * `lody://today/<encodedUserId>/<YYYY-MM-DD>?workspace=<workspaceId>[&focus=<counter@peer>]`, or
+     * `https://lody.ai/<workspaceSlug>/today?member=<userId>&date=<YYYY-MM-DD>&workspace=<id>[&focus=…]`
+     * (also `*.lody.ai`). Rejects non-canonical percent-encoding, control characters, path traversal,
+     * invalid dates, credentials, fragments and unknown or duplicate parameters.
      */
     fun parseDeepLink(raw: String?): TodayDeepLink? {
         if (raw.isNullOrBlank() || raw.length > 8192) return null
         val uri = runCatching { URI(raw) }.getOrNull() ?: return null
-        if (!uri.scheme.equals("lody", ignoreCase = true) || !uri.host.equals("today", ignoreCase = true)) return null
         if (uri.userInfo != null || uri.port != -1 || uri.fragment != null) return null
+        return when {
+            uri.scheme.equals("lody", ignoreCase = true) && uri.host.equals("today", ignoreCase = true) -> parseLodyLink(uri)
+            uri.scheme.equals("https", ignoreCase = true) && isTrustedWebHost(uri.host) -> parseWebLink(uri)
+            else -> null
+        }
+    }
+
+    private fun parseLodyLink(uri: URI): TodayDeepLink? {
         val rawPath = uri.rawPath?.trimStart('/') ?: return null
         val segments = rawPath.split('/')
         if (segments.size != 2) return null
@@ -353,23 +369,45 @@ object TodayDateHelper {
         val date = segments[1]
         if (!isValidDate(date)) return null
         val userId = canonicalEncodedSegment(encodedUser) ?: return null
-        val query = uri.rawQuery ?: return null
-        var workspaceId: String? = null
-        for (pair in query.split('&')) {
+        val params = queryParams(uri.rawQuery, setOf("workspace", "focus")) ?: return null
+        val workspace = params["workspace"] ?: return null
+        val focus = params["focus"]?.let { validFocus(it) ?: return null }
+        return TodayDeepLink(workspace, userId, date, focus)
+    }
+
+    private fun parseWebLink(uri: URI): TodayDeepLink? {
+        val segments = uri.rawPath?.trim('/')?.split('/') ?: return null
+        if (segments.size != 2 || segments[1] != "today" || validSegment(segments[0]) == null) return null
+        val params = queryParams(uri.rawQuery, setOf("member", "date", "workspace", "focus")) ?: return null
+        val userId = params["member"] ?: return null
+        val date = params["date"]?.takeIf(::isValidDate) ?: return null
+        val workspace = params["workspace"] ?: return null
+        val focus = params["focus"]?.let { validFocus(it) ?: return null }
+        return TodayDeepLink(workspace, userId, date, focus)
+    }
+
+    private fun isTrustedWebHost(host: String?): Boolean {
+        val normalized = host?.lowercase() ?: return false
+        return normalized == "lody.ai" || normalized.endsWith(".lody.ai")
+    }
+
+    /** Decoded query parameters, or `null` when one is unknown, duplicated, empty or unsafe. */
+    private fun queryParams(rawQuery: String?, allowed: Set<String>): Map<String, String>? {
+        if (rawQuery.isNullOrEmpty()) return null
+        val out = LinkedHashMap<String, String>()
+        for (pair in rawQuery.split('&')) {
             val eq = pair.indexOf('=')
             if (eq <= 0) return null
             val key = pair.substring(0, eq)
-            val value = pair.substring(eq + 1)
-            if (key == "workspace") {
-                if (workspaceId != null) return null
-                workspaceId = validSegment(value) ?: return null
-            } else {
-                return null
-            }
+            if (key !in allowed || key in out) return null
+            out[key] = validSegment(pair.substring(eq + 1)) ?: return null
         }
-        val workspace = workspaceId ?: return null
-        return TodayDeepLink(workspace, userId, date)
+        return out
     }
+
+    private val TREE_ID = Regex("^[0-9]{1,10}@[0-9]{1,20}$")
+
+    private fun validFocus(raw: String): String? = raw.takeIf { TREE_ID.matches(it) }
 
     private fun canonicalEncodedSegment(raw: String): String? {
         if (raw.isEmpty() || '+' in raw) return null

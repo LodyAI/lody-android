@@ -59,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -102,7 +103,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import app.lody.android.LodyApplication
 import app.lody.android.R
+import app.lody.android.chat.FileImageViewer
+import app.lody.android.chat.SessionLinks
+import app.lody.android.runtime.rust.UniFfiTodayRich
 import app.lody.android.auth.WorkspaceMember
 import app.lody.android.create.CreationService
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
@@ -134,6 +139,8 @@ sealed interface TodayFocusRoute {
 data class TodayExternalTarget(
     val ownerUserId: String? = null,
     val anchorDate: String? = null,
+    /** Opens this node of [anchorDate] in Focus view (a link's `focus`). */
+    val focusNodeId: String? = null,
     val token: Long = System.nanoTime(),
 )
 
@@ -349,6 +356,23 @@ fun TodayTabHost(
     }
 
     val state by store.state.collectAsState()
+    val application = context.applicationContext as LodyApplication
+    val accountState by application.account.state.collectAsState()
+    val richNative: TodayRichNative = UniFfiTodayRich
+    var viewerImage by remember { mutableStateOf<Pair<String, TodayImageRef>?>(null) }
+    val toastCodeCopied = stringResource(R.string.today_toast_code_copied)
+    val richHost = remember(store, richNative) {
+        TodayRichHost(
+            native = richNative,
+            resolveImage = { date, nodeId -> store.resolveImage(date, nodeId) },
+            onOpenImage = { path, image -> viewerImage = path to image },
+            onCopyCode = { code ->
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("code", code))
+                coroutineScope.launch { snackbar.showSnackbar(toastCodeCopied) }
+            },
+        )
+    }
 
     // Focus navigation stack: empty = day stream; non-empty = Focus view(s) pushed linearly.
     val focusStack = remember(scope) { mutableStateListOf<TodayFocusRoute>() }
@@ -416,6 +440,10 @@ fun TodayTabHost(
         focusStack.clear()
         val targetOwner = target.ownerUserId?.takeIf { it.isNotBlank() } ?: state.ownerUserId
         store.switchOwner(targetOwner, target.anchorDate)
+        val focusDate = target.anchorDate
+        if (target.focusNodeId != null && focusDate != null) {
+            focusStack.add(TodayFocusRoute.Node(focusDate, target.focusNodeId))
+        }
         onConsumedExternalTarget()
     }
 
@@ -475,6 +503,31 @@ fun TodayTabHost(
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText(label, text))
         coroutineScope.launch { snackbar.showSnackbar(toastMessage) }
+    }
+
+    // "Copy link" (rich nodes §2): the https address (lody:// without a workspace slug) as plain
+    // text plus `<a href>node text</a>` as HTML, so it pastes as the node's text elsewhere.
+    fun copyNodeLink(date: String, row: TodayNodeRow) {
+        val label = todayPlainLabel(row.text, row.mentions) { mention ->
+            when (mention.kind) {
+                "session" -> TodaySessionStatusResolver.resolve(mention.id, snapshot, toastMissing).title
+                "member" -> members[mention.id]?.name?.ifBlank { null }?.let { "@$it" }.orEmpty()
+                else -> ""
+            }
+        }
+        val slug = accountState.account?.workspaces?.firstOrNull { it.id == scope.workspaceId }?.slug
+        val link = richNative.nodeLink(
+            workspaceId = scope.workspaceId,
+            userId = state.ownerUserId,
+            date = date,
+            nodeId = row.id,
+            labelText = label,
+            webOrigin = slug?.let { SessionLinks.SHARE_ORIGIN },
+            workspaceSlug = slug,
+        ) ?: return
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newHtmlText(link.label, link.plainText, link.html))
+        coroutineScope.launch { snackbar.showSnackbar(toastLinkCopied) }
     }
 
     fun openConversationChecked(sessionId: String) {
@@ -701,6 +754,7 @@ fun TodayTabHost(
     val activeEditingDate = editing?.date ?: batchDate ?: currentFocus?.date ?: state.anchorDate
     val activeEditingPage = state.pages[activeEditingDate]
 
+    CompositionLocalProvider(LocalTodayRichHost provides richHost) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1012,6 +1066,16 @@ fun TodayTabHost(
             }
         }
     }
+    }
+
+    viewerImage?.let { (path, image) ->
+        FileImageViewer(
+            file = java.io.File(path),
+            fileName = image.alt?.ifBlank { null } ?: image.assetId,
+            mimeType = image.mime,
+            onDismiss = { viewerImage = null },
+        )
+    }
 
     // Sheets
     if (calendarOpen) {
@@ -1079,6 +1143,7 @@ fun TodayTabHost(
         TodayNodeMenuSheet(
             colors = colors,
             canMoveToToday = date != state.localToday && row.id != (currentFocus as? TodayFocusRoute.Node)?.rootNodeId,
+            canCopyLink = richNative.nodeLink(scope.workspaceId, state.ownerUserId, date, row.id, "", null, null) != null,
             onAction = { action ->
                 val within = (currentFocus as? TodayFocusRoute.Node)?.rootNodeId
                 when (action) {
@@ -1094,6 +1159,7 @@ fun TodayTabHost(
                         val extracted = store.extract(date, listOf(row.id)) ?: return@launch
                         copyToClipboard("today", extracted.markdown, toastCopied)
                     }
+                    TodayNodeMenuAction.CopyLink -> copyNodeLink(date, row)
                     TodayNodeMenuAction.Delete -> runCommandAsync(date, TodayCommandInput.DeleteNodes(listOf(row.id), within = within))
                 }
             },
@@ -1615,6 +1681,7 @@ private fun TodayStreamContent(
                             } else Modifier
 
                             TodayOutlineRow(
+                                date = item.date,
                                 row = row,
                                 isEditing = isEditingRow,
                                 isBlockSelected = isSelected,
@@ -1996,6 +2063,7 @@ private fun TodayFocusContent(
             val isEditingRow = editing?.date == focus.date && editing.nodeId == row.id && !editing.isHeroTitle
             val isSelected = batchDate == focus.date && row.id in batchIds
             TodayOutlineRow(
+                date = focus.date,
                 row = row,
                 isEditing = isEditingRow,
                 isBlockSelected = isSelected,

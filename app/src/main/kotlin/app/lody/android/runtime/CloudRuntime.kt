@@ -105,6 +105,8 @@ sealed interface RuntimeCommand {
     data class TodayExtract(val userId: String, val date: String, val ids: List<String>, val includeAncestors: Boolean = false) : RuntimeCommand
     /** Appends a session mention node to [date] for [userId]. */
     data class TodayAppendSession(val userId: String, val date: String, val sessionId: String, val cachedSnapshotBase64: String? = null) : RuntimeCommand
+    /** Resolves a node's Today image to a local file, downloading it into the native cache on first use (Rust runtime only). */
+    data class TodayResolveImage(val userId: String, val date: String, val nodeId: String) : RuntimeCommand
     /** [billing]: a Tab is a session, so the free-plan session quota applies (null fails open). */
     data class CreateTab(val parentId: String, val id: String, val title: String, val billing: org.json.JSONObject? = null) : RuntimeCommand
     /** [includeOffline]: schedule targets, every readable computer's agents; new chats keep online agents. */
@@ -302,6 +304,7 @@ sealed interface RuntimeResult {
     data class TodayCommandOutcome(val value: app.lody.android.today.TodayCommandOutcome) : RuntimeResult
     data class TodayExtracted(val value: app.lody.android.today.TodayExtractOutput) : RuntimeResult
     data class TodayAppended(val value: app.lody.android.today.TodayAppendResult) : RuntimeResult
+    data class TodayImageFile(val path: String) : RuntimeResult
     data class Pong(val healthy: Boolean) : RuntimeResult
     data class Preview(val value: BrowserPreviewReply) : RuntimeResult
     data class Device(val value: DeviceControlReply) : RuntimeResult

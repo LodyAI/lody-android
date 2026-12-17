@@ -31,6 +31,9 @@ interface TodayService {
     suspend fun readLocalSnapshot(scope: RuntimeScope, ownerUserId: String, date: String): String?
     suspend fun writeLocalSnapshot(scope: RuntimeScope, ownerUserId: String, date: String, snapshotBase64: String, generation: Long)
     suspend fun listLocalDates(scope: RuntimeScope, ownerUserId: String): List<String>
+    /** A node's image on an open page as a local file path; downloads into the native cache on first use. */
+    suspend fun resolveImage(scope: RuntimeScope, userId: String, date: String, nodeId: String): String =
+        throw UnsupportedOperationException("Today images are not available")
 }
 
 internal class RuntimeTodayService(
@@ -146,6 +149,13 @@ internal class RuntimeTodayService(
 
     override suspend fun listLocalDates(scope: RuntimeScope, ownerUserId: String): List<String> =
         if (isPlaintextWorkspace(scope.workspaceId)) snapshots.listDates(scope, ownerUserId) else emptyList()
+
+    override suspend fun resolveImage(scope: RuntimeScope, userId: String, date: String, nodeId: String): String {
+        requirePlaintext(scope)
+        return runtimeOwner.use(scope) {
+            (it.execute(RuntimeCommand.TodayResolveImage(userId, date, nodeId)) as RuntimeResult.TodayImageFile).path
+        }
+    }
 }
 
 /** Appends a session mention to the user's Today page for today and persists its local snapshot. */

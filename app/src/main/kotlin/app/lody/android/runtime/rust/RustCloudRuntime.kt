@@ -59,6 +59,7 @@ import app.lody.android.today.TodayCommandOutcome
 import app.lody.android.today.TodayExtractOutput
 import app.lody.android.today.TodayFocusTarget
 import app.lody.android.today.TodayMentionRef
+import app.lody.android.today.TodayNodeKind
 import app.lody.android.today.TodayNodeRow
 import app.lody.android.today.TodayPageModel
 import app.lody.android.today.TodayPasteKind
@@ -402,6 +403,13 @@ internal class RustCloudRuntime internal constructor(
                         markdownWithAncestors = res.markdownWithAncestors,
                     ),
                 )
+            }
+            is RuntimeCommand.TodayResolveImage -> {
+                ensurePlaintextTodayAllowed()
+                val path = callNative(ioDispatcher) {
+                    client.todayResolveImage(scope.workspaceId, command.userId, command.date, command.nodeId)
+                }
+                return RuntimeResult.TodayImageFile(path)
             }
             is RuntimeCommand.TodayAppendSession -> {
                 ensurePlaintextTodayAllowed()
@@ -1783,6 +1791,13 @@ internal class RustCloudRuntime internal constructor(
             MobileTodayTodoState.DONE -> TodayTodo.Done
             null -> null
         },
+        kind = when (row.kind) {
+            MobileTodayNodeKind.TEXT -> TodayNodeKind.Text
+            MobileTodayNodeKind.CODE -> TodayNodeKind.Code
+            MobileTodayNodeKind.TABLE -> TodayNodeKind.Table
+        },
+        lang = row.lang,
+        image = row.image?.toToday(),
     )
 
     private fun mapTodayMention(mention: MobileTodayMention): TodayMentionRef =

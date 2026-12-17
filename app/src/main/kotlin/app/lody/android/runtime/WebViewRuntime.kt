@@ -206,6 +206,9 @@ open class WebViewRuntime internal constructor(
             val value = call("todayExtract", args, CommandDeadline.QUERY) as JSONObject
             RuntimeResult.TodayExtracted(TodayJson.extract(value))
         }
+        // The WebView runtime's Today rows carry no images, so there is nothing to resolve.
+        is RuntimeCommand.TodayResolveImage ->
+            throw RuntimeException(RuntimeFault("today_images_unsupported", RuntimeErrorCategory.UNSUPPORTED))
         is RuntimeCommand.TodayAppendSession -> {
             val args = JSONArray().put(command.userId).put(command.date).put(command.sessionId)
                 .put(command.cachedSnapshotBase64 ?: JSONObject.NULL)

@@ -66,6 +66,96 @@ class TodayTests {
         }
     }
 
+    @Test
+    fun todayLinksWithFocusOpenTheNodeFromLodyAndWebAddresses() {
+        assertEquals(
+            TodayDeepLink("ws-1", "u1", "2026-12-17", focusNodeId = "3@7"),
+            TodayDateHelper.parseDeepLink("lody://today/u1/2026-12-17?workspace=ws-1&focus=3%407"),
+        )
+        assertEquals(
+            TodayDeepLink("ws_1", "u1", "2026-12-17", focusNodeId = "3@7"),
+            TodayDateHelper.parseDeepLink("https://lody.ai/team/today?member=u1&date=2026-12-17&workspace=ws_1&focus=3%407"),
+        )
+        assertEquals(
+            TodayDeepLink("ws_1", "u1", "2026-12-17"),
+            TodayDateHelper.parseDeepLink("https://app.lody.ai/team/today?member=u1&date=2026-12-17&workspace=ws_1"),
+        )
+        for (bad in listOf(
+            "lody://today/u1/2026-12-17?workspace=ws-1&focus=abc",
+            "lody://today/u1/2026-12-17?workspace=ws-1&focus=3%407&focus=4%407",
+            "https://evil.example/team/today?member=u1&date=2026-12-17&workspace=ws_1",
+            "https://lody.ai.evil.example/team/today?member=u1&date=2026-12-17&workspace=ws_1",
+            "http://lody.ai/team/today?member=u1&date=2026-12-17&workspace=ws_1",
+            "https://user@lody.ai/team/today?member=u1&date=2026-12-17&workspace=ws_1",
+            "https://lody.ai/team/today?member=u1&date=2026-12-17&workspace=ws_1#x",
+            "https://lody.ai/team/today?member=u1&date=2026-12-17&workspace=ws_1&slug=team",
+            "https://lody.ai/team/today?member=u1&date=2026-12-17",
+            "https://lody.ai/team/sessions?member=u1&date=2026-12-17&workspace=ws_1",
+        )) {
+            assertNull(bad, TodayDateHelper.parseDeepLink(bad))
+        }
+    }
+
+    // MARK: - Rich nodes
+
+    @Test
+    fun gfmTablesParseEscapesBreaksAlignmentAndRaggedRows() {
+        val table = TodayGfmTable.parse(
+            "| Name | Pipe \\| cell | Notes |\n|:--|:-:|--:|\n| a | b<br>c |\n| d | e | f | extra |",
+        )!!
+        assertEquals(listOf("Name", "Pipe | cell", "Notes"), table.header)
+        assertEquals(listOf(TodayTableAlign.Start, TodayTableAlign.Center, TodayTableAlign.End), table.alignments)
+        assertEquals(listOf(listOf("a", "b\nc", ""), listOf("d", "e", "f")), table.rows)
+
+        assertNull(TodayGfmTable.parse("just text"))
+        assertNull(TodayGfmTable.parse("| a | b |\n| not | delimiter |"))
+        assertNull(TodayGfmTable.parse("| a | b |\n|---|"))
+    }
+
+    @Test
+    fun codeBlocksFoldBeyondTwentyLinesAndKeepShortCodeWhole() {
+        val long = (1..25).joinToString("\n") { "line $it" }
+        assertTrue(TodayCodeBlock.isFoldable(long))
+        assertEquals((1..20).joinToString("\n") { "line $it" }, TodayCodeBlock.visibleText(long, expanded = false))
+        assertEquals(long, TodayCodeBlock.visibleText(long, expanded = true))
+
+        val short = (1..20).joinToString("\n") { "line $it" }
+        assertFalse(TodayCodeBlock.isFoldable(short))
+        assertEquals(short, TodayCodeBlock.visibleText(short, expanded = false))
+        assertNull(TodayCodeBlock.languageLabel(""))
+        assertEquals("kotlin", TodayCodeBlock.languageLabel("kotlin"))
+    }
+
+    @Test
+    fun tallImagesDecodeWithinThePixelBudgetAndSharpImagesStayFull() {
+        // A 1200x20000 screenshot shown 1080 px wide: full width would be 24 MP, over the budget.
+        val tall = todayImageSampleSize(1200, 20_000, targetWidth = 1080, maxPixels = 12_000_000)
+        assertEquals(2, tall)
+        assertTrue((1200L / tall) * (20_000L / tall) <= 12_000_000)
+        // A photo far wider than the column is sampled down, but never below the target width.
+        assertEquals(4, todayImageSampleSize(4800, 3200, targetWidth = 1080, maxPixels = 12_000_000))
+        assertEquals(1, todayImageSampleSize(800, 600, targetWidth = 1080, maxPixels = 12_000_000))
+    }
+
+    @Test
+    fun imagesOnOtherMachinesOrEncryptedShowPlaceholdersWithoutDownloading() {
+        val cloud = TodayImageRef("ta_1", TodayImageTransport.Cloud, null, "image/png", 1, 10, 10, null, null, null, encrypted = false)
+        assertNull(cloud.unavailableReason)
+        assertEquals(TodayImageUnavailable.Encrypted, cloud.copy(encrypted = true).unavailableReason)
+        assertEquals(
+            TodayImageUnavailable.OtherMachine,
+            cloud.copy(transport = TodayImageTransport.Local, machineId = "m1").unavailableReason,
+        )
+    }
+
+    @Test
+    fun copyLinkLabelsReplaceMentionsWithTheirTitles() {
+        val text = "Review \uFFFC with \uFFFC"
+        val mentions = listOf(TodayMentionRef(7, "session", "s1"), TodayMentionRef(14, "member", "u2"))
+        val label = todayPlainLabel(text, mentions) { if (it.kind == "session") "Fix login" else "@Ana" }
+        assertEquals("Review Fix login with @Ana", label)
+    }
+
     // MARK: - Indent Metrics & Drag Drop Plan
 
     @Test

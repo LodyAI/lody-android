@@ -129,6 +129,46 @@ data class MobileTodayRow(
     val hasChildren: Boolean,
     val descendantCount: Int,
     val todo: MobileTodayTodoState?,
+    val kind: MobileTodayNodeKind = MobileTodayNodeKind.TEXT,
+    val lang: String? = null,
+    val image: MobileTodayImage? = null,
+)
+
+enum class MobileTodayNodeKind {
+    TEXT,
+    CODE,
+    TABLE,
+}
+
+enum class MobileTodayImageTransport {
+    CLOUD,
+    LOCAL,
+}
+
+/** Mirrors UniFFI `MobileTodayImage` (Today rich nodes §1); `encrypted` hides the manifest. */
+data class MobileTodayImage(
+    val assetId: String,
+    val transport: MobileTodayImageTransport,
+    val machineId: String?,
+    val mime: String,
+    val bytes: Long,
+    val width: Long,
+    val height: Long,
+    val displayWidth: Double?,
+    val displayHeight: Double?,
+    val alt: String?,
+    val encrypted: Boolean,
+)
+
+data class MobileTodayImageBox(val width: Int, val height: Int, val fullHeight: Int, val cropped: Boolean)
+
+data class MobileTodayNodeLink(
+    val lodyUrl: String,
+    val webUrl: String?,
+    val plainText: String,
+    val markdown: String,
+    val html: String,
+    val label: String,
 )
 
 sealed interface MobileTodayFocusIntent {
@@ -389,6 +429,10 @@ interface NativeLodyClient {
         cachedSnapshotBase64: String?,
     ): MobileTodayAppendSessionResult =
         throw MobileClientException("capability_unavailable", "todayAppendSession not available")
+
+    /** The image of a node on an open page as a local file path (blocking: downloads on first use). */
+    fun todayResolveImage(workspaceId: String, userId: String, date: String, nodeId: String): String =
+        throw MobileClientException("capability_unavailable", "todayResolveImage not available")
 }
 
 fun interface NativeLodyClientFactory {
@@ -686,6 +730,11 @@ internal class ReflectionUniFfiClient private constructor(
             snapshotBase64 = prop(rawResult, "snapshotBase64") as? String,
         )
     }
+
+    override fun todayResolveImage(workspaceId: String, userId: String, date: String, nodeId: String): String =
+        invokeOrThrow {
+            findMethod(cls, "todayResolveImage", 4).invoke(raw, workspaceId, userId, date, nodeId) as String
+        }
 
     private fun <T> runCallback(block: () -> T): T {
         try {
@@ -997,8 +1046,100 @@ internal class ReflectionUniFfiClient private constructor(
                 hasChildren = prop(raw, "hasChildren") as Boolean,
                 descendantCount = prop(raw, "descendantCount").asIntOrNull() ?: 0,
                 todo = todo,
+                kind = when ((optionalProp(raw, "kind") as? Enum<*>)?.name) {
+                    "CODE" -> MobileTodayNodeKind.CODE
+                    "TABLE" -> MobileTodayNodeKind.TABLE
+                    else -> MobileTodayNodeKind.TEXT
+                },
+                lang = optionalProp(raw, "lang") as? String,
+                image = optionalProp(raw, "image")?.let(::convertTodayImage),
             )
         }
+
+        internal fun convertTodayImage(raw: Any): MobileTodayImage = MobileTodayImage(
+            assetId = prop(raw, "assetId") as String,
+            transport = if ((prop(raw, "transport") as Enum<*>).name == "LOCAL") {
+                MobileTodayImageTransport.LOCAL
+            } else {
+                MobileTodayImageTransport.CLOUD
+            },
+            machineId = prop(raw, "machineId") as? String,
+            mime = prop(raw, "mime") as String,
+            bytes = prop(raw, "bytes").asLongOrNull() ?: 0L,
+            width = prop(raw, "width").asLongOrNull() ?: 0L,
+            height = prop(raw, "height").asLongOrNull() ?: 0L,
+            displayWidth = (prop(raw, "displayWidth") as? Number)?.toDouble(),
+            displayHeight = (prop(raw, "displayHeight") as? Number)?.toDouble(),
+            alt = prop(raw, "alt") as? String,
+            encrypted = prop(raw, "encrypted") as Boolean,
+        )
+
+        /** Native record for [image], for the UniFFI free functions that take one. */
+        internal fun nativeTodayImage(image: MobileTodayImage): Any {
+            val transportCls = Class.forName("$UNIFFI_PKG.MobileTodayImageTransport")
+            val transport = transportCls.enumConstants!!.first { (it as Enum<*>).name == image.transport.name }
+            return construct(
+                Class.forName("$UNIFFI_PKG.MobileTodayImage"),
+                listOf(
+                    image.assetId, transport, image.machineId, image.mime, image.bytes, image.width, image.height,
+                    image.displayWidth, image.displayHeight, image.alt, image.encrypted,
+                ),
+            )
+        }
+
+        private fun topLevel(name: String, paramCount: Int): Method =
+            findMethod(Class.forName("$UNIFFI_PKG.Lody_mobile_uniffiKt"), name, paramCount)
+
+        /** UniFFI `today_image_display_box_for`: `[width, height, fullHeight]` plus `cropped`. */
+        internal fun todayImageDisplayBox(image: MobileTodayImage, available: Double, expanded: Boolean): MobileTodayImageBox {
+            val box = try {
+                topLevel("todayImageDisplayBoxFor", 3).invoke(null, nativeTodayImage(image), available, expanded)!!
+            } catch (e: InvocationTargetException) {
+                throw e.targetException ?: e
+            }
+            return MobileTodayImageBox(
+                width = prop(box, "width").asIntOrNull() ?: 0,
+                height = prop(box, "height").asIntOrNull() ?: 0,
+                fullHeight = prop(box, "fullHeight").asIntOrNull() ?: 0,
+                cropped = prop(box, "cropped") as Boolean,
+            )
+        }
+
+        /** UniFFI `today_node_link`: the "Copy link" clipboard payload. */
+        internal fun todayNodeLink(
+            workspaceId: String,
+            userId: String,
+            date: String,
+            nodeId: String,
+            labelText: String,
+            webOrigin: String?,
+            workspaceSlug: String?,
+        ): MobileTodayNodeLink {
+            val link = try {
+                topLevel("todayNodeLink", 7).invoke(null, workspaceId, userId, date, nodeId, labelText, webOrigin, workspaceSlug)!!
+            } catch (e: InvocationTargetException) {
+                val target = e.targetException ?: e
+                val code = runCatching { prop(target, "code") as? String }.getOrNull()
+                if (code != null) throw MobileClientException(code, target.message.orEmpty(), target)
+                throw target
+            }
+            return MobileTodayNodeLink(
+                lodyUrl = prop(link, "lodyUrl") as String,
+                webUrl = prop(link, "webUrl") as? String,
+                plainText = prop(link, "plainText") as String,
+                markdown = prop(link, "markdown") as String,
+                html = prop(link, "html") as String,
+                label = prop(link, "label") as String,
+            )
+        }
+
+        /** A property older bindings may lack; reads as `null` there. */
+        private fun optionalProp(target: Any, name: String): Any? =
+            try {
+                prop(target, name)
+            } catch (_: NoSuchMethodException) {
+                null
+            }
 
         private fun convertTodayBreadcrumb(raw: Any): MobileTodayBreadcrumb {
             @Suppress("UNCHECKED_CAST")

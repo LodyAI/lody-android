@@ -294,6 +294,19 @@ class TodayStore(
         }
     }
 
+    /** The node's image file on [date]'s open page, or `null` when it cannot be loaded now. */
+    suspend fun resolveImage(date: String, nodeId: String): String? {
+        if (!_state.value.isPlaintext) return null
+        if (date !in openDates) ensureLoaded(listOf(date))
+        return try {
+            service.resolveImage(scope, _state.value.ownerUserId, date, nodeId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun extract(date: String, ids: List<String>, includeAncestors: Boolean = false): TodayExtractOutput? {
         if (!_state.value.isPlaintext) return null
         if (date !in openDates) ensureLoaded(listOf(date))

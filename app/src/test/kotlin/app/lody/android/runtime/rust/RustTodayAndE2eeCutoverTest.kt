@@ -20,6 +20,8 @@ import app.lody.android.today.TodayMentionRef
 import app.lody.android.today.TodayPasteKind
 import app.lody.android.today.TodaySyncStatus
 import app.lody.android.today.TodayTodo
+import app.lody.android.today.TodayImageTransport
+import app.lody.android.today.TodayNodeKind
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -28,6 +30,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -209,6 +212,72 @@ class RustTodayAndE2eeCutoverTest {
     }
 
     @Test
+    fun `rich Today rows keep their kind, language and image, and images resolve through the native cache`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val pins = WorkspaceModePins(File(tmp.root, "pins-rich.json"))
+        pins.observe("ws-plain", WorkspaceContentMode.PLAINTEXT)
+        val image = MobileTodayImage(
+            assetId = "ta_01J0000000000000000000000",
+            transport = MobileTodayImageTransport.CLOUD,
+            machineId = null,
+            mime = "image/png",
+            bytes = 2048,
+            width = 1200,
+            height = 12000,
+            displayWidth = 600.0,
+            displayHeight = null,
+            alt = "screenshot",
+            encrypted = false,
+        )
+        fun row(id: String, kind: MobileTodayNodeKind, lang: String?, image: MobileTodayImage?) = MobileTodayRow(
+            id = id, parentId = null, depth = 0, text = "a\nb", mentions = emptyList(), collapsed = false,
+            hasChildren = false, descendantCount = 0, todo = null, kind = kind, lang = lang, image = image,
+        )
+        val fakeNative = FakeFullRustNativeClient(
+            extraRows = listOf(
+                row("2@1", MobileTodayNodeKind.CODE, "kotlin", null),
+                row("3@1", MobileTodayNodeKind.TABLE, null, null),
+                row("4@1", MobileTodayNodeKind.TEXT, null, image),
+            ),
+        )
+        val runtime = RustCloudRuntime(
+            scope = RuntimeScope("acct-1", "ws-plain"),
+            rustDataDir = tmp.newFolder("rust-rich"),
+            workspaceModePins = pins,
+            e2eeStore = E2eeSessionStore(pins),
+            kekCustody = AndroidKeystoreKekCustody(
+                storageDir = tmp.newFolder(),
+                storageSuffix = "",
+                isUserUnlocked = { true },
+                keyBackend = InMemoryKeyBackend(),
+            ),
+            passkeyBridge = null,
+            activityTracker = null,
+            authTokenProvider = { "tok-plain" },
+            clientFactory = NativeLodyClientFactory { fakeNative },
+            ioDispatcher = dispatcher,
+        )
+        runtime.start()
+
+        val rows = (runtime.execute(RuntimeCommand.TodayOpenPage("acct-1", "2026-12-11")) as RuntimeResult.TodayPage).value.visible
+        assertEquals(TodayNodeKind.Text, rows[0].kind)
+        assertEquals(TodayNodeKind.Code to "kotlin", rows[1].kind to rows[1].lang)
+        assertEquals(TodayNodeKind.Table, rows[2].kind)
+        val mapped = rows[3].image!!
+        assertEquals(image.assetId, mapped.assetId)
+        assertEquals(TodayImageTransport.Cloud, mapped.transport)
+        assertEquals(1200L to 12000L, mapped.width to mapped.height)
+        assertEquals(600.0, mapped.displayWidth!!, 0.0)
+        assertNull(mapped.unavailableReason)
+        assertFalse(rows[3].isEmptyLeaf)
+
+        val file = runtime.execute(RuntimeCommand.TodayResolveImage("acct-1", "2026-12-11", "4@1")) as RuntimeResult.TodayImageFile
+        assertEquals("/data/today-assets/ws-plain/ta_image", file.path)
+        assertEquals(listOf(listOf("ws-plain", "acct-1", "2026-12-11", "4@1")), fakeNative.resolvedImages)
+        runtime.stop()
+    }
+
+    @Test
     fun `Today commands fail closed on E2EE workspaces preserving TodayE2eeLockScreen invariant`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val pins = WorkspaceModePins(File(tmp.root, "pins-e2ee-block.json"))
@@ -375,7 +444,10 @@ class RustTodayAndE2eeCutoverTest {
         runtime.stop()
     }
 
-    private class FakeFullRustNativeClient : NativeLodyClient {
+    private class FakeFullRustNativeClient(
+        private val extraRows: List<MobileTodayRow> = emptyList(),
+    ) : NativeLodyClient {
+        val resolvedImages = mutableListOf<List<String>>()
         var eventListener: MobileEventListener? = null
         var todayListener: MobileTodayEventListener? = null
         val closedPages = mutableListOf<String>()
@@ -399,7 +471,7 @@ class RustTodayAndE2eeCutoverTest {
                     descendantCount = 0,
                     todo = MobileTodayTodoState.TODO,
                 ),
-            ),
+            ) + extraRows,
             isEmpty = false,
             canUndo = false,
             canRedo = false,
@@ -432,6 +504,11 @@ class RustTodayAndE2eeCutoverTest {
 
         override fun setTodayEventListener(listener: MobileTodayEventListener?) {
             todayListener = listener
+        }
+
+        override fun todayResolveImage(workspaceId: String, userId: String, date: String, nodeId: String): String {
+            resolvedImages += listOf(workspaceId, userId, date, nodeId)
+            return "/data/today-assets/$workspaceId/ta_image"
         }
 
         override fun todayListDates(workspaceId: String, userId: String) =

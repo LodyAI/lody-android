@@ -462,7 +462,7 @@ private fun SessionQuickTile(
     }
 }
 
-enum class TodayNodeMenuAction { Focus, CycleTodo, ConvertToTask, MoveToToday, Select, Copy, Delete }
+enum class TodayNodeMenuAction { Focus, CycleTodo, ConvertToTask, MoveToToday, Select, Copy, CopyLink, Delete }
 
 /** Node action sheet presented on browse-mode long-press release or toolbar More. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -470,6 +470,7 @@ enum class TodayNodeMenuAction { Focus, CycleTodo, ConvertToTask, MoveToToday, S
 fun TodayNodeMenuSheet(
     colors: TodayColors,
     canMoveToToday: Boolean,
+    canCopyLink: Boolean = false,
     onAction: (TodayNodeMenuAction) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -498,6 +499,11 @@ fun TodayNodeMenuSheet(
             }
             NodeMenuRow(LodyIcons.Copy, stringResource(R.string.today_action_copy), colors) {
                 onDismiss(); onAction(TodayNodeMenuAction.Copy)
+            }
+            if (canCopyLink) {
+                NodeMenuRow(LodyIcons.Link, stringResource(R.string.today_action_copy_link), colors) {
+                    onDismiss(); onAction(TodayNodeMenuAction.CopyLink)
+                }
             }
             HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
             NodeMenuRow(LodyIcons.Trash, stringResource(R.string.today_action_delete), colors, destructive = true) {

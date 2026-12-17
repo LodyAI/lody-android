@@ -1651,6 +1651,17 @@
     <string name="today_action_collapse">Свернуть</string>
     <string name="today_action_convert_to_task">Преобразовать в задачу</string>
     <string name="today_action_copy">Копировать</string>
+    <string name="today_code_label">Код</string>
+    <string name="today_code_copy">Копировать код</string>
+    <string name="today_toast_code_copied">Код скопирован</string>
+    <string name="today_code_show_all">Показать все строки (%1$d)</string>
+    <string name="today_code_show_less">Свернуть</string>
+    <string name="today_image_expand">Развернуть</string>
+    <string name="today_image_collapse">Свернуть</string>
+    <string name="today_image_encrypted">Зашифрованное изображение. Пока недоступно на мобильных устройствах.</string>
+    <string name="today_image_other_machine">Изображение хранится на другом компьютере</string>
+    <string name="today_image_failed">Не удалось загрузить изображение. Нажмите, чтобы повторить.</string>
+    <string name="today_image_default_alt">Изображение</string>
     <string name="today_action_copy_link">Копировать ссылку</string>
     <string name="today_action_copy_markdown">Копировать Markdown</string>
     <string name="today_action_delete">Удалить</string>

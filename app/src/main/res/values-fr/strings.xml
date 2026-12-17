@@ -1611,6 +1611,17 @@
     <string name="today_action_collapse">Réduire</string>
     <string name="today_action_convert_to_task">Convertir en tâche</string>
     <string name="today_action_copy">Copier</string>
+    <string name="today_code_label">Code</string>
+    <string name="today_code_copy">Copier le code</string>
+    <string name="today_toast_code_copied">Code copié</string>
+    <string name="today_code_show_all">Afficher les %1$d lignes</string>
+    <string name="today_code_show_less">Afficher moins</string>
+    <string name="today_image_expand">Agrandir</string>
+    <string name="today_image_collapse">Réduire</string>
+    <string name="today_image_encrypted">Image chiffrée. Pas encore disponible sur mobile.</string>
+    <string name="today_image_other_machine">Image stockée sur un autre ordinateur</string>
+    <string name="today_image_failed">Impossible de charger l’image. Touchez pour réessayer.</string>
+    <string name="today_image_default_alt">Image</string>
     <string name="today_action_copy_link">Copier le lien</string>
     <string name="today_action_copy_markdown">Copier en Markdown</string>
     <string name="today_action_delete">Supprimer</string>

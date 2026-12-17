@@ -492,6 +492,7 @@ class HomeActivity : ComponentActivity() {
                         TodayExternalTarget(
                             ownerUserId = link.ownerUserId,
                             anchorDate = link.date,
+                            focusNodeId = link.focusNodeId,
                         ),
                     )
                     pendingTodayDeepLink = null

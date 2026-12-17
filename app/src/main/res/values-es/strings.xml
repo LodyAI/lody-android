@@ -1611,6 +1611,17 @@
     <string name="today_action_collapse">Contraer</string>
     <string name="today_action_convert_to_task">Convertir en tarea</string>
     <string name="today_action_copy">Copiar</string>
+    <string name="today_code_label">Código</string>
+    <string name="today_code_copy">Copiar código</string>
+    <string name="today_toast_code_copied">Código copiado</string>
+    <string name="today_code_show_all">Mostrar las %1$d líneas</string>
+    <string name="today_code_show_less">Mostrar menos</string>
+    <string name="today_image_expand">Expandir</string>
+    <string name="today_image_collapse">Contraer</string>
+    <string name="today_image_encrypted">Imagen cifrada. Aún no disponible en el móvil.</string>
+    <string name="today_image_other_machine">Imagen guardada en otro ordenador</string>
+    <string name="today_image_failed">No se pudo cargar la imagen. Toca para reintentar.</string>
+    <string name="today_image_default_alt">Imagen</string>
     <string name="today_action_copy_link">Copiar enlace</string>
     <string name="today_action_copy_markdown">Copiar Markdown</string>
     <string name="today_action_delete">Eliminar</string>
