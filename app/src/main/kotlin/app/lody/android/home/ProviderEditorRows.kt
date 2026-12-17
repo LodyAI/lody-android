@@ -27,6 +27,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lody.android.R
 import app.lody.android.designsystem.*
@@ -101,10 +102,12 @@ internal fun ProviderCardGroup(
 }
 
 @Composable
-internal fun ProviderCardDivider() {
+internal fun ProviderCardDivider(
+    startInset: Dp = LodySpacing.lg + LodyIconSize.md + LodySpacing.md,
+) {
     HorizontalDivider(
-        Modifier.padding(start = LodySpacing.lg + LodyIconSize.md + LodySpacing.md),
-        thickness = androidx.compose.ui.unit.Dp.Hairline,
+        Modifier.padding(start = startInset),
+        thickness = Dp.Hairline,
         color = LodyTheme.colors.borderSubtle,
     )
 }

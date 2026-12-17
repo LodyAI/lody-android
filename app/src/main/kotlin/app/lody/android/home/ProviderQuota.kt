@@ -5,17 +5,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import app.lody.android.R
 import app.lody.android.chat.ResetTime
 import app.lody.android.chat.usageWindowName
@@ -44,6 +48,7 @@ private fun quotaInk(window: UsageWindow): Color =
 private fun tabular(style: TextStyle) = style.copy(fontFeatureSettings = "tnum")
 
 /** `Remaining  5h ▬ 82%  7d ▬ 40%  +1`: the two tightest windows; tapping opens [ProviderQuotaSheet]. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ProviderQuotaLine(quotas: List<UsageQuota>, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val windows = tightestQuotaWindows(quotas)
@@ -51,20 +56,60 @@ internal fun ProviderQuotaLine(quotas: List<UsageQuota>, onClick: () -> Unit, mo
     val colors = LodyTheme.colors
     val caption = LodyTheme.typography.caption
     val description = stringResource(R.string.settings_agent_quota_open)
-    Row(modifier.clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description }.padding(vertical = LodySpacing.xxs),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
-        Text(stringResource(R.string.settings_agent_quota_remaining), style = caption, color = colors.textSecondary)
+    FlowRow(
+        modifier = modifier
+            .clip(RoundedCornerShape(LodyRadius.xs))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description }
+            .padding(vertical = LodySpacing.xxs),
+        horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(R.string.settings_agent_quota_remaining),
+            style = caption,
+            color = colors.textSecondary,
+            maxLines = 1,
+            softWrap = false,
+        )
         windows.take(2).forEach { window ->
-            val ink = quotaInk(window)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
-                Text(window.duration?.let { usageWindowShortName(it) } ?: window.label ?: stringResource(R.string.usage_title), style = caption, color = colors.textSecondary, maxLines = 1)
+            val barInk = quotaInk(window)
+            val percentInk = if (window.remaining() <= QUOTA_WARNING_PERCENT) colors.warningDefault else colors.textPrimary
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+            ) {
+                Text(
+                    window.duration?.let { usageWindowShortName(it) } ?: window.label ?: stringResource(R.string.usage_title),
+                    style = caption,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 72.dp),
+                )
                 Box(Modifier.width(LodySize.controlSm).height(LodySize.progress).background(colors.fillSecondary, CircleShape)) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth((window.remaining() / 100).toFloat()).background(ink, CircleShape))
+                    Box(Modifier.fillMaxHeight().fillMaxWidth((window.remaining() / 100).toFloat()).background(barInk, CircleShape))
                 }
-                Text("${window.remaining().roundToInt()}%", style = tabular(caption), color = ink)
+                Text(
+                    "${window.remaining().roundToInt()}%",
+                    style = tabular(caption),
+                    color = percentInk,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
-        if (windows.size > 2) Text(stringResource(R.string.settings_agent_quota_more, windows.size - 2), style = tabular(caption), color = colors.textSecondary)
+        if (windows.size > 2) {
+            Text(
+                stringResource(R.string.settings_agent_quota_more, windows.size - 2),
+                style = tabular(caption),
+                color = colors.textSecondary,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 

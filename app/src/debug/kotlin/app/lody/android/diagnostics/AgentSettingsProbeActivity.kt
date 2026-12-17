@@ -1,37 +1,118 @@
 package app.lody.android.diagnostics
 
+import android.content.res.Configuration
 import android.os.Bundle
+import android.os.LocaleList
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.home.*
 import app.lody.android.runtime.*
+import java.util.Locale
 
 /** Synthetic native settings acceptance, without credentials, runtime or network calls. */
 class AgentSettingsProbeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val machines = listOf(
-            ProviderMachine("online", "Studio computer", "darwin", false, true, true),
-            ProviderMachine("other", "Second computer", "linux", false, true, true),
-            ProviderMachine("empty", "Empty computer", "linux", false, true, true),
-            ProviderMachine("readonly", "Shared computer", "linux", true, true, false),
-            ProviderMachine("offline", "Offline computer", "linux", false, false, false),
-        )
-        var stored = AgentProviders(machines, listOf(
-            AgentProvider("shared-provider", "readonly", "Shared assistant", "", "builtin", "codex", "", emptyList(), true),
-            AgentProvider("pi-provider", "online", "Pi", "", "builtin", "pi", "", emptyList(), false),
-            AgentProvider("other-provider", "other", "Other machine assistant", "", "builtin", "codex", "", emptyList(), false),
-            AgentProvider("codex", "online", "Codex", "", "builtin", "codex", "", emptyList(), false),
-            AgentProvider("custom", "online", "Custom assistant", "Keep this prompt", "custom", "custom-custom", "agent", listOf("--path", "/a folder"), false),
-        ), listOf(ProviderSetup("setup", "online", "Claude", "claude", "failed", 1, true, true, "setup_failed")), listOf(
-            ProviderCatalogEntry("codex", "Codex", "builtin", "codex"),
-            ProviderCatalogEntry("custom", "Custom", "custom", "custom"),
-        ))
+        val showcase = intent.getBooleanExtra("quotaShowcase", false)
+        val machines = if (showcase) {
+            listOf(
+                ProviderMachine("online", "MacBook Pro", "darwin", false, true, true),
+                ProviderMachine("other", "Workstation", "linux", false, true, true),
+            )
+        } else {
+            listOf(
+                ProviderMachine("online", "Studio computer", "darwin", false, true, true),
+                ProviderMachine("other", "Second computer", "linux", false, true, true),
+                ProviderMachine("empty", "Empty computer", "linux", false, true, true),
+                ProviderMachine("readonly", "Shared computer", "linux", true, true, false),
+                ProviderMachine("offline", "Offline computer", "linux", false, false, false),
+            )
+        }
+        var stored = if (showcase) {
+            AgentProviders(
+                machines,
+                listOf(
+                    AgentProvider("antigravity", "online", "Antigravity", "", "builtin", "antigravity", "", emptyList(), false),
+                    AgentProvider("claude", "online", "Claude", "", "builtin", "claude", "", emptyList(), false),
+                    AgentProvider("codex", "online", "Codex", "", "builtin", "codex", "", emptyList(), false),
+                    AgentProvider("deepseek", "online", "DeepSeek Harness", "", "builtin", "deepseek", "", emptyList(), false),
+                    AgentProvider("grok", "online", "Grok", "", "builtin", "grok", "", emptyList(), false),
+                    AgentProvider("kimi", "online", "Kimi Code", "", "builtin", "kimi", "", emptyList(), false),
+                ),
+                emptyList(),
+                listOf(
+                    ProviderCatalogEntry("antigravity", "antigravity", "builtin", "antigravity"),
+                    ProviderCatalogEntry("claude", "Claude Code", "builtin", "claude"),
+                    ProviderCatalogEntry("codex", "Codex", "builtin", "codex"),
+                    ProviderCatalogEntry("deepseek", "DeepSeek Harness", "builtin", "deepseek"),
+                    ProviderCatalogEntry("grok", "Grok", "builtin", "grok"),
+                    ProviderCatalogEntry("kimi", "Kimi Code", "builtin", "kimi"),
+                ),
+            )
+        } else {
+            AgentProviders(machines, listOf(
+                AgentProvider("shared-provider", "readonly", "Shared assistant", "", "builtin", "codex", "", emptyList(), true),
+                AgentProvider("pi-provider", "online", "Pi", "", "builtin", "pi", "", emptyList(), false),
+                AgentProvider("other-provider", "other", "Other machine assistant", "", "builtin", "codex", "", emptyList(), false),
+                AgentProvider("codex", "online", "Codex", "", "builtin", "codex", "", emptyList(), false),
+                AgentProvider("custom", "online", "Custom assistant", "Keep this prompt", "custom", "custom-custom", "agent", listOf("--path", "/a folder"), false),
+            ), listOf(ProviderSetup("setup", "online", "Claude", "claude", "failed", 1, true, true, "setup_failed")), listOf(
+                ProviderCatalogEntry("codex", "Codex", "builtin", "codex"),
+                ProviderCatalogEntry("custom", "Custom", "custom", "custom"),
+            ))
+        }
+        val usageSnapshot = if (showcase) {
+            CatalogSnapshot(
+                revision = 1,
+                projects = emptyList(),
+                sessions = emptyList(),
+                machineIds = machines.map { it.id },
+                agentUsage = mapOf(
+                    "online" to ProviderUsage(
+                        configs = listOf(
+                            ProviderUsageConfig("antigravity", "antigravity", eligible = true, rateLimitsAvailable = true),
+                            ProviderUsageConfig("codex", "codex", eligible = true, rateLimitsAvailable = true),
+                            ProviderUsageConfig("kimi", "kimi", eligible = true, rateLimitsAvailable = true),
+                        ),
+                        quotas = listOf(
+                            ProviderQuota(
+                                "antigravity", "antigravity",
+                                UsageQuota(null, listOf(
+                                    UsageWindow(null, usedPercent = 3.0, duration = 18_000.0, resetsAt = null),
+                                    UsageWindow(null, usedPercent = 8.0, duration = 604_800.0, resetsAt = null),
+                                    UsageWindow(null, usedPercent = 1.0, duration = 86_400.0, resetsAt = null),
+                                    UsageWindow(null, usedPercent = 0.0, duration = 2_592_000.0, resetsAt = null),
+                                )),
+                            ),
+                            ProviderQuota(
+                                "codex", "codex",
+                                UsageQuota(null, listOf(
+                                    UsageWindow(null, usedPercent = 93.0, duration = 604_800.0, resetsAt = null),
+                                    UsageWindow(null, usedPercent = 23.0, duration = 18_000.0, resetsAt = null),
+                                )),
+                            ),
+                            ProviderQuota(
+                                "kimi", "kimi",
+                                UsageQuota(null, listOf(
+                                    UsageWindow(null, usedPercent = 100.0, duration = 18_000.0, resetsAt = null),
+                                    UsageWindow(null, usedPercent = 89.0, duration = 604_800.0, resetsAt = null),
+                                    UsageWindow(null, usedPercent = 15.0, duration = 86_400.0, resetsAt = null),
+                                )),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        } else {
+            null
+        }
         var authentication: ProviderAuthState? = null
         val refresh = ProviderRefreshFixture()
         val service = object : AgentProviderService {
@@ -74,14 +155,37 @@ class AgentSettingsProbeActivity : ComponentActivity() {
                 return stored
             }
         }
+        val dark = if (intent.hasExtra("dark")) intent.getBooleanExtra("dark", false) else null
+        val localeTag = intent.getStringExtra("locale")
         setContent {
-            LodyTheme {
-                var agents by remember { mutableStateOf(intent.getBooleanExtra("agents", true)) }
-                val home = ChatListUiState(accountName = "Alex Example", accountEmail = "alex@example.invalid", workspaceName = "Example workspace",
-                    initial = "E", sync = HomeSyncState.Live, timeline = emptyList(), snapshot = null, userId = "fixture",
-                    projects = emptyList(), placeholder = "", workspaces = emptyList(), workspaceId = "workspace")
-                if (agents) AgentSettingsScreen(home, service, RuntimeScope("fixture", "workspace")) { agents = false }
-                else SettingsHome(home, PaddingValues(), {}, { agents = true }, {}, {}, {}, {}, {}, {}, {}, {})
+            val baseConfig = LocalConfiguration.current
+            val localizedContext = if (!localeTag.isNullOrBlank()) {
+                val localizedConfig = Configuration(baseConfig).apply {
+                    setLocales(LocaleList(Locale.forLanguageTag(localeTag)))
+                }
+                LocalContext.current.createConfigurationContext(localizedConfig)
+            } else {
+                LocalContext.current
+            }
+            val localizedConfig = if (!localeTag.isNullOrBlank()) {
+                Configuration(baseConfig).apply {
+                    setLocales(LocaleList(Locale.forLanguageTag(localeTag)))
+                }
+            } else {
+                baseConfig
+            }
+            CompositionLocalProvider(
+                LocalConfiguration provides localizedConfig,
+                LocalContext provides localizedContext,
+            ) {
+                LodyTheme(darkTheme = dark ?: androidx.compose.foundation.isSystemInDarkTheme()) {
+                    var agents by remember { mutableStateOf(intent.getBooleanExtra("agents", true)) }
+                    val home = ChatListUiState(accountName = "Alex Example", accountEmail = "alex@example.invalid", workspaceName = "Example workspace",
+                        initial = "E", sync = HomeSyncState.Live, timeline = emptyList(), snapshot = usageSnapshot, userId = "fixture",
+                        projects = emptyList(), placeholder = "", workspaces = emptyList(), workspaceId = "workspace")
+                    if (agents) AgentSettingsScreen(home, service, RuntimeScope("fixture", "workspace")) { agents = false }
+                    else SettingsHome(home, PaddingValues(), {}, { agents = true }, {}, {}, {}, {}, {}, {}, {}, {})
+                }
             }
         }
     }
