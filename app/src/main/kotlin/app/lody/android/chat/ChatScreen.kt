@@ -89,6 +89,7 @@ import app.lody.android.designsystem.*
 import app.lody.android.runtime.*
 import app.lody.android.home.AgentMark
 import app.lody.android.home.AppPreferences
+import app.lody.android.home.runArchive
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.time.Instant
@@ -2964,6 +2965,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     }
                 },
             )
+            val activeHolds = app.lody.android.home.LocalHomeOptimisticHolds.current
             val moreActions = MoreActions(
                 archived = context.session?.archived == true,
                 onWorkspaceChanges = if (reviewable) ({ workspaceChangesScope = DiffScope.Branch }) else null,
@@ -2995,16 +2997,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     }
                 }),
                 onArchive = if (canManageMore) ({
-                    coroutines.launch {
-                        val next = context.session?.archived != true
-                        try {
+                    val next = context.session?.archived != true
+                    coroutines.launch(start = CoroutineStart.UNDISPATCHED) {
+                        val ok = activeHolds.runArchive(id, next, context.relatedSessions) {
                             repository.setArchived(scope, id, next)
-                            snackbar.showSnackbar(resources.getString(if (next) R.string.home_archived_done else R.string.home_unarchived))
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            snackbar.showSnackbar(resources.getString(if (next) R.string.home_archive_failed else R.string.home_unarchive_failed))
                         }
+                        snackbar.showSnackbar(resources.getString(when {
+                            next && ok -> R.string.home_archived_done
+                            next -> R.string.home_archive_failed
+                            ok -> R.string.home_unarchived
+                            else -> R.string.home_unarchive_failed
+                        }))
                     }
                 }) else null,
                 onDelete = if (canManageMore) ({

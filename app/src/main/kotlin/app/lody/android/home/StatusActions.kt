@@ -20,6 +20,7 @@ import app.lody.android.runtime.StatusTier
 import app.lody.android.runtime.StatusViewCommand
 import app.lody.android.runtime.StatusViewScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDateTime
@@ -68,15 +69,17 @@ class StatusActions internal constructor(private val start: (Pending) -> Unit, v
  * retried.
  */
 @Composable
-fun rememberStatusActions(
+internal fun rememberStatusActions(
     service: StatusViewService?,
     snackbar: SnackbarHostState,
     list: StatusViewScope?,
+    holds: HomeOptimisticHoldController? = LocalHomeOptimisticHolds.current,
     /** The catalog sessions as they are now: Undo reads each session's state before the action. */
     sessions: () -> List<app.lody.android.runtime.CatalogSession> = { emptyList() },
 ): StatusActions? {
     if (service == null) return null
     val scope = rememberCoroutineScope()
+    val latestSessions by rememberUpdatedState(sessions)
     var sheet by remember { mutableStateOf<StatusActions.Pending?>(null) }
     var asking by remember { mutableStateOf<StatusActions.Pending?>(null) }
     val failed = stringResource(R.string.status_write_failed)
@@ -86,20 +89,17 @@ fun rememberStatusActions(
         StatusActions.Kind.Settle to stringResource(R.string.status_settled_done),
         StatusActions.Kind.Focus to stringResource(R.string.status_focused_done),
     )
+    val holdScope = list ?: StatusViewScope.Team
     // An Undo restores session by session; a command that changes nothing is no failure here.
     val undoAll: (List<StatusViewCommand>) -> Unit = { commands ->
-        scope.launch {
-            val ok = try { commands.forEach { service.run(it, list) }; true }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { false }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val ok = holds.runStatusUndo(holdScope, commands) { command -> service.run(command, list) }
             if (!ok) snackbar.showSnackbar(failed)
         }
     }
     val run: (StatusViewCommand, String?) -> Unit = { command, notice ->
-        scope.launch {
-            val ok = try { service.run(command, list) > 0 }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { false }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val ok = holds.runStatus(holdScope, command) { service.run(command, list) } > 0
             if (!ok) snackbar.showSnackbar(failed) else if (notice != null) snackbar.showSnackbar(notice)
         }
     }
@@ -112,20 +112,18 @@ fun rememberStatusActions(
         }
         // Undo puts every affected session back as it was, each on its own, read before the write.
         val restore = if (pending.kind == StatusActions.Kind.Focus) emptyList() else ChatListModel.restore(
-            sessions(), listOf(target.id) + if (includeOpened) target.opened else emptyList(), target.tier, app.lody.android.runtime.StatusClock.now(), target.pins,
+            latestSessions(), listOf(target.id) + if (includeOpened) target.opened else emptyList(), target.tier, app.lody.android.runtime.StatusClock.now(), target.pins,
         )
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             // Zero writes is a refusal (or nothing to change): the row stays where it was.
-            val ok = try { service.run(command, list) > 0 }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { false }
+            val ok = holds.runStatus(holdScope, command, target.opened) { service.run(command, list) } > 0
             if (!ok) { snackbar.showSnackbar(failed); return@launch }
             val result = snackbar.showSnackbar(done.getValue(pending.kind), actionLabel = undo.takeIf { restore.isNotEmpty() }, duration = SnackbarDuration.Short)
             if (result == SnackbarResult.ActionPerformed) undoAll(restore)
         }
     }
     val proceed = { pending: StatusActions.Pending -> if (pending.target.children > 0) asking = pending else execute(pending, false) }
-    val actions = remember(service, list) {
+    val actions = remember(service, list, holds) {
         StatusActions(start = { pending -> if (pending.kind == StatusActions.Kind.Later) sheet = pending else proceed(pending) }, run = run)
     }
     sheet?.let { pending ->

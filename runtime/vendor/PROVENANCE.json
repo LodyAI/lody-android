@@ -1220,5 +1220,17 @@
       "src/runtime/handlers/settings.ts"
     ],
     "note": "Mirrors the companion lody-ios gitHosts settings call (Settings › Git integrations › GitLab): actions machines/list/upsert/test/remove sealed to the computer through machine/git-host-control; authMode auto/pat/env/cli; tokens are write-only. Applied as the commit diff against a0d563b5, since the snapshot is curated. Android binds it in runtime/src/git-host-commands.mjs."
+  },
+  "optimisticHomeRepublish": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "cb9b555263f0f042e6ccf75117d0485371b4955c",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/436",
+    "files": [
+      "src/runtime/archive-session.ts",
+      "src/runtime/handlers/context.ts",
+      "src/runtime/handlers/sessions.ts",
+      "src/runtime/handlers/status-view.ts"
+    ],
+    "note": "Mirrors companion lody-ios#436 cloud-runtime fast-republish, FIFO status write serialization, and lifecycle optimizations from merged main commit cb9b5552 (PR head a567ec42): shared projectMetaReplica + flushCatalogPublish helpers (handlers/context.ts), freshMetaSessions helper publishing consumed catalog updates even if a subsequent archive/collaboration call fails, serializeStatusWrite FIFO queue wrapping statusViewCommand and setParentConversation (handlers/status-view.ts), immediate flushPublish on status and session mutation handlers (handlers/sessions.ts, handlers/status-view.ts), liveWorkspace flock sync after pin-section writes, and options-fast-path lifecycleSessionIds + onMetaCommitted in archive-session.ts. Curated surgical hunks applied while keeping unrelated iOS-specific baseline differences intact. Dependencies, contract, and licenses are unchanged."
   }
 }

@@ -393,17 +393,22 @@ fun ChatListScreen(
     val selectScope = { next: HomeScope -> homeScope = next; HomeGroupings.saveScope(context, next) }
     var settledExpanded by rememberSaveable { mutableStateOf(false) }
     val owner = state.userId.takeIf { homeScope == HomeScope.Mine }
+    val (activeHolds, effectiveSnapshot) = LocalHomeOptimisticHolds.current?.let { it to state.snapshot }
+        ?: rememberHeldCatalogSnapshot(state.userId, state.workspaceId, state.snapshot)
     val archivedDone = stringResource(R.string.home_archived_done)
     val archiveFailed = stringResource(R.string.home_archive_failed)
     val unarchived = stringResource(R.string.home_unarchived)
     val unarchiveFailed = stringResource(R.string.home_unarchive_failed)
     // Long-press Archive / Unarchive (iOS row actions): one write per tap, never retried; the
     // catalog then moves the row between the open and archived lists.
+    val snapshotNow by androidx.compose.runtime.rememberUpdatedState(effectiveSnapshot)
+    val confirmedSnapshot = activeHolds.confirmedSnapshot ?: state.snapshot
+    val confirmedSnapshotNow by androidx.compose.runtime.rememberUpdatedState(confirmedSnapshot)
     val setArchived: ((ChatItem, Boolean) -> Unit)? = onSetArchived?.let { write -> { chat: ChatItem, value: Boolean ->
-        notices.launch {
-            val ok = try { write(chat.id, value); true }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) { false }
+        notices.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            val ok = activeHolds.runArchive(chat.id, value, snapshotNow?.sessions.orEmpty()) {
+                write(chat.id, value)
+            }
             snackbar.showSnackbar(when {
                 value && ok -> archivedDone
                 value -> archiveFailed
@@ -415,11 +420,10 @@ fun ChatListScreen(
     } }
     // Status view actions: the Later sheet, the sub-conversation question and Undo live in one host.
     val statusList = if (homeScope == HomeScope.Mine) app.lody.android.runtime.StatusViewScope.Mine else app.lody.android.runtime.StatusViewScope.Team
-    val snapshotNow by androidx.compose.runtime.rememberUpdatedState(state.snapshot)
     // A role discovered after the runtime started can revoke an already-open action sheet.
     val readOnly = state.userId?.let { state.members[it] }?.readOnly == true
     val readOnlyNow by androidx.compose.runtime.rememberUpdatedState(readOnly)
-    val statusActions = rememberStatusActions(statusView.takeUnless { readOnly }, snackbar, statusList) { snapshotNow?.sessions.orEmpty() }
+    val statusActions = rememberStatusActions(statusView.takeUnless { readOnly }, snackbar, statusList, holds = activeHolds) { snapshotNow?.sessions.orEmpty() }
     val statusFailed = stringResource(R.string.status_write_failed)
     val dropRefused = stringResource(R.string.status_drop_refused)
     // The row whose parent conversation is being chosen.
@@ -473,28 +477,26 @@ fun ChatListScreen(
         }
     }
     // Section management follows the layout's grant, and waits until the section rows were read.
-    val manageSections = state.snapshot?.statusView?.let { it.sectionsLoaded && it.team.canManageSections } == true
-    val pinSections = remember(state.snapshot?.pinSections) { listOf<Pair<String?, String?>>(null to null) + state.snapshot?.pinSections.orEmpty().map { it.id to it.name } }
-    val statusControls = remember(statusActions, statusView, manageSections, statusList, readOnly, pinSections) {
+    val manageSections = effectiveSnapshot?.statusView?.let { it.sectionsLoaded && it.team.canManageSections } == true
+    val pinSections = remember(effectiveSnapshot?.pinSections) { listOf<Pair<String?, String?>>(null to null) + effectiveSnapshot?.pinSections.orEmpty().map { it.id to it.name } }
+    val statusControls = remember(statusActions, statusView, manageSections, statusList, readOnly, pinSections, activeHolds) {
         if (statusActions == null || statusView == null || readOnly) null else {
             val run: (app.lody.android.runtime.StatusViewCommand, (Boolean) -> Unit) -> Unit = { command, done ->
-                notices.launch {
-                    if (readOnlyNow) { done(false); return@launch }
-                    val ok = try { statusView.run(command, statusList) > 0 }
-                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { false }
+                notices.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    if (readOnlyNow) {
+                        done(false)
+                        return@launch
+                    }
+                    val ok = activeHolds.runStatus(statusList, command) { statusView.run(command, statusList) } > 0
                     done(ok)
                     if (!ok) snackbar.showSnackbar(statusFailed)
                 }
             }
             // A drop the runtime refused (no writes) says so; an error says the write failed.
-            val drop: (app.lody.android.runtime.StatusViewCommand.Move, (Boolean) -> Unit) -> Unit = { command, done ->
-                notices.launch {
-                    if (readOnlyNow) { done(false); return@launch }
-                    val writes = try { statusView.run(command, statusList) }
-                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { -1 }
-                    done(writes > 0)
+            val drop: (app.lody.android.runtime.StatusViewCommand.Move) -> Unit = { command ->
+                notices.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    if (readOnlyNow) return@launch
+                    val writes = activeHolds.runStatus(statusList, command) { statusView.run(command, statusList) }
                     if (writes == 0) snackbar.showSnackbar(dropRefused) else if (writes < 0) snackbar.showSnackbar(statusFailed)
                 }
             }
@@ -522,15 +524,15 @@ fun ChatListScreen(
         if (readOnly) { sectionDialog = null; deleting = null; parentFor = null }
     }
     parentFor.takeUnless { readOnly }?.let { chat ->
-        val candidates = remember(chat.id, state.snapshot) {
-            state.snapshot?.let { snapshot ->
+        val candidates = remember(chat.id, effectiveSnapshot) {
+            effectiveSnapshot?.let { snapshot ->
                 val projects = snapshot.projects.associateBy { it.id }
                 ChatListModel.parentCandidates(snapshot, chat.id).map { session ->
                     ParentCandidate(session.id, session.title, projects[session.projectId]?.name.orEmpty())
                 }
             }.orEmpty()
         }
-        val hasParent = state.snapshot?.let { ChatListModel.parentOf(it, chat.id) } != null
+        val hasParent = effectiveSnapshot?.let { ChatListModel.parentOf(it, chat.id) } != null
         ParentPickerSheet(
             stringResource(if (hasParent) R.string.status_parent_change else R.string.status_parent_set),
             candidates,
@@ -563,7 +565,7 @@ fun ChatListScreen(
     var archived by remember { mutableStateOf(false) }
     // The Schedules view menu's Show finished switch: in memory, so ended schedules start hidden.
     var showFinished by remember { mutableStateOf(false) }
-    val sections = remember(state.snapshot, grouping, owner, archived) { state.snapshot?.let { ChatListModel.home(it, grouping, owner, archived = archived) }.orEmpty() }
+    val sections = remember(effectiveSnapshot, grouping, owner, archived) { effectiveSnapshot?.let { ChatListModel.home(it, grouping, owner, archived = archived) }.orEmpty() }
     // An empty Chats page has no LazyColumn to emit scroll samples, so expand the bar here.
     LaunchedEffect(tab, searching, sections.isEmpty()) {
         if (tab == HomeTab.Chats && !searching && sections.isEmpty()) {
@@ -571,7 +573,14 @@ fun ChatListScreen(
             barCollapsed = false
         }
     }
-    val archivedTimeline = remember(state.snapshot, archived) { if (archived) state.snapshot?.let { ChatListModel.timeline(it, archived = true) }.orEmpty() else emptyList() }
+    val archivedTimeline = remember(effectiveSnapshot, archived) { if (archived) effectiveSnapshot?.let { ChatListModel.timeline(it, archived = true) }.orEmpty() else emptyList() }
+    val openTimeline = remember(effectiveSnapshot, state.snapshot, state.timeline, searching, archived) {
+        when {
+            !searching || archived -> emptyList()
+            effectiveSnapshot === state.snapshot -> state.timeline
+            else -> effectiveSnapshot?.let { ChatListModel.timeline(it) }.orEmpty()
+        }
+    }
 
     BackHandler(enabled = searching) { closeSearch() }
 
@@ -587,7 +596,7 @@ fun ChatListScreen(
     if (editing != null && activeScheduleList != null) {
         // Full screen over Home, like a new chat; the list keeps its state underneath.
         app.lody.android.schedules.ScheduleEditorScreen(
-            activeScheduleList, editing.scheduleIdOrNull, state.snapshot, creation,
+            activeScheduleList, editing.scheduleIdOrNull, effectiveSnapshot, creation,
             onClose = { scheduleEditor = null }, onNotice = notice,
             onOpenSession = { scheduleEditor = null; onOpenSession(it) },
         )
@@ -613,7 +622,7 @@ fun ChatListScreen(
     val onboardingPairing = LocalMachinePairing.current?.takeIf { it.scope == pairingScope }
     // Start on a loaded, empty catalog. An active flow stays visible when the new machine
     // enters the catalog, so registration feedback and another command remain available.
-    val emptyCatalog = state.snapshot?.let { it.machineIds.isEmpty() && it.sessions.isEmpty() } == true
+    val emptyCatalog = effectiveSnapshot?.let { it.machineIds.isEmpty() && it.sessions.isEmpty() } == true
     val showOnboarding = inOnboardingTab && (emptyCatalog || onboardingPairing?.keepGuide == true)
     val todayAddedText = stringResource(R.string.today_added_toast)
     val todayOpenAction = stringResource(R.string.today_open_action)
@@ -655,11 +664,11 @@ fun ChatListScreen(
     val todayActive = tab == HomeTab.Today && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT && todayService != null && scope != null
     val activeRename = renameTarget
     if (activeRename != null && onRenameSession != null && !readOnly) {
-        val latestSession = state.snapshot?.sessions?.firstOrNull { it.id == activeRename.id }
+        val latestSession = effectiveSnapshot?.sessions?.firstOrNull { it.id == activeRename.id }
         val effectiveTarget = if (latestSession != null) {
             activeRename.copy(machineId = latestSession.machineId, archived = latestSession.archived)
         } else activeRename
-        val capabilities = state.snapshot?.machineCapabilities?.get(effectiveTarget.machineId).orEmpty()
+        val capabilities = effectiveSnapshot?.machineCapabilities?.get(effectiveTarget.machineId).orEmpty()
         val machineOnline = renameOnlineMachines?.let { effectiveTarget.machineId in it }
         app.lody.android.chat.RenameSessionDialog(
             target = effectiveTarget,
@@ -675,16 +684,16 @@ fun ChatListScreen(
             },
         )
     }
-    CompositionLocalProvider(LocalArchiveSelection provides selection, LocalArchivedPage provides archivedPage, LocalLodyBackdrop provides backdrop, LocalLodyGlassPage provides pageColor) {
+    CompositionLocalProvider(LocalArchiveSelection provides selection, LocalArchivedPage provides archivedPage, LocalLodyBackdrop provides backdrop, LocalLodyGlassPage provides pageColor, LocalHomeOptimisticHolds provides activeHolds) {
     archiveEditing?.confirmation?.let { plan ->
-        val worktree = state.snapshot?.sessions.orEmpty().any { it.id in plan && !ChatListModel.isChat(it.projectId) }
+        val worktree = confirmedSnapshot?.sessions.orEmpty().any { it.id in plan && !ChatListModel.isChat(it.projectId) }
         ArchiveConfirmation(plan.size, worktree, dismiss = { archiveEditing.confirmation = null }) {
             archiveEditing.confirmation = null
             archiveEditing.busy = true
             notices.launch {
                 try {
                     val failed = deleteArchives(plan, {
-                        if (currentSelection === archiveEditing && !readOnlyNow) snapshotNow?.sessions.orEmpty() else emptyList()
+                        if (currentSelection === archiveEditing && !readOnlyNow) confirmedSnapshotNow?.sessions.orEmpty() else emptyList()
                     }) { id, ids -> checkNotNull(onDeleteArchive)(checkNotNull(scope), id, ids) }
                     if (currentSelection !== archiveEditing) return@launch
                     archiveEditing.selected = failed.intersect(archiveEditing.visible)
@@ -743,7 +752,7 @@ fun ChatListScreen(
         bottomBar = {
             if (archiveEditing != null) {
                 ArchiveSelectionBar(archiveEditing) {
-                    val sessions = snapshotNow?.sessions.orEmpty()
+                    val sessions = confirmedSnapshotNow?.sessions.orEmpty()
                     val plan = archiveEditing.selected.associateWith { archiveTargets(sessions, it).orEmpty() }
                     if (plan.values.any { it.isEmpty() }) notice(archiveResources.getString(R.string.session_delete_busy))
                     else archiveEditing.confirmation = plan
@@ -866,7 +875,7 @@ fun ChatListScreen(
                     app.lody.android.today.TodayTabHost(
                         scope = scope,
                         service = todayService,
-                        snapshot = state.snapshot,
+                        snapshot = effectiveSnapshot,
                         members = state.members,
                         creation = creation,
                         statusActions = statusActions,
@@ -890,7 +899,7 @@ fun ChatListScreen(
                     onNew = { scheduleEditor = ScheduleEditorTarget.New },
                     onOpenSession = onOpenSession,
                     onNotice = notice,
-                    snapshot = state.snapshot,
+                    snapshot = effectiveSnapshot,
                 )
             }
             showOnboarding -> {
@@ -903,7 +912,7 @@ fun ChatListScreen(
                 }
             }
             searching -> HomeList(
-                ChatListModel.searchTimeline(if (archived && tab == HomeTab.Chats) archivedTimeline else state.timeline, query).map { HomeSection("bucket-${it.bucket}", HomeSection.Header.Bucket(it.bucket), it.chats) },
+                ChatListModel.searchTimeline(if (archived && tab == HomeTab.Chats) archivedTimeline else openTimeline, query).map { HomeSection("bucket-${it.bucket}", HomeSection.Header.Bucket(it.bucket), it.chats) },
                 details, padding, empty = stringResource(R.string.home_search_empty, query.trim()).takeIf { query.isNotBlank() },
                 pinsLabels = false, onOpenChat = onOpenChat,
                 onSetArchived = setArchived,
@@ -920,7 +929,7 @@ fun ChatListScreen(
                 details,
                 padding,
                 // The catalog placeholder (loading / offline) wins; a loaded catalog without archived chats says so.
-                empty = if (archived && state.snapshot != null) stringResource(R.string.home_archived_empty) else state.placeholder,
+                empty = if (archived && effectiveSnapshot != null) stringResource(R.string.home_archived_empty) else state.placeholder,
                 listState = chatsListState,
                 projectIndex = !archived && grouping == HomeGrouping.Project,
                 onProjectIndexJump = { barScroll.ignoreJump() },
@@ -1886,49 +1895,42 @@ internal fun HomeList(
         }
     }
     val archiveSelection = LocalArchiveSelection.current
-    LaunchedEffect(shown, archiveSelection) {
-        archiveSelection?.update(shown.flatMap { it.visibleChats(true) }.mapTo(mutableSetOf()) { it.id })
+    val confirmedSnapshot = LocalHomeOptimisticHolds.current?.confirmedSnapshot
+    val confirmedArchivedIds = remember(confirmedSnapshot) {
+        confirmedSnapshot?.sessions?.asSequence()?.filter { it.archived }?.mapTo(mutableSetOf()) { it.id }
+    }
+    LaunchedEffect(shown, archiveSelection, confirmedArchivedIds) {
+        archiveSelection?.update(
+            shown.flatMap { it.visibleChats(true) }
+                .mapNotNullTo(mutableSetOf()) { chat ->
+                    chat.id.takeIf { confirmedArchivedIds == null || it in confirmedArchivedIds }
+                },
+        )
     }
     val reorder = status != null && pinsLabels && !archivedList && archiveSelection?.active != true
-    // Drags reorder [ListSlot]s locally; the dropped order is held until the catalog reads back.
+    // Drags reorder [ListSlot]s locally; incoming catalogs stay frozen until release, when
+    // [HomeOptimisticHoldController] owns the dropped placement.
     val computed = remember(shown, settledExpanded) { StatusMoves.slots(shown, settledExpanded) }
-    var drag by remember { mutableStateOf<HeldOrder?>(null) }
-    val held = drag
+    var drag by remember { mutableStateOf<ActiveDrag?>(null) }
+    val activeDrag = drag
     val windowInfo = LocalWindowInfo.current
     val windowFocused = windowInfo.isWindowFocused
     val slop = LocalViewConfiguration.current.touchSlop
-    BackHandler(enabled = held?.dragging == true) { drag = null }
+    BackHandler(enabled = activeDrag != null) { drag = null }
     LaunchedEffect(windowFocused) {
-        if (!windowFocused && drag?.dragging == true) drag = null
+        if (!windowFocused && drag != null) drag = null
     }
     LaunchedEffect(reorder) {
-        if (!reorder && drag?.dragging == true) drag = null
+        if (!reorder && drag != null) drag = null
     }
-    // The dropped order holds until the catalog shows the row where it landed, or until two
-    // catalogs arrived after the write without it (another change won); a failed or refused write
-    // releases it at once, and a read back that never comes after [HOLD_TIMEOUT_MS].
-    LaunchedEffect(computed) {
-        val current = drag ?: return@LaunchedEffect
-        val command = current.command ?: return@LaunchedEffect
-        when {
-            StatusMoves.landed(computed, command) -> drag = null
-            current.written -> drag = if (current.misses + 1 >= HOLD_MISSES) null else current.copy(misses = current.misses + 1)
-        }
-    }
-    val holding = held?.command.takeIf { held?.dragging == false }
-    LaunchedEffect(holding) {
-        if (holding == null) return@LaunchedEffect
-        kotlinx.coroutines.delay(HOLD_TIMEOUT_MS)
-        if (drag?.command === holding) drag = null
-    }
-    val slots = held?.slots ?: computed
+    val slots = activeDrag?.slots ?: computed
     val haptics = LocalHapticFeedback.current
     val direction = LocalLayoutDirection.current
     // The list sits below the app bar. Only the bottom bar overlaps its viewport.
     val reorderState = rememberReorderableLazyListState(listState, scrollThresholdPadding = PaddingValues(bottom = padding.calculateBottomPadding())) { from, to ->
-        val current = drag?.takeIf { it.dragging } ?: return@rememberReorderableLazyListState
+        val current = drag ?: return@rememberReorderableLazyListState
         val target = to.key as String
-        // A dragged opener lifts its children on its first move; they land with it on release.
+        // A dragged opener lifts its children on its first move; the optimistic hold carries them back on release.
         val base = if (current.moved) current.slots else StatusMoves.lift(current.slots, (from.key as String).removePrefix(ListSlot.rowKey("")))
         val next = StatusMoves.swap(base, from.key as String, target)
         val moved = next !== base
@@ -1983,7 +1985,7 @@ internal fun HomeList(
                         open = section
                         // Project groups lead their label with the project's logo.
                         val logo = section.repository.takeIf { section.header is HomeSection.Header.Project }
-                        val header = @Composable {
+                        val header = @Composable { headerModifier: Modifier ->
                             SectionTitle(
                                 titles[section.id].orEmpty(), logo, collapsed = if (pinsLabels) section.collapsed else null, onToggle = { toggleGroup(section.id) },
                                 count = section.rootCount.takeIf { section.header is HomeSection.Header.Tier || (section.header is HomeSection.Header.Pinned && section.collapsed) },
@@ -1991,28 +1993,29 @@ internal fun HomeList(
                                     { close -> SectionMenu(section, sectionOrder, controls, close) }
                                 },
                                 first = index == 0,
+                                modifier = headerModifier,
                             )
                         }
                         if (pinsLabels) {
                             stickyHeader(key = slot.key) {
                                 // Headers are drop targets, never dragged: crossing one moves a row into the next section.
-                                if (reorder) ReorderableItem(reorderState, slot.key, animateItemModifier = Modifier) { header() } else header()
+                                if (reorder) ReorderableItem(reorderState, slot.key, animateItemModifier = Modifier) { header(Modifier) } else header(Modifier)
                             }
                         } else {
-                            item(key = slot.key) { header() }
+                            item(key = slot.key) { header(Modifier.animateItem()) }
                         }
                     }
                     is ListSlot.Gap -> {
                         // An empty Focus's landing slot: a drop target when rows can move, else just its hint.
                         item(key = slot.key) {
-                            if (reorder) ReorderableItem(reorderState, slot.key) { MoreRow(focusDrop, {}, enabled = false) }
+                            if (reorder) ReorderableItem(reorderState, slot.key, animateItemModifier = Modifier.animateItem()) { MoreRow(focusDrop, {}, enabled = false) }
                             else MoreRow(focusDrop, {}, Modifier.animateItem(), enabled = false)
                         }
                     }
                     is ListSlot.Row -> {
                         val section = open ?: return@forEachIndexed
                         // A dropped row stays out of a collapsed section; only a dragged one must stay composed.
-                        if (section.collapsed && held?.dragging != true) return@forEachIndexed
+                        if (section.collapsed && activeDrag == null) return@forEachIndexed
                         val chat = slot.chat
                         val allowsSection = StatusMoves.target(section) != null || section.header is HomeSection.Header.Tier
                         // Children drag on their own, like the desktop sidebar's child rows.
@@ -2049,39 +2052,31 @@ internal fun HomeList(
                                 )
                             }
                             if (reorder) {
-                                ReorderableItem(reorderState, slot.key) { dragging ->
+                                ReorderableItem(reorderState, slot.key, animateItemModifier = Modifier.animateItem()) { dragging ->
                                     val gesture = remember { DragGesture() }
                                     row(if (!movable) null else { -> Modifier.draggableHandle(
                                         onDragStarted = {
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                             menuFor = null
                                             openSwipeId = null
-                                            // From the order on screen (a previous drop may still be held).
-                                            drag = HeldOrder(slots, slots, dragging = true)
+                                            drag = ActiveDrag(slots, slots)
                                         },
                                         onDragStopped = {
-                                            val current = drag?.takeIf { it.dragging } ?: return@draggableHandle
+                                            val current = drag ?: return@draggableHandle
                                             // A header drop becomes the top of that section on release.
                                             val landed = StatusMoves.belowHeader(current.slots, chat.id, current.target)
                                             val moved = current.moved || landed !== current.slots
                                             val command = if (moved) StatusMoves.drop(landed, current.original, chat.id) else null
+                                            drag = null
                                             // A cancelled gesture (back swipe, notification shade) never writes or opens the menu;
                                             // a press released without moving opens the menu.
                                             when (StatusMoves.release(gesture.ended && windowInfo.isWindowFocused, moved, gesture.travelled, slop, command)) {
                                                 StatusMoves.Release.Menu -> {
-                                                    drag = null
                                                     openSwipeId = null
                                                     menuFor = chat.id
                                                 }
-                                                StatusMoves.Release.Revert -> drag = null
-                                                StatusMoves.Release.Commit -> {
-                                                    // The opener's children land right after it.
-                                                    val dropped = current.copy(slots = StatusMoves.carry(landed, current.original, chat.id), dragging = false, command = command)
-                                                    drag = dropped
-                                                    status.drop(command!!) { ok ->
-                                                        if (drag === dropped) drag = if (ok) dropped.copy(written = true) else null
-                                                    }
-                                                }
+                                                StatusMoves.Release.Revert -> Unit
+                                                StatusMoves.Release.Commit -> status.drop(command!!)
                                             }
                                         },
                                         dragGestureDetector = gesture,
@@ -2097,23 +2092,13 @@ internal fun HomeList(
     }
 }
 
-/** A drag in flight, or a dropped [command] awaiting the catalog that shows it ([misses] catalogs without it so far). */
-private data class HeldOrder(
+/** An in-flight drag gesture holding local slot positions until release. */
+private data class ActiveDrag(
     val slots: List<ListSlot>,
     val original: List<ListSlot>,
-    val dragging: Boolean,
     val moved: Boolean = false,
     val target: String? = null,
-    val command: app.lody.android.runtime.StatusViewCommand.Move? = null,
-    val written: Boolean = false,
-    val misses: Int = 0,
 )
-
-/** Catalogs a written drop may wait through for its own read back before the order is released. */
-private const val HOLD_MISSES = 2
-
-/** The longest a dropped order is held waiting for its read back. */
-private const val HOLD_TIMEOUT_MS = 5_000L
 
 /**
  * The long-press drag detector, recording how the gesture finished: the drag library reports a
@@ -2155,7 +2140,7 @@ internal class StatusListControls(
     /** Every pin section by id and name, the default (null, null) first, even while it is hidden. */
     val pinSections: List<Pair<String?, String?>> = listOf(null to null),
     /** A dropped row's move: a refusal (no writes) says the drop was not allowed, an error that it failed. */
-    val drop: (app.lody.android.runtime.StatusViewCommand.Move, (Boolean) -> Unit) -> Unit = run,
+    val drop: (app.lody.android.runtime.StatusViewCommand.Move) -> Unit = { command -> run(command) {} },
     /** The row's parent by the runtime's rule, for "Change parent…" and "Detach as standalone". */
     val parentOf: (String) -> String? = { null },
     /** Opens the parent picker for a row; null offers no parent actions. */
@@ -2795,6 +2780,7 @@ internal fun SectionTitle(
     /** A pin section's header menu (New section, Rename, Move up / down, Delete). */
     menu: (@Composable (close: () -> Unit) -> Unit)? = null,
     first: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     // `collapsed` is null where the group cannot fold (search). The chevron points down while open.
     val angle by animateFloatAsState(if (collapsed == true) 0f else 90f, LodySpring.snappy(), label = "group")
@@ -2804,7 +2790,7 @@ internal fun SectionTitle(
     var menuOpen by remember { mutableStateOf(false) }
     val topPadding = if (first) LodySpacing.sm else LodySpacing.lg
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .background(homePageColor())
             .padding(end = if (menu != null) LodySpacing.xs else LodyLayout.screenPaddingX),
@@ -2879,6 +2865,7 @@ private fun ChatRow(
     val type = LodyTheme.typography
     val haptics = LocalHapticFeedback.current
     val editing = LocalArchiveSelection.current?.takeIf { it.active }
+    val selectable = editing != null && chat.id in editing.visible
     val highlighted = editing?.let { chat.id in it.selected } ?: selected
     val chatPlace = stringResource(R.string.home_row_chat)
     val place = when {
@@ -2926,9 +2913,9 @@ private fun ChatRow(
                         .then(
                             if (press != null && editing == null) {
                                 Modifier.clickable(onClick = { onClick?.invoke() }).then(press())
-                            } else if (onClick != null || onMenu != null) {
+                            } else if ((editing == null && (onClick != null || onMenu != null)) || selectable) {
                                 Modifier.combinedClickable(
-                                    onClick = { if (editing != null) editing.toggle(chat.id) else onClick?.invoke() },
+                                    onClick = { if (selectable) editing.toggle(chat.id) else onClick?.invoke() },
                                     onLongClick = onMenu?.takeIf { editing == null }?.let { toggle ->
                                         {
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -2938,13 +2925,13 @@ private fun ChatRow(
                                 )
                             } else Modifier,
                         )
-                        .then(if (editing != null || selected) Modifier.semantics { this.selected = highlighted } else Modifier)
+                        .then(if (selectable || selected) Modifier.semantics { this.selected = highlighted } else Modifier)
                         .then(if (editing == null && actions.isNotEmpty()) Modifier.semantics { customActions = actions } else Modifier)
                         .padding(horizontal = LodyLayout.screenPaddingX)
                         .padding(vertical = if (twoLine) LodySpacing.sm else 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                if (editing != null) {
+                if (selectable) {
                     Box(Modifier.size(LodyIconSize.lg).border(1.dp, if (highlighted) colors.accentSolid else colors.borderStrong, CircleShape)
                         .background(if (highlighted) colors.accentSolid else Color.Transparent, CircleShape), contentAlignment = Alignment.Center) {
                         if (highlighted) Glyph(LodyIcons.Check, colors.textOnAccent, LodyIconSize.sm)

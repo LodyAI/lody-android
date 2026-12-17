@@ -318,15 +318,12 @@ class StatusViewTest {
             StatusMoves.drop(moved("new", ListSlot.rowKey("kid")), original, "new"))
     }
 
-    @Test fun aDraggedOpenerCarriesItsChildrenBackOnRelease() {
+    @Test fun aDraggedOpenerLiftsItsChildrenWhileMoving() {
         val original = slots()
         val lifted = StatusMoves.lift(original, "old")
         assertFalse(lifted.any { it.key == "row/kid" })
         val dropped = StatusMoves.swap(lifted, ListSlot.rowKey("old"), ListSlot.rowKey("new"))
         assertEquals(StatusViewCommand.Move("old", StatusViewTarget.Focus, null), StatusMoves.drop(dropped, original, "old"))
-        val landed = StatusMoves.carry(dropped, original, "old")
-        assertEquals(listOf("row/woke", "row/new", "row/old", "row/kid"),
-            landed.dropWhile { it.key != "header/status-focus" }.drop(1).takeWhile { it !is ListSlot.Header }.map { it.key })
     }
 
     @Test fun theFirstHeaderAcceptsRowsAtTheTopOfItsSection() {
@@ -368,13 +365,6 @@ class StatusViewTest {
         assertEquals(StatusMoves.Release.Menu, StatusMoves.release(ended = true, swapped = false, travelled = 3f, slop = 8f, command = null))
         assertEquals(StatusMoves.Release.Revert, StatusMoves.release(ended = true, swapped = false, travelled = 40f, slop = 8f, command = null))
         assertEquals(StatusMoves.Release.Commit, StatusMoves.release(ended = true, swapped = true, travelled = 40f, slop = 8f, command = move))
-    }
-
-    @Test fun aHeldDropIsReleasedWhenTheCatalogShowsItLanded() {
-        val original = slots()
-        val command = StatusViewCommand.Move("new", StatusViewTarget.Focus, "old")
-        assertFalse(StatusMoves.landed(original, command))
-        assertTrue(StatusMoves.landed(StatusMoves.swap(original, ListSlot.rowKey("new"), ListSlot.rowKey("old")), command))
     }
 
     @Test fun movesRespectTheRowsPermissions() {

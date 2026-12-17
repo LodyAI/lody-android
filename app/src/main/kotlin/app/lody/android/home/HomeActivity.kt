@@ -689,12 +689,19 @@ class HomeActivity : ComponentActivity() {
                 }
                 val openCreateWorkspace = remember { { latestOpenCreateWorkspace() } }
                 val scheduleList = rememberSchedulesState(app.schedules, activeScope)
+                val (optimisticHolds, effectiveSnapshot) = rememberHeldCatalogSnapshot(
+                    userId = user?.id,
+                    workspaceId = catalog.workspace?.id,
+                    snapshot = catalog.snapshot,
+                )
+                val effectiveCatalog = if (effectiveSnapshot === catalog.snapshot) catalog else catalog.copy(snapshot = effectiveSnapshot)
 
                 CompositionLocalProvider(
                     LocalLodyWindowMetrics provides windowMetrics,
                     LocalLodyInspector provides activeInspectorController,
                     LocalCreateWorkspace provides openCreateWorkspace,
                     LocalMachinePairing provides if (account.verified) app.machinePairing.current else null,
+                    LocalHomeOptimisticHolds provides optimisticHolds,
                 ) {
                 Box(Modifier.fillMaxSize()) {
                     if (user == null) {
@@ -757,13 +764,13 @@ class HomeActivity : ComponentActivity() {
                         }
                     }
                     val memberMap = members + listOfNotNull(user.let { it.id to (members[it.id] ?: WorkspaceMember(it.id, it.name, it.image)) }).toMap()
-                    val homeUiState = uiState(account, catalog).copy(members = memberMap)
+                    val homeUiState = uiState(account, effectiveCatalog).copy(members = memberMap)
                     val readOnly = members[user.id]?.readOnly == true
                     val regularTodayStatusActions = rememberStatusActions(
                         statusView.takeUnless { readOnly },
                         routeSnackbar,
                         StatusViewScope.Mine,
-                    ) { catalog.snapshot?.sessions.orEmpty() }
+                    ) { effectiveSnapshot?.sessions.orEmpty() }
                     val toggleSessionRead: ((String, Boolean) -> Unit)? = workspace?.let { selected ->
                         val toggleScope = RuntimeScope(user.id, selected.id)
                         val toggle: (String, Boolean) -> Unit = { sessionId, markAsRead ->
@@ -808,7 +815,7 @@ class HomeActivity : ComponentActivity() {
                                 scope = RuntimeScope(user.id, selectedWorkspace.id),
                                 workspace = selectedWorkspace,
                                 user = user,
-                                catalog = catalog,
+                                catalog = effectiveCatalog,
                                 members = members,
                                 statusView = statusView,
                                 draftTab = draftTab,
@@ -927,7 +934,7 @@ class HomeActivity : ComponentActivity() {
                             e2eeState = activeE2eeState,
                             e2eeRuntimeAvailable = e2eeRuntimeAvailable,
                             placeholder = homeUiState.placeholder,
-                            snapshot = catalog.snapshot,
+                            snapshot = effectiveSnapshot,
                             members = memberMap,
                             statusActions = regularTodayStatusActions,
                             externalTarget = externalTodayTarget,
@@ -1288,7 +1295,7 @@ class HomeActivity : ComponentActivity() {
                                     ScheduleEditorScreen(
                                         state = scheduleList,
                                         scheduleId = modal.target.scheduleIdOrNull,
-                                        snapshot = catalog.snapshot,
+                                        snapshot = effectiveSnapshot,
                                         creation = creator,
                                         onClose = { activeModal = null },
                                         onNotice = { msg -> activityScope.launch { routeSnackbar.showSnackbar(msg) } },

@@ -80,16 +80,6 @@ object StatusMoves {
     fun lift(slots: List<ListSlot>, id: String): List<ListSlot> =
         slots.filterNot { it is ListSlot.Row && it.chat.nestedUnder == id }
 
-    /** Puts [id]'s children (from [original]) back right after it, wherever it was dropped. */
-    fun carry(slots: List<ListSlot>, original: List<ListSlot>, id: String): List<ListSlot> {
-        val kids = original.filter { it is ListSlot.Row && it.chat.nestedUnder == id }
-        if (kids.isEmpty()) return slots
-        val bare = lift(slots, id)
-        val index = bare.indexOfFirst { it.key == ListSlot.rowKey(id) }
-        if (index < 0) return slots
-        return bare.toMutableList().apply { addAll(index + 1, kids) }
-    }
-
     /** Recomputes gaps after a move: an emptied Focus gains its gap, a filled one loses it. */
     fun settle(slots: List<ListSlot>): List<ListSlot> {
         val bare = slots.filter { it !is ListSlot.Gap }
@@ -142,15 +132,6 @@ object StatusMoves {
         !swapped && travelled <= slop -> Release.Menu
         command == null -> Release.Revert
         else -> Release.Commit
-    }
-
-    /**
-     * Whether the catalog shows the dropped row where it was dropped. A held order is released
-     * then, or once a few catalogs arrived after the write without it (another change won).
-     */
-    fun landed(slots: List<ListSlot>, command: StatusViewCommand.Move): Boolean {
-        val (section, before) = place(slots, command.sessionId) ?: return false
-        return target(section) == command.to && before == command.beforeId
     }
 
     private fun roots(section: HomeSection) = section.chats.filter { it.nestedUnder == null }
