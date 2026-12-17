@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -36,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -43,6 +45,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -52,6 +56,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEvent
@@ -67,6 +72,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Telegram's back motion (13.4.0 `ActionBarLayout`), as numbers. Pure so it can be unit tested.
@@ -115,7 +121,47 @@ internal object BackMotion {
 
     /** Starts once the finger moved [slop] to the right and three times more sideways than up or down. */
     fun swipeStarts(dx: Float, dy: Float, slop: Float): Boolean = dx >= slop && dx / 3f > abs(dy)
+
+    enum class BackHandoffDecision { Pending, Claim, Yield }
+
+    /**
+     * Pure handoff decision for [handoffBackSwipeAtLeadingEdge] in `PointerEventPass.Initial`:
+     * yields permanently if the finger moves vertically or toward the next page, and claims
+     * once the finger moves in the back direction past [handoffSlop].
+     */
+    fun evaluateBackHandoff(
+        eligible: Boolean,
+        dx: Float,
+        dy: Float,
+        handoffSlop: Float,
+        isRtl: Boolean,
+    ): BackHandoffDecision {
+        if (!eligible || isRtl) return BackHandoffDecision.Yield
+        if (dx <= -handoffSlop && abs(dx) > abs(dy)) return BackHandoffDecision.Yield
+        if (abs(dy) >= handoffSlop && abs(dy) >= abs(dx)) return BackHandoffDecision.Yield
+        if (swipeStarts(dx, dy, handoffSlop)) return BackHandoffDecision.Claim
+        return BackHandoffDecision.Pending
+    }
+
+    /** Uses the smaller of back slop and platform touch slop so handoff claims before child draggables. */
+    fun handoffSlopPx(backSlop: Float, touchSlop: Float): Float = min(backSlop, touchSlop)
 }
+
+internal class BackSwipeHandoff {
+    private var claimedPointerId: PointerId? = null
+
+    fun claim(pointerId: PointerId) {
+        claimedPointerId = pointerId
+    }
+
+    fun release(pointerId: PointerId) {
+        if (claimedPointerId == pointerId) claimedPointerId = null
+    }
+
+    fun isClaimed(pointerId: PointerId): Boolean = claimedPointerId == pointerId
+}
+
+private val LocalBackSwipeHandoff = staticCompositionLocalOf<BackSwipeHandoff?> { null }
 
 /**
  * Takes the back gesture and the swipe on a page, draws the leaving page off by itself and only then pops.
@@ -374,16 +420,21 @@ fun <T : Any> BackGestureContent(
         }
     }
     val transition = rememberTransition(state, label)
-    val swipe = Modifier.swipeBack(gesture)
+    val parentHandoff = LocalBackSwipeHandoff.current
+    val handoff = remember(gesture) { BackSwipeHandoff() }
+    val swipe = Modifier.swipeBack(gesture, handoff)
     transition.AnimatedContent(
         modifier,
         transitionSpec = { if (gesture.active) hold() else transitionSpec() },
         contentKey = { it },
     ) { page ->
+        val root = isRoot(page)
         // The swipe sits outside the page's moving layer: measured inside it, the finger would count the
         // page's own shift twice (on device the page then followed at half speed).
-        Box(Modifier.fillMaxSize().then(if (isRoot(page)) Modifier else swipe).backPreview(gesture, page)) {
-            content(page)
+        Box(Modifier.fillMaxSize().then(if (root) Modifier else swipe).backPreview(gesture, page)) {
+            CompositionLocalProvider(LocalBackSwipeHandoff provides if (root) parentHandoff else handoff) {
+                content(page)
+            }
         }
     }
 }
@@ -417,12 +468,79 @@ private fun Modifier.backPreview(gesture: BackGesture, id: Any): Modifier {
 }
 
 /**
+ * Explicit opt-in for horizontal pagers on pushed pages: claims leading-edge back swipes in
+ * `PointerEventPass.Initial` before the child pager's draggable can consume them, and keeps
+ * consuming the pointer until release so cancelling back never flips the pager forward.
+ */
+@Composable
+internal fun Modifier.handoffBackSwipeAtLeadingEdge(
+    canSwipeBack: () -> Boolean,
+): Modifier {
+    val direction = LocalLayoutDirection.current
+    if (direction == LayoutDirection.Rtl) return this
+    val handoff = LocalBackSwipeHandoff.current ?: return this
+    val screen = LocalDensity.current
+    val isRtl = false
+    val insets = WindowInsets.systemGestures
+    val least = with(screen) { BackMotion.MIN_EDGE_DP.dp.toPx() }
+    val left by rememberUpdatedState(max(least, insets.getLeft(screen, direction).toFloat()))
+    val right by rememberUpdatedState(max(least, insets.getRight(screen, direction).toFloat()))
+    val canBack by rememberUpdatedState(canSwipeBack)
+    val windowWidth by rememberUpdatedState(LocalWindowInfo.current.containerSize.width.toFloat())
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    fun screenPos(local: Offset): Offset =
+        coordinates?.takeIf { it.isAttached }?.localToRoot(local) ?: local
+
+    return onPlaced { coordinates = it }.pointerInput(handoff, isRtl) {
+        val backSlop = BackMotion.SLOP_CM / 2.54f * density * 160f
+        val slop = BackMotion.handoffSlopPx(backSlop, viewConfiguration.touchSlop)
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val downRoot = screenPos(down.position)
+            val maxEdgeWidth = if (windowWidth > 0f) windowWidth else size.width.toFloat()
+            var eligible = downRoot.x >= left && downRoot.x <= maxEdgeWidth - right && canBack()
+            if (!eligible) return@awaitEachGesture
+            var claimed = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        if (claimed) change.consume()
+                        break
+                    }
+                    if (claimed) {
+                        change.consume()
+                        continue
+                    }
+                    val root = screenPos(change.position)
+                    when (BackMotion.evaluateBackHandoff(eligible, root.x - downRoot.x, root.y - downRoot.y, slop, isRtl)) {
+                        BackMotion.BackHandoffDecision.Claim -> {
+                            claimed = true
+                            handoff.claim(down.id)
+                            change.consume()
+                        }
+                        BackMotion.BackHandoffDecision.Yield -> {
+                            eligible = false
+                            break
+                        }
+                        BackMotion.BackHandoffDecision.Pending -> Unit
+                    }
+                }
+            } finally {
+                if (claimed) handoff.release(down.id)
+            }
+        }
+    }
+}
+
+/**
  * Swipe back from anywhere on a pushed page. The screen edges stay with the system gesture, and a drag a
  * child consumed first (a horizontal list, a code block, a slider) is not a back. Put it before
  * [backPreview] in the chain, outside the layer that moves the page.
  */
 @Composable
-private fun Modifier.swipeBack(gesture: BackGesture): Modifier {
+private fun Modifier.swipeBack(gesture: BackGesture, handoff: BackSwipeHandoff? = null): Modifier {
     val screen = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val insets = WindowInsets.systemGestures
@@ -432,7 +550,7 @@ private fun Modifier.swipeBack(gesture: BackGesture): Modifier {
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     // Measure in screen coordinates, whatever the page around this modifier does.
     fun screenX(local: Offset) = coordinates?.takeIf { it.isAttached }?.localToRoot(local)?.x ?: local.x
-    return onPlaced { coordinates = it }.pointerInput(gesture) {
+    return onPlaced { coordinates = it }.pointerInput(gesture, handoff) {
         val slop = BackMotion.SLOP_CM / 2.54f * density * 160f
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
@@ -466,10 +584,11 @@ private fun Modifier.swipeBack(gesture: BackGesture): Modifier {
                         break
                     }
                     if (!tracking) {
-                        if (change.isConsumed || gesture.active) break
+                        val claimed = handoff?.isClaimed(down.id) == true
+                        if ((!claimed && change.isConsumed) || gesture.active) break
                         val dx = x - downX
                         val dy = change.position.y - down.position.y
-                        if (BackMotion.swipeStarts(dx, dy, slop)) begin(x, change.position.y) else continue
+                        if (claimed || BackMotion.swipeStarts(dx, dy, slop)) begin(x, change.position.y) else continue
                     }
                     change.consume()
                     gesture.swipeMove(event(x, change.position.y))

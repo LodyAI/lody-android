@@ -4,7 +4,9 @@ import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
 import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -43,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lody.android.R
@@ -108,10 +111,13 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import app.lody.android.designsystem.LodyLayout
+import app.lody.android.designsystem.LodyMenuIcon
 import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySpacing
+import app.lody.android.designsystem.LodyStroke
 import app.lody.android.designsystem.LodyTextButton
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.designsystem.lodyTactilePress
 import app.lody.android.designsystem.lodyVerticalScrollbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -313,6 +319,7 @@ fun ChatTranscript(
     onForgetPending: ((String) -> Unit)? = null,
     onRetryPending: ((String) -> Unit)? = null,
     retryablePendingIds: Set<String> = emptySet(),
+    recoveringPendingIds: Set<String> = emptySet(),
     actions: MessageActionState = MessageActionState(),
     currentSessionId: String = "",
     relatedSessions: List<app.lody.android.runtime.CatalogSession> = emptyList(),
@@ -1020,7 +1027,7 @@ fun ChatTranscript(
                     }
                     transcriptRows(
                         displayedEntries, open, toggle, details, openTasks, openFiles, actions, currentSessionId,
-                        relatedSessions, navigateSession, onForgetPending, onRetryPending, retryablePendingIds, meId, decideProposal,
+                        relatedSessions, navigateSession, onForgetPending, onRetryPending, retryablePendingIds, recoveringPendingIds, meId, decideProposal,
                         inspectProposal, openSchedule, proposalReads, failureActions, respondPermission, shareSelection, liveStatusLabel,
                         quotableEnabled, onPlainTap, onQuoteClick,
                     )
@@ -1175,6 +1182,7 @@ private fun KeyRecorder.transcriptRows(
     onForgetPending: ((String) -> Unit)?,
     onRetryPending: ((String) -> Unit)?,
     retryablePendingIds: Set<String>,
+    recoveringPendingIds: Set<String>,
     meId: String?,
     decideProposal: ProposalDecider?,
     inspectProposal: ProposalInspector?,
@@ -1214,6 +1222,7 @@ private fun KeyRecorder.transcriptRows(
                             actions,
                             onForgetPending,
                             onRetryPending?.takeIf { entry.id in retryablePendingIds },
+                            isRecovering = entry.id in recoveringPendingIds,
                             currentSessionId = currentSessionId,
                             relatedSessions = relatedSessions,
                             navigateSession = navigateSession,
@@ -1283,6 +1292,7 @@ private fun UserTurn(
     actions: MessageActionState,
     onForgetPending: ((String) -> Unit)?,
     onRetryPending: ((String) -> Unit)?,
+    isRecovering: Boolean = false,
     currentSessionId: String = "",
     relatedSessions: List<app.lody.android.runtime.CatalogSession> = emptyList(),
     navigateSession: (String) -> Unit = {},
@@ -1359,7 +1369,6 @@ private fun UserTurn(
                 ) {
                     DeliveryMark(entry.delivery)
                     if (entry.delivery == Delivery.Waiting) Text(stringResource(R.string.chat_delivery_waiting_connection), style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
-                    if (entry.delivery == Delivery.Unknown && entry.guideDelivery == null) Text(stringResource(R.string.chat_delivery_unknown), style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
                     if (entry.who.time.isNotEmpty()) Text(entry.who.time, style = LodyTheme.typography.footnote, color = colors.textTertiary, maxLines = 1)
                     if (sourceSession != null) {
                         val openSourceLabel = stringResource(R.string.chat_message_author_source)
@@ -1389,19 +1398,6 @@ private fun UserTurn(
                         overflow = TextOverflow.Ellipsis,
                         modifier = if (sourceSession != null) Modifier.widthIn(max = 120.dp) else Modifier,
                     )
-                }
-                if (onRetryPending != null) {
-                    androidx.compose.material3.TextButton(onClick = { onRetryPending(entry.id) }) {
-                        Text(
-                            stringResource(if (entry.delivery == Delivery.Unknown) R.string.chat_recover_action else R.string.chat_retry),
-                            style = LodyTheme.typography.footnote,
-                        )
-                    }
-                }
-                if (entry.delivery == Delivery.Unknown && onForgetPending != null) {
-                    androidx.compose.material3.TextButton(onClick = { onForgetPending(entry.id) }) {
-                        Text(stringResource(R.string.chat_forget_action), style = LodyTheme.typography.footnote)
-                    }
                 }
                 // Attachments sit above the bubble, trailing-aligned: a picture tile when its bytes
                 // are addressable — or still held locally from the picker — otherwise a name + kind chip.
@@ -1519,6 +1515,19 @@ private fun UserTurn(
                     }
                     disclosure()
                 }
+                resolveUserDeliveryBanner(
+                    delivery = entry.delivery,
+                    guideDelivery = entry.guideDelivery,
+                    canRetry = onRetryPending != null,
+                    canForget = onForgetPending != null,
+                    isRecovering = isRecovering,
+                )?.let { banner ->
+                    UserDeliveryBanner(
+                        banner = banner,
+                        onRetry = onRetryPending?.let { retry -> { retry(entry.id) } },
+                        onForget = onForgetPending?.let { forget -> { forget(entry.id) } },
+                    )
+                }
                 guideDeliveryStatus(entry.guideDelivery)?.let { status ->
                     Text(
                         stringResource(status.labelRes),
@@ -1539,6 +1548,11 @@ private fun UserTurn(
                         text = { Text(stringResource(R.string.message_edit)) },
                         leadingIcon = { Icon(LodyIcons.Edit, contentDescription = null) },
                         onClick = { menu = false; actions.edit(entry.id) },
+                    )
+                    if (entry.delivery == Delivery.Unknown && onForgetPending != null && !isRecovering) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.chat_forget_action), color = colors.dangerDefault) },
+                        leadingIcon = { LodyMenuIcon(LodyIcons.Trash, tint = colors.dangerDefault) },
+                        onClick = { menu = false; onForgetPending(entry.id) },
                     )
                 }
             }
@@ -1800,6 +1814,269 @@ internal fun AttachmentChip(name: String, image: Boolean, modifier: Modifier = M
         Icon(if (image) LodyIcons.Image else LodyIcons.File, contentDescription = null, tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
         Text(name, style = LodyTheme.typography.footnote, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false))
         trailing?.invoke()
+    }
+}
+
+internal enum class UserDeliveryBannerTone { Neutral, Danger }
+
+internal data class UserDeliveryPrimaryAction(
+    val labelRes: Int,
+)
+
+internal data class UserDeliveryBannerState(
+    val tone: UserDeliveryBannerTone,
+    val statusRes: Int,
+    val primaryAction: UserDeliveryPrimaryAction?,
+    val showMoreMenu: Boolean,
+    val inProgress: Boolean = false,
+)
+
+/**
+ * Resolves the integrated delivery banner beneath a user bubble for [Delivery.Unknown] and
+ * [Delivery.Failed] when no guide-delivery status is shown.
+ */
+internal fun resolveUserDeliveryBanner(
+    delivery: Delivery,
+    guideDelivery: String?,
+    canRetry: Boolean,
+    canForget: Boolean,
+    isRecovering: Boolean,
+): UserDeliveryBannerState? {
+    if (guideDelivery != null) return null
+    val recovering = isRecovering && canRetry
+    return when (delivery) {
+        Delivery.Unknown -> if (recovering) {
+            UserDeliveryBannerState(
+                tone = UserDeliveryBannerTone.Neutral,
+                statusRes = R.string.chat_recover_checking,
+                primaryAction = null,
+                showMoreMenu = false,
+                inProgress = true,
+            )
+        } else {
+            UserDeliveryBannerState(
+                tone = UserDeliveryBannerTone.Neutral,
+                statusRes = R.string.chat_delivery_unknown,
+                primaryAction = if (canRetry) {
+                    UserDeliveryPrimaryAction(labelRes = R.string.chat_recover_action)
+                } else {
+                    null
+                },
+                showMoreMenu = canForget,
+                inProgress = false,
+            )
+        }
+        Delivery.Failed -> if (recovering) {
+            UserDeliveryBannerState(
+                tone = UserDeliveryBannerTone.Danger,
+                statusRes = R.string.chat_error_retrying,
+                primaryAction = null,
+                showMoreMenu = false,
+                inProgress = true,
+            )
+        } else {
+            UserDeliveryBannerState(
+                tone = UserDeliveryBannerTone.Danger,
+                statusRes = R.string.chat_delivery_failed,
+                primaryAction = if (canRetry) {
+                    UserDeliveryPrimaryAction(labelRes = R.string.chat_retry)
+                } else {
+                    null
+                },
+                showMoreMenu = false,
+                inProgress = false,
+            )
+        }
+        else -> null
+    }
+}
+
+/**
+ * Integrated delivery status and recovery banner anchored below a user bubble.
+ * Keeps actions pinned to the trailing edge on one line; when horizontal room is tight, the
+ * leading status copy wraps up to two lines without splitting the capsule.
+ */
+@Composable
+private fun UserDeliveryBanner(
+    banner: UserDeliveryBannerState,
+    onRetry: (() -> Unit)?,
+    onForget: (() -> Unit)?,
+) {
+    val colors = LodyTheme.colors
+    val background = when (banner.tone) {
+        UserDeliveryBannerTone.Neutral -> colors.fillTertiary
+        UserDeliveryBannerTone.Danger -> colors.dangerSubtle
+    }
+    val statusIconTint = when (banner.tone) {
+        UserDeliveryBannerTone.Neutral -> colors.iconSecondary
+        UserDeliveryBannerTone.Danger -> colors.dangerDefault
+    }
+    val statusTextColor = when (banner.tone) {
+        UserDeliveryBannerTone.Neutral -> colors.textSecondary
+        UserDeliveryBannerTone.Danger -> colors.dangerDefault
+    }
+    val actionColor = when (banner.tone) {
+        UserDeliveryBannerTone.Neutral -> colors.accentFg
+        UserDeliveryBannerTone.Danger -> colors.dangerDefault
+    }
+    val action = banner.primaryAction?.takeIf { onRetry != null }
+    val showMore = banner.showMoreMenu && onForget != null
+    var moreMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(showMore) {
+        if (!showMore) moreMenu = false
+    }
+    val verticalPadding = if (banner.inProgress) LodySpacing.xs + LodySpacing.xxs else LodySpacing.xs
+
+    Box(
+        modifier = Modifier
+            .widthIn(max = LodyLayout.readableMaxWidth)
+            .clip(RoundedCornerShape(LodyRadius.lg))
+            .background(background)
+            .padding(
+                start = LodySpacing.md,
+                end = if (showMore) LodySpacing.xs else LodySpacing.md,
+                top = verticalPadding,
+                bottom = verticalPadding,
+            ),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+        ) {
+            Row(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(
+                    if (banner.inProgress) LodySpacing.xs + LodySpacing.xxs else LodySpacing.xs,
+                ),
+            ) {
+                if (banner.inProgress) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(LodyIconSize.xs + LodySpacing.xxs),
+                        color = actionColor,
+                        strokeWidth = LodyStroke.strong,
+                        trackColor = actionColor.copy(alpha = 0.18f),
+                    )
+                    Text(
+                        stringResource(banner.statusRes),
+                        style = LodyTheme.typography.caption,
+                        color = if (banner.tone == UserDeliveryBannerTone.Neutral) colors.textPrimary else colors.dangerDefault,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Icon(
+                        LodyIcons.Alert,
+                        contentDescription = null,
+                        tint = statusIconTint,
+                        modifier = Modifier.size(LodyIconSize.sm),
+                    )
+                    Text(
+                        stringResource(banner.statusRes),
+                        style = LodyTheme.typography.captionRegular,
+                        color = statusTextColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (!banner.inProgress && (action != null || showMore)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.xxs),
+                ) {
+                    if (action != null && onRetry != null) {
+                        val actionInteraction = remember { MutableInteractionSource() }
+                        Text(
+                            stringResource(action.labelRes),
+                            style = LodyTheme.typography.caption,
+                            color = actionColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .lodyTactilePress(actionInteraction, pressedScale = 0.96f)
+                                .clip(RoundedCornerShape(LodyRadius.sm))
+                                .clickable(
+                                    interactionSource = actionInteraction,
+                                    indication = LocalIndication.current,
+                                    role = Role.Button,
+                                    onClick = onRetry,
+                                )
+                                .padding(horizontal = LodySpacing.xs, vertical = LodySpacing.xxs),
+                        )
+                    }
+                    if (showMore && onForget != null) {
+                        Box {
+                            val moreInteraction = remember { MutableInteractionSource() }
+                            Box(
+                                modifier = Modifier
+                                    .lodyTactilePress(moreInteraction, pressedScale = 0.90f)
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        interactionSource = moreInteraction,
+                                        indication = LocalIndication.current,
+                                        role = Role.Button,
+                                        onClick = { moreMenu = true },
+                                    )
+                                    .padding(LodySpacing.xs),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    LodyIcons.More,
+                                    contentDescription = stringResource(R.string.bar_more),
+                                    tint = colors.iconSecondary,
+                                    modifier = Modifier.size(LodyIconSize.sm),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = moreMenu && showMore,
+                                onDismissRequest = { moreMenu = false },
+                                offset = DpOffset(-LodySpacing.xs, LodySpacing.xxs),
+                                shape = RoundedCornerShape(LodyRadius.lg),
+                                contentPadding = PaddingValues(LodySpacing.none),
+                                minWidth = LodySpacing.none,
+                                morphFromAnchor = false,
+                            ) {
+                                val itemInteraction = remember { MutableInteractionSource() }
+                                Row(
+                                    modifier = Modifier
+                                        .lodyTactilePress(itemInteraction, pressedScale = 0.96f)
+                                        .clip(RoundedCornerShape(LodyRadius.md))
+                                        .clickable(
+                                            interactionSource = itemInteraction,
+                                            indication = LocalIndication.current,
+                                            role = Role.Button,
+                                            onClick = {
+                                                moreMenu = false
+                                                onForget()
+                                            },
+                                        )
+                                        .padding(
+                                            horizontal = LodySpacing.md,
+                                            vertical = LodySpacing.xs + LodySpacing.xxs,
+                                        ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs + LodySpacing.xxs),
+                                ) {
+                                    Icon(
+                                        LodyIcons.Trash,
+                                        contentDescription = null,
+                                        tint = colors.dangerDefault,
+                                        modifier = Modifier.size(LodyIconSize.sm),
+                                    )
+                                    Text(
+                                        stringResource(R.string.chat_forget_action),
+                                        style = LodyTheme.typography.label,
+                                        color = colors.dangerDefault,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

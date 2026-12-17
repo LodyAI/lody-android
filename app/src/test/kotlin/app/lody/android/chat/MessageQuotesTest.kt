@@ -2,6 +2,7 @@ package app.lody.android.chat
 
 import app.lody.android.runtime.MessageQuoteCard
 import app.lody.android.runtime.TurnItem
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -215,5 +216,26 @@ class MessageQuotesTest {
             ),
             MessageQuotes.findSource(entries, beforeEntryId = "u-after", snapshot = "Keep fallback sheet for missing sources."),
         )
+    }
+
+    @Test fun excerptCollapsesWhitespaceAndCapsGraphemes() {
+        assertEquals("hello world", MessageQuotes.excerpt("  hello\n\t \u00A0world \n "))
+        assertEquals("hello world", MessageQuotes.excerpt(" ".repeat(260) + "hello world"))
+        assertEquals("", MessageQuotes.excerpt("   \n\t  "))
+        assertEquals("😀".repeat(240), MessageQuotes.excerpt("😀".repeat(300)))
+        assertEquals("é".repeat(240), MessageQuotes.excerpt("é".repeat(300)))
+    }
+
+    @Test fun quoteSheetSnapshotMaxHeightCapsAt45PercentAndReservesCommentArea() {
+        assertEquals(0.dp, quoteSheetSnapshotMaxHeight(0.dp, editing = false))
+        assertEquals(0.dp, quoteSheetSnapshotMaxHeight((-10).dp, editing = true))
+        // Tall body: capped at 45% of availableHeight.
+        assertEquals(180.dp, quoteSheetSnapshotMaxHeight(400.dp, editing = false))
+        assertEquals(180.dp, quoteSheetSnapshotMaxHeight(400.dp, editing = true, showToggle = true))
+        // Tight body (e.g. IME raised): reserves 88dp comment + 12dp gap (+ 44dp + 12dp when editing, + 4dp + 28dp when toggle shown).
+        assertEquals(44.dp, quoteSheetSnapshotMaxHeight(200.dp, editing = true, showToggle = false))
+        assertEquals(12.dp, quoteSheetSnapshotMaxHeight(200.dp, editing = true, showToggle = true))
+        assertEquals(90.dp, quoteSheetSnapshotMaxHeight(200.dp, editing = false, showToggle = false))
+        assertEquals(0.dp, quoteSheetSnapshotMaxHeight(140.dp, editing = true, showToggle = true))
     }
 }

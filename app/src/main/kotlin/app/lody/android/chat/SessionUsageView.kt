@@ -130,7 +130,7 @@ private fun UsageMeter(label: String, percent: Double) {
             Text(label, style = LodyTheme.typography.caption, modifier = Modifier.weight(1f))
             Text(used, style = LodyTheme.typography.caption)
         }
-        LinearProgressIndicator(progress = { (percent / 100).toFloat() }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$label: $used" }, color = LodyTheme.colors.textSecondary, trackColor = LodyTheme.colors.fillSecondary)
+        LodyLinearProgressIndicator(progress = { (percent / 100).toFloat() }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$label: $used" }, color = LodyTheme.colors.textSecondary, trackColor = LodyTheme.colors.fillSecondary)
     }
 }
 
@@ -140,10 +140,28 @@ internal fun ResetTime(epochSeconds: Double) {
     val millis = (epochSeconds * 1000).toLong()
     val time = if (absolute) DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
         else DateUtils.getRelativeTimeSpanString(millis, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+    ) {
         Text(stringResource(R.string.usage_resets, time), style = LodyTheme.typography.caption, modifier = Modifier.weight(1f))
-        TextButton(onClick = { absolute = !absolute }) {
-            Text(stringResource(if (absolute) R.string.usage_relative else R.string.usage_absolute), style = LodyTheme.typography.caption)
+        val minTouchSize = LocalMinimumInteractiveComponentSize.current
+        Box(
+            Modifier
+                .defaultMinSize(minWidth = minTouchSize, minHeight = minTouchSize)
+                .clip(RoundedCornerShape(LodyRadius.xs))
+                .clickable(role = Role.Button) { absolute = !absolute }
+                .padding(start = LodySpacing.sm, top = LodySpacing.xxs, bottom = LodySpacing.xxs),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Text(
+                text = stringResource(if (absolute) R.string.usage_relative else R.string.usage_absolute),
+                style = LodyTheme.typography.caption,
+                color = LodyTheme.colors.accentFg,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }

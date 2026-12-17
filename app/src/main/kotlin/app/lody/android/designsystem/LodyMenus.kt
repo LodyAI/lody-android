@@ -109,6 +109,10 @@ fun LodyDropdownMenu(
     topAligned: Boolean = false,
     /** Whether compact glass anchors morph into the menu droplet (`comma` `GlassMenuMorph`). */
     morphFromAnchor: Boolean = enterScale == MenuDefaultEnterScale,
+    /** Inner vertical/horizontal padding around the menu items inside the glass panel. */
+    contentPadding: PaddingValues = PaddingValues(vertical = LodySpacing.sm),
+    /** Minimum width of the glass panel. */
+    minWidth: Dp = MenuMinWidth,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     var mounted by remember { mutableStateOf(expanded) }
@@ -275,7 +279,7 @@ fun LodyDropdownMenu(
                             }
                         }
                         .then(modifier)
-                        .widthIn(min = MenuMinWidth)
+                        .widthIn(min = minWidth)
                         .lodyFloatingSurface(
                             shape = shape,
                             bounds = if (useDynamicGlass) currentMorphRect else null,
@@ -325,7 +329,7 @@ fun LodyDropdownMenu(
                                 }
                             }
                             .verticalScroll(panelScroll)
-                            .padding(vertical = LodySpacing.sm)
+                            .padding(contentPadding)
                             .width(IntrinsicSize.Max),
                     ) {
                         content()

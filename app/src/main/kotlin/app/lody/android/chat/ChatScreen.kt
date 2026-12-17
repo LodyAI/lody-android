@@ -306,6 +306,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // Turns this page sent that the transcript has not shown yet (optimistic, never resent).
     var outgoing by remember(id, scope) { mutableStateOf(emptyList<Outgoing>()) }
     var forgetId by remember(id, scope) { mutableStateOf<String?>(null) }
+    var recoveringPendingIds by remember(id, scope) { mutableStateOf(emptySet<String>()) }
     var forgotten by remember(id, scope) { mutableStateOf(emptySet<String>()) }
     val draftContext = LocalContext.current.applicationContext
     var scrollToLatest by remember(id, scope) { mutableIntStateOf(0) }
@@ -2578,24 +2579,36 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 loadEarlier = { repository.loadOlder(scope, id) },
                                 onForgetPending = if (selectingForShare) null else ({ forgetId = it }),
                                 retryablePendingIds = if (selectingForShare) emptySet() else retryablePendingIds,
+                                recoveringPendingIds = if (selectingForShare) emptySet() else recoveringPendingIds,
                                 onRetryPending = if (selectingForShare) null else ({ inputId ->
-                                    cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId)
-                                    val record = outboxRecord
-                                    if (record?.turnId == inputId && record.creation != null) {
-                                        // The session write is still in doubt; retry that, not a pending input.
-                                        application.sessionOutbox.retryCreation(scope, id, inputId)
-                                    } else if (record?.turnId == inputId && record.phase == "failed") {
-                                        application.sessionOutbox.retry(scope, id, inputId)
-                                    } else coroutines.launch {
-                                        try {
-                                            val outcome = repository.retryPendingInput(scope, id, inputId)
-                                            val reconciled = application.sessionOutbox.reconcile(scope, id, inputId, outcome)
-                                            if (reconciled && (outcome == "not_saved" || outcome == "terminal")) {
-                                                snackbar.showSnackbar(failedText)
+                                    if (inputId !in recoveringPendingIds) {
+                                        cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId)
+                                        val record = outboxRecord
+                                        if (record?.turnId == inputId && record.creation != null) {
+                                            // The session write is still in doubt; retry that, not a pending input.
+                                            application.sessionOutbox.retryCreation(scope, id, inputId)
+                                        } else if (record?.turnId == inputId && record.phase == "failed") {
+                                            application.sessionOutbox.retry(scope, id, inputId)
+                                        } else {
+                                            val (nextIds, started) = beginPendingRecovery(recoveringPendingIds, inputId)
+                                            if (started) {
+                                                recoveringPendingIds = nextIds
+                                                coroutines.launch {
+                                                    try {
+                                                        val outcome = repository.retryPendingInput(scope, id, inputId)
+                                                        val reconciled = application.sessionOutbox.reconcile(scope, id, inputId, outcome)
+                                                        if (reconciled && (outcome == "not_saved" || outcome == "terminal")) {
+                                                            snackbar.showSnackbar(failedText)
+                                                        }
+                                                    }
+                                                    catch (cancelled: CancellationException) { throw cancelled }
+                                                    catch (_: Exception) { snackbar.showSnackbar(recoverFailure) }
+                                                    finally {
+                                                        recoveringPendingIds = finishPendingRecovery(recoveringPendingIds, inputId)
+                                                    }
+                                                }
                                             }
                                         }
-                                        catch (cancelled: CancellationException) { throw cancelled }
-                                        catch (_: Exception) { snackbar.showSnackbar(recoverFailure) }
                                     }
                                 }),
                                 actions = if (selectingForShare) MessageActionState() else messageActions,
@@ -5506,3 +5519,14 @@ private class PreviewTexts(
         else -> message?.takeIf { it.isNotBlank() } ?: generic
     }
 }
+
+/**
+ * Pure anti-double-click guard for in-flight `retryPendingInput` requests: returns the updated
+ * active ID set and `true` only if [inputId] was not already recovering.
+ */
+internal fun beginPendingRecovery(ids: Set<String>, inputId: String): Pair<Set<String>, Boolean> =
+    if (inputId in ids) ids to false else (ids + inputId) to true
+
+/** Removes [inputId] from the in-flight recovery set after the request settles or fails. */
+internal fun finishPendingRecovery(ids: Set<String>, inputId: String): Set<String> =
+    ids - inputId

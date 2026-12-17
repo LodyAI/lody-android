@@ -112,13 +112,13 @@ class AgentSettingsLayoutTest {
     @Test fun quotaStripsStaySingleLineAlignedAndNonOverlappingInChinesePhoneLayout() {
         var density = 1f
         renderAgentSettings(width = 360.dp, locale = Locale.SIMPLIFIED_CHINESE) { density = it }
-        assertQuotaLayout(density = density, expectedRemainingLabel = "剩余", maxLines = 1)
+        assertQuotaLayout(density = density, expectedQuotaDescription = "查看用量", expectTwoWindows = true)
     }
 
-    @Test fun quotaStripsWrapCleanlyOnNarrowWidthWithoutBreakingPercentages() {
+    @Test fun quotaStripsDegradeCleanlyOnNarrowWidthWithoutBreakingPercentages() {
         var density = 1f
-        renderAgentSettings(width = 300.dp, locale = Locale.US) { density = it }
-        assertQuotaLayout(density = density, expectedRemainingLabel = "Remaining", maxLines = 2)
+        renderAgentSettings(width = 240.dp, locale = Locale.US) { density = it }
+        assertQuotaLayout(density = density, expectedQuotaDescription = "Show usage", expectTwoWindows = false)
     }
 
     @Test fun tappingQuotaStripOpensUsageSheet() {
@@ -178,9 +178,13 @@ class AgentSettingsLayoutTest {
         composeRule.waitForIdle()
     }
 
-    private fun assertQuotaLayout(density: Float, expectedRemainingLabel: String, maxLines: Int) {
+    private fun assertQuotaLayout(density: Float, expectedQuotaDescription: String, expectTwoWindows: Boolean) {
         val maxSingleLineHeightPx = 24f * density
-        val tokens = listOf("97%", "92%", "+2", "7%", "77%", "0%", "11%", "+1")
+        val tokens = if (expectTwoWindows) {
+            listOf("97%", "92%", "+2", "7%", "77%", "0%", "11%", "+1")
+        } else {
+            listOf("92%", "+3", "7%", "+1", "0%", "+2")
+        }
         val bounds = tokens.map { token ->
             val rect = composeRule.onNodeWithText(token, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertTrue("Expected '$token' to have positive width: $rect", rect.width > 0f)
@@ -200,17 +204,19 @@ class AgentSettingsLayoutTest {
 
         // Verify quota strips sit below their provider titles and align with the title's start edge.
         val rows = listOf(
-            Triple("Antigravity", "97%", "92%"),
-            Triple("Codex", "7%", "77%"),
-            Triple("Kimi Code", "0%", "11%"),
+            "Antigravity" to "92%",
+            "Codex" to "7%",
+            "Kimi Code" to "0%",
         )
         val alignmentTolerancePx = 3f * density
-        for ((title, firstPercent, secondPercent) in rows) {
+        for ((title, tightestPercent) in rows) {
             val titleRect = composeRule.onNodeWithText(title, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            val firstNode = composeRule.onNodeWithText(firstPercent, useUnmergedTree = true).fetchSemanticsNode()
-            val secondRect = composeRule.onNodeWithText(secondPercent, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            val stripRect: Rect = generateSequence(firstNode) { it.parent }
-                .first { it.children.any { child -> child.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.any { text -> text.text == expectedRemainingLabel } == true } }
+            val percentNode = composeRule.onNodeWithText(tightestPercent, useUnmergedTree = true).fetchSemanticsNode()
+            val stripRect: Rect = generateSequence(percentNode) { it.parent }
+                .first {
+                    it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription) { null }
+                        ?.contains(expectedQuotaDescription) == true
+                }
                 .boundsInRoot
             assertTrue(
                 "Expected '$title' quota strip ($stripRect) below title ($titleRect)",
@@ -220,12 +226,6 @@ class AgentSettingsLayoutTest {
                 "Expected '$title' quota strip left (${stripRect.left}) aligned with title left (${titleRect.left})",
                 abs(stripRect.left - titleRect.left) <= alignmentTolerancePx,
             )
-            if (maxLines == 1) {
-                assertTrue(
-                    "Expected '$title' meters ($firstPercent vs $secondPercent) on one horizontal line",
-                    abs(firstNode.boundsInRoot.top - secondRect.top) <= 4f * density,
-                )
-            }
         }
     }
 }

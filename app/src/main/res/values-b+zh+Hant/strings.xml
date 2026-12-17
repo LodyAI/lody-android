@@ -197,6 +197,7 @@
     <string name="chat_forget_message">這會移除本機的待確認訊息，電腦仍可能收到或處理該訊息。</string>
     <string name="chat_forget_action">從本機移除</string>
     <string name="chat_recover_action">檢查並繼續</string>
+    <string name="chat_recover_checking">正在檢查送達狀態…</string>
     <string name="chat_recover_failed">無法確認送達，訊息仍處於等待確認狀態。請檢查連線後再試。</string>
     <string name="chat_forget_failed">無法移除待確認訊息，請再試一次。</string>
     <string name="chat_member">成員</string>
@@ -1333,6 +1334,7 @@
     <string name="workspace_mode_unconfirmed">無法確認工作區加密狀態，請重試。</string>
     <string name="workspace_mode_retry">重試</string>
     <string name="quote_action">引用</string>
+    <string name="quote_cancel">取消</string>
     <string name="quote_add">新增</string>
     <string name="quote_save">儲存</string>
     <string name="quote_remove">移除引用</string>

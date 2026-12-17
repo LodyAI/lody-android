@@ -66,4 +66,44 @@ class BackMotionTest {
         assertFalse(BackMotion.flingStarts(3500f, 3500f))
         assertFalse(BackMotion.flingStarts(3499f, 0f))
     }
+
+    @Test fun handoffClaimsOnlyWhenEligibleAndMovingInBackDirection() {
+        val slop = BackMotion.handoffSlopPx(backSlop = 32f, touchSlop = 24f)
+        assertEquals(24f, slop, 0f)
+
+        // Not eligible (e.g., Page > 0 or dragged from Page 1 over Page 0 boundary): always yields.
+        assertEquals(
+            BackMotion.BackHandoffDecision.Yield,
+            BackMotion.evaluateBackHandoff(eligible = false, dx = 40f, dy = 0f, handoffSlop = slop, isRtl = false),
+        )
+        // Below slop stays pending.
+        assertEquals(
+            BackMotion.BackHandoffDecision.Pending,
+            BackMotion.evaluateBackHandoff(eligible = true, dx = 16f, dy = 0f, handoffSlop = slop, isRtl = false),
+        )
+        // LTR back direction claims once past slop and mostly horizontal.
+        assertEquals(
+            BackMotion.BackHandoffDecision.Claim,
+            BackMotion.evaluateBackHandoff(eligible = true, dx = 24f, dy = 5f, handoffSlop = slop, isRtl = false),
+        )
+        // LTR forward direction (toward next page) yields immediately.
+        assertEquals(
+            BackMotion.BackHandoffDecision.Yield,
+            BackMotion.evaluateBackHandoff(eligible = true, dx = -24f, dy = 0f, handoffSlop = slop, isRtl = false),
+        )
+        // Vertical scroll yields immediately.
+        assertEquals(
+            BackMotion.BackHandoffDecision.Yield,
+            BackMotion.evaluateBackHandoff(eligible = true, dx = 5f, dy = 24f, handoffSlop = slop, isRtl = false),
+        )
+        // RTL: swipeBack only supports LTR right-swipes, so handoff yields in RTL to avoid swallowing pager drags.
+        assertEquals(
+            BackMotion.BackHandoffDecision.Yield,
+            BackMotion.evaluateBackHandoff(eligible = true, dx = -24f, dy = 4f, handoffSlop = slop, isRtl = true),
+        )
+        assertEquals(
+            BackMotion.BackHandoffDecision.Yield,
+            BackMotion.evaluateBackHandoff(eligible = true, dx = 24f, dy = 0f, handoffSlop = slop, isRtl = true),
+        )
+    }
 }

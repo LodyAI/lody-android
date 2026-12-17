@@ -199,6 +199,7 @@
     <string name="chat_forget_message">Esto elimina el mensaje pendiente local. Es posible que el equipo aún lo reciba o lo procese.</string>
     <string name="chat_forget_action">Eliminar localmente</string>
     <string name="chat_recover_action">Comprobar y continuar</string>
+    <string name="chat_recover_checking">Comprobando entrega…</string>
     <string name="chat_recover_failed">No se pudo confirmar la entrega. El mensaje sigue pendiente; comprueba la conexión e inténtalo de nuevo.</string>
     <string name="chat_forget_failed">No se pudo eliminar el mensaje pendiente. Inténtalo de nuevo.</string>
     <string name="chat_member">Miembro</string>
@@ -1390,6 +1391,7 @@
     <string name="workspace_mode_unconfirmed">No se pudo confirmar el cifrado del espacio de trabajo. Vuelve a intentarlo.</string>
     <string name="workspace_mode_retry">Reintentar</string>
     <string name="quote_action">Citar</string>
+    <string name="quote_cancel">Cancelar</string>
     <string name="quote_add">Agregar</string>
     <string name="quote_save">Guardar</string>
     <string name="quote_remove">Quitar cita</string>

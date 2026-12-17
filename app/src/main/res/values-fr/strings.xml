@@ -199,6 +199,7 @@
     <string name="chat_forget_message">Cela supprime le message local en attente. L’ordinateur pourrait tout de même le recevoir ou le traiter.</string>
     <string name="chat_forget_action">Supprimer localement</string>
     <string name="chat_recover_action">Vérifier et continuer</string>
+    <string name="chat_recover_checking">Vérification de l’envoi…</string>
     <string name="chat_recover_failed">Impossible de confirmer l’envoi. Le message est toujours en attente ; vérifiez la connexion et réessayez.</string>
     <string name="chat_forget_failed">Impossible de supprimer le message en attente. Réessayez.</string>
     <string name="chat_member">Membre</string>
@@ -1390,6 +1391,7 @@
     <string name="workspace_mode_unconfirmed">Impossible de confirmer le chiffrement de l’espace de travail. Veuillez réessayer.</string>
     <string name="workspace_mode_retry">Réessayer</string>
     <string name="quote_action">Citer</string>
+    <string name="quote_cancel">Annuler</string>
     <string name="quote_add">Ajouter</string>
     <string name="quote_save">Enregistrer</string>
     <string name="quote_remove">Supprimer la citation</string>

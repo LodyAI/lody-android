@@ -142,6 +142,8 @@ object LodySize {
     val swipeActionMin = 80.dp
     /** Maximum width of a swipe action tile when long localized labels or larger font scales expand it. */
     val swipeActionMax = 124.dp
+    /** Height of the vertical rule between quota windows in a provider strip. */
+    val quotaDivider = 22.dp
 
     val all: List<Pair<String, Dp>> = listOf(
         "touchTarget" to touchTarget,
@@ -169,6 +171,7 @@ object LodySize {
         "bottomFadeHeight" to bottomFadeHeight,
         "swipeActionMin" to swipeActionMin,
         "swipeActionMax" to swipeActionMax,
+        "quotaDivider" to quotaDivider,
     )
 }
 
@@ -189,6 +192,8 @@ object LodyLayout {
     val stackGap = 12.dp
     /** Max text column width on tablets / foldables. */
     val readableMaxWidth = 680.dp
+    /** Minimum width before a provider quota strip splits into two equal columns (scaled by font scale). */
+    val quotaTwoColumnMinWidth = 190.dp
     /** Kept clear at the trailing edge of the Home bar for the trailing capsule (`104.dp`), `16.dp` horizontal margins, and breathing gap. */
     val homeTopBarTrailingReserve = 160.dp
     /** A medium-detent sheet's height as a fraction of the window (iOS `UISheetPresentationController.Detent.medium`). */
@@ -204,6 +209,7 @@ object LodyLayout {
         "trailingMetaMaxWidth" to trailingMetaMaxWidth,
         "stackGap" to stackGap,
         "readableMaxWidth" to readableMaxWidth,
+        "quotaTwoColumnMinWidth" to quotaTwoColumnMinWidth,
         "homeTopBarTrailingReserve" to homeTopBarTrailingReserve,
     )
 }
@@ -225,6 +231,8 @@ object LodyOpacity {
     const val pressed = 0.7f
     /** De-emphasized media, archived rows. */
     const val muted = 0.6f
+    /** Hairline outline on inset light-track surfaces. */
+    const val subtleBorder = 0.6f
     /** Maximum opacity of the page-colour scrim behind floating bottom chrome (iOS `LodyEdgeFade.opacity`). */
     const val bottomFade = 0.85f
     /** Resting opacity of translucent floating capsules and composer cards. */

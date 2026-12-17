@@ -197,6 +197,7 @@
     <string name="chat_forget_message">ローカルの保留中メッセージを削除します。コンピューター側ではすでに受信・処理されている場合があります。</string>
     <string name="chat_forget_action">ローカルから削除</string>
     <string name="chat_recover_action">確認して続行</string>
+    <string name="chat_recover_checking">送信状態を確認中…</string>
     <string name="chat_recover_failed">送信を確認できませんでした。メッセージは保留中です。接続を確認してもう一度お試しください。</string>
     <string name="chat_forget_failed">保留中のメッセージを削除できませんでした。もう一度お試しください。</string>
     <string name="chat_member">メンバー</string>
@@ -1333,6 +1334,7 @@
     <string name="workspace_mode_unconfirmed">ワークスペースの暗号化状態を確認できませんでした。再試行してください。</string>
     <string name="workspace_mode_retry">再試行</string>
     <string name="quote_action">引用</string>
+    <string name="quote_cancel">キャンセル</string>
     <string name="quote_add">追加</string>
     <string name="quote_save">保存</string>
     <string name="quote_remove">引用を削除</string>

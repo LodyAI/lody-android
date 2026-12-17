@@ -1,6 +1,7 @@
 package app.lody.android.chat
 
 import android.media.ExifInterface
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -79,5 +80,12 @@ class ComposerAttachmentsTest {
         assertEquals("bmp", imageExtensionForMime("image/x-ms-bmp"))
         assertEquals("png", imageExtensionForMime("image/png"))
         assertEquals("png", imageExtensionForMime("application/octet-stream"))
+    }
+
+    @Test fun quoteTileHeightUsesCompact48WhenQuoteOnlyAnd80WhenMixed() {
+        assertEquals(48.dp, ComposerCompactTileSide)
+        assertEquals(80.dp, ComposerAttachmentTileSide)
+        assertEquals(ComposerCompactTileSide, composerQuoteTileHeight(hasAttachments = false))
+        assertEquals(ComposerAttachmentTileSide, composerQuoteTileHeight(hasAttachments = true))
     }
 }

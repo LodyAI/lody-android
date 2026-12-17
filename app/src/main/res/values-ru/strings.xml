@@ -200,6 +200,7 @@
     <string name="chat_forget_message">Это удалит локальное сообщение из очереди отправки. Компьютер всё ещё может получить или обработать его.</string>
     <string name="chat_forget_action">Удалить локально</string>
     <string name="chat_recover_action">Проверить и продолжить</string>
+    <string name="chat_recover_checking">Проверка доставки…</string>
     <string name="chat_recover_failed">Не удалось подтвердить доставку. Сообщение ещё ожидает отправки; проверьте подключение и повторите попытку.</string>
     <string name="chat_forget_failed">Не удалось удалить ожидающее сообщение. Попробуйте ещё раз.</string>
     <string name="chat_member">Участник</string>
@@ -1420,6 +1421,7 @@
     <string name="workspace_mode_unconfirmed">Не удалось подтвердить статус шифрования рабочего пространства. Повторите попытку.</string>
     <string name="workspace_mode_retry">Повторить</string>
     <string name="quote_action">Цитировать</string>
+    <string name="quote_cancel">Отмена</string>
     <string name="quote_add">Добавить</string>
     <string name="quote_save">Сохранить</string>
     <string name="quote_remove">Удалить цитату</string>
