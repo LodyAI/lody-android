@@ -301,6 +301,19 @@ class SessionInfoBarTest {
         assertEquals("c", PullRequestQueue.withDetail(pr(merge = "b"), read.status, read.merge).merge)
     }
 
+    @Test fun anUnlinkedPrFromAMessageTakesGitHubsOpenState() {
+        val read = PullRequestDetails.of(
+            JSONObject().put("state", "open").put("merged", false).put("draft", false).put("mergeable", true)
+                .put("mergeable_state", "clean").put("head", JSONObject().put("ref", "feat/x")).put("additions", 1).put("deletions", 0),
+        )
+        // Same repository and another repository: neither is in the session's catalog.
+        for (link in listOf(PullRequestLink("lody/zed", 9), PullRequestLink("other/repo", 7))) {
+            val shown = PullRequestQueue.withDetail(link.reference(emptyList()), read.status, read.merge)
+            assertEquals("open", shown.displayStatus)
+            assertEquals(listOf(Action.Merge), actions(session(pr = shown.copy(repository = "lody/zed"))).filter { it == Action.Merge })
+        }
+    }
+
     @Test fun mergeConfirmationRechecksTheLatestSyncedPr() {
         val confirmed = pr(merge = "c")
         assertEquals(confirmed, PullRequestQueue.mergeTarget(confirmed, listOf(confirmed)))

@@ -59,10 +59,11 @@ object PullRequestQueue {
     /**
      * A PR read from GitHub for the panel: its status and merge state refresh [synced]. While the
      * read is `open` the catalog may be ahead of it: a synced merged, closed or draft lifecycle wins
-     * (the read is the older one), and an open read keeps the synced `q`. Otherwise GitHub's state stands.
+     * (the read is the older one), and an open read keeps the synced `q`. Otherwise, including a link
+     * the catalog does not know (empty status), GitHub's state stands.
      */
     fun withDetail(synced: CatalogPullRequest, status: String, merge: String?): CatalogPullRequest = when {
-        status == "open" && synced.status != "open" -> synced
+        status == "open" && synced.status in setOf("merged", "closed", "draft") -> synced
         else -> synced.copy(status = status, merge = if (status == "open" && synced.merge == "q") "q" else merge)
     }
 
