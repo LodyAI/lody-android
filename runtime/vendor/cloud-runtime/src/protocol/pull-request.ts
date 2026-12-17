@@ -130,16 +130,18 @@ export function pullRequestReferences(
       states && typeof states === 'object'
         ? (states as Record<string, { m?: unknown }>)[raw.url]?.m
         : undefined;
+    const status = lifecycleStatus(meta, match[1], number) ?? raw.status;
+    // `q` (in GitHub's merge queue) only describes an open PR; a stale one is dropped.
     const merge =
       typeof mergeState === 'string' &&
-      ['c', 'b', 'd', 'h', 'u'].includes(mergeState)
+      (['c', 'b', 'd', 'h', 'u'].includes(mergeState) ||
+        (mergeState === 'q' && status === 'open'))
         ? (mergeState as PullRequestReference['merge'])
         : undefined;
     const ci =
       typeof state === 'string' && ['s', 'f', 'p', 'e', 'x'].includes(state)
         ? (state as PullRequestReference['ci'])
         : undefined;
-    const status = lifecycleStatus(meta, match[1], number) ?? raw.status;
     return [{ url, repository: match[1], number, status, ci, merge }];
   });
 }

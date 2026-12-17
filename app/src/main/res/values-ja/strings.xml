@@ -86,6 +86,7 @@
     <string name="home_pr_merged">PR マージ済み</string>
     <string name="home_pr_closed">PR クローズ</string>
     <string name="home_pr_draft">ドラフト PR</string>
+    <string name="home_pr_queued">PR キュー中</string>
     <string name="home_loading">チャットを読み込み中…</string>
     <string name="home_empty">チャットはまだありません</string>
     <string name="home_projects_empty">プロジェクトはまだありません</string>

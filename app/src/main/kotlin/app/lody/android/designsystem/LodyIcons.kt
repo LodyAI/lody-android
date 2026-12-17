@@ -837,6 +837,31 @@ object LodyIcons {
         )
     }
 
+    /**
+     * Web `GitMergeQueueIcon`: GitHub Primer `git-merge-queue` on Lucide's 24 grid, two filled
+     * dots and a stroked ring, so it sits under the CI verdict cutout like the other PR marks.
+     */
+    val MergeQueue: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Lody.MergeQueue",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            for (dot in listOf("M2.75 5a2.25 2.25 0 1 0 4.5 0a2.25 2.25 0 1 0 -4.5 0Z", "M8.25 10.5a2.25 2.25 0 1 0 4.5 0a2.25 2.25 0 1 0 -4.5 0Z")) {
+                addPath(pathData = addPathNodes(dot), fill = SolidColor(Color.Black))
+            }
+            addPath(
+                pathData = addPathNodes("M14 17.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0Z"),
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.25f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }.build()
+    }
+
     val Github: ImageVector by lazy {
         lodyIcon(
             "Github",
@@ -1281,6 +1306,7 @@ object LodyIcons {
             "pullRequest" to PullRequest,
             "pullRequestClosed" to PullRequestClosed,
             "pullRequestDraft" to PullRequestDraft,
+            "mergeQueue" to MergeQueue,
             "github" to Github,
             "hand" to Hand,
             "merge" to Merge,

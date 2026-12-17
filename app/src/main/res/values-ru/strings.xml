@@ -89,6 +89,7 @@
     <string name="home_pr_merged">PR объединён</string>
     <string name="home_pr_closed">PR закрыт</string>
     <string name="home_pr_draft">Черновик PR</string>
+    <string name="home_pr_queued">PR в очереди</string>
     <string name="home_loading">Загрузка чатов…</string>
     <string name="home_empty">Чатов пока нет</string>
     <string name="home_projects_empty">Проектов пока нет</string>

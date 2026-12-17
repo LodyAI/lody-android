@@ -86,6 +86,7 @@
     <string name="home_pr_merged">PR 병합됨</string>
     <string name="home_pr_closed">PR 닫힘</string>
     <string name="home_pr_draft">초안 PR</string>
+    <string name="home_pr_queued">PR 대기열에 있음</string>
     <string name="home_loading">채팅 불러오는 중…</string>
     <string name="home_empty">아직 채팅이 없습니다</string>
     <string name="home_projects_empty">아직 프로젝트가 없습니다</string>

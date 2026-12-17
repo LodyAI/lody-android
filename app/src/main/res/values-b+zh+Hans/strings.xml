@@ -94,6 +94,7 @@
     <string name="home_pr_merged">PR 已合并</string>
     <string name="home_pr_closed">PR 已关闭</string>
     <string name="home_pr_draft">PR 草稿</string>
+    <string name="home_pr_queued">PR 排队合并</string>
 
     <!-- Home: states -->
     <string name="home_loading">正在载入对话…</string>

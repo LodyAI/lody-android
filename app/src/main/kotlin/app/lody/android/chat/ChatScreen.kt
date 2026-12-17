@@ -1958,10 +1958,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         stringResource(R.string.pr_delete_branch_done), stringResource(R.string.pr_delete_branch_error),
         stringResource(R.string.pr_error_delete_unknown), stringResource(R.string.pr_error_branch_protected),
     )
-    // The PR panel (web's PR tab on mobile): Merge while open, Delete branch once merged.
+    // The PR panel (web's PR tab on mobile): Merge while open and not already in GitHub's merge
+    // queue, Delete branch once merged.
     val panelFor: (CatalogPullRequest) -> PullRequestPanel = { pr ->
         PullRequestPanel(
-            canMerge = pr.status == "open" && writing == null,
+            canMerge = pr.displayStatus == "open" && writing == null,
             merging = writing == SessionInfoBar.Action.Merge,
             onMerge = { if (writing == null) mergeTarget = pr },
             branchExists = { repository.headBranchExists(scope, pr.repository, pr.number) },
@@ -4853,7 +4854,7 @@ private fun ContextItem(
         ) {
             if (showsContext) {
                 if (pr != null && busy) CircularProgressIndicator(Modifier.size(LodyIconSize.sm), strokeWidth = 2.dp, color = colors.iconSecondary)
-                else if (pr != null) app.lody.android.designsystem.LodyPullRequestIcon(pr.status, pr.ci)
+                else if (pr != null) app.lody.android.designsystem.LodyPullRequestIcon(pr.displayStatus, pr.ci)
                 else if (lead != null) Icon(LodyIcons.PullRequest, contentDescription = null, tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
                 else Icon(LodyIcons.Branch, contentDescription = null, tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.sm))
                 Text(label, style = type.subhead, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
@@ -4897,7 +4898,7 @@ private fun ContextItem(
                             Text("#${pr.number}", style = type.body.copy(fontFeatureSettings = "tnum"))
                         }
                     },
-                    leadingIcon = { app.lody.android.designsystem.LodyPullRequestIcon(pr.status, pr.ci, size = LodyIconSize.md) },
+                    leadingIcon = { app.lody.android.designsystem.LodyPullRequestIcon(pr.displayStatus, pr.ci, size = LodyIconSize.md) },
                     trailingIcon = lead?.let { link -> { PullRequestLinkMenu(link, "#${pr.number}", onCopied, onUnlink) { open = false } } },
                     onClick = { open = false; onOpenPrimaryPullRequest?.invoke() },
                 )
@@ -4956,6 +4957,7 @@ private fun PullRequestLinkList(
     val states = mapOf(
         "open" to stringResource(R.string.home_pr_open), "merged" to stringResource(R.string.home_pr_merged),
         "closed" to stringResource(R.string.home_pr_closed), "draft" to stringResource(R.string.home_pr_draft),
+        "queued" to stringResource(R.string.home_pr_queued),
     )
     val reasons = mapOf(
         "checking" to stringResource(R.string.bar_pr_links_checking), "unreadable" to stringResource(R.string.bar_pr_links_unreadable),
@@ -4964,7 +4966,7 @@ private fun PullRequestLinkList(
     bar.links.forEach { link ->
         val label = pullRequestLinkLabel(link, bar.repository)
         val pr = link.pullRequest
-        val subtitle = if (pr != null) listOfNotNull(states[pr.status], ciVerdict(pr.ci)).joinToString(" · ") else reasons[link.reason].orEmpty()
+        val subtitle = if (pr != null) listOfNotNull(states[pr.displayStatus], ciVerdict(pr.ci)).joinToString(" · ") else reasons[link.reason].orEmpty()
         MoreMenuItem(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -4981,7 +4983,7 @@ private fun PullRequestLinkList(
                 }
             },
             leadingIcon = {
-                if (pr != null) app.lody.android.designsystem.LodyPullRequestIcon(pr.status, pr.ci, size = LodyIconSize.md)
+                if (pr != null) app.lody.android.designsystem.LodyPullRequestIcon(pr.displayStatus, pr.ci, size = LodyIconSize.md)
                 else Icon(if (link.reason == "checking") LodyIcons.Clock else LodyIcons.Alert, contentDescription = null,
                     tint = colors.iconSecondary, modifier = Modifier.size(LodyIconSize.md))
             },
@@ -5158,7 +5160,7 @@ private fun GroupMemberRow(member: CatalogProjectMember, onOpen: () -> Unit, onC
             }
         }
         if (pr != null) {
-            app.lody.android.designsystem.LodyPullRequestIcon(pr.status, pr.ci)
+            app.lody.android.designsystem.LodyPullRequestIcon(pr.displayStatus, pr.ci)
             Text("#${pr.number}", style = type.subhead.copy(fontFeatureSettings = "tnum"), color = colors.textSecondary)
         } else if (member.branch != null && !member.inPlace) {
             IconButton(onClick = { onCopyBranch(member.branch) }) {
@@ -5400,7 +5402,8 @@ private fun PullRequestSheet(
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val copied = stringResource(R.string.bar_branch_copied)
     val pr = view.pr
-    val state = when (pr.status) {
+    val state = when (pr.displayStatus) {
+        "queued" -> R.string.home_pr_queued
         "merged" -> R.string.home_pr_merged
         "closed" -> R.string.home_pr_closed
         "draft" -> R.string.home_pr_draft
@@ -5433,7 +5436,7 @@ private fun PullRequestSheet(
     val body: @Composable () -> Unit = {
         Column(Modifier.padding(horizontal = LodySpacing.lg).padding(bottom = LodySpacing.xl), verticalArrangement = Arrangement.spacedBy(LodySpacing.md)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
-                app.lody.android.designsystem.LodyPullRequestIcon(pr.status, pr.ci, size = LodyIconSize.lg)
+                app.lody.android.designsystem.LodyPullRequestIcon(pr.displayStatus, pr.ci, size = LodyIconSize.lg)
                 Column(Modifier.weight(1f)) {
                     Text("${pr.repository} #${pr.number}", style = type.headline, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(listOfNotNull(state, verdict, if (pr.merge == "d") stringResource(R.string.bar_conflicts) else null).joinToString(" · "),
@@ -5451,7 +5454,7 @@ private fun PullRequestSheet(
                     }
                 }
             }
-            if (panel != null && pr.status == "open") {
+            if (panel != null && pr.displayStatus == "open") {
                 Button(
                     onClick = { onDismiss(); panel.onMerge() },
                     enabled = panel.canMerge,

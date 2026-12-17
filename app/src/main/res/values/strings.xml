@@ -95,6 +95,7 @@
     <string name="home_pr_merged">PR merged</string>
     <string name="home_pr_closed">PR closed</string>
     <string name="home_pr_draft">Draft PR</string>
+    <string name="home_pr_queued">PR queued</string>
 
     <!-- Home: states -->
     <string name="home_loading">Loading chats…</string>

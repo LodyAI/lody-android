@@ -86,6 +86,7 @@
     <string name="home_pr_merged">PR 已合併</string>
     <string name="home_pr_closed">PR 已關閉</string>
     <string name="home_pr_draft">PR 草稿</string>
+    <string name="home_pr_queued">PR 排隊合併</string>
     <string name="home_loading">正在載入對話…</string>
     <string name="home_empty">尚無對話</string>
     <string name="home_projects_empty">尚無專案</string>

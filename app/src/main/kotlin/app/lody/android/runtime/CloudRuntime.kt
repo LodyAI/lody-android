@@ -424,7 +424,14 @@ data class CatalogProject(val id: String, val machineId: String, val name: Strin
 data class CatalogPullRequest(
     val repository: String, val number: Int, val status: String, val ci: String? = null,
     val url: String? = null, val merge: String? = null,
-)
+) {
+    /**
+     * Web `resolveSessionPullRequestDisplayStatus`: `queued` while an open PR waits in GitHub's
+     * merge queue (`merge == "q"`); merged, closed and draft always win over a stale `q`, and any
+     * other merge state leaves [status] as it is.
+     */
+    val displayStatus: String get() = if (status == "open" && merge == "q") "queued" else status
+}
 /**
  * A PR link the computer has not associated yet (web `SessionPullRequestLinkListItem` pending):
  * [reason] `checking` until GitHub confirms it, `unreadable` when the computer's GitHub account

@@ -17,7 +17,8 @@ enum class ChatAttention { Running, Waiting, Failed, Unread }
  * One Home row. [place] is the project (or repo) name, empty for unassigned chats (which set
  * [placeIsChat] so rows still show the Chat placeholder); [activityAt]
  * is epoch ms (last message, else creation) and drives buckets and the trailing age. [prStatus]
- * is the latest pull request's status (open / merged / closed / draft), empty when there is none.
+ * is the latest pull request's display status (open / queued / merged / closed / draft), empty when
+ * there is none.
  */
 data class ChatItem(
     val id: String,
@@ -693,7 +694,7 @@ object ChatListModel {
         placeIsRepo = placeIsRepo,
         placeIsChat = placeIsChat,
         branch = session.branchName.orEmpty(),
-        prStatus = session.pullRequests.lastOrNull()?.status.orEmpty(),
+        prStatus = session.pullRequests.lastOrNull()?.displayStatus.orEmpty(),
         activityAt = activityAt(session),
         prCi = ci(session.pullRequests.lastOrNull()?.ci),
         projectId = session.projectId,

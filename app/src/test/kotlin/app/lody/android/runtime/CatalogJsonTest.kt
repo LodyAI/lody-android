@@ -23,4 +23,21 @@ class CatalogJsonTest {
         assertNull(CatalogJson.session(session(), JSONObject()).baseBranch)
         assertEquals(false, CatalogJson.putSession(session()).has("baseBranch"))
     }
+
+    @Test fun `a PR in the merge queue reads as queued and survives the cache round trip`() {
+        val queued = CatalogPullRequest("lody/zed", 7, "open", "p", "https://github.com/lody/zed/pull/7", "q")
+        val row = session().copy(pullRequests = listOf(queued))
+        val restored = CatalogJson.session(JSONObject(CatalogJson.putSession(row).toString()))
+        assertEquals("queued", restored.pullRequests.single().displayStatus)
+    }
+
+    @Test fun `queued is shown only for an open PR and an unknown merge state stays open`() {
+        fun display(status: String, merge: String?) = CatalogPullRequest("lody/zed", 7, status, merge = merge).displayStatus
+        assertEquals("queued", display("open", "q"))
+        assertEquals("merged", display("merged", "q"))
+        assertEquals("closed", display("closed", "q"))
+        assertEquals("draft", display("draft", "q"))
+        assertEquals("open", display("open", "z"))
+        assertEquals("open", display("open", "c"))
+    }
 }

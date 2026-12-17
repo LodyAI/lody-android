@@ -88,6 +88,7 @@
     <string name="home_pr_merged">PR fusionado</string>
     <string name="home_pr_closed">PR cerrado</string>
     <string name="home_pr_draft">PR en borrador</string>
+    <string name="home_pr_queued">PR en cola</string>
     <string name="home_loading">Cargando chats…</string>
     <string name="home_empty">Aún no hay chats</string>
     <string name="home_projects_empty">Aún no hay proyectos</string>

@@ -1232,5 +1232,13 @@
       "src/runtime/handlers/status-view.ts"
     ],
     "note": "Mirrors companion lody-ios#436 cloud-runtime fast-republish, FIFO status write serialization, and lifecycle optimizations from merged main commit cb9b5552 (PR head a567ec42): shared projectMetaReplica + flushCatalogPublish helpers (handlers/context.ts), freshMetaSessions helper publishing consumed catalog updates even if a subsequent archive/collaboration call fails, serializeStatusWrite FIFO queue wrapping statusViewCommand and setParentConversation (handlers/status-view.ts), immediate flushPublish on status and session mutation handlers (handlers/sessions.ts, handlers/status-view.ts), liveWorkspace flock sync after pin-section writes, and options-fast-path lifecycleSessionIds + onMetaCommitted in archive-session.ts. Curated surgical hunks applied while keeping unrelated iOS-specific baseline differences intact. Dependencies, contract, and licenses are unchanged."
+  },
+  "prMergeQueue": {
+    "repository": "LodyAI/lody-ios",
+    "files": [
+      "src/models/pull-request.ts",
+      "src/protocol/pull-request.ts"
+    ],
+    "note": "Mirrors the companion lody-ios change for GitHub's merge queue (Lody PR #4107): the session catalog keeps a PR's merge state `q` only while its resolved status is open, so native clients show it as queued; a stale `q` on a merged, closed or draft PR is dropped. Only these hunks are mirrored; dependencies and licenses are unchanged."
   }
 }

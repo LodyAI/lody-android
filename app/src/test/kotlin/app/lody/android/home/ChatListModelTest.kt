@@ -392,6 +392,17 @@ class ChatListModelTest {
     }
 
     @Test
+    fun rowsShowTheLatestPrAsQueuedWhileItWaitsInTheMergeQueue() {
+        fun status(vararg prs: CatalogPullRequest): String {
+            val queued = snapshot.copy(sessions = snapshot.sessions.map { if (it.id != "3") it else it.copy(pullRequests = prs.toList()) })
+            return ChatListModel.timeline(queued, LocalDate.parse("2026-10-06"), ZoneOffset.UTC)
+                .flatMap { it.chats }.first { it.id == "3" }.prStatus
+        }
+        assertEquals("queued", status(CatalogPullRequest("lody/alpha", 2, "open", merge = "q")))
+        assertEquals("merged", status(CatalogPullRequest("lody/alpha", 2, "merged", merge = "q")))
+    }
+
+    @Test
     fun compactAgeUnits() {
         val now = Instant.parse("2026-10-31T12:00:00Z").toEpochMilli()
         fun age(seconds: Long) = ChatListModel.age(now - seconds * 1000, now, ZoneOffset.UTC)

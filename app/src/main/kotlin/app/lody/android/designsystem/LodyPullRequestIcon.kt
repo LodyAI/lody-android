@@ -18,7 +18,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 
-/** Web SessionPrIcon / MaskedPrCiIcon: 14px base, 10px verdict, transparent cutout. */
+/**
+ * Web SessionPrIcon / MaskedPrCiIcon: 14px base, 10px verdict, transparent cutout. [status] is the
+ * display status (`CatalogPullRequest.displayStatus`), so `queued` gets the merge-queue mark.
+ */
 @Composable
 fun LodyPullRequestIcon(status: String, ci: String? = null, modifier: Modifier = Modifier, size: Dp = LodyIconSize.sm) {
     val colors = LodyTheme.colors
@@ -26,6 +29,7 @@ fun LodyPullRequestIcon(status: String, ci: String? = null, modifier: Modifier =
         "merged" -> LodyIcons.Merge to colors.prMerged
         "closed" -> LodyIcons.PullRequestClosed to colors.prClosed
         "draft" -> LodyIcons.PullRequestDraft to colors.prDraft
+        "queued" -> LodyIcons.MergeQueue to colors.prQueued
         else -> LodyIcons.PullRequest to colors.prOpen
     }
     val verdict = when (ci) {

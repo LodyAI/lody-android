@@ -3101,15 +3101,16 @@ private fun DrawScope.drawFamilyTrunk(color: Color, turn: Float) {
         strokeWidth = RailWidth.toPx(), cap = StrokeCap.Round)
 }
 
-private val PrStatuses = setOf("open", "merged", "closed", "draft")
+private val PrStatuses = setOf("open", "queued", "merged", "closed", "draft")
 
-/** Web `SessionPrIcon`: open, merged, closed and draft each have their own Lucide mark and colour. */
+/** Web `SessionPrIcon`: open, queued, merged, closed and draft each have their own mark and colour. */
 @Composable
 private fun PullRequestMark(status: String, ci: String, modifier: Modifier = Modifier) {
     val label = when (status) {
         "merged" -> R.string.home_pr_merged
         "closed" -> R.string.home_pr_closed
         "draft" -> R.string.home_pr_draft
+        "queued" -> R.string.home_pr_queued
         else -> R.string.home_pr_open
     }
     val ciLabel = when (ci) {

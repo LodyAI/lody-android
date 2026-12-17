@@ -88,6 +88,7 @@
     <string name="home_pr_merged">PR fusionnée</string>
     <string name="home_pr_closed">PR fermée</string>
     <string name="home_pr_draft">PR brouillon</string>
+    <string name="home_pr_queued">PR en file d\'attente</string>
     <string name="home_loading">Chargement des discussions…</string>
     <string name="home_empty">Aucune discussion pour l’instant</string>
     <string name="home_projects_empty">Aucun projet pour l’instant</string>

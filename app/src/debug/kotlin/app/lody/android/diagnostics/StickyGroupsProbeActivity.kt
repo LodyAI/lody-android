@@ -59,7 +59,7 @@ class StickyGroupsProbeActivity : ComponentActivity() {
             ChatItem("list-review-child-idle", "Review attachments PR", null, prStatus = "merged", activityAt = System.currentTimeMillis() - 3_600_000, nestedUnder = "list-review-parent"),
             ChatItem("list-review-child-waiting", "Confirm storage changes", ChatAttention.Waiting, place = "Loro", prStatus = "open", prCi = "s", activityAt = System.currentTimeMillis() - 3_600_000, nestedUnder = "list-review-parent"),
             ChatItem("list-review-child-failed", "Retry integration tests", ChatAttention.Failed, activityAt = System.currentTimeMillis() - 3_600_000, nestedUnder = "list-review-parent", lastChild = true),
-            ChatItem("list-review-idle", "Native session synchronization", null, place = "Lody", prStatus = "open", prCi = "s", activityAt = System.currentTimeMillis() - 3_600_000),
+            ChatItem("list-review-idle", "Native session synchronization", null, place = "Lody", prStatus = "queued", prCi = "s", activityAt = System.currentTimeMillis() - 3_600_000),
             ChatItem("list-review-plain", "A conversation without extra details", null, activityAt = System.currentTimeMillis() - 3_600_000),
         ))) else listOf("Alpha project", "Beta project", "Gamma project").mapIndexed { group, name ->
             HomeSection("group-$group", HomeSection.Header.Project(name), (1..18).map { row ->
@@ -165,7 +165,7 @@ class StickyGroupsProbeActivity : ComponentActivity() {
                         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
                             Text("PR / CI · Web parity")
                             Text("None · Pass · Fail · Running · Expected")
-                            listOf("open", "draft", "merged", "closed").forEach { status ->
+                            listOf("open", "queued", "draft", "merged", "closed").forEach { status ->
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(status)
                                     Row(horizontalArrangement = Arrangement.spacedBy(36.dp)) {

@@ -260,6 +260,11 @@ class SessionInfoBarTest {
         assertEquals(emptyList<Action>(), actions(session(pr = pr(ci = "p"))))
     }
 
+    @Test fun aPrInTheMergeQueueOffersNoMerge() {
+        assertEquals(emptyList<Action>(), actions(session(pr = pr(ci = "s", merge = "q"))))
+        assertEquals(listOf(Action.CommitAndPush, Action.FixCi), actions(session(dirty = true, pr = pr(ci = "f", merge = "q"))))
+    }
+
     @Test fun draftAndFinishedPrsOfferPublishingAndReadiness() {
         assertEquals(listOf(Action.CommitAndPush, Action.ReadyForReview), actions(session(dirty = true, pr = pr("draft", ci = "f"))))
         assertEquals(emptyList<Action>(), actions(session(dirty = true, pr = pr("merged"))))
