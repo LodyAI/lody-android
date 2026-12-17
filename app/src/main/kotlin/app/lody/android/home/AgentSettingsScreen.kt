@@ -2,8 +2,10 @@ package app.lody.android.home
 
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
 import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -16,6 +18,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -734,7 +738,8 @@ private fun ProviderRowActionButton(
     }
 }
 
-/** Rounded brand mark, name, kind/progress, trailing actions & disclosure chevron, with full-width quota strip below. */
+/** Rounded brand mark, name, kind/progress, trailing refresh & disclosure chevron, with full-width quota strip below and long-press actions matching iOS. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ProviderRow(
     provider: AgentProvider,
@@ -748,86 +753,106 @@ private fun ProviderRow(
     onDelete: () -> Unit,
 ) {
     val colors = LodyTheme.colors
+    val haptics = LocalHapticFeedback.current
     var menu by remember(provider.id) { mutableStateOf(false) }
     val kind = providerKind(provider, catalog).takeIf { it != provider.name }
     val meta = subtitle ?: kind
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onEdit)
-            .padding(start = LodySpacing.lg, end = LodySpacing.lg, top = LodySpacing.md, bottom = LodySpacing.md),
-        verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
-    ) {
-        Row(
+    Box(Modifier.fillMaxWidth()) {
+        Column(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = LodySize.controlMd),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(ProviderRowIconSize)
-                    .clip(RoundedCornerShape(LodyRadius.sm))
-                    .background(colors.fillTertiary),
-                contentAlignment = Alignment.Center,
-            ) {
-                AgentMark(provider.cliType, provider.agentType, colors.textPrimary, Modifier.size(20.dp))
-            }
-            Column(
-                Modifier
-                    .weight(1f)
-                    .padding(start = LodySpacing.md, end = LodySpacing.xs),
-                verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs),
-            ) {
-                Text(provider.name, style = LodyTheme.typography.body, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!meta.isNullOrBlank()) {
-                    Text(
-                        meta,
-                        style = LodyTheme.typography.footnote.copy(lineBreak = LineBreak.Heading),
-                        color = colors.textSecondary,
-                        maxLines = if (subtitle == null) 1 else 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (actions.refreshVisible) {
-                // Same quiet trailing style as "…"; while this provider refreshes the glyph turns into
-                // progress and the secondary line names the model being read.
-                ProviderRowActionButton(enabled = actions.refreshEnabled, onClick = onRefresh) {
-                    if (actions.refreshing) {
-                        CircularProgressIndicator(Modifier.size(LodyIconSize.sm), color = colors.iconSecondary, strokeWidth = 1.5.dp)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = onEdit,
+                    onLongClick = if (actions.menuEnabled) {
+                        {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            menu = true
+                        }
                     } else {
-                        Icon(
-                            LodyIcons.Refresh,
-                            stringResource(R.string.settings_agent_refresh_models),
-                            Modifier.size(LodyIconSize.sm),
-                            tint = if (actions.refreshEnabled) colors.iconSecondary else colors.iconTertiary,
+                        null
+                    },
+                )
+                .padding(start = LodySpacing.lg, end = LodySpacing.lg, top = LodySpacing.md, bottom = LodySpacing.md),
+            verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = LodySize.controlMd),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(ProviderRowIconSize)
+                        .clip(RoundedCornerShape(LodyRadius.sm))
+                        .background(colors.fillTertiary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AgentMark(provider.cliType, provider.agentType, colors.textPrimary, Modifier.size(20.dp))
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(start = LodySpacing.md, end = LodySpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs),
+                ) {
+                    Text(provider.name, style = LodyTheme.typography.body, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!meta.isNullOrBlank()) {
+                        Text(
+                            meta,
+                            style = LodyTheme.typography.footnote.copy(lineBreak = LineBreak.Heading),
+                            color = colors.textSecondary,
+                            maxLines = if (subtitle == null) 1 else 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-            }
-            if (actions.menuVisible) {
-                Box {
-                    ProviderRowActionButton(enabled = actions.menuEnabled, onClick = { menu = true }) {
-                        Icon(LodyIcons.More, stringResource(R.string.settings_agent_more), Modifier.size(LodyIconSize.sm), tint = if (actions.menuEnabled) colors.iconSecondary else colors.iconTertiary)
-                    }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.settings_agent_delete), color = colors.dangerDefault) }, onClick = { menu = false; onDelete() })
+                if (actions.refreshVisible) {
+                    // Quiet trailing Refresh button inside the chevron, matching iOS; while this provider
+                    // refreshes the glyph turns into progress and the secondary line names the model being read.
+                    ProviderRowActionButton(enabled = actions.refreshEnabled, onClick = onRefresh) {
+                        if (actions.refreshing) {
+                            CircularProgressIndicator(Modifier.size(LodyIconSize.sm), color = colors.iconSecondary, strokeWidth = 1.5.dp)
+                        } else {
+                            Icon(
+                                LodyIcons.Refresh,
+                                stringResource(R.string.settings_agent_refresh_models),
+                                Modifier.size(LodyIconSize.sm),
+                                tint = if (actions.refreshEnabled) colors.iconSecondary else colors.iconTertiary,
+                            )
+                        }
                     }
                 }
+                Icon(LodyIcons.Forward, null, Modifier.padding(start = LodySpacing.xs).size(LodyIconSize.sm), tint = colors.iconTertiary)
             }
-            Icon(LodyIcons.Forward, null, Modifier.padding(start = LodySpacing.xs).size(LodyIconSize.sm), tint = colors.iconTertiary)
+            // Quota takes the full-width line below the identity row (aligned with the provider name)
+            // so neither the title nor the quota meters squeeze each other.
+            if (quotas.isNotEmpty()) {
+                ProviderQuotaLine(
+                    quotas = quotas,
+                    onClick = onUsage,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = ProviderRowTextStartInset),
+                )
+            }
         }
-        // Quota takes the full-width line below the identity row (aligned with the provider name)
-        // so neither the title nor the quota meters squeeze each other.
-        if (quotas.isNotEmpty()) {
-            ProviderQuotaLine(
-                quotas = quotas,
-                onClick = onUsage,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = ProviderRowTextStartInset),
-            )
+        if (actions.menuVisible) {
+            Box(Modifier.align(Alignment.TopEnd).padding(end = LodySpacing.lg)) {
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.settings_agent_edit)) },
+                        leadingIcon = { Icon(LodyIcons.Edit, null, Modifier.size(LodyIconSize.sm)) },
+                        onClick = { menu = false; onEdit() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.settings_agent_delete), color = colors.dangerDefault) },
+                        leadingIcon = { Icon(LodyIcons.Trash, null, Modifier.size(LodyIconSize.sm), tint = colors.dangerDefault) },
+                        onClick = { menu = false; onDelete() },
+                    )
+                }
+            }
         }
     }
 }

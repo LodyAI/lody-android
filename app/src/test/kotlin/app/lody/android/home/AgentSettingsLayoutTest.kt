@@ -13,8 +13,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lody.android.designsystem.LodyTheme
@@ -123,6 +126,17 @@ class AgentSettingsLayoutTest {
         composeRule.onNodeWithText("97%", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Antigravity usage").assertExists()
+    }
+
+    @Test fun providerRowOmitsTrailingMoreButtonAndExposesDeleteOnLongPress() {
+        renderAgentSettings(width = 360.dp, locale = Locale.US) {}
+        assertTrue(
+            "Provider rows should not show a trailing overflow button",
+            composeRule.onAllNodesWithContentDescription("Provider actions").fetchSemanticsNodes().isEmpty(),
+        )
+        composeRule.onNodeWithText("Codex", useUnmergedTree = true).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Delete").assertExists()
     }
 
     private fun renderAgentSettings(width: Dp, locale: Locale, onDensity: (Float) -> Unit) {
