@@ -1052,12 +1052,18 @@ fun TodayTabHost(
             onLater = {
                 val tier = resolved.statusRow?.tier
                 val tree = snapshot?.let { ChatListModel.openedTree(it, sid) }.orEmpty()
-                statusActions?.later(StatusTarget(sid, tier, tree.map { it.id }))
+                val visibleIds = resolved.statusRow?.children?.map { it.id }.orEmpty()
+                val byId = tree.associateBy { it.id }
+                val visibleWorking = visibleIds.count { id -> byId[id]?.let { ChatListModel.attention(it) == app.lody.android.home.ChatAttention.Running } == true }
+                statusActions?.later(StatusTarget(sid, tier, tree.map { it.id }, visibleOpened = visibleIds, visibleWorking = visibleWorking))
             },
             onSettleOrFocus = {
                 val tier = resolved.statusRow?.tier
                 val tree = snapshot?.let { ChatListModel.openedTree(it, sid) }.orEmpty()
-                val target = StatusTarget(sid, tier, tree.map { it.id })
+                val visibleIds = resolved.statusRow?.children?.map { it.id }.orEmpty()
+                val byId = tree.associateBy { it.id }
+                val visibleWorking = visibleIds.count { id -> byId[id]?.let { ChatListModel.attention(it) == app.lody.android.home.ChatAttention.Running } == true }
+                val target = StatusTarget(sid, tier, tree.map { it.id }, visibleOpened = visibleIds, visibleWorking = visibleWorking)
                 if (tier == StatusTier.Settled) statusActions?.focus(target)
                 else statusActions?.settle(target)
             },

@@ -905,7 +905,14 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         val settled = !pinned && if (carried) conversation?.settledAt != null else row.tier == app.lody.android.runtime.StatusTier.Settled
         val later = !pinned && if (carried) conversation?.snoozedUntil != null else row.tier == app.lody.android.runtime.StatusTier.Later
         val tree = app.lody.android.home.ChatListModel.openedTree(context.relatedSessions, context.parents, row.id)
-        val target = app.lody.android.home.StatusTarget(row.id, row.tier, tree.map { it.id }, tree.count { it.status in RunningStatuses }, context.pinPlaces)
+        val visibleIds = row.children.map { it.id }
+        val byId = context.relatedSessions.associateBy { it.id }
+        val visibleWorking = visibleIds.count { byId[it]?.status in RunningStatuses }
+        val target = app.lody.android.home.StatusTarget(
+            row.id, row.tier, tree.map { it.id }, tree.count { it.status in RunningStatuses }, context.pinPlaces,
+            visibleOpened = visibleIds,
+            visibleWorking = visibleWorking,
+        )
         if (pinned) return@let StatusMenu(later = false, settle = true, focus = false, { }, { statusActions!!.settle(target) }, { })
         StatusMenu(later = true, settle = !settled, focus = settled || later, { statusActions!!.later(target) }, { statusActions!!.settle(target) }, { statusActions!!.focus(target) })
     }

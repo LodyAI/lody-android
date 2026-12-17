@@ -496,6 +496,22 @@ object ChatListModel {
     }
 
     /**
+     * Visible sub-conversation row ids rendered under [id] in the same Status view partition
+     * (same Focus / Later / Settled tier, or same Pinned section). A nested row has none.
+     */
+    fun visibleChildIds(layout: StatusViewLayout?, id: String): List<String> {
+        if (layout == null) return emptyList()
+        val lists = layout.pinned.map { it.rows } + listOf(layout.focus, layout.later, layout.settled)
+        for (rows in lists) {
+            for (row in rows) {
+                if (row.id == id) return row.children.map { it.id }
+                if (row.children.any { it.id == id }) return emptyList()
+            }
+        }
+        return emptyList()
+    }
+
+    /**
      * The conversations [id] may take as its parent (desktop `filterValidParentConversationCandidates`):
      * active conversations other than itself and its sub-conversations at any depth, by the
      * runtime's parent rule, newest activity first. The runtime validates the choice again.

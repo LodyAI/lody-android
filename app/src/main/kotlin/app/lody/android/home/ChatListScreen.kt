@@ -514,7 +514,16 @@ fun ChatListScreen(
                     val tree = snapshotNow?.let { ChatListModel.openedTree(it, chat.id) }.orEmpty()
                     // Where pinned rows sit in this scope's layout, so Undo after Settle pins them back.
                     val layout = snapshotNow?.statusView?.let { if (statusList == app.lody.android.runtime.StatusViewScope.Mine) it.mine else it.team }
-                    StatusTarget(chat.id, chat.tier, tree.map { it.id }, tree.count { ChatListModel.attention(it) == ChatAttention.Running }, ChatListModel.pinPlaces(layout))
+                    val visibleIds = ChatListModel.visibleChildIds(layout, chat.id)
+                    val byId = tree.associateBy { it.id }
+                    val visibleWorking = visibleIds.count { id -> byId[id]?.let { ChatListModel.attention(it) == ChatAttention.Running } == true }
+                    StatusTarget(
+                        chat.id, chat.tier, tree.map { it.id },
+                        tree.count { ChatListModel.attention(it) == ChatAttention.Running },
+                        ChatListModel.pinPlaces(layout),
+                        visibleOpened = visibleIds,
+                        visibleWorking = visibleWorking,
+                    )
                 },
                 pinSections = pinSections,
             )

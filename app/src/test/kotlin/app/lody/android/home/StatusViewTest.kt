@@ -119,6 +119,14 @@ class StatusViewTest {
         assertNull(StatusViewJson.statusView(JSONObject().put("mine", JSONObject().put("focus", JSONArray().put(row("a", "nowhere")))).put("team", JSONObject())))
     }
 
+    @Test fun visibleChildIdsReturnsOnlySamePartitionChildren() {
+        val layout = snapshot().statusView!!.team
+        assertEquals(listOf("kid"), ChatListModel.visibleChildIds(layout, "old"))
+        assertEquals(emptyList<String>(), ChatListModel.visibleChildIds(layout, "kid"))
+        assertEquals(emptyList<String>(), ChatListModel.visibleChildIds(layout, "snoozed"))
+        assertEquals(emptyList<String>(), ChatListModel.visibleChildIds(null, "old"))
+    }
+
     @Test fun commandsCarryTheSharedPlannerShapes() {
         fun tree(value: Any?): Any? = when (value) {
             is JSONObject -> value.keys().asSequence().associateWith { tree(value.opt(it)) }

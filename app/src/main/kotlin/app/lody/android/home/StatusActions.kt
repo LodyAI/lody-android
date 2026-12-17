@@ -37,9 +37,10 @@ interface StatusViewService {
 }
 
 /**
- * The conversation a status action applies to: its tier now and its opened sub-conversations at
- * any depth and tier ([opened], [working] of them running), for the "apply to opened
- * sub-conversations too?" question and for an Undo that restores each session as it was.
+ * The conversation a status action applies to: its tier now, its opened sub-conversations at
+ * any depth and tier ([opened], [working] of them running — used for Move to Focus), and its
+ * visible same-partition sub-conversations ([visibleOpened], [visibleWorking] — used for Later
+ * and Settle so children in other tiers or hidden scopes are never prompted or modified).
  * [pins] holds where pinned rows sat, so an Undo after settling (which unpins) pins them back.
  */
 data class StatusTarget(
@@ -48,9 +49,17 @@ data class StatusTarget(
     val opened: List<String> = emptyList(),
     val working: Int = 0,
     val pins: Map<String, ChatListModel.PinPlace> = emptyMap(),
+    val visibleOpened: List<String> = opened,
+    val visibleWorking: Int = working,
 ) {
     val children: Int get() = opened.size
 }
+
+private fun StatusActions.Pending.followOpened(): List<String> =
+    if (kind == StatusActions.Kind.Focus) target.opened else target.visibleOpened
+
+private fun StatusActions.Pending.followWorking(): Int =
+    if (kind == StatusActions.Kind.Focus) target.working else target.visibleWorking
 
 /** Runs status actions with their sheet, question and Undo notice; see [StatusActionHost]. */
 @Stable
@@ -105,6 +114,7 @@ internal fun rememberStatusActions(
     }
     fun execute(pending: StatusActions.Pending, includeOpened: Boolean) {
         val target = pending.target
+        val follow = pending.followOpened()
         val command = when (pending.kind) {
             StatusActions.Kind.Later -> StatusViewCommand.Snooze(target.id, pending.until ?: return, includeOpened)
             StatusActions.Kind.Settle -> StatusViewCommand.Settle(target.id, includeOpened)
@@ -112,17 +122,17 @@ internal fun rememberStatusActions(
         }
         // Undo puts every affected session back as it was, each on its own, read before the write.
         val restore = if (pending.kind == StatusActions.Kind.Focus) emptyList() else ChatListModel.restore(
-            latestSessions(), listOf(target.id) + if (includeOpened) target.opened else emptyList(), target.tier, app.lody.android.runtime.StatusClock.now(), target.pins,
+            latestSessions(), listOf(target.id) + if (includeOpened) follow else emptyList(), target.tier, app.lody.android.runtime.StatusClock.now(), target.pins,
         )
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             // Zero writes is a refusal (or nothing to change): the row stays where it was.
-            val ok = holds.runStatus(holdScope, command, target.opened) { service.run(command, list) } > 0
+            val ok = holds.runStatus(holdScope, command, follow) { service.run(command, list) } > 0
             if (!ok) { snackbar.showSnackbar(failed); return@launch }
             val result = snackbar.showSnackbar(done.getValue(pending.kind), actionLabel = undo.takeIf { restore.isNotEmpty() }, duration = SnackbarDuration.Short)
             if (result == SnackbarResult.ActionPerformed) undoAll(restore)
         }
     }
-    val proceed = { pending: StatusActions.Pending -> if (pending.target.children > 0) asking = pending else execute(pending, false) }
+    val proceed = { pending: StatusActions.Pending -> if (pending.followOpened().isNotEmpty()) asking = pending else execute(pending, false) }
     val actions = remember(service, list, holds) {
         StatusActions(start = { pending -> if (pending.kind == StatusActions.Kind.Later) sheet = pending else proceed(pending) }, run = run)
     }
@@ -140,13 +150,14 @@ private fun FollowDialog(pending: StatusActions.Pending, onDismiss: () -> Unit, 
         StatusActions.Kind.Settle -> Triple(R.string.status_sub_settle_title, R.string.status_sub_settle_only, R.string.status_sub_settle_all)
         StatusActions.Kind.Focus -> Triple(R.string.status_sub_focus_title, R.string.status_sub_focus_only, R.string.status_sub_focus_all)
     }
-    val target = pending.target
-    val working = if (target.working > 0) pluralStringResource(R.plurals.status_sub_working, target.working, target.working) else stringResource(R.string.status_sub_idle)
+    val followCount = pending.followOpened().size
+    val followWorking = pending.followWorking()
+    val working = if (followWorking > 0) pluralStringResource(R.plurals.status_sub_working, followWorking, followWorking) else stringResource(R.string.status_sub_idle)
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = LodyTheme.colors.bgOverlay,
         title = { Text(stringResource(title)) },
-        text = { Text(pluralStringResource(R.plurals.status_sub_description, target.children, target.children) + " " + working) },
+        text = { Text(pluralStringResource(R.plurals.status_sub_description, followCount, followCount) + " " + working) },
         confirmButton = { LodyTextButton(onClick = { onChoose(true) }) { Text(stringResource(all)) } },
         dismissButton = { LodyTextButton(onClick = { onChoose(false) }) { Text(stringResource(only)) } },
     )
