@@ -1242,5 +1242,26 @@
       "src/protocol/pull-request.ts"
     ],
     "note": "Mirrors the companion lody-ios change for GitHub's merge queue (Lody PR #4107): the session catalog keeps a PR's merge state `q` only while its resolved status is open, so native clients show it as queued; a stale `q` on a merged, closed or draft PR is dropped. Only these hunks are mirrored; dependencies and licenses are unchanged."
+  },
+  "visibleSubConversationSettleSnooze": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "e945eff51b4c00e4fed98d35aff18f5b5d63e21b",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/444",
+    "files": [
+      "src/protocol/lody-shared/provenance.json",
+      "src/protocol/lody-shared/status-view/command.ts",
+      "src/protocol/lody-shared/status-view/layout.ts",
+      "src/protocol/lody-shared/status-view/vectors/commands.json"
+    ],
+    "upstream": {
+      "repository": "https://github.com/LodyAI/Lody",
+      "commit": "30b3d7d372bf8ac19252414b8af428d81c95d25a",
+      "sources": [
+        "packages/shared/src/status-view/command.ts",
+        "packages/shared/src/status-view/layout.ts",
+        "packages/shared/src/status-view/vectors/commands.json"
+      ]
+    },
+    "note": "Mirrors the lody-ios status-view change that settles and snoozes only visible same-partition sub-conversations (Android #300). The three status-view files match lody-ios at this commit byte for byte and match the Lody upstream apart from the snapshot's explicit `.ts` import suffixes; lody-shared/provenance.json is mirrored from the same commit. Dependencies and licenses are unchanged."
   }
 }
