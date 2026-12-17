@@ -51,6 +51,30 @@ class SessionPullRequestUpdates {
 }
 
 /**
+ * GitHub's merge queue (catalog merge state `q`, Lody `resolveSessionPullRequestDisplayStatus`)
+ * where the PR panel and Merge meet GitHub reads. GitHub REST cannot see the queue, so the synced
+ * catalog stays the authority for `q`. iOS: `PullRequestQueue`.
+ */
+object PullRequestQueue {
+    /**
+     * A PR read from GitHub for the panel: its status and merge state refresh [synced], but an open
+     * read keeps the synced `q` (until the catalog itself changes). Merged, closed and draft win.
+     */
+    fun withDetail(synced: CatalogPullRequest, status: String, merge: String?): CatalogPullRequest =
+        synced.copy(status = status, merge = if (status == "open" && synced.merge == "q") "q" else merge)
+
+    /**
+     * The PR to merge at the final confirmation: [target] re-resolved from the latest [synced] PRs.
+     * Null when it is now queued or no longer open, so the confirmation closes without a request.
+     * A PR the catalog does not list keeps the confirmed snapshot.
+     */
+    fun mergeTarget(target: CatalogPullRequest, synced: List<CatalogPullRequest>): CatalogPullRequest? {
+        val latest = synced.lastOrNull { it.number == target.number && it.repository.equals(target.repository, ignoreCase = true) }
+        return (latest ?: target).takeIf { it.displayStatus == "open" }
+    }
+}
+
+/**
  * Reads GitHub's merge state after Ready for review. GitHub computes it in the background
  * (`unknown` meanwhile), so a few spaced reads replace waiting on the computer's PR poller.
  * Bounded; a failed read ends it quietly, since the catalog still converges on its own. iOS:

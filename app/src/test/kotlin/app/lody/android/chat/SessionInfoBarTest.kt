@@ -265,6 +265,37 @@ class SessionInfoBarTest {
         assertEquals(listOf(Action.CommitAndPush, Action.FixCi), actions(session(dirty = true, pr = pr(ci = "f", merge = "q"))))
     }
 
+    @Test fun aQueuedPrStaysQueuedWhenItsGitHubDetailLoads() {
+        val queued = pr(ci = "s", merge = "q")
+        // GitHub REST cannot see the merge queue: every open read keeps the synced mark, no Merge.
+        for (rest in listOf("b", "c", null)) {
+            val details = PullRequestDetails.of(
+                JSONObject().put("state", "open").put("merged", false).put("draft", false).put("mergeable", true)
+                    .put("mergeable_state", when (rest) { "b" -> "blocked"; "c" -> "clean"; else -> "unknown" })
+                    .put("head", JSONObject().put("ref", "feat/x")).put("additions", 1).put("deletions", 0),
+            )
+            val shown = PullRequestQueue.withDetail(queued, details.status, details.merge)
+            assertEquals("queued", shown.displayStatus)
+            assertEquals(emptyList<SessionInfoBar.Action>(), actions(session(pr = shown)))
+        }
+        // A merged or closed read still wins; a PR the catalog never queued takes GitHub's state.
+        assertEquals("merged", PullRequestQueue.withDetail(queued, "merged", null).displayStatus)
+        assertEquals("closed", PullRequestQueue.withDetail(queued, "closed", null).displayStatus)
+        assertEquals("c", PullRequestQueue.withDetail(pr(merge = "b"), "open", "c").merge)
+    }
+
+    @Test fun mergeConfirmationRechecksTheLatestSyncedPr() {
+        val confirmed = pr(merge = "c")
+        assertEquals(confirmed, PullRequestQueue.mergeTarget(confirmed, listOf(confirmed)))
+        // Entered the merge queue, or merged/closed elsewhere, while the method sheet was open.
+        assertNull(PullRequestQueue.mergeTarget(confirmed, listOf(pr(merge = "q"))))
+        assertNull(PullRequestQueue.mergeTarget(confirmed, listOf(pr(status = "merged"))))
+        assertNull(PullRequestQueue.mergeTarget(confirmed, listOf(pr(status = "closed"))))
+        // Matching ignores repository case; an unlisted PR keeps the confirmed snapshot.
+        assertNull(PullRequestQueue.mergeTarget(confirmed, listOf(pr(merge = "q").copy(repository = "Lody/Zed"))))
+        assertEquals(confirmed, PullRequestQueue.mergeTarget(confirmed, emptyList()))
+    }
+
     @Test fun draftAndFinishedPrsOfferPublishingAndReadiness() {
         assertEquals(listOf(Action.CommitAndPush, Action.ReadyForReview), actions(session(dirty = true, pr = pr("draft", ci = "f"))))
         assertEquals(emptyList<Action>(), actions(session(dirty = true, pr = pr("merged"))))

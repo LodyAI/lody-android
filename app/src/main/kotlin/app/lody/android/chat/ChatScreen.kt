@@ -1949,8 +1949,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             onDismiss = { mergeTarget = null },
             onMerge = { method ->
                 mergeTarget = null
+                // Re-check at the confirmation: the PR may have entered the merge queue or closed
+                // while the sheet was open. The latest synced catalog decides; no extra request.
+                val synced = prUpdates.apply(session ?: return@MergeSheet).let { it.pullRequests + it.projectRun?.pullRequests.orEmpty() }
+                val latest = PullRequestQueue.mergeTarget(target, synced) ?: return@MergeSheet
                 prefs.edit().putString("prMergeMethod", method).apply()
-                writePullRequest(target, method)
+                writePullRequest(latest, method)
             },
         )
     }
@@ -5391,7 +5395,7 @@ private fun PullRequestSheet(
     val current = (details as? AutoRefreshState.Ready)?.value
     // Keep catalog actions available immediately. Other links require a successful PR read.
     val view = catalogView ?: PullRequestView(
-        current?.let { reference.copy(status = it.status, merge = it.merge) } ?: reference,
+        current?.let { PullRequestQueue.withDetail(reference, it.status, it.merge) } ?: reference,
         current?.branch.orEmpty(), current?.added ?: 0, current?.removed ?: 0, reference.url ?: link.url,
     )
     val panel = if (catalogView != null || current != null) panelFor(view.pr) else null
