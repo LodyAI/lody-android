@@ -131,7 +131,8 @@ export function pullRequestReferences(
         ? (states as Record<string, { m?: unknown }>)[raw.url]?.m
         : undefined;
     const status = lifecycleStatus(meta, match[1], number) ?? raw.status;
-    // `q` (in GitHub's merge queue) only describes an open PR; a stale one is dropped.
+    // Lody `resolveSessionPullRequestDisplayStatus`: the merge queue mark describes only an open
+    // PR; a merged, closed or draft status wins over a stale `q`.
     const merge =
       typeof mergeState === 'string' &&
       (['c', 'b', 'd', 'h', 'u'].includes(mergeState) ||
