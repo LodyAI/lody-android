@@ -284,6 +284,23 @@ class SessionInfoBarTest {
         assertEquals("c", PullRequestQueue.withDetail(pr(merge = "b"), "open", "c").merge)
     }
 
+    @Test fun aQueuedPrThatLandsOrClosesWhileItsDetailIsOpenNeverShowsOpenAgain() {
+        // GitHub's read from when the panel opened: open and clean.
+        val read = PullRequestDetails.of(
+            JSONObject().put("state", "open").put("merged", false).put("draft", false).put("mergeable", true)
+                .put("mergeable_state", "clean").put("head", JSONObject().put("ref", "feat/x")).put("additions", 1).put("deletions", 0),
+        )
+        assertEquals("queued", PullRequestQueue.withDetail(pr(merge = "q"), read.status, read.merge).displayStatus)
+        for (ending in listOf("merged", "closed", "draft")) {
+            val shown = PullRequestQueue.withDetail(pr(status = ending), read.status, read.merge)
+            assertEquals(ending, shown.displayStatus)
+            assertEquals(emptyList<SessionInfoBar.Action>(), actions(session(pr = shown)).filter { it == Action.Merge })
+        }
+        // A plain dequeue (still open) takes GitHub's merge state again.
+        assertEquals("open", PullRequestQueue.withDetail(pr(merge = "b"), read.status, read.merge).displayStatus)
+        assertEquals("c", PullRequestQueue.withDetail(pr(merge = "b"), read.status, read.merge).merge)
+    }
+
     @Test fun mergeConfirmationRechecksTheLatestSyncedPr() {
         val confirmed = pr(merge = "c")
         assertEquals(confirmed, PullRequestQueue.mergeTarget(confirmed, listOf(confirmed)))

@@ -57,11 +57,14 @@ class SessionPullRequestUpdates {
  */
 object PullRequestQueue {
     /**
-     * A PR read from GitHub for the panel: its status and merge state refresh [synced], but an open
-     * read keeps the synced `q` (until the catalog itself changes). Merged, closed and draft win.
+     * A PR read from GitHub for the panel: its status and merge state refresh [synced]. While the
+     * read is `open` the catalog may be ahead of it: a synced merged, closed or draft lifecycle wins
+     * (the read is the older one), and an open read keeps the synced `q`. Otherwise GitHub's state stands.
      */
-    fun withDetail(synced: CatalogPullRequest, status: String, merge: String?): CatalogPullRequest =
-        synced.copy(status = status, merge = if (status == "open" && synced.merge == "q") "q" else merge)
+    fun withDetail(synced: CatalogPullRequest, status: String, merge: String?): CatalogPullRequest = when {
+        status == "open" && synced.status != "open" -> synced
+        else -> synced.copy(status = status, merge = if (status == "open" && synced.merge == "q") "q" else merge)
+    }
 
     /**
      * The PR to merge at the final confirmation: [target] re-resolved from the latest [synced] PRs.
