@@ -300,7 +300,6 @@ fun TodayRowImageView(
                 Modifier
                     .size(box.width.dp, box.height.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(colors.cardFill)
                     .semantics { contentDescription = altText }
                     .pointerInput(path, failed, onLongPress) {
                         detectTapGestures(
@@ -312,6 +311,7 @@ fun TodayRowImageView(
                         )
                     },
             ) {
+                TodayImageLoadingPlaceholder(image = image, colors = colors, modifier = Modifier.size(box.width.dp, box.height.dp))
                 val shownTiles = tiles
                 if (shownTiles != null && !failed) {
                     Column(Modifier.size(box.width.dp, box.height.dp)) {
@@ -355,6 +355,16 @@ fun TodayRowImageView(
             }
         }
     }
+}
+
+/**
+ * Fills an image's reserved box until its pixels arrive (and behind a failure message). The single
+ * place a preview of [image] belongs once rows carry one; today it is the flat card fill.
+ */
+@Suppress("UNUSED_PARAMETER")
+@Composable
+private fun TodayImageLoadingPlaceholder(image: TodayImageRef, colors: TodayColors, modifier: Modifier = Modifier) {
+    Box(modifier.background(colors.cardFill))
 }
 
 @Composable

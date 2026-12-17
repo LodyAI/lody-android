@@ -159,6 +159,10 @@ data class TodayGfmTable(
     }
 }
 
+/** The table a row renders: parsed from its GFM `text` (the only table source rows carry today). */
+fun todayTableOf(row: TodayNodeRow): TodayGfmTable? =
+    if (row.kind == TodayNodeKind.Table) TodayGfmTable.parse(row.text) else null
+
 /**
  * Decode sampling for Today images: the largest power-of-two `inSampleSize` that still keeps the
  * decoded width at or above [targetWidth], then halves further until the bitmap holds at most

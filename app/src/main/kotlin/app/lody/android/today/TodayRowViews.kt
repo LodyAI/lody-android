@@ -887,7 +887,7 @@ fun TodayOutlineRow(
                 )
                 row.kind == TodayNodeKind.Table -> {
                     // Text that is not a GFM table shows as text.
-                    val table = remember(row.text) { TodayGfmTable.parse(row.text) }
+                    val table = remember(row) { todayTableOf(row) }
                     if (table != null) TodayTableView(table = table, colors = colors, onLongPress = onLongPress) else browseText()
                 }
                 else -> browseText()
