@@ -17,7 +17,7 @@ const documents={main:'DataRuntime.html',debug:'DebugRuntime.html',network:'Netw
 for (const variant of Object.keys(documents)) {
   const result = await build({entryPoints:[path.join(root,`src/${variant}.mjs`)], bundle:true,format:'esm',platform:'browser',target:'chrome100',write:false,
     // The worker origin the runtime's server clock reads (`/api/time`), from the shared backend config.
-    define:{LODY_MOBILE_STORAGE_SUFFIX:JSON.stringify(backends.STORAGE_SUFFIX),LODY_MOBILE_WORKER_URL:JSON.stringify(backends.CF_WORKER_URL),LODY_MOBILE_STREAMS_WS:JSON.stringify(backends.LORO_STREAMS_WS_ENABLED==='1')},
+    define:{LODY_MOBILE_VERSION:JSON.stringify(process.env.LODY_MOBILE_VERSION ?? ''),LODY_MOBILE_STORAGE_SUFFIX:JSON.stringify(backends.STORAGE_SUFFIX),LODY_MOBILE_WORKER_URL:JSON.stringify(backends.CF_WORKER_URL),LODY_MOBILE_STREAMS_WS:JSON.stringify(backends.LORO_STREAMS_WS_ENABLED==='1')},
     loader:{'.wasm':'binary'},
     plugins:[{name:'inline-loro-wasm',setup(b){
       b.onResolve({filter:/^loro-crdt(?:\/base64)?$/},()=>({path:path.join(root,'src/loro-wasm.mjs')}));

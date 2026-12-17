@@ -431,3 +431,26 @@ test('prompt suggestions join through the gated socket read-only, receive live u
  assert.equal(natives[0].closed,true);
  assert.deepEqual(published.at(-1),[]);
 });
+
+test('only admitted Streams traffic gets mobile diagnostics',async(t)=>{
+ t.mock.timers.enable({apis:['Date'],now:1000});
+ const requests=[];
+ const access=createReadAccess(async request=>{requests.push(request);return new Response('{}')},undefined,{timeUrl:'https://worker.example.org/api/time'});
+ access.configure(config);
+ await access.fetch('https://worker.example.org/api/time');
+ await access.fetch('https://streams.example.org/ds/lody/workspace%3Ameta/bootstrap',{headers:{authorization:'Bearer secret'}});
+ assert.equal(requests[0].headers.has('X-Loro-Client'),false);
+ const stream=requests[1];
+ assert.equal(stream.headers.get('authorization'),'Bearer secret');
+ assert.equal(stream.redirect,'error');
+ assert.match(stream.headers.get('X-Loro-Client'),/runtime=mobile;platform=android;sdk=js;sdk_version=0.17.1;crdt_version=0.26.2$/);
+ const context=stream.headers.get('X-Loro-Context');
+ assert.match(context,/^entry=shared;action=sync;phase=bootstrap;instance=[a-f0-9]{16}$/);
+ assert.match(stream.headers.get('X-Loro-Client'),/^[ -~]{1,512}$/);
+ await access.fetch(stream.url);
+ assert.equal(requests[2].headers.get('X-Loro-Context'),context);
+ t.mock.timers.tick(900_000);
+ await access.fetch(stream.url);
+ assert.match(requests[3].headers.get('X-Loro-Context'),/;instance=[a-f0-9]{16}$/);
+ assert.notEqual(requests[3].headers.get('X-Loro-Context'),context);
+});

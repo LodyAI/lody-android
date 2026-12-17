@@ -248,6 +248,8 @@ abstract class RuntimeAssets : Exec() {
 }
 val generateRuntimeAssets = tasks.register<RuntimeAssets>("generateRuntimeAssets") {
     workingDir(rootProject.file("runtime"))
+    inputs.property("mobileVersionName", mobileVersionName)
+    environment("LODY_MOBILE_VERSION", mobileVersionName)
     commandLine(nodeExecutable, "build.mjs")
     inputs.dir(rootProject.file("runtime/vendor"))
     inputs.dir(rootProject.file("runtime/src"))
