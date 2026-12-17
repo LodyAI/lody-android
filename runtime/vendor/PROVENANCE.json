@@ -1235,7 +1235,7 @@
   },
   "prMergeQueue": {
     "repository": "LodyAI/lody-ios",
-    "commit": "42db374398732363e9a5e9221daf778c1649e521",
+    "commit": "2d90e6809488e4c6645dc637c5cf772269c0906d",
     "pullRequest": "https://github.com/LodyAI/lody-ios/pull/442",
     "files": [
       "src/models/pull-request.ts",
