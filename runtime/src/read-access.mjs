@@ -124,12 +124,15 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket}={
   const release=()=>{requests.delete(controller);original.signal.removeEventListener('abort',forward);};
   const request=new Request(original,{redirect:'error',credentials:'omit',signal:controller.signal});
   const url=new URL(request.url);
-  const version=typeof LODY_MOBILE_VERSION==='string'?LODY_MOBILE_VERSION:'';
-  const appRelease=version.length<=32 && /^\d{1,10}\.\d{1,10}\.\d{1,10}(?:-(?:alpha|beta|rc|nightly|dev|canary)(?:\.\d{1,10})*)?$/u.test(version)?';app_version='+version:'';
-  const phase=url.pathname.endsWith('/ds/ws')?'ws_probe':url.pathname.endsWith('/bootstrap')?'bootstrap':url.searchParams.has('live')?'live':url.searchParams.has('offset')?'catchup':'initial';
-  const client='v=1;app=lody'+appRelease+';runtime=mobile;platform=android;sdk=js;sdk_version='+manifest.dependencies['@loro-dev/streams-client']+';crdt_version='+manifest.dependencies['@loro-dev/streams-crdt'];
-  if(/^[A-Za-z0-9=;_.+-]{1,512}$/u.test(client)) request.headers.set('X-Loro-Client',client);
-  request.headers.set('X-Loro-Context','entry=shared;action=sync;phase='+phase+instanceField());
+  // Keep the credential-free probe a simple GET. The native gate denies OPTIONS on /ds/ws.
+  if(url.pathname!=='/ds/ws') {
+   const version=typeof LODY_MOBILE_VERSION==='string'?LODY_MOBILE_VERSION:'';
+   const appRelease=version.length<=32 && /^\d{1,10}\.\d{1,10}\.\d{1,10}(?:-(?:alpha|beta|rc|nightly|dev|canary)(?:\.\d{1,10})*)?$/u.test(version)?';app_version='+version:'';
+   const phase=url.pathname.endsWith('/bootstrap')?'bootstrap':url.searchParams.has('live')?'live':url.searchParams.has('offset')?'catchup':'initial';
+   const client='v=1;app=lody'+appRelease+';runtime=mobile;platform=android;sdk=js;sdk_version='+manifest.dependencies['@loro-dev/streams-client']+';crdt_version='+manifest.dependencies['@loro-dev/streams-crdt'];
+   if(/^[A-Za-z0-9=;_.+-]{1,512}$/u.test(client)) request.headers.set('X-Loro-Client',client);
+   request.headers.set('X-Loro-Context','entry=shared;action=sync;phase='+phase+instanceField());
+  }
   try {
    const response=await fetch(request);
    // A write-blocked 403 (`space_read_only`, etc.) rejects mutations while keeping workspace reads live.

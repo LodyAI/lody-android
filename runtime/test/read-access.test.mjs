@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createReadAccess} from '../src/read-access.mjs';
-import {decodeClientFrame,encodeClientFrame,encodeServerFrame} from '@loro-dev/streams-client';
+import {decodeClientFrame,encodeClientFrame,encodeServerFrame,probeDsWebSocket} from '@loro-dev/streams-client';
 const config={gatewayBaseUrl:'https://streams.example.org',workspaceId:'workspace'};
 test('closing a session or backgrounding does not report a network outage',async()=>{
  for(const cancel of ['session','background']) {
@@ -297,9 +297,17 @@ test('Streams sockets reach only the grant origin and close on suspension or a s
 });
 test('the credential-free WebSocket probe is readable only when the socket is enabled',async()=>{
  const {access,requests}=socketAccess();
- const probe=await access.fetch('https://streams.example.org/ds/ws',{credentials:'omit'});
+ const probe=await probeDsWebSocket('https://streams.example.org/ds/lody/workspace%3Ameta',{fetch:access.fetch});
+ assert.equal(probe.supported,true);
+ assert.equal(probe.protocol,'loro-ds-v1.1');
  assert.equal(probe.status,426);
  assert.equal(requests.length,1);
+ assert.equal(requests[0].url,'https://streams.example.org/ds/ws');
+ assert.equal(requests[0].method,'GET');
+ assert.equal(requests[0].credentials,'omit');
+ assert.equal(requests[0].redirect,'error');
+ assert.deepEqual([...requests[0].headers],[],'the native gate does not allow an OPTIONS preflight');
+ await assert.rejects(access.fetch('https://streams.example.org/ds/ws',{method:'OPTIONS'}),/network_denied/);
  await assert.rejects(access.fetch('https://streams.example.org/ds/ws',{headers:{Authorization:'Bearer grant'}}),/network_denied/);
  await assert.rejects(access.fetch('https://streams.example.org/ds/ws?x=1'),/network_denied/);
  await assert.rejects(access.fetch('https://streams.example.org/ds/ws',{method:'POST'}),/network_denied/);
@@ -307,6 +315,17 @@ test('the credential-free WebSocket probe is readable only when the socket is en
  plain.configure(config);
  assert.equal(plain.WebSocket,undefined);
  await assert.rejects(plain.fetch('https://streams.example.org/ds/ws'),/network_denied/);
+});
+test('with WebSocket enabled, ordinary Streams reads and appends still carry diagnostics',async()=>{
+ const {access,requests}=socketAccess();
+ const url='https://streams.example.org/ds/lody/workspace%3Ameta';
+ await access.fetch(url);
+ await access.fetch(url,{method:'POST',body:new Uint8Array([1])});
+ assert.deepEqual(requests.map(request=>request.method),['GET','POST']);
+ for(const request of requests) {
+  assert.match(request.headers.get('X-Loro-Client'),/runtime=mobile;platform=android;/);
+  assert.match(request.headers.get('X-Loro-Context'),/^entry=shared;action=sync;phase=initial;instance=[a-f0-9]{16}$/);
+ }
 });
 test('validated shardHostSuffix admits only allowlisted shard origins for scoped /ds/lody requests',async()=>{
  const calls=[];

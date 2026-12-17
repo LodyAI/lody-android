@@ -23,6 +23,7 @@ class StreamAccessTest {
   assertFalse(access.allowsWebSocketProbe("https://streams.example.org/ds/ws","GET",mapOf("authorization" to "Bearer grant")))
   for(url in listOf("https://streams.example.org/ds/ws?x=1","https://evil.example.org/ds/ws","https://streams.example.org/ds/ws/","https://streams.example.org/ds/lody/workspace%3Ameta"))assertFalse(url,access.allowsWebSocketProbe(url,"GET",emptyMap()))
   assertFalse(access.allowsWebSocketProbe("https://streams.example.org/ds/ws","POST",emptyMap()))
+  assertFalse(access.allowsWebSocketProbe("https://streams.example.org/ds/ws","OPTIONS",emptyMap()))
   assertFalse(access.allows("https://streams.example.org/ds/ws","GET"))
  }
  @Test fun permitsValidatedShardOriginsOnlyForScopedLodyStreams() {
