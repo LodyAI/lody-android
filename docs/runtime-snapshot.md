@@ -436,7 +436,8 @@ The `forkToNewWorktree` update at `79da855e` ([lody-ios#390](https://github.com/
 
 The `sessionAutomationStatus` update mirrors `contract/runtime-contract.json`, `src/contract/{automation,methods,sharing}.ts`, `src/models/catalog.ts`, `src/protocol/catalog.ts`, `src/runtime/{automation,machine-control,preview,rpc-secret,archive-session}.ts`, and `src/runtime/handlers/{automation,context,sharing}.ts` verbatim—plus the `registerAutomation` and `clearMachineControlNonceCaches` hooks in `src/runtime/index.ts` and `src/runtime/handlers/lifecycle.ts`—from the companion `lody-ios` change: projects `SessionMeta.autoDelivery` onto catalog sessions and adds `sessionAutomation` (`list`, `settings`, `configure`, `cancel` over `machine/automation-control` + sealed/X-Wing `session/automation-control`, plaintext workspaces and `remoteAutomationControl >= 1` machines only). Android extends `contract-bridge.mjs`, `MachineRequestTokens.kt`, and `ReadOnlyCloudRuntime.kt` to broker `automationToken` against `${site}/api/session-automation/request-token` alongside `previewToken`, using the existing Machine RPC streams with no network-gate expansions. Dependencies and licenses are unchanged.
 
-The `codeCollabV3Streams` snapshot at `f7058886` includes the iOS outbox update and
+The `codeCollabV3Streams` snapshot at `f7058886` and the directory update at `2844f981` include the iOS outbox update and
 ordinary Code Collab reads. The Android native bridge returns only a verified
-owner's target capabilities and a short-lived RPC identity. Failed checks block
+owner's machine directory and a short-lived RPC identity. The runtime shares
+the directory for 120 seconds within one login and workspace. Failed checks block
 the read. Only an owner row without an advertisement selects the legacy path.

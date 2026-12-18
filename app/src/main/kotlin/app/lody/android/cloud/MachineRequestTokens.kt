@@ -27,17 +27,25 @@ internal class MachineRequestTokens(private val http: GitHubHttp = GitHubHttpCli
     ): MachineTokenResult {
         if (intent.optString("workspaceId") != scope.workspaceId) throw Failure("workspace_changed")
         if (operation == MachineTokenOperation.RpcContext) {
-            val machine = intent.getString("machineId")
             val rows = ConvexCloud(reads = http).queryValue(
                 credential, "machines:listSessionAccess", JSONObject().put("workspaceId", scope.workspaceId),
             ) as? JSONArray ?: throw Failure("rpc_context_unavailable")
-            val row = (0 until rows.length()).map { rows.getJSONObject(it) }
-                .singleOrNull { it.opt("machineId") == machine } ?: throw Failure("rpc_context_unavailable")
-            if (row.opt("canManage") != true) throw Failure("rpc_context_unavailable")
-            val value = if (row.has("codeCollabV3StreamsContext")) {
-                row.getJSONObject("codeCollabV3StreamsContext").toString()
-            } else "null"
-            if (value.length > 8192) throw Failure("invalid_context")
+            val seen = mutableSetOf<String>()
+            val machines = JSONArray()
+            for (index in 0 until rows.length()) {
+                val row = rows.getJSONObject(index)
+                val machine = row.opt("machineId") as? String ?: throw Failure("invalid_context")
+                val owner = row.opt("canManage") as? Boolean ?: throw Failure("invalid_context")
+                if (machine.isBlank() || !seen.add(machine)) throw Failure("invalid_context")
+                if (!owner) continue
+                val item = JSONObject().put("machineId", machine)
+                if (row.has("codeCollabV3StreamsContext")) {
+                    item.put("context", row.getJSONObject("codeCollabV3StreamsContext"))
+                }
+                machines.put(item)
+            }
+            val value = JSONObject().put("machines", machines).toString()
+            if (value.length > 262_144) throw Failure("invalid_context")
             return MachineTokenResult.Token(value)
         }
         val (status, body) = http.request("POST", "${BackendEnvironment.site}${operation.path}", credential.token, intent)

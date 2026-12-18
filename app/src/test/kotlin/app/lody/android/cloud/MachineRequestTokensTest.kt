@@ -106,13 +106,14 @@ class MachineRequestTokensTest {
         })
         suspend fun mint(operation: MachineTokenOperation) =
             (tokens.mint(Credential("native"), scope, operation, intent()) as MachineTokenResult.Token).value
-        assertThrows(MachineRequestTokens.Failure::class.java) {
-            runBlocking { mint(MachineTokenOperation.RpcContext) }
-        }
+        suspend fun directory() = JSONObject(mint(MachineTokenOperation.RpcContext)).getJSONArray("machines")
+        assertEquals(0, directory().length())
         owner = true
-        assertEquals("null", mint(MachineTokenOperation.RpcContext))
+        val legacy = directory().getJSONObject(0)
+        assertEquals("machine", legacy.getString("machineId"))
+        assertEquals(false, legacy.has("context"))
         advertised = true
-        assertEquals(context.toString(), mint(MachineTokenOperation.RpcContext))
+        assertEquals(context.toString(), directory().getJSONObject(0).getJSONObject("context").toString())
         val identity = JSONObject(mint(MachineTokenOperation.RpcIdentity))
         assertEquals("ephemeral", identity.getString("replyRootKey"))
         assertEquals(false, identity.has("token"))
