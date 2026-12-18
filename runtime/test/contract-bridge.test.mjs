@@ -209,6 +209,9 @@ test('previewToken and automationToken share requests go to native once, only fo
   assert.deepEqual(events.at(-1),{type:'machineToken',requestId:operation,operation,intent:JSON.stringify(intent('workspace'))});
   assert.equal(bridge.machineToken(operation,{value:'{"verified":true}'}),true);
   assert.deepEqual(sent.at(-1).payload,{value:'{"verified":true}'});
+  ask(operation+'-denied','workspace',operation);
+  assert.equal(bridge.machineToken(operation+'-denied',{value:{status:403,body:'private'}}),true);
+  assert.deepEqual(sent.at(-1).payload,{value:{status:403}});
  }
  const before=events.length;
  ask('t4','other');

@@ -80,6 +80,30 @@ class MachineRequestTokensTest {
         }
     }
 
+    @Test fun directoryAndIdentityPreserveAuthRefusalsWithoutLeakingResponses() = runBlocking {
+        for (status in listOf(401, 403)) {
+            val denied = MachineRequestTokens(GitHubHttp { _, _, _, _ -> status to "private response" })
+            for (operation in listOf(MachineTokenOperation.RpcContext, MachineTokenOperation.RpcIdentity)) {
+                assertEquals(
+                    MachineTokenResult.Refused(status),
+                    denied.mint(Credential("native"), scope, operation, intent()),
+                )
+            }
+            val queryDenied = MachineRequestTokens(GitHubHttp { method, _, _, _ ->
+                if (method == "GET") 200 to """{"token":"jwt"}""" else status to "private response"
+            })
+            assertEquals(
+                MachineTokenResult.Refused(status),
+                queryDenied.mint(Credential("native"), scope, MachineTokenOperation.RpcContext, intent()),
+            )
+        }
+        val offline = MachineRequestTokens(GitHubHttp { _, _, _, _ -> 503 to "offline" })
+        assertThrows(MachineRequestTokens.Failure::class.java) {
+            runBlocking { offline.mint(Credential("native"), scope, MachineTokenOperation.RpcContext, intent()) }
+        }
+        Unit
+    }
+
     @Test fun ordinaryReadsRequireTheTargetMachineOwnerAndScopedIdentity() = runBlocking {
         val context = JSONObject().put("hostInstance", "a".repeat(32))
         var owner = false

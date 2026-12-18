@@ -12,7 +12,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Short-lived machine control proofs (preview and automation) are minted for the verified
+ * Short-lived machine proofs and the read-only machine directory are scoped to the verified
  * account in the current workspace. A lost connection is never replayed.
  */
 internal class MachineRequestTokens(private val http: GitHubHttp = GitHubHttpClient(retryOnConnectionFailure = false)) {
@@ -27,9 +27,19 @@ internal class MachineRequestTokens(private val http: GitHubHttp = GitHubHttpCli
     ): MachineTokenResult {
         if (intent.optString("workspaceId") != scope.workspaceId) throw Failure("workspace_changed")
         if (operation == MachineTokenOperation.RpcContext) {
-            val rows = ConvexCloud(reads = http).queryValue(
+            // The generic Convex projection maps every failed read to null. Preserve explicit
+            // access denials from either the JWT or query step so the UI can discard old pages.
+            var refusal: Int? = null
+            val directoryHttp = GitHubHttp { method, url, token, body ->
+                http.request(method, url, token, body).also { (status, _) ->
+                    if (status == 401 || status == 403) refusal = status
+                }
+            }
+            val rows = ConvexCloud(reads = directoryHttp).queryValue(
                 credential, "machines:listSessionAccess", JSONObject().put("workspaceId", scope.workspaceId),
-            ) as? JSONArray ?: throw Failure("rpc_context_unavailable")
+            )
+            refusal?.let { return MachineTokenResult.Refused(it) }
+            if (rows !is JSONArray) throw Failure("rpc_context_unavailable")
             val seen = mutableSetOf<String>()
             val machines = JSONArray()
             for (index in 0 until rows.length()) {

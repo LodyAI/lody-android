@@ -441,3 +441,8 @@ ordinary Code Collab reads. The Android native bridge returns only a verified
 owner's machine directory and a short-lived RPC identity. The runtime shares
 the directory for 120 seconds within one login and workspace. Failed checks block
 the read. Only an owner row without an advertisement selects the legacy path.
+
+The `codeCollabV3CursorGuard` snapshot at `ca8e33e1` binds page cursors to
+the account, session owner, root and generation. The native broker preserves
+HTTP 401 and 403 when loading the machine directory or issuing an identity
+so the runtime can signal `permission_denied` and clear the old pages.
