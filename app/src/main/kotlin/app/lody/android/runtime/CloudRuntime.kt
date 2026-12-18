@@ -1134,6 +1134,8 @@ fun interface GrantProvider { suspend fun request(scope: RuntimeScope): ShortLiv
 fun interface BillingProvider { suspend fun entitlement(scope: RuntimeScope): org.json.JSONObject? }
 /** Supported short-lived machine request-token operations minted through the verified account. */
 enum class MachineTokenOperation(val wire: String, val path: String) {
+    RpcContext("rpcContext", "/api/query"),
+    RpcIdentity("rpcIdentity", "/api/rpc/identity"),
     PreviewToken("previewToken", "/api/session-preview/request-token"),
     AutomationToken("automationToken", "/api/session-automation/request-token");
 

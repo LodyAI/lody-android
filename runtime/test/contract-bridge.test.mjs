@@ -204,6 +204,12 @@ test('previewToken and automationToken share requests go to native once, only fo
  assert.deepEqual(events.at(-1),{type:'machineToken',requestId:'a1',operation:'automationToken',intent:JSON.stringify(intent('workspace'))});
  bridge.machineToken('a1',{value:{status:403,extra:'dropped'}});
  assert.deepEqual(sent.at(-1).payload,{value:{status:403}});
+ for(const operation of ['rpcContext','rpcIdentity']){
+  ask(operation,'workspace',operation);
+  assert.deepEqual(events.at(-1),{type:'machineToken',requestId:operation,operation,intent:JSON.stringify(intent('workspace'))});
+  assert.equal(bridge.machineToken(operation,{value:'{"verified":true}'}),true);
+  assert.deepEqual(sent.at(-1).payload,{value:'{"verified":true}'});
+ }
  const before=events.length;
  ask('t4','other');
  ask('t5','workspace','saveSecret');

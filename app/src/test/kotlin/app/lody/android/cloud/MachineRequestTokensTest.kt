@@ -6,6 +6,8 @@ import app.lody.android.runtime.MachineTokenOperation
 import app.lody.android.runtime.MachineTokenResult
 import app.lody.android.runtime.RuntimeScope
 import kotlinx.coroutines.runBlocking
+import java.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -76,5 +78,48 @@ class MachineRequestTokensTest {
         assertThrows(MachineRequestTokens.Failure::class.java) {
             runBlocking { oversizedToken.mint(Credential("token"), scope, MachineTokenOperation.AutomationToken, intent()) }
         }
+    }
+
+    @Test fun ordinaryReadsRequireTheTargetMachineOwnerAndScopedIdentity() = runBlocking {
+        val context = JSONObject().put("hostInstance", "a".repeat(32))
+        var owner = false
+        var advertised = false
+        var subject = "account"
+        val tokens = MachineRequestTokens(GitHubHttp { _, url, credential, body ->
+            when {
+                url.endsWith("/api/auth/convex/token") -> 200 to """{"token":"native-jwt"}"""
+                url.endsWith("/api/query") -> {
+                    assertEquals("native-jwt", credential)
+                    assertEquals("machines:listSessionAccess", body?.getString("path"))
+                    val row = JSONObject().put("machineId", "machine").put("canManage", owner)
+                    if (advertised) row.put("codeCollabV3StreamsContext", context)
+                    200 to JSONObject().put("status", "success").put("value", JSONArray().put(row)).toString()
+                }
+                else -> {
+                    assertEquals(true, url.endsWith("/api/rpc/identity"))
+                    val claims = """{"workspaceId":"workspace","subjectUserId":"$subject"}"""
+                    val payload = Base64.getUrlEncoder().withoutPadding().encodeToString(claims.toByteArray())
+                    200 to JSONObject().put("grantToken", "rpc-identity-v1.$payload.signature")
+                        .put("replyRootKey", "ephemeral").put("token", "excluded").toString()
+                }
+            }
+        })
+        suspend fun mint(operation: MachineTokenOperation) =
+            (tokens.mint(Credential("native"), scope, operation, intent()) as MachineTokenResult.Token).value
+        assertThrows(MachineRequestTokens.Failure::class.java) {
+            runBlocking { mint(MachineTokenOperation.RpcContext) }
+        }
+        owner = true
+        assertEquals("null", mint(MachineTokenOperation.RpcContext))
+        advertised = true
+        assertEquals(context.toString(), mint(MachineTokenOperation.RpcContext))
+        val identity = JSONObject(mint(MachineTokenOperation.RpcIdentity))
+        assertEquals("ephemeral", identity.getString("replyRootKey"))
+        assertEquals(false, identity.has("token"))
+        subject = "someone-else"
+        assertThrows(MachineRequestTokens.Failure::class.java) {
+            runBlocking { mint(MachineTokenOperation.RpcIdentity) }
+        }
+        Unit
     }
 }

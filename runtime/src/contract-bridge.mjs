@@ -1,7 +1,7 @@
 // Translate Android's native command surface to the shared runtime envelope contract.
 export function contractBridge(runtime, emit) {
  const pending=new Map(), grants=new Map(), tokens=new Map(), localGrants=new Set(), reserves=new Map(); let serial=0, workspace='', user='', cachedGrant=null, prefetchedGrant=null;
- const tokenOperations=new Set(['previewToken','automationToken']);
+ const tokenOperations=new Set(['previewToken','automationToken','rpcContext','rpcIdentity']);
  const receive=envelope=>runtime.receive(JSON.stringify(envelope));
  function contractError(code){
   const normalized=typeof code==='string'&&code?code:'runtime_error';

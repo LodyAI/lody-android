@@ -1,9 +1,9 @@
 {
   "source": "LodyAI/lody-ios packages/cloud-runtime",
-  "commit": "fc926c9cba0a5290d99660869173fbf9bd7ceef5",
+  "commit": "f705888631c76e95a31c2b7e4e0dccd803a8e1c3",
   "license": "AGPL-3.0-only",
   "path": "packages/cloud-runtime",
-  "export": "git -C apps/mobile/ios archive fc926c9cba0a5290d99660869173fbf9bd7ceef5 packages/cloud-runtime",
+  "export": "git -C apps/mobile/ios archive f705888631c76e95a31c2b7e4e0dccd803a8e1c3 packages/cloud-runtime",
   "note": "Complete snapshot of the pinned iOS cloud-runtime package, excluding the Roost and E2EE authoring sources (vendor/upstream-roost, vendor/upstream-e2ee) and their generator scripts; the generated src/runtime/upstream-roost.js and upstream-e2ee.js are kept. SHA256.json records every mirrored file. Earlier entries retain the source-update history.",
   "roostHistory": {
     "files": [
@@ -1270,5 +1270,12 @@
     "previousCommit": "17a7063003920658a803921161e99c84a1e78b39",
     "export": "git -C apps/mobile/ios archive fc926c9cba0a5290d99660869173fbf9bd7ceef5 packages/cloud-runtime",
     "note": "Full-package snapshot refresh from lody-ios feat/code-collab-v3-ios (descendant of 17a70630 and main 0d7b1c86, including e96d7a68 64KiB v3 readFile preview cap and cc3. readFileChunk revision binding, while preserving all prior E2EE, Today rich nodes, Streams attribution, PR merge-queue, and status-view changes). Excludes vendor/upstream-roost, vendor/upstream-e2ee, and their authoring generator scripts; generated upstream-roost.js and upstream-e2ee.js are kept verbatim."
+  },
+  "codeCollabV3Streams": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "f705888631c76e95a31c2b7e4e0dccd803a8e1c3",
+    "previousCommit": "fc926c9cba0a5290d99660869173fbf9bd7ceef5",
+    "export": "git -C apps/mobile/ios archive f705888631c76e95a31c2b7e4e0dccd803a8e1c3 packages/cloud-runtime",
+    "note": "Mirrors the iOS cloud runtime after merging iOS main 05f6a673. Includes the updated outbox contract and the owner-only, signed, read-only ordinary Streams client. The existing authoring-source exclusions are unchanged."
   }
 }

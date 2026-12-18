@@ -373,7 +373,7 @@
       "timeoutMs": 10000
     },
     "retryPendingInput": {
-      "params": "ForgetPendingInputParams",
+      "params": "RetryPendingInputParams",
       "result": "RetryPendingInputResult",
       "timeoutMs": 60000
     },
@@ -6533,6 +6533,15 @@
       },
       "required": ["ids", "current", "reserved"]
     },
+    "RetryPendingInputParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 1 },
+        "inputId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "readOnly": { "type": "boolean" }
+      },
+      "required": ["sessionId", "inputId"]
+    },
     "RetryPendingInputResult": {
       "type": "object",
       "properties": {
@@ -7447,6 +7456,51 @@
                 "imageId": { "type": "string", "minLength": 1 }
               },
               "required": ["sessionId", "imageId"]
+            }
+          },
+          "required": ["workspaceId", "operation", "args"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "operation": { "type": "string", "const": "rpcContext" },
+            "args": {
+              "type": "object",
+              "properties": {
+                "intent": {
+                  "type": "object",
+                  "properties": {
+                    "workspaceId": { "type": "string", "minLength": 1 },
+                    "machineId": { "type": "string", "minLength": 1 }
+                  },
+                  "required": ["workspaceId", "machineId"]
+                }
+              },
+              "required": ["intent"]
+            }
+          },
+          "required": ["workspaceId", "operation", "args"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "operation": { "type": "string", "const": "rpcIdentity" },
+            "args": {
+              "type": "object",
+              "properties": {
+                "intent": {
+                  "type": "object",
+                  "properties": {
+                    "workspaceId": { "type": "string", "minLength": 1 },
+                    "callerDeviceId": { "type": "string", "minLength": 1 },
+                    "popPublicKey": { "type": "string", "minLength": 1 }
+                  },
+                  "required": ["workspaceId", "callerDeviceId", "popPublicKey"]
+                }
+              },
+              "required": ["intent"]
             }
           },
           "required": ["workspaceId", "operation", "args"]
