@@ -35,6 +35,12 @@ data class BranchPage(
 data class BranchCache(val page: BranchPage, val selected: String = "")
 
 data class BranchState(val page: BranchPage? = null, val selected: String = "") {
+    // A sleeping cloud machine cannot list branches until the first message wakes it.
+    // Omitting the local base branch lets the daemon use the checkout's HEAD.
+    fun canStartLocalWorktree(listingSupported: Boolean, sleepingCloud: Boolean): Boolean =
+        !listingSupported || (page == null && sleepingCloud) ||
+            page?.let { !it.git || choices.isEmpty() || selected.isNotBlank() } == true
+
     /** The page in display order, keeping a restored selection that came from a later page. */
     val choices: List<String>
         get() {

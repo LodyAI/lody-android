@@ -6,6 +6,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BranchStateTest {
+    @Test fun sleepingCloudCanStartWithoutLiveBranchListing() {
+        val pending = BranchState()
+        assertTrue(pending.canStartLocalWorktree(listingSupported = true, sleepingCloud = true))
+        assertFalse(pending.canStartLocalWorktree(listingSupported = true, sleepingCloud = false))
+        assertTrue(pending.canStartLocalWorktree(listingSupported = false, sleepingCloud = false))
+        val listed = BranchState(BranchPage(listOf("feature")))
+        assertFalse(listed.canStartLocalWorktree(listingSupported = true, sleepingCloud = true))
+        assertTrue(listed.select("feature").canStartLocalWorktree(listingSupported = true, sleepingCloud = true))
+    }
+
     @Test fun cacheAppearsBeforeRefreshAndSelectionWins() {
         val cache = BranchCache(BranchPage(listOf("main", "feature"), "main"), "feature")
         val restored = BranchState().restore(cache)

@@ -546,7 +546,10 @@ fun CreateSessionScreen(
     // The shared runtime refuses a GitHub creation without a branch, even for an empty repository.
     val branchReady = when {
         github -> branch.isNotBlank()
-        localWorktree -> !branchListingPossible || branches.page?.let { !it.git || branches.choices.isEmpty() || branch.isNotBlank() } == true
+        localWorktree -> branches.canStartLocalWorktree(
+            listingSupported = branchListingPossible,
+            sleepingCloud = !targetCloudAwake && target.machineId?.let { cloudInfoMap[it]?.isReadyForNewChat } == true,
+        )
         else -> true
     }
     val canSend = optionsFresh && agent != null && !attempted && !busy && !importingShare && branchReady
