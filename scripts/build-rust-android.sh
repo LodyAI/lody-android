@@ -285,6 +285,8 @@ if [[ "$SKIP_BINDINGS" -eq 0 ]]; then
   # Rename Throwable.message collision in UniFFI 0.32.2 generated Kotlin exception subclass.
   cat >"$WORK_DIR/uniffi-android.toml" <<'EOF'
 [crates.lody_mobile_uniffi.bindings.kotlin]
+# Use the SDK-gated system cleaner and the JNA fallback on older Android devices.
+android_cleaner = true
 rename = { "MobileClientError.Failed.message" = "detail" }
 EOF
 
