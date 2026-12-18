@@ -1934,136 +1934,21 @@ internal class RustCloudRuntime internal constructor(
     // General RuntimeCommand JSON bridge
     // ---------------------------------------------------------------------------------------------
 
-    private fun encodeRuntimeCommand(command: RuntimeCommand): String {
-        val (domain, action, workspaceScoped, payload) = when (command) {
-            is RuntimeCommand.SendText -> Quad(
-                "session",
-                "send_turn",
-                true,
-                JSONObject()
-                    .put("sessionId", command.request.sessionId)
-                    .put("turnId", command.request.turnId)
-                    .put("text", command.request.text)
-                    .put("machineId", command.request.machineId)
-                    .put("cliType", command.request.cliType)
-                    .put("agentType", command.request.agentType)
-                    .put("queue", command.request.queue)
-                    .put("guide", command.request.guide),
-            )
-            is RuntimeCommand.CreateSession -> Quad(
-                "session",
-                "create",
-                true,
-                JSONObject()
-                    .put("sessionId", command.request.sessionId)
-                    .put("turnId", command.request.turnId)
-                    .put("machineId", command.request.machineId)
-                    .put("projectId", command.request.projectId)
-                    .put("agentConfigId", command.request.agentConfigId)
-                    .put("text", command.request.text),
-            )
-            is RuntimeCommand.WatchSession -> Quad(
-                "session",
-                "watch",
-                true,
-                JSONObject()
-                    .put("sessionId", command.id)
-                    .apply {
-                        command.historyStart?.let { put("historyStart", it) }
-                        command.historyAnchorId?.let { put("historyAnchorId", it) }
-                    },
-            )
-            is RuntimeCommand.CloseSession -> Quad(
-                "session",
-                "close",
-                true,
-                JSONObject().put("sessionId", command.id),
-            )
-            is RuntimeCommand.StopTurn -> Quad(
-                "session",
-                "control_turn",
-                true,
-                JSONObject()
-                    .put("sessionId", command.sessionId)
-                    .put("machineId", command.machineId)
-                    .put("turnId", command.turnId)
-                    .put("action", "stop"),
-            )
-            is RuntimeCommand.RespondPermission -> Quad(
-                "session",
-                "respond_permission",
-                true,
-                JSONObject()
-                    .put("sessionId", command.sessionId)
-                    .put("entryId", command.entryId)
-                    .put("itemId", command.itemId)
-                    .put("requestId", command.requestId)
-                    .put("optionId", command.optionId),
-            )
-            else -> Quad(
-                "extended",
-                command.javaClass.simpleName,
-                true,
-                JSONObject().put("commandType", command.javaClass.simpleName),
-            )
-        }
-        val cmdObj = JSONObject()
-            .put("domain", domain)
-            .put("action", action)
-            .put("payload", payload)
-        if (workspaceScoped) {
-            cmdObj.put("workspace_id", scope.workspaceId)
-        }
-        return JSONObject()
-            .put("schemaVersion", MOBILE_JSON_SCHEMA_VERSION)
-            .put("command", cmdObj)
-            .toString()
-    }
+    internal fun encodeRuntimeCommand(command: RuntimeCommand): String =
+        encodeRustRuntimeCommand(scope, command)
 
-    private fun decodeRuntimeResult(command: RuntimeCommand, rawReply: String): RuntimeResult {
-        val envelope = JSONObject(rawReply)
-        val reply = envelope.optJSONObject("reply") ?: JSONObject()
-        val data = reply.optJSONObject("data") ?: reply
-        return when (command) {
-            is RuntimeCommand.SendText -> RuntimeResult.Sent(
-                state = data.optString("state", "sent"),
-                reason = (data.opt("reason") as? String)?.ifBlank { null },
-                rpcAccepted = data.opt("rpcAccepted") as? Boolean,
+    internal fun decodeRuntimeResult(command: RuntimeCommand, rawReply: String): RuntimeResult =
+        decodeRustRuntimeResult(command, rawReply) { snapshot ->
+            val event = RuntimeProtocol.event(
+                JSONObject().put("type", "session").put("session", snapshot),
             )
-            is RuntimeCommand.StopTurn, is RuntimeCommand.SteerTurn -> RuntimeResult.TurnControlled(
-                state = data.optString("state", "accepted"),
-                reason = (data.opt("reason") as? String)?.ifBlank { null },
-            )
-            is RuntimeCommand.RespondPermission -> RuntimeResult.PermissionAnswered(
-                state = data.optString("state", "accepted"),
-            )
-            is RuntimeCommand.WatchSession -> {
-                if (data.has("snapshot")) {
-                    val event = RuntimeProtocol.event(
-                        JSONObject().put("type", "session").put("session", data.getJSONObject("snapshot")),
-                    )
-                    if (event != null) {
-                        mutableEvents.tryEmit(RuntimeEmission(generation, event))
-                    }
-                }
-                RuntimeResult.Accepted
+            if (event != null) {
+                mutableEvents.tryEmit(RuntimeEmission(generation, event))
             }
-            else -> RuntimeResult.Accepted
         }
-    }
 
-    private fun mapRustException(error: Throwable): LodyRuntimeException {
-        if (error is LodyRuntimeException) return error
-        val code = (error as? MobileClientException)?.code ?: "rust_runtime_error"
-        val category = when (code) {
-            "unauthorized", "forbidden" -> RuntimeErrorCategory.AUTH
-            "capability_unavailable", "unsupported" -> RuntimeErrorCategory.UNSUPPORTED
-            "timeout", "upstream_unavailable", "rate_limited" -> RuntimeErrorCategory.NETWORK
-            "conflict" -> RuntimeErrorCategory.CANCELLED
-            else -> RuntimeErrorCategory.RUNTIME
-        }
-        return LodyRuntimeException(RuntimeFault(code, category))
-    }
+    private fun mapRustException(error: Throwable): LodyRuntimeException =
+        mapRustClientException(error)
 
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
@@ -2081,4 +1966,219 @@ internal class RustCloudRuntime internal constructor(
         fun rustRepoDirectory(context: Context): File =
             File(context.noBackupFilesDir, "rust-repo${BackendEnvironment.storageSuffix}")
     }
+}
+
+internal fun encodeRustRuntimeCommand(scope: RuntimeScope, command: RuntimeCommand): String {
+    val extendedRuntime: Pair<String, JSONObject>? = when (command) {
+        is RuntimeCommand.ListDir -> "listDir" to JSONObject()
+            .put("workspaceId", scope.workspaceId)
+            .put("userId", scope.accountId)
+            .put("sessionId", command.sessionId)
+            .put("relativePath", command.relativePath)
+            .apply {
+                command.cursor?.trim()?.takeIf { it.isNotEmpty() }?.let { put("cursor", it) }
+                app.lody.android.runtime.CodeCollabPaging.clampLimit(command.limit)?.let { put("limit", it) }
+            }
+        is RuntimeCommand.WorkspaceChanges -> "workspaceChanges" to JSONObject()
+            .put("workspaceId", scope.workspaceId)
+            .put("sessionId", command.sessionId)
+            .apply {
+                command.scope?.wire?.let { put("scope", it) }
+                command.cursor?.trim()?.takeIf { it.isNotEmpty() }?.let { put("cursor", it) }
+                app.lody.android.runtime.CodeCollabPaging.clampLimit(command.limit)?.let { put("limit", it) }
+            }
+        is RuntimeCommand.FileDiff -> "fileDiff" to JSONObject()
+            .put("workspaceId", scope.workspaceId)
+            .put("sessionId", command.sessionId)
+            .put("path", command.path)
+            .apply {
+                command.scope?.wire?.let { put("scope", it) }
+                command.cursor?.trim()?.takeIf { it.isNotEmpty() }?.let { put("cursor", it) }
+            }
+        is RuntimeCommand.TurnDiff -> "turnDiff" to JSONObject()
+            .put("workspaceId", scope.workspaceId)
+            .put("sessionId", command.sessionId)
+            .put("entryId", command.entryId)
+            .put("path", command.path)
+            .apply {
+                command.cursor?.trim()?.takeIf { it.isNotEmpty() }?.let { put("cursor", it) }
+            }
+        is RuntimeCommand.ReadFile -> "readFile" to JSONObject()
+            .put("workspaceId", scope.workspaceId)
+            .put("sessionId", command.sessionId)
+            .put("path", command.path)
+        is RuntimeCommand.ReadFileChunk -> "readFileChunk" to JSONObject()
+            .put("workspaceId", scope.workspaceId)
+            .put("sessionId", command.sessionId)
+            .put("path", command.path)
+            .put("offset", command.offset)
+            .apply {
+                command.revision?.takeIf { it.isNotEmpty() }?.let { put("revision", it) }
+            }
+        else -> null
+    }
+    if (extendedRuntime != null) {
+        val (action, payload) = extendedRuntime
+        val cmdObj = JSONObject()
+            .put("domain", "extended")
+            .put("namespace", "runtime")
+            .put("schema_version", RustCloudRuntime.MOBILE_JSON_SCHEMA_VERSION)
+            .put("action", action)
+            .put("payload", payload)
+        return JSONObject()
+            .put("schemaVersion", RustCloudRuntime.MOBILE_JSON_SCHEMA_VERSION)
+            .put("command", cmdObj)
+            .toString()
+    }
+
+    val domain: String
+    val action: String
+    val workspaceScoped: Boolean
+    val payload: JSONObject
+    when (command) {
+        is RuntimeCommand.SendText -> {
+            domain = "session"
+            action = "send_turn"
+            workspaceScoped = true
+            payload = JSONObject()
+                .put("sessionId", command.request.sessionId)
+                .put("turnId", command.request.turnId)
+                .put("text", command.request.text)
+                .put("machineId", command.request.machineId)
+                .put("cliType", command.request.cliType)
+                .put("agentType", command.request.agentType)
+                .put("queue", command.request.queue)
+                .put("guide", command.request.guide)
+        }
+        is RuntimeCommand.CreateSession -> {
+            domain = "session"
+            action = "create"
+            workspaceScoped = true
+            payload = JSONObject()
+                .put("sessionId", command.request.sessionId)
+                .put("turnId", command.request.turnId)
+                .put("machineId", command.request.machineId)
+                .put("projectId", command.request.projectId)
+                .put("agentConfigId", command.request.agentConfigId)
+                .put("text", command.request.text)
+        }
+        is RuntimeCommand.WatchSession -> {
+            domain = "session"
+            action = "watch"
+            workspaceScoped = true
+            payload = JSONObject()
+                .put("sessionId", command.id)
+                .apply {
+                    command.historyStart?.let { put("historyStart", it) }
+                    command.historyAnchorId?.let { put("historyAnchorId", it) }
+                }
+        }
+        is RuntimeCommand.CloseSession -> {
+            domain = "session"
+            action = "close"
+            workspaceScoped = true
+            payload = JSONObject().put("sessionId", command.id)
+        }
+        is RuntimeCommand.StopTurn -> {
+            domain = "session"
+            action = "control_turn"
+            workspaceScoped = true
+            payload = JSONObject()
+                .put("sessionId", command.sessionId)
+                .put("machineId", command.machineId)
+                .put("turnId", command.turnId)
+                .put("action", "stop")
+        }
+        is RuntimeCommand.RespondPermission -> {
+            domain = "session"
+            action = "respond_permission"
+            workspaceScoped = true
+            payload = JSONObject()
+                .put("sessionId", command.sessionId)
+                .put("entryId", command.entryId)
+                .put("itemId", command.itemId)
+                .put("requestId", command.requestId)
+                .put("optionId", command.optionId)
+        }
+        else -> {
+            domain = "extended"
+            action = command.javaClass.simpleName
+            workspaceScoped = true
+            payload = JSONObject().put("commandType", command.javaClass.simpleName)
+        }
+    }
+    val cmdObj = JSONObject()
+        .put("domain", domain)
+        .put("action", action)
+        .put("payload", payload)
+    if (workspaceScoped) {
+        cmdObj.put("workspace_id", scope.workspaceId)
+    }
+    return JSONObject()
+        .put("schemaVersion", RustCloudRuntime.MOBILE_JSON_SCHEMA_VERSION)
+        .put("command", cmdObj)
+        .toString()
+}
+
+internal fun decodeRustRuntimeResult(
+    command: RuntimeCommand,
+    rawReply: String,
+    onWatchSnapshot: (JSONObject) -> Unit = {},
+): RuntimeResult {
+    val envelope = JSONObject(rawReply)
+    val reply = envelope.optJSONObject("reply") ?: JSONObject()
+    val data = reply.optJSONObject("data") ?: reply
+    return when (command) {
+        is RuntimeCommand.SendText -> RuntimeResult.Sent(
+            state = data.optString("state", "sent"),
+            reason = (data.opt("reason") as? String)?.ifBlank { null },
+            rpcAccepted = data.opt("rpcAccepted") as? Boolean,
+        )
+        is RuntimeCommand.StopTurn, is RuntimeCommand.SteerTurn -> RuntimeResult.TurnControlled(
+            state = data.optString("state", "accepted"),
+            reason = (data.opt("reason") as? String)?.ifBlank { null },
+        )
+        is RuntimeCommand.RespondPermission -> RuntimeResult.PermissionAnswered(
+            state = data.optString("state", "accepted"),
+        )
+        is RuntimeCommand.WatchSession -> {
+            if (data.has("snapshot")) {
+                onWatchSnapshot(data.getJSONObject("snapshot"))
+            }
+            RuntimeResult.Accepted
+        }
+        is RuntimeCommand.ListDir -> RuntimeResult.Directory(RuntimeProtocol.directory(data))
+        is RuntimeCommand.WorkspaceChanges -> RuntimeResult.WorkspaceChanges(RuntimeProtocol.workspaceChanges(data))
+        is RuntimeCommand.FileDiff, is RuntimeCommand.TurnDiff -> RuntimeResult.Diff(RuntimeProtocol.diff(data))
+        is RuntimeCommand.ReadFile -> RuntimeResult.File(RuntimeProtocol.file(data, command.path))
+        is RuntimeCommand.ReadFileChunk -> RuntimeResult.FileChunkResult(RuntimeProtocol.fileChunk(data, command.path))
+        else -> RuntimeResult.Accepted
+    }
+}
+
+private val RUST_PERMISSION_DETAIL_CODES = setOf("permission_denied", "forbidden", "unauthorized")
+private val RUST_STALE_DETAIL_CODES = setOf("stale", "context_mismatch", "handle_expired", "invalid_cursor", "cursor_expired")
+private val RUST_TRAILING_TOKEN_REGEX = Regex("""([A-Za-z0-9_]+)\s*$""")
+
+internal fun mapRustClientException(error: Throwable): LodyRuntimeException {
+    if (error is LodyRuntimeException) return error
+    val mobileError = error as? MobileClientException
+    val rawCode = mobileError?.code?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: "rust_runtime_error"
+    val trailingToken = mobileError?.message
+        ?.let { RUST_TRAILING_TOKEN_REGEX.find(it)?.groupValues?.getOrNull(1)?.lowercase() }
+    val resolvedCode = when {
+        rawCode in RUST_PERMISSION_DETAIL_CODES || rawCode in RUST_STALE_DETAIL_CODES -> rawCode
+        trailingToken != null && (trailingToken in RUST_PERMISSION_DETAIL_CODES || trailingToken in RUST_STALE_DETAIL_CODES || trailingToken == "budget_too_small") ->
+            trailingToken
+        else -> rawCode
+    }
+    val category = when {
+        resolvedCode in RUST_PERMISSION_DETAIL_CODES -> RuntimeErrorCategory.AUTH
+        resolvedCode in RUST_STALE_DETAIL_CODES || rawCode == "conflict" -> RuntimeErrorCategory.CANCELLED
+        resolvedCode == "budget_too_small" -> RuntimeErrorCategory.RUNTIME
+        rawCode == "capability_unavailable" || rawCode == "unsupported" -> RuntimeErrorCategory.UNSUPPORTED
+        rawCode == "timeout" || rawCode == "upstream_unavailable" || rawCode == "rate_limited" -> RuntimeErrorCategory.NETWORK
+        else -> RuntimeErrorCategory.RUNTIME
+    }
+    return LodyRuntimeException(RuntimeFault(resolvedCode, category), cause = error)
 }

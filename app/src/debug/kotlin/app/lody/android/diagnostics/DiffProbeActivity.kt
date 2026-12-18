@@ -27,7 +27,7 @@ class DiffProbeActivity : ComponentActivity() {
         setContent {
             LodyTheme {
                 Box(Modifier.fillMaxSize().background(LodyTheme.colors.bgBase)) {
-                    FilesSheet(entryId = "probe", files = Fixtures, loadDiff = { _, path -> diffFor(path) }, onDismiss = {})
+                    FilesSheet(entryId = "probe", files = Fixtures, loadDiff = { _, path, _ -> diffFor(path) }, onDismiss = {})
                 }
             }
         }

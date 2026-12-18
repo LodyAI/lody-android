@@ -23,15 +23,21 @@ import {
 import { encodeFrame } from '../frames';
 import type { CreateSessionResult } from '../contract/methods.ts';
 import { clientFor } from './session';
-import { resolveNewSessionHistoryBackend } from './upstream-roost.js';
+import {
+  machineSupportsE2eeRoostStreams,
+  resolveNewSessionHistoryBackend,
+} from './upstream-roost.js';
+import { managesMachine } from './provider-settings';
 import {
   quotaReason,
   workspaceSessionCount,
   type BillingEntitlement,
 } from './billing';
 import {
+  buildFlockDelta,
+  finishStagedFlockImport,
   nextStagingTimestamp,
-  recordStagedBeforeVersion,
+  recordStagedBeforeGeneration,
   stagingPeerFor,
 } from './flock-stage.ts';
 
@@ -43,7 +49,9 @@ export type CreateSessionArgs = {
   agentConfigId: string;
   userId: string;
   preferRoost?: boolean;
-  /** Forces Loro history backend (required for `.e2ee` workspaces where unencrypted Roost is forbidden). */
+  /** Encrypted workspace flag; Roost requires machine `e2eeRoostStreams` capability. */
+  encrypted?: boolean;
+  /** Forces Loro history backend even when Roost is preferred and supported. */
   forceLoroHistoryBackend?: boolean;
   title: string;
   branch?: string;
@@ -635,6 +643,21 @@ export function creationOptions(
   };
 }
 
+/** Marks each agent this account may refresh on its machine (the new-chat picker's Refresh). */
+export function withManageableAgents(
+  options: CreationOptions,
+  meta: Flock,
+  userId: string | undefined,
+): CreationOptions {
+  return {
+    ...options,
+    agents: options.agents.map((agent) => ({
+      ...agent,
+      manageable: managesMachine(meta, agent.machineId, userId),
+    })),
+  };
+}
+
 const attempted = new Set<string>();
 
 export async function createSession(
@@ -733,6 +756,22 @@ export async function createSession(
       ...(args.useWorktree === true ? { useWorktree: true } : {}),
     };
   }
+  const targetMachineMeta = machineMeta(replica.flock, agent.machineId) as
+    { protocolCapabilities?: Record<string, number> } | undefined;
+  let historyBackend: 'loro' | 'roost';
+  if (args.forceLoroHistoryBackend) {
+    historyBackend = 'loro';
+  } else if (
+    args.encrypted &&
+    args.preferRoost &&
+    !machineSupportsE2eeRoostStreams(targetMachineMeta)
+  ) {
+    historyBackend = 'loro';
+  } else {
+    historyBackend = resolveNewSessionHistoryBackend(targetMachineMeta, {
+      preferred: args.preferRoost ? 'roost' : 'loro',
+    });
+  }
   const tab = args.tabContext;
   const meta = {
     id: args.sessionId,
@@ -741,14 +780,7 @@ export async function createSession(
     title: args.title.trim(),
     titleSource: 'draft',
     status: { type: 'idle' },
-    historyBackend: args.forceLoroHistoryBackend
-      ? 'loro'
-      : resolveNewSessionHistoryBackend(
-          machineMeta(replica.flock, agent.machineId) as {
-            protocolCapabilities?: Record<string, number>;
-          },
-          { preferred: args.preferRoost ? 'roost' : 'loro' },
-        ),
+    historyBackend,
     isArchived: false,
     ...(orderKey && !tab ? { orderKey } : {}),
     createdAt: new Date().toISOString(),
@@ -820,7 +852,10 @@ export async function createSession(
   write.set(['e', room], true, now);
   write.set(['m', room], meta, now);
   write.commit();
-  const update = write.exportJson();
+  const update = buildFlockDelta(write, [
+    ['e', room],
+    ['m', room],
+  ]);
   attempted.add(args.sessionId);
   try {
     const result = await replica.client.append({
@@ -830,8 +865,9 @@ export async function createSession(
       },
     });
     if (!result.ok) throw new Error(result.result.code);
-    recordStagedBeforeVersion(replica.flock);
+    const before = recordStagedBeforeGeneration(replica.flock);
     replica.flock.importJson(update);
+    finishStagedFlockImport(replica.flock, before);
     return { state: 'created', session };
   } catch {
     // A lost ACK can still mean durable metadata. Keep the ID; never replay creation.

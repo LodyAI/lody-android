@@ -237,32 +237,64 @@ class ChatRepository(
         owner.use(scope) { (it.execute(RuntimeCommand.ItemDetail(sessionId, entryId, itemId)) as RuntimeResult.Detail).value }
 
     /** A changed file's diff for one turn, read from the session's computer; safe to retry. */
-    suspend fun turnDiff(scope: RuntimeScope, sessionId: String, entryId: String, path: String): FileDiff = try {
-        val value = owner.use(scope) { (it.execute(RuntimeCommand.TurnDiff(sessionId, entryId, path)) as RuntimeResult.Diff).value }
+    suspend fun turnDiff(
+        scope: RuntimeScope,
+        sessionId: String,
+        entryId: String,
+        path: String,
+        cursor: String? = null,
+    ): FileDiff = try {
+        val value = owner.use(scope) {
+            (it.execute(RuntimeCommand.TurnDiff(sessionId, entryId, path, cursor)) as RuntimeResult.Diff).value
+        }
         value.unavailable?.let { logDiffFailure(sessionId, path, it) }
         value
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (error: Exception) { logDiffFailure(sessionId, path, null, error); throw error }
 
     /** Every file the working tree changed, read from the session's computer; safe to retry. */
-    suspend fun workspaceChanges(scope: RuntimeScope, sessionId: String, diffScope: DiffScope): WorkspaceChanges = try {
-        val value = owner.use(scope) { (it.execute(RuntimeCommand.WorkspaceChanges(sessionId, diffScope)) as RuntimeResult.WorkspaceChanges).value }
+    suspend fun workspaceChanges(
+        scope: RuntimeScope,
+        sessionId: String,
+        diffScope: DiffScope,
+        cursor: String? = null,
+        limit: Int? = null,
+    ): WorkspaceChanges = try {
+        val value = owner.use(scope) {
+            (it.execute(RuntimeCommand.WorkspaceChanges(sessionId, diffScope, cursor, limit)) as RuntimeResult.WorkspaceChanges).value
+        }
         if (value is WorkspaceChanges.Unavailable) logDiffFailure(sessionId, null, value.reason)
         value
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (error: Exception) { logDiffFailure(sessionId, null, null, error); throw error }
 
     /** One changed file's current diff against its base, read from the session's computer; safe to retry. */
-    suspend fun fileDiff(scope: RuntimeScope, sessionId: String, path: String, diffScope: DiffScope): FileDiff = try {
-        val value = owner.use(scope) { (it.execute(RuntimeCommand.FileDiff(sessionId, path, diffScope)) as RuntimeResult.Diff).value }
+    suspend fun fileDiff(
+        scope: RuntimeScope,
+        sessionId: String,
+        path: String,
+        diffScope: DiffScope,
+        cursor: String? = null,
+    ): FileDiff = try {
+        val value = owner.use(scope) {
+            (it.execute(RuntimeCommand.FileDiff(sessionId, path, diffScope, cursor)) as RuntimeResult.Diff).value
+        }
         value.unavailable?.let { logDiffFailure(sessionId, path, it) }
         value
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (error: Exception) { logDiffFailure(sessionId, path, null, error); throw error }
 
     /** One folder of the session's local project ("" is the project root); a read, safe to retry. */
-    suspend fun listDir(scope: RuntimeScope, sessionId: String, relativePath: String): DirectoryListing =
-        owner.use(scope) { (it.execute(RuntimeCommand.ListDir(sessionId, relativePath)) as RuntimeResult.Directory).value }
+    suspend fun listDir(
+        scope: RuntimeScope,
+        sessionId: String,
+        relativePath: String,
+        cursor: String? = null,
+        limit: Int? = null,
+    ): DirectoryListing =
+        owner.use(scope) {
+            (it.execute(RuntimeCommand.ListDir(sessionId, relativePath, cursor, limit)) as RuntimeResult.Directory).value
+        }
 
     /** One file's contents from the session's computer; a read, safe to retry. */
     suspend fun readFile(scope: RuntimeScope, sessionId: String, path: String): FileContent =

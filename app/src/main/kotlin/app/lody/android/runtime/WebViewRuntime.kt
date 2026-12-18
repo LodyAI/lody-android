@@ -386,19 +386,19 @@ open class WebViewRuntime internal constructor(
             RuntimeResult.Detail(RuntimeProtocol.detail(value as JSONObject))
         }
         is RuntimeCommand.TurnDiff -> {
-            val value = call("turnDiff", JSONArray().put(command.sessionId).put(command.entryId).put(command.path), CommandDeadline.FILE_READ)
+            val value = call("turnDiff", turnDiffArgs(command.sessionId, command.entryId, command.path, command.cursor), CommandDeadline.FILE_READ)
             RuntimeResult.Diff(RuntimeProtocol.diff(value as JSONObject))
         }
         is RuntimeCommand.WorkspaceChanges -> {
-            val value = call("workspaceChanges", workspaceChangesArgs(command.sessionId, command.scope), CommandDeadline.FILE_READ)
+            val value = call("workspaceChanges", workspaceChangesArgs(command.sessionId, command.scope, command.cursor, command.limit), CommandDeadline.FILE_READ)
             RuntimeResult.WorkspaceChanges(RuntimeProtocol.workspaceChanges(value as JSONObject))
         }
         is RuntimeCommand.FileDiff -> {
-            val value = call("fileDiff", fileDiffArgs(command.sessionId, command.path, command.scope), CommandDeadline.FILE_READ)
+            val value = call("fileDiff", fileDiffArgs(command.sessionId, command.path, command.scope, command.cursor), CommandDeadline.FILE_READ)
             RuntimeResult.Diff(RuntimeProtocol.diff(value as JSONObject))
         }
         is RuntimeCommand.ListDir -> {
-            val value = call("listDir", JSONArray().put(command.sessionId).put(command.relativePath), CommandDeadline.FILE_READ)
+            val value = call("listDir", listDirArgs(command.sessionId, command.relativePath, command.cursor, command.limit), CommandDeadline.FILE_READ)
             try { RuntimeResult.Directory(RuntimeProtocol.directory(value as JSONObject)) }
             catch (_: Exception) { throw RuntimeException(runtimeFault("invalid_directory")) }
         }
@@ -478,13 +478,57 @@ open class WebViewRuntime internal constructor(
     }
 }
 
+private fun pagingOptionsJson(cursor: String?, limit: Int?): JSONObject? {
+    val trimmedCursor = cursor?.trim()?.takeIf { it.isNotEmpty() }
+    val clampedLimit = CodeCollabPaging.clampLimit(limit)
+    if (trimmedCursor == null && clampedLimit == null) return null
+    return JSONObject().apply {
+        trimmedCursor?.let { put("cursor", it) }
+        clampedLimit?.let { put("limit", it) }
+    }
+}
+
 /** `workspaceChanges` arguments; [DiffScope.Branch] sends no `scope` so older machines keep their default. */
-internal fun workspaceChangesArgs(sessionId: String, scope: DiffScope?): JSONArray =
-    JSONArray().put(sessionId).apply { scope?.wire?.let { put(it) } }
+internal fun workspaceChangesArgs(
+    sessionId: String,
+    scope: DiffScope?,
+    cursor: String? = null,
+    limit: Int? = null,
+): JSONArray = JSONArray().put(sessionId).apply {
+    scope?.wire?.let { put(it) }
+    pagingOptionsJson(cursor, limit)?.let { put(it) }
+}
 
 /** `fileDiff` arguments; [DiffScope.Branch] sends no `scope` so older machines keep their default. */
-internal fun fileDiffArgs(sessionId: String, path: String, scope: DiffScope?): JSONArray =
-    JSONArray().put(sessionId).put(path).apply { scope?.wire?.let { put(it) } }
+internal fun fileDiffArgs(
+    sessionId: String,
+    path: String,
+    scope: DiffScope?,
+    cursor: String? = null,
+): JSONArray = JSONArray().put(sessionId).put(path).apply {
+    scope?.wire?.let { put(it) }
+    pagingOptionsJson(cursor, null)?.let { put(it) }
+}
+
+/** `turnDiff` arguments with optional paging cursor. */
+internal fun turnDiffArgs(
+    sessionId: String,
+    entryId: String,
+    path: String,
+    cursor: String? = null,
+): JSONArray = JSONArray().put(sessionId).put(entryId).put(path).apply {
+    pagingOptionsJson(cursor, null)?.let { put(it) }
+}
+
+/** `listDir` arguments with optional paging cursor and limit. */
+internal fun listDirArgs(
+    sessionId: String,
+    relativePath: String,
+    cursor: String? = null,
+    limit: Int? = null,
+): JSONArray = JSONArray().put(sessionId).put(relativePath).apply {
+    pagingOptionsJson(cursor, limit)?.let { put(it) }
+}
 
 /** Wire JSON payload for `sendText`: omits [FieldUpdate.Inherit] fields so upstream keeps `composerBaseline`. */
 internal fun encodeSendTextPayload(request: SendTextRequest, billing: JSONObject? = null): JSONObject =

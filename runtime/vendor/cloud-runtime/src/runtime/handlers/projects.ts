@@ -1,5 +1,5 @@
 import { projectRows } from '../../protocol/catalog.ts';
-import { creationOptions } from '../create-session';
+import { creationOptions, withManageableAgents } from '../create-session';
 import { createCapabilityRefresh } from '../capability-refresh';
 import { machineRpc } from '../machine-rpc';
 import {
@@ -93,13 +93,17 @@ export function registerProjects(ctx: RuntimeContext) {
       state.unhealthy.has('meta')
     )
       throw new Error('metadata_not_ready');
-    const options = creationOptions(
-      args.projectId,
-      state.metaReplica.flock,
-      new Map(
-        [...state.machineReplicas].filter(([id]) => !state.unhealthy.has(id)),
+    const options = withManageableAgents(
+      creationOptions(
+        args.projectId,
+        state.metaReplica.flock,
+        new Map(
+          [...state.machineReplicas].filter(([id]) => !state.unhealthy.has(id)),
+        ),
+        refreshMissing.rows(state.workspace),
       ),
-      refreshMissing.rows(state.workspace),
+      state.metaReplica.flock,
+      state.userId,
     );
     if (args.includeOffline) return options;
     const available = availableCreationOptions(options, state.presence);
@@ -287,7 +291,10 @@ export function registerProjects(ctx: RuntimeContext) {
             signal,
           );
           if (machineReplicas.get(machineId) === flock) {
-            state.catalogs.set(machineId, projectRows(flock.scan(), machineId));
+            state.catalogs.set(
+              machineId,
+              projectRows(flock.scan({ includeRaw: false }), machineId),
+            );
             ctx.publish();
           }
           const { alreadyRegistered, ...project } = registered;
@@ -326,17 +333,23 @@ export function registerProjects(ctx: RuntimeContext) {
     return runProjectSettings(args, {
       meta: replica.flock,
       machineFlocks: machines,
-      workspaceMode: state.workspaceMode,
       workspaceReplica: () => state.workspaceReplica,
+      workspaceMode: state.workspaceMode,
       grant: scopedWorkspaceGrant(ctx, args.workspaceId, args.userId),
       checkScope,
       onStreamDiscovered: () => ctx.refreshWorkspace(),
-      onWorkspaceWritten: (written, created) => {
+      onWorkspaceWritten: (written, created, delta) => {
         const live = state.workspaceReplica;
         if (created || live?.missing) {
           ctx.refreshWorkspace();
-        } else if (live && live.synced && !live.missing) {
-          live.flock.importFile(written.exportFile());
+        } else if (
+          live &&
+          live.synced &&
+          !live.missing &&
+          live.flock !== written
+        ) {
+          if (delta) live.flock.importJson(delta);
+          else live.flock.merge(written);
         }
         channel.emit('mcpCatalogChanged', {});
       },

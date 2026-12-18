@@ -32,13 +32,14 @@ const idlePresence=()=>({state:'unknown',onlineMachineIds:[]});
 const source=await readFile(new URL('../vendor/cloud-runtime/src/runtime/index.ts',import.meta.url),'utf8');
 // Module constants the extracted functions read: the live workspace Flock read (pin sections)
 // shares the catalog watcher under this key and never gates the catalog.
-const MODULE_CONSTANTS="var WORKSPACE_STREAM='@wf:workspace';\n";
+const MODULE_CONSTANTS="var WORKSPACE_STREAM='@wf:workspace';\nvar createStreamsPayloadProtectionResolver=()=>undefined;\nvar e2eeSession={isWorkspaceEncrypted:()=>false,getStatus:()=>({state:'plaintext'})};\nvar bumpFlockGeneration=()=>{};\nvar streamsWebSocketFor=()=>({});\nvar recordMetaBundle=()=>{};\n";
 
 // Execute the production watcher with deterministic transport windows.
 async function runWatcher({snapshot=1024, updates=0, initialReady=true, reads=[], fallback=snapshot, mode='meta', metadata, offset='1'}={}) {
  const {transform}=await import('esbuild');
  const start=source.indexOf('function watch(');
- const js=(await transform(source.slice(start,source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
+ const end=source.indexOf('\nconst deviceNotes',start);
+ const js=(await transform(source.slice(start,end!==-1?end:source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
  const events=[],watchers=new Map(),catalogs=new Map(), replicas=new Map(), machineCatalogVersions=new Map();
  let bootstraps=0,index=0,finish;
  const done=new Promise(resolve=>{finish=resolve;});
@@ -110,7 +111,8 @@ async function reconnectingCatalog(t) {
  t.mock.timers.enable({apis:['setTimeout']});
  const {transform}=await import('esbuild');
  const start=source.indexOf('function watch(');
- const js=(await transform(source.slice(start,source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
+ const end=source.indexOf('\nconst deviceNotes',start);
+ const js=(await transform(source.slice(start,end!==-1?end:source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
  const server=new Flock('server');server.set(['title'],'Before',1);
  const snapshot=server.exportFile(), version=server.version();
  server.set(['title'],'After',2);
@@ -295,7 +297,8 @@ test('queued machine bootstraps cannot block metadata, cancellation or healthy m
  const {projectRows}=await import('../vendor/cloud-runtime/src/protocol/catalog.ts');
  const {transform}=await import('esbuild');
  const start=source.indexOf('function watch(');
- const js=(await transform(source.slice(start,source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
+ const end=source.indexOf('\nconst deviceNotes',start);
+ const js=(await transform(source.slice(start,end!==-1?end:source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
  const watchers=new Map(), catalogs=new Map(), machineReplicas=new Map(), unhealthy=new Set(), pending=new Map(), events=[];
  const context={
   catalogImportCheckpoint:()=>async()=>{},importCatalogUpdates,readCatalogRefresh,acquireCatalogBootstrap:catalogBootstrapSlots(2),
@@ -379,7 +382,8 @@ test('caught-up live frames stay healthy across idle long-polls while multi-page
  const {encodeFrame}=await import('../vendor/cloud-runtime/src/frames.ts');
  const {transform}=await import('esbuild');
  const start=source.indexOf('function watch(');
- const js=(await transform(source.slice(start,source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
+ const end=source.indexOf('\nconst deviceNotes',start);
+ const js=(await transform(source.slice(start,end!==-1?end:source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
  const server=new Flock('live-meta');
  server.set(['e','session-s1'],true,1);
  server.set(['m','session-s1'],{id:'s1',title:'First'},1);
@@ -443,7 +447,8 @@ test('caught-up live frames stay healthy across idle long-polls while multi-page
 test('caught-up catalog updates arrive over the gated WebSocket without long-poll',async t=>{
  const {transform}=await import('esbuild');
  const start=source.indexOf('function watch(');
- const js=(await transform(source.slice(start,source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
+ const end=source.indexOf('\nconst deviceNotes',start);
+ const js=(await transform(source.slice(start,end!==-1?end:source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
  const server=new Flock('server');server.set(['title'],'Before',1);
  const snapshot=server.exportFile(), version=server.version();
  server.set(['title'],'After',2);
@@ -502,7 +507,8 @@ test('LoroRepo meta watcher absorbs transient errors during grace window and coa
  t.mock.timers.enable({apis:['setTimeout']});
  const {transform}=await import('esbuild');
  const start=source.indexOf('function watch(');
- const js=(await transform(source.slice(start,source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
+ const end=source.indexOf('\nconst deviceNotes',start);
+ const js=(await transform(source.slice(start,end!==-1?end:source.indexOf('\nconst ctx',start)),{loader:'ts',format:'cjs'})).code.replace(/^/,MODULE_CONSTANTS);
  const flock=new Flock('repo-meta');
  flock.set(['e','session-s1'],true,1);
  flock.set(['m','session-s1'],{id:'s1',title:'First'},1);

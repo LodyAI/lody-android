@@ -44,10 +44,17 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.SegmentedButton
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import app.lody.android.designsystem.LodyGlassCapsuleButton
+import app.lody.android.runtime.CodeCollabCoverage
+import app.lody.android.runtime.CodeCollabPaging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -928,16 +935,23 @@ private data class ChangedFile(val path: String, val added: Int? = null, val rem
 internal fun FilesSheet(
     entryId: String,
     files: List<app.lody.android.runtime.FileChange>,
-    loadDiff: (suspend (entryId: String, path: String) -> app.lody.android.runtime.FileDiff)?,
+    loadDiff: (suspend (entryId: String, path: String, cursor: String?) -> app.lody.android.runtime.FileDiff)?,
     onDismiss: () -> Unit,
+    sessionKey: String = "",
 ) {
     val mapped = files.map { ChangedFile(it.path, it.added, it.removed) }
-    val diffLoader: (suspend (String) -> app.lody.android.runtime.FileDiff)? = loadDiff?.let { loader -> { path: String -> loader(entryId, path) } }
+    val diffLoader: (suspend (String, String?) -> app.lody.android.runtime.FileDiff)? =
+        loadDiff?.let { loader -> { path: String, cursor: String? -> loader(entryId, path, cursor) } }
     app.lody.android.home.LodyAdaptiveSheet(
         onDismiss = onDismiss,
         style = app.lody.android.home.LodySheetStyle.EdgeToEdge,
     ) { contentModifier ->
-        ChangedFilesContent(mapped, diffLoader, contentModifier)
+        ChangedFilesContent(
+            files = mapped,
+            loadDiff = diffLoader,
+            modifier = contentModifier,
+            sessionKey = "$sessionKey:turn:$entryId",
+        )
     }
 }
 
@@ -948,25 +962,125 @@ internal fun FilesSheet(
  */
 @Composable
 internal fun WorkspaceChangesSheet(
-    loadChanges: suspend () -> app.lody.android.runtime.WorkspaceChanges,
-    loadDiff: suspend (path: String) -> app.lody.android.runtime.FileDiff,
+    loadChanges: suspend (cursor: String?, limit: Int?) -> app.lody.android.runtime.WorkspaceChanges,
+    loadDiff: suspend (path: String, cursor: String?) -> app.lody.android.runtime.FileDiff,
     onDismiss: () -> Unit,
     /** The HEAD-against-worktree comparison (`仅未提交`), whose empty list is a real answer. */
     uncommitted: Boolean = false,
     /** A list the caller already loaded for this scope; reused instead of a second request. */
     initial: app.lody.android.runtime.WorkspaceChanges.Ready? = null,
+    sessionKey: String = "",
 ) {
     val colors = LodyTheme.colors
-    var diffOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    val loaded = rememberAutoRefresh<List<ChangedFile>, String?>(
-        initial = initial?.let { changes -> changes.files.map { ChangedFile(it.path, it.added, it.removed) } },
-        onError = { AutoRefreshOutcome.Failed(null, retryable = it.isRetryableRead()) },
+    val scopeKey = "$sessionKey:${if (uncommitted) "uncommitted" else "branch"}"
+    val coroutineScope = rememberCoroutineScope()
+    var diffOpen by androidx.compose.runtime.remember(scopeKey) { androidx.compose.runtime.mutableStateOf(false) }
+    var pageGeneration by remember(scopeKey) { mutableIntStateOf(if (initial != null) 1 else 0) }
+    var pagedState by remember(scopeKey) {
+        mutableStateOf(
+            initial?.let { changes ->
+                PagedListReducer.initial(
+                    scopeKey = scopeKey,
+                    generation = 1,
+                    items = changes.files.map { ChangedFile(it.path, it.added, it.removed) },
+                    nextCursor = changes.nextCursor,
+                    coverage = changes.coverage,
+                    truncated = changes.truncated,
+                )
+            },
+        )
+    }
+    var loadMoreJob by remember(scopeKey) { mutableStateOf<Job?>(null) }
+    DisposableEffect(scopeKey) {
+        onDispose { loadMoreJob?.cancel(); loadMoreJob = null }
+    }
+    val loaded = rememberAutoRefresh<PagedListState<ChangedFile>, String?>(
+        scopeKey,
+        initial = pagedState,
+        onError = { failure ->
+            when {
+                isPermissionDeniedCodeCollabFailure(failure) ->
+                    AutoRefreshOutcome.Failed("permission_denied", retryable = false)
+                isStaleCodeCollabFailure(failure) ->
+                    AutoRefreshOutcome.Failed("stale", retryable = false)
+                else -> AutoRefreshOutcome.Failed(null, retryable = failure.isRetryableRead())
+            }
+        },
     ) {
-        when (val changes = loadChanges()) {
-            is app.lody.android.runtime.WorkspaceChanges.Ready ->
-                AutoRefreshOutcome.Ready(changes.files.map { ChangedFile(it.path, it.added, it.removed) })
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        when (val changes = loadChanges(null, CodeCollabPaging.DEFAULT_LIMIT)) {
+            is app.lody.android.runtime.WorkspaceChanges.Ready -> {
+                pageGeneration += 1
+                val fresh = PagedListReducer.initial(
+                    scopeKey = scopeKey,
+                    generation = pageGeneration,
+                    items = changes.files.map { ChangedFile(it.path, it.added, it.removed) },
+                    nextCursor = changes.nextCursor,
+                    coverage = changes.coverage,
+                    truncated = changes.truncated,
+                )
+                pagedState = fresh
+                AutoRefreshOutcome.Ready(fresh)
+            }
             is app.lody.android.runtime.WorkspaceChanges.Unavailable ->
                 AutoRefreshOutcome.Failed(changes.reason, retryable = workspaceUnavailableRetryable(changes.reason))
+        }
+    }
+    fun loadMore() {
+        val current = pagedState ?: return
+        val generation = current.generation
+        val (started, cursor) = PagedListReducer.beginLoadMore(current, scopeKey, generation)
+        if (cursor == null) return
+        pagedState = started
+        loadMoreJob?.cancel()
+        loadMoreJob = coroutineScope.launch {
+            try {
+                when (val next = loadChanges(cursor, CodeCollabPaging.DEFAULT_LIMIT)) {
+                    is app.lody.android.runtime.WorkspaceChanges.Ready -> {
+                        pagedState = pagedState?.let { latest ->
+                            PagedListReducer.applyNextPage(
+                                state = latest,
+                                expectedScopeKey = scopeKey,
+                                expectedGeneration = generation,
+                                requestedCursor = cursor,
+                                pageItems = next.files.map { ChangedFile(it.path, it.added, it.removed) },
+                                nextCursor = next.nextCursor,
+                                coverage = next.coverage,
+                                truncated = next.truncated,
+                                keySelector = { it.path },
+                            )
+                        }
+                    }
+                    is app.lody.android.runtime.WorkspaceChanges.Unavailable -> {
+                        val loadError = when {
+                            isPermissionDeniedCodeCollabReason(next.reason) -> LoadMoreError.PermissionDenied
+                            isStaleCodeCollabReason(next.reason) -> LoadMoreError.Stale
+                            else -> LoadMoreError.Failed(
+                                workspaceUnavailableMessage(next.reason),
+                                retryable = workspaceUnavailableRetryable(next.reason),
+                            )
+                        }
+                        pagedState = pagedState?.let { latest ->
+                            PagedListReducer.failLoadMore(latest, scopeKey, generation, cursor, loadError)
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                val loadError = when {
+                    isPermissionDeniedCodeCollabFailure(error) -> LoadMoreError.PermissionDenied
+                    isStaleCodeCollabFailure(error) -> LoadMoreError.Stale
+                    else -> LoadMoreError.Failed(
+                        R.string.code_collab_load_more_failed,
+                        retryable = error.isRetryableRead(),
+                    )
+                }
+                pagedState = pagedState?.let { latest ->
+                    PagedListReducer.failLoadMore(latest, scopeKey, generation, cursor, loadError)
+                }
+            }
         }
     }
     app.lody.android.home.LodyAdaptiveSheet(
@@ -989,24 +1103,57 @@ internal fun WorkspaceChangesSheet(
                         style = LodyTheme.typography.subhead, color = colors.textSecondary,
                     )
                 }
-                is AutoRefreshState.Ready -> if (uncommitted && current.value.isEmpty()) {
-                    Text(
-                        stringResource(R.string.chat_diff_no_uncommitted_changes),
-                        style = LodyTheme.typography.subhead, color = colors.textSecondary,
-                        modifier = Modifier.fillMaxSize().padding(top = SheetHeaderRowHeight)
-                            .padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg),
-                    )
-                } else ChangedFilesContent(
-                    current.value,
-                    loadDiff,
-                    Modifier.fillMaxSize(),
-                    listTopPadding = SheetHeaderRowHeight,
-                ) { diffOpen = it }
+                is AutoRefreshState.Ready -> {
+                    val active = pagedState?.takeIf { it.scopeKey == scopeKey } ?: current.value
+                    if (active.loadMoreError is LoadMoreError.PermissionDenied) {
+                        Text(
+                            stringResource(R.string.chat_diff_permission_denied),
+                            style = LodyTheme.typography.subhead, color = colors.textSecondary,
+                            modifier = Modifier.fillMaxSize().padding(top = SheetHeaderRowHeight)
+                                .padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg),
+                        )
+                    } else if (uncommitted && active.items.isEmpty() && !active.hasMore) {
+                        Text(
+                            stringResource(R.string.chat_diff_no_uncommitted_changes),
+                            style = LodyTheme.typography.subhead, color = colors.textSecondary,
+                            modifier = Modifier.fillMaxSize().padding(top = SheetHeaderRowHeight)
+                                .padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg),
+                        )
+                    } else ChangedFilesContent(
+                        files = active.items,
+                        loadDiff = loadDiff,
+                        modifier = Modifier.fillMaxSize(),
+                        listTopPadding = SheetHeaderRowHeight,
+                        totalsComplete = !active.isPartial,
+                        sessionKey = scopeKey,
+                        pagingFooter = {
+                            CodeCollabPagingFooter(
+                                hasMore = active.hasMore,
+                                loadingMore = active.loadingMore,
+                                loadMoreError = active.loadMoreError,
+                                statusCaption = if (active.isLimited) R.string.code_collab_list_limited else null,
+                                staleMessage = R.string.code_collab_list_stale,
+                                onLoadMore = ::loadMore,
+                                onReload = {
+                                    loadMoreJob?.cancel()
+                                    loadMoreJob = null
+                                    diffOpen = false
+                                    loaded.refresh()
+                                },
+                            )
+                        },
+                    ) { diffOpen = it }
+                }
             }
             if (!diffOpen) WorkspaceSheetHeader(
                 title = stringResource(if (uncommitted) R.string.workspace_changes_title_uncommitted else R.string.workspace_changes_title),
                 refreshEnabled = loaded.state !is AutoRefreshState.Loading,
-                onRefresh = { diffOpen = false; loaded.refresh() },
+                onRefresh = {
+                    loadMoreJob?.cancel()
+                    loadMoreJob = null
+                    diffOpen = false
+                    loaded.refresh()
+                },
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         }
@@ -1068,15 +1215,18 @@ private fun WorkspaceRefreshButton(enabled: Boolean, onClick: () -> Unit) {
 @Composable
 private fun ChangedFilesContent(
     files: List<ChangedFile>,
-    loadDiff: (suspend (path: String) -> app.lody.android.runtime.FileDiff)?,
+    loadDiff: (suspend (path: String, cursor: String?) -> app.lody.android.runtime.FileDiff)?,
     modifier: Modifier = Modifier,
     /** What the sheet's floating title covers; 0 when the sheet has no title over the list. */
     listTopPadding: Dp = 0.dp,
+    totalsComplete: Boolean = true,
+    sessionKey: String = "",
+    pagingFooter: (@Composable () -> Unit)? = null,
     onDiffShown: (Boolean) -> Unit = {},
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    var shown by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var shown by androidx.compose.runtime.saveable.rememberSaveable(sessionKey) { androidx.compose.runtime.mutableStateOf<String?>(null) }
     androidx.activity.compose.BackHandler(enabled = shown != null) { shown = null }
     val showingDiff = loadDiff != null && shown?.let { path -> files.any { it.path == path } } == true
     androidx.compose.runtime.LaunchedEffect(showingDiff) { onDiffShown(showingDiff) }
@@ -1092,10 +1242,10 @@ private fun ChangedFilesContent(
     ) { path ->
         val file = path?.let { wanted -> files.firstOrNull { it.path == wanted } }
         if (file != null && loadDiff != null) {
-            DiffPage(file.path, file.added, file.removed, loadDiff) { shown = null }
+            DiffPage(file.path, file.added, file.removed, loadDiff, sessionKey) { shown = null }
             return@AnimatedContent
         }
-        val totalsKnown = files.isNotEmpty() && files.all { it.added != null && it.removed != null }
+        val totalsKnown = totalsComplete && files.isNotEmpty() && files.all { it.added != null && it.removed != null }
         val filesListState = rememberLazyListState()
         androidx.compose.foundation.lazy.LazyColumn(
             Modifier.fillMaxSize().lodyVerticalScrollbar(filesListState, topPadding = listTopPadding),
@@ -1145,6 +1295,9 @@ private fun ChangedFilesContent(
                     }
                 }
             }
+            if (pagingFooter != null) {
+                item(key = "paging-footer") { pagingFooter() }
+            }
             item(key = "nav-inset") { NavigationBarSpacer() }
         }    }
 }
@@ -1168,7 +1321,8 @@ private fun DiffPage(
     path: String,
     added: Int?,
     removed: Int?,
-    loadDiff: suspend (path: String) -> app.lody.android.runtime.FileDiff,
+    loadDiff: suspend (path: String, cursor: String?) -> app.lody.android.runtime.FileDiff,
+    sessionKey: String = "",
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1177,11 +1331,29 @@ private fun DiffPage(
     val code = type.footnote.copy(fontFamily = type.code.fontFamily)
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    val diffScopeKey = "$sessionKey:$path"
+    var pageGeneration by remember(diffScopeKey) { mutableIntStateOf(0) }
+    var pagedDiff by remember(diffScopeKey) { mutableStateOf<PagedDiffState?>(null) }
+    var computedResult by remember(diffScopeKey) { mutableStateOf<LineDiff.Result?>(null) }
+    var loadMoreJob by remember(diffScopeKey) { mutableStateOf<Job?>(null) }
+    DisposableEffect(diffScopeKey) {
+        onDispose { loadMoreJob?.cancel(); loadMoreJob = null }
+    }
     val loaded = rememberAutoRefresh<DiffContent, String?>(
-        path,
-        onError = { AutoRefreshOutcome.Failed(null, retryable = it.isRetryableRead()) },
+        diffScopeKey,
+        onError = { failure ->
+            when {
+                isPermissionDeniedCodeCollabFailure(failure) ->
+                    AutoRefreshOutcome.Failed("permission_denied", retryable = false)
+                isStaleCodeCollabFailure(failure) ->
+                    AutoRefreshOutcome.Failed("stale", retryable = false)
+                else -> AutoRefreshOutcome.Failed(null, retryable = failure.isRetryableRead())
+            }
+        },
     ) {
-        val diff = loadDiff(path)
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        val diff = loadDiff(path, null)
         val counts = if (diff.added != null && diff.removed != null) diff.added to diff.removed else null
         val before = diff.oldText
         val after = diff.newText
@@ -1192,19 +1364,102 @@ private fun DiffPage(
             before == null || after == null -> AutoRefreshOutcome.Ready(DiffContent.Binary(counts))
             else -> {
                 val result = withContext(Dispatchers.Default) { LineDiff.compute(before, after) }
-                AutoRefreshOutcome.Ready(if (result.tooLarge) DiffContent.TooLarge(counts) else DiffContent.Ready(diff, result, counts))
+                if (result.tooLarge) {
+                    pagedDiff = null
+                    computedResult = null
+                    AutoRefreshOutcome.Ready(DiffContent.TooLarge(counts))
+                } else {
+                    pageGeneration += 1
+                    val initialState = PagedDiffReducer.initial(diffScopeKey, pageGeneration, diff)
+                    pagedDiff = initialState
+                    computedResult = result
+                    AutoRefreshOutcome.Ready(DiffContent.Ready(initialState.diff, result, counts))
+                }
+            }
+        }
+    }
+    fun loadMoreWindow() {
+        val current = pagedDiff ?: return
+        val generation = current.generation
+        val (started, cursor) = PagedDiffReducer.beginLoadMore(current, diffScopeKey, generation)
+        if (cursor == null) return
+        pagedDiff = started
+        loadMoreJob?.cancel()
+        loadMoreJob = scope.launch {
+            try {
+                val nextWindow = loadDiff(path, cursor)
+                val updated = pagedDiff?.let { latest ->
+                    PagedDiffReducer.applyNextWindow(latest, diffScopeKey, generation, cursor, nextWindow)
+                } ?: return@launch
+                if (updated.loadMoreError == null && updated.diff.oldText != null && updated.diff.newText != null) {
+                    val recomputed = withContext(Dispatchers.Default) {
+                        LineDiff.compute(updated.diff.oldText, updated.diff.newText)
+                    }
+                    if (pagedDiff?.scopeKey == diffScopeKey && pagedDiff?.generation == generation) {
+                        if (recomputed.tooLarge) {
+                            pagedDiff = updated.copy(
+                                diff = updated.diff.copy(
+                                    nextCursor = null,
+                                    coverage = CodeCollabCoverage.Limited,
+                                    truncated = true,
+                                ),
+                                loadMoreError = LoadMoreError.Failed(R.string.chat_diff_too_large, retryable = false),
+                            )
+                        } else {
+                            pagedDiff = updated
+                            computedResult = recomputed
+                        }
+                    }
+                } else {
+                    if (updated.loadMoreError is LoadMoreError.PermissionDenied) {
+                        computedResult = null
+                    }
+                    pagedDiff = updated
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                val loadError = when {
+                    isPermissionDeniedCodeCollabFailure(error) -> LoadMoreError.PermissionDenied
+                    isStaleCodeCollabFailure(error) -> LoadMoreError.Stale
+                    else -> LoadMoreError.Failed(
+                        R.string.code_collab_diff_load_more_failed,
+                        retryable = error.isRetryableRead(),
+                    )
+                }
+                if (loadError is LoadMoreError.PermissionDenied) {
+                    computedResult = null
+                }
+                pagedDiff = pagedDiff?.let { latest ->
+                    PagedDiffReducer.failLoadMore(latest, diffScopeKey, generation, cursor, loadError)
+                }
             }
         }
     }
     var style by remember { mutableStateOf(DiffPreferences.style(context)) }
     var wrap by remember { mutableStateOf(DiffPreferences.wrap(context)) }
     var menuOpen by remember { mutableStateOf(false) }
-    var previewing by rememberSaveable(path) { mutableStateOf(false) }
+    var previewing by rememberSaveable(diffScopeKey) { mutableStateOf(false) }
     BackHandler(enabled = previewing) { previewing = false }
     val loadedContent = (loaded.state as? AutoRefreshState.Ready)?.value
     val ready = loadedContent as? DiffContent.Ready
-    val loadedCounts = loadedContent?.counts
-    val previewText = ready?.diff?.newText
+    val activePaged = pagedDiff?.takeIf { it.scopeKey == diffScopeKey }
+    val revoked = activePaged?.loadMoreError is LoadMoreError.PermissionDenied
+    val activeDiff = if (revoked) null else (activePaged?.diff ?: ready?.diff)
+    val activeResult = if (revoked) null else (computedResult?.takeIf { activePaged != null } ?: ready?.result)
+    val loadedCounts = if (revoked) null else (activeDiff?.let { d ->
+        if (d.added != null && d.removed != null) d.added to d.removed else null
+    } ?: loadedContent?.counts)
+    val canUseFullDiff = isCompleteDiffForFullActions(
+        diff = activeDiff,
+        loadMoreError = activePaged?.loadMoreError,
+        loadingMore = activePaged?.loadingMore == true,
+    )
+    LaunchedEffect(canUseFullDiff) {
+        if (!canUseFullDiff && previewing) previewing = false
+    }
+    val previewText = if (canUseFullDiff) activeDiff?.newText else null
+    val patchOldText = if (canUseFullDiff) activeDiff?.oldText else null
     if (previewing && previewText != null) {
         FilePreviewPage(path, previewText) { previewing = false }
         return
@@ -1217,7 +1472,7 @@ private fun DiffPage(
         clipboard.setText(AnnotatedString(value))
         android.widget.Toast.makeText(context, R.string.chat_diff_copied, android.widget.Toast.LENGTH_SHORT).show()
     }
-    val base = when (ready?.diff?.base) {
+    val base = when (activeDiff?.base) {
         "turn" -> stringResource(R.string.chat_diff_base_turn)
         "current" -> stringResource(R.string.chat_diff_base_current)
         else -> null
@@ -1239,6 +1494,12 @@ private fun DiffPage(
                         stringResource(diffUnavailableMessage(current.error)),
                         style = type.subhead, color = colors.textSecondary,
                     )
+                    if (isStaleCodeCollabReason(current.error)) {
+                        LodyGlassCapsuleButton(
+                            text = stringResource(R.string.code_collab_reload),
+                            onClick = { loaded.refresh() },
+                        )
+                    }
                 }
                 is AutoRefreshState.Ready -> when (val content = current.value) {
                     is DiffContent.Binary, is DiffContent.TooLarge -> Text(
@@ -1246,11 +1507,44 @@ private fun DiffPage(
                         style = type.subhead, color = colors.textSecondary,
                         modifier = Modifier.padding(top = SheetHeaderRowHeight).padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg),
                     )
-                    is DiffContent.Ready -> ReadyDiff(content.result, style, wrap, code, SheetHeaderRowHeight)
+                    is DiffContent.Ready -> if (revoked) {
+                        Text(
+                            stringResource(R.string.chat_diff_permission_denied),
+                            style = type.subhead, color = colors.textSecondary,
+                            modifier = Modifier.padding(top = SheetHeaderRowHeight).padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg),
+                        )
+                    } else {
+                        val diffStatusCaption = when {
+                            activePaged?.isLimited == true -> R.string.code_collab_diff_limited
+                            activePaged?.isPartial == true -> R.string.code_collab_diff_partial
+                            else -> null
+                        }
+                        val diffFooter: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? =
+                            if (activePaged != null && (activePaged.hasMore || activePaged.loadingMore || activePaged.loadMoreError != null || diffStatusCaption != null)) {
+                                {
+                                    item(key = "diff-paging-footer") {
+                                        CodeCollabPagingFooter(
+                                            hasMore = activePaged.hasMore,
+                                            loadingMore = activePaged.loadingMore,
+                                            loadMoreError = activePaged.loadMoreError,
+                                            statusCaption = diffStatusCaption,
+                                            staleMessage = R.string.code_collab_diff_stale,
+                                            onLoadMore = ::loadMoreWindow,
+                                            onReload = {
+                                                loadMoreJob?.cancel()
+                                                loadMoreJob = null
+                                                loaded.refresh()
+                                            },
+                                        )
+                                    }
+                                }
+                            } else null
+                        ReadyDiff(activeResult ?: content.result, style, wrap, code, SheetHeaderRowHeight, diffFooter)
+                    }
                 }
             }
         }
-        if (ready != null) {
+        if (ready != null && !revoked) {
             // Fade the code out under the floating controls, as iOS `LodyEdgeFade` does.
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(DiffControlsInset)
@@ -1269,19 +1563,19 @@ private fun DiffPage(
             removed = removed,
             loadedCounts = loadedCounts,
             base = base,
-            canCopy = previewText != null,
-            canCopyPatch = previewText != null && ready?.diff?.oldText != null,
+            canCopy = canUseFullDiff,
+            canCopyPatch = canUseFullDiff,
             onCopy = ::copy,
             onCopyContents = { previewText?.let(::copy) },
             onCopyPatch = {
-                val oldText = ready?.diff?.oldText
+                val oldText = patchOldText
                 val newText = previewText
                 if (oldText != null && newText != null) scope.launch {
                     val patch = withContext(Dispatchers.Default) { UnifiedPatch.make(path, oldText, newText) }
                     copy(patch)
                 }
             },
-            onPreview = { previewing = true },
+            onPreview = { if (canUseFullDiff) previewing = true },
             onBack = onBack,
             menuOpen = menuOpen,
             onMenuOpenChange = { menuOpen = it },
@@ -1503,7 +1797,14 @@ private fun RowScope.Segment(
 
 /** Wrapped rows fill the viewport; source-width rows scroll horizontally (iOS `DiffDocumentView`). */
 @Composable
-private fun ReadyDiff(result: LineDiff.Result, style: DiffStyle, wrap: Boolean, code: TextStyle, topInset: Dp = 0.dp) {
+private fun ReadyDiff(
+    result: LineDiff.Result,
+    style: DiffStyle,
+    wrap: Boolean,
+    code: TextStyle,
+    topInset: Dp = 0.dp,
+    footer: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
+) {
     val longLineHint = stringResource(R.string.chat_diff_line_too_long)
     if (wrap) {
         val listState = rememberLazyListState()
@@ -1514,6 +1815,7 @@ private fun ReadyDiff(result: LineDiff.Result, style: DiffStyle, wrap: Boolean, 
                 contentPadding = PaddingValues(top = topInset, bottom = DiffControlsInset),
             ) {
                 diffRows(result, style, code, wrap = true)
+                footer?.invoke(this)
             }
         }
         return
@@ -1551,6 +1853,7 @@ private fun ReadyDiff(result: LineDiff.Result, style: DiffStyle, wrap: Boolean, 
                         contentPadding = PaddingValues(top = topInset, bottom = DiffControlsInset),
                     ) {
                         diffRows(result, style, code, wrap = false, split = SplitScroll(offset))
+                        footer?.invoke(this)
                     }
                 }
                 // The split runs the full height, so the empty space below a one-line diff still scrolls.
@@ -1586,6 +1889,7 @@ private fun ReadyDiff(result: LineDiff.Result, style: DiffStyle, wrap: Boolean, 
                         contentPadding = PaddingValues(top = topInset, bottom = DiffControlsInset),
                     ) {
                         diffRows(result, style, code, wrap = false)
+                        footer?.invoke(this)
                     }
                 }
             }

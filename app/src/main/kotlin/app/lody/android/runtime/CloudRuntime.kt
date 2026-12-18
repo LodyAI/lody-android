@@ -132,16 +132,36 @@ sealed interface RuntimeCommand {
     /** One step's detail from the watched session (command, output, diff). Read only. */
     data class ItemDetail(val sessionId: String, val entryId: String, val itemId: String) : RuntimeCommand
     /** One changed file's diff for one turn, from the session's computer. Read only. */
-    data class TurnDiff(val sessionId: String, val entryId: String, val path: String) : RuntimeCommand
+    data class TurnDiff(
+        val sessionId: String,
+        val entryId: String,
+        val path: String,
+        val cursor: String? = null,
+    ) : RuntimeCommand
     /** Every file the working tree changed, from the session's computer (upstream `workspaceChanges`). Read only. */
-    data class WorkspaceChanges(val sessionId: String, val scope: DiffScope? = null) : RuntimeCommand
+    data class WorkspaceChanges(
+        val sessionId: String,
+        val scope: DiffScope? = null,
+        val cursor: String? = null,
+        val limit: Int? = null,
+    ) : RuntimeCommand
     /** One changed file's current diff against its base (upstream `fileDiff`). Read only. */
-    data class FileDiff(val sessionId: String, val path: String, val scope: DiffScope? = null) : RuntimeCommand
+    data class FileDiff(
+        val sessionId: String,
+        val path: String,
+        val scope: DiffScope? = null,
+        val cursor: String? = null,
+    ) : RuntimeCommand
     /**
      * One folder of the session's local project ([relativePath] from the project root, "" for the
      * root), from the session's computer (upstream `listDir`). Read only.
      */
-    data class ListDir(val sessionId: String, val relativePath: String) : RuntimeCommand
+    data class ListDir(
+        val sessionId: String,
+        val relativePath: String,
+        val cursor: String? = null,
+        val limit: Int? = null,
+    ) : RuntimeCommand
     /** One file's contents (upstream `readFile`, at most 5 MiB), from the session's computer. Read only. */
     data class ReadFile(val sessionId: String, val path: String) : RuntimeCommand
     /** One 512 KiB range of a computer file (upstream `readFileChunk`, up to 100 MiB on paid plans). Read only. */
@@ -346,6 +366,12 @@ data class RuntimeFault(val code: String, val category: RuntimeErrorCategory) {
             "not_found",
             "session_not_found",
             "unsupported_protocol",
+            "stale",
+            "context_mismatch",
+            "handle_expired",
+            "invalid_cursor",
+            "cursor_expired",
+            "budget_too_small",
         )
     }
 }
@@ -417,7 +443,7 @@ sealed interface ForkSessionResult {
     data class Rejected(val reason: ForkRejectReason) : ForkSessionResult
     data object Unknown : ForkSessionResult
 }
-class RuntimeException(val fault: RuntimeFault) : Exception(fault.code), RetryableReadFailure {
+class RuntimeException(val fault: RuntimeFault, cause: Throwable? = null) : Exception(fault.code, cause), RetryableReadFailure {
     override val readRetryable: Boolean get() = fault.readRetryable
 }
 
@@ -1250,9 +1276,45 @@ data class WorkspaceChange(
     val kind: String? = null,
 )
 
+/** Completeness of a paged Code Collab response (`listDir`, `workspaceChanges`, `fileDiff`, `turnDiff`). */
+enum class CodeCollabCoverage(val wire: String) {
+    Complete("complete"),
+    Partial("partial"),
+    Limited("limited");
+
+    companion object {
+        fun fromWire(value: String?): CodeCollabCoverage? = when (value) {
+            "complete" -> Complete
+            "partial" -> Partial
+            "limited" -> Limited
+            else -> null
+        }
+    }
+}
+
+/** Shared paging bounds for Code Collab v3 native bridge calls. */
+object CodeCollabPaging {
+    const val DEFAULT_LIMIT = 64
+    const val MAX_LIMIT = 128
+
+    fun clampLimit(limit: Int?): Int? = limit?.coerceIn(1, MAX_LIMIT)
+}
+
 /** The working tree's changed files, or why the computer could not list them (upstream `workspaceChanges`). */
 sealed interface WorkspaceChanges {
-    data class Ready(val files: List<WorkspaceChange>) : WorkspaceChanges
+    data class Ready(
+        val files: List<WorkspaceChange>,
+        val nextCursor: String? = null,
+        val coverage: CodeCollabCoverage? = null,
+        val truncated: Boolean = false,
+    ) : WorkspaceChanges {
+        val hasMore: Boolean get() = !nextCursor.isNullOrEmpty()
+        val isLimited: Boolean get() = when (coverage) {
+            CodeCollabCoverage.Limited -> true
+            CodeCollabCoverage.Complete, CodeCollabCoverage.Partial -> false
+            null -> truncated && !hasMore
+        }
+    }
     data class Unavailable(val reason: String) : WorkspaceChanges
 }
 
@@ -1272,10 +1334,32 @@ data class FileDiff(
     val base: String? = null,
     /** The computer refused a side as `too_large`; it is text, but not enough was sent to diff. */
     val tooLarge: Boolean = false,
-)
+    val nextCursor: String? = null,
+    val coverage: CodeCollabCoverage? = null,
+    val truncated: Boolean = false,
+) {
+    val hasMore: Boolean get() = !nextCursor.isNullOrEmpty()
+    val isLimited: Boolean get() = when (coverage) {
+        CodeCollabCoverage.Limited -> true
+        CodeCollabCoverage.Complete, CodeCollabCoverage.Partial -> false
+        null -> truncated && !hasMore
+    }
+}
 
 /** One folder of a local project (upstream `DirectoryListing`): folders first, then files, by name. */
-data class DirectoryListing(val entries: List<DirectoryEntry>, val truncated: Boolean)
+data class DirectoryListing(
+    val entries: List<DirectoryEntry>,
+    val truncated: Boolean,
+    val nextCursor: String? = null,
+    val coverage: CodeCollabCoverage? = null,
+) {
+    val hasMore: Boolean get() = !nextCursor.isNullOrEmpty()
+    val isLimited: Boolean get() = when (coverage) {
+        CodeCollabCoverage.Limited -> true
+        CodeCollabCoverage.Complete, CodeCollabCoverage.Partial -> false
+        null -> truncated && !hasMore
+    }
+}
 data class DirectoryEntry(val name: String, val directory: Boolean)
 
 /** One file read from the session's computer (upstream `FileContent`). */

@@ -58,6 +58,22 @@ export const E2eeCustodyParams = z
       accountId: z.string().min(1),
       workspaceId: z.string().min(1).optional(),
     }),
+    // Replaces the push-notification subkeys the Notification Service Extension holds for one
+    // workspace (an empty list removes them). Subkeys only open notification frames.
+    z.object({
+      operation: z.literal('syncNotificationKeys'),
+      accountId: z.string().min(1),
+      workspaceId: z.string().min(1),
+      genesisHash: z.string().length(64),
+      keys: z
+        .array(
+          z.object({
+            epoch: z.number().int().nonnegative(),
+            keyBase64: z.string().min(1),
+          }),
+        )
+        .max(8),
+    }),
   ])
   .meta({ id: 'E2eeCustodyParams' });
 export type E2eeCustodyParams = z.input<typeof E2eeCustodyParams>;
@@ -239,6 +255,7 @@ export const E2eePairStartParams = z
     workspaceId: z.string().min(1).optional(),
     pairingCode: z.string().optional(),
     deviceLabel: z.string().optional(),
+    attemptId: z.string().min(1).optional(),
   })
   .meta({ id: 'E2eePairStartParams' });
 
@@ -275,7 +292,9 @@ export const E2eePairPollResult = z
 
 export const E2eePairApproveParams = z
   .object({
-    pairingSessionId: z.string().min(1),
+    pairingSessionId: z.string().min(1).optional(),
+    pairingCode: z.string().min(1).optional(),
+    attemptId: z.string().min(1).optional(),
     workspaceId: z.string().min(1).optional(),
     /** `false` declines a request, or withdraws the one this device sent. */
     approve: z.boolean(),
@@ -293,24 +312,32 @@ export const E2eePairApproveResult = z
 
 export const E2eeMachineOfferParams = z
   .object({
-    operation: z.enum(['create', 'poll', 'cancel']),
+    operation: z.enum(['create', 'poll', 'approve', 'cancel']),
     workspaceId: z.string().min(1),
     offerId: z.string().min(1).optional(),
+    machineId: z.string().min(1).optional(),
+    ttlMs: z.number().int().positive().optional(),
     label: z.string().optional(),
     deploymentUrl: z.string().optional(),
     ingressUrl: z.string().optional(),
+    confirmationSummary: z.string().optional(),
+    machineLocation: z.string().optional(),
   })
   .meta({ id: 'E2eeMachineOfferParams' });
 
 export const E2eeMachineOfferResult = z
   .object({
+    status: z.string().min(1),
     offerId: z.string().optional(),
     cliCommand: z.string().optional(),
+    offer: z.string().optional(),
+    expiresAt: z.number().optional(),
     claimSecret: z.string().optional(),
-    status: z.string().min(1),
     machineId: z.string().optional(),
     machineName: z.string().optional(),
     autoApproved: z.boolean().optional(),
+    confirmationSummary: z.string().optional(),
+    machineLocation: z.string().optional(),
   })
   .meta({ id: 'E2eeMachineOfferResult' });
 
@@ -400,6 +427,13 @@ export const E2eeDeviceSummary = z
     isCurrent: z.boolean(),
     revoked: z.boolean(),
     safetyNumber: z.string().min(1),
+    /**
+     * `label` came from a note in the encrypted workspace, which another member or device
+     * may have written: show it as unverified. Absent for this device's own facts and for IDs.
+     */
+    labelFromNote: z.boolean().optional(),
+    /** When an approving device recorded the approval, Unix milliseconds. Never inferred. */
+    approvedAt: z.number().int().positive().optional(),
   })
   .meta({ id: 'E2eeDeviceSummary' });
 
@@ -548,7 +582,9 @@ export const E2eeRecoveryResult = z
     ok: z.boolean(),
     workspaceId: z.string().optional(),
     genesisHash: z.string().optional(),
+    vaultId: z.string().optional(),
     bundleJson: z.string().optional(),
+    recoveryFileB64: z.string().optional(),
     fileName: z.string().optional(),
     summary: z.string().optional(),
     errorCode: z.string().optional(),

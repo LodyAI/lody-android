@@ -10,7 +10,13 @@ import {
   splitMessageQuotes,
   type MessageQuoteSpan,
 } from '../protocol/message-quotes.ts';
-import { LoroDoc, LoroMap, LoroList, LoroText } from 'loro-crdt/base64';
+import {
+  LoroDoc,
+  LoroMap,
+  LoroList,
+  LoroText,
+  type VersionVector,
+} from 'loro-crdt/base64';
 import { StreamsClient } from '@loro-dev/streams-client';
 import { decompress } from 'fzstd';
 import { decodeFrames, encodeFrame } from '../frames';
@@ -35,9 +41,9 @@ import { applyReasoningEffortOption } from '../protocol/config-options.ts';
 import type { SteerReceipt } from './execution';
 import { machineRpc, prepareRpcReply, type RpcReply } from './machine-rpc';
 import { getE2eeRpcSession } from './e2ee-rpc.ts';
+import { ContractError } from './channel.ts';
 import {
   createUpstreamRoostHistory,
-  E2EE_ROOST_UNSUPPORTED_CODE,
   type MobileRoostGrant,
   type RoostWindow,
 } from './upstream-roost-history';
@@ -46,6 +52,7 @@ import {
   HistoryEntryWriteSchema,
   parseHistoryWrite,
   RoostCloudHistoryRequestError,
+  RoostLocalReadOnlyError,
   type RoostHistorySyncState,
   type RoostTurn,
 } from './upstream-roost.js';
@@ -112,6 +119,9 @@ export type SessionTarget =
       accountId?: string | null;
       machineId: string;
       protocolSupported?: boolean;
+      e2eeRoostSupported?: boolean;
+      encrypted?: boolean;
+      workspaceReadOnly?: boolean;
       latestUserMsgId?: string;
       isArchived?: boolean;
       isCurrent?: () => boolean;
@@ -144,6 +154,7 @@ type PendingRoostDispatch = {
     userId: string;
     timestamp: string;
     inputConfig: Record<string, unknown>;
+    e2eeIntent?: string;
   };
 };
 type SessionState = {
@@ -342,6 +353,115 @@ function noticeStateSuffix(
     h2 = Math.imul(h2 ^ ch, 0x85ebca6b) >>> 0;
   }
   return `notice-${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+const TERMINAL_ROOST_E2EE_CODES = new Set([
+  'e2ee_upgrade_required',
+  'e2ee_device_revoked',
+  'e2ee_member_removed',
+  'e2ee_member_revoked',
+  'e2ee_credential_revoked',
+  'e2ee_workspace_locked',
+  'e2ee_content_bucket_unavailable',
+  'e2ee_mode_mismatch',
+  'e2ee_downgrade_refused',
+  'e2ee_replica_db_name_required',
+  'e2ee_storage_corrupt',
+  'e2ee_storage_delete_pending',
+  'invalid_roost_session_id',
+  'wrong_payload_kind',
+  'plaintext_forbidden',
+  'invalid_envelope',
+  'unsupported-content-version',
+  'unsupported-document-epoch',
+  'unsupported-streams-context',
+  'unsupported-streams-header',
+  'invalid-streams-aad',
+  'invalid-content-frame',
+  'invalid-content-resource',
+  'invalid-content-purpose',
+  'content-too-large',
+  'invalid-streams-model',
+  'bad-content-signature',
+  'content-authentication-failed',
+  'commitment-mismatch',
+  'content-context-mismatch',
+  'content-scope-mismatch',
+  'content-signer-mismatch',
+  'invalid-signer-device',
+  'invalid-content-additional-data',
+  'invalid-content-nonce',
+  'invalid-content-ciphertext',
+  'invalid-snapshot-offset',
+]);
+
+function extractRoostErrorCode(error: unknown): string | undefined {
+  if (error instanceof ContractError) {
+    return error.code;
+  }
+  if (error instanceof Error && TERMINAL_ROOST_E2EE_CODES.has(error.message)) {
+    return error.message;
+  }
+  if (
+    error &&
+    typeof error === 'object' &&
+    'code' in error &&
+    typeof (error as { code?: unknown }).code === 'string'
+  ) {
+    const code = (error as { code: string }).code;
+    if (code.length > 0) return code;
+  }
+  return undefined;
+}
+
+function isRoostTerminalError(error: unknown): boolean {
+  const code = extractRoostErrorCode(error);
+  return code !== undefined && TERMINAL_ROOST_E2EE_CODES.has(code);
+}
+
+function isRoostReadOnlyError(error: unknown): boolean {
+  if (error instanceof RoostLocalReadOnlyError) return true;
+  return error instanceof RoostCloudHistoryRequestError && error.status === 403;
+}
+
+function isLocallyReadOnlyRoost(state: SessionState): boolean {
+  const roostTarget = currentRoostTarget(state);
+  if (roostTarget?.workspaceReadOnly === true) return true;
+  const e2eeSession = getE2eeRpcSession();
+  const isEncrypted = Boolean(
+    roostTarget?.encrypted ||
+    e2eeSession?.isWorkspaceEncrypted(state.workspace),
+  );
+  if (isEncrypted && e2eeSession) {
+    return !e2eeSession.canWriteWorkspace(state.workspace);
+  }
+  return false;
+}
+
+function isControlReceiptReadOnlyError(error: unknown): boolean {
+  if (error instanceof Error && error.message === 'forbidden') return true;
+  if (error && typeof error === 'object') {
+    const tagged = error as { _tag?: unknown; name?: unknown; code?: unknown };
+    if (
+      (tagged._tag === 'ContentError' || tagged.name === 'ContentError') &&
+      tagged.code === 'unauthorized'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function e2eeHaltCodeForWorkspace(workspaceId: string): string | undefined {
+  const e2eeSession = getE2eeRpcSession();
+  if (!e2eeSession || !e2eeSession.isWorkspaceEncrypted(workspaceId)) {
+    return undefined;
+  }
+  const status = e2eeSession.getStatus(workspaceId).state;
+  if (status === 'unlocked') return undefined;
+  if (status === 'revoked') return 'e2ee_device_revoked';
+  if (status === 'upgrade_required') return 'e2ee_upgrade_required';
+  return 'e2ee_workspace_locked';
 }
 
 function roostRequestFailureReason(
@@ -622,6 +742,7 @@ async function drainPendingRoostDispatches(state: SessionState) {
                 userId: rpc.userId,
                 timestamp: rpc.timestamp,
                 inputConfig: rpc.inputConfig,
+                ...(rpc.e2eeIntent ? { e2eeIntent: rpc.e2eeIntent } : {}),
               },
               () => sessionGrant(state),
               AbortSignal.any([
@@ -680,29 +801,29 @@ async function persistRoostControlReceipt(
   ) {
     return;
   }
-  const before = state.doc.version();
-  const staged = forkStagedSessionDoc(state.doc);
-  let update: Uint8Array;
-  try {
-    staged.getMap('humanInputReceipts').set(turnId, { userId: trimmed });
-    if (steerTargetId) {
-      staged
-        .getMap('lodySteerLinks')
-        .set(turnId, { targetId: steerTargetId, mode: 'native' });
-    }
-    staged.commit();
-    update = staged.export({ mode: 'update', from: before });
-  } finally {
-    staged.free();
-  }
-  const saved = await state.client.append({
-    part: {
-      contentType: 'application/octet-stream',
-      body: encodeFrame(update),
+  await stageSessionDocWrite(
+    state.doc,
+    async ({ staged, before, markAppending, markCommitted }) => {
+      staged.getMap('humanInputReceipts').set(turnId, { userId: trimmed });
+      if (steerTargetId) {
+        staged
+          .getMap('lodySteerLinks')
+          .set(turnId, { targetId: steerTargetId, mode: 'native' });
+      }
+      staged.commit();
+      const update = staged.export({ mode: 'update', from: before });
+      markAppending();
+      const saved = await state.client.append({
+        part: {
+          contentType: 'application/octet-stream',
+          body: encodeFrame(update),
+        },
+      });
+      if (!saved.ok) throw new Error(saved.result.code);
+      state.doc.import(update);
+      markCommitted();
     },
-  });
-  if (!saved.ok) throw new Error(saved.result.code);
-  state.doc.import(update);
+  );
   persistSessionDocIfManaged(state);
 }
 
@@ -772,11 +893,169 @@ const sessionGrant = async (state: SessionState) => {
   if (!targetIsCurrent(state)) throw new Error('workspace_changed');
   return grant;
 };
-function forkStagedSessionDoc(doc: LoroDoc): LoroDoc {
-  const frontiers = doc.oplogFrontiers();
-  if (frontiers.length === 0) return doc.fork();
-  const snapshot = doc.export({ mode: 'shallow-snapshot', frontiers });
-  return LoroDoc.fromSnapshot(snapshot);
+type StagedSessionDocState = {
+  peerId: bigint;
+  staged: LoroDoc | undefined;
+  queue: Promise<void>;
+  active: boolean;
+  disposed: boolean;
+};
+
+const stagedSessionDocs = new WeakMap<LoroDoc, StagedSessionDocState>();
+
+function randomSessionStagingPeerId(excludePeerId: string): bigint {
+  const words = new Uint32Array(2);
+  for (;;) {
+    crypto.getRandomValues(words);
+    const id = (BigInt(words[0]!) << 32n) | BigInt(words[1]!);
+    if (id !== 0n && id.toString() !== excludePeerId) return id;
+  }
+}
+
+function buildFreshStagedSessionDoc(live: LoroDoc, peerId: bigint): LoroDoc {
+  const frontiers = live.oplogFrontiers();
+  const staged =
+    frontiers.length === 0
+      ? new LoroDoc()
+      : LoroDoc.fromSnapshot(
+          live.export({ mode: 'shallow-snapshot', frontiers }),
+        );
+  staged.setPeerId(peerId);
+  return staged;
+}
+
+function getStagedSessionDocState(live: LoroDoc): StagedSessionDocState {
+  let entry = stagedSessionDocs.get(live);
+  if (!entry || entry.disposed) {
+    entry = {
+      peerId: randomSessionStagingPeerId(live.peerIdStr),
+      staged: undefined,
+      queue: Promise.resolve(),
+      active: false,
+      disposed: false,
+    };
+    stagedSessionDocs.set(live, entry);
+  }
+  return entry;
+}
+
+function syncStagedSessionDoc(
+  live: LoroDoc,
+  entry: StagedSessionDocState,
+): LoroDoc {
+  if (!entry.staged) {
+    entry.staged = buildFreshStagedSessionDoc(live, entry.peerId);
+    return entry.staged;
+  }
+  try {
+    const delta = live.export({
+      mode: 'update',
+      from: entry.staged.version(),
+    });
+    if (delta.length > 0) {
+      const status = entry.staged.import(delta);
+      if (status.pending && status.pending.size > 0) {
+        throw new Error('staged_pending');
+      }
+    }
+    return entry.staged;
+  } catch {
+    entry.staged.free();
+    entry.staged = buildFreshStagedSessionDoc(live, entry.peerId);
+    return entry.staged;
+  }
+}
+
+function invalidateStagedSessionDoc(
+  live: LoroDoc,
+  entry: StagedSessionDocState,
+  rotatePeer: boolean,
+): void {
+  if (entry.staged) {
+    entry.staged.free();
+    entry.staged = undefined;
+  }
+  if (rotatePeer) {
+    entry.peerId = randomSessionStagingPeerId(live.peerIdStr);
+  }
+}
+
+export function disposeStagedSessionDoc(live: LoroDoc): void {
+  const entry = stagedSessionDocs.get(live);
+  if (!entry) return;
+  entry.disposed = true;
+  stagedSessionDocs.delete(live);
+  if (!entry.active && entry.staged) {
+    entry.staged.free();
+    entry.staged = undefined;
+  }
+}
+
+/**
+ * Stages a LoroDoc mutation on a reusable per-doc shallow replica with one
+ * stable staging peer ID. Steady-state writes sync only O(delta) from `live`
+ * instead of cloning the full document on every send/edit/queue op, and never
+ * dirty `live` before server ACK. If an append fails or throws ambiguously,
+ * the staged replica is discarded and its staging peer ID is rotated so a lost
+ * ACK can never collide with a subsequent write.
+ */
+export function stageSessionDocWrite<T>(
+  live: LoroDoc,
+  work: (ctx: {
+    staged: LoroDoc;
+    before: VersionVector;
+    markAppending: () => void;
+    markCommitted: () => void;
+  }) => Promise<T>,
+): Promise<T> {
+  const entry = getStagedSessionDocState(live);
+  const run = entry.queue
+    .catch(() => {})
+    .then(async () => {
+      entry.active = true;
+      let appending = false;
+      let committed = false;
+      let staged: LoroDoc | undefined;
+      let opCountBefore = 0;
+      let pendingBefore = 0;
+      try {
+        staged = syncStagedSessionDoc(live, entry);
+        opCountBefore = staged.opCount();
+        pendingBefore = staged.getPendingTxnLength();
+        const before = live.version();
+        return await work({
+          staged,
+          before,
+          markAppending: () => {
+            appending = true;
+          },
+          markCommitted: () => {
+            committed = true;
+          },
+        });
+      } finally {
+        entry.active = false;
+        if (entry.disposed) {
+          if (entry.staged) {
+            entry.staged.free();
+            entry.staged = undefined;
+          }
+        } else if (!committed && staged) {
+          const mutated =
+            staged.opCount() !== opCountBefore ||
+            staged.getPendingTxnLength() !== pendingBefore;
+          if (appending || mutated) {
+            invalidateStagedSessionDoc(live, entry, appending);
+          }
+        }
+      }
+    });
+  const tail = run.then(
+    () => {},
+    () => {},
+  );
+  entry.queue = tail;
+  return run;
 }
 
 function releaseOwnedDoc(state: SessionState): void {
@@ -793,9 +1072,13 @@ function releaseOwnedDoc(state: SessionState): void {
       current.workspace === state.workspace &&
       (!current.repo || current.repo === state.repo)
     ) {
-      if (current.doc !== state.doc) disposeProjection(state.doc);
+      if (current.doc !== state.doc) {
+        disposeStagedSessionDoc(state.doc);
+        disposeProjection(state.doc);
+      }
       return;
     }
+    disposeStagedSessionDoc(state.doc);
     disposeProjection(state.doc);
     // Repo owns the LoroDoc instance: never call doc.free(); unload via repo
     // so persisted state flushes cleanly and cached room state drops without UAF.
@@ -806,6 +1089,7 @@ function releaseOwnedDoc(state: SessionState): void {
       if (unloads.get(state.id) === unload) unloads.delete(state.id);
     });
   } else {
+    disposeStagedSessionDoc(state.doc);
     disposeProjection(state.doc);
     state.doc.free();
   }
@@ -1032,7 +1316,7 @@ async function syncRemoteSessionDoc(
   state: SessionState,
   signal: AbortSignal,
   check: () => void,
-): Promise<LoroDoc> {
+): Promise<{ doc: LoroDoc; owned: boolean }> {
   const slice = createImportSlice(signal);
   // Repo-owned sessions sync the live repo-owned doc in place so we never pass
   // a different LoroDoc instance into the live room (which would tear down the
@@ -1052,7 +1336,7 @@ async function syncRemoteSessionDoc(
     );
     check();
     if (synced.ok) {
-      return state.doc.fork();
+      return { doc: state.doc, owned: false };
     }
     const err = synced.error as
       | { streamsCode?: string; code?: string; retryAfterMs?: number }
@@ -1068,56 +1352,57 @@ async function syncRemoteSessionDoc(
     state.ready &&
     state.syncedOffset !== undefined;
   if (canCatchUp) {
-    const incremental = state.doc.fork();
-    try {
-      let offset = state.syncedOffset!;
-      let cursor = state.syncedCursor;
-      let upToDate = false;
-      let size = 0;
-      let fallback = false;
-      for (let pages = 0; !upToDate; pages++) {
-        if (pages >= 100) throw new Error('session_limit');
-        check();
-        const next = await state.client.readOnce({ offset, cursor, signal });
-        check();
-        if (!next.ok) {
-          if (
-            [
-              'invalid_cursor',
-              'offset_out_of_range',
-              'not_found',
-              'gone',
-            ].includes(next.result.code)
-          ) {
-            fallback = true;
-            break;
-          }
-          throw new Error(next.result.code);
-        }
-        if (next.result.closed) throw new Error('stream_closed');
-        if (next.result.payload) {
-          size += next.result.payload.body.length;
-          if (size > 32 * 1024 * 1024) throw new Error('session_limit');
-          const frames = decodeFrames(next.result.payload.body);
-          for (let i = 0; i < frames.length; i += 1) {
-            if (i > 0 && slice.shouldYield()) {
-              await slice.yieldNow();
-              check();
-            }
-            incremental.import(frames[i]);
-          }
-        }
-        if (next.result.nextOffset === offset && !next.result.upToDate) {
+    let offset = state.syncedOffset!;
+    let cursor = state.syncedCursor;
+    let upToDate = false;
+    let size = 0;
+    let fallback = false;
+    const bufferedFrames: Uint8Array[] = [];
+    for (let pages = 0; !upToDate; pages++) {
+      if (pages >= 100) throw new Error('session_limit');
+      check();
+      const next = await state.client.readOnce({ offset, cursor, signal });
+      check();
+      if (!next.ok) {
+        if (
+          [
+            'invalid_cursor',
+            'offset_out_of_range',
+            'not_found',
+            'gone',
+          ].includes(next.result.code)
+        ) {
           fallback = true;
           break;
         }
-        ({ nextOffset: offset, cursor, upToDate } = next.result);
+        throw new Error(next.result.code);
       }
-      if (!fallback) return incremental;
-      incremental.free();
-    } catch (error) {
-      incremental.free();
-      throw error;
+      if (next.result.closed) throw new Error('stream_closed');
+      if (next.result.payload) {
+        size += next.result.payload.body.length;
+        if (size > 32 * 1024 * 1024) throw new Error('session_limit');
+        for (const frame of decodeFrames(next.result.payload.body)) {
+          bufferedFrames.push(frame);
+        }
+      }
+      if (next.result.nextOffset === offset && !next.result.upToDate) {
+        fallback = true;
+        break;
+      }
+      ({ nextOffset: offset, cursor, upToDate } = next.result);
+    }
+    if (!fallback) {
+      for (let i = 0; i < bufferedFrames.length; i += 1) {
+        if (i > 0 && slice.shouldYield()) {
+          await slice.yieldNow();
+          check();
+        }
+        state.doc.import(bufferedFrames[i]!);
+      }
+      state.syncedOffset = offset;
+      state.syncedCursor = cursor;
+      if (bufferedFrames.length > 0) scheduleEmit(state, state.status);
+      return { doc: state.doc, owned: false };
     }
   }
   const remote = new LoroDoc();
@@ -1168,7 +1453,7 @@ async function syncRemoteSessionDoc(
         throw new Error('stalled_cursor');
       ({ nextOffset: offset, cursor, upToDate } = next.result);
     }
-    return remote;
+    return { doc: remote, owned: true };
   } catch (error) {
     remote.free();
     throw error;
@@ -1177,6 +1462,7 @@ async function syncRemoteSessionDoc(
 
 function mergeConfirmedRemote(state: SessionState, remote: LoroDoc) {
   if (sessions.get(state.id) !== state || !targetIsCurrent(state)) return;
+  if (remote === state.doc) return;
   const delta = remote.export({ mode: 'update', from: state.doc.version() });
   if (delta.length) {
     state.doc.import(delta);
@@ -1267,9 +1553,13 @@ async function recoverRoostInput(
   // Check control stream mq for queued Roost sends before declaring not_saved.
   const releaseDoc = holdDoc(state);
   try {
-    const remote = await syncRemoteSessionDoc(state, signal, () => {
-      check();
-    });
+    const { doc: remote, owned } = await syncRemoteSessionDoc(
+      state,
+      signal,
+      () => {
+        check();
+      },
+    );
     try {
       const currentAfterSync = check();
       if (currentAfterSync.missingHistory) {
@@ -1294,7 +1584,7 @@ async function recoverRoostInput(
         return { state: 'queued' };
       }
     } finally {
-      remote.free();
+      if (owned) remote.free();
     }
   } finally {
     releaseDoc();
@@ -1348,9 +1638,13 @@ async function recoverLoroInput(
   };
   const releaseDoc = holdDoc(state);
   try {
-    const remote = await syncRemoteSessionDoc(state, syncSignal, () => {
-      check(syncSignal);
-    });
+    const { doc: remote, owned } = await syncRemoteSessionDoc(
+      state,
+      syncSignal,
+      () => {
+        check(syncSignal);
+      },
+    );
     try {
       const latestMeta = check(syncSignal);
       if (latestMeta.missingHistory) {
@@ -1509,7 +1803,7 @@ async function recoverLoroInput(
         throw error ?? markError ?? new Error('dispatch_unconfirmed');
       }
     } finally {
-      remote.free();
+      if (owned) remote.free();
     }
   } finally {
     releaseDoc();
@@ -1687,17 +1981,13 @@ export function traceSessionResume() {
   });
 }
 function signalOf(state: SessionState, status: string) {
-  const history = historyList(state);
-  let finished = 0;
-  for (let i = 0; i < history.length; i++) {
-    const entry = history.get(i);
-    if (
-      (entry instanceof LoroMap
-        ? entry.get('finished')
-        : (entry as any)?.finished) === true
-    )
-      finished++;
-  }
+  // This runs before coalescing, including on every streamed text delta.
+  const finished = state.roostWindow
+    ? state.roostWindow.turns.reduce(
+        (count, entry) => count + Number(entry.finished === true),
+        0,
+      )
+    : getHistoryIndex(state.doc).finishedCount;
   const awaiting = state.doc.getMap('session').get('awaitingUserSince') != null;
   const live = JSON.stringify(resolveLiveStatus(state) ?? null);
   const historySync = state.historySync;
@@ -1725,21 +2015,9 @@ function backgroundStatus(
 function backgroundProgress(state: SessionState) {
   const work = state.backgroundWork;
   if (!work || work.guide) return undefined;
-  const history = historyList(state);
-  let reply: { finished?: boolean } | undefined;
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const entry = history.get(i);
-    if (
-      readString(readField(entry, 'role')) === 'assistant' &&
-      readString(readField(entry, 'userTurnId')) === work.turnId
-    ) {
-      const finishedRaw = readField(entry, 'finished');
-      reply = {
-        finished: typeof finishedRaw === 'boolean' ? finishedRaw : undefined,
-      };
-      break;
-    }
-  }
+  const reply = historyMetadataRows(state).findLast(
+    (entry) => entry.role === 'assistant' && entry.userTurnId === work.turnId,
+  );
   const status = backgroundStatus(state, reply);
   if (['completed', 'waiting', 'failed'].includes(status))
     state.backgroundWork = undefined;
@@ -1902,23 +2180,23 @@ const envelopeBytes = (json: string) =>
     : encoder.encode(json).length;
 function isWorking(state: SessionState) {
   if (state.doc.getMovableList('mq').length) return true;
-  const history = historyList(state);
+  // An idle session can reach the beginning of history. Stay in the cached
+  // metadata instead of crossing into Loro for every entry and field.
+  const history = historyMetadataRows(state);
   let replied = false;
   let latestUser = true;
   for (let i = history.length - 1; i >= 0; i--) {
-    const entry = history.get(i);
-    const get = (key: string) =>
-      entry instanceof LoroMap ? entry.get(key) : (entry as any)?.[key];
-    if (get('role') === 'assistant') {
-      if (!get('finished')) return true;
+    const entry = history[i];
+    if (entry.role === 'assistant') {
+      if (!entry.finished) return true;
       replied = true;
     }
-    if (get('role') === 'user' && latestUser) {
+    if (entry.role === 'user' && latestUser) {
       // A submitted turn is working before its first assistant event arrives.
       if (
         !replied &&
         ['pending', 'seen', 'processing', 'pending_apply'].includes(
-          get('status'),
+          entry.status,
         )
       )
         return true;
@@ -2063,6 +2341,42 @@ export function stopSessions() {
   sessions.clear();
   reserved.clear();
   active = undefined;
+}
+export function stopEncryptedRoostSessionsForWorkspace(
+  workspaceId: string,
+  reason = 'e2ee_workspace_locked',
+) {
+  if (!workspaceId) return;
+  const e2eeSession = getE2eeRpcSession();
+  const isWorkspaceE2ee =
+    e2eeSession?.isWorkspaceEncrypted(workspaceId) ?? false;
+  for (const [id, state] of [...sessions]) {
+    if (state.workspace !== workspaceId) continue;
+    if (state.target?.backend !== 'roost') continue;
+    if (!state.target.encrypted && !isWorkspaceE2ee) continue;
+    state.historyReady = false;
+    state.historyReadable = false;
+    state.ready = false;
+    settleControls(state, new ContractError(reason, false));
+    clearTimeout(state.pending);
+    state.pending = undefined;
+    clearInterruptSteers(state);
+    clearPendingRoostDispatches(state);
+    if (state.status !== 'offline') {
+      trace(state, 'status', { status: 'offline', code: traceCode(reason) });
+    }
+    state.status = 'offline';
+    state.reason = reason;
+    flush(state);
+    clearTimeout(state.pending);
+    state.pending = undefined;
+    state.roostReader?.dispose();
+    state.controller.abort();
+    retireDoc(state);
+    sessions.delete(id);
+    reserved.delete(id);
+    if (active === state) active = undefined;
+  }
 }
 export function unpack(bytes: Uint8Array) {
   return bytes[0] === 0x28 &&
@@ -2280,6 +2594,9 @@ export async function openSession(
   };
   const retryStream = (error: unknown) => {
     if (isWorkspaceRepoStorageError(error)) throw error;
+    if (isRoostTerminalError(error)) throw error;
+    const haltCode = e2eeHaltCodeForWorkspace(workspace);
+    if (haltCode) throw new ContractError(haltCode, false);
     if (
       error instanceof Error &&
       (error.message === 'unauthorized' || error.message === 'forbidden')
@@ -2289,8 +2606,13 @@ export async function openSession(
     retrying(error);
   };
   const retryHistory = (error: unknown) => {
+    const terminal = state.roostReader?.getTerminalError();
+    if (terminal) throw terminal;
     if (error instanceof RoostCloudHistoryRequestError && !error.retryable)
       throw error;
+    if (isRoostTerminalError(error)) throw error;
+    const haltCode = e2eeHaltCodeForWorkspace(workspace);
+    if (haltCode) throw new ContractError(haltCode, false);
     state.historyReadable = false;
     state.historyReady = false;
     retrying(error);
@@ -2318,6 +2640,27 @@ export async function openSession(
       clearTimeout(repoErrorGraceTimer);
       repoErrorGraceTimer = undefined;
     }
+  };
+  const teardownRepoRoom = () => {
+    clearRepoErrorGrace();
+    unsubRepoDoc?.();
+    unsubRepoDoc = undefined;
+    unsubRepoStatus?.();
+    unsubRepoStatus = undefined;
+    repoSubscription?.unsubscribe();
+    repoSubscription = undefined;
+  };
+  const useStandaloneDoc = (repo: WorkspaceRepoSession) => {
+    teardownRepoRoom();
+    // A failed join may still own the original standalone document.
+    if (state.repo) {
+      const previous = state.doc;
+      state.doc = LoroDoc.fromSnapshot(previous.export({ mode: 'snapshot' }));
+      state.repo = undefined;
+      disposeStagedSessionDoc(previous);
+      disposeProjection(previous);
+    }
+    void repo.unloadSessionDoc(id);
   };
   let repoSession: WorkspaceRepoSession | undefined;
   const releaseSessionDoc = holdDoc(state);
@@ -2393,15 +2736,6 @@ export async function openSession(
       let repoRoomLost: Promise<never> | undefined;
       let repoRoomLostError: Error | undefined;
       const attachRepoRoom = async (stage: 'bootstrap' | 'poll') => {
-        const teardownRepoRoom = () => {
-          clearRepoErrorGrace();
-          unsubRepoDoc?.();
-          unsubRepoDoc = undefined;
-          unsubRepoStatus?.();
-          unsubRepoStatus = undefined;
-          repoSubscription?.unsubscribe();
-          repoSubscription = undefined;
-        };
         await retrySessionRead(
           controller.signal,
           () =>
@@ -2562,7 +2896,7 @@ export async function openSession(
           retryStream,
         );
         if (sessions.get(id) !== state || controller.signal.aborted) return;
-        unsubRepoDoc = state.doc.subscribe(() => {
+        unsubRepoDoc = getHistoryIndex(state.doc).subscribeDocument(() => {
           if (controller.signal.aborted || sessions.get(id) !== state) return;
           state.roostReader?.wake();
           if (state.streamReady) event(state.ready ? 'live' : 'syncing');
@@ -2578,12 +2912,9 @@ export async function openSession(
           await attachRepoRoom('bootstrap');
         } catch (error) {
           if (!isWorkspaceRepoStorageError(error)) throw error;
-          const oldRepo = repoSession;
-          const snapshot = state.doc.export({ mode: 'snapshot' });
-          state.doc = LoroDoc.fromSnapshot(snapshot);
-          state.repo = undefined;
+          if (controller.signal.aborted || sessions.get(id) !== state) return;
+          useStandaloneDoc(repoSession);
           repoSession = undefined;
-          void oldRepo.unloadSessionDoc(id);
         }
         if (sessions.get(id) !== state || controller.signal.aborted) return;
       }
@@ -2705,18 +3036,19 @@ export async function openSession(
           updateReadiness();
           event(state.ready ? 'live' : 'syncing');
         };
-        if (getE2eeRpcSession()?.isWorkspaceEncrypted(workspace)) {
-          state.historyReadable = false;
-          state.ready = false;
-          event('offline', E2EE_ROOST_UNSUPPORTED_CODE);
-          return;
-        }
+        const e2eeSession = getE2eeRpcSession();
+        const isEncrypted = Boolean(
+          target.encrypted || e2eeSession?.isWorkspaceEncrypted(workspace),
+        );
         const reader = createUpstreamRoostHistory({
           accountId: target.accountId,
           workspaceId: workspace,
           sessionId: id,
           getGrant: getGrant as MobileRoostGrant,
           signal: controller.signal,
+          encrypted: isEncrypted,
+          ...(isEncrypted && e2eeSession ? { e2eeSession } : {}),
+          workspaceReadOnly: target.workspaceReadOnly,
           isCurrent: target.isCurrent,
           onHistorySync: (next) => {
             if (
@@ -2733,16 +3065,38 @@ export async function openSession(
             if (next.phase === 'refused') {
               state.historyReadable = false;
               state.ready = false;
+              resetMetadata();
               clearPendingRoostDispatches(state);
-              event(
-                'offline',
-                next.httpStatus === 401 || next.httpStatus === 403
-                  ? 'unauthorized'
-                  : 'history_refused',
-              );
+              const terminalCode = state.roostReader?.getTerminalError()?.code;
+              const haltCode = isEncrypted
+                ? e2eeHaltCodeForWorkspace(workspace)
+                : undefined;
+              let refusedReason = 'history_refused';
+              if (terminalCode) {
+                refusedReason = terminalCode;
+              } else if (haltCode) {
+                refusedReason = haltCode;
+              } else if (next.httpStatus === 401 || next.httpStatus === 403) {
+                refusedReason = 'unauthorized';
+              }
+              settleControls(state, new ContractError(refusedReason, false));
+              event('offline', refusedReason);
               return;
             }
             if (next.phase === 'retrying') {
+              const terminalCode =
+                state.roostReader?.getTerminalError()?.code ??
+                (isEncrypted ? e2eeHaltCodeForWorkspace(workspace) : undefined);
+              if (terminalCode) {
+                state.historyReadable = false;
+                state.historyReady = false;
+                state.ready = false;
+                resetMetadata();
+                clearPendingRoostDispatches(state);
+                settleControls(state, new ContractError(terminalCode, false));
+                event('offline', terminalCode);
+                return;
+              }
               retrying(new Error('history_sync_retrying'));
               return;
             }
@@ -2821,7 +3175,13 @@ export async function openSession(
           void retrySessionRead(
             signal,
             () => reader.metadata(),
-            () => {},
+            (error) => {
+              const terminal = reader.getTerminalError();
+              if (terminal) throw terminal;
+              if (isRoostTerminalError(error)) throw error;
+              const haltCode = e2eeHaltCodeForWorkspace(workspace);
+              if (haltCode) throw new ContractError(haltCode, false);
+            },
           )
             .then((metadata) => {
               if (
@@ -2898,17 +3258,21 @@ export async function openSession(
             }
           } catch (error) {
             if (!controller.signal.aborted && sessions.get(id) === state) {
+              resetMetadata();
+              const terminal = reader.getTerminalError();
+              let resolvedError: Error;
+              if (terminal) {
+                resolvedError = terminal;
+              } else if (error instanceof Error) {
+                resolvedError = error;
+              } else {
+                resolvedError = new Error('history_failed');
+              }
               state.historyReady = false;
               state.historyReadable = false;
               state.ready = false;
-              settleControls(
-                state,
-                error instanceof Error ? error : new Error('history_failed'),
-              );
-              event(
-                'offline',
-                error instanceof Error ? error.message : 'history_failed',
-              );
+              settleControls(state, resolvedError);
+              event('offline', resolvedError.message);
             }
           }
         })();
@@ -2941,20 +3305,8 @@ export async function openSession(
             }
           }
           if (isWorkspaceRepoStorageError(lostError)) {
-            clearRepoErrorGrace();
-            unsubRepoDoc?.();
-            unsubRepoDoc = undefined;
-            unsubRepoStatus?.();
-            unsubRepoStatus = undefined;
-            repoSubscription?.unsubscribe();
-            repoSubscription = undefined;
-            const snapshot = state.doc.export({ mode: 'snapshot' });
-            const standaloneDoc = LoroDoc.fromSnapshot(snapshot);
-            const oldRepo = repoSession;
-            state.doc = standaloneDoc;
-            state.repo = undefined;
+            useStandaloneDoc(repoSession);
             repoSession = undefined;
-            void oldRepo.unloadSessionDoc(id);
             const bootstrapData = await retrySessionRead(
               controller.signal,
               () =>
@@ -3081,17 +3433,22 @@ export async function openSession(
           await new Promise((resolve) => setTimeout(resolve, 1000));
       }
     } catch (error) {
-      const failed = error instanceof Error ? error : new Error('sync_failed');
+      const terminal = state.roostReader?.getTerminalError();
+      let failed: Error;
+      if (terminal) {
+        failed = terminal;
+      } else if (error instanceof Error) {
+        failed = error;
+      } else {
+        failed = new Error('sync_failed');
+      }
       settleControls(state, failed);
       if (controller.signal.aborted || sessions.get(id) !== state) return;
       state.streamReady = false;
       state.ready = false;
       event('offline', failed.message);
     } finally {
-      clearRepoErrorGrace();
-      unsubRepoDoc?.();
-      unsubRepoStatus?.();
-      repoSubscription?.unsubscribe();
+      teardownRepoRoom();
       tail?.close();
       releaseSessionDoc();
     }
@@ -3574,11 +3931,19 @@ export async function sendTurn(
     if (!targetIsCurrent(state))
       return { id, state: 'not_sent', reason: 'workspace_changed' };
     if (state.target?.backend === 'roost') {
-      if (getE2eeRpcSession()?.isWorkspaceEncrypted(state.workspace))
-        return { id, state: 'not_sent', reason: E2EE_ROOST_UNSUPPORTED_CODE };
       const roostTarget = currentRoostTarget(state);
       if (!roostTarget || roostTarget.machineId !== args.machineId)
         return { id, state: 'not_sent', reason: 'session_owner_changed' };
+      const isEncryptedRoost = Boolean(
+        roostTarget.encrypted ||
+        getE2eeRpcSession()?.isWorkspaceEncrypted(state.workspace),
+      );
+      if (isEncryptedRoost && roostTarget.e2eeRoostSupported === false) {
+        return { id, state: 'not_sent', reason: 'roost_input_unsupported' };
+      }
+      if (isLocallyReadOnlyRoost(state)) {
+        return { id, state: 'not_sent', reason: 'workspace_read_only' };
+      }
       if (
         !state.roostReader ||
         (!queued && roostTarget.protocolSupported === false)
@@ -3603,7 +3968,7 @@ export async function sendTurn(
         try {
           await persistRoostControlReceipt(state, id, args.userId!, guide?.id);
         } catch (error) {
-          if (error instanceof Error && error.message === 'forbidden') {
+          if (isControlReceiptReadOnlyError(error)) {
             return { id, state: 'not_sent', reason: 'workspace_read_only' };
           }
           throw error;
@@ -3617,11 +3982,21 @@ export async function sendTurn(
         try {
           accepted = await state.roostReader.acceptUserTurn(entry);
         } catch (error) {
+          if (isRoostReadOnlyError(error)) {
+            return { id, state: 'not_sent', reason: 'workspace_read_only' };
+          }
           if (error instanceof RoostCloudHistoryRequestError) {
             return {
               id,
               state: 'not_sent',
               reason: roostRequestFailureReason(error),
+            };
+          }
+          if (isRoostTerminalError(error)) {
+            return {
+              id,
+              state: 'not_sent',
+              reason: extractRoostErrorCode(error) ?? 'upload_failed',
             };
           }
           throw error;
@@ -3675,6 +4050,10 @@ export async function sendTurn(
             sendSignal,
           );
         } catch (error) {
+          if (isRoostReadOnlyError(error)) {
+            state.uncertainIds.add(id);
+            return { id, state: 'unknown', reason: 'workspace_read_only' };
+          }
           if (error instanceof RoostCloudHistoryRequestError) {
             // The turn is already persisted locally in IndexedDB's pending upload queue,
             // so never claim not_sent (which would wedge native Outbox via waitingLanded).
@@ -3683,6 +4062,14 @@ export async function sendTurn(
               id,
               state: 'unknown',
               reason: roostRequestFailureReason(error),
+            };
+          }
+          if (isRoostTerminalError(error)) {
+            state.uncertainIds.add(id);
+            return {
+              id,
+              state: 'unknown',
+              reason: extractRoostErrorCode(error) ?? 'upload_failed',
             };
           }
           throw error;
@@ -3764,43 +4151,47 @@ export async function sendTurn(
       const writeQueue = async (): Promise<SendTurnResult> => {
         if (!targetIsCurrent(state)) throw new Error('workspace_changed');
         sendSignal.throwIfAborted();
-        const before = state.doc.version();
-        const staged = forkStagedSessionDoc(state.doc);
-        let update: Uint8Array;
-        try {
-          staged
-            .getMap('humanInputReceipts')
-            .set(id, { userId: args.userId!.trim() });
-          const item = staged.getMovableList('mq').pushContainer(new LoroMap());
-          for (const [key, value] of Object.entries({
-            task: queueTaskPreview(text, attachments),
-            userId: args.userId,
-            userTurnId: id,
-            timestamp,
-            ...(e2eeIntent ? { e2eeIntent } : {}),
-          }))
-            item.set(key, value);
-          const config = item.setContainer('acpSessionConfig', new LoroMap());
-          for (const [key, value] of Object.entries({
-            ...inputConfig,
-            chainDepth: 0,
-          }))
-            if (value !== undefined) config.set(key, value);
-          staged.commit();
-          update = staged.export({ mode: 'update', from: before });
-        } finally {
-          staged.free();
-        }
-        sendSignal.throwIfAborted();
-        writeStarted = true;
-        const result = await state.client.append({
-          part: {
-            contentType: 'application/octet-stream',
-            body: encodeFrame(update),
+        await stageSessionDocWrite(
+          state.doc,
+          async ({ staged, before, markAppending, markCommitted }) => {
+            if (!targetIsCurrent(state)) throw new Error('workspace_changed');
+            sendSignal.throwIfAborted();
+            staged
+              .getMap('humanInputReceipts')
+              .set(id, { userId: args.userId!.trim() });
+            const item = staged
+              .getMovableList('mq')
+              .pushContainer(new LoroMap());
+            for (const [key, value] of Object.entries({
+              task: queueTaskPreview(text, attachments),
+              userId: args.userId,
+              userTurnId: id,
+              timestamp,
+              ...(e2eeIntent ? { e2eeIntent } : {}),
+            }))
+              item.set(key, value);
+            const config = item.setContainer('acpSessionConfig', new LoroMap());
+            for (const [key, value] of Object.entries({
+              ...inputConfig,
+              chainDepth: 0,
+            }))
+              if (value !== undefined) config.set(key, value);
+            staged.commit();
+            const update = staged.export({ mode: 'update', from: before });
+            sendSignal.throwIfAborted();
+            writeStarted = true;
+            markAppending();
+            const result = await state.client.append({
+              part: {
+                contentType: 'application/octet-stream',
+                body: encodeFrame(update),
+              },
+            });
+            if (!result.ok) throw new Error(result.result.code);
+            state.doc.import(update);
+            markCommitted();
           },
-        });
-        if (!result.ok) throw new Error(result.result.code);
-        state.doc.import(update);
+        );
         persistSessionDocIfManaged(state);
         state.uncertainIds.delete(id);
         uploaded = true;
@@ -3811,41 +4202,44 @@ export async function sendTurn(
       return await writeQueue();
     }
     sendSignal.throwIfAborted();
-    const before = state.doc.version();
-    const staged = forkStagedSessionDoc(state.doc);
-    let update: Uint8Array;
-    try {
-      staged
-        .getMap('humanInputReceipts')
-        .set(id, { userId: args.userId.trim() });
-      if (guide)
+    const senderUserId = args.userId;
+    await stageSessionDocWrite(
+      state.doc,
+      async ({ staged, before, markAppending, markCommitted }) => {
+        if (!targetIsCurrent(state)) throw new Error('workspace_changed');
+        sendSignal.throwIfAborted();
         staged
-          .getMap('lodySteerLinks')
-          .set(id, { targetId: guide.id, mode: 'native' });
-      appendUserTurn(
-        staged,
-        id,
-        text,
-        args.userId,
-        inputConfig,
-        timestamp,
-        guide ? 'pending_apply' : 'pending',
-        e2eeIntent,
-      );
-      update = staged.export({ mode: 'update', from: before });
-    } finally {
-      staged.free();
-    }
-    sendSignal.throwIfAborted();
-    writeStarted = true;
-    const result = await state.client.append({
-      part: {
-        contentType: 'application/octet-stream',
-        body: encodeFrame(update),
+          .getMap('humanInputReceipts')
+          .set(id, { userId: senderUserId.trim() });
+        if (guide)
+          staged
+            .getMap('lodySteerLinks')
+            .set(id, { targetId: guide.id, mode: 'native' });
+        appendUserTurn(
+          staged,
+          id,
+          text,
+          senderUserId,
+          inputConfig,
+          timestamp,
+          guide ? 'pending_apply' : 'pending',
+          e2eeIntent,
+        );
+        const update = staged.export({ mode: 'update', from: before });
+        sendSignal.throwIfAborted();
+        writeStarted = true;
+        markAppending();
+        const result = await state.client.append({
+          part: {
+            contentType: 'application/octet-stream',
+            body: encodeFrame(update),
+          },
+        });
+        if (!result.ok) throw new Error(result.result.code);
+        state.doc.import(update);
+        markCommitted();
       },
-    });
-    if (!result.ok) throw new Error(result.result.code);
-    state.doc.import(update);
+    );
     persistSessionDocIfManaged(state);
     state.uncertainIds.delete(id);
     uploaded = true;
@@ -4013,8 +4407,25 @@ export async function controlTurn(
   const activeTurn = activeAssistantTurn(historyMeta);
   if (!activeTurn || activeTurn.id !== args.turnId)
     throw new Error('stale_turn');
+  const haltReason = e2eeHaltCodeForWorkspace(state.workspace);
+  if (haltReason) {
+    throw new Error(haltReason);
+  }
+  if (state.target?.backend === 'roost') {
+    if (isLocallyReadOnlyRoost(state)) {
+      throw new Error('workspace_read_only');
+    }
+  } else {
+    const e2eeSession = getE2eeRpcSession();
+    if (
+      e2eeSession?.isWorkspaceEncrypted(state.workspace) &&
+      !e2eeSession.canWriteWorkspace(state.workspace)
+    ) {
+      throw new Error('workspace_read_only');
+    }
+  }
   state.sending = true;
-  let trackedSteerId = args.messageId;
+  let trackedSteerId: string | undefined;
   const releaseDoc = holdDoc(state);
   try {
     let params: Record<string, unknown> = {
@@ -4053,7 +4464,6 @@ export async function controlTurn(
         state.uncertainIds.has(itemTurnId)
       )
         throw new Error('message_not_queued');
-      trackedSteerId = itemTurnId;
       const config = entry?.inputConfig ?? item?.acpSessionConfig;
       const userId = entry?.userId ?? item?.userId;
       const timestamp = entry?.timestamp ?? item?.timestamp;
@@ -4069,7 +4479,33 @@ export async function controlTurn(
         throw new Error('message_not_queued');
       if (args.interrupt && ((index !== 0 && item?.paused !== true) || entry))
         throw new Error('message_not_first');
+      const expectedConfigJson = canonicalJson(config);
+      const expectedQueueSnapshot: SteerQueueSnapshot = {
+        messageId: args.messageId,
+        itemTurnId,
+        paused: item?.paused === true,
+        userId,
+        timestamp,
+        task: item?.task,
+        configJson: expectedConfigJson,
+      };
       if (args.interrupt) {
+        if (state.target?.backend === 'roost') {
+          const roostTarget = currentRoostTarget(state);
+          if (!roostTarget || !state.roostReader) {
+            throw new Error('roost_input_unsupported');
+          }
+          const isEncryptedRoost = Boolean(
+            roostTarget.encrypted ||
+            getE2eeRpcSession()?.isWorkspaceEncrypted(state.workspace),
+          );
+          if (isEncryptedRoost && roostTarget.e2eeRoostSupported === false) {
+            throw new Error('roost_input_unsupported');
+          }
+          if (isLocallyReadOnlyRoost(state)) {
+            throw new Error('workspace_read_only');
+          }
+        }
         // Interrupt-and-send cancels the running turn and lets the CLI drain
         // the FIFO queue as an ordinary next turn. Keep the row only in the
         // queue (`steering: true`) until the CLI promotes it into history.
@@ -4113,55 +4549,87 @@ export async function controlTurn(
                 inputConfig: cleanInterruptConfig,
               })
             : undefined;
-          const before = state.doc.version();
-          const stagedInterrupt = forkStagedSessionDoc(state.doc);
-          let interruptUpdate: Uint8Array;
-          try {
-            const stagedQueue = stagedInterrupt.getMovableList('mq');
-            if (index > 0 && paused) stagedQueue.move(index, 0);
-            const targetIndex = index > 0 && paused ? 0 : index;
-            const queued = stagedQueue.get(targetIndex);
-            if (!(queued instanceof LoroMap)) throw new Error('invalid_queue');
-            const queuedConfig = queued.get('acpSessionConfig');
-            if (!(queuedConfig instanceof LoroMap))
-              throw new Error('invalid_queue');
-            if (paused) {
-              queued.delete('paused');
-              queued.set('userTurnId', steerMessageId);
-            }
-            if (interruptIntent) {
-              queued.set('e2eeIntent', interruptIntent);
-            }
-            stagedInterrupt
-              .getMap('humanInputReceipts')
-              .set(steerMessageId, { userId: userId.trim() });
-            queuedConfig.delete('_lodyDeliveryKind');
-            queuedConfig.delete('_lodySteerTarget');
-            queuedConfig.delete('_lodySteerMode');
-            queuedConfig.delete('e2eeIntent');
-            stagedInterrupt.commit();
-            interruptUpdate = stagedInterrupt.export({
-              mode: 'update',
-              from: before,
-            });
-          } finally {
-            stagedInterrupt.free();
-          }
-          state.uncertainIds.add(itemTurnId);
-          const uploaded = await state.client.append({
-            part: {
-              contentType: 'application/octet-stream',
-              body: encodeFrame(interruptUpdate),
-            },
-          });
-          if (!uploaded.ok) {
-            if (isDeterministicNonExecutionCode(uploaded.result.code)) {
+          await stageSessionDocWrite(
+            state.doc,
+            async ({ staged, before, markAppending, markCommitted }) => {
+              if (active !== state || !targetIsCurrent(state))
+                throw new Error('workspace_changed');
+              const stagedQueue = staged.getMovableList('mq');
+              const stagedIndex = findQueueItemIndex(
+                stagedQueue,
+                args.messageId!,
+              );
+              if (stagedIndex < 0) throw new Error('message_not_queued');
+              const stagedHistory = staged.getList('history');
+              for (let i = stagedHistory.length - 1; i >= 0; i--) {
+                const hist = stagedHistory.get(i);
+                if (
+                  hist instanceof LoroMap &&
+                  (hist.get('id') === args.messageId ||
+                    hist.get('id') === steerMessageId)
+                ) {
+                  throw new Error('message_not_first');
+                }
+              }
+              const rawQueued = stagedQueue.get(stagedIndex);
+              if (!(rawQueued instanceof LoroMap))
+                throw new Error('invalid_queue');
+              const latestPaused = rawQueued.get('paused') === true;
+              if (stagedIndex !== 0 && !latestPaused)
+                throw new Error('message_not_first');
+              if (!queuedItemMatchesSnapshot(rawQueued, expectedQueueSnapshot))
+                throw new Error('message_not_queued');
+              const rawQueuedConfig = rawQueued.get('acpSessionConfig');
+              if (!(rawQueuedConfig instanceof LoroMap))
+                throw new Error('invalid_queue');
+              if (stagedIndex > 0 && latestPaused)
+                stagedQueue.move(stagedIndex, 0);
+              const targetIndex =
+                stagedIndex > 0 && latestPaused ? 0 : stagedIndex;
+              const queued = stagedQueue.get(targetIndex);
+              if (!(queued instanceof LoroMap))
+                throw new Error('invalid_queue');
+              const queuedConfig = queued.get('acpSessionConfig');
+              if (!(queuedConfig instanceof LoroMap))
+                throw new Error('invalid_queue');
+              if (latestPaused) {
+                queued.delete('paused');
+                queued.set('userTurnId', steerMessageId);
+              }
+              if (interruptIntent) {
+                queued.set('e2eeIntent', interruptIntent);
+              }
+              staged
+                .getMap('humanInputReceipts')
+                .set(steerMessageId, { userId: userId.trim() });
+              queuedConfig.delete('_lodyDeliveryKind');
+              queuedConfig.delete('_lodySteerTarget');
+              queuedConfig.delete('_lodySteerMode');
+              queuedConfig.delete('e2eeIntent');
+              staged.commit();
+              const interruptUpdate = staged.export({
+                mode: 'update',
+                from: before,
+              });
+              state.uncertainIds.add(itemTurnId);
+              markAppending();
+              const uploaded = await state.client.append({
+                part: {
+                  contentType: 'application/octet-stream',
+                  body: encodeFrame(interruptUpdate),
+                },
+              });
+              if (!uploaded.ok) {
+                if (isDeterministicNonExecutionCode(uploaded.result.code)) {
+                  state.uncertainIds.delete(itemTurnId);
+                }
+                throw new Error('steer_unconfirmed');
+              }
               state.uncertainIds.delete(itemTurnId);
-            }
-            throw new Error('steer_unconfirmed');
-          }
-          state.uncertainIds.delete(itemTurnId);
-          state.doc.import(interruptUpdate);
+              state.doc.import(interruptUpdate);
+              markCommitted();
+            },
+          );
           persistSessionDocIfManaged(state);
           if (steerMessageId !== itemTurnId) {
             state.interruptSteers.delete(interruptKey);
@@ -4201,11 +4669,6 @@ export async function controlTurn(
         scheduleEmit(state, state.status);
         return { state: 'applied' };
       }
-      state.steerReceipts ??= new Map();
-      state.steerReceipts.set(itemTurnId, {
-        targetId: args.turnId,
-        state: 'confirming',
-      });
       if (state.target?.backend === 'roost') {
         const roostTarget = currentRoostTarget(state);
         if (
@@ -4216,32 +4679,35 @@ export async function controlTurn(
           index < 0
         )
           throw new Error('message_not_queued');
+        const isEncryptedRoost = Boolean(
+          roostTarget.encrypted ||
+          getE2eeRpcSession()?.isWorkspaceEncrypted(state.workspace),
+        );
+        if (isEncryptedRoost && roostTarget.e2eeRoostSupported === false) {
+          throw new Error('roost_input_unsupported');
+        }
+        if (isLocallyReadOnlyRoost(state)) {
+          throw new Error('workspace_read_only');
+        }
         const paused = item?.paused === true;
         const nativeSteerId = paused
           ? `queue-resend:${itemTurnId}`
           : itemTurnId;
-        trackedSteerId = nativeSteerId;
-        if (nativeSteerId !== itemTurnId) {
-          state.steerReceipts.delete(itemTurnId);
-          state.steerReceipts.set(nativeSteerId, {
-            targetId: args.turnId,
-            state: 'confirming',
-          });
-        }
         const cleanConfig = { ...config };
         delete cleanConfig._lodyDeliveryKind;
         delete cleanConfig.e2eeIntent;
-        const steerIntent = options?.signTurnIntent
-          ? await options.signTurnIntent({
-              workspaceId: state.workspace,
-              targetMachineId: args.machineId,
-              sessionId: state.id,
-              userTurnId: nativeSteerId,
-              inputConfig: cleanConfig,
-            })
-          : typeof item?.e2eeIntent === 'string'
-            ? item.e2eeIntent
-            : undefined;
+        let steerIntent: string | undefined;
+        if (options?.signTurnIntent) {
+          steerIntent = await options.signTurnIntent({
+            workspaceId: state.workspace,
+            targetMachineId: args.machineId,
+            sessionId: state.id,
+            userTurnId: nativeSteerId,
+            inputConfig: cleanConfig,
+          });
+        } else if (typeof item?.e2eeIntent === 'string') {
+          steerIntent = item.e2eeIntent;
+        }
         const prepared = buildPendingUserHistoryEntry({
           userId,
           inputBlocks: cleanConfig.inputBlocks ?? [
@@ -4257,45 +4723,99 @@ export async function controlTurn(
           id: nativeSteerId,
           ...(steerIntent ? { e2eeIntent: steerIntent } : {}),
         });
-        await persistRoostControlReceipt(
-          state,
-          nativeSteerId,
-          userId,
-          args.turnId,
+        try {
+          await persistRoostControlReceipt(
+            state,
+            nativeSteerId,
+            userId,
+            args.turnId,
+          );
+        } catch (error) {
+          if (isControlReceiptReadOnlyError(error)) {
+            throw new Error('workspace_read_only');
+          }
+          throw error;
+        }
+        if (active !== state || !targetIsCurrent(state))
+          throw new Error('workspace_changed');
+        const preAcceptQueue = state.doc.getMovableList('mq');
+        const preAcceptIndex = findQueueItemIndex(
+          preAcceptQueue,
+          args.messageId!,
         );
-        if (!targetIsCurrent(state)) throw new Error('workspace_changed');
-        await state.roostReader.acceptUserTurn(input);
+        if (
+          preAcceptIndex < 0 ||
+          !queuedItemMatchesSnapshot(
+            preAcceptQueue.get(preAcceptIndex),
+            expectedQueueSnapshot,
+          )
+        ) {
+          throw new Error('message_not_queued');
+        }
+        try {
+          await state.roostReader.acceptUserTurn(input);
+        } catch (error) {
+          if (isRoostReadOnlyError(error)) {
+            throw new Error('workspace_read_only');
+          }
+          if (error instanceof RoostCloudHistoryRequestError) {
+            throw new Error(roostRequestFailureReason(error));
+          }
+          throw error;
+        }
+        trackedSteerId = nativeSteerId;
+        state.steerReceipts ??= new Map();
+        state.steerReceipts.set(nativeSteerId, {
+          targetId: args.turnId,
+          state: 'confirming',
+        });
         if (!targetIsCurrent(state)) throw new Error('workspace_changed');
         const currentIndex = findQueueItemIndex(queue, args.messageId);
         if (currentIndex < 0) throw new Error('message_not_queued');
-        const beforeRemove = state.doc.version();
-        const stagedRemove = forkStagedSessionDoc(state.doc);
-        let removeUpdate: Uint8Array;
-        try {
-          stagedRemove.getMovableList('mq').delete(currentIndex, 1);
-          stagedRemove.commit();
-          removeUpdate = stagedRemove.export({
-            mode: 'update',
-            from: beforeRemove,
-          });
-        } finally {
-          stagedRemove.free();
-        }
-        state.uncertainIds.add(nativeSteerId);
-        const removed = await state.client.append({
-          part: {
-            contentType: 'application/octet-stream',
-            body: encodeFrame(removeUpdate),
-          },
-        });
-        if (!removed.ok) {
-          if (isDeterministicNonExecutionCode(removed.result.code)) {
+        await stageSessionDocWrite(
+          state.doc,
+          async ({ staged, before, markAppending, markCommitted }) => {
+            if (active !== state || !targetIsCurrent(state))
+              throw new Error('workspace_changed');
+            const stagedQueue = staged.getMovableList('mq');
+            const stagedIndex = findQueueItemIndex(
+              stagedQueue,
+              args.messageId!,
+            );
+            if (
+              stagedIndex < 0 ||
+              !queuedItemMatchesSnapshot(
+                stagedQueue.get(stagedIndex),
+                expectedQueueSnapshot,
+              )
+            ) {
+              throw new Error('message_not_queued');
+            }
+            stagedQueue.delete(stagedIndex, 1);
+            staged.commit();
+            const removeUpdate = staged.export({
+              mode: 'update',
+              from: before,
+            });
+            state.uncertainIds.add(nativeSteerId);
+            markAppending();
+            const removed = await state.client.append({
+              part: {
+                contentType: 'application/octet-stream',
+                body: encodeFrame(removeUpdate),
+              },
+            });
+            if (!removed.ok) {
+              if (isDeterministicNonExecutionCode(removed.result.code)) {
+                state.uncertainIds.delete(nativeSteerId);
+              }
+              throw new Error('steer_unconfirmed');
+            }
             state.uncertainIds.delete(nativeSteerId);
-          }
-          throw new Error('steer_unconfirmed');
-        }
-        state.uncertainIds.delete(nativeSteerId);
-        state.doc.import(removeUpdate);
+            state.doc.import(removeUpdate);
+            markCommitted();
+          },
+        );
         persistSessionDocIfManaged(state);
         scheduleEmit(state, state.status);
         return await steerTurn(state, args.machineId, {
@@ -4308,17 +4828,8 @@ export async function controlTurn(
           ...(steerIntent ? { e2eeIntent: steerIntent } : {}),
         });
       }
-      const before = state.doc.version();
       const nativeSteerId =
         item?.paused === true ? `queue-resend:${itemTurnId}` : itemTurnId;
-      trackedSteerId = nativeSteerId;
-      if (nativeSteerId !== itemTurnId) {
-        state.steerReceipts.delete(itemTurnId);
-        state.steerReceipts.set(nativeSteerId, {
-          targetId: args.turnId,
-          state: 'confirming',
-        });
-      }
       // Move the same id atomically. pending_apply is durable intent, not delivery.
       // A lost append/RPC ACK must never trigger an automatic replay.
       const {
@@ -4326,72 +4837,161 @@ export async function controlTurn(
         e2eeIntent: _ignoredConfigIntent,
         ...steerConfig
       } = config;
-      const nativeSteerIntent = options?.signTurnIntent
-        ? await options.signTurnIntent({
-            workspaceId: state.workspace,
-            targetMachineId: args.machineId,
-            sessionId: state.id,
-            userTurnId: nativeSteerId,
-            inputConfig: steerConfig,
-          })
-        : typeof item?.e2eeIntent === 'string'
-          ? item.e2eeIntent
-          : typeof entry?.e2eeIntent === 'string'
-            ? entry.e2eeIntent
-            : undefined;
-      const stagedNative = forkStagedSessionDoc(state.doc);
-      let nativeUpdate: Uint8Array;
-      try {
-        stagedNative
-          .getMap('humanInputReceipts')
-          .set(nativeSteerId, { userId: userId.trim() });
-        stagedNative.getMap('lodySteerLinks').set(nativeSteerId, {
-          targetId: args.turnId,
-          mode: 'native',
+      let nativeSteerIntent: string | undefined;
+      if (options?.signTurnIntent) {
+        nativeSteerIntent = await options.signTurnIntent({
+          workspaceId: state.workspace,
+          targetMachineId: args.machineId,
+          sessionId: state.id,
+          userTurnId: nativeSteerId,
+          inputConfig: steerConfig,
         });
-        if (!entry) {
-          appendUserTurn(
-            stagedNative,
-            nativeSteerId,
-            item.task,
-            userId,
-            steerConfig,
-            timestamp,
-            'pending_apply',
-            nativeSteerIntent,
-          );
-        } else {
-          const stagedHistory = stagedNative.getList('history');
-          const pending = stagedHistory.get(entryIndex);
-          if (!(pending instanceof LoroMap)) throw new Error('invalid_history');
-          pending.set('status', 'pending_apply');
-          pending.set('read', false);
-          if (nativeSteerIntent) pending.set('e2eeIntent', nativeSteerIntent);
-        }
-        if (index >= 0) stagedNative.getMovableList('mq').delete(index, 1);
-        stagedNative.commit();
-        nativeUpdate = stagedNative.export({ mode: 'update', from: before });
-      } finally {
-        stagedNative.free();
+      } else if (typeof item?.e2eeIntent === 'string') {
+        nativeSteerIntent = item.e2eeIntent;
+      } else if (typeof entry?.e2eeIntent === 'string') {
+        nativeSteerIntent = entry.e2eeIntent;
       }
-      state.uncertainIds.add(itemTurnId);
-      state.uncertainIds.add(nativeSteerId);
-      const uploaded = await state.client.append({
-        part: {
-          contentType: 'application/octet-stream',
-          body: encodeFrame(nativeUpdate),
-        },
-      });
-      if (!uploaded.ok) {
-        if (isDeterministicNonExecutionCode(uploaded.result.code)) {
+      const previousSteerReceipt = state.steerReceipts?.get(nativeSteerId);
+      const restorePreWriteSteerReceipt = () => {
+        state.uncertainIds.delete(itemTurnId);
+        state.uncertainIds.delete(nativeSteerId);
+        if (previousSteerReceipt) {
+          state.steerReceipts?.set(nativeSteerId, previousSteerReceipt);
+        } else {
+          state.steerReceipts?.delete(nativeSteerId);
+        }
+        trackedSteerId = undefined;
+      };
+      await stageSessionDocWrite(
+        state.doc,
+        async ({ staged, before, markAppending, markCommitted }) => {
+          if (active !== state || !targetIsCurrent(state))
+            throw new Error('workspace_changed');
+          const stagedQueue = staged.getMovableList('mq');
+          const stagedIndex = findQueueItemIndex(stagedQueue, args.messageId!);
+          const stagedHistory = staged.getList('history');
+          let stagedEntryIndex = -1;
+          let stagedEntry: LoroMap | undefined;
+          let hasAssistantForMessage = false;
+          for (let i = stagedHistory.length - 1; i >= 0; i--) {
+            const candidate = stagedHistory.get(i);
+            if (!(candidate instanceof LoroMap)) continue;
+            const candidateRole = candidate.get('role');
+            if (
+              candidateRole === 'assistant' &&
+              (candidate.get('userTurnId') === args.messageId ||
+                candidate.get('userTurnId') === nativeSteerId)
+            ) {
+              hasAssistantForMessage = true;
+              break;
+            }
+            if (
+              stagedEntryIndex < 0 &&
+              candidate.get('id') === args.messageId
+            ) {
+              stagedEntryIndex = i;
+              stagedEntry = candidate;
+            }
+          }
+          if (hasAssistantForMessage) throw new Error('message_not_queued');
+          if (!entry) {
+            if (stagedEntryIndex >= 0 || stagedIndex < 0)
+              throw new Error('message_not_queued');
+            const rawQueued = stagedQueue.get(stagedIndex);
+            if (!(rawQueued instanceof LoroMap))
+              throw new Error('invalid_queue');
+            if (!queuedItemMatchesSnapshot(rawQueued, expectedQueueSnapshot))
+              throw new Error('message_not_queued');
+          } else {
+            if (!stagedEntry) throw new Error('message_not_queued');
+            const stagedLinked = staged
+              .getMap('lodySteerLinks')
+              .get(args.messageId!);
+            const stagedInput = stagedEntry.get('inputConfig');
+            const stagedDeliveryKind =
+              stagedInput instanceof LoroMap
+                ? stagedInput.get('_lodyDeliveryKind')
+                : undefined;
+            const latestInputConfig =
+              stagedInput instanceof LoroMap
+                ? stagedInput.toJSON()
+                : stagedInput;
+            if (
+              stagedEntry.get('role') !== 'user' ||
+              stagedEntry.get('status') !== 'pending' ||
+              (stagedDeliveryKind !== 'steer' && !stagedLinked) ||
+              stagedEntry.get('userId') !== userId ||
+              stagedEntry.get('timestamp') !== timestamp ||
+              canonicalJson(latestInputConfig) !== expectedConfigJson
+            ) {
+              throw new Error('message_not_queued');
+            }
+          }
+          staged
+            .getMap('humanInputReceipts')
+            .set(nativeSteerId, { userId: userId.trim() });
+          staged.getMap('lodySteerLinks').set(nativeSteerId, {
+            targetId: args.turnId,
+            mode: 'native',
+          });
+          if (!entry) {
+            appendUserTurn(
+              staged,
+              nativeSteerId,
+              item.task,
+              userId,
+              steerConfig,
+              timestamp,
+              'pending_apply',
+              nativeSteerIntent,
+            );
+          } else {
+            stagedEntry!.set('status', 'pending_apply');
+            stagedEntry!.set('read', false);
+            if (nativeSteerIntent)
+              stagedEntry!.set('e2eeIntent', nativeSteerIntent);
+          }
+          if (stagedIndex >= 0) stagedQueue.delete(stagedIndex, 1);
+          staged.commit();
+          const nativeUpdate = staged.export({ mode: 'update', from: before });
+          trackedSteerId = nativeSteerId;
+          state.steerReceipts ??= new Map();
+          state.steerReceipts.set(nativeSteerId, {
+            targetId: args.turnId,
+            state: 'confirming',
+          });
+          state.uncertainIds.add(itemTurnId);
+          state.uncertainIds.add(nativeSteerId);
+          markAppending();
+          let uploaded: Awaited<ReturnType<typeof state.client.append>>;
+          try {
+            uploaded = await state.client.append({
+              part: {
+                contentType: 'application/octet-stream',
+                body: encodeFrame(nativeUpdate),
+              },
+            });
+          } catch (error) {
+            if (
+              isControlReceiptReadOnlyError(error) ||
+              isRoostTerminalError(error)
+            ) {
+              restorePreWriteSteerReceipt();
+            }
+            throw error;
+          }
+          if (!uploaded.ok) {
+            if (isDeterministicNonExecutionCode(uploaded.result.code)) {
+              restorePreWriteSteerReceipt();
+            }
+            throw new Error('steer_unconfirmed');
+          }
           state.uncertainIds.delete(itemTurnId);
           state.uncertainIds.delete(nativeSteerId);
-        }
-        throw new Error('steer_unconfirmed');
-      }
-      state.uncertainIds.delete(itemTurnId);
-      state.uncertainIds.delete(nativeSteerId);
-      state.doc.import(nativeUpdate);
+          state.doc.import(nativeUpdate);
+          markCommitted();
+        },
+      );
       persistSessionDocIfManaged(state);
       scheduleEmit(state, state.status);
       params = {
@@ -4423,8 +5023,10 @@ export async function controlTurn(
     return { state: 'stopped' };
   } catch (error) {
     if (args.action === 'steer' && args.interrupt) {
-      if (trackedSteerId) state.interruptSteers?.delete(trackedSteerId);
-      if (args.messageId) state.interruptSteers?.delete(args.messageId);
+      if (trackedSteerId) {
+        state.interruptSteers?.delete(trackedSteerId);
+        if (args.messageId) state.interruptSteers?.delete(args.messageId);
+      }
     } else if (
       args.action === 'steer' &&
       trackedSteerId &&
@@ -4448,47 +5050,48 @@ async function promoteUndeliveredSteer(
   machineId: string,
   params: Record<string, unknown>,
 ) {
-  const before = state.doc.version();
-  const staged = forkStagedSessionDoc(state.doc);
-  let promoted = false;
-  let update: Uint8Array | undefined;
-  try {
-    const history = staged.getList('history');
-    for (let i = 0; i < history.length; i++) {
-      const entry = history.get(i);
-      if (
-        entry instanceof LoroMap &&
-        entry.get('id') === params.userTurnId &&
-        entry.get('status') === 'pending_apply'
-      ) {
-        entry.set('status', 'pending');
-        entry.set('read', false);
-        promoted = true;
+  const promoted = await stageSessionDocWrite(
+    state.doc,
+    async ({ staged, before, markAppending, markCommitted }) => {
+      const history = staged.getList('history');
+      let changed = false;
+      for (let i = history.length - 1; i >= 0; i--) {
+        const entry = history.get(i);
+        if (
+          entry instanceof LoroMap &&
+          entry.get('id') === params.userTurnId &&
+          entry.get('status') === 'pending_apply'
+        ) {
+          entry.set('status', 'pending');
+          entry.set('read', false);
+          changed = true;
+          break;
+        }
       }
-    }
-    if (promoted) {
+      if (!changed) return false;
       staged.commit();
-      update = staged.export({ mode: 'update', from: before });
-    }
-  } finally {
-    staged.free();
-  }
-  if (!promoted || !update) return;
-  const uploaded = await state.client
-    .append({
-      part: {
-        contentType: 'application/octet-stream',
-        body: encodeFrame(update),
-      },
-    })
-    .catch(() => null);
-  if (
-    !uploaded?.ok ||
-    sessions.get(state.id) !== state ||
-    !targetIsCurrent(state)
-  )
-    return;
-  state.doc.import(update);
+      const update = staged.export({ mode: 'update', from: before });
+      markAppending();
+      const uploaded = await state.client
+        .append({
+          part: {
+            contentType: 'application/octet-stream',
+            body: encodeFrame(update),
+          },
+        })
+        .catch(() => null);
+      if (
+        !uploaded?.ok ||
+        sessions.get(state.id) !== state ||
+        !targetIsCurrent(state)
+      )
+        return false;
+      state.doc.import(update);
+      markCommitted();
+      return true;
+    },
+  );
+  if (!promoted) return;
   persistSessionDocIfManaged(state);
   scheduleEmit(state, state.status);
   await state.markDispatch(state.id, String(params.userTurnId)).catch(() => {});
@@ -4576,47 +5179,55 @@ async function steerTurn(
     if (state.target?.backend === 'roost') {
       return { state: 'applied' };
     }
-    const before = state.doc.version();
-    const staged = forkStagedSessionDoc(state.doc);
-    let update: Uint8Array | undefined;
-    try {
-      const history = staged.getList('history');
-      let changed = false;
-      for (let i = 0; i < history.length; i++) {
-        const entry = history.get(i);
-        if (
-          entry instanceof LoroMap &&
-          entry.get('id') === params.userTurnId &&
-          entry.get('status') === 'pending_apply'
-        ) {
-          entry.set('status', 'processing');
-          entry.set('read', true);
-          const input = entry.get('inputConfig');
-          if (input instanceof LoroMap) input.set('_lodyDeliveryKind', 'steer');
-          changed = true;
+    const committed = await stageSessionDocWrite(
+      state.doc,
+      async ({ staged, before, markAppending, markCommitted }) => {
+        if (!targetIsCurrent(state)) return false;
+        const history = staged.getList('history');
+        let changed = false;
+        for (let i = history.length - 1; i >= 0; i--) {
+          const entry = history.get(i);
+          if (
+            entry instanceof LoroMap &&
+            entry.get('id') === params.userTurnId &&
+            entry.get('status') === 'pending_apply'
+          ) {
+            entry.set('status', 'processing');
+            entry.set('read', true);
+            const input = entry.get('inputConfig');
+            if (input instanceof LoroMap)
+              input.set('_lodyDeliveryKind', 'steer');
+            changed = true;
+            break;
+          }
         }
-      }
-      if (changed) {
+        if (!changed) return false;
         staged.commit();
-        update = staged.export({ mode: 'update', from: before });
-      }
-    } finally {
-      staged.free();
-    }
-    if (update) {
-      // Delivery is confirmed even if this redundant display-status append fails.
-      // Import as remote update so StreamsCrdt never double-uploads.
-      state.doc.import(update);
+        const bytes = staged.export({ mode: 'update', from: before });
+        markAppending();
+        const appended = await state.client
+          .append({
+            part: {
+              contentType: 'application/octet-stream',
+              body: encodeFrame(bytes),
+            },
+          })
+          .catch(() => ({ ok: false as const }));
+        if (!appended.ok) {
+          // Delivery is already confirmed by RPC. Leave live doc untouched and
+          // let stageSessionDocWrite discard + rotate its staging peer so later
+          // writes never causally depend on an unpersisted op.
+          return false;
+        }
+        // Import as remote update so StreamsCrdt never double-uploads.
+        state.doc.import(bytes);
+        markCommitted();
+        return true;
+      },
+    );
+    if (committed) {
       persistSessionDocIfManaged(state);
       scheduleEmit(state, state.status);
-      await state.client
-        .append({
-          part: {
-            contentType: 'application/octet-stream',
-            body: encodeFrame(update),
-          },
-        })
-        .catch(() => {});
     }
     return { state: 'applied' };
   } finally {
@@ -4651,6 +5262,38 @@ export async function editSession(
     return { state: 'not_sent', reason: 'session_not_ready' };
   if (!targetIsCurrent(state))
     return { state: 'not_sent', reason: 'workspace_changed' };
+  const haltReason = e2eeHaltCodeForWorkspace(state.workspace);
+  if (haltReason) {
+    return { state: 'not_sent', reason: haltReason };
+  }
+  if (state.target?.backend === 'roost') {
+    const roostTarget = currentRoostTarget(state);
+    if (!roostTarget || roostTarget.machineId !== meta.machineId) {
+      return { state: 'not_sent', reason: 'session_owner_changed' };
+    }
+    const isEncryptedRoost = Boolean(
+      roostTarget.encrypted ||
+      getE2eeRpcSession()?.isWorkspaceEncrypted(state.workspace),
+    );
+    if (
+      !state.roostReader ||
+      roostTarget.protocolSupported === false ||
+      (isEncryptedRoost && roostTarget.e2eeRoostSupported === false)
+    ) {
+      return { state: 'not_sent', reason: 'roost_input_unsupported' };
+    }
+    if (isLocallyReadOnlyRoost(state)) {
+      return { state: 'not_sent', reason: 'workspace_read_only' };
+    }
+  } else {
+    const e2eeSession = getE2eeRpcSession();
+    if (
+      e2eeSession?.isWorkspaceEncrypted(state.workspace) &&
+      !e2eeSession.canWriteWorkspace(state.workspace)
+    ) {
+      return { state: 'not_sent', reason: 'workspace_read_only' };
+    }
+  }
   if (args.id && historyHasEntryId(state, args.id))
     return { state: 'accepted', id: args.id };
   let turn: Record<string, any> | undefined;
@@ -4744,11 +5387,12 @@ export async function editSession(
   }
   state.sending = true;
   const releaseDoc = holdDoc(state);
+  let rpcStarted = false;
+  const editSignal = AbortSignal.any([
+    state.controller.signal,
+    AbortSignal.timeout(120000),
+  ]);
   try {
-    const editSignal = AbortSignal.any([
-      state.controller.signal,
-      AbortSignal.timeout(120000),
-    ]);
     const e2eeIntent = signTurnIntent
       ? await raceWithAbort(
           editSignal,
@@ -4761,6 +5405,10 @@ export async function editSession(
           }),
         )
       : undefined;
+    if (!targetIsCurrent(state)) {
+      return { state: 'not_sent', reason: 'workspace_changed' };
+    }
+    rpcStarted = true;
     const response = await machineRpc(
       state.workspace,
       meta.machineId,
@@ -4798,7 +5446,25 @@ export async function editSession(
         reason: result.error?.message ?? 'edit_failed',
       };
     return { state: 'unknown' };
-  } catch {
+  } catch (error) {
+    if (!rpcStarted) {
+      if (error instanceof ContractError) {
+        return { state: 'not_sent', reason: error.code };
+      }
+      if (
+        editSignal.aborted ||
+        (error instanceof Error && error.name === 'AbortError')
+      ) {
+        return { state: 'not_sent', reason: 'cancelled' };
+      }
+      const code = extractRoostErrorCode(error);
+      if (code) {
+        return { state: 'not_sent', reason: code };
+      }
+      const reason =
+        error instanceof Error && error.message ? error.message : 'edit_failed';
+      return { state: 'not_sent', reason };
+    }
     return { state: 'unknown' };
   } finally {
     state.sending = false;
@@ -5053,6 +5719,21 @@ export async function respondPermission(
     }
     const reader = state.roostReader;
     if (!reader) throw new Error('session_not_ready');
+    const roostTarget = currentRoostTarget(state);
+    const isEncryptedRoost = Boolean(
+      roostTarget?.encrypted ||
+      getE2eeRpcSession()?.isWorkspaceEncrypted(state.workspace),
+    );
+    if (
+      !roostTarget ||
+      roostTarget.protocolSupported === false ||
+      (isEncryptedRoost && roostTarget.e2eeRoostSupported === false)
+    ) {
+      throw new Error('roost_input_unsupported');
+    }
+    if (isLocallyReadOnlyRoost(state)) {
+      throw new Error('workspace_read_only');
+    }
     const runRoost = (async (): Promise<{
       state: 'accepted' | 'conflict' | 'stale';
     }> => {
@@ -5073,6 +5754,9 @@ export async function respondPermission(
             );
           } catch (error) {
             state.roostUnsentPermissions.delete(key);
+            if (isRoostReadOnlyError(error)) {
+              throw new Error('workspace_read_only');
+            }
             throw error;
           }
           if (!accepted) {
@@ -5092,6 +5776,17 @@ export async function respondPermission(
         scheduleEmit(state, state.ready ? 'live' : state.status);
         return { state: 'accepted' as const };
       } catch (error) {
+        if (
+          error instanceof RoostLocalReadOnlyError ||
+          (error instanceof RoostCloudHistoryRequestError &&
+            error.status === 403 &&
+            isLocallyReadOnlyRoost(state))
+        ) {
+          throw new Error('workspace_read_only');
+        }
+        if (isRoostTerminalError(error)) {
+          throw error;
+        }
         if (error instanceof RoostCloudHistoryRequestError) {
           throw new Error('upload_failed');
         }
@@ -5119,50 +5814,88 @@ export async function respondPermission(
   }> => {
     const releaseDoc = holdDoc(state);
     try {
-      let update: Uint8Array;
-      let storedOutcome = outcome;
       const cachedUnsent = state.unsent.get(key);
       if (
         cachedUnsent &&
         samePermissionOutcome(cachedUnsent.outcome, outcome)
       ) {
-        update = cachedUnsent.update;
-        storedOutcome = cachedUnsent.outcome as Record<string, unknown>;
-      } else {
-        storedOutcome = await signOutcomeIfNeeded();
-        const before = state.doc.version();
-        const staged = forkStagedSessionDoc(state.doc);
-        try {
+        const update = cachedUnsent.update;
+        const storedOutcome = cachedUnsent.outcome as Record<string, unknown>;
+        state.unsent.set(key, { update, outcome: storedOutcome });
+        const result = await state.client.append({
+          part: {
+            contentType: 'application/octet-stream',
+            body: encodeFrame(update),
+          },
+        });
+        if (!result.ok) {
+          state.unsent.set(key, { update, outcome: storedOutcome });
+          throw new Error('upload_failed');
+        }
+        state.doc.import(update);
+        persistSessionDocIfManaged(state);
+        state.unsent.delete(key);
+        if (active === state) scheduleEmit(state, 'live');
+        return { state: 'accepted' as const };
+      }
+      const storedOutcome = await signOutcomeIfNeeded();
+      const outcomeStatus = await stageSessionDocWrite(
+        state.doc,
+        async ({ staged, before, markAppending, markCommitted }) => {
+          if (!targetIsCurrent(state)) throw new Error('workspace_changed');
+          if (active !== state || !sessionControlsReady(state))
+            throw new Error('session_not_ready');
           const stagedItem = locateDocItem(staged, args.entryId, args.itemId);
-          if (!stagedItem) return { state: 'stale' as const };
+          if (!stagedItem) return 'stale' as const;
           const stagedRequest = stagedItem.get('permissionRequest');
+          const latest: any =
+            stagedRequest instanceof LoroMap
+              ? stagedRequest.toJSON()
+              : (stagedRequest ?? undefined);
+          if (!latest || latest.requestId !== args.requestId)
+            return 'stale' as const;
+          const latestOptions: any[] = Array.isArray(latest.options)
+            ? latest.options
+            : [];
+          if (!latestOptions.some((o) => o?.optionId === args.optionId))
+            return 'stale' as const;
+          if (latest.outcome != null) {
+            if (!samePermissionOutcome(latest.outcome, outcome))
+              return 'conflict' as const;
+            if (!state.unsent.has(key)) return 'already_accepted' as const;
+          }
           if (stagedRequest instanceof LoroMap)
             stagedRequest.set('outcome', storedOutcome);
           else
             stagedItem.set('permissionRequest', {
-              ...current,
+              ...latest,
               outcome: storedOutcome,
             });
           staged.commit();
-          update = staged.export({ mode: 'update', from: before });
-        } finally {
-          staged.free();
-        }
-      }
-      // Register before awaiting: a thrown transport error also needs explicit retry.
-      state.unsent.set(key, { update, outcome: storedOutcome });
-      const result = await state.client.append({
-        part: {
-          contentType: 'application/octet-stream',
-          body: encodeFrame(update),
+          const update = staged.export({ mode: 'update', from: before });
+          // Register before awaiting: a thrown transport error also needs explicit retry.
+          state.unsent.set(key, { update, outcome: storedOutcome });
+          markAppending();
+          const result = await state.client.append({
+            part: {
+              contentType: 'application/octet-stream',
+              body: encodeFrame(update),
+            },
+          });
+          if (!result.ok) {
+            // A user-initiated retry re-sends the staged update; nothing replays on its own.
+            state.unsent.set(key, { update, outcome: storedOutcome });
+            throw new Error('upload_failed');
+          }
+          state.doc.import(update);
+          markCommitted();
+          return 'accepted' as const;
         },
-      });
-      if (!result.ok) {
-        // A user-initiated retry re-sends the staged update; nothing replays on its own.
-        state.unsent.set(key, { update, outcome: storedOutcome });
-        throw new Error('upload_failed');
-      }
-      state.doc.import(update);
+      );
+      if (outcomeStatus === 'stale') return { state: 'stale' as const };
+      if (outcomeStatus === 'conflict') return { state: 'conflict' as const };
+      if (outcomeStatus === 'already_accepted')
+        return { state: 'accepted' as const };
       persistSessionDocIfManaged(state);
       state.unsent.delete(key);
       if (active === state) scheduleEmit(state, 'live');
@@ -5242,15 +5975,53 @@ export async function noticeAt(args: NoticeTarget) {
  * changed item). Only the fields given change; the upload is never replayed: a
  * failed append keeps the local version so an explicit retry re-exports it.
  */
+export function assertNoticeWritable(sessionId: string): void {
+  const state = active;
+  if (!state || state.id !== sessionId || !state.ready) {
+    throw new Error('session_not_ready');
+  }
+  if (!targetIsCurrent(state)) {
+    throw new Error('workspace_changed');
+  }
+  const haltReason = e2eeHaltCodeForWorkspace(state.workspace);
+  if (haltReason) {
+    throw new Error(haltReason);
+  }
+  if (state.target?.backend === 'roost') {
+    const roostTarget = currentRoostTarget(state);
+    const isEncryptedRoost = Boolean(
+      roostTarget?.encrypted ||
+      getE2eeRpcSession()?.isWorkspaceEncrypted(state.workspace),
+    );
+    if (
+      !roostTarget ||
+      roostTarget.protocolSupported === false ||
+      (isEncryptedRoost && roostTarget.e2eeRoostSupported === false)
+    ) {
+      throw new Error('roost_input_unsupported');
+    }
+    if (isLocallyReadOnlyRoost(state)) {
+      throw new Error('workspace_read_only');
+    }
+    return;
+  }
+  const e2eeSession = getE2eeRpcSession();
+  if (
+    e2eeSession?.isWorkspaceEncrypted(state.workspace) &&
+    !e2eeSession.canWriteWorkspace(state.workspace)
+  ) {
+    throw new Error('workspace_read_only');
+  }
+}
+
 export async function writeNoticeMeta(
   args: NoticeTarget & {
     name: string;
     patch: Record<string, unknown>;
   },
 ) {
-  const state = active;
-  if (!state || state.id !== args.sessionId || !state.ready)
-    throw new Error('session_not_ready');
+  assertNoticeWritable(args.sessionId);
+  const state = active!;
   if (state.target?.backend === 'roost') {
     const turnLockKey = `roost:${args.entryId}`;
     const noticeKey = `${args.entryId}/${args.itemId}/notice`;
@@ -5263,6 +6034,9 @@ export async function writeNoticeMeta(
         if (active !== state || !targetIsCurrent(state)) {
           throw new Error('session_not_ready');
         }
+        if (isLocallyReadOnlyRoost(state)) {
+          throw new Error('workspace_read_only');
+        }
         const notice = await readRoostNotice(state, args);
         if (!notice || notice.name !== args.name)
           throw new Error('proposal_unavailable');
@@ -5274,11 +6048,22 @@ export async function writeNoticeMeta(
         if (applied) {
           if (!state.roostUnsentNotices.has(noticeKey)) return;
           notice.reader.wake();
-          const acked = await notice.reader.waitForUploadAck(
-            15_000,
-            state.controller.signal,
-            { resumeWriteBlocked: true },
-          );
+          let acked = false;
+          try {
+            acked = await notice.reader.waitForUploadAck(
+              15_000,
+              state.controller.signal,
+              { resumeWriteBlocked: true },
+            );
+          } catch (error) {
+            if (isRoostReadOnlyError(error)) {
+              throw new Error('workspace_read_only');
+            }
+            if (isRoostTerminalError(error)) {
+              throw error;
+            }
+            throw error;
+          }
           if (!acked) throw new Error('proposal_write_unknown');
           state.roostUnsentNotices.delete(noticeKey);
           scheduleEmit(state, state.ready ? 'live' : state.status);
@@ -5303,6 +6088,31 @@ export async function writeNoticeMeta(
           state.roostUnsentNotices.delete(noticeKey);
           scheduleEmit(state, state.ready ? 'live' : state.status);
         } catch (error) {
+          if (error instanceof RoostLocalReadOnlyError) {
+            state.roostUnsentNotices.delete(noticeKey);
+            throw new Error('workspace_read_only');
+          }
+          if (
+            error instanceof RoostCloudHistoryRequestError &&
+            error.status === 403
+          ) {
+            let landedLocally = false;
+            try {
+              const latest = await readRoostNotice(state, args);
+              const latestMeta = latest?.item.meta;
+              if (record(latestMeta)) {
+                landedLocally = Object.entries(args.patch).every(
+                  ([key, value]) => latestMeta[key] === value,
+                );
+              }
+            } catch {
+              landedLocally = false;
+            }
+            if (!landedLocally) {
+              state.roostUnsentNotices.delete(noticeKey);
+            }
+            throw new Error('workspace_read_only');
+          }
           if (
             error instanceof Error &&
             error.message === 'proposal_unavailable'
@@ -5349,50 +6159,73 @@ export async function writeNoticeMeta(
       }
       const releaseDoc = holdDoc(state);
       try {
-        let update: Uint8Array;
         const cachedUnsent = state.unsent.get(key);
         if (
           cachedUnsent &&
           JSON.stringify(cachedUnsent.outcome) === JSON.stringify(args.patch)
         ) {
-          update = cachedUnsent.update;
-        } else {
-          const before = state.doc.version();
-          const staged = forkStagedSessionDoc(state.doc);
-          try {
-            const stagedItem = locateDocItem(staged, args.entryId, args.itemId);
-            if (!stagedItem) throw new Error('proposal_unavailable');
-            const stagedMeta = stagedItem.get('meta');
-            let stagedCurrent: Record<string, unknown> = {};
-            if (stagedMeta instanceof LoroMap) {
-              stagedCurrent = stagedMeta.toJSON() as Record<string, unknown>;
-            } else if (stagedMeta && typeof stagedMeta === 'object') {
-              stagedCurrent = stagedMeta as Record<string, unknown>;
-            }
-            if (stagedMeta instanceof LoroMap)
-              for (const [field, value] of Object.entries(args.patch))
-                stagedMeta.set(field, value);
-            else stagedItem.set('meta', { ...stagedCurrent, ...args.patch });
-            staged.commit();
-            update = staged.export({ mode: 'update', from: before });
-          } finally {
-            staged.free();
+          const update = cachedUnsent.update;
+          state.unsent.set(key, { update, outcome: args.patch });
+          const result = await state.client.append({
+            part: {
+              contentType: 'application/octet-stream',
+              body: encodeFrame(update),
+            },
+          });
+          if (!result.ok) throw new Error('upload_failed');
+          state.doc.import(update);
+          persistSessionDocIfManaged(state);
+          if (state.unsent.get(key)?.update === update) {
+            state.unsent.delete(key);
           }
+          if (active === state) scheduleEmit(state, 'live');
+        } else {
+          let committedUpdate: Uint8Array | undefined;
+          await stageSessionDocWrite(
+            state.doc,
+            async ({ staged, before, markAppending, markCommitted }) => {
+              const stagedItem = locateDocItem(
+                staged,
+                args.entryId,
+                args.itemId,
+              );
+              if (!stagedItem) throw new Error('proposal_unavailable');
+              const stagedMeta = stagedItem.get('meta');
+              let stagedCurrent: Record<string, unknown> = {};
+              if (stagedMeta instanceof LoroMap) {
+                stagedCurrent = stagedMeta.toJSON() as Record<string, unknown>;
+              } else if (stagedMeta && typeof stagedMeta === 'object') {
+                stagedCurrent = stagedMeta as Record<string, unknown>;
+              }
+              if (stagedMeta instanceof LoroMap)
+                for (const [field, value] of Object.entries(args.patch))
+                  stagedMeta.set(field, value);
+              else stagedItem.set('meta', { ...stagedCurrent, ...args.patch });
+              staged.commit();
+              const update = staged.export({ mode: 'update', from: before });
+              committedUpdate = update;
+              state.unsent.set(key, { update, outcome: args.patch });
+              markAppending();
+              const result = await state.client.append({
+                part: {
+                  contentType: 'application/octet-stream',
+                  body: encodeFrame(update),
+                },
+              });
+              if (!result.ok) throw new Error('upload_failed');
+              state.doc.import(update);
+              markCommitted();
+            },
+          );
+          persistSessionDocIfManaged(state);
+          if (
+            committedUpdate &&
+            state.unsent.get(key)?.update === committedUpdate
+          ) {
+            state.unsent.delete(key);
+          }
+          if (active === state) scheduleEmit(state, 'live');
         }
-        state.unsent.set(key, { update, outcome: args.patch });
-        const result = await state.client.append({
-          part: {
-            contentType: 'application/octet-stream',
-            body: encodeFrame(update),
-          },
-        });
-        if (!result.ok) throw new Error('upload_failed');
-        state.doc.import(update);
-        persistSessionDocIfManaged(state);
-        if (state.unsent.get(key)?.update === update) {
-          state.unsent.delete(key);
-        }
-        if (active === state) scheduleEmit(state, 'live');
       } finally {
         releaseDoc();
       }
@@ -5405,6 +6238,58 @@ export async function writeNoticeMeta(
       state.inFlightNotices.delete(key);
     }
   }
+}
+
+function canonicalJson(value: unknown): string {
+  const normalize = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(normalize);
+    if (v && typeof v === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const key of Object.keys(v as Record<string, unknown>).sort()) {
+        const child = (v as Record<string, unknown>)[key];
+        if (child !== undefined) out[key] = normalize(child);
+      }
+      return out;
+    }
+    return v;
+  };
+  return JSON.stringify(normalize(value));
+}
+
+type SteerQueueSnapshot = {
+  messageId: string;
+  itemTurnId: string;
+  paused: boolean;
+  userId: string;
+  timestamp: string;
+  task: unknown;
+  configJson: string;
+};
+
+function queuedItemMatchesSnapshot(
+  rawQueued: unknown,
+  expected: SteerQueueSnapshot,
+): boolean {
+  if (!(rawQueued instanceof LoroMap)) return false;
+  const latestPaused = rawQueued.get('paused') === true;
+  const latestTurnIdRaw = rawQueued.get('userTurnId');
+  const latestTurnId =
+    typeof latestTurnIdRaw === 'string' && latestTurnIdRaw.trim()
+      ? latestTurnIdRaw.trim()
+      : expected.messageId;
+  if (
+    latestPaused !== expected.paused ||
+    latestTurnId !== expected.itemTurnId ||
+    rawQueued.get('userId') !== expected.userId ||
+    rawQueued.get('timestamp') !== expected.timestamp ||
+    rawQueued.get('task') !== expected.task
+  ) {
+    return false;
+  }
+  const rawConfig = rawQueued.get('acpSessionConfig');
+  const latestConfig =
+    rawConfig instanceof LoroMap ? rawConfig.toJSON() : rawConfig;
+  return canonicalJson(latestConfig) === expected.configJson;
 }
 
 function findQueueItemIndex(
@@ -5497,32 +6382,39 @@ async function appendStagedQueueUpdate(
   if (!targetIsCurrent(state)) throw new Error('workspace_changed');
   const releaseDoc = holdDoc(state);
   try {
-    const before = state.doc.version();
-    const staged = forkStagedSessionDoc(state.doc);
-    let update: Uint8Array | undefined;
-    let outcome: { changed: boolean; turnId?: string };
-    try {
-      outcome = mutate(staged);
-      if (!outcome.changed)
-        return outcome.turnId === '__gone__' ? 'gone' : 'noop';
-      staged.commit();
-      update = staged.export({ mode: 'update', from: before });
-    } finally {
-      staged.free();
-    }
-    if (!update) return 'noop';
-    const result = await state.client.append({
-      part: {
-        contentType: 'application/octet-stream',
-        body: encodeFrame(update),
+    const stagedResult = await stageSessionDocWrite(
+      state.doc,
+      async ({ staged, before, markAppending, markCommitted }) => {
+        if (!targetIsCurrent(state)) throw new Error('workspace_changed');
+        const outcome = mutate(staged);
+        if (!outcome.changed) {
+          return {
+            status:
+              outcome.turnId === '__gone__'
+                ? ('gone' as const)
+                : ('noop' as const),
+          };
+        }
+        staged.commit();
+        const update = staged.export({ mode: 'update', from: before });
+        markAppending();
+        const result = await state.client.append({
+          part: {
+            contentType: 'application/octet-stream',
+            body: encodeFrame(update),
+          },
+        });
+        if (!result.ok) return { status: 'failed' as const };
+        state.doc.import(update);
+        markCommitted();
+        return { status: 'ok' as const, turnId: outcome.turnId };
       },
-    });
-    if (!result.ok) return 'failed';
-    state.doc.import(update);
+    );
+    if (stagedResult.status !== 'ok') return stagedResult.status;
     persistSessionDocIfManaged(state);
     if (options?.bumpQueueWatermark !== false) {
       await state
-        .markDispatch(state.id, outcome.turnId ?? state.id, true)
+        .markDispatch(state.id, stagedResult.turnId ?? state.id, true)
         .catch(() => undefined);
     }
     scheduleEmit(state, state.status);
@@ -5578,11 +6470,42 @@ export async function manageMessageQueue(
   signTurnIntent?: TurnIntentSigner,
 ): Promise<ManageMessageQueueResult> {
   const state = active;
-  if (!state || state.id !== args.sessionId || !sessionControlsReady(state)) {
+  if (!state || state.id !== args.sessionId) {
     return { state: 'rejected', reason: 'session_not_ready' };
   }
   if (!targetIsCurrent(state)) {
     return { state: 'rejected', reason: 'workspace_changed' };
+  }
+  const haltReason = e2eeHaltCodeForWorkspace(state.workspace);
+  if (haltReason) {
+    return { state: 'rejected', reason: haltReason };
+  }
+  if (!sessionControlsReady(state)) {
+    return { state: 'rejected', reason: 'session_not_ready' };
+  }
+  if (state.target?.backend === 'roost') {
+    const roostTarget = currentRoostTarget(state);
+    if (!roostTarget || !state.roostReader) {
+      return { state: 'rejected', reason: 'roost_input_unsupported' };
+    }
+    const isEncryptedRoost = Boolean(
+      roostTarget.encrypted ||
+      getE2eeRpcSession()?.isWorkspaceEncrypted(state.workspace),
+    );
+    if (isEncryptedRoost && roostTarget.e2eeRoostSupported === false) {
+      return { state: 'rejected', reason: 'roost_input_unsupported' };
+    }
+    if (isLocallyReadOnlyRoost(state)) {
+      return { state: 'rejected', reason: 'workspace_read_only' };
+    }
+  } else {
+    const e2eeSession = getE2eeRpcSession();
+    if (
+      e2eeSession?.isWorkspaceEncrypted(state.workspace) &&
+      !e2eeSession.canWriteWorkspace(state.workspace)
+    ) {
+      return { state: 'rejected', reason: 'workspace_read_only' };
+    }
   }
 
   if (args.action === 'remove') {
@@ -6029,17 +6952,38 @@ export async function manageMessageQueue(
     const userTurnId = paused
       ? `queue-resend:${originalTurnId}`
       : originalTurnId;
-    const promotedIntent = signTurnIntent
-      ? await signTurnIntent({
-          workspaceId: state.workspace,
-          targetMachineId: args.machineId,
-          sessionId: state.id,
-          userTurnId,
-          inputConfig,
-        })
-      : typeof item.e2eeIntent === 'string'
-        ? item.e2eeIntent
-        : undefined;
+    if (state.target?.backend === 'roost') {
+      const roostTarget = currentRoostTarget(state);
+      if (
+        !roostTarget ||
+        roostTarget.protocolSupported === false ||
+        !state.roostReader
+      ) {
+        return { state: 'rejected', reason: 'session_not_ready' };
+      }
+      const isEncryptedRoost = Boolean(
+        roostTarget.encrypted ||
+        getE2eeRpcSession()?.isWorkspaceEncrypted(state.workspace),
+      );
+      if (isEncryptedRoost && roostTarget.e2eeRoostSupported === false) {
+        return { state: 'rejected', reason: 'roost_input_unsupported' };
+      }
+      if (isLocallyReadOnlyRoost(state)) {
+        return { state: 'rejected', reason: 'workspace_read_only' };
+      }
+    }
+    let promotedIntent: string | undefined;
+    if (signTurnIntent) {
+      promotedIntent = await signTurnIntent({
+        workspaceId: state.workspace,
+        targetMachineId: args.machineId,
+        sessionId: state.id,
+        userTurnId,
+        inputConfig,
+      });
+    } else if (typeof item.e2eeIntent === 'string') {
+      promotedIntent = item.e2eeIntent;
+    }
     let promotedUserId = args.userId;
     if (!paused && typeof item.userId === 'string' && item.userId) {
       promotedUserId = item.userId;
@@ -6055,8 +6999,6 @@ export async function manageMessageQueue(
       taskText = item.task;
     }
     if (state.target?.backend === 'roost') {
-      if (getE2eeRpcSession()?.isWorkspaceEncrypted(state.workspace))
-        return { state: 'rejected', reason: E2EE_ROOST_UNSUPPORTED_CODE };
       const roostTarget = currentRoostTarget(state);
       if (
         !roostTarget ||
@@ -6064,6 +7006,16 @@ export async function manageMessageQueue(
         !state.roostReader
       ) {
         return { state: 'rejected', reason: 'session_not_ready' };
+      }
+      const isEncryptedRoost = Boolean(
+        roostTarget.encrypted ||
+        getE2eeRpcSession()?.isWorkspaceEncrypted(state.workspace),
+      );
+      if (isEncryptedRoost && roostTarget.e2eeRoostSupported === false) {
+        return { state: 'rejected', reason: 'roost_input_unsupported' };
+      }
+      if (isLocallyReadOnlyRoost(state)) {
+        return { state: 'rejected', reason: 'workspace_read_only' };
       }
       const prepared = buildPendingUserHistoryEntry({
         userId: promotedUserId,
@@ -6083,7 +7035,7 @@ export async function manageMessageQueue(
       try {
         await persistRoostControlReceipt(state, userTurnId, promotedUserId);
       } catch (error) {
-        if (error instanceof Error && error.message === 'forbidden') {
+        if (isControlReceiptReadOnlyError(error)) {
           return { state: 'rejected', reason: 'workspace_read_only' };
         }
         return { state: 'rejected', reason: 'upload_failed' };
@@ -6094,10 +7046,19 @@ export async function manageMessageQueue(
       try {
         accepted = await state.roostReader.acceptUserTurn(input);
       } catch (error) {
+        if (isRoostReadOnlyError(error)) {
+          return { state: 'rejected', reason: 'workspace_read_only' };
+        }
         if (error instanceof RoostCloudHistoryRequestError) {
           return {
             state: 'rejected',
             reason: roostRequestFailureReason(error),
+          };
+        }
+        if (isRoostTerminalError(error)) {
+          return {
+            state: 'rejected',
+            reason: extractRoostErrorCode(error) ?? 'upload_failed',
           };
         }
         return { state: 'rejected', reason: 'upload_failed' };
@@ -6122,10 +7083,19 @@ export async function manageMessageQueue(
           state.controller.signal,
         );
       } catch (error) {
+        if (isRoostReadOnlyError(error)) {
+          return { state: 'unknown', reason: 'workspace_read_only' };
+        }
         if (error instanceof RoostCloudHistoryRequestError) {
           return {
             state: 'unknown',
             reason: roostRequestFailureReason(error),
+          };
+        }
+        if (isRoostTerminalError(error)) {
+          return {
+            state: 'unknown',
+            reason: extractRoostErrorCode(error) ?? 'upload_failed',
           };
         }
         acked = false;
@@ -6135,6 +7105,7 @@ export async function manageMessageQueue(
         userId: promotedUserId,
         timestamp: promotedTimestamp,
         inputConfig,
+        ...(promotedIntent ? { e2eeIntent: promotedIntent } : {}),
       };
       if (!acked) {
         enqueuePendingRoostDispatch(state, {

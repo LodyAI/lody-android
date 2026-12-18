@@ -26,7 +26,7 @@ async function loadMachineFor() {
 const machineFor = await loadMachineFor();
 
 function makeCtx(options = {}) {
-  const metaReplica = 'metaReplica' in options ? options.metaReplica : { flock: {}, client: {} };
+  const metaReplica = 'metaReplica' in options ? options.metaReplica : { flock: { get: () => undefined }, client: {} };
   const unhealthy = options.unhealthy ?? new Set();
   const machineReplicas = options.machineReplicas ?? new Map();
   const sessions = 'sessions' in options ? options.sessions : [

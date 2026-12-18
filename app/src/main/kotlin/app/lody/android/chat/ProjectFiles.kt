@@ -56,8 +56,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import app.lody.android.runtime.CodeCollabCoverage
+import app.lody.android.runtime.CodeCollabPaging
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -253,6 +258,7 @@ internal object ProjectFiles {
 
     /** Whether a thrown project-file read/list failure should auto-retry. */
     fun isRetryable(error: Throwable): Boolean {
+        if (isPermissionDeniedCodeCollabFailure(error) || isStaleCodeCollabFailure(error)) return false
         if (!error.isRetryableRead()) return false
         for (candidate in errorCandidates(error)) {
             specFor(candidate)?.let { return it.retryable }
@@ -353,15 +359,16 @@ private sealed interface FilesPage {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProjectFilesSheet(
-    listDir: suspend (relativePath: String) -> DirectoryListing,
+    listDir: suspend (relativePath: String, cursor: String?, limit: Int?) -> DirectoryListing,
     readFile: suspend (path: String) -> FileContent,
     readFileChunk: (suspend (path: String, offset: Long, revision: String?) -> FileChunk)? = null,
     imageCachePrefix: String,
     openExternal: (String) -> Unit,
     onDismiss: () -> Unit,
     startFile: String? = null,
+    sessionKey: String = imageCachePrefix,
 ) {
-    var stack by remember(startFile) { mutableStateOf(listOf(if (startFile != null) FilesPage.File(startFile) else FilesPage.Folder(""))) }
+    var stack by remember(sessionKey, startFile) { mutableStateOf(listOf(if (startFile != null) FilesPage.File(startFile) else FilesPage.Folder(""))) }
     app.lody.android.home.LodyAdaptiveSheet(
         onDismiss = onDismiss,
         style = app.lody.android.home.LodySheetStyle.Standard(skipPartiallyExpanded = true),
@@ -382,7 +389,7 @@ internal fun ProjectFilesSheet(
             val back: (() -> Unit)? = if (pages.size > 1) ({ stack = pages.dropLast(1) }) else null
             Column(bodyModifier) {
                 when (page) {
-                    is FilesPage.Folder -> FolderPage(page.path, listDir, back) { stack = pages + it }
+                    is FilesPage.Folder -> FolderPage(sessionKey, page.path, listDir, back) { stack = pages + it }
                     is FilesPage.File -> FilePage(page.path, readFile, readFileChunk, imageCachePrefix, back, openExternal) { stack = pages + FilesPage.File(it) }
                 }
             }
@@ -436,12 +443,30 @@ private fun Notice(text: String) {
     }
 }
 
+private val directoryEntryComparator =
+    compareBy<app.lody.android.runtime.DirectoryEntry> { !it.directory }
+        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+
 @Composable
-private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListing, back: (() -> Unit)?, open: (FilesPage) -> Unit) {
+private fun FolderPage(
+    sessionKey: String,
+    path: String,
+    listDir: suspend (relativePath: String, cursor: String?, limit: Int?) -> DirectoryListing,
+    back: (() -> Unit)?,
+    open: (FilesPage) -> Unit,
+) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
+    val scopeKey = "$sessionKey:$path"
+    val coroutineScope = rememberCoroutineScope()
+    var pageGeneration by remember(scopeKey) { mutableIntStateOf(0) }
+    var pagedState by remember(scopeKey) { mutableStateOf<PagedListState<app.lody.android.runtime.DirectoryEntry>?>(null) }
+    var loadMoreJob by remember(scopeKey) { mutableStateOf<Job?>(null) }
+    DisposableEffect(scopeKey) {
+        onDispose { loadMoreJob?.cancel(); loadMoreJob = null }
+    }
     val loaded = rememberAutoRefresh(
-        path,
+        scopeKey,
         onError = { failure ->
             AutoRefreshOutcome.Failed(
                 ProjectFiles.errorMessage(failure, fallback = R.string.files_error_folder),
@@ -449,7 +474,61 @@ private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListi
             )
         },
     ) {
-        AutoRefreshOutcome.Ready(listDir(path))
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        val listing = listDir(path, null, CodeCollabPaging.DEFAULT_LIMIT)
+        pageGeneration += 1
+        val initial = PagedListReducer.initial(
+            scopeKey = scopeKey,
+            generation = pageGeneration,
+            items = listing.entries,
+            nextCursor = listing.nextCursor,
+            coverage = listing.coverage,
+            truncated = listing.truncated,
+        )
+        pagedState = initial
+        AutoRefreshOutcome.Ready(initial)
+    }
+    fun loadMore() {
+        val current = pagedState ?: return
+        val generation = current.generation
+        val (started, cursor) = PagedListReducer.beginLoadMore(current, scopeKey, generation)
+        if (cursor == null) return
+        pagedState = started
+        loadMoreJob?.cancel()
+        loadMoreJob = coroutineScope.launch {
+            try {
+                val next = listDir(path, cursor, CodeCollabPaging.DEFAULT_LIMIT)
+                pagedState = pagedState?.let { latest ->
+                    PagedListReducer.applyNextPage(
+                        state = latest,
+                        expectedScopeKey = scopeKey,
+                        expectedGeneration = generation,
+                        requestedCursor = cursor,
+                        pageItems = next.entries,
+                        nextCursor = next.nextCursor,
+                        coverage = next.coverage,
+                        truncated = next.truncated,
+                        keySelector = { it.directory to it.name },
+                        comparator = directoryEntryComparator,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                val loadError = when {
+                    isPermissionDeniedCodeCollabFailure(error) -> LoadMoreError.PermissionDenied
+                    isStaleCodeCollabFailure(error) -> LoadMoreError.Stale
+                    else -> LoadMoreError.Failed(
+                        ProjectFiles.errorMessage(error, fallback = R.string.code_collab_load_more_failed),
+                        retryable = ProjectFiles.isRetryable(error),
+                    )
+                }
+                pagedState = pagedState?.let { latest ->
+                    PagedListReducer.failLoadMore(latest, scopeKey, generation, cursor, loadError)
+                }
+            }
+        }
     }
     val title = if (path.isEmpty()) stringResource(R.string.files_title) else path.substringAfterLast('/')
     PageHeader(title, path.substringBeforeLast('/', ""), back)
@@ -457,9 +536,19 @@ private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListi
         AutoRefreshState.Loading -> Centered { LodyLoadingIndicator(Modifier.size(LodySize.controlLg)) }
         is AutoRefreshState.Failed -> Notice(stringResource(current.error))
         is AutoRefreshState.Ready -> {
-            val entries = current.value.entries
-            if (entries.isEmpty()) { Notice(stringResource(R.string.files_empty_folder)); return }
+            val active = pagedState?.takeIf { it.scopeKey == scopeKey } ?: current.value
+            if (active.loadMoreError is LoadMoreError.PermissionDenied) {
+                Notice(stringResource(R.string.files_error_permission))
+                return
+            }
+            val entries = active.items
+            if (entries.isEmpty() && !active.hasMore) { Notice(stringResource(R.string.files_empty_folder)); return }
             val dirListState = rememberLazyListState()
+            val statusCaption = when {
+                active.truncated && !active.hasMore && active.coverage == null -> R.string.files_truncated
+                active.isLimited -> R.string.code_collab_list_limited
+                else -> null
+            }
             LazyColumn(
                 Modifier.fillMaxWidth().lodyVerticalScrollbar(dirListState, bottomPadding = LodySpacing.xl),
                 state = dirListState,
@@ -487,8 +576,15 @@ private fun FolderPage(path: String, listDir: suspend (String) -> DirectoryListi
                     }
                 }
                 item(key = "footer") {
-                    if (current.value.truncated) Text(stringResource(R.string.files_truncated), style = type.caption, color = colors.textTertiary,
-                        modifier = Modifier.padding(horizontal = TranscriptMargin + LodySpacing.md, vertical = LodySpacing.sm))
+                    CodeCollabPagingFooter(
+                        hasMore = active.hasMore,
+                        loadingMore = active.loadingMore,
+                        loadMoreError = active.loadMoreError,
+                        statusCaption = statusCaption,
+                        staleMessage = R.string.code_collab_list_stale,
+                        onLoadMore = ::loadMore,
+                        onReload = { loadMoreJob?.cancel(); loadMoreJob = null; loaded.refresh() },
+                    )
                 }
                 item(key = "nav-inset") { NavigationBarSpacer() }
             }

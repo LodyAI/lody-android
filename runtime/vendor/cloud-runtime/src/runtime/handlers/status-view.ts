@@ -54,15 +54,15 @@ export function registerStatusView(ctx: RuntimeContext) {
       // than after the missing-stream retry delay.
       if (created && workspace?.missing === false) ctx.refreshWorkspace();
       // Show the result before the stream reads it back.
-      const rooms = [
+      const sessionRooms = [
         ...new Set(
-          writes
-            .filter((w) => w.type === 'session')
-            .map((w) => `session-${w.sessionId}`),
+          writes.flatMap((write) =>
+            write.type === 'session' ? [`session-${write.sessionId}`] : [],
+          ),
         ),
       ];
-      if (rooms.length > 0) {
-        projectMetaReplica(ctx, meta, rooms);
+      if (sessionRooms.length > 0) {
+        projectMetaReplica(ctx, meta, sessionRooms);
       }
       const hasSectionWrites = writes.some((w) => w.type !== 'session');
       if (hasSectionWrites && workspace) {

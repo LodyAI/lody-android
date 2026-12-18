@@ -85,6 +85,18 @@ import { billableTurnCount } from './billing';
 import type { RoostHistorySyncState } from './upstream-roost.js';
 import { previewSummary } from './preview';
 
+export type SessionSettledTargetMeta = {
+  sessionId: string;
+  title?: string;
+  settledAt?: number;
+  deferred?: boolean;
+};
+
+export type SessionSettledSourceMeta = {
+  sessionId: string;
+  title?: string;
+};
+
 export type SystemNoticeMeta = {
   reason?: string;
   code?: string;
@@ -96,6 +108,10 @@ export type SystemNoticeMeta = {
   sourceTitle?: string;
   /** `resume_from_external_chat_history`: the imported history was cut to fit. */
   truncated?: boolean;
+  /** `session_settled`: target conversations marked settled, and optional initiating parent. */
+  targets?: SessionSettledTargetMeta[];
+  sourceSession?: SessionSettledSourceMeta;
+  sourceTurnId?: string;
 };
 
 /** Web `WorktreeScriptNoticeView` reads at most this much of a step's output. */
@@ -133,7 +149,13 @@ export type ItemSummary =
         output: string;
       }[];
     }
-  | { itemId: string; rev: number; type: 'text'; text: string }
+  | {
+      itemId: string;
+      rev: number;
+      type: 'text';
+      text: string;
+      copyText?: string;
+    }
   | { itemId: string; rev: number; type: 'thought'; text: string }
   | {
       itemId: string;
@@ -544,6 +566,62 @@ function summarizeItem(
       if (value !== undefined) meta[key] = value;
     }
     if (raw.meta?.truncated === true) meta.truncated = true;
+    if (
+      name === 'session_settled' &&
+      raw.meta &&
+      typeof raw.meta === 'object'
+    ) {
+      if (Array.isArray(raw.meta.targets)) {
+        const targets: SessionSettledTargetMeta[] = [];
+        for (const entry of raw.meta.targets) {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+            continue;
+          }
+          const rawId =
+            typeof entry.sessionId === 'string' ? entry.sessionId.trim() : '';
+          if (!rawId) continue;
+          const target: SessionSettledTargetMeta = { sessionId: rawId };
+          if (typeof entry.title === 'string') {
+            const trimmedTitle = entry.title.trim();
+            if (trimmedTitle) target.title = trimmedTitle;
+          }
+          if (
+            typeof entry.settledAt === 'number' &&
+            Number.isFinite(entry.settledAt)
+          ) {
+            target.settledAt = entry.settledAt;
+          }
+          if (typeof entry.deferred === 'boolean') {
+            target.deferred = entry.deferred;
+          }
+          targets.push(target);
+        }
+        if (targets.length > 0) meta.targets = targets;
+      }
+      const rawSource = raw.meta.sourceSession;
+      if (
+        rawSource &&
+        typeof rawSource === 'object' &&
+        !Array.isArray(rawSource)
+      ) {
+        const sourceId =
+          typeof rawSource.sessionId === 'string'
+            ? rawSource.sessionId.trim()
+            : '';
+        if (sourceId) {
+          const sourceSession: SessionSettledSourceMeta = {
+            sessionId: sourceId,
+          };
+          if (typeof rawSource.title === 'string') {
+            const trimmedTitle = rawSource.title.trim();
+            if (trimmedTitle) sourceSession.title = trimmedTitle;
+          }
+          meta.sourceSession = sourceSession;
+        }
+      }
+      const sourceTurnId = string('sourceTurnId')?.trim();
+      if (sourceTurnId) meta.sourceTurnId = sourceTurnId;
+    }
     const proposal = proposalOf(name, raw.meta);
     return {
       itemId,
@@ -591,15 +669,30 @@ function summarizeItem(
     } as ItemSummary;
   }
 
-  if (type === 'text' || type === 'thought') {
+  if (type === 'text') {
+    const text = typeof raw.text === 'string' ? raw.text : '';
+    const copyText =
+      typeof raw.copyText === 'string' && raw.copyText !== text
+        ? raw.copyText
+        : undefined;
+    return {
+      itemId,
+      rev: bump(projection, key, copyText ? `${text}\0${copyText}` : text),
+      type: 'text',
+      text,
+      ...(copyText ? { copyText } : {}),
+      ...(raw.references?.length ? { references: raw.references } : {}),
+    } as ItemSummary;
+  }
+
+  if (type === 'thought') {
     const text = typeof raw.text === 'string' ? raw.text : '';
     return {
       itemId,
       rev: bump(projection, key, text),
-      type,
+      type: 'thought',
       text,
-      ...(raw.references?.length ? { references: raw.references } : {}),
-    } as ItemSummary;
+    };
   }
 
   if (type === 'proposed_plan') {
@@ -836,6 +929,12 @@ function summarizeItem(
   return { itemId, rev: bump(projection, key, type), type } as ItemSummary;
 }
 
+function presentUserTextItem(item: any) {
+  if (item?.type !== 'text') return item;
+  const { copyText: _ignored, ...rest } = item;
+  return { ...rest, ...presentMessageText(item.text ?? '', item.spans) };
+}
+
 function summarizeEntry(
   projection: Projection,
   history: LoroList | undefined,
@@ -902,9 +1001,7 @@ function summarizeEntry(
       itemIdentities.push(identity);
       return summarizeItem(
         projection,
-        entry.role === 'user' && item?.type === 'text'
-          ? { ...item, ...presentMessageText(item.text ?? '', item.spans) }
-          : item,
+        entry.role === 'user' ? presentUserTextItem(item) : item,
         id,
         identity,
       );
@@ -1232,15 +1329,7 @@ function summarizeLoroItem(
             pendingOutcomes,
           );
       const input =
-        role === 'user' && adjusted.value?.type === 'text'
-          ? {
-              ...adjusted.value,
-              ...presentMessageText(
-                adjusted.value.text ?? '',
-                adjusted.value.spans,
-              ),
-            }
-          : adjusted.value;
+        role === 'user' ? presentUserTextItem(adjusted.value) : adjusted.value;
       value = summarizeItem(projection, input, entryId, identity, parentItemId);
       if (adjusted.overridden) return value;
     }
@@ -1702,12 +1791,7 @@ export function projectSession(
         blockIdentities.push(identity);
         return summarizeItem(
           projectionFor(doc),
-          block?.type === 'text'
-            ? {
-                ...block,
-                ...presentMessageText(block.text ?? '', block.spans),
-              }
-            : block,
+          presentUserTextItem(block),
           queuedId,
           identity,
         );

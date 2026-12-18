@@ -66,7 +66,7 @@ class FilePreviewSheetTest {
         compose.setContent {
             LodyTheme {
                 ProjectFilesSheet(
-                    listDir = { DirectoryListing(emptyList(), truncated = false) },
+                    listDir = { _, _, _ -> DirectoryListing(emptyList(), truncated = false) },
                     readFile = { FileContent.Binary(fullPath, pngBytes.size.toLong(), "image/png", pngBase64) },
                     imageCachePrefix = "test-header:",
                     openExternal = {},
@@ -110,7 +110,7 @@ class FilePreviewSheetTest {
         compose.setContent {
             LodyTheme {
                 ProjectFilesSheet(
-                    listDir = { DirectoryListing(emptyList(), truncated = false) },
+                    listDir = { _, _, _ -> DirectoryListing(emptyList(), truncated = false) },
                     readFile = { FileContent.Binary(fullPath, pngBytes.size.toLong(), "image/png", pngBase64) },
                     imageCachePrefix = "test-short:",
                     openExternal = {},
@@ -141,7 +141,7 @@ class FilePreviewSheetTest {
         compose.setContent {
             LodyTheme {
                 ProjectFilesSheet(
-                    listDir = { DirectoryListing(emptyList(), truncated = false) },
+                    listDir = { _, _, _ -> DirectoryListing(emptyList(), truncated = false) },
                     readFile = { FileContent.Binary(fullPath, pngBytes.size.toLong(), "image/png", pngBase64) },
                     imageCachePrefix = "test-viewer:",
                     openExternal = {},
@@ -186,7 +186,7 @@ class FilePreviewSheetTest {
         compose.setContent {
             LodyTheme {
                 ProjectFilesSheet(
-                    listDir = { DirectoryListing(emptyList(), truncated = false) },
+                    listDir = { _, _, _ -> DirectoryListing(emptyList(), truncated = false) },
                     readFile = { FileContent.Failed(fullPath, "too_large") },
                     readFileChunk = { path, offset, _ ->
                         FileChunk.Ok(
@@ -240,7 +240,7 @@ class FilePreviewSheetTest {
         compose.setContent {
             LodyTheme {
                 ProjectFilesSheet(
-                    listDir = { DirectoryListing(emptyList(), truncated = false) },
+                    listDir = { _, _, _ -> DirectoryListing(emptyList(), truncated = false) },
                     readFile = { FileContent.Binary(fullPath, badBytes.size.toLong(), "image/png", badBase64) },
                     imageCachePrefix = "test-corrupt:",
                     openExternal = {},

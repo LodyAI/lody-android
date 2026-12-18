@@ -263,7 +263,7 @@ class HtmlFilePreviewScrollTest {
                             }
                             previewPath.value?.let { path ->
                                 ProjectFilesSheet(
-                                    listDir = { DirectoryListing(emptyList(), truncated = false) },
+                                    listDir = { _, _, _ -> DirectoryListing(emptyList(), truncated = false) },
                                     readFile = { requested -> FileContent.Text(requested, longHtml, longHtml.length.toLong()) },
                                     imageCachePrefix = "test:html-preview",
                                     openExternal = { externalOpened = true },
@@ -339,7 +339,7 @@ class HtmlFilePreviewScrollTest {
                     LodyTheme {
                         if (open.value) {
                             ProjectFilesSheet(
-                                listDir = { DirectoryListing(emptyList(), truncated = false) },
+                                listDir = { _, _, _ -> DirectoryListing(emptyList(), truncated = false) },
                                 readFile = { requested -> FileContent.Text(requested, innerScrollerHtml, innerScrollerHtml.length.toLong()) },
                                 imageCachePrefix = "test:html-preview",
                                 openExternal = {},

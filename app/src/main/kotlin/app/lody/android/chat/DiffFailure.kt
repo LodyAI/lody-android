@@ -12,12 +12,22 @@ private val diffUnavailableSpecs = mapOf(
     "turn_unavailable" to UnavailableSpec(R.string.chat_diff_turn_unavailable, retryable = true),
     "unsupported_binary" to UnavailableSpec(R.string.chat_diff_binary, retryable = false),
     "not_tracked" to UnavailableSpec(R.string.chat_diff_not_tracked, retryable = false),
+    "permission_denied" to UnavailableSpec(R.string.chat_diff_permission_denied, retryable = false),
+    "stale" to UnavailableSpec(R.string.chat_diff_stale, retryable = false),
+    "context_mismatch" to UnavailableSpec(R.string.chat_diff_stale, retryable = false),
+    "handle_expired" to UnavailableSpec(R.string.chat_diff_stale, retryable = false),
+    "busy" to UnavailableSpec(R.string.chat_diff_read_failed, retryable = true),
+    "budget_too_small" to UnavailableSpec(R.string.chat_diff_too_large, retryable = false),
 )
 
 private val workspaceUnavailableSpecs = mapOf(
     "base_unavailable" to UnavailableSpec(R.string.chat_diff_no_base, retryable = false),
     "not_a_git_worktree" to UnavailableSpec(R.string.chat_diff_scope_not_git, retryable = false),
     "no_commits" to UnavailableSpec(R.string.chat_diff_scope_no_commits, retryable = false),
+    "permission_denied" to UnavailableSpec(R.string.chat_diff_permission_denied, retryable = false),
+    "stale" to UnavailableSpec(R.string.code_collab_list_stale, retryable = false),
+    "context_mismatch" to UnavailableSpec(R.string.code_collab_list_stale, retryable = false),
+    "busy" to UnavailableSpec(R.string.chat_diff_workspace_unavailable, retryable = true),
 )
 
 /**

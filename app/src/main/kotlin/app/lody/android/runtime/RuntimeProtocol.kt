@@ -368,7 +368,10 @@ internal object RuntimeProtocol {
         val trials = message.getJSONObject("creationOptionsTrial")
         return RuntimeResult.Schema(message.getJSONObject("machines").keys().asSequence().toSet(), trials.keys().asSequence().associateWith { trials.text(it) })
     }
-    /** Upstream `turnDiff`: `ok` with both sides, or `unavailable` with a reason. */
+    private fun JSONObject.optionalNonBlankString(key: String): String? =
+        (opt(key) as? String)?.takeIf { it.isNotBlank() }
+
+    /** Upstream `turnDiff` / `fileDiff`: `ok` with both sides (and optional paging), or `unavailable` with a reason. */
     fun diff(json: JSONObject): FileDiff {
         // A missing side (file added or deleted) is empty text; binary or oversized is no text.
         fun side(key: String): String? {
@@ -390,6 +393,9 @@ internal object RuntimeProtocol {
             unavailable = if (ok) null else json.optString("reason").ifBlank { "unavailable" },
             base = json.optString("base").ifBlank { null },
             tooLarge = tooLarge,
+            nextCursor = if (ok) json.optionalNonBlankString("nextCursor") else null,
+            coverage = if (ok) CodeCollabCoverage.fromWire(json.optionalNonBlankString("coverage")) else null,
+            truncated = ok && json.optBoolean("truncated"),
         )
     }
 
@@ -397,7 +403,7 @@ internal object RuntimeProtocol {
     fun workspaceChanges(json: JSONObject): WorkspaceChanges {
         if (json.optString("status") != "ok") return WorkspaceChanges.Unavailable(json.optString("reason").ifBlank { "unavailable" })
         val array = json.optJSONArray("files") ?: throw IllegalArgumentException("invalid_workspace_changes")
-        return WorkspaceChanges.Ready((0 until array.length()).mapNotNull { index ->
+        val files = (0 until array.length()).mapNotNull { index ->
             val file = array.optJSONObject(index) ?: return@mapNotNull null
             val path = file.optString("path")
             if (path.isEmpty()) return@mapNotNull null
@@ -407,7 +413,13 @@ internal object RuntimeProtocol {
                 removed = (file.opt("del") as? Number)?.toInt(),
                 kind = file.optString("kind").ifBlank { null },
             )
-        })
+        }
+        return WorkspaceChanges.Ready(
+            files = files,
+            nextCursor = json.optionalNonBlankString("nextCursor"),
+            coverage = CodeCollabCoverage.fromWire(json.optionalNonBlankString("coverage")),
+            truncated = json.optBoolean("truncated"),
+        )
     }
 
     /** Upstream `listDir`, leniently: malformed entries are dropped, folders first, then by name. */
@@ -420,7 +432,12 @@ internal object RuntimeProtocol {
             if (name.isBlank() || name == "." || name == ".." || '/' in name || type !in setOf("file", "directory")) null
             else DirectoryEntry(name, type == "directory")
         }.sortedWith(compareBy<DirectoryEntry> { !it.directory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-        return DirectoryListing(entries, json.optBoolean("truncated"))
+        return DirectoryListing(
+            entries = entries,
+            truncated = json.optBoolean("truncated"),
+            nextCursor = json.optionalNonBlankString("nextCursor"),
+            coverage = CodeCollabCoverage.fromWire(json.optionalNonBlankString("coverage")),
+        )
     }
 
     /** Upstream `readFile`: text, binary (base64 body and MIME type), or the computer's error code. */

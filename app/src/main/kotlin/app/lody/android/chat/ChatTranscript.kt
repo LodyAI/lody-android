@@ -327,7 +327,7 @@ fun ChatTranscript(
     /** Opens a step's detail; null where there is no runtime (previews, the stream probe). */
     loadDetail: (suspend (entryId: String, itemId: String) -> StepDetail)? = null,
     /** Opens a changed file's diff for a turn; null where there is no runtime. */
-    loadDiff: (suspend (entryId: String, path: String) -> app.lody.android.runtime.FileDiff)? = null,
+    loadDiff: (suspend (entryId: String, path: String, cursor: String?) -> app.lody.android.runtime.FileDiff)? = null,
     /** The signed-in user, who alone decides the Role proposals they asked for. */
     meId: String? = null,
     /** Decides an Agent's proposal; null where there is no runtime. */
@@ -763,7 +763,7 @@ fun ChatTranscript(
     val openFiles: (String) -> Unit = { shownFiles = it }
     shownFiles?.let { id ->
         val files = (entries.firstOrNull { it.id == id } as? ChatEntry.Assistant)?.files.orEmpty()
-        if (files.isNotEmpty()) FilesSheet(id, files, loadDiff) { shownFiles = null }
+        if (files.isNotEmpty()) FilesSheet(id, files, loadDiff, onDismiss = { shownFiles = null }, sessionKey = currentSessionId ?: "")
     }
     shownTasks?.let { id ->
         val tasks = entries.firstOrNull { it.id == id }.let { it as? ChatEntry.Assistant }?.layout?.tasks.orEmpty()

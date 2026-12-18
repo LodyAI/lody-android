@@ -41,7 +41,12 @@ import {
   setSessionOwner,
   unlinkPullRequest,
 } from '../archive-session';
-import { creationOptions, createSession, machineMeta } from '../create-session';
+import {
+  creationOptions,
+  createSession,
+  machineMeta,
+  type CreateSessionArgs,
+} from '../create-session';
 import { planCommand } from '../status-view.ts';
 import { readWorkspaceProjects } from '../project-groups';
 import { projectMcpKeyFromMeta, sessionMcpSelection } from '../mcp';
@@ -71,6 +76,7 @@ import {
   type MetaReplica,
   type RuntimeContext,
 } from './context.ts';
+import { ContractError } from '../channel.ts';
 import {
   computeContentDigestHex,
   computePermissionResponseSubject,
@@ -90,6 +96,12 @@ export function registerSessions(
   function requireWritableWorkspace(workspaceId: string) {
     if (state.workspaceMode === 'e2ee') {
       ctx.e2ee?.requireUnlocked(workspaceId);
+      if (
+        typeof ctx.e2ee?.canWriteWorkspace === 'function' &&
+        !ctx.e2ee.canWriteWorkspace(workspaceId)
+      ) {
+        throw new ContractError('workspace_read_only', false);
+      }
     }
   }
   async function signE2eeIntent(input: {
@@ -176,8 +188,10 @@ export function registerSessions(
     }
     return signed;
   };
-  function metaWrite(args: { workspaceId: string }, healthy = false) {
-    requireWritableWorkspace(args.workspaceId);
+  function metaRead(args: { workspaceId: string }, healthy = false) {
+    if (state.workspaceMode === 'e2ee') {
+      ctx.e2ee?.requireUnlocked(args.workspaceId);
+    }
     if (
       args.workspaceId !== state.workspace ||
       !state.metaReplica ||
@@ -185,6 +199,10 @@ export function registerSessions(
     )
       throw new Error('metadata_not_ready');
     return state.metaReplica;
+  }
+  function metaWrite(args: { workspaceId: string }, healthy = false) {
+    requireWritableWorkspace(args.workspaceId);
+    return metaRead(args, healthy);
   }
   function freshMetaSessions(replica: MetaReplica) {
     if (!ctx.projectMetaRooms || state.metaReplica !== replica)
@@ -221,8 +239,7 @@ export function registerSessions(
     const streamId = `${workspaceId}:s:${targetSessionId}`;
     const inspect = (): ForkRejectReason | undefined => {
       const raw = doc.getMap('forkOperation').toJSON() as
-        | { state?: unknown; error?: { code?: unknown } }
-        | undefined;
+        { state?: unknown; error?: { code?: unknown } } | undefined;
       if (raw?.state !== 'failed') return undefined;
       return (
         mapForkErrorCode(raw.error?.code, 'new_worktree') ?? 'worktree_failed'
@@ -321,9 +338,7 @@ export function registerSessions(
     const targetRoom = `session-${targetSessionId}`;
     const hasTargetMeta = () =>
       state.workspace === workspaceId &&
-      Boolean(
-        state.metaReplica && metaOf(state.metaReplica.flock, targetRoom),
-      );
+      Boolean(state.metaReplica && metaOf(state.metaReplica.flock, targetRoom));
     return settleWorktreeFork({
       hasTargetMeta,
       observeMeta: (onChange) => ctx.observeMeta(() => onChange()),
@@ -364,7 +379,7 @@ export function registerSessions(
       const room = `session-${sessionId}`;
       const meta = sessionActionMeta(
         replica.flock.get(['m', room]),
-        replica.flock.scan({ prefix: ['m', room] }),
+        replica.flock.scan({ prefix: ['m', room], includeRaw: false }),
         replica.flock.get(['e', room]),
       );
       if (
@@ -425,6 +440,18 @@ export function registerSessions(
         : undefined;
     const history = sessionHistoryMetadata(args.sourceSessionId) as
       Record<string, any>[] | undefined;
+    if (state.workspaceMode === 'e2ee') {
+      try {
+        requireWritableWorkspace(args.workspaceId);
+      } catch (error) {
+        const code = error instanceof ContractError ? error.code : '';
+        const forkReason =
+          code === 'workspace_read_only'
+            ? ('read_only' as const)
+            : ('not_ready' as const);
+        return { state: 'rejected' as const, reason: forkReason };
+      }
+    }
     const reason = forkTurnRejectReason(
       history,
       meta,
@@ -445,8 +472,7 @@ export function registerSessions(
         ? (state.machineReplicas
             .get(machineId)
             ?.get(['localProject', localProjectId]) as
-            | Record<string, any>
-            | undefined)
+            Record<string, any> | undefined)
         : undefined;
     const worktreeStatus = forkWorktreeAvailability(
       meta,
@@ -468,8 +494,7 @@ export function registerSessions(
           if (state.workspace !== args.workspaceId)
             return { state: 'rejected', reason: 'not_ready' as const };
           const gitResult = gitReply.result as
-            | { success?: boolean; state?: { git?: boolean } }
-            | undefined;
+            { success?: boolean; state?: { git?: boolean } } | undefined;
           worktreeAvailable =
             gitResult?.success === true && gitResult.state?.git === true;
         } catch {
@@ -550,7 +575,10 @@ export function registerSessions(
       const room = `session-${id}`;
       if (replica.flock.get(['e', room]) === false) return undefined;
       const base = replica.flock.get(['m', room]);
-      const rows = replica.flock.scan({ prefix: ['m', room] });
+      const rows = replica.flock.scan({
+        prefix: ['m', room],
+        includeRaw: false,
+      });
       if (!base && !rows.length) return undefined;
       const value = {
         ...(base && typeof base === 'object' && !Array.isArray(base)
@@ -721,9 +749,8 @@ export function registerSessions(
           machineId: agent.machineId,
           agentConfigId: agent.id,
           userId: state.userId,
-          preferRoost:
-            state.workspaceMode === 'e2ee' ? false : args.preferRoost,
-          forceLoroHistoryBackend: state.workspaceMode === 'e2ee',
+          preferRoost: args.preferRoost,
+          encrypted: state.workspaceMode === 'e2ee',
           title: args.title,
           billingEntitlement: args.billingEntitlement,
           tabContext,
@@ -822,32 +849,30 @@ export function registerSessions(
           })
         : [];
       requireWritableWorkspace(args.workspaceId);
-      const forceLoro = state.workspaceMode === 'e2ee';
+      const encrypted = state.workspaceMode === 'e2ee';
+      let createArgs: CreateSessionArgs;
+      if (tabContext) {
+        createArgs = {
+          ...args,
+          encrypted,
+          projectId: undefined,
+          branch: undefined,
+          tabContext,
+        };
+      } else if (group) {
+        createArgs = {
+          ...args,
+          encrypted,
+          projectId: undefined,
+        };
+      } else {
+        createArgs = {
+          ...args,
+          encrypted,
+        };
+      }
       const result = await createSession(
-        tabContext
-          ? {
-              ...args,
-              ...(forceLoro
-                ? { preferRoost: false, forceLoroHistoryBackend: true }
-                : {}),
-              projectId: undefined,
-              branch: undefined,
-              tabContext,
-            }
-          : group
-            ? {
-                ...args,
-                ...(forceLoro
-                  ? { preferRoost: false, forceLoroHistoryBackend: true }
-                  : {}),
-                projectId: undefined,
-              }
-            : {
-                ...args,
-                ...(forceLoro
-                  ? { preferRoost: false, forceLoroHistoryBackend: true }
-                  : {}),
-              },
+        createArgs,
         options,
         replica,
         getGrant,
@@ -1032,14 +1057,14 @@ export function registerSessions(
   function metaOf(flock: MetaReplica['flock'], room: string) {
     return sessionActionMeta(
       flock.get(['m', room]),
-      flock.scan({ prefix: ['m', room] }),
+      flock.scan({ prefix: ['m', room], includeRaw: false }),
       flock.get(['e', room]),
     );
   }
   const text = (value: unknown) =>
     typeof value === 'string' ? value.trim() : '';
   channel.handle('sessionWorkspacePath', (args) => {
-    const { flock } = metaWrite(args);
+    const { flock } = metaRead(args);
     const meta = metaOf(flock, `session-${args.sessionId}`);
     if (!meta) throw new Error('session_not_found');
     const machineId = text(meta.machineId);
@@ -1077,7 +1102,7 @@ export function registerSessions(
     };
   });
   channel.handle('conversationMarkdown', async (args) => {
-    const { flock } = metaWrite(args);
+    const { flock } = metaRead(args);
     const meta = metaOf(flock, `session-${args.sessionId}`);
     if (!meta) throw new Error('session_not_found');
     const fullHistory = await readyHistory(args.sessionId);
@@ -1116,7 +1141,7 @@ export function registerSessions(
     };
   });
   channel.handle('conversationShareMessages', async (args) => {
-    const { flock } = metaWrite(args);
+    const { flock } = metaRead(args);
     const meta = metaOf(flock, `session-${args.sessionId}`);
     if (!meta) throw new Error('session_not_found');
     const history = await readyHistory(args.sessionId);
@@ -1178,7 +1203,13 @@ export function registerSessions(
     });
   });
   channel.handle('manageMessageQueue', (wire) => {
-    requireWritableWorkspace(state.workspace);
+    try {
+      requireWritableWorkspace(state.workspace);
+    } catch (error) {
+      const reason =
+        error instanceof ContractError ? error.code : 'workspace_read_only';
+      return { state: 'rejected' as const, reason };
+    }
     if (wire.action !== 'save') {
       return manageMessageQueue(
         wire,
@@ -1195,7 +1226,7 @@ export function registerSessions(
     const flock = state.metaReplica.flock;
     const meta = sessionActionMeta(
       flock.get(['m', room]),
-      flock.scan({ prefix: ['m', room] }),
+      flock.scan({ prefix: ['m', room], includeRaw: false }),
       flock.get(['e', room]),
     );
     if (!meta) {
@@ -1260,13 +1291,20 @@ export function registerSessions(
   });
   channel.handle('checkTurnQuota', checkTurnQuota);
   channel.handle('editSession', (args) => {
+    try {
+      requireWritableWorkspace(state.workspace);
+    } catch (error) {
+      const reason =
+        error instanceof ContractError ? error.code : 'workspace_read_only';
+      return { state: 'not_sent' as const, reason };
+    }
     if (!state.metaReplica || state.unhealthy.size)
       return { state: 'not_sent', reason: 'metadata_not_ready' };
     const room = `session-${args.sessionId}`;
     const flock = state.metaReplica.flock;
     const meta = sessionActionMeta(
       flock.get(['m', room]),
-      flock.scan({ prefix: ['m', room] }),
+      flock.scan({ prefix: ['m', room], includeRaw: false }),
       flock.get(['e', room]),
     );
     if (!meta) return { state: 'not_sent', reason: 'session_not_ready' };
@@ -1277,27 +1315,46 @@ export function registerSessions(
     return editSession(args, meta, capability, signTurnIntent);
   });
   channel.handle('sendTurn', async (wire) => {
-    requireWritableWorkspace(state.workspace);
+    try {
+      requireWritableWorkspace(state.workspace);
+    } catch (error) {
+      const reason =
+        error instanceof ContractError ? error.code : 'workspace_read_only';
+      return {
+        ...(wire.id ? { id: wire.id } : {}),
+        state: 'not_sent' as const,
+        reason,
+      };
+    }
     if (!state.metaReplica)
       return { state: 'not_sent', reason: 'metadata_not_ready' };
-    // A Role binds the session's own Agent Config, read from metadata, never the wire.
-    const room = `session-${wire.sessionId}`;
+    // Resolve a staged target from this machine before binding a Role.
     const flock = state.metaReplica.flock;
-    const meta = sessionActionMeta(
-      flock.get(['m', room]),
-      flock.scan({ prefix: ['m', room] }),
-      flock.get(['e', room]),
-    );
+    const meta = metaOf(flock, `session-${wire.sessionId}`);
     if (!meta) return { state: 'not_sent', reason: 'session_not_ready' };
+    if (wire.switchAgentConfigId) {
+      const capabilities = machineMeta(flock, wire.machineId)
+        .protocolCapabilities as Record<string, number> | undefined;
+      if (
+        meta.machineId !== wire.machineId ||
+        meta.isArchived === true ||
+        !((capabilities?.sessionAgentSwitch ?? 0) >= 1) ||
+        !creationOptions(undefined, flock, state.machineReplicas).agents.some(
+          (agent) =>
+            agent.machineId === wire.machineId &&
+            agent.id === wire.switchAgentConfigId &&
+            agent.cliType === wire.cliType &&
+            agent.agentType === wire.agentType,
+        )
+      )
+        return { state: 'not_sent', reason: 'session_not_ready' };
+    }
     const args = {
       ...wire,
       modelId: cleared(wire.modelId),
       reasoningEffort: cleared(wire.reasoningEffort),
       agentRoleId: cleared(wire.agentRoleId),
-      agentConfigId:
-        typeof meta?.agentConfigId === 'string'
-          ? meta.agentConfigId
-          : undefined,
+      agentConfigId: text(meta.agentConfigId) || undefined,
       signTurnIntent,
     };
     const sourceWorkspace = state.workspace;

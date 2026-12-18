@@ -498,6 +498,11 @@
       "result": "TodayPageSnapshotPayload",
       "timeoutMs": 30000
     },
+    "todayResolveImage": {
+      "params": "TodayResolveImageParams",
+      "result": "TodayResolveImageResult",
+      "timeoutMs": 30000
+    },
     "turnDiff": {
       "params": "TurnDiffParams",
       "result": "DiffResult",
@@ -2222,7 +2227,8 @@
               "machineId": { "type": "string" },
               "machineName": { "type": "string" },
               "cliType": { "type": "string" },
-              "agentType": { "type": "string" }
+              "agentType": { "type": "string" },
+              "manageable": { "type": "boolean" }
             },
             "required": [
               "id",
@@ -2320,7 +2326,9 @@
               "type": "integer",
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
-            }
+            },
+            "nextCursor": { "type": "string", "minLength": 1 },
+            "coverage": { "$ref": "PageCoverage" }
           },
           "required": ["status", "base", "path", "old", "new"]
         },
@@ -2363,7 +2371,9 @@
             "required": ["name", "type"]
           }
         },
-        "truncated": { "type": "boolean" }
+        "truncated": { "type": "boolean" },
+        "nextCursor": { "type": "string", "minLength": 1 },
+        "coverage": { "$ref": "PageCoverage" }
       },
       "required": ["entries", "truncated"]
     },
@@ -2850,25 +2860,40 @@
     "E2eeMachineOfferParams": {
       "type": "object",
       "properties": {
-        "operation": { "type": "string", "enum": ["create", "poll", "cancel"] },
+        "operation": {
+          "type": "string",
+          "enum": ["create", "poll", "approve", "cancel"]
+        },
         "workspaceId": { "type": "string", "minLength": 1 },
         "offerId": { "type": "string", "minLength": 1 },
+        "machineId": { "type": "string", "minLength": 1 },
+        "ttlMs": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
         "label": { "type": "string" },
         "deploymentUrl": { "type": "string" },
-        "ingressUrl": { "type": "string" }
+        "ingressUrl": { "type": "string" },
+        "confirmationSummary": { "type": "string" },
+        "machineLocation": { "type": "string" }
       },
       "required": ["operation", "workspaceId"]
     },
     "E2eeMachineOfferResult": {
       "type": "object",
       "properties": {
+        "status": { "type": "string", "minLength": 1 },
         "offerId": { "type": "string" },
         "cliCommand": { "type": "string" },
+        "offer": { "type": "string" },
+        "expiresAt": { "type": "number" },
         "claimSecret": { "type": "string" },
-        "status": { "type": "string", "minLength": 1 },
         "machineId": { "type": "string" },
         "machineName": { "type": "string" },
-        "autoApproved": { "type": "boolean" }
+        "autoApproved": { "type": "boolean" },
+        "confirmationSummary": { "type": "string" },
+        "machineLocation": { "type": "string" }
       },
       "required": ["status"]
     },
@@ -3295,7 +3320,9 @@
         "ok": { "type": "boolean" },
         "workspaceId": { "type": "string" },
         "genesisHash": { "type": "string" },
+        "vaultId": { "type": "string" },
         "bundleJson": { "type": "string" },
+        "recoveryFileB64": { "type": "string" },
         "fileName": { "type": "string" },
         "summary": { "type": "string" },
         "errorCode": { "type": "string" },
@@ -3688,7 +3715,8 @@
       "properties": {
         "sessionId": { "type": "string", "minLength": 1 },
         "path": { "type": "string" },
-        "scope": { "$ref": "DiffScope" }
+        "scope": { "$ref": "DiffScope" },
+        "cursor": { "type": "string", "minLength": 1 }
       },
       "required": ["sessionId", "path"]
     },
@@ -4329,7 +4357,9 @@
         "workspaceId": { "type": "string", "minLength": 1 },
         "sessionId": { "type": "string", "minLength": 1 },
         "relativePath": { "type": "string" },
-        "userId": { "type": "string" }
+        "userId": { "type": "string" },
+        "cursor": { "type": "string", "minLength": 1 },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 128 }
       },
       "required": ["workspaceId", "sessionId", "relativePath", "userId"]
     },
@@ -4912,6 +4942,10 @@
         "historyAnchorId": { "type": "string", "minLength": 1 }
       },
       "required": ["sessionId"]
+    },
+    "PageCoverage": {
+      "type": "string",
+      "enum": ["complete", "partial", "limited"]
     },
     "ParentConversationCandidatesParams": {
       "type": "object",
@@ -7470,6 +7504,11 @@
                     "sessionId": { "type": "string", "minLength": 1 },
                     "runtimeNonce": { "type": "string" },
                     "requestId": { "type": "string", "minLength": 1 },
+                    "operation": {
+                      "type": "object",
+                      "propertyNames": { "type": "string" },
+                      "additionalProperties": {}
+                    },
                     "responseKey": {
                       "type": "object",
                       "properties": {
@@ -7485,11 +7524,6 @@
                         "publicKey": { "type": "string", "minLength": 1 }
                       },
                       "required": ["type", "algorithm", "keyId", "publicKey"]
-                    },
-                    "operation": {
-                      "type": "object",
-                      "propertyNames": { "type": "string" },
-                      "additionalProperties": {}
                     }
                   },
                   "required": [
@@ -7498,8 +7532,8 @@
                     "sessionId",
                     "runtimeNonce",
                     "requestId",
-                    "responseKey",
-                    "operation"
+                    "operation",
+                    "responseKey"
                   ]
                 }
               },
@@ -8242,6 +8276,45 @@
       },
       "required": ["workspaceId", "userId", "date", "rootId"]
     },
+    "TodayImage": {
+      "type": "object",
+      "properties": {
+        "assetId": { "type": "string", "minLength": 1 },
+        "transport": { "$ref": "TodayImageTransport" },
+        "machineId": { "type": "string" },
+        "mime": { "type": "string", "minLength": 1 },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "width": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "height": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "displayWidth": { "type": "number", "exclusiveMinimum": 0 },
+        "displayHeight": { "type": "number", "exclusiveMinimum": 0 },
+        "alt": { "type": "string" },
+        "encrypted": { "type": "boolean" },
+        "thumbhash": { "type": "string" }
+      },
+      "required": [
+        "assetId",
+        "transport",
+        "mime",
+        "bytes",
+        "width",
+        "height",
+        "encrypted"
+      ]
+    },
+    "TodayImageTransport": { "type": "string", "enum": ["cloud", "local"] },
     "TodayListDatesParams": {
       "type": "object",
       "properties": {
@@ -8275,6 +8348,7 @@
       },
       "required": ["start", "kind", "id"]
     },
+    "TodayNodeKind": { "type": "string", "enum": ["text", "code", "table"] },
     "TodayOpenPageParams": {
       "type": "object",
       "properties": {
@@ -8320,6 +8394,21 @@
       "type": "string",
       "enum": ["page-start", "page-end", "after", "text"]
     },
+    "TodayResolveImageParams": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "userId": { "type": "string", "minLength": 1 },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "nodeId": { "type": "string", "minLength": 1 }
+      },
+      "required": ["workspaceId", "userId", "date", "nodeId"]
+    },
+    "TodayResolveImageResult": {
+      "type": "object",
+      "properties": { "path": { "type": "string", "minLength": 1 } },
+      "required": ["path"]
+    },
     "TodayRow": {
       "type": "object",
       "properties": {
@@ -8339,7 +8428,11 @@
           "minimum": 0,
           "maximum": 9007199254740991
         },
-        "todo": { "$ref": "TodayTodoState" }
+        "todo": { "$ref": "TodayTodoState" },
+        "kind": { "$ref": "TodayNodeKind" },
+        "lang": { "type": "string" },
+        "table": { "$ref": "TodayTable" },
+        "image": { "$ref": "TodayImage" }
       },
       "required": [
         "id",
@@ -8395,13 +8488,35 @@
       "type": "string",
       "enum": ["idle", "syncing", "live", "offline"]
     },
+    "TodayTable": {
+      "type": "object",
+      "properties": {
+        "header": { "type": "array", "items": { "type": "string" } },
+        "align": {
+          "type": "array",
+          "items": {
+            "anyOf": [{ "$ref": "TodayTableAlign" }, { "type": "null" }]
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "required": ["header", "align", "rows"]
+    },
+    "TodayTableAlign": {
+      "type": "string",
+      "enum": ["left", "center", "right"]
+    },
     "TodayTodoState": { "type": "string", "enum": ["todo", "done"] },
     "TurnDiffParams": {
       "type": "object",
       "properties": {
         "sessionId": { "type": "string", "minLength": 1 },
         "entryId": { "type": "string", "minLength": 1 },
-        "path": { "type": "string" }
+        "path": { "type": "string" },
+        "cursor": { "type": "string", "minLength": 1 }
       },
       "required": ["sessionId", "entryId", "path"]
     },
@@ -8444,7 +8559,9 @@
                 },
                 "required": ["path"]
               }
-            }
+            },
+            "nextCursor": { "type": "string", "minLength": 1 },
+            "coverage": { "$ref": "PageCoverage" }
           },
           "required": ["status", "base", "files"]
         },
@@ -8463,7 +8580,9 @@
       "type": "object",
       "properties": {
         "sessionId": { "type": "string", "minLength": 1 },
-        "scope": { "$ref": "DiffScope" }
+        "scope": { "$ref": "DiffScope" },
+        "cursor": { "type": "string", "minLength": 1 },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 128 }
       },
       "required": ["sessionId"]
     },

@@ -173,7 +173,8 @@ test('LoroRepo room persistence error degrades cleanly to StreamsClient without 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const errorsMod = await importBundled('vendor/cloud-runtime/src/runtime/workspace-repo-errors.ts');
   const start = indexSource.indexOf('function watch(');
-  const watchJs = (await transform(indexSource.slice(start, indexSource.indexOf('\nconst ctx', start)), {
+  const end = indexSource.indexOf('\nconst deviceNotes', start);
+  const watchJs = (await transform(indexSource.slice(start, end !== -1 ? end : indexSource.indexOf('\nconst ctx', start)), {
     loader: 'ts',
     format: 'cjs',
   })).code;
@@ -231,6 +232,10 @@ test('LoroRepo room persistence error degrades cleanly to StreamsClient without 
     streamErrorFrom: streamErrorFromResult,
     retryAfterOf: () => 0,
     WORKSPACE_STREAM: '@wf:workspace',
+    createStreamsPayloadProtectionResolver: () => undefined,
+    e2eeSession: { isWorkspaceEncrypted: () => false, getStatus: () => ({ state: 'plaintext' }) },
+    bumpFlockGeneration: () => {},
+    streamsWebSocketFor: () => ({}),
     CATALOG_RETRY_MIN_MS: 2000,
     CATALOG_RETRY_MAX_MS: 30000,
     CATALOG_MAX_WINDOW_BYTES: 16 * 1024 * 1024,
@@ -361,7 +366,8 @@ test('LoroRepo room persistence error degrades cleanly to StreamsClient without 
 test('LoroRepo watcher races initial waitFor(caught-up) against terminal disconnect and tears down before retry', async (t) => {
   const errorsMod = await importBundled('vendor/cloud-runtime/src/runtime/workspace-repo-errors.ts');
   const start = indexSource.indexOf('function watch(');
-  const watchJs = (await transform(indexSource.slice(start, indexSource.indexOf('\nconst ctx', start)), {
+  const end = indexSource.indexOf('\nconst deviceNotes', start);
+  const watchJs = (await transform(indexSource.slice(start, end !== -1 ? end : indexSource.indexOf('\nconst ctx', start)), {
     loader: 'ts',
     format: 'cjs',
   })).code;
@@ -396,6 +402,10 @@ test('LoroRepo watcher races initial waitFor(caught-up) against terminal disconn
     streamErrorFrom: (err) => err,
     retryAfterOf: () => 0,
     WORKSPACE_STREAM: '@wf:workspace',
+    createStreamsPayloadProtectionResolver: () => undefined,
+    e2eeSession: { isWorkspaceEncrypted: () => false, getStatus: () => ({ state: 'plaintext' }) },
+    bumpFlockGeneration: () => {},
+    streamsWebSocketFor: () => ({}),
     CATALOG_RETRY_MIN_MS: 2000,
     CATALOG_RETRY_MAX_MS: 30000,
     CATALOG_MAX_WINDOW_BYTES: 16 * 1024 * 1024,

@@ -2038,13 +2038,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             onOpenImage = { path, bytes, key -> inlineImagePreview = Triple(SessionFiles.safeName(path), bytes, key) },
         )
     }
+    val sessionPagingKey = "${scope.accountId}:${scope.workspaceId}:$id"
     if (browsingFiles) ProjectFilesSheet(
-        listDir = { path -> repository.listDir(scope, id, path) },
+        listDir = { path, cursor, limit -> repository.listDir(scope, id, path, cursor, limit) },
         readFile = { path -> repository.readFile(scope, id, path) },
         readFileChunk = { file, offset, revision -> repository.readFileChunk(scope, id, file, offset, revision) },
         imageCachePrefix = projectImageCachePrefix,
         openExternal = { uri -> runCatching { browser.openUri(uri) } },
         onDismiss = { browsingFiles = false },
+        sessionKey = sessionPagingKey,
     )
     // Hosted by the screen, not the action bar: a catalog refresh can change which bar layout
     // fits (a running turn empties its actions), and must not unmount an open sheet.
@@ -2054,25 +2056,27 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var uncommittedLoadedAt by remember(id) { mutableStateOf(0L) }
     workspaceChangesScope?.let { diffScope ->
         WorkspaceChangesSheet(
-            loadChanges = { repository.workspaceChanges(scope, id, diffScope) },
-            loadDiff = { path -> repository.fileDiff(scope, id, path, diffScope) },
+            loadChanges = { cursor, limit -> repository.workspaceChanges(scope, id, diffScope, cursor, limit) },
+            loadDiff = { path, cursor -> repository.fileDiff(scope, id, path, diffScope, cursor) },
             initial = uncommittedChanges.takeIf {
                 diffScope == DiffScope.Uncommitted &&
                     System.currentTimeMillis() - uncommittedLoadedAt <= UncommittedCacheTtlMs
             },
             uncommitted = diffScope == DiffScope.Uncommitted,
             onDismiss = { workspaceChangesScope = null },
+            sessionKey = sessionPagingKey,
         )
     }
     previewFile?.let { path ->
         ProjectFilesSheet(
-            listDir = { relative -> repository.listDir(scope, id, relative) },
+            listDir = { relative, cursor, limit -> repository.listDir(scope, id, relative, cursor, limit) },
             readFile = { file -> repository.readFile(scope, id, file) },
             readFileChunk = { file, offset, revision -> repository.readFileChunk(scope, id, file, offset, revision) },
             imageCachePrefix = projectImageCachePrefix,
             openExternal = { uri -> runCatching { browser.openUri(uri) } },
             onDismiss = { previewFile = null },
             startFile = path,
+            sessionKey = sessionPagingKey,
         )
     }
     inlineImagePreview?.let { (fileName, bytes, cacheKey) ->
@@ -2629,7 +2633,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 relatedSessions = context.relatedSessions,
                                 navigateSession = { target -> if (!selectingForShare && SessionRelations.target(target, context.relatedSessions) != null) onSelectTab(target) },
                                 loadDetail = { entryId, itemId -> repository.detail(scope, id, entryId, itemId) },
-                                loadDiff = { entryId, path -> repository.turnDiff(scope, id, entryId, path) },
+                                loadDiff = { entryId, path, cursor -> repository.turnDiff(scope, id, entryId, path, cursor) },
                                 meId = context.me?.id,
                                 decideProposal = if (selectingForShare) null else ({ card, accept ->
                                     if (accept) cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId)
@@ -2730,11 +2734,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                         onOpenWorkspaceChanges = { workspaceChangesScope = it },
                                         // The menu shows the uncommitted list's own ± instead of the branch totals.
                                         loadUncommittedTotals = {
-                                            when (val changes = repository.workspaceChanges(scope, id, DiffScope.Uncommitted)) {
+                                            when (val changes = repository.workspaceChanges(scope, id, DiffScope.Uncommitted, limit = app.lody.android.runtime.CodeCollabPaging.DEFAULT_LIMIT)) {
                                                 is WorkspaceChanges.Ready -> {
                                                     uncommittedChanges = changes
                                                     uncommittedLoadedAt = System.currentTimeMillis()
-                                                    uncommittedSummary(changes.files)
+                                                    uncommittedSummary(changes)
                                                 }
                                                 is WorkspaceChanges.Unavailable -> null
                                             }

@@ -33,6 +33,23 @@ const strings = (value: unknown): string[] =>
   Array.isArray(value)
     ? value.filter((item): item is string => typeof item === 'string')
     : [];
+/**
+ * Whether this account may refresh, sign in to or change a machine's Agents: the machine's
+ * owner, or any signed-in member for a cloud machine of the workspace. Display only; the
+ * machine checks again.
+ */
+export function managesMachine(
+  meta: Flock,
+  machineId: string,
+  userId: string | undefined,
+) {
+  const room = `machine-${machineId}`;
+  const owner = text(
+    meta.get(['m', room, 'ownerUserId']) ??
+      object(meta.get(['m', room])).ownerUserId,
+  );
+  return !!userId && (owner === userId || owner.startsWith('svc_ws_'));
+}
 const builtinNames: Record<string, string> = {
   deepseek: 'DeepSeek Harness',
   sorbet: 'Lody Agent',
@@ -84,7 +101,10 @@ export function providerRows(
   flock: Flock,
   machineId: string,
   readOnly: boolean,
-  rows: ReturnType<Flock['scanValues']> = flock.scan({ includeRaw: false }),
+  rows: ReturnType<Flock['scanValues']> = [
+    ...flock.scan({ prefix: ['agentConfig'], includeRaw: false }),
+    ...flock.scan({ prefix: ['providerSetup'], includeRaw: false }),
+  ],
 ): { providers: Item[]; setups: Setup[] } {
   const providers: Item[] = [],
     setups: Setup[] = [];
@@ -178,11 +198,7 @@ export async function agentProviders(
       root = object(meta.flock.get(['m', room]));
     const field = (name: string) =>
       meta.flock.get(['m', room, name]) ?? root[name];
-    const owner = text(field('ownerUserId'));
-    // The machine's owner, or any signed-in member for a cloud machine of the workspace.
-    const manages =
-      !!request.userId &&
-      (owner === request.userId || owner.startsWith('svc_ws_'));
+    const manages = managesMachine(meta.flock, item.id, request.userId);
     const protocol = object(field('protocolCapabilities'));
     // Why this device cannot add, change or sign in to the machine's Agents; display only,
     // the machine checks again. Same order as the other apps.
