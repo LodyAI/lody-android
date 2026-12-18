@@ -6,9 +6,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.IntSize
@@ -55,7 +58,27 @@ fun Modifier.lodyFloatingSurface(
     if (lodyGlassSupported) {
         val page = LocalLodyGlassPage.current ?: colors.bgBase
         val glass = lodyGlass(LocalLodyBackdrop.current, shape, page, lodyNight(), press, bounds, cornerRadiusPx, pressAmount)
-        if (bounds != null) return glass
+        if (bounds != null) {
+            val overlayAlpha = fillAlpha.coerceIn(0f, 1f)
+            if (overlayAlpha <= 0f) return glass
+            val overlayColor = colors.bgOverlay.copy(alpha = overlayAlpha)
+            return glass.drawBehind {
+                val rect = bounds()
+                if (rect.width > 0f && rect.height > 0f) {
+                    val corner = (cornerRadiusPx?.invoke() ?: when (val outline = shape.createOutline(rect.size, layoutDirection, this)) {
+                        is Outline.Rounded -> outline.roundRect.topLeftCornerRadius.x
+                        is Outline.Rectangle -> 0f
+                        is Outline.Generic -> 0f
+                    }).coerceIn(0f, rect.size.minDimension / 2f)
+                    drawRoundRect(
+                        color = overlayColor,
+                        topLeft = rect.topLeft,
+                        size = rect.size,
+                        cornerRadius = CornerRadius(corner, corner),
+                    )
+                }
+            }
+        }
         val clipped = glass.clip(shape)
         // iOS's control glass is frosted nearly opaque, while a small control's glass shows the page
         // itself; [fillAlpha] lays the overlay fill over the glass for controls that must read solid.

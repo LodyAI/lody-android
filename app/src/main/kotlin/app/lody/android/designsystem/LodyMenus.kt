@@ -113,6 +113,8 @@ fun LodyDropdownMenu(
     contentPadding: PaddingValues = PaddingValues(vertical = LodySpacing.sm),
     /** Minimum width of the glass panel. */
     minWidth: Dp = MenuMinWidth,
+    /** Overlay fill laid over the panel's glass surface (0 keeps pure glass). */
+    fillAlpha: Float = 0f,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     var mounted by remember { mutableStateOf(expanded) }
@@ -282,6 +284,7 @@ fun LodyDropdownMenu(
                         .widthIn(min = minWidth)
                         .lodyFloatingSurface(
                             shape = shape,
+                            fillAlpha = fillAlpha,
                             bounds = if (useDynamicGlass) currentMorphRect else null,
                             cornerRadiusPx = if (useDynamicGlass) currentMorphCorner else null,
                         )

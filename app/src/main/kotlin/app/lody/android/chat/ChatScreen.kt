@@ -3592,8 +3592,10 @@ private fun ScopedOverlayVisibility(crowded: () -> Boolean, content: @Composable
 /** Visual inset on each side of the 40 dp back button circle inside its 48 dp touch target. */
 private val BackButtonVisualInset = (LodySize.controlLg - LodySize.controlMd) / 2
 
-/** How long the More menu waits for the keyboard to leave before opening despite it. */
+/** How long a header menu waits for the keyboard to leave before opening despite it. */
 private const val MoreMenuKeyboardWaitMillis = 800L
+
+private enum class PendingHeaderMenu { More, Tabs }
 
 /** Floating header: title over the tappable machine subtitle, with conditional Tabs and More. */
 @Composable
@@ -3601,6 +3603,11 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
     var expanded by remember(currentId) { mutableStateOf(false) }
     var history by remember(currentId) { mutableStateOf(false) }
     var restoringId by remember(currentId) { mutableStateOf<String?>(null) }
+    var more by remember(currentId) { mutableStateOf(false) }
+    var page by remember(currentId) { mutableStateOf(MorePage.Main) }
+    // The last submenu kept composed while it animates out after `page` returns to Main.
+    var submenuPage by remember(currentId) { mutableStateOf(MorePage.Main) }
+    var pendingMenu by remember(currentId) { mutableStateOf<PendingHeaderMenu?>(null) }
     LaunchedEffect(closedTabs, busy) {
         val target = restoringId
         if (target != null && busy == null && closedTabs.none { it.id == target }) {
@@ -3609,116 +3616,135 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
         }
     }
     val colors = LodyTheme.colors
-    Row(
-        Modifier
-            .align(Alignment.TopStart)
-            .fillMaxWidth()
-            // The page colour stays opaque behind the title and machine line, then fades out below the
-            // header so the transcript reads beneath it without colliding with the subtitle.
-            .pageHeaderFade()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-            .padding(horizontal = LodySpacing.sm, vertical = LodySpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
-    ) {
-        when (leadingAction) {
-            is app.lody.android.home.ChatLeadingAction.SidebarToggle -> app.lody.android.home.SidebarToggleButton(leadingAction.action)
-            app.lody.android.home.ChatLeadingAction.Back -> LodyRoundGlassButton(LodyIcons.Back, stringResource(R.string.chat_back), visualSize = LodySize.controlMd, fillAlpha = LodyOpacity.glassControlFill, onClick = onBack)
-            app.lody.android.home.ChatLeadingAction.None -> Spacer(Modifier.width(LodySpacing.sm))
+    val density = LocalDensity.current
+    val imeInsets = WindowInsets.ime
+    val headerFocus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    // Both header menus are popup windows sized to the app window; while the keyboard is up
+    // that window is short and panels get clipped. Let the keyboard go first, as iOS does,
+    // and open once the window is full again (never swallowing the tap if it stays up).
+    LaunchedEffect(pendingMenu) {
+        val target = pendingMenu ?: return@LaunchedEffect
+        withTimeoutOrNull(MoreMenuKeyboardWaitMillis) {
+            snapshotFlow { imeInsets.getBottom(density) == 0 }.first { it }
         }
-        Column(Modifier.weight(1f).padding(end = BackButtonVisualInset)) {
-            key(currentId) { ConversationTitle(title) }
-            if (machine.isNotBlank()) MachineItem(machine, machineOnline, loadMachine, cloudInfo, cloudWakeBusy, onWakeCloudMachine)
+        pendingMenu = null
+        when (target) {
+            PendingHeaderMenu.More -> { page = MorePage.Main; more = true }
+            PendingHeaderMenu.Tabs -> { history = false; expanded = true }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs), verticalAlignment = Alignment.CenterVertically) {
-            Box {
-                if (tabs.any { !it.parentSessionId.isNullOrBlank() }) LodyRoundGlassButton(
-                    icon = LodyIcons.Sessions,
-                    contentDescription = androidx.compose.ui.res.pluralStringResource(R.plurals.chat_directory_tabs, tabs.size, tabs.size),
-                    visualSize = LodySize.controlMd,
-                    fillAlpha = LodyOpacity.glassControlFill,
-                    onClick = { history = false; expanded = !expanded },
-                )
-                if (tabs.any { !it.parentSessionId.isNullOrBlank() } && DirectoryTabs.hasBackgroundUnread(tabs, currentId)) {
-                    Box(Modifier.align(Alignment.BottomEnd).padding(end = LodySpacing.xs, bottom = LodySpacing.xs).size(LodyIconSize.xs + LodySpacing.xxs)
-                        .background(colors.bgOverlay, CircleShape), contentAlignment = Alignment.Center) { app.lody.android.home.AttentionGlyph(app.lody.android.home.ChatAttention.Unread) }
-                }
-                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.heightIn(max = 420.dp)) {
-                    ChatTabsMenu(tabs, closedTabs, currentId, creating, busy,
-                        onSelect = { expanded = false; if (it != currentId) onSelectTab(it) },
-                        onNew = { expanded = false; onNewTab() },
-                        onClose = { onChangeTab(it, true) },
-                        onRestore = { restoringId = it; onChangeTab(it, false) }, initialHistory = history, showNew = false)
-                }
+    }
+    BoxWithConstraints(Modifier.align(Alignment.TopStart).fillMaxWidth()) {
+        val leadingReserve = when (leadingAction) {
+            app.lody.android.home.ChatLeadingAction.None -> ChatTabsDefaultLeadingReserve
+            app.lody.android.home.ChatLeadingAction.Back,
+            is app.lody.android.home.ChatLeadingAction.SidebarToggle -> ChatTabsControlLeadingReserve
+        }
+        val tabsPanelWidth = chatTabsPanelWidth(
+            availableWidth = maxWidth,
+            leadingReserve = leadingReserve,
+            trailingInset = ChatTabsDefaultTrailingInset,
+        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                // The page colour stays opaque behind the title and machine line, then fades out below the
+                // header so the transcript reads beneath it without colliding with the subtitle.
+                .pageHeaderFade()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                .padding(horizontal = LodySpacing.sm, vertical = LodySpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+        ) {
+            when (leadingAction) {
+                is app.lody.android.home.ChatLeadingAction.SidebarToggle -> app.lody.android.home.SidebarToggleButton(leadingAction.action)
+                app.lody.android.home.ChatLeadingAction.Back -> LodyRoundGlassButton(LodyIcons.Back, stringResource(R.string.chat_back), visualSize = LodySize.controlMd, fillAlpha = LodyOpacity.glassControlFill, onClick = onBack)
+                app.lody.android.home.ChatLeadingAction.None -> Spacer(Modifier.width(LodySpacing.sm))
             }
-            var more by remember(currentId) { mutableStateOf(false) }
-            var page by remember(currentId) { mutableStateOf(MorePage.Main) }
-            // The last submenu kept composed while it animates out after `page` returns to Main.
-            var submenuPage by remember(currentId) { mutableStateOf(MorePage.Main) }
-            val density = LocalDensity.current
-            val menuScroll = rememberScrollState()
-            // Each submenu row's top inside the menu content (px), and where the open submenu's
-            // panel starts, so a child panel opens in place of the row that opened it as on iOS.
-            val submenuRowTops = remember(currentId) { mutableMapOf<MorePage, Float>() }
-            var submenuTop by remember(currentId) { mutableStateOf(0.dp) }
-            LaunchedEffect(more) { if (more) menuScroll.scrollTo(0) }
-            // The menu is a popup window sized to the app window; while the keyboard is up that
-            // window is short and the panel is clipped to a row or two (landscape especially). Let
-            // the keyboard go first, as iOS does, and open the menu once the window is full again.
-            // A tap is never swallowed: if the keyboard will not leave, the menu opens anyway.
-            val imeInsets = WindowInsets.ime
-            val headerFocus = LocalFocusManager.current
-            val keyboard = LocalSoftwareKeyboardController.current
-            var openWhenKeyboardGone by remember(currentId) { mutableStateOf(false) }
-            LaunchedEffect(openWhenKeyboardGone) {
-                if (!openWhenKeyboardGone) return@LaunchedEffect
-                withTimeoutOrNull(MoreMenuKeyboardWaitMillis) {
-                    snapshotFlow { imeInsets.getBottom(density) == 0 }.first { it }
-                }
-                openWhenKeyboardGone = false
-                page = MorePage.Main
-                more = true
-            }
-            fun submenuRow(target: MorePage): Modifier = Modifier.onGloballyPositioned { coordinates ->
-                // Kept in the menu's content space, so scrolling the menu does not move it; the
-                // scroll position is taken out when the row is tapped.
-                submenuRowTops[target] = coordinates.positionInParent().y
-            }
-            fun openSubmenu(target: MorePage) {
-                // iOS opens a child panel where its row is, not at the menu's top: the child's own
-                // header row covers the row that opened it and the rows above stay visible, dimmed.
-                submenuTop = with(density) {
-                    ((submenuRowTops[target] ?: 0f) - menuScroll.value).toDp()
-                }
-                submenuPage = target
-                page = target
+            val headerTitleAlpha by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (expanded) 0f else 1f,
+                animationSpec = tween(LodyMotion.menuEnterMillis),
+                label = "chat-header-title-alpha",
+            )
+            Column(Modifier.weight(1f).padding(end = BackButtonVisualInset).alpha(headerTitleAlpha)) {
+                key(currentId) { ConversationTitle(title) }
+                if (machine.isNotBlank()) MachineItem(machine, machineOnline, loadMachine, cloudInfo, cloudWakeBusy, onWakeCloudMachine)
             }
             Box {
-                LodyRoundGlassButton(
-                    icon = LodyIcons.More,
-                    contentDescription = stringResource(R.string.bar_more),
-                    visualSize = LodySize.controlMd,
-                    fillAlpha = LodyOpacity.glassControlFill,
-                    onClick = {
-                        when {
-                            // A second tap while the keyboard leaves cancels the pending open.
-                            openWhenKeyboardGone -> openWhenKeyboardGone = false
-                            imeInsets.getBottom(density) > 0 -> {
-                                headerFocus.clearFocus()
-                                keyboard?.hide()
-                                openWhenKeyboardGone = true
+                Row(horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs), verticalAlignment = Alignment.CenterVertically) {
+                    if (tabs.any { !it.parentSessionId.isNullOrBlank() }) {
+                        Box {
+                            LodyRoundGlassButton(
+                                icon = LodyIcons.Sessions,
+                                contentDescription = androidx.compose.ui.res.pluralStringResource(R.plurals.chat_directory_tabs, tabs.size, tabs.size),
+                                visualSize = LodySize.controlMd,
+                                fillAlpha = LodyOpacity.glassControlFill,
+                                onClick = {
+                                    when {
+                                        expanded -> { expanded = false; restoringId = null }
+                                        pendingMenu == PendingHeaderMenu.Tabs -> pendingMenu = null
+                                        imeInsets.getBottom(density) > 0 -> {
+                                            headerFocus.clearFocus()
+                                            keyboard?.hide()
+                                            pendingMenu = PendingHeaderMenu.Tabs
+                                        }
+                                        else -> { history = false; expanded = true }
+                                    }
+                                },
+                            )
+                            if (DirectoryTabs.hasBackgroundUnread(tabs, currentId)) {
+                                Box(Modifier.align(Alignment.BottomEnd).padding(end = LodySpacing.xs, bottom = LodySpacing.xs).size(LodyIconSize.xs + LodySpacing.xxs)
+                                    .background(colors.bgOverlay, CircleShape), contentAlignment = Alignment.Center) { app.lody.android.home.AttentionGlyph(app.lody.android.home.ChatAttention.Unread) }
                             }
-                            else -> { page = MorePage.Main; more = true }
                         }
-                    },
-                )
-                DropdownMenu(
-                    expanded = more,
-                    onDismissRequest = { more = false; page = MorePage.Main },
-                    modifier = Modifier.width(MenuWideWidth),
-                    scrollState = menuScroll,
-                    topAligned = true,
-                ) {
+                    }
+                    val menuScroll = rememberScrollState()
+                    // Each submenu row's top inside the menu content (px), and where the open submenu's
+                    // panel starts, so a child panel opens in place of the row that opened it as on iOS.
+                    val submenuRowTops = remember(currentId) { mutableMapOf<MorePage, Float>() }
+                    var submenuTop by remember(currentId) { mutableStateOf(0.dp) }
+                    LaunchedEffect(more) { if (more) menuScroll.scrollTo(0) }
+                    fun submenuRow(target: MorePage): Modifier = Modifier.onGloballyPositioned { coordinates ->
+                        // Kept in the menu's content space, so scrolling the menu does not move it; the
+                        // scroll position is taken out when the row is tapped.
+                        submenuRowTops[target] = coordinates.positionInParent().y
+                    }
+                    fun openSubmenu(target: MorePage) {
+                        // iOS opens a child panel where its row is, not at the menu's top: the child's own
+                        // header row covers the row that opened it and the rows above stay visible, dimmed.
+                        submenuTop = with(density) {
+                            ((submenuRowTops[target] ?: 0f) - menuScroll.value).toDp()
+                        }
+                        submenuPage = target
+                        page = target
+                    }
+                    Box {
+                        LodyRoundGlassButton(
+                            icon = LodyIcons.More,
+                            contentDescription = stringResource(R.string.bar_more),
+                            visualSize = LodySize.controlMd,
+                            fillAlpha = LodyOpacity.glassControlFill,
+                            onClick = {
+                                when {
+                                    // A second tap while the keyboard leaves cancels the pending open.
+                                    pendingMenu == PendingHeaderMenu.More -> pendingMenu = null
+                                    imeInsets.getBottom(density) > 0 -> {
+                                        headerFocus.clearFocus()
+                                        keyboard?.hide()
+                                        pendingMenu = PendingHeaderMenu.More
+                                    }
+                                    else -> { page = MorePage.Main; more = true }
+                                }
+                            },
+                        )
+                        DropdownMenu(
+                            expanded = more,
+                            onDismissRequest = { more = false; page = MorePage.Main },
+                            modifier = Modifier.width(MenuWideWidth),
+                            scrollState = menuScroll,
+                            topAligned = true,
+                            fillAlpha = LodyOpacity.glassMenuFill,
+                        ) {
                     // iOS dims the parent menu while one of its submenus is presented.
                     val parentAlpha by androidx.compose.animation.core.animateFloatAsState(
                         targetValue = if (page == MorePage.Main) 1f else MenuParentDimAlpha,
@@ -3831,6 +3857,7 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                         enterScale = MenuSubmenuEnterScale,
                         scaleMillis = LodyMotion.slowMillis,
                         alphaMillis = LodyMotion.slowMillis,
+                        fillAlpha = LodyOpacity.glassMenuFill,
                     ) {
                         MoreMenuItem(
                             text = { Text(stringResource(openPage.menuTitle)) },
@@ -3962,7 +3989,34 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                     }
                 }
             }
+            }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false; restoringId = null },
+                modifier = Modifier.width(tabsPanelWidth).heightIn(max = 420.dp),
+                offset = DpOffset(LodySpacing.xs, 0.dp),
+                shape = RoundedCornerShape(ChatTabsPanelCornerRadius),
+                topAligned = true,
+                contentPadding = PaddingValues(vertical = LodySpacing.xs),
+                fillAlpha = LodyOpacity.glassMenuFill,
+            ) {
+                ChatTabsMenu(
+                    tabs = tabs,
+                    closed = closedTabs,
+                    currentId = currentId,
+                    creating = creating,
+                    busy = busy,
+                    onSelect = { expanded = false; restoringId = null; if (it != currentId) onSelectTab(it) },
+                    onNew = { expanded = false; restoringId = null; onNewTab() },
+                    onClose = { onChangeTab(it, true) },
+                    onRestore = { restoringId = it; onChangeTab(it, false) },
+                    initialHistory = history,
+                    showNew = false,
+                    panelWidth = tabsPanelWidth,
+                )
+            }
         }
+    }
     }
 }
 

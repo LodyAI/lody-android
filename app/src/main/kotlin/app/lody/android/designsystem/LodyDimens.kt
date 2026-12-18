@@ -244,6 +244,11 @@ object LodyOpacity {
      * instead of a lens; 0 keeps pure glass.
      */
     const val glassControlFill = 0.8f
+    /**
+     * Overlay fill laid over a floating menu's glass panel so it holds iOS's frosted menu tone
+     * and preserves contrast over bright page text in dark mode; 0 keeps pure glass.
+     */
+    const val glassMenuFill = 0.78f
 }
 
 object LodyMotion {
