@@ -764,8 +764,12 @@ class HomeActivity : ComponentActivity() {
                             }
                         }
                     }
+                    val presence by app.runtimeOwner.presence.collectAsState()
                     val memberMap = members + listOfNotNull(user.let { it.id to (members[it.id] ?: WorkspaceMember(it.id, it.name, it.image)) }).toMap()
-                    val homeUiState = uiState(account, effectiveCatalog).copy(members = memberMap)
+                    val homeUiState = uiState(account, effectiveCatalog).copy(
+                        members = memberMap,
+                        onlineMachineIds = presence.onlineMachineIds.takeIf { presence.live },
+                    )
                     val readOnly = members[user.id]?.readOnly == true
                     val regularTodayStatusActions = rememberStatusActions(
                         statusView.takeUnless { readOnly },

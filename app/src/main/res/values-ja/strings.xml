@@ -2352,4 +2352,20 @@
     <string name="create_overview_device">デバイス</string>
     <string name="create_overview_quota">クォータ</string>
     <string name="create_overview_used">使用済み</string>
+    <string name="home_filter_heading">フィルター</string>
+    <string name="home_filter_machines">マシン</string>
+    <string name="home_filter_owners">担当者</string>
+    <string name="home_filter_all">すべて</string>
+    <string name="home_filter_selected_count">%d件選択中</string>
+    <string name="home_filter_clear">クリア</string>
+    <string name="home_filter_remove">%sを削除</string>
+    <string name="home_filter_close">閉じる</string>
+    <string name="home_filter_search_machines">マシンを検索</string>
+    <string name="home_filter_search_owners">担当者を検索</string>
+    <string name="home_filter_no_machines">一致するマシンがありません</string>
+    <string name="home_filter_no_owners">一致する担当者がいません</string>
+    <string name="home_filter_offline_footer">表示中のチャットがないオフラインマシンは非表示になります。</string>
+    <string name="home_filter_by_member">メンバーで絞り込む</string>
+    <string name="home_filter_you_suffix">%s（自分）</string>
+    <string name="home_filter_empty">現在のフィルターに一致するチャットはありません</string>
 </resources>

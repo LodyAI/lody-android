@@ -2472,4 +2472,20 @@
     <string name="create_overview_device">Устройство</string>
     <string name="create_overview_quota">Квота</string>
     <string name="create_overview_used">Использовано</string>
+    <string name="home_filter_heading">Фильтр</string>
+    <string name="home_filter_machines">Машины</string>
+    <string name="home_filter_owners">Владельцы</string>
+    <string name="home_filter_all">Все</string>
+    <string name="home_filter_selected_count">Выбрано: %d</string>
+    <string name="home_filter_clear">Сбросить</string>
+    <string name="home_filter_remove">Убрать %s</string>
+    <string name="home_filter_close">Закрыть</string>
+    <string name="home_filter_search_machines">Поиск машин</string>
+    <string name="home_filter_search_owners">Поиск владельцев</string>
+    <string name="home_filter_no_machines">Подходящих машин не найдено</string>
+    <string name="home_filter_no_owners">Подходящих владельцев не найдено</string>
+    <string name="home_filter_offline_footer">Офлайн-машины без видимых чатов скрыты.</string>
+    <string name="home_filter_by_member">Фильтр по участнику</string>
+    <string name="home_filter_you_suffix">%s (Вы)</string>
+    <string name="home_filter_empty">Нет чатов, соответствующих активным фильтрам</string>
 </resources>

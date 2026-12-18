@@ -194,7 +194,9 @@ object ChatListModel {
 
     /**
      * Home in the view menu's grouping; archived chats are hidden. With [owner] ("My tasks"),
-     * only chats whose session meta `userId` is that user are listed.
+     * only chats whose session meta `userId` is that user are listed. Optional [machineIds] and
+     * [ownerIds] filters apply orthogonally across all groupings, filter Pinned sections (recording
+     * hidden counts), and filter cross-machine parent–child conversations per session.
      */
     fun home(
         snapshot: CatalogSnapshot,
@@ -204,49 +206,95 @@ object ChatListModel {
         zone: ZoneId = ZoneId.systemDefault(),
         /** The view menu's Archived switch: only archived chats, in activity buckets (iOS `InboxSections.archived`). */
         archived: Boolean = false,
+        /** Multi-select machine filter; empty shows all machines. */
+        machineIds: Set<String> = emptySet(),
+        /** Multi-select owner filter; non-empty overrides single-user [owner] scope. */
+        ownerIds: Set<String> = emptySet(),
     ): List<HomeSection> {
-        // Keep the whole family and parent context when filtering to the owner's chats.
-        val scoped = owner?.let { id ->
-            val mine = snapshot.sessions.filter { it.userId == id }.mapTo(mutableSetOf()) { it.id }
+        val hasExtraFilters = machineIds.isNotEmpty() || ownerIds.isNotEmpty()
+        val allSessions = all(snapshot)
+        fun matchesFilters(session: CatalogSession): Boolean =
+            (machineIds.isEmpty() || session.machineId in machineIds) &&
+                (ownerIds.isEmpty() || session.userId in ownerIds)
+        fun matchesId(id: String): Boolean = allSessions[id]?.let(::matchesFilters) ?: false
+
+        // Keep internal Tabs intact so conversationAttention / tabUnread always preserve Tab state
+        // through owner and machine filters; non-Tab conversations filter per session when filters
+        // are active, while pure "My tasks" without extra filters keeps complete matching families.
+        val baseScoped = if (ownerIds.isEmpty() && owner != null) {
+            val mine = snapshot.sessions.filter { it.userId == owner }.mapTo(mutableSetOf()) { it.id }
             val included = families(snapshot, archived).filter { family -> family.any { it.id in mine } }.flatten().mapTo(mutableSetOf()) { it.id }
-            val all = snapshot.sessions.associateBy { it.id }
-            snapshot.copy(sessions = snapshot.sessions.filter { conversation(it.id, all) in included })
-        } ?: snapshot
+            snapshot.copy(sessions = snapshot.sessions.filter { conversation(it.id, allSessions) in included })
+        } else snapshot
+
+        val scoped = if (hasExtraFilters) {
+            baseScoped.copy(sessions = baseScoped.sessions.filter { isTab(it) || matchesFilters(it) })
+        } else baseScoped
+
         // Archived chats: no Pinned group and no project or status grouping.
         if (archived) return timeline(scoped, today, zone, archived = true)
             .map { HomeSection("bucket-${it.bucket}", HomeSection.Header.Bucket(it.bucket), it.chats) }
+
         // The runtime's layout owns the Pinned area in every grouping and the whole Status view.
-        val layout = snapshot.statusView?.let { if (owner != null) it.mine else it.team }
+        val layout = snapshot.statusView?.let { if (ownerIds.isEmpty() && owner != null) it.mine else it.team }
         if (layout != null) {
             val items = homeItems(snapshot).associateBy { it.id }
-            // The default section is shown only while it holds rows (Spec: an empty default section is
-            // not shown); named sections stay, so rows can be moved into them.
-            val pinned = layout.pinned.filter { it.sectionId != null || it.rows.isNotEmpty() || it.hiddenCount > 0 }.map { group ->
-                HomeSection(pinSectionKey(group.sectionId), HomeSection.Header.Pinned(group.sectionId, group.name), rows(group.rows, items), hiddenCount = group.hiddenCount)
+            // The default section is shown only while it holds rows or hidden rows; named sections
+            // stay so rows can be moved into them.
+            val pinned = layout.pinned.mapNotNull { group ->
+                val keptRows = if (hasExtraFilters) filterLayoutRows(group.rows, ::matchesId) else group.rows
+                val extraHidden = if (hasExtraFilters) {
+                    (flatten(group.rows).count { it.id in items } - flatten(keptRows).count { it.id in items }).coerceAtLeast(0)
+                } else 0
+                val hiddenCount = group.hiddenCount + extraHidden
+                if (group.sectionId == null && keptRows.isEmpty() && hiddenCount == 0) null
+                else HomeSection(
+                    pinSectionKey(group.sectionId),
+                    HomeSection.Header.Pinned(group.sectionId, group.name),
+                    rows(keptRows, items),
+                    hiddenCount = hiddenCount,
+                )
             }
-            val rest = if (grouping == HomeGrouping.Status) tiers(layout, items, pending(snapshot, layout, owner, items)) else {
+            val rest = if (grouping == HomeGrouping.Status) {
+                val filteredLayout = if (hasExtraFilters) {
+                    layout.copy(
+                        focus = filterLayoutRows(layout.focus, ::matchesId),
+                        later = filterLayoutRows(layout.later, ::matchesId),
+                        settled = filterLayoutRows(layout.settled, ::matchesId),
+                    )
+                } else layout
+                tiers(filteredLayout, items, pending(snapshot, layout, owner, ownerIds, machineIds, items))
+            } else {
                 // Explicitly settled conversations leave their time or project group for one global
                 // Settled group at the end, in the layout's order (newest settle first).
+                // Keep all base pinned & settled conversations lifted so filtered-out pinned rows
+                // never leak into Time / Project buckets.
                 val settled = flatten(layout.settled).mapTo(mutableSetOf()) { it.id }
                 val lifted = layout.pinned.flatMap { group -> flatten(group.rows) }.mapTo(mutableSetOf()) { it.id } + settled
-                val listed = scoped.sessions.filterNot { it.id in lifted || conversation(it.id, all(scoped)) in lifted }
+                val scopedAll = all(scoped)
+                val listed = scoped.sessions.filterNot { it.id in lifted || conversation(it.id, scopedAll) in lifted }
                 // Time and project groups keep their native order; each row still carries its layout facts.
                 val laidOut = flatten(layout.focus + layout.later).associateBy { it.id }
                 val groups = grouped(scoped.copy(sessions = listed), grouping, today, zone).map { section ->
                     section.copy(chats = section.chats.map { chat -> laidOut[chat.id]?.let { laid(chat, it).copy(activityAt = chat.activityAt) } ?: chat })
                 }
-                val settledRows = rows(layout.settled, items)
+                val settledFiltered = if (hasExtraFilters) filterLayoutRows(layout.settled, ::matchesId) else layout.settled
+                val settledRows = rows(settledFiltered, items)
                 groups + listOfNotNull(
                     HomeSection(tierKey(StatusTier.Settled), HomeSection.Header.Tier(StatusTier.Settled), settledRows, showsPlace = true).takeIf { settledRows.isNotEmpty() },
                 )
             }
             return pinned + rest
         }
-        val pinnedIds = scoped.sessions.filter { it.pinned }.mapTo(mutableSetOf()) { it.id }
-        val pinned = families(scoped).filter { family -> family.any { it.id in pinnedIds } }.flatten()
-        val lifted = pinned.mapTo(mutableSetOf()) { it.id }
-        val rest = grouped(scoped.copy(sessions = scoped.sessions.filterNot { it.id in lifted }), grouping, today, zone)
-        return if (pinned.isEmpty()) rest else listOf(HomeSection(PINNED_ID, HomeSection.Header.Pinned(), pinned)) + rest
+        val basePinnedIds = baseScoped.sessions.filter { !isTab(it) && it.pinned }.mapTo(mutableSetOf()) { it.id }
+        val basePinned = families(baseScoped).filter { family -> family.any { it.id in basePinnedIds } }.flatten()
+        val lifted = basePinned.mapTo(mutableSetOf()) { it.id }
+        val pinned = if (hasExtraFilters) nest(basePinned.filter { matchesId(it.id) }) else basePinned
+        val pinnedHidden = (basePinned.size - pinned.size).coerceAtLeast(0)
+        val scopedAll = all(scoped)
+        val rest = grouped(scoped.copy(sessions = scoped.sessions.filterNot { it.id in lifted || conversation(it.id, scopedAll) in lifted }), grouping, today, zone)
+        return if (pinned.isEmpty() && pinnedHidden == 0) rest
+        else listOf(HomeSection(PINNED_ID, HomeSection.Header.Pinned(), pinned, hiddenCount = pinnedHidden)) + rest
     }
 
     /**
@@ -283,13 +331,34 @@ object ChatListModel {
      * creation first, as each new chat takes the top) and take no status action until listed.
      * Pinned ones stay hidden (a pinned row may be waiting for its section to be read).
      */
-    private fun pending(snapshot: CatalogSnapshot, layout: StatusViewLayout, owner: String?, items: Map<String, ChatItem>): List<ChatItem> {
+    private fun pending(
+        snapshot: CatalogSnapshot,
+        layout: StatusViewLayout,
+        owner: String?,
+        ownerIds: Set<String>,
+        machineIds: Set<String>,
+        items: Map<String, ChatItem>,
+    ): List<ChatItem> {
         val listed = (snapshot.statusView?.team?.ids.orEmpty() + layout.ids).toSet()
         val parents = parents(snapshot)
         return snapshot.sessions
-            .filter { !it.archived && !isTab(it) && !it.pinned && it.id !in listed && it.id !in parents && (owner == null || it.userId == null || it.userId == owner) }
+            .filter {
+                !it.archived && !isTab(it) && !it.pinned && it.id !in listed && it.id !in parents &&
+                    (machineIds.isEmpty() || it.machineId in machineIds) &&
+                    if (ownerIds.isNotEmpty()) it.userId in ownerIds else (owner == null || it.userId == null || it.userId == owner)
+            }
             .mapNotNull { items[it.id]?.copy(tier = StatusTier.Focus, nestedUnder = null, treeParent = false, childCount = 0) }
     }
+
+    /**
+     * Filters a Status-view row tree per session: a matching parent keeps only matching children,
+     * and a matching child whose parent is filtered out promotes to top level in the same partition.
+     */
+    private fun filterLayoutRows(rows: List<StatusViewRow>, keep: (String) -> Boolean): List<StatusViewRow> =
+        rows.flatMap { row ->
+            val keptChildren = filterLayoutRows(row.children, keep)
+            if (keep(row.id)) listOf(row.copy(children = keptChildren)) else keptChildren
+        }
 
     /** The runtime's resolved parent rows; empty without a layout (an older runtime or cache), so nothing nests. */
     private fun parents(snapshot: CatalogSnapshot): Map<String, String> = snapshot.statusView?.parents.orEmpty()

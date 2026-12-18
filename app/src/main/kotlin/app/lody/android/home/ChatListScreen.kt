@@ -242,6 +242,8 @@ data class ChatListUiState(
     val workspaceId: String?,
     val members: Map<String, WorkspaceMember> = emptyMap(),
     val accountEmail: String = "",
+    /** Live online machine IDs for the active workspace; null when presence is not yet live. */
+    val onlineMachineIds: Set<String>? = null,
 )
 
 enum class HomeTab(@StringRes val label: Int) {
@@ -390,11 +392,67 @@ fun ChatListScreen(
     var grouping by remember { mutableStateOf(HomeGroupings.load(context)) }
     val selectGrouping = { next: HomeGrouping -> grouping = next; HomeGroupings.save(context, next) }
     var homeScope by remember { mutableStateOf(HomeGroupings.loadScope(context)) }
-    val selectScope = { next: HomeScope -> homeScope = next; HomeGroupings.saveScope(context, next) }
+    // The view menu's Archived switch (iOS `HomeArchive`): in memory, so every launch opens on open chats.
+    var archived by remember { mutableStateOf(false) }
+    var selectedMachines by remember(state.workspaceId) { mutableStateOf(HomeMachineFilters.load(context, state.workspaceId)) }
+    val ownerSetSaver = remember {
+        androidx.compose.runtime.saveable.listSaver<Set<String>, String>(
+            save = { it.toList() },
+            restore = { it.toCollection(linkedSetOf()) },
+        )
+    }
+    var selectedOwners by rememberSaveable(state.workspaceId, stateSaver = ownerSetSaver) { mutableStateOf(emptySet<String>()) }
+    var machineFilterSheetOpen by remember(state.workspaceId) { mutableStateOf(false) }
+    var ownerFilterSheetOpen by remember(state.workspaceId) { mutableStateOf(false) }
+    val updateMachines: (Set<String>) -> Unit = { next ->
+        selectedMachines = next
+        HomeMachineFilters.save(context, state.workspaceId, next)
+    }
+    val selectScope = { next: HomeScope ->
+        homeScope = next
+        HomeGroupings.saveScope(context, next)
+        if (selectedOwners.isNotEmpty()) selectedOwners = emptySet()
+    }
     var settledExpanded by rememberSaveable { mutableStateOf(false) }
     val owner = state.userId.takeIf { homeScope == HomeScope.Mine }
     val (activeHolds, effectiveSnapshot) = LocalHomeOptimisticHolds.current?.let { it to state.snapshot }
         ?: rememberHeldCatalogSnapshot(state.userId, state.workspaceId, state.snapshot)
+    val machineCandidates = remember(effectiveSnapshot, state.onlineMachineIds, archived) {
+        HomeFilterModel.machineCandidates(effectiveSnapshot, state.onlineMachineIds, archived)
+    }
+    val ownerCandidates = remember(effectiveSnapshot, state.members, state.userId, archived) {
+        HomeFilterModel.ownerCandidates(effectiveSnapshot, state.members, state.userId, archived)
+    }
+    LaunchedEffect(state.workspaceId, effectiveSnapshot, state.onlineMachineIds, archived) {
+        if (!archived && effectiveSnapshot != null) {
+            val pruned = HomeFilterModel.prunePersistedMachines(selectedMachines, effectiveSnapshot, state.onlineMachineIds)
+            if (pruned != selectedMachines) {
+                selectedMachines = pruned
+                HomeMachineFilters.save(context, state.workspaceId, pruned)
+            }
+        }
+    }
+    LaunchedEffect(ownerCandidates) {
+        val pruned = HomeFilterModel.pruneOwners(selectedOwners, ownerCandidates)
+        if (pruned != selectedOwners) selectedOwners = pruned
+    }
+    val activeMachineFilter = remember(selectedMachines, machineCandidates) {
+        HomeFilterModel.effectiveMachineFilter(selectedMachines, machineCandidates)
+    }
+    val activeOwnerFilter = remember(selectedOwners, ownerCandidates) {
+        HomeFilterModel.effectiveOwnerFilter(selectedOwners, ownerCandidates)
+    }
+    val activeMachineItems = remember(machineCandidates, activeMachineFilter) {
+        machineCandidates.filter { it.id in activeMachineFilter }
+    }
+    val activeOwnerItems = remember(ownerCandidates, activeOwnerFilter) {
+        ownerCandidates.filter { it.id in activeOwnerFilter }
+    }
+    val hasActiveFilters = activeMachineFilter.isNotEmpty() || activeOwnerFilter.isNotEmpty()
+    val clearAllFilters = {
+        updateMachines(emptySet())
+        selectedOwners = emptySet()
+    }
     val archivedDone = stringResource(R.string.home_archived_done)
     val archiveFailed = stringResource(R.string.home_archive_failed)
     val unarchived = stringResource(R.string.home_unarchived)
@@ -419,7 +477,7 @@ fun ChatListScreen(
         Unit
     } }
     // Status view actions: the Later sheet, the sub-conversation question and Undo live in one host.
-    val statusList = if (homeScope == HomeScope.Mine) app.lody.android.runtime.StatusViewScope.Mine else app.lody.android.runtime.StatusViewScope.Team
+    val statusList = if (activeOwnerFilter.isEmpty() && homeScope == HomeScope.Mine) app.lody.android.runtime.StatusViewScope.Mine else app.lody.android.runtime.StatusViewScope.Team
     // A role discovered after the runtime started can revoke an already-open action sheet.
     val readOnly = state.userId?.let { state.members[it] }?.readOnly == true
     val readOnlyNow by androidx.compose.runtime.rememberUpdatedState(readOnly)
@@ -570,11 +628,20 @@ fun ChatListScreen(
             statusControls?.run?.invoke(app.lody.android.runtime.StatusViewCommand.DeleteSection(id)) {}
         }
     }
-    // The view menu's Archived switch (iOS `HomeArchive`): in memory, so every launch opens on open chats.
-    var archived by remember { mutableStateOf(false) }
     // The Schedules view menu's Show finished switch: in memory, so ended schedules start hidden.
     var showFinished by remember { mutableStateOf(false) }
-    val sections = remember(effectiveSnapshot, grouping, owner, archived) { effectiveSnapshot?.let { ChatListModel.home(it, grouping, owner, archived = archived) }.orEmpty() }
+    val sections = remember(effectiveSnapshot, grouping, owner, archived, activeMachineFilter, activeOwnerFilter) {
+        effectiveSnapshot?.let {
+            ChatListModel.home(
+                snapshot = it,
+                grouping = grouping,
+                owner = owner,
+                archived = archived,
+                machineIds = activeMachineFilter,
+                ownerIds = activeOwnerFilter,
+            )
+        }.orEmpty()
+    }
     // An empty Chats page has no LazyColumn to emit scroll samples, so expand the bar here.
     LaunchedEffect(tab, searching, sections.isEmpty()) {
         if (tab == HomeTab.Chats && !searching && sections.isEmpty()) {
@@ -742,15 +809,49 @@ fun ChatListScreen(
                         insetsSides = WindowInsetsSides.Top + topBarHorizontalSides,
                     )
                     // Schedules keeps the Chats header (workspace, sync, search) with its own view menu.
-                    tab == HomeTab.Chats || tab == HomeTab.Schedules -> HomeHeader(
-                        state, syncShown, onSearch = { searching = true }, onSelectWorkspace = onSelectWorkspace,
-                        menuKey = tab,
-                        insetsSides = WindowInsetsSides.Top + topBarHorizontalSides,
-                    ) { expanded, onDismiss ->
-                        if (tab == HomeTab.Chats) {
-                            ViewMenu(expanded, onDismiss, homeScope, selectScope, grouping, selectGrouping, details, toggleDetail, archived) { archived = it }
-                        } else {
-                            ScheduleViewMenu(expanded, onDismiss, showFinished) { showFinished = it }
+                    tab == HomeTab.Chats || tab == HomeTab.Schedules -> Column(Modifier.fillMaxWidth().background(homePageColor())) {
+                        HomeHeader(
+                            state, syncShown, onSearch = { searching = true }, onSelectWorkspace = onSelectWorkspace,
+                            menuKey = tab,
+                            insetsSides = WindowInsetsSides.Top + topBarHorizontalSides,
+                            filterActive = tab == HomeTab.Chats && hasActiveFilters,
+                        ) { expanded, onDismiss ->
+                            if (tab == HomeTab.Chats) {
+                                ViewMenu(
+                                    expanded = expanded,
+                                    onDismiss = onDismiss,
+                                    scope = homeScope,
+                                    onSelectScope = selectScope,
+                                    grouping = grouping,
+                                    onSelectGrouping = selectGrouping,
+                                    details = details,
+                                    onToggle = toggleDetail,
+                                    archived = archived,
+                                    onArchived = { archived = it },
+                                    machineCandidates = machineCandidates,
+                                    selectedMachines = activeMachineFilter,
+                                    ownerCandidates = ownerCandidates,
+                                    selectedOwners = activeOwnerFilter,
+                                    onOpenMachines = { onDismiss(); machineFilterSheetOpen = true },
+                                    onOpenOwners = { onDismiss(); ownerFilterSheetOpen = true },
+                                    onClearFilters = clearAllFilters,
+                                )
+                            } else {
+                                ScheduleViewMenu(expanded, onDismiss, showFinished) { showFinished = it }
+                            }
+                        }
+                        if (tab == HomeTab.Chats && hasActiveFilters && !showOnboarding) {
+                            HomeActiveFilterBar(
+                                machines = activeMachineItems,
+                                owners = activeOwnerItems,
+                                pageColor = homePageColor(),
+                                insetsSides = topBarHorizontalSides,
+                                onTapMachines = { machineFilterSheetOpen = true },
+                                onTapOwners = { ownerFilterSheetOpen = true },
+                                onRemoveMachine = { id -> updateMachines(selectedMachines - id) },
+                                onRemoveOwner = { id -> selectedOwners = selectedOwners - id },
+                                onClearAll = clearAllFilters,
+                            )
                         }
                     }
                     else -> TitleTopBar(stringResource(tab.label), onBack = null)
@@ -937,8 +1038,12 @@ fun ChatListScreen(
                 sections,
                 details,
                 padding,
-                // The catalog placeholder (loading / offline) wins; a loaded catalog without archived chats says so.
-                empty = if (archived && effectiveSnapshot != null) stringResource(R.string.home_archived_empty) else state.placeholder,
+                // Active filters and archived empty states take precedence over the generic workspace placeholder.
+                empty = when {
+                    hasActiveFilters && effectiveSnapshot != null -> stringResource(R.string.home_filter_empty)
+                    archived && effectiveSnapshot != null -> stringResource(R.string.home_archived_empty)
+                    else -> state.placeholder
+                },
                 listState = chatsListState,
                 projectIndex = !archived && grouping == HomeGrouping.Project,
                 onProjectIndexJump = { barScroll.ignoreJump() },
@@ -974,6 +1079,30 @@ fun ChatListScreen(
                 )
             }
         }
+    if (machineFilterSheetOpen && machineCandidates.size > 1) {
+        HomeMachineFilterSheet(
+            candidates = machineCandidates,
+            selected = activeMachineFilter,
+            onToggle = { id ->
+                updateMachines(if (id in selectedMachines) selectedMachines - id else selectedMachines + id)
+            },
+            onClear = { updateMachines(emptySet()) },
+            onDismiss = { machineFilterSheetOpen = false },
+        )
+    }
+    if (ownerFilterSheetOpen && ownerCandidates.size > 1) {
+        HomeOwnerFilterSheet(
+            scope = homeScope,
+            onSelectScope = selectScope,
+            candidates = ownerCandidates,
+            selected = activeOwnerFilter,
+            onToggle = { id ->
+                selectedOwners = if (id in selectedOwners) selectedOwners - id else selectedOwners + id
+            },
+            onClear = { selectedOwners = emptySet() },
+            onDismiss = { ownerFilterSheetOpen = false },
+        )
+    }
     }
     }
     }
@@ -1021,6 +1150,7 @@ internal fun HomeHeader(
     onSelectWorkspace: (Workspace) -> Unit,
     menuKey: Any = Unit,
     insetsSides: WindowInsetsSides = WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+    filterActive: Boolean = false,
     menu: @Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit,
 ) {
     BoxWithConstraints {
@@ -1050,6 +1180,7 @@ internal fun HomeHeader(
             workspaceMaxWidth = workspaceMaxWidth(insetsSides),
             menuKey = menuKey,
             insetsSides = insetsSides,
+            filterActive = filterActive,
             menu = menu,
         )
         Box(
@@ -1089,6 +1220,7 @@ internal fun HomeTopBar(
     workspaceMaxWidth: Dp,
     menuKey: Any = Unit,
     insetsSides: WindowInsetsSides = WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+    filterActive: Boolean = false,
     menu: @Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit,
 ) {
     val colors = LodyTheme.colors
@@ -1101,6 +1233,7 @@ internal fun HomeTopBar(
             HomeBarActionCapsule(
                 onOpenMenu = { menuOpen = true },
                 onSearch = onSearch,
+                filterActive = filterActive,
                 menu = { menu(menuOpen) { menuOpen = false } },
             )
         },
@@ -1239,10 +1372,47 @@ internal fun ViewMenu(
     onToggle: (ChatRowDetail) -> Unit,
     archived: Boolean,
     onArchived: (Boolean) -> Unit,
+    machineCandidates: List<HomeMachineCandidate> = emptyList(),
+    selectedMachines: Set<String> = emptySet(),
+    ownerCandidates: List<HomeOwnerCandidate> = emptyList(),
+    selectedOwners: Set<String> = emptySet(),
+    onOpenMachines: () -> Unit = {},
+    onOpenOwners: () -> Unit = {},
+    onClearFilters: () -> Unit = {},
 ) {
+    val showMachines = machineCandidates.size > 1
+    val showOwners = ownerCandidates.size > 1
+    val allLabel = stringResource(R.string.home_filter_all)
+    val machineSummary = when (selectedMachines.size) {
+        0 -> allLabel
+        1 -> machineCandidates.firstOrNull { it.id in selectedMachines }?.name
+            ?: stringResource(R.string.home_filter_selected_count, 1)
+        else -> stringResource(R.string.home_filter_selected_count, selectedMachines.size)
+    }
+    val ownerSummary = when (selectedOwners.size) {
+        0 -> allLabel
+        1 -> ownerCandidates.firstOrNull { it.id in selectedOwners }?.shortName
+            ?: stringResource(R.string.home_filter_selected_count, 1)
+        else -> stringResource(R.string.home_filter_selected_count, selectedOwners.size)
+    }
+
     ViewMenuDropdown(expanded, onDismiss) {
         MenuHeading(stringResource(R.string.home_view_scope))
-        ChoiceTiles(HomeScope.entries, scope, { it.icon }, { stringResource(it.label) }, onSelectScope)
+        ChoiceTiles(HomeScope.entries, if (selectedOwners.isNotEmpty()) HomeScope.Team else scope, { it.icon }, { stringResource(it.label) }, onSelectScope)
+        if (showMachines || showOwners) {
+            MenuDivider()
+            HomeFilterMenuSection(
+                showMachines = showMachines,
+                showOwners = showOwners,
+                machineSummary = machineSummary,
+                machinesActive = selectedMachines.isNotEmpty(),
+                ownerSummary = ownerSummary,
+                ownersActive = selectedOwners.isNotEmpty(),
+                onOpenMachines = onOpenMachines,
+                onOpenOwners = onOpenOwners,
+                onClearFilters = onClearFilters,
+            )
+        }
         MenuDivider()
         MenuHeading(stringResource(R.string.home_view_grouping))
         ChoiceTiles(HomeGrouping.entries, grouping, { it.icon }, { stringResource(it.label) }, onSelectGrouping)

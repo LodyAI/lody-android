@@ -2430,4 +2430,20 @@
     <string name="create_overview_device">Dispositivo</string>
     <string name="create_overview_quota">Cuota</string>
     <string name="create_overview_used">Usado</string>
+    <string name="home_filter_heading">Filtro</string>
+    <string name="home_filter_machines">Máquinas</string>
+    <string name="home_filter_owners">Propietarios</string>
+    <string name="home_filter_all">Todos</string>
+    <string name="home_filter_selected_count">%d seleccionados</string>
+    <string name="home_filter_clear">Limpiar</string>
+    <string name="home_filter_remove">Quitar %s</string>
+    <string name="home_filter_close">Cerrar</string>
+    <string name="home_filter_search_machines">Buscar máquinas</string>
+    <string name="home_filter_search_owners">Buscar propietarios</string>
+    <string name="home_filter_no_machines">No hay máquinas coincidentes</string>
+    <string name="home_filter_no_owners">No hay propietarios coincidentes</string>
+    <string name="home_filter_offline_footer">Las máquinas sin conexión y sin chats visibles están ocultas.</string>
+    <string name="home_filter_by_member">Filtrar por miembro</string>
+    <string name="home_filter_you_suffix">%s (Tú)</string>
+    <string name="home_filter_empty">Ningún chat coincide con los filtros activos</string>
 </resources>

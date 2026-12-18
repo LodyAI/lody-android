@@ -2430,4 +2430,20 @@
     <string name="create_overview_device">Appareil</string>
     <string name="create_overview_quota">Quota</string>
     <string name="create_overview_used">Utilisé</string>
+    <string name="home_filter_heading">Filtre</string>
+    <string name="home_filter_machines">Machines</string>
+    <string name="home_filter_owners">Propriétaires</string>
+    <string name="home_filter_all">Tous</string>
+    <string name="home_filter_selected_count">%d sélectionnés</string>
+    <string name="home_filter_clear">Effacer</string>
+    <string name="home_filter_remove">Retirer %s</string>
+    <string name="home_filter_close">Fermer</string>
+    <string name="home_filter_search_machines">Rechercher des machines</string>
+    <string name="home_filter_search_owners">Rechercher des propriétaires</string>
+    <string name="home_filter_no_machines">Aucune machine correspondante</string>
+    <string name="home_filter_no_owners">Aucun propriétaire correspondant</string>
+    <string name="home_filter_offline_footer">Les machines hors ligne sans discussions visibles sont masquées.</string>
+    <string name="home_filter_by_member">Filtrer par membre</string>
+    <string name="home_filter_you_suffix">%s (Vous)</string>
+    <string name="home_filter_empty">Aucune discussion ne correspond aux filtres actifs</string>
 </resources>

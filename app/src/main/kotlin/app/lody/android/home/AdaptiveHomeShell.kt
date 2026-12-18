@@ -142,6 +142,7 @@ internal fun HomeBarActionCapsule(
     onSearch: () -> Unit,
     menu: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    filterActive: Boolean = false,
 ) {
     val colors = LodyTheme.colors
     val viewLabel = stringResource(R.string.home_view)
@@ -161,7 +162,25 @@ internal fun HomeBarActionCapsule(
                     onClick = onOpenMenu,
                     modifier = Modifier.semantics { contentDescription = viewLabel },
                 ) {
-                    Icon(LodyIcons.Filter, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.lg))
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            LodyIcons.Filter,
+                            contentDescription = null,
+                            tint = if (filterActive) colors.accentFg else colors.iconPrimary,
+                            modifier = Modifier.size(LodyIconSize.lg),
+                        )
+                        if (filterActive) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 3.dp, y = (-2).dp)
+                                    .size(9.dp)
+                                    .background(colors.bgBase, CircleShape)
+                                    .padding(1.5.dp)
+                                    .background(colors.accentDefault, CircleShape),
+                            )
+                        }
+                    }
                 }
                 LodyBarIconButton(
                     onClick = onSearch,

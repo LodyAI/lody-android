@@ -2413,4 +2413,20 @@
     <string name="create_overview_device">Device</string>
     <string name="create_overview_quota">Quota</string>
     <string name="create_overview_used">Used</string>
+    <string name="home_filter_heading">Filter</string>
+    <string name="home_filter_machines">Machines</string>
+    <string name="home_filter_owners">Owners</string>
+    <string name="home_filter_all">All</string>
+    <string name="home_filter_selected_count">%d selected</string>
+    <string name="home_filter_clear">Clear</string>
+    <string name="home_filter_remove">Remove %s</string>
+    <string name="home_filter_close">Close</string>
+    <string name="home_filter_search_machines">Search machines</string>
+    <string name="home_filter_search_owners">Search owners</string>
+    <string name="home_filter_no_machines">No matching machines</string>
+    <string name="home_filter_no_owners">No matching owners</string>
+    <string name="home_filter_offline_footer">Offline machines with no visible chats are hidden.</string>
+    <string name="home_filter_by_member">Filter by member</string>
+    <string name="home_filter_you_suffix">%s (You)</string>
+    <string name="home_filter_empty">No chats match the active filters</string>
 </resources>

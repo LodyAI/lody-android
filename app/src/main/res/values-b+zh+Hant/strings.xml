@@ -2352,4 +2352,20 @@
     <string name="create_overview_device">裝置</string>
     <string name="create_overview_quota">額度</string>
     <string name="create_overview_used">已用</string>
+    <string name="home_filter_heading">篩選</string>
+    <string name="home_filter_machines">機器</string>
+    <string name="home_filter_owners">負責人</string>
+    <string name="home_filter_all">全部</string>
+    <string name="home_filter_selected_count">已選 %d 項</string>
+    <string name="home_filter_clear">清除</string>
+    <string name="home_filter_remove">移除 %s</string>
+    <string name="home_filter_close">關閉</string>
+    <string name="home_filter_search_machines">搜尋機器</string>
+    <string name="home_filter_search_owners">搜尋負責人</string>
+    <string name="home_filter_no_machines">沒有符合的機器</string>
+    <string name="home_filter_no_owners">沒有符合的負責人</string>
+    <string name="home_filter_offline_footer">沒有可見對話的離線機器已隱藏。</string>
+    <string name="home_filter_by_member">依成員篩選</string>
+    <string name="home_filter_you_suffix">%s（我）</string>
+    <string name="home_filter_empty">沒有符合目前篩選條件的對話</string>
 </resources>

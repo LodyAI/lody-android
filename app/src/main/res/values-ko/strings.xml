@@ -2352,4 +2352,20 @@
     <string name="create_overview_device">기기</string>
     <string name="create_overview_quota">한도</string>
     <string name="create_overview_used">사용됨</string>
+    <string name="home_filter_heading">필터</string>
+    <string name="home_filter_machines">머신</string>
+    <string name="home_filter_owners">담당자</string>
+    <string name="home_filter_all">전체</string>
+    <string name="home_filter_selected_count">%d개 선택됨</string>
+    <string name="home_filter_clear">지우기</string>
+    <string name="home_filter_remove">%s 제거</string>
+    <string name="home_filter_close">닫기</string>
+    <string name="home_filter_search_machines">머신 검색</string>
+    <string name="home_filter_search_owners">담당자 검색</string>
+    <string name="home_filter_no_machines">일치하는 머신이 없습니다</string>
+    <string name="home_filter_no_owners">일치하는 담당자가 없습니다</string>
+    <string name="home_filter_offline_footer">표시되는 대화가 없는 오프라인 머신은 숨겨집니다.</string>
+    <string name="home_filter_by_member">멤버별 필터</string>
+    <string name="home_filter_you_suffix">%s (나)</string>
+    <string name="home_filter_empty">활성 필터와 일치하는 대화가 없습니다</string>
 </resources>
