@@ -69,6 +69,19 @@ class CreateSessionModelTest {
     )
 
     @Test
+    fun sleepingCloudCanBePickedBeforeCatalogSyncAndKeepsItsSelection() {
+        val local = snapshot.copy(machineIds = listOf("m1"))
+        val catalog = CreateSessionModel.catalogWith(local, readyCloudNames = mapOf("cloud" to "Runner"))
+        assertTrue(CreateSessionModel.machineChoosable(catalog))
+        assertTrue(CreateSessionModel.machines(catalog, emptySet()).contains("cloud" to "Runner"))
+        val chosen = CreateSessionModel.pickMachine(catalog, CreateTarget(chat = true, machineId = "m1"), "cloud")
+        assertEquals("cloud", chosen.machineId)
+        val synced = CreateSessionModel.catalogWith(catalog, readyCloudNames = mapOf("cloud" to "Runner"))
+        assertEquals(1, synced.machineIds.count { it == "cloud" })
+        assertEquals(chosen, CreateSessionModel.pickMachine(synced, chosen, "cloud"))
+    }
+
+    @Test
     fun projectsSkipChatsAndPutTheMostRecentFirst() {
         assertEquals(listOf("github:lody/web", "m1:local:a"), CreateSessionModel.projects(snapshot).map { it.id })
         assertEquals(listOf("m1" to "MacBook", "m2" to "m2"), CreateSessionModel.machines(snapshot))

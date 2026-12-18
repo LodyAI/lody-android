@@ -201,8 +201,18 @@ fun CreateSessionScreen(
     }
     var extraProjects by remember(runtimeScope) { mutableStateOf<List<CatalogProject>>(emptyList()) }
     val base = snapshot ?: CatalogSnapshot(0, emptyList(), emptyList(), emptyList())
-    val catalog = CreateSessionModel.catalogWith(base, extraProjects, groupProjects)
-    var target by remember(runtimeScope, catalog.revision == 0L) { mutableStateOf(CreateSessionModel.initial(catalog)) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val application = context.applicationContext as app.lody.android.LodyApplication
+    val cloudRepo = remember(application) { runCatching { application.cloudMachines }.getOrNull() }
+    val cloudInfoMap by remember(cloudRepo, runtimeScope.workspaceId) {
+        cloudRepo?.observeDisplayInfo(runtimeScope.workspaceId) ?: kotlinx.coroutines.flow.emptyFlow()
+    }.collectAsState(initial = emptyMap())
+    val readyCloudNames = remember(cloudInfoMap) {
+        cloudInfoMap.filterValues { it.isReadyForNewChat }.mapValues { it.value.displayName }
+    }
+    val catalog = CreateSessionModel.catalogWith(base, extraProjects, groupProjects, readyCloudNames)
+    // A cloud machine may be explicitly selected before the first catalog revision.
+    var target by remember(runtimeScope) { mutableStateOf(CreateSessionModel.initial(catalog)) }
     val draftContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var userEditedPrompt by remember { mutableStateOf(false) }
     var prompt by rememberSaveable {
@@ -239,8 +249,6 @@ fun CreateSessionScreen(
     val coverComposer = searchFocused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val application = context.applicationContext as app.lody.android.LodyApplication
     var attachments by remember(runtimeScope) { mutableStateOf<List<PendingAttachment>>(emptyList()) }
     var importingShare by remember(shareSeedKey) { mutableStateOf(initialShareUris.isNotEmpty()) }
     val uploadFailed = stringResource(R.string.chat_attach_failed)
@@ -341,10 +349,6 @@ fun CreateSessionScreen(
         androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
     ) { addAttachments(it, false) }
     var options by remember(runtimeScope) { mutableStateOf<CreationOptions?>(null) }
-    val cloudRepo = remember(application) { runCatching { application.cloudMachines }.getOrNull() }
-    val cloudInfoMap by remember(cloudRepo, runtimeScope.workspaceId) {
-        cloudRepo?.observeDisplayInfo(runtimeScope.workspaceId) ?: kotlinx.coroutines.flow.emptyFlow()
-    }.collectAsState(initial = emptyMap())
     var cloudWakeBusy by remember(runtimeScope, target.machineId) { mutableStateOf(false) }
     var targetChosen by remember(runtimeScope) { mutableStateOf(false) }
     var onlineMachines by remember(runtimeScope) { mutableStateOf<Set<String>?>(null) }
@@ -446,6 +450,7 @@ fun CreateSessionScreen(
         }
         val saved = prefs.lastTarget
         if (saved == null) {
+            target = CreateSessionModel.initial(catalog)
             targetRestored = true
             return@LaunchedEffect
         }
@@ -453,7 +458,7 @@ fun CreateSessionScreen(
         if (!saved.chat && CreateSessionModel.isGroup(saved.projectId) && !groupsLoaded && catalog.projects.none { it.id == saved.projectId }) {
             return@LaunchedEffect
         }
-        CreateSessionModel.restoreTarget(catalog, saved)?.let { target = it }
+        target = CreateSessionModel.restoreTarget(catalog, saved) ?: CreateSessionModel.initial(catalog)
         targetRestored = true
     }
     LaunchedEffect(runtimeScope) {

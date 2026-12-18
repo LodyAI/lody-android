@@ -185,14 +185,17 @@ object CreateSessionModel {
         base: CatalogSnapshot,
         added: List<CatalogProject> = emptyList(),
         groups: List<CatalogProject> = emptyList(),
+        readyCloudNames: Map<String, String> = emptyMap(),
     ): CatalogSnapshot {
         val baseWithoutGroups = base.projects.filterNot { isGroup(it.id) }
         val knownIds = (baseWithoutGroups + groups).mapTo(HashSet()) { it.id }
         val extra = added.filter { it.id !in knownIds }.distinctBy { it.id }
         val knownMachines = base.machineIds.toSet()
-        val extraMachines = extra.map { it.machineId }.filter { it.isNotEmpty() && it !in knownMachines }.distinct()
+        // The workspace cloud list can arrive before the machine catalog.
+        val extraMachines = (extra.map { it.machineId } + readyCloudNames.keys).filter { it.isNotEmpty() && it !in knownMachines }.distinct()
         return base.copy(
             projects = baseWithoutGroups + groups + extra,
+            machineNames = if (readyCloudNames.isEmpty()) base.machineNames else readyCloudNames + base.machineNames,
             machineIds = if (extraMachines.isEmpty()) base.machineIds else base.machineIds + extraMachines,
         )
     }
