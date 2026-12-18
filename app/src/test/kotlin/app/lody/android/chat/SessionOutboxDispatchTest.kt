@@ -70,6 +70,36 @@ class SessionOutboxDispatchTest {
     }
 
     @Test
+    fun reconnectWakesTheRecordedMachineBeforeDispatchingTheWaitingTurnOnce() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val catalog = MutableStateFlow(CatalogState(workspace = Workspace("workspace", "Workspace")))
+        val events = mutableListOf<String>()
+        val outbox = SessionOutbox(
+            storage = MemoryStorage(),
+            tasks = CoroutineScope(dispatcher),
+            catalog = catalog,
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> error("text only") },
+            send = { _, request ->
+                events += "send:${request.turnId}"
+                RuntimeResult.Sent("accepted")
+            },
+            onExplicitMachineSend = { scope, machine ->
+                assertEquals(testScope, scope)
+                events += "wake:$machine"
+            },
+        )
+        assertTrue(outbox.submit(attachmentRecord("waiting").copy(files = emptyList(), previews = emptyList())))
+        assertEquals("waiting", outbox.record(testScope, "s1")?.phase)
+        events.clear() // A wake requested before reconnect could not reach the cloud.
+        catalog.value = catalog.value.copy(phase = ConnectionPhase.LIVE)
+        catalog.value = catalog.value.copy(phase = ConnectionPhase.DISCONNECTED)
+        catalog.value = catalog.value.copy(phase = ConnectionPhase.LIVE)
+        assertEquals(listOf("wake:m1", "send:waiting"), events)
+        assertEquals("sent", outbox.record(testScope, "s1")?.phase)
+    }
+
+    @Test
     fun dispatchedScrollsMatchPostUploadQueueDecisionWhenForegroundFlipsDuringUpload() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val catalog = MutableStateFlow(CatalogState(workspace = Workspace("workspace", "Workspace"), phase = ConnectionPhase.LIVE))

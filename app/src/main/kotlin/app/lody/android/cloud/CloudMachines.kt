@@ -1169,6 +1169,7 @@ class CloudMachinesRepository internal constructor(
         if (machineId.isNullOrEmpty() || runtimeScope.workspaceId.isEmpty()) return
         scope.launch {
             try {
+                if (verifiedPlaintextScope(runtimeScope.workspaceId) != runtimeScope) return@launch
                 ensureAwake(
                     workspaceId = runtimeScope.workspaceId,
                     machineId = machineId,

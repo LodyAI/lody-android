@@ -762,6 +762,9 @@ class SessionOutbox internal constructor(
         val latestFg = (foregrounds[k] ?: fg)?.let { if (record.switchAgent) it.copy(steerable = false) else it }
         val guide = latestFg?.sendsAsGuide == true
         val queue = latestFg?.sendsAsQueue == true
+        // A waiting turn may outlive the original wake request (offline, restart or slow upload).
+        // The cloud coordinator coalesces overlapping wakes independently of message delivery.
+        onExplicitMachineSend?.invoke(scope, record.machineId)
         dispatchEvents.tryEmit(Dispatched(scope, sessionId, record.turnId, guide = guide, queue = queue))
         val request = SendTextRequest(
             sessionId = sessionId,
