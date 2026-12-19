@@ -1828,34 +1828,38 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 }
             }
             is QueueRowAction.Steer -> {
-                if (!controlReady || liveStatus == null || queueBusy) return@handle
+                if (!controlReady || !canMutateQueue || queueBusy || stopping) return@handle
                 val turnId = runningTurn ?: return@handle
+                val interrupt = action.interruptTurnId != null
+                if (interrupt && action.interruptTurnId != turnId) return@handle
+                if (!interrupt && (liveStatus == null || capability?.steer != true || switchTarget != null)) return@handle
                 val machineId = session?.machineId ?: return@handle
                 cloudRepo?.ensureAwakeForExplicitAction(scope, machineId)
                 val item = action.item
-                val nativeSteer = capability?.steer == true
+                val failure = if (interrupt) queueSendFailed else queueSteerFailed
                 queueBusy = true
-                if (!nativeSteer) steeringQueueId = item.id
+                if (interrupt) steeringQueueId = item.id
                 coroutines.launch {
                     try {
                         awaitPendingQueueRemovals()
+                        if (turnId != runningTurn || !controlReady) return@launch
                         val result = repository.steer(
                             scope = scope,
                             sessionId = id,
                             machineId = machineId,
                             turnId = turnId,
                             messageId = item.id,
-                            interrupt = !nativeSteer,
+                            interrupt = interrupt,
                         )
                         if (result.state == "applied") {
                             application.sessionOutbox.forget(scope, id, item.id)
                         } else {
-                            snackbar.showSnackbar(queueSteerFailed)
+                            coroutines.launch { snackbar.showSnackbar(failure) }
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
-                        snackbar.showSnackbar(queueSteerFailed)
+                        coroutines.launch { snackbar.showSnackbar(failure) }
                     } finally {
                         if (steeringQueueId == item.id) steeringQueueId = null
                         queueBusy = false
@@ -2814,7 +2818,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                         canMutate = canMutateQueue && !queueBusy,
                                         running = running || runningTurn != null,
                                         canSteerNow = controlReady && liveStatus != null && runningTurn != null && !queueBusy && !context.readOnly,
-                                        nativeSteerAvailable = capability?.steer == true,
+                                        nativeSteerAvailable = capability?.steer == true && switchTarget == null,
+                                        interruptTurnId = runningTurn.takeIf { canMutateQueue && controlReady && !queueBusy && !stopping },
                                         editingCid = queueEdit?.cid,
                                         steeringId = steeringQueueId,
                                         onAction = handleQueueAction,

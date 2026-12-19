@@ -61,6 +61,11 @@ internal data class ChatQueueRowItem(
     val source: QueuedMessage? = null,
 )
 
+// Guide can select any eligible message. Interrupt resumes FIFO, so it must
+// name the head or an explicitly resumed paused draft.
+internal fun ChatQueueRowItem.canInterrupt(firstQueuedId: String?): Boolean =
+    canSteer && !isPendingLocal && !isEditing && !steering && (paused || id == firstQueuedId)
+
 internal data class ComposerRunConfigStash(
     val stagedAgent: app.lody.android.runtime.CreationAgent? = null,
     val edits: SessionComposerEdits = SessionComposerEdits(),
@@ -96,7 +101,7 @@ internal data class DescribedQueuedRunConfig(
 )
 
 internal sealed interface QueueRowAction {
-    data class Steer(val item: QueuedMessage) : QueueRowAction
+    data class Steer(val item: QueuedMessage, val interruptTurnId: String? = null) : QueueRowAction
     data class SendNow(val item: QueuedMessage) : QueueRowAction
     data class Edit(val item: QueuedMessage, val position: Int) : QueueRowAction
     data class Details(val item: QueuedMessage) : QueueRowAction
@@ -118,6 +123,7 @@ internal fun ChatQueueSheet(
     running: Boolean,
     canSteerNow: Boolean,
     nativeSteerAvailable: Boolean,
+    interruptTurnId: String? = null,
     editingCid: String?,
     steeringId: String? = null,
     onAction: (QueueRowAction) -> Unit,
@@ -129,7 +135,7 @@ internal fun ChatQueueSheet(
     val chevronRotation by animateFloatAsState(if (expanded) 0f else -90f, label = "queue-chevron")
     val shape = RoundedCornerShape(LodyRadius.lg)
     val realItems = remember(items) { items.filterNot { it.isPendingLocal } }
-    val firstSteerableId = remember(realItems) { realItems.firstOrNull { it.canSteer }?.id }
+    val firstQueuedId = realItems.firstOrNull()?.id
     val anyEditing = editingCid != null
     val anySteering = items.any { it.steering || (steeringId != null && it.id == steeringId) }
 
@@ -349,18 +355,18 @@ internal fun ChatQueueSheet(
                                             expanded = menuExpanded,
                                             onDismissRequest = { menuExpanded = false },
                                         ) {
-                                            val canSteerRow = running && canSteerNow && row.canSteer &&
-                                                (nativeSteerAvailable || row.id == firstSteerableId || row.paused)
-                                            if (canSteerRow) {
-                                                val steerLabelRes = if (nativeSteerAvailable) {
-                                                    R.string.chat_queue_steer
-                                                } else {
-                                                    R.string.chat_queue_interrupt_and_send
-                                                }
+                                            if (running && canSteerNow && row.canSteer && nativeSteerAvailable) {
                                                 DropdownMenuItem(
-                                                    text = { Text(stringResource(steerLabelRes), style = type.body, color = colors.textPrimary) },
+                                                    text = { Text(stringResource(R.string.chat_queue_steer), style = type.body, color = colors.textPrimary) },
                                                     leadingIcon = { Icon(LodyIcons.Send, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.sm)) },
                                                     onClick = { menuExpanded = false; onAction(QueueRowAction.Steer(source)) },
+                                                )
+                                            }
+                                            if (interruptTurnId != null && !anyEditing && row.canInterrupt(firstQueuedId)) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.chat_queue_interrupt_and_send), style = type.body, color = colors.textPrimary) },
+                                                    leadingIcon = { Icon(LodyIcons.Send, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.sm)) },
+                                                    onClick = { menuExpanded = false; onAction(QueueRowAction.Steer(source, interruptTurnId)) },
                                                 )
                                             } else if (!running && canMutate && row.canSteer) {
                                                 DropdownMenuItem(
