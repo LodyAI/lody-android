@@ -382,6 +382,8 @@ class RustTodayAndE2eeCutoverTest {
         assertEquals("PAIR-1234", pairStart.code)
         val pairPreview = runtime.submitPairingCode("PAIR-1234")
         assertFalse(pairPreview.completed)
+        assertNull(pairPreview.requestId)
+        assertNull(pairPreview.safetyNumber)
         assertFalse("submitPairingCode must never call pair_approve", "pair_approve" in fakeNative.seenE2eeActions)
         var unverifiedRejected = false
         try {

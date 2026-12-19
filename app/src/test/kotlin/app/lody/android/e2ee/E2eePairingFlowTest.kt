@@ -24,6 +24,7 @@ import app.lody.android.e2ee.pairing.E2eePairingScreen
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -87,6 +88,63 @@ class E2eePairingFlowTest {
         )
         // Sensitive input cleared after completion.
         assertEquals("", controller.codeInput.value)
+    }
+
+    @Test
+    fun toggleSelectionResetsConfirmationAndBlocksMissingSafetyOrMismatchedPrimary() = runTest {
+        val store = E2eeSessionStore(WorkspaceModePins())
+        val baseGateway = FakePairingGateway(validCode)
+        val missingSafetyGateway = object : E2eeCommandGateway by baseGateway {
+            val recorded = mutableListOf<DecisionRecord>()
+            override suspend fun listPendingApprovals(workspaceId: String): List<E2eePendingJoinRequest> = when (workspaceId) {
+                "ws-1" -> listOf(E2eePendingJoinRequest("req-1", "dev-new", "Pixel 9", "android", "123456789012345", 100L))
+                "ws-2" -> listOf(E2eePendingJoinRequest("req-2", "dev-new", "Pixel 9", "android", null, 101L))
+                else -> emptyList()
+            }
+            override suspend fun decideApproval(workspaceId: String, requestId: String, approve: Boolean, verified: Boolean) {
+                recorded += DecisionRecord(workspaceId, requestId, approve, verified)
+            }
+        }
+        store.commandGateway = missingSafetyGateway
+        val workspaces = listOf(
+            Workspace("ws-1", "Alpha E2EE", contentMode = WorkspaceContentMode.E2EE),
+            Workspace("ws-2", "Beta E2EE", contentMode = WorkspaceContentMode.E2EE),
+        )
+        val controller = E2eePairingApproverController(store)
+        controller.submitPairingCode(validCode, workspaces, activeWorkspaceId = "ws-1")
+
+        // Confirm ws-1 first -> allowed.
+        controller.setSafetyNumberVerified(true)
+        assertTrue((controller.step.value as E2eeApproverStep.Review).canApprove)
+
+        // Ticking ws-2 (which has NO safety number) must reset confirmation and block approval.
+        controller.toggleWorkspaceSelection("ws-2")
+        val afterToggle = controller.step.value as E2eeApproverStep.Review
+        assertFalse(afterToggle.safetyNumberVerified)
+        assertFalse(afterToggle.canVerifySafetyNumber)
+        assertFalse(afterToggle.canApprove)
+        controller.setSafetyNumberVerified(true)
+        assertFalse((controller.step.value as E2eeApproverStep.Review).safetyNumberVerified)
+        controller.decideSelected(approve = true)
+        assertTrue(missingSafetyGateway.recorded.isEmpty())
+
+        // Primary request mismatch must NOT fall back to an unrelated requests.firstOrNull().
+        val mismatchGateway = object : E2eeCommandGateway by baseGateway {
+            override suspend fun submitPairingCode(code: String) =
+                E2eePairingSubmitResult(workspaceId = "ws-1", requestId = "req-expected", safetyNumber = null, completed = false)
+            override suspend fun listPendingApprovals(workspaceId: String): List<E2eePendingJoinRequest> = when (workspaceId) {
+                "ws-1" -> listOf(E2eePendingJoinRequest("req-unrelated", "dev-other", "Other", "ios", "9999999999", 50L))
+                else -> emptyList()
+            }
+        }
+        store.commandGateway = mismatchGateway
+        val mismatchController = E2eePairingApproverController(store)
+        mismatchController.submitPairingCode(validCode, workspaces, activeWorkspaceId = "ws-1")
+        val mismatchReview = mismatchController.step.value as E2eeApproverStep.Review
+        val ws1 = mismatchReview.candidates.first { it.workspaceId == "ws-1" }
+        assertNull(ws1.pendingRequest)
+        assertFalse(ws1.selected)
+        assertFalse(mismatchReview.canApprove)
     }
 
     @Test

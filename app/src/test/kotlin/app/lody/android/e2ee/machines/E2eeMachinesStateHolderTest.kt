@@ -97,6 +97,40 @@ class E2eeMachinesStateHolderTest {
         assertFalse(holder.hasUnsavedPolicyChanges)
     }
 
+    @Test
+    fun failedMachineAuthorizationKeepsSheetOpenAndDoesNotReportSuccess() = runTest {
+        val store = E2eeSessionStore(WorkspaceModePins())
+        val gateway = FakeMachinesGateway()
+        store.commandGateway = gateway
+
+        val holder = E2eeMachinesStateHolder(store, "ws-1") { gateway }
+        holder.refreshAll()
+
+        // Missing fingerprint must block approval without invoking gateway.
+        val noFingerprintOffer = E2eeMachineOffer("m-nofp", "No FP Box", "pending", fingerprint = null)
+        holder.requestAuthorizeOffer(noFingerprintOffer)
+        holder.decideOffer(noFingerprintOffer, approve = true)
+        assertEquals("e2ee_machine_fingerprint_missing", holder.errorCode)
+        assertEquals(noFingerprintOffer, holder.pendingAuthorizeOffer)
+        assertNull(holder.statusNotice)
+        assertTrue(gateway.decidedOffers.isEmpty())
+
+        // Gateway failure must keep authorize sheet open, record error, and never emit OFFER_APPROVED.
+        val offer = E2eeMachineOffer("m-fail", "Fail Box", "pending", fingerprint = "AB12-CD34")
+        gateway.failDecideOnce = true
+        holder.requestAuthorizeOffer(offer)
+        holder.decideOffer(offer, approve = true)
+        assertEquals("offer_approve_rejected", holder.errorCode)
+        assertEquals(offer, holder.pendingAuthorizeOffer)
+        assertNull(holder.statusNotice)
+
+        // Retrying succeeds, closes sheet, and emits OFFER_APPROVED.
+        holder.decideOffer(offer, approve = true)
+        assertNull(holder.errorCode)
+        assertNull(holder.pendingAuthorizeOffer)
+        assertEquals(E2eeMachinesNotice.OFFER_APPROVED, holder.statusNotice)
+    }
+
     private class FakeMachinesGateway : E2eeCommandGateway, E2eeExtendedGateway {
         val offers = mutableListOf<E2eeMachineOffer>()
         val devices = mutableListOf(
@@ -112,6 +146,7 @@ class E2eeMachinesStateHolderTest {
             machineRules = listOf(MachineSharingRule("m-1", "Mac Studio", sharedWithWorkspace = false)),
         )
         var failPolicySave = false
+        var failDecideOnce = false
         val submittedOfferCodes = mutableListOf<String>()
         val decidedOffers = mutableListOf<Pair<String, Boolean>>()
         var lastPolicyUpdate: E2eeMachineSharingPolicyUpdate? = null
@@ -124,6 +159,10 @@ class E2eeMachinesStateHolderTest {
             return offer
         }
         override suspend fun decideMachineOffer(workspaceId: String, machineId: String, approve: Boolean) {
+            if (failDecideOnce) {
+                failDecideOnce = false
+                throw E2eeCommandFailure("offer_approve_rejected")
+            }
             decidedOffers.add(machineId to approve)
             offers.removeAll { it.machineId == machineId }
             if (approve) {

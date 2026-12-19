@@ -510,11 +510,13 @@ internal class RustCloudRuntime internal constructor(
     }
 
     override suspend fun submitPairingCode(code: String): E2eePairingSubmitResult {
-        // Preview only: inspect workspace state & safety number without calling `pair_approve`.
-        // Approval is executed exclusively from explicit `decideApproval(..., approve = true, verified = true)`.
+        // Preview only: inspect workspace state without calling `pair_approve`.
+        // Never fall back to the workspace ledger checksum (`securityCode.payload`) or an
+        // unrelated single pending request; only return request-bound values actually returned
+        // by the runtime for this exact pairing code/request.
         val targetWs = scope.workspaceId
         val data = executeE2eeAction("get_state", targetWs)
-        val projected = projectStateResponse(targetWs, data)
+        projectStateResponse(targetWs, data)
         val resolvedWs = data.optString("workspaceId", targetWs).ifBlank { targetWs }
         val pendingArr = data.optJSONArray("pendingApprovals") ?: JSONArray()
         var matchedRequestId: String? = null
@@ -524,17 +526,16 @@ internal class RustCloudRuntime internal constructor(
             val reqId = obj.optString("requestId").ifBlank { obj.optString("deviceId") }
             val devId = obj.optString("deviceId")
             val candidateCode = obj.optString("pairingCode")
-            if (reqId == code || devId == code || candidateCode == code || pendingArr.length() == 1) {
+            if (reqId == code || devId == code || candidateCode == code) {
                 matchedRequestId = reqId.ifBlank { null }
                 matchedSafety = (obj.opt("safetyNumber") as? String)?.ifBlank { null }
-                if (reqId == code || devId == code || candidateCode == code) break
+                break
             }
         }
-        val stateSafety = (data.opt("safetyNumber") as? String)?.ifBlank { null } ?: projected.safetyNumber
         return E2eePairingSubmitResult(
             workspaceId = resolvedWs,
-            requestId = matchedRequestId ?: code,
-            safetyNumber = matchedSafety ?: stateSafety,
+            requestId = matchedRequestId,
+            safetyNumber = matchedSafety,
             completed = false,
         )
     }
@@ -859,7 +860,7 @@ internal class RustCloudRuntime internal constructor(
                     machineId = deviceId,
                     name = machineId,
                     status = "approved",
-                    fingerprint = deviceId.take(12),
+                    fingerprint = (obj.opt("fingerprint") as? String)?.ifBlank { null },
                 )
             }
         } else {
@@ -1238,10 +1239,12 @@ internal class RustCloudRuntime internal constructor(
     }
 
     override suspend fun submitMachineOfferCode(workspaceId: String, offerCode: String): E2eeMachineOffer {
-        // Preview only: never call `pair_approve` before the user compares the fingerprint and confirms.
+        // Preview only: never call `pair_approve` before the user compares a real request-bound
+        // fingerprint and confirms. Never fabricate a fingerprint from the input code or fall back
+        // to the workspace ledger checksum (`securityCode.payload`).
         val cleanCode = offerCode.substringAfter("code=").substringBefore('&').trim().ifBlank { offerCode.trim() }
         val data = executeE2eeAction("get_state", workspaceId)
-        val projected = projectStateResponse(workspaceId, data)
+        projectStateResponse(workspaceId, data)
         val pendingArr = data.optJSONArray("pendingApprovals") ?: JSONArray()
         var matchedName: String? = null
         var matchedId: String? = null
@@ -1253,21 +1256,31 @@ internal class RustCloudRuntime internal constructor(
             if (devId == cleanCode || pairingCode == cleanCode) {
                 matchedId = devId.ifBlank { null }
                 matchedName = (obj.opt("deviceName") as? String)?.ifBlank { null }
-                matchedFingerprint = (obj.opt("safetyNumber") as? String)?.ifBlank { null }
-                    ?: (obj.opt("fingerprint") as? String)?.ifBlank { null }
+                matchedFingerprint = (obj.opt("fingerprint") as? String)?.ifBlank { null }
+                    ?: (obj.opt("safetyNumber") as? String)?.ifBlank { null }
                 break
             }
         }
+        if (matchedId == null) {
+            val offersArr = data.optJSONArray("offers") ?: JSONArray()
+            for (idx in 0 until offersArr.length()) {
+                val obj = offersArr.optJSONObject(idx) ?: continue
+                val mId = obj.optString("machineId")
+                val offerToken = obj.optString("offerCode").ifBlank { obj.optString("pairingCode") }
+                if (mId == cleanCode || offerToken == cleanCode) {
+                    matchedId = mId.ifBlank { null }
+                    matchedName = (obj.opt("name") as? String)?.ifBlank { null }
+                    matchedFingerprint = (obj.opt("fingerprint") as? String)?.ifBlank { null }
+                    break
+                }
+            }
+        }
         val deviceId = matchedId ?: cleanCode
-        val fingerprint = matchedFingerprint
-            ?: (data.opt("safetyNumber") as? String)?.ifBlank { null }
-            ?: projected.safetyNumber
-            ?: cleanCode.take(12).takeIf { it.isNotBlank() }
         val offer = E2eeMachineOffer(
             machineId = deviceId,
             name = matchedName ?: "CLI Machine (${deviceId.take(6)})",
             status = "pending",
-            fingerprint = fingerprint,
+            fingerprint = matchedFingerprint,
             createdAtMs = System.currentTimeMillis(),
         )
         cachedMachineOffersByWorkspace[workspaceId] =

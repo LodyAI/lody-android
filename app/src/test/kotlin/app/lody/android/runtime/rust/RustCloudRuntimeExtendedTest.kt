@@ -22,6 +22,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -106,7 +107,8 @@ class RustCloudRuntimeExtendedTest {
         val offer = runtime.submitMachineOfferCode("ws-enc", "MOFF-123")
         assertEquals("MOFF-123", offer.machineId)
         assertEquals("pending", offer.status)
-        assertTrue(offer.fingerprint != null)
+        // Must never fabricate a fingerprint from the input code or workspace ledger checksum.
+        assertNull(offer.fingerprint)
         runtime.decideMachineOffer("ws-enc", offer.machineId, approve = true)
 
         val policy = runtime.getMachineSharingPolicy("ws-enc")

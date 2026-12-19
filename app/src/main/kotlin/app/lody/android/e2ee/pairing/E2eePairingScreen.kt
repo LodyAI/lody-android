@@ -701,11 +701,12 @@ private fun ApproverPairingContent(
             }
 
             LodyFormSection {
+                val canVerifySafety = current.canVerifySafetyNumber
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = LodySize.controlLg)
-                        .clickable(enabled = !current.submitting && hasSafetyNumber) {
+                        .clickable(enabled = !current.submitting && canVerifySafety) {
                             controller.setSafetyNumberVerified(!current.safetyNumberVerified)
                         }
                         .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm)
@@ -716,7 +717,7 @@ private fun ApproverPairingContent(
                     Checkbox(
                         checked = current.safetyNumberVerified,
                         onCheckedChange = { controller.setSafetyNumberVerified(it) },
-                        enabled = !current.submitting && hasSafetyNumber,
+                        enabled = !current.submitting && canVerifySafety,
                     )
                     Text(
                         text = stringResource(R.string.e2ee_pairing_confirm_safety_match),

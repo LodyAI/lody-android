@@ -272,6 +272,13 @@ internal fun E2eeMachinesScreen(
             onDismiss = { stateHolder.dismissAuthorizeSheet() },
             dismissEnabled = !busy,
         ) {
+            stateHolder.errorCode?.let { code ->
+                LodyFormNotice(
+                    lines = listOf(e2eeErrorMessage(code)),
+                    tone = LodyNoticeTone.Danger,
+                    modifier = Modifier.testTag("machine-authorize-error"),
+                )
+            }
             LodyFormSection(header = offer.name) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),

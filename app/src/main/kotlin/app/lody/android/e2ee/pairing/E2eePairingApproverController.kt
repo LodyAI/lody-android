@@ -40,11 +40,19 @@ sealed interface E2eeApproverStep {
         val safetyNumberVerified: Boolean = false,
         val submitting: Boolean = false,
     ) : E2eeApproverStep {
+        val canVerifySafetyNumber: Boolean
+            get() {
+                val selectedCandidates = candidates.filter { it.selected }
+                return !submitting &&
+                    !safetyNumber.isNullOrBlank() &&
+                    selectedCandidates.isNotEmpty() &&
+                    selectedCandidates.all {
+                        !it.effectiveRequestId.isNullOrBlank() && !it.safetyNumber.isNullOrBlank()
+                    }
+            }
+
         val canApprove: Boolean
-            get() = !submitting &&
-                safetyNumberVerified &&
-                !safetyNumber.isNullOrBlank() &&
-                candidates.any { it.selected && !it.effectiveRequestId.isNullOrBlank() }
+            get() = safetyNumberVerified && canVerifySafetyNumber
 
         val canReject: Boolean
             get() = !submitting &&
@@ -127,7 +135,7 @@ internal class E2eePairingApproverController(
                 )
                 mutableStep.value = E2eeApproverStep.Review(
                     candidates = candidates,
-                    safetyNumber = formattedSafety ?: candidates.firstNotNullOfOrNull { it.safetyNumber },
+                    safetyNumber = formattedSafety ?: candidates.firstOrNull { it.selected }?.safetyNumber,
                     safetyNumberVerified = false,
                     submitting = false,
                 )
@@ -154,14 +162,18 @@ internal class E2eePairingApproverController(
     fun toggleWorkspaceSelection(workspaceId: String) {
         mutableStep.update { current ->
             if (current !is E2eeApproverStep.Review || current.submitting) return@update current
+            val nextCandidates = current.candidates.map { candidate ->
+                if (candidate.workspaceId == workspaceId) {
+                    candidate.copy(selected = !candidate.selected)
+                } else {
+                    candidate
+                }
+            }
+            if (nextCandidates == current.candidates) return@update current
+            // Any change to the selected workspace set invalidates prior safety-number confirmation.
             current.copy(
-                candidates = current.candidates.map { candidate ->
-                    if (candidate.workspaceId == workspaceId) {
-                        candidate.copy(selected = !candidate.selected)
-                    } else {
-                        candidate
-                    }
-                },
+                candidates = nextCandidates,
+                safetyNumberVerified = false,
             )
         }
     }
@@ -169,6 +181,7 @@ internal class E2eePairingApproverController(
     fun setSafetyNumberVerified(verified: Boolean) {
         mutableStep.update { current ->
             if (current !is E2eeApproverStep.Review || current.submitting) return@update current
+            if (verified && !current.canVerifySafetyNumber) return@update current
             current.copy(safetyNumberVerified = verified)
         }
     }
@@ -178,7 +191,12 @@ internal class E2eePairingApproverController(
         if (approve && !review.canApprove) return
         if (!approve && !review.canReject) return
 
-        val targets = review.candidates.filter { it.selected && !it.effectiveRequestId.isNullOrBlank() }
+        val selected = review.candidates.filter { it.selected }
+        if (selected.isEmpty()) return
+        if (approve && selected.any { it.effectiveRequestId.isNullOrBlank() || it.safetyNumber.isNullOrBlank() }) {
+            return
+        }
+        val targets = selected.filter { !it.effectiveRequestId.isNullOrBlank() }
         if (targets.isEmpty()) return
 
         mutableStep.value = review.copy(submitting = true)
@@ -252,8 +270,8 @@ internal class E2eePairingApproverController(
             }
             if (wsId == primaryWorkspaceId) {
                 val primaryMatch = requests.firstOrNull {
-                    fallbackRequestId != null && it.requestId == fallbackRequestId
-                } ?: requests.firstOrNull()
+                    !fallbackRequestId.isNullOrBlank() && it.requestId == fallbackRequestId
+                }
                 primaryDeviceId = primaryMatch?.deviceId
             }
             Triple(wsId, wsName, requests)
@@ -262,20 +280,20 @@ internal class E2eePairingApproverController(
         for ((wsId, wsName, requests) in loadedRequests) {
             val isPrimary = wsId == primaryWorkspaceId
             val matching = if (isPrimary) {
-                requests.firstOrNull { fallbackRequestId != null && it.requestId == fallbackRequestId }
-                    ?: requests.firstOrNull()
+                // Never fall back to an arbitrary unrelated pending request on mismatch.
+                requests.firstOrNull { !fallbackRequestId.isNullOrBlank() && it.requestId == fallbackRequestId }
             } else {
                 requests.firstOrNull {
-                    (fallbackRequestId != null && it.requestId == fallbackRequestId) ||
-                        (primaryDeviceId != null && it.deviceId == primaryDeviceId)
+                    (!fallbackRequestId.isNullOrBlank() && it.requestId == fallbackRequestId) ||
+                        (!primaryDeviceId.isNullOrBlank() && it.deviceId == primaryDeviceId)
                 }
             }
             val reqSafety = E2eeRedaction.formatSafetyNumber(matching?.safetyNumber)
-                ?: if (isPrimary) fallbackSafety else null
+                ?: if (isPrimary && !fallbackRequestId.isNullOrBlank()) fallbackSafety else null
             val hasEffectiveRequest = matching != null || (isPrimary && !fallbackRequestId.isNullOrBlank())
             val shouldInclude = matching != null || isPrimary || ordered.size > 1
             if (shouldInclude) {
-                // Only pre-select the primary workspace when it has a matching request;
+                // Only pre-select the primary workspace when it has a matched request and safety number;
                 // never pre-select additional unreviewed workspaces.
                 candidates += E2eeApprovalWorkspaceCandidate(
                     workspaceId = wsId,
@@ -283,7 +301,7 @@ internal class E2eePairingApproverController(
                     pendingRequest = matching,
                     fallbackRequestId = if (isPrimary) fallbackRequestId else null,
                     safetyNumber = reqSafety,
-                    selected = isPrimary && hasEffectiveRequest,
+                    selected = isPrimary && hasEffectiveRequest && !reqSafety.isNullOrBlank(),
                 )
             }
         }

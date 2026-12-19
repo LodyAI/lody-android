@@ -271,6 +271,7 @@ internal fun e2eeErrorMessage(code: String?): String {
         "invalid_password", "e2ee_invalid_password" -> stringResource(R.string.e2ee_recovery_password_invalid)
         "invalid_recovery_file", "e2ee_invalid_recovery_file" -> stringResource(R.string.e2ee_recovery_file_invalid)
         "invalid_offer_code", "e2ee_invalid_offer_code" -> stringResource(R.string.e2ee_machines_offer_invalid)
+        "e2ee_machine_fingerprint_missing" -> stringResource(R.string.e2ee_machines_fingerprint_missing)
         "recovery_file_export_unavailable" -> stringResource(R.string.e2ee_recovery_file_export_unavailable)
         "recovery_file_export_failed" -> stringResource(R.string.e2ee_recovery_file_export_failed)
         "safety_number_not_verified" -> stringResource(R.string.e2ee_pairing_confirm_safety_match)
