@@ -615,7 +615,10 @@ data class CatalogSession(
     val androidEmulatorPreviewRequestId: String? = null,
     /** Complete changed-path count, including zero-line changes; null from older daemons. */
     val diffFiles: Int? = null,
-)
+) {
+    // Derived once per immutable row, including copies. Not part of the wire format or equality.
+    val activityAt: Long? = lastMessageAt ?: runCatching { java.time.Instant.parse(createdAt).toEpochMilli() }.getOrNull()
+}
 /** One repository or folder of a Project group conversation, in placement order (iOS `SessionProjectMember`). */
 data class CatalogProjectMember(
     val id: String, val path: String, val kind: String, val depth: Int = 0, val submodule: Boolean = false,

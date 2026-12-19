@@ -21,6 +21,14 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 
 class ChatListModelTest {
+    @Test fun activityTracksCreatedDateAndLastMessageAcrossCatalogCopies() {
+        val created = session("new", "p", at = "2026-01-01T01:00:00+01:00")
+        assertEquals(Instant.parse("2026-01-01T00:00:00Z").toEpochMilli(), ChatListModel.activityAt(created))
+        val sent = created.copy(lastMessageAt = 42L, createdAt = "invalid")
+        assertEquals(42L, ChatListModel.activityAt(sent))
+        assertNull(ChatListModel.activityAt(sent.copy(lastMessageAt = null)))
+    }
+
     @Test fun archiveDeletionRechecksEachConversationAndKeepsIndependentFailures() = kotlinx.coroutines.runBlocking {
         fun archived(id: String) = session(id, "p", archived = true, at = "2026-01-01")
         var rows = listOf(archived("a"), archived("tab").copy(parentSessionId = "a"),

@@ -1,6 +1,7 @@
 package app.lody.android.home
 
 import android.app.Application
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -39,6 +40,37 @@ class HomeFilterTest {
 
     @get:Rule
     val compose = createComposeRule()
+
+    @Test fun listShowsLatestSyncInEachWindowAndReplacesOldWorkspaceImmediately() {
+        fun snapshot(title: String) = CatalogSnapshot(
+            revision = 1, projects = emptyList(), machineIds = emptyList(),
+            sessions = listOf(session("chat", "machine").copy(title = title)),
+        )
+        val incoming = androidx.compose.runtime.mutableStateOf(snapshot("first"))
+        val workspace = androidx.compose.runtime.mutableStateOf("one")
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val displayed = androidx.compose.runtime.key(workspace.value) { rememberListSnapshot(incoming.value) }
+            androidx.compose.foundation.text.BasicText(displayed.sessions.single().title)
+        }
+        compose.mainClock.advanceTimeBy(32)
+        compose.runOnIdle { incoming.value = snapshot("intermediate") }
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(80)
+        compose.runOnIdle { incoming.value = snapshot("latest") }
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(80)
+        compose.onNodeWithText("first").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(128)
+        compose.onNodeWithText("latest").assertIsDisplayed()
+        compose.runOnIdle {
+            incoming.value = snapshot("other")
+            workspace.value = "two"
+        }
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(64)
+        compose.onNodeWithText("other").assertIsDisplayed()
+    }
 
     private val today = LocalDate.of(2026, 12, 18)
     private val zone = ZoneOffset.UTC

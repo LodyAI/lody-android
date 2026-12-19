@@ -231,12 +231,9 @@ data class ChatListUiState(
     /** Catalog connection; Home floats a pill over the bar unless live. */
     val sync: HomeSyncState,
     val accountName: String,
-    /** Search results are by time; the Chats list follows the view menu's grouping of [snapshot]. */
-    val timeline: List<TimeSection>,
     val snapshot: CatalogSnapshot?,
     /** The signed-in user, for "My tasks". */
     val userId: String?,
-    val projects: List<ChatGroup>,
     val placeholder: String,
     val workspaces: List<Workspace>,
     val workspaceId: String?,
@@ -245,6 +242,21 @@ data class ChatListUiState(
     /** Live online machine IDs for the active workspace; null when presence is not yet live. */
     val onlineMachineIds: Set<String>? = null,
 )
+
+// Only delay the list projection. Commands, permissions and sync always see the latest snapshot.
+// snapshotFlow reads the latest value after each interval, even if updates never stop.
+@Composable
+internal fun rememberListSnapshot(snapshot: CatalogSnapshot): CatalogSnapshot {
+    val latest by androidx.compose.runtime.rememberUpdatedState(snapshot)
+    var displayed by remember { mutableStateOf(snapshot) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { latest }.collect {
+            displayed = it
+            delay(250)
+        }
+    }
+    return displayed
+}
 
 enum class HomeTab(@StringRes val label: Int) {
     Chats(R.string.home_tab_chats),
@@ -630,8 +642,16 @@ fun ChatListScreen(
     }
     // The Schedules view menu's Show finished switch: in memory, so ended schedules start hidden.
     var showFinished by remember { mutableStateOf(false) }
-    val sections = remember(effectiveSnapshot, grouping, owner, archived, activeMachineFilter, activeOwnerFilter) {
-        effectiveSnapshot?.let {
+    val listSnapshot = if (effectiveSnapshot == null || effectiveSnapshot.sessions.isEmpty() || searching || archived) {
+        effectiveSnapshot
+    } else {
+        androidx.compose.runtime.key(
+            state.userId, state.workspaceId, readOnly, activeHolds.state,
+            grouping, owner, activeMachineFilter, activeOwnerFilter,
+        ) { rememberListSnapshot(effectiveSnapshot) }
+    }
+    val sections = remember(listSnapshot, grouping, owner, archived, activeMachineFilter, activeOwnerFilter) {
+        listSnapshot?.let {
             ChatListModel.home(
                 snapshot = it,
                 grouping = grouping,
@@ -650,12 +670,8 @@ fun ChatListScreen(
         }
     }
     val archivedTimeline = remember(effectiveSnapshot, archived) { if (archived) effectiveSnapshot?.let { ChatListModel.timeline(it, archived = true) }.orEmpty() else emptyList() }
-    val openTimeline = remember(effectiveSnapshot, state.snapshot, state.timeline, searching, archived) {
-        when {
-            !searching || archived -> emptyList()
-            effectiveSnapshot === state.snapshot -> state.timeline
-            else -> effectiveSnapshot?.let { ChatListModel.timeline(it) }.orEmpty()
-        }
+    val openTimeline = remember(effectiveSnapshot, searching, archived) {
+        if (searching && !archived) effectiveSnapshot?.let { ChatListModel.timeline(it) }.orEmpty() else emptyList()
     }
 
     BackHandler(enabled = searching) { closeSearch() }

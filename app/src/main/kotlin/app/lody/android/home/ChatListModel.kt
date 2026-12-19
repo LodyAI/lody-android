@@ -649,8 +649,7 @@ object ChatListModel {
         return session.lastReadAt?.let { message > it } ?: true
     }
 
-    fun activityAt(session: CatalogSession): Long? =
-        session.lastMessageAt ?: runCatching { Instant.parse(session.createdAt).toEpochMilli() }.getOrNull()
+    fun activityAt(session: CatalogSession): Long? = session.activityAt
 
     fun isChat(projectId: String) = projectId.endsWith(":unassigned")
 

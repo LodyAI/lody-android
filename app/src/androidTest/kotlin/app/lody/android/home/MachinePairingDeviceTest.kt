@@ -71,8 +71,8 @@ class MachinePairingDeviceTest {
                             ChatListScreen(
                                 state = ChatListUiState(
                                     workspaceName = workspace.name, initial = "D", sync = HomeSyncState.Live,
-                                    accountName = "Demo user", timeline = emptyList(), snapshot = snapshot.value,
-                                    userId = "demo-user", projects = emptyList(), placeholder = "",
+                                    accountName = "Demo user", snapshot = snapshot.value,
+                                    userId = "demo-user", placeholder = "",
                                     workspaces = listOf(workspace), workspaceId = workspace.id,
                                 ),
                                 onSelectWorkspace = {}, onSignOut = {}, onOpenChat = {}, onNewChat = {},

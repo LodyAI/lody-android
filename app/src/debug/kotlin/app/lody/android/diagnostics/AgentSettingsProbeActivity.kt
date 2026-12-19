@@ -181,8 +181,8 @@ class AgentSettingsProbeActivity : ComponentActivity() {
                 LodyTheme(darkTheme = dark ?: androidx.compose.foundation.isSystemInDarkTheme()) {
                     var agents by remember { mutableStateOf(intent.getBooleanExtra("agents", true)) }
                     val home = ChatListUiState(accountName = "Alex Example", accountEmail = "alex@example.invalid", workspaceName = "Example workspace",
-                        initial = "E", sync = HomeSyncState.Live, timeline = emptyList(), snapshot = usageSnapshot, userId = "fixture",
-                        projects = emptyList(), placeholder = "", workspaces = emptyList(), workspaceId = "workspace")
+                        initial = "E", sync = HomeSyncState.Live, snapshot = usageSnapshot, userId = "fixture",
+                        placeholder = "", workspaces = emptyList(), workspaceId = "workspace")
                     if (agents) AgentSettingsScreen(home, service, RuntimeScope("fixture", "workspace")) { agents = false }
                     else SettingsHome(home, PaddingValues(), {}, { agents = true }, {}, {}, {}, {}, {}, {}, {}, {})
                 }
