@@ -763,7 +763,7 @@ private fun ShareSoftWrappedCodeBlock(model: MarkdownComponentModel, fenced: Boo
         extractCodeBlock(model, fenced)
     }
     val shape = RoundedCornerShape(12.dp)
-    val isDiff = language.equals("diff", ignoreCase = true) || language.equals("patch", ignoreCase = true)
+    val isDiff = isDiffCodeLanguage(language)
     Column(
         modifier = Modifier
             .fillMaxWidth()

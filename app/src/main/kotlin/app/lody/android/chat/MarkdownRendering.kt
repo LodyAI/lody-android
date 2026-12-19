@@ -87,9 +87,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.lody.android.R
+import app.lody.android.designsystem.LodyDarkColors
 import app.lody.android.designsystem.LodyIconButton
 import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
+import app.lody.android.designsystem.LodyLightColors
 import app.lody.android.designsystem.LodyMonoFontFamily
 import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySpacing
@@ -1669,12 +1671,23 @@ private fun produceCodeHighlights(
     }
 }
 
+internal fun isDiffCodeLanguage(language: String?): Boolean {
+    val name = language
+        ?.trim()
+        ?.takeWhile { !it.isWhitespace() && it != '{' && it != ',' }
+        .orEmpty()
+    return name.equals("diff", ignoreCase = true) || name.equals("patch", ignoreCase = true)
+}
+
 internal fun buildCodeHighlights(
     code: String,
     language: String?,
     isDark: Boolean,
     theme: SyntaxTheme?,
 ): AnnotatedString {
+    if (isDiffCodeLanguage(language)) {
+        return buildDiffCodeHighlights(code, isDark)
+    }
     val name = language?.trim().orEmpty()
     val syntaxLanguage = if (name.equals("golang", ignoreCase = true)) SyntaxLanguage.GO
         else SyntaxLanguage.getByName(name) ?: SyntaxLanguage.DEFAULT
@@ -1700,6 +1713,40 @@ internal fun buildCodeHighlights(
                 is BoldHighlight -> SpanStyle(fontWeight = FontWeight.Bold)
             }
             addStyle(style = spanStyle, start = start, end = end)
+        }
+    }
+}
+
+private fun buildDiffCodeHighlights(code: String, isDark: Boolean): AnnotatedString {
+    val colors = if (isDark) LodyDarkColors else LodyLightColors
+    val addedStyle = SpanStyle(color = colors.diffAddedText)
+    val removedStyle = SpanStyle(color = colors.diffRemovedText)
+    val hunkStyle = SpanStyle(color = colors.diffHunkText)
+    return buildAnnotatedString {
+        append(code)
+        var index = 0
+        val length = code.length
+        while (index < length) {
+            val start = index
+            var end = start
+            while (end < length && code[end] != '\n' && code[end] != '\r') {
+                end++
+            }
+            if (end > start) {
+                val lineStyle = when {
+                    code[start] == '+' && !(start + 2 < end && code[start + 1] == '+' && code[start + 2] == '+') -> addedStyle
+                    code[start] == '-' && !(start + 2 < end && code[start + 1] == '-' && code[start + 2] == '-') -> removedStyle
+                    code[start] == '@' && start + 1 < end && code[start + 1] == '@' -> hunkStyle
+                    else -> null
+                }
+                if (lineStyle != null) {
+                    addStyle(style = lineStyle, start = start, end = end)
+                }
+            }
+            index = end
+            while (index < length && (code[index] == '\n' || code[index] == '\r')) {
+                index++
+            }
         }
     }
 }
