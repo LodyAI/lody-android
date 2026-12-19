@@ -180,6 +180,13 @@ android {
         getByName("main") {
             kotlin.directories.add("build/generated/uniffi/kotlin")
         }
+        // The verified SDK probe must never populate main or release sources.
+        providers.gradleProperty("lody.debugRustSdk").orNull?.let { sdk ->
+            getByName("debug") {
+                kotlin.directories.add("$sdk/uniffi")
+                jniLibs.srcDir("$sdk/jniLibs")
+            }
+        }
     }
 }
 

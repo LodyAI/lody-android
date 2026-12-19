@@ -36,6 +36,19 @@ The debug launcher automatically runs compatibility checks and provides Run, Res
 
 Only debug runtimes for the `offline-fixture` account bypass account/workspace admission, so offline diagnostics need no login. All other debug accounts and every release runtime retain native plaintext/E2EE admission.
 
+### Debug with the pinned mobile SDK
+
+From this directory, run `node scripts/build-debug-with-sdk.mjs` after installing the
+runtime dependencies. It fetches the public Android archive in
+[`rust-uniffi.lock.json`](rust-uniffi.lock.json) with GitHub CLI, verifies its size
+and SHA-256, then supplies the Kotlin bindings and three native libraries to a
+single debug build. For an offline build pass a downloaded archive as the only
+argument. Use a clean checkout without local Rust outputs.
+
+This exercises packaging for the Rust client that supports ordinary Code Collab
+v3 reads. The default WebView runtime, developer opt-in and release builds stay
+unchanged. The command does not install the APK or change any device settings.
+
 ## System bars and keyboard
 
 Home and conversation backgrounds extend behind system bars. Custom headers and
