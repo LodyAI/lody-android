@@ -61,6 +61,8 @@ interface CreationService {
     suspend fun mentions(scope: RuntimeScope, category: String, source: MentionSource): MentionCatalogPage = MentionCatalogPage(emptyList())
     /** The workspace's multi-repository projects for the picker; none without a runtime. */
     suspend fun projectGroups(scope: RuntimeScope): List<ProjectGroup> = emptyList()
+    /** Team-sharing visibility for local projects on other members' computers; null when unavailable. */
+    suspend fun projectVisibility(scope: RuntimeScope): CreateProjectVisibility? = null
     /** A prompt shortcut's body ({prompt, mentions}) for the composer; none without a runtime. */
     suspend fun shortcut(scope: RuntimeScope, id: String): org.json.JSONObject = throw IllegalStateException("shortcut_unavailable")
     suspend fun options(scope: RuntimeScope, projectId: String?): CreationOptions
@@ -74,6 +76,7 @@ class CreateSessionRepository(
     private val store: CreationOptionsStore,
     private val branchLoader: suspend (RuntimeScope, String, Int) -> BranchPage = { _, _, _ -> error("branches_unavailable") },
     private val repositoryLoader: (suspend (RuntimeScope) -> List<CatalogProject>)? = null,
+    private val projectVisibilityLoader: (suspend (RuntimeScope) -> CreateProjectVisibility?)? = null,
     private val cloudMachinesProvider: () -> CloudMachinesRepository? = { null },
 ) : CreationService {
     override suspend fun refreshCapability(scope: RuntimeScope, agentConfigId: String) {
@@ -140,6 +143,7 @@ class CreateSessionRepository(
     override suspend fun cachedBranches(scope: RuntimeScope, repo: String) = store.readBranches(scope, repo)
     override suspend fun branches(scope: RuntimeScope, repo: String, page: Int) = branchLoader(scope, repo, page)
     override suspend fun repositories(scope: RuntimeScope): List<CatalogProject>? = repositoryLoader?.invoke(scope)
+    override suspend fun projectVisibility(scope: RuntimeScope): CreateProjectVisibility? = projectVisibilityLoader?.invoke(scope)
     override suspend fun localBranches(scope: RuntimeScope, machineId: String, localProjectId: String, cursor: String?): BranchPage =
         BranchJson.page(owner.use(scope) {
             (it.execute(RuntimeCommand.LocalProjectBranches(machineId, localProjectId, cursor)) as RuntimeResult.LocalProjectBranches).value

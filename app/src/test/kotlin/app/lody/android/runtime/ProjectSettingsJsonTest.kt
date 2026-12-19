@@ -266,10 +266,12 @@ class ProjectSettingsJsonTest {
             revision = 1L,
             projects = listOf(
                 CatalogProject(id = "cloud-1:local:app", name = "Cloud App", machineId = "cloud-1", rootPath = "/workspace/app"),
+                CatalogProject(id = "cloud-1:local:placeholder", name = "Local project", machineId = "cloud-1", rootPath = ""),
+                CatalogProject(id = "m-own:local:placeholder", name = "Local project", machineId = "m-own", rootPath = "   "),
                 CatalogProject(id = "cloud-wrong-ws:local:hidden", name = "Hidden", machineId = "cloud-wrong-ws", rootPath = "/workspace/hidden"),
             ),
             sessions = emptyList(),
-            machineIds = listOf("cloud-1", "cloud-wrong-ws"),
+            machineIds = listOf("cloud-1", "m-own", "cloud-wrong-ws"),
         )
         val machines = app.lody.android.home.ProjectVisibilityModel.machines(decoded, catalog)
         assertEquals(listOf("cloud-1"), machines.map { it.machineId })
@@ -278,5 +280,9 @@ class ProjectSettingsJsonTest {
         assertEquals("/workspace/app", item.path)
         assertEquals(app.lody.android.home.ProjectVisibilityModel.State.Shared, item.state)
         assertEquals(null, item.editable)
+        // Before visibility loads, unknown local entries also ignore pathless placeholders.
+        val beforeLoad = app.lody.android.home.ProjectVisibilityModel.machines(null, catalog)
+        assertEquals(listOf("cloud-1", "cloud-wrong-ws"), beforeLoad.map { it.machineId })
+        assertEquals(listOf("unknown:cloud-1:local:app"), beforeLoad.first().items.map { it.id })
     }
 }

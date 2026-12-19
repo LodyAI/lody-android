@@ -307,4 +307,73 @@ class CreateSessionModelTest {
         assertEquals(fresh.id, selected.projectId)
         assertEquals("m2", selected.machineId)
     }
+
+    @Test
+    fun filtersPathlessPlaceholdersAndEnforcesSharedMachineProjectVisibility() {
+        val placeholder = CatalogProject("m4:local:p1", "m4", "Local project", "")
+        val blankPath = CatalogProject("m4:local:p2", "m4", "Blank", "   ")
+        val shared = CatalogProject("m4:local:p1", "m4", "Shared App", "/Users/other/shared")
+        val unshared = CatalogProject("m4:local:p3", "m4", "Private App", "/Users/other/private")
+        val own = CatalogProject("m1:local:mine", "m1", "My App", "/Users/me/app")
+        val cloud = CatalogProject("m-cloud:local:svc", "m-cloud", "Cloud App", "/workspace/app")
+        val github = CatalogProject("github:LodyAI/Lody", "", "LodyAI/Lody", "")
+
+        assertFalse(CreateSessionModel.isCreatableProject(placeholder))
+        assertFalse(CreateSessionModel.isCreatableProject(blankPath))
+        assertTrue(CreateSessionModel.isCreatableProject(shared))
+        assertTrue(CreateSessionModel.isCreatableProject(github))
+
+        val base = CatalogSnapshot(
+            revision = 2,
+            projects = listOf(placeholder, blankPath, shared, unshared, own, cloud, github),
+            sessions = emptyList(),
+            machineIds = listOf("m1", "m4", "m-cloud"),
+            machineNames = mapOf("m1" to "My Mac", "m4" to "m4", "m-cloud" to "Cloud"),
+            machineOwners = mapOf("m1" to "u-me", "m4" to "u-other", "m-cloud" to "svc_ws_ws-1"),
+        )
+
+        // Before visibility loads: own and shared cloud machines stay visible; another member's
+        // personal machine fails closed and pathless placeholders stay hidden.
+        val pendingCatalog = CreateSessionModel.catalogWith(
+            base = base,
+            userId = "u-me",
+            workspaceId = "ws-1",
+            visibility = null,
+        )
+        assertEquals(listOf("m1:local:mine", "m-cloud:local:svc", "github:LodyAI/Lody"), pendingCatalog.projects.map { it.id })
+
+        // Once visibility loads, only explicitly shared projects on m4 become selectable.
+        val visibility = CreateProjectVisibility.fromSnapshot(
+            app.lody.android.home.VisibilitySnapshot(
+                userId = "u-me",
+                rows = listOf(
+                    app.lody.android.home.VisibilityRow("m4", "p1", "u-other", sharedWithTeam = true, updatedAt = 1.0),
+                    app.lody.android.home.VisibilityRow("m4", "p3", "u-other", sharedWithTeam = false, updatedAt = 1.0),
+                ),
+                ownedMachineIds = setOf("m1"),
+                sharedCloudMachineIds = setOf("m-cloud"),
+            ),
+        )
+        val loadedCatalog = CreateSessionModel.catalogWith(
+            base = base,
+            userId = "u-me",
+            workspaceId = "ws-1",
+            visibility = visibility,
+        )
+        assertEquals(
+            listOf("m4:local:p1", "m1:local:mine", "m-cloud:local:svc", "github:LodyAI/Lody"),
+            loadedCatalog.projects.map { it.id },
+        )
+        assertEquals(
+            listOf("m4:local:p1", "github:LodyAI/Lody"),
+            CreateSessionModel.recent(loadedCatalog, CreateTarget(chat = true, machineId = "m4")).map { it.id },
+        )
+
+        // Pathless placeholders are never restored or selected directly.
+        val placeholderOnly = base.copy(projects = listOf(placeholder, github))
+        assertEquals(
+            CreateTarget(chat = true, projectId = null, machineId = "m4"),
+            CreateSessionModel.restoreTarget(placeholderOnly, LastTargetPrefs(chat = false, projectId = "m4:local:p1", machineId = "m4")),
+        )
+    }
 }

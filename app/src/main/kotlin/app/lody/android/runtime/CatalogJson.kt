@@ -10,7 +10,8 @@ object CatalogJson {
         return CatalogSnapshot(revision, projects, sessions, List(machines.length()) { machines.get(it) as String },
             stringMap(json, "machineNames"), stringMap(json, "machineOs"), ProviderUsageJson.parse(json),
             machineSimulators(json), machineEmulators(json), machineCapabilities(json),
-            StatusViewJson.statusView(json.optJSONObject("statusView")), StatusViewJson.pinSections(json.optJSONArray("pinSections")))
+            StatusViewJson.statusView(json.optJSONObject("statusView")), StatusViewJson.pinSections(json.optJSONArray("pinSections")),
+            stringMap(json, "machineOwners"))
     }
 
     fun project(json: JSONObject) = CatalogProject(
@@ -161,6 +162,7 @@ object CatalogJson {
         JSONObject().put("machineIds", JSONArray(snapshot.machineIds))
             .put("machineNames", JSONObject(snapshot.machineNames))
             .put("machineOs", JSONObject(snapshot.machineOs))
+            .put("machineOwners", JSONObject(snapshot.machineOwners))
             .put("machineSimulators", JSONObject(snapshot.machineSimulators))
             .put("machineEmulators", JSONObject(snapshot.machineEmulators))
             .put("machineCapabilities", putMachineCapabilities(snapshot.machineCapabilities))

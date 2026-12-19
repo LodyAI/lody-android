@@ -257,6 +257,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         settingsCache = cache
         val scheduleCache = app.lody.android.schedules.ScheduleDisplayCache(cache)
         val branches = app.lody.android.create.GitHubBranches()
+        val projectVisibility by lazy { app.lody.android.home.LiveProjectVisibilityService(account) }
         creation = app.lody.android.create.CreateSessionRepository(
             runtimeOwner,
             cache,
@@ -265,6 +266,9 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             },
             repositoryLoader = { scope ->
                 account.withVerifiedAccount(scope) { token -> branches.repositories(token, scope.workspaceId) }
+            },
+            projectVisibilityLoader = { scope ->
+                app.lody.android.create.CreateProjectVisibility.fromSnapshot(projectVisibility.list(scope))
             },
             cloudMachinesProvider = {
                 if (::cloudMachines.isInitialized) cloudMachines else null

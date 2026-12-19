@@ -1291,5 +1291,14 @@
     "previousCommit": "2844f98149d003737c0f68b9fef4c796fbc65c37",
     "export": "git -C apps/mobile/ios archive ca8e33e145c9d2e442f9f1146bae8d47853deedb packages/cloud-runtime",
     "note": "Bind file and change continuations to the current account, owner, root and generation. Surface access denials so the client clears already displayed pages."
+  },
+  "sharedMachineLocalProjectProjection": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "4d85eb13afa3641f3a4883b9ef368461b5ca0707",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/452",
+    "files": [
+      "src/protocol/catalog.ts"
+    ],
+    "note": "Mirrors the companion lody-ios fix in protocol/catalog.ts: projectRows skips deleted local projects (cmd/deleteLocalProject) and non-standalone local projects (standaloneVisible === false) in machine catalogs and legacy metadata. Dependencies and licenses are unchanged."
   }
 }
