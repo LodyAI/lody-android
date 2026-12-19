@@ -458,7 +458,7 @@ class TodayActiveEditorController {
  * Handles:
  * - Debounced LoroText sync (200 ms) + immediate flush on structural command / blur
  * - Enter -> split / enterOnEmpty (while toolbar Line Break inserts literal `\n`)
- * - Backspace at offset 0 -> mergeWithPrevious
+ * - Backspace at offset 0 -> onMergeWithPrevious (the screen first clears a to-do)
  * - Two-step atomic mention highlight-then-delete on Backspace
  * - Multi-line / `lody://session` link paste interception
  * - `@` / `＠` mention trigger detection

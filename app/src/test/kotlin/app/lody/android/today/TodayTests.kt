@@ -127,6 +127,24 @@ class TodayTests {
     }
 
     @Test
+    fun backspaceAtStartClearsAToDoBeforeMerging() {
+        val plain = TodayNodeRow("n1", null, 0, "b", emptyList(), false, false, 0)
+        assertEquals(
+            TodayCommandInput.SetTodo(listOf("n1"), "none"),
+            todayBackspaceAtStartCommand(plain.copy(todo = TodayTodo.Todo), within = "root"),
+        )
+        assertEquals(
+            TodayCommandInput.SetTodo(listOf("n1"), "none"),
+            todayBackspaceAtStartCommand(plain.copy(todo = TodayTodo.Done)),
+        )
+        assertEquals(
+            TodayCommandInput.MergeWithPrevious("n1", within = "root"),
+            todayBackspaceAtStartCommand(plain, within = "root"),
+        )
+        assertEquals("none", TodayJson.encodeCommand(TodayCommandInput.SetTodo(listOf("n1"), "none")).getString("state"))
+    }
+
+    @Test
     fun tallImagesDecodeWithinThePixelBudgetAndSharpImagesStayFull() {
         // A 1200x20000 screenshot shown 1080 px wide: full width would be 24 MP, over the budget.
         val tall = todayImageSampleSize(1200, 20_000, targetWidth = 1080, maxPixels = 12_000_000)
