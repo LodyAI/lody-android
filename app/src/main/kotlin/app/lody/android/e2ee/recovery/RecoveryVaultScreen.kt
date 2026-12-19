@@ -81,6 +81,7 @@ import app.lody.android.e2ee.settings.E2eeExtendedGateway
 import app.lody.android.e2ee.settings.E2eeGlassConfirmDialog
 import app.lody.android.e2ee.settings.E2eeGlassPage
 import app.lody.android.e2ee.settings.E2eePasskeyVaultItem
+import app.lody.android.e2ee.settings.E2eeSecureWindowEffect
 import app.lody.android.e2ee.settings.E2eeSecurityEventItem
 import app.lody.android.e2ee.settings.NfcPasswordValidator
 import app.lody.android.e2ee.settings.PasswordValidationResult
@@ -117,6 +118,8 @@ internal fun RecoveryVaultScreen(
     val tasks = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val colors = LodyTheme.colors
+
+    E2eeSecureWindowEffect()
 
     if (e2eeStore == null) {
         E2eeGlassPage(title = stringResource(R.string.e2ee_recovery_vault_title), onBack = onBack) { padding ->

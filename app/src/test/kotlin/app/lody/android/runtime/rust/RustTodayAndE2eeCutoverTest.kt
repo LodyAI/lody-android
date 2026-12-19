@@ -4,6 +4,7 @@ import android.app.Application
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.AndroidKeystoreKekCustody
+import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eeCreateVaultRequest
 import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.E2eeSessionStore
@@ -376,11 +377,21 @@ class RustTodayAndE2eeCutoverTest {
         runtime.unlockWorkspace("ws-enc")
         assertEquals(E2eeWorkspaceStateKind.READY, runtime.syncWorkspaceState("ws-enc").kind)
 
-        // Pairing initiate -> approve -> complete
+        // Pairing initiate -> preview (no pair_approve yet) -> explicit verified approve -> complete
         val pairStart = runtime.startPairing("ws-enc")
         assertEquals("PAIR-1234", pairStart.code)
-        val pairApprove = runtime.submitPairingCode("PAIR-1234")
-        assertEquals("dev-2", pairApprove.requestId)
+        val pairPreview = runtime.submitPairingCode("PAIR-1234")
+        assertFalse(pairPreview.completed)
+        assertFalse("submitPairingCode must never call pair_approve", "pair_approve" in fakeNative.seenE2eeActions)
+        var unverifiedRejected = false
+        try {
+            runtime.decideApproval("ws-enc", "PAIR-1234", approve = true, verified = false)
+        } catch (ex: E2eeCommandFailure) {
+            unverifiedRejected = ex.code == "safety_number_not_verified"
+        }
+        assertTrue("approve=true with verified=false must be rejected", unverifiedRejected)
+        assertFalse("unverified approve must not call pair_approve", "pair_approve" in fakeNative.seenE2eeActions)
+        runtime.decideApproval("ws-enc", "PAIR-1234", approve = true, verified = true)
         val pairDone = runtime.completePairing("ws-enc")
         assertEquals(E2eeWorkspaceStateKind.READY, pairDone.kind)
 

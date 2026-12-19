@@ -33,11 +33,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import app.lody.android.R
@@ -91,12 +90,13 @@ internal fun SecuritySettingsScreen(
     onOpenRecoveryVault: () -> Unit,
     onOpenMachineOffers: () -> Unit,
     onOpenCreateEncrypted: () -> Unit,
+    onApproveNewDevice: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val colors = LodyTheme.colors
+    val context = LocalContext.current
     val tasks = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    val clipboard = LocalClipboardManager.current
 
     if (e2eeStore == null || workspaceId.isNullOrBlank()) {
         E2eeGlassPage(title = stringResource(R.string.e2ee_security_title), onBack = onBack) { padding ->
@@ -278,6 +278,16 @@ internal fun SecuritySettingsScreen(
                             chevron = true,
                             onClick = onOpenMachineOffers,
                         )
+                        if (onApproveNewDevice != null) {
+                            LodyFormDivider()
+                            LodyFormActionRow(
+                                title = stringResource(R.string.e2ee_security_approve_new_device),
+                                icon = LodyIcons.AndroidPhone,
+                                chevron = true,
+                                onClick = onApproveNewDevice,
+                                modifier = Modifier.testTag("security-approve-new-device"),
+                            )
+                        }
                     }
                 }
             }
@@ -287,7 +297,7 @@ internal fun SecuritySettingsScreen(
                     safetyNumber = wsState?.safetyNumber,
                     verified = stateHolder.safetyNumberVerified,
                     onCopy = { code ->
-                        clipboard.setText(AnnotatedString(code))
+                        copySensitiveText(context, code, label = "e2ee-safety-number")
                         tasks.launch { snackbar.showSnackbar(copiedMessage) }
                     },
                     onCompare = { showCompareSheet = true },
@@ -353,7 +363,7 @@ internal fun SecuritySettingsScreen(
             onCreate = { role -> tasks.launch { stateHolder.createInviteLink(role) } },
             onCopy = {
                 stateHolder.copyAndClearInviteLink { link ->
-                    clipboard.setText(AnnotatedString(link))
+                    copySensitiveText(context, link, label = "e2ee-invite-link")
                 }
                 showInviteSheet = false
             },

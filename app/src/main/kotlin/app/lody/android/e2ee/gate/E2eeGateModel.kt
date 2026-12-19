@@ -52,10 +52,47 @@ enum class E2eeGateTone {
     Success,
 }
 
+enum class E2eeGateReason {
+    DEVICE_REVOKED,
+    MEMBER_REMOVED,
+    USER_LOCKED,
+    ACCOUNT_CHANGED,
+    CHECKPOINT_REPLACED,
+    PENDING_WIPE,
+    SEALING_HELD,
+    NETWORK_ERROR,
+    PIN_MISMATCH,
+    UPGRADE_REQUIRED,
+    RUNTIME_UNAVAILABLE,
+    UNKNOWN,
+    ;
+
+    companion object {
+        fun fromCode(raw: String?): E2eeGateReason? {
+            val normalized = raw?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+            return when (normalized) {
+                "device_revoked", "revoked" -> DEVICE_REVOKED
+                "member_removed" -> MEMBER_REMOVED
+                "user_locked", "locked", "manual" -> USER_LOCKED
+                "account_changed" -> ACCOUNT_CHANGED
+                "checkpoint_replace", "checkpoint_replaced" -> CHECKPOINT_REPLACED
+                "pending_wipe" -> PENDING_WIPE
+                "sealing_held" -> SEALING_HELD
+                "network_error", "network_unavailable", "offline", "timeout", "unavailable" -> NETWORK_ERROR
+                "pin_mismatch", "pin_rejected", "genesis_mismatch" -> PIN_MISMATCH
+                "upgrade_required", "upgrade_blocked", "unsupported_version", "protocol_mismatch" -> UPGRADE_REQUIRED
+                "e2ee_runtime_unavailable", "runtime_unavailable", "rust_native_unavailable" -> RUNTIME_UNAVAILABLE
+                else -> UNKNOWN
+            }
+        }
+    }
+}
+
 enum class E2eeGateAction {
     UnlockWithRecovery,
     PairDevice,
     ReplaceCheckpoint,
+    OpenStore,
     Retry,
 }
 
@@ -69,13 +106,14 @@ data class E2eeGateUiModel(
     val allowsContent: Boolean,
     val showSafetyNumber: Boolean,
     val safetyNumberFormatted: String?,
+    val reasonCode: E2eeGateReason?,
     val sanitizedReason: String?,
     val requiredAtFormatted: String?,
     val primaryAction: E2eeGateAction?,
     val secondaryActions: List<E2eeGateAction>,
 ) {
     override fun toString(): String =
-        "E2eeGateUiModel(workspaceId=$workspaceId, kind=$kind, tone=$tone, allowsContent=$allowsContent, hasSafetyNumber=${safetyNumberFormatted != null}, primaryAction=$primaryAction)"
+        "E2eeGateUiModel(workspaceId=$workspaceId, kind=$kind, tone=$tone, allowsContent=$allowsContent, hasSafetyNumber=${safetyNumberFormatted != null}, reasonCode=$reasonCode, primaryAction=$primaryAction)"
 }
 
 object E2eeGateMapper {
@@ -83,7 +121,13 @@ object E2eeGateMapper {
         state: E2eeWorkspaceState,
         todayContext: Boolean = false,
     ): E2eeGateUiModel {
-        val sanitizedReason = E2eeRedaction.sanitize(state.reason)
+        val reasonCode = E2eeGateReason.fromCode(state.reason)
+        // Never surface raw/unknown native error text to the UI; only keep known mapped codes.
+        val sanitizedReason = if (reasonCode != null && reasonCode != E2eeGateReason.UNKNOWN) {
+            E2eeRedaction.sanitize(state.reason)
+        } else {
+            null
+        }
         val safetyFormatted = E2eeRedaction.formatSafetyNumber(state.safetyNumber)
         val requiredAt = state.requiredAtMs?.takeIf { it > 0L }?.let { ms ->
             runCatching { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(ms)) }.getOrNull()
@@ -97,6 +141,7 @@ object E2eeGateMapper {
                 allowsContent = false,
                 showSafetyNumber = false,
                 safetyNumberFormatted = null,
+                reasonCode = reasonCode,
                 sanitizedReason = sanitizedReason,
                 requiredAtFormatted = null,
                 primaryAction = E2eeGateAction.UnlockWithRecovery,
@@ -110,6 +155,7 @@ object E2eeGateMapper {
                 allowsContent = false,
                 showSafetyNumber = safetyFormatted != null,
                 safetyNumberFormatted = safetyFormatted,
+                reasonCode = reasonCode,
                 sanitizedReason = sanitizedReason,
                 requiredAtFormatted = null,
                 primaryAction = E2eeGateAction.PairDevice,
@@ -123,6 +169,7 @@ object E2eeGateMapper {
                 allowsContent = false,
                 showSafetyNumber = false,
                 safetyNumberFormatted = null,
+                reasonCode = reasonCode,
                 sanitizedReason = sanitizedReason,
                 requiredAtFormatted = null,
                 primaryAction = E2eeGateAction.Retry,
@@ -136,6 +183,7 @@ object E2eeGateMapper {
                 allowsContent = false,
                 showSafetyNumber = false,
                 safetyNumberFormatted = null,
+                reasonCode = reasonCode,
                 sanitizedReason = sanitizedReason,
                 requiredAtFormatted = null,
                 primaryAction = E2eeGateAction.ReplaceCheckpoint,
@@ -149,9 +197,10 @@ object E2eeGateMapper {
                 allowsContent = false,
                 showSafetyNumber = false,
                 safetyNumberFormatted = null,
+                reasonCode = reasonCode,
                 sanitizedReason = sanitizedReason,
                 requiredAtFormatted = requiredAt,
-                primaryAction = E2eeGateAction.Retry,
+                primaryAction = E2eeGateAction.OpenStore,
                 secondaryActions = emptyList(),
             )
 
@@ -162,6 +211,7 @@ object E2eeGateMapper {
                 allowsContent = false,
                 showSafetyNumber = false,
                 safetyNumberFormatted = null,
+                reasonCode = reasonCode,
                 sanitizedReason = sanitizedReason,
                 requiredAtFormatted = null,
                 primaryAction = E2eeGateAction.Retry,
@@ -175,6 +225,7 @@ object E2eeGateMapper {
                 allowsContent = !todayContext,
                 showSafetyNumber = false,
                 safetyNumberFormatted = null,
+                reasonCode = null,
                 sanitizedReason = null,
                 requiredAtFormatted = null,
                 primaryAction = null,
@@ -188,6 +239,7 @@ object E2eeGateMapper {
                 allowsContent = true,
                 showSafetyNumber = false,
                 safetyNumberFormatted = null,
+                reasonCode = null,
                 sanitizedReason = null,
                 requiredAtFormatted = null,
                 primaryAction = null,

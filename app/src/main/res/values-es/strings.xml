@@ -2465,4 +2465,27 @@
     <string name="home_mark_all_read_confirm">Marcar todo como leído</string>
     <string name="home_mark_all_read_done">Todo marcado como leído</string>
     <string name="home_mark_all_read_failed">No se pudo marcar todo como leído. Inténtalo de nuevo.</string>
+    <string name="e2ee_create_leave_title">¿Salir de la configuración de respaldo?</string>
+    <string name="e2ee_create_leave_message">Tu espacio de trabajo cifrado ya se creó. Si sales ahora, seguirá añadiéndose a tu lista y deberás exportar o configurar la recuperación en el almacén de recuperación cuanto antes.</string>
+    <string name="e2ee_create_leave_confirm">Salir de todos modos</string>
+    <string name="e2ee_create_stay_action">Quedarme aquí</string>
+    <string name="e2ee_recovery_file_export_unavailable">El archivo de recuperación se borró antes de completar la exportación. No se guardó nada; expórtalo desde el almacén de recuperación.</string>
+    <string name="e2ee_recovery_file_export_failed">No se pudo exportar el archivo de recuperación. No se guardó ningún respaldo; inténtalo de nuevo.</string>
+    <string name="e2ee_machines_confirm_fingerprint_match">Verifiqué que esta huella coincide con la máquina</string>
+    <string name="e2ee_machines_fingerprint_missing">Huella no disponible. Actualiza las solicitudes y verifica la máquina antes de autorizar.</string>
+    <string name="e2ee_gate_action_open_store">Abrir tienda</string>
+    <string name="e2ee_gate_reason_device_revoked">Este dispositivo fue revocado del espacio de trabajo.</string>
+    <string name="e2ee_gate_reason_member_removed">Tu membresía fue eliminada de este espacio de trabajo.</string>
+    <string name="e2ee_gate_reason_user_locked">Este espacio de trabajo se bloqueó en este dispositivo.</string>
+    <string name="e2ee_gate_reason_account_changed">Tu sesión de cuenta cambió. Desbloquea para continuar.</string>
+    <string name="e2ee_gate_reason_checkpoint_replaced">Se reemplazó el Checkpoint local anterior.</string>
+    <string name="e2ee_gate_reason_pending_wipe">Los datos cifrados locales están en cola para eliminarse.</string>
+    <string name="e2ee_gate_reason_sealing_held">Las actualizaciones de cifrado están en pausa hasta sincronizar las claves.</string>
+    <string name="e2ee_gate_reason_network_error">Un error de red impidió comprobar el estado del cifrado.</string>
+    <string name="e2ee_gate_reason_pin_mismatch">La identidad de cifrado del espacio de trabajo no coincide con el pin de este dispositivo.</string>
+    <string name="e2ee_gate_reason_upgrade_required">Este espacio de trabajo usa un formato de cifrado más reciente.</string>
+    <string name="e2ee_gate_reason_runtime_unavailable">El motor de cifrado no está disponible en este momento.</string>
+    <string name="e2ee_gate_reason_unknown">La comprobación del estado de cifrado informó un error inesperado.</string>
+    <string name="e2ee_security_approve_new_device">Aprobar un nuevo dispositivo</string>
+    <string name="e2ee_pairing_safety_unavailable">El número de seguridad no está disponible. Espera a que cargue antes de aprobar.</string>
 </resources>

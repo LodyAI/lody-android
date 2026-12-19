@@ -136,7 +136,6 @@ internal fun E2eePairingQrScannerView(
                         scaleType = PreviewView.ScaleType.FILL_CENTER
                     }
                 }
-                val executor = remember { Executors.newSingleThreadExecutor() }
                 val consumed = remember { AtomicBoolean(false) }
 
                 LaunchedEffect(enabled) {
@@ -144,15 +143,23 @@ internal fun E2eePairingQrScannerView(
                 }
 
                 DisposableEffect(lifecycleOwner, previewView, enabled) {
+                    if (!enabled) {
+                        return@DisposableEffect onDispose {}
+                    }
+                    val disposed = AtomicBoolean(false)
+                    val analyzerExecutor = Executors.newSingleThreadExecutor()
                     val providerFuture = ProcessCameraProvider.getInstance(context)
                     var boundProvider: ProcessCameraProvider? = null
+                    var boundPreview: Preview? = null
+                    var boundAnalysis: ImageAnalysis? = null
                     val mainExecutor = ContextCompat.getMainExecutor(context)
 
                     providerFuture.addListener(
                         {
+                            if (disposed.get()) return@addListener
                             try {
                                 val provider = providerFuture.get()
-                                boundProvider = provider
+                                if (disposed.get()) return@addListener
                                 val preview = Preview.Builder().build().also {
                                     it.surfaceProvider = previewView.surfaceProvider
                                 }
@@ -160,15 +167,17 @@ internal fun E2eePairingQrScannerView(
                                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                     .build()
                                     .also { imageAnalysis ->
-                                        imageAnalysis.setAnalyzer(executor) { image ->
+                                        imageAnalysis.setAnalyzer(analyzerExecutor) { image ->
                                             try {
-                                                if (enabled && !consumed.get()) {
+                                                if (!disposed.get() && enabled && !consumed.get()) {
                                                     val decoded = decodeImageProxyQr(image)
                                                     val parsed = E2eePairingLinks.parseQrOrManualInput(decoded)
                                                     if (parsed != null && consumed.compareAndSet(false, true)) {
                                                         mainExecutor.execute {
-                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                            latestOnCode(parsed.code)
+                                                            if (!disposed.get()) {
+                                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                latestOnCode(parsed.code)
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -178,25 +187,59 @@ internal fun E2eePairingQrScannerView(
                                         }
                                     }
                                 provider.unbindAll()
+                                if (disposed.get()) {
+                                    runCatching { analysis.clearAnalyzer() }
+                                    runCatching { preview.surfaceProvider = null }
+                                    return@addListener
+                                }
                                 val camera = provider.bindToLifecycle(
                                     lifecycleOwner,
                                     CameraSelector.DEFAULT_BACK_CAMERA,
                                     preview,
                                     analysis,
                                 )
+                                if (disposed.get()) {
+                                    runCatching { camera.cameraControl.enableTorch(false) }
+                                    runCatching { analysis.clearAnalyzer() }
+                                    runCatching { preview.surfaceProvider = null }
+                                    runCatching { provider.unbind(preview, analysis) }
+                                    return@addListener
+                                }
+                                boundProvider = provider
+                                boundPreview = preview
+                                boundAnalysis = analysis
                                 activeCamera = camera
                             } catch (_: Exception) {
-                                cameraFailed = true
+                                if (!disposed.get()) {
+                                    cameraFailed = true
+                                }
                             }
                         },
                         mainExecutor,
                     )
 
                     onDispose {
+                        disposed.set(true)
+                        val cam = activeCamera
                         activeCamera = null
                         torchOn = false
-                        runCatching { boundProvider?.unbindAll() }
-                        executor.shutdown()
+                        runCatching { cam?.cameraControl?.enableTorch(false) }
+                        runCatching { boundAnalysis?.clearAnalyzer() }
+                        runCatching { boundPreview?.surfaceProvider = null }
+                        val p = boundPreview
+                        val a = boundAnalysis
+                        runCatching {
+                            if (p != null && a != null) {
+                                boundProvider?.unbind(p, a)
+                            } else {
+                                boundProvider?.unbindAll()
+                            }
+                        }
+                        runCatching { providerFuture.cancel(false) }
+                        boundProvider = null
+                        boundPreview = null
+                        boundAnalysis = null
+                        analyzerExecutor.shutdown()
                     }
                 }
 

@@ -627,6 +627,10 @@ internal class E2eeSessionStore(
 
     suspend fun decideApproval(workspaceId: String, requestId: String, approve: Boolean, verified: Boolean) {
         val gateway = requireGateway<E2eeApprovalState> { mutableApprovalState.value = it } ?: return
+        if (approve && !verified) {
+            mutableApprovalState.value = E2eeApprovalState.Failed("safety_number_not_verified")
+            return
+        }
         mutableApprovalState.value = E2eeApprovalState.Submitting(workspaceId, requestId)
         try {
             gateway.decideApproval(workspaceId, requestId, approve, verified)

@@ -22,6 +22,7 @@ import app.lody.android.e2ee.AndroidPasskeyBridge
 import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.create.CreateEncryptedWorkspaceScreen
 import app.lody.android.e2ee.machines.E2eeMachinesScreen
+import app.lody.android.e2ee.pairing.E2eePairingRole
 import app.lody.android.e2ee.recovery.RecoveryVaultScreen
 import app.lody.android.e2ee.settings.E2eeExtendedGateway
 import app.lody.android.e2ee.settings.SecuritySettingsScreen
@@ -60,6 +61,8 @@ class SettingsDependencies(
         private set
     internal var onSelectWorkspace: ((Workspace) -> Unit)? = null
         private set
+    internal var onPairDevice: ((E2eePairingRole) -> Unit)? = null
+        private set
 
     internal constructor(
         creation: CreationService? = null,
@@ -79,6 +82,7 @@ class SettingsDependencies(
         accountController: AccountController? = null,
         workspaceBilling: WorkspaceBilling? = null,
         onSelectWorkspace: ((Workspace) -> Unit)? = null,
+        onPairDevice: ((E2eePairingRole) -> Unit)? = null,
     ) : this(
         creation = creation,
         agentProviders = agentProviders,
@@ -98,6 +102,7 @@ class SettingsDependencies(
         this.accountController = accountController
         this.workspaceBilling = workspaceBilling
         this.onSelectWorkspace = onSelectWorkspace
+        this.onPairDevice = onPairDevice
     }
 }
 
@@ -143,9 +148,13 @@ internal fun SettingsNavigator(
     val accountState = deps.accountController?.state?.collectAsState()?.value
     val closePage = { onPageChange(SettingsPage.Root) }
     var returnToSecurity by remember { mutableStateOf(false) }
+    var blockBackSwipe by remember { mutableStateOf(false) }
     LaunchedEffect(page) {
         if (page == SettingsPage.Root || page == SettingsPage.Security) {
             returnToSecurity = false
+        }
+        if (page != SettingsPage.CreateEncryptedWorkspace) {
+            blockBackSwipe = false
         }
     }
     val navigateTo: (SettingsPage) -> Unit = { target ->
@@ -167,7 +176,7 @@ internal fun SettingsNavigator(
         SettingsPage.Root
     }
     val back = rememberBackGesture(
-        enabled = page != SettingsPage.Root,
+        enabled = page != SettingsPage.Root && !blockBackSwipe,
         pages = { page.takeIf { it != SettingsPage.Root }?.let { it to backTarget } },
         onBack = closeSubOrRoot,
     )
@@ -221,6 +230,9 @@ internal fun SettingsNavigator(
                 onOpenRecoveryVault = { navigateTo(SettingsPage.RecoveryVault) },
                 onOpenMachineOffers = { navigateTo(SettingsPage.MachineOffers) },
                 onOpenCreateEncrypted = { navigateTo(SettingsPage.CreateEncryptedWorkspace) },
+                onApproveNewDevice = deps.onPairDevice?.let { open ->
+                    { open(E2eePairingRole.Approver) }
+                },
                 onBack = closePage,
             )
             SettingsPage.RecoveryVault -> RecoveryVaultScreen(
@@ -240,6 +252,7 @@ internal fun SettingsNavigator(
                 accountController = deps.accountController,
                 workspaceBilling = deps.workspaceBilling,
                 onSelectWorkspace = deps.onSelectWorkspace,
+                onBackBlockedChange = { blockBackSwipe = it },
                 onBack = closePage,
             )
             SettingsPage.MachineOffers -> E2eeMachinesScreen(

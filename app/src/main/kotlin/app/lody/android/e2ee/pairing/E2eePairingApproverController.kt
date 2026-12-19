@@ -43,6 +43,7 @@ sealed interface E2eeApproverStep {
         val canApprove: Boolean
             get() = !submitting &&
                 safetyNumberVerified &&
+                !safetyNumber.isNullOrBlank() &&
                 candidates.any { it.selected && !it.effectiveRequestId.isNullOrBlank() }
 
         val canReject: Boolean
@@ -116,14 +117,6 @@ internal class E2eePairingApproverController(
         mutableStep.value = E2eeApproverStep.SubmittingCode
         store.submitPairingCode(parsed.code)
         when (val pairingState = store.pairingState.value) {
-            is E2eePairingState.Completed -> {
-                mutableCodeInput.value = ""
-                mutableStep.value = E2eeApproverStep.Completed(
-                    workspaceIds = listOf(pairingState.workspaceId),
-                    rejected = false,
-                )
-            }
-
             is E2eePairingState.AwaitingApproval -> {
                 val formattedSafety = E2eeRedaction.formatSafetyNumber(pairingState.safetyNumber)
                 val candidates = loadWorkspaceCandidates(
@@ -145,6 +138,11 @@ internal class E2eePairingApproverController(
                     code = pairingState.code,
                     sanitizedMessage = E2eeRedaction.sanitize(pairingState.message),
                 )
+            }
+
+            // Never auto-complete or bypass safety-number review on the approver device.
+            is E2eePairingState.Completed -> {
+                mutableStep.value = E2eeApproverStep.Failed(code = "pairing_unexpected_state")
             }
 
             else -> {
@@ -239,7 +237,8 @@ internal class E2eePairingApproverController(
 
         val gateway = store.commandGateway
         val candidates = mutableListOf<E2eeApprovalWorkspaceCandidate>()
-        for ((wsId, wsName) in ordered) {
+        var primaryDeviceId: String? = null
+        val loadedRequests = ordered.map { (wsId, wsName) ->
             val requests = if (gateway != null) {
                 try {
                     gateway.listPendingApprovals(wsId)
@@ -251,20 +250,40 @@ internal class E2eePairingApproverController(
             } else {
                 emptyList()
             }
+            if (wsId == primaryWorkspaceId) {
+                val primaryMatch = requests.firstOrNull {
+                    fallbackRequestId != null && it.requestId == fallbackRequestId
+                } ?: requests.firstOrNull()
+                primaryDeviceId = primaryMatch?.deviceId
+            }
+            Triple(wsId, wsName, requests)
+        }
 
-            val matching = requests.firstOrNull { fallbackRequestId != null && it.requestId == fallbackRequestId }
-                ?: requests.firstOrNull()
-            val reqSafety = E2eeRedaction.formatSafetyNumber(matching?.safetyNumber) ?: fallbackSafety
+        for ((wsId, wsName, requests) in loadedRequests) {
             val isPrimary = wsId == primaryWorkspaceId
+            val matching = if (isPrimary) {
+                requests.firstOrNull { fallbackRequestId != null && it.requestId == fallbackRequestId }
+                    ?: requests.firstOrNull()
+            } else {
+                requests.firstOrNull {
+                    (fallbackRequestId != null && it.requestId == fallbackRequestId) ||
+                        (primaryDeviceId != null && it.deviceId == primaryDeviceId)
+                }
+            }
+            val reqSafety = E2eeRedaction.formatSafetyNumber(matching?.safetyNumber)
+                ?: if (isPrimary) fallbackSafety else null
+            val hasEffectiveRequest = matching != null || (isPrimary && !fallbackRequestId.isNullOrBlank())
             val shouldInclude = matching != null || isPrimary || ordered.size > 1
             if (shouldInclude) {
+                // Only pre-select the primary workspace when it has a matching request;
+                // never pre-select additional unreviewed workspaces.
                 candidates += E2eeApprovalWorkspaceCandidate(
                     workspaceId = wsId,
                     workspaceName = wsName,
                     pendingRequest = matching,
                     fallbackRequestId = if (isPrimary) fallbackRequestId else null,
                     safetyNumber = reqSafety,
-                    selected = isPrimary || matching != null,
+                    selected = isPrimary && hasEffectiveRequest,
                 )
             }
         }

@@ -11,4 +11,5 @@ import org.json.JSONObject
 interface SettingsSnapshotStore {
     suspend fun readSettings(scope: RuntimeScope, kind: String): JSONObject?
     suspend fun writeSettings(scope: RuntimeScope, kind: String, value: JSONObject)
+    suspend fun deleteSettings(scope: RuntimeScope, kind: String) {}
 }

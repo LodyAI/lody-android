@@ -1,7 +1,16 @@
 package app.lody.android.e2ee.settings
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.os.Build
+import android.os.PersistableBundle
+import android.view.Window
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -29,6 +38,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +64,7 @@ import app.lody.android.designsystem.LodyTheme
 import app.lody.android.designsystem.lodyBackdropSource
 import app.lody.android.designsystem.lodyFloatingSurface
 import app.lody.android.designsystem.rememberLodyBackdrop
+import java.util.WeakHashMap
 
 /**
  * Shared pushed-page chrome for E2EE screens following `LodyGlass` and `LodyGlassForms` rules:
@@ -260,8 +271,78 @@ internal fun e2eeErrorMessage(code: String?): String {
         "invalid_password", "e2ee_invalid_password" -> stringResource(R.string.e2ee_recovery_password_invalid)
         "invalid_recovery_file", "e2ee_invalid_recovery_file" -> stringResource(R.string.e2ee_recovery_file_invalid)
         "invalid_offer_code", "e2ee_invalid_offer_code" -> stringResource(R.string.e2ee_machines_offer_invalid)
+        "recovery_file_export_unavailable" -> stringResource(R.string.e2ee_recovery_file_export_unavailable)
+        "recovery_file_export_failed" -> stringResource(R.string.e2ee_recovery_file_export_failed)
+        "safety_number_not_verified" -> stringResource(R.string.e2ee_pairing_confirm_safety_match)
         "free_workspace_limit_reached" -> stringResource(R.string.workspace_create_free_limit_generic)
         "e2ee_passkey_cancelled" -> stringResource(R.string.e2ee_recovery_passkey_cancelled)
         else -> stringResource(R.string.e2ee_error_generic)
     }
+}
+
+private data class SecureWindowState(
+    var count: Int,
+    val originallySecure: Boolean,
+)
+
+private val secureWindowStates = WeakHashMap<Window, SecureWindowState>()
+
+private tailrec fun Context.findSecureHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findSecureHostActivity()
+    else -> null
+}
+
+/**
+ * Sets [WindowManager.LayoutParams.FLAG_SECURE] while sensitive E2EE screens are mounted,
+ * reference-counted so stacked secure screens never clear each other's protection on transition.
+ */
+@Composable
+internal fun E2eeSecureWindowEffect() {
+    val context = LocalContext.current
+    DisposableEffect(context) {
+        val window = context.findSecureHostActivity()?.window
+        if (window != null) {
+            val existing = secureWindowStates[window]
+            if (existing == null) {
+                val originallySecure = (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+                secureWindowStates[window] = SecureWindowState(count = 1, originallySecure = originallySecure)
+                if (!originallySecure) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            } else {
+                existing.count += 1
+            }
+        }
+        onDispose {
+            if (window != null) {
+                val existing = secureWindowStates[window]
+                if (existing != null) {
+                    existing.count -= 1
+                    if (existing.count <= 0) {
+                        secureWindowStates.remove(window)
+                        if (!existing.originallySecure) {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Copies sensitive secrets (pairing codes, `#s=` invite links) with [ClipDescription.EXTRA_IS_SENSITIVE]. */
+internal fun copySensitiveText(
+    context: Context,
+    value: String,
+    label: String = "lody-sensitive",
+) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    val clip = ClipData.newPlainText(label, value)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    clipboard.setPrimaryClip(clip)
 }

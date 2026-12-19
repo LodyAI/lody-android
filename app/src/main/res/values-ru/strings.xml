@@ -2507,4 +2507,27 @@
     <string name="home_mark_all_read_confirm">Отметить все</string>
     <string name="home_mark_all_read_done">Все отмечены как прочитанные</string>
     <string name="home_mark_all_read_failed">Не удалось отметить все как прочитанные. Повторите попытку.</string>
+    <string name="e2ee_create_leave_title">Покинуть настройку резервной копии?</string>
+    <string name="e2ee_create_leave_message">Зашифрованное рабочее пространство уже создано. Если выйти сейчас, оно всё равно будет добавлено в список. Как можно скорее экспортируйте или настройте восстановление в хранилище восстановления.</string>
+    <string name="e2ee_create_leave_confirm">Всё равно выйти</string>
+    <string name="e2ee_create_stay_action">Остаться</string>
+    <string name="e2ee_recovery_file_export_unavailable">Файл восстановления был очищен до завершения экспорта. Ничего не сохранено; экспортируйте его из хранилища восстановления.</string>
+    <string name="e2ee_recovery_file_export_failed">Не удалось экспортировать файл восстановления. Резервная копия не сохранена; повторите попытку.</string>
+    <string name="e2ee_machines_confirm_fingerprint_match">Я проверил(а), что этот отпечаток совпадает с машиной</string>
+    <string name="e2ee_machines_fingerprint_missing">Отпечаток недоступен. Обновите запросы и проверьте машину перед авторизацией.</string>
+    <string name="e2ee_gate_action_open_store">Открыть магазин</string>
+    <string name="e2ee_gate_reason_device_revoked">Это устройство было отозвано из рабочего пространства.</string>
+    <string name="e2ee_gate_reason_member_removed">Ваше участие в этом рабочем пространстве было удалено.</string>
+    <string name="e2ee_gate_reason_user_locked">Это рабочее пространство заблокировано на этом устройстве.</string>
+    <string name="e2ee_gate_reason_account_changed">Сеанс аккаунта изменился. Разблокируйте, чтобы продолжить.</string>
+    <string name="e2ee_gate_reason_checkpoint_replaced">Предыдущий локальный Checkpoint был заменён.</string>
+    <string name="e2ee_gate_reason_pending_wipe">Локальные зашифрованные данные поставлены в очередь на удаление.</string>
+    <string name="e2ee_gate_reason_sealing_held">Обновления шифрования приостановлены до синхронизации ключей.</string>
+    <string name="e2ee_gate_reason_network_error">Ошибка сети не позволила проверить статус шифрования.</string>
+    <string name="e2ee_gate_reason_pin_mismatch">Идентификатор шифрования рабочего пространства не совпадает с закреплённым значением устройства.</string>
+    <string name="e2ee_gate_reason_upgrade_required">Это рабочее пространство использует более новый формат шифрования.</string>
+    <string name="e2ee_gate_reason_runtime_unavailable">Движок шифрования сейчас недоступен.</string>
+    <string name="e2ee_gate_reason_unknown">При проверке статуса шифрования произошла непредвиденная ошибка.</string>
+    <string name="e2ee_security_approve_new_device">Одобрить новое устройство</string>
+    <string name="e2ee_pairing_safety_unavailable">Номер безопасности недоступен. Дождитесь загрузки перед одобрением.</string>
 </resources>

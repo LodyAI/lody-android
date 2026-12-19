@@ -1,5 +1,7 @@
 package app.lody.android.e2ee.gate
 
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,8 +27,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.core.net.toUri
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -67,9 +71,11 @@ fun E2eeGateStateView(
     onUnlockWithRecovery: () -> Unit = {},
     onPairDevice: () -> Unit = {},
     onReplaceCheckpoint: () -> Unit = {},
+    onOpenStore: (() -> Unit)? = null,
     onRetry: () -> Unit = {},
 ) {
     val colors = LodyTheme.colors
+    val context = LocalContext.current
     val model = E2eeGateMapper.map(state, todayContext = todayContext)
     val pageColor = LocalLodyGlassPage.current ?: colors.bgBase
 
@@ -128,6 +134,13 @@ fun E2eeGateStateView(
             E2eeGateAction.UnlockWithRecovery -> onUnlockWithRecovery()
             E2eeGateAction.PairDevice -> onPairDevice()
             E2eeGateAction.ReplaceCheckpoint -> onReplaceCheckpoint()
+            E2eeGateAction.OpenStore -> {
+                if (onOpenStore != null) {
+                    onOpenStore()
+                } else {
+                    openAppStoreListing(context)
+                }
+            }
             E2eeGateAction.Retry -> onRetry()
         }
     }
@@ -143,6 +156,7 @@ fun E2eeGateStateView(
             },
         )
         E2eeGateAction.ReplaceCheckpoint -> stringResource(R.string.e2ee_gate_action_replace_checkpoint)
+        E2eeGateAction.OpenStore -> stringResource(R.string.e2ee_gate_action_open_store)
         E2eeGateAction.Retry -> stringResource(
             if (model.kind == E2eeWorkspaceStateKind.AWAITING_KEYS || model.kind == E2eeWorkspaceStateKind.AWAITING_APPROVAL) {
                 R.string.e2ee_gate_action_check_status
@@ -251,9 +265,25 @@ fun E2eeGateStateView(
                     }
                 }
 
-                if (model.sanitizedReason != null && (model.kind == E2eeWorkspaceStateKind.ERROR || model.kind == E2eeWorkspaceStateKind.REVOKED || model.kind == E2eeWorkspaceStateKind.UPGRADE_REQUIRED)) {
+                val localizedReason = model.reasonCode?.let { reason ->
+                    when (reason) {
+                        E2eeGateReason.DEVICE_REVOKED -> stringResource(R.string.e2ee_gate_reason_device_revoked)
+                        E2eeGateReason.MEMBER_REMOVED -> stringResource(R.string.e2ee_gate_reason_member_removed)
+                        E2eeGateReason.USER_LOCKED -> stringResource(R.string.e2ee_gate_reason_user_locked)
+                        E2eeGateReason.ACCOUNT_CHANGED -> stringResource(R.string.e2ee_gate_reason_account_changed)
+                        E2eeGateReason.CHECKPOINT_REPLACED -> stringResource(R.string.e2ee_gate_reason_checkpoint_replaced)
+                        E2eeGateReason.PENDING_WIPE -> stringResource(R.string.e2ee_gate_reason_pending_wipe)
+                        E2eeGateReason.SEALING_HELD -> stringResource(R.string.e2ee_gate_reason_sealing_held)
+                        E2eeGateReason.NETWORK_ERROR -> stringResource(R.string.e2ee_gate_reason_network_error)
+                        E2eeGateReason.PIN_MISMATCH -> stringResource(R.string.e2ee_gate_reason_pin_mismatch)
+                        E2eeGateReason.UPGRADE_REQUIRED -> stringResource(R.string.e2ee_gate_reason_upgrade_required)
+                        E2eeGateReason.RUNTIME_UNAVAILABLE -> stringResource(R.string.e2ee_gate_reason_runtime_unavailable)
+                        E2eeGateReason.UNKNOWN -> stringResource(R.string.e2ee_gate_reason_unknown)
+                    }
+                }
+                if (localizedReason != null && (model.kind == E2eeWorkspaceStateKind.ERROR || model.kind == E2eeWorkspaceStateKind.REVOKED || model.kind == E2eeWorkspaceStateKind.UPGRADE_REQUIRED)) {
                     LodyFormNotice(
-                        lines = listOf(model.sanitizedReason),
+                        lines = listOf(localizedReason),
                         tone = if (model.kind == E2eeWorkspaceStateKind.UPGRADE_REQUIRED) {
                             LodyNoticeTone.Warning
                         } else {
@@ -305,5 +335,22 @@ fun E2eeGateStateView(
                 Spacer(Modifier.height(LodySize.chipSm))
             }
         }
+    }
+}
+
+private fun openAppStoreListing(context: Context) {
+    val pkg = context.packageName
+    val marketIntent = Intent(Intent.ACTION_VIEW, "market://details?id=$pkg".toUri()).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val opened = runCatching {
+        context.startActivity(marketIntent)
+        true
+    }.getOrDefault(false)
+    if (!opened) {
+        val webIntent = Intent(Intent.ACTION_VIEW, "https://play.google.com/store/apps/details?id=$pkg".toUri()).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(webIntent) }
     }
 }

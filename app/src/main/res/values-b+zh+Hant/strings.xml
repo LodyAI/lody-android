@@ -2387,4 +2387,27 @@
     <string name="home_mark_all_read_confirm">全部標為已讀</string>
     <string name="home_mark_all_read_done">已全部標為已讀</string>
     <string name="home_mark_all_read_failed">無法全部標為已讀，請再試一次。</string>
+    <string name="e2ee_create_leave_title">確定離開備份設定？</string>
+    <string name="e2ee_create_leave_message">加密工作區已建立。現在離開仍會將其加入工作區列表，請儘快前往恢復保險庫匯出或設定恢復方式。</string>
+    <string name="e2ee_create_leave_confirm">仍然離開</string>
+    <string name="e2ee_create_stay_action">留在此處</string>
+    <string name="e2ee_recovery_file_export_unavailable">恢復檔案在匯出完成前已被清除，未寫入任何檔案。請前往恢復保險庫重新匯出恢復檔案。</string>
+    <string name="e2ee_recovery_file_export_failed">無法匯出恢復檔案，未儲存備份，請重試。</string>
+    <string name="e2ee_machines_confirm_fingerprint_match">我已核實此指紋與目標機器一致</string>
+    <string name="e2ee_machines_fingerprint_missing">指紋不可用。請重新整理申請並在授權前核實目標機器。</string>
+    <string name="e2ee_gate_action_open_store">前往商店</string>
+    <string name="e2ee_gate_reason_device_revoked">此裝置已從此工作區撤銷。</string>
+    <string name="e2ee_gate_reason_member_removed">你的成員身分已從此工作區移除。</string>
+    <string name="e2ee_gate_reason_user_locked">此工作區已在目前裝置上鎖定。</string>
+    <string name="e2ee_gate_reason_account_changed">帳號工作階段已變更，請解鎖後繼續。</string>
+    <string name="e2ee_gate_reason_checkpoint_replaced">先前的本機 Checkpoint 已被取代。</string>
+    <string name="e2ee_gate_reason_pending_wipe">本機加密資料正在等待清除。</string>
+    <string name="e2ee_gate_reason_sealing_held">金鑰同步完成前，加密更新已暫停。</string>
+    <string name="e2ee_gate_reason_network_error">網路錯誤導致無法檢查加密狀態。</string>
+    <string name="e2ee_gate_reason_pin_mismatch">工作區加密身分與此裝置的 Pin 不相符。</string>
+    <string name="e2ee_gate_reason_upgrade_required">此工作區使用了更新的加密格式。</string>
+    <string name="e2ee_gate_reason_runtime_unavailable">加密引擎目前不可用。</string>
+    <string name="e2ee_gate_reason_unknown">檢查加密狀態時發生意外錯誤。</string>
+    <string name="e2ee_security_approve_new_device">批准新裝置</string>
+    <string name="e2ee_pairing_safety_unavailable">安全碼不可用，請等待載入完成後再批准。</string>
 </resources>

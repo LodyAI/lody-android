@@ -63,7 +63,9 @@ import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.recovery.AndroidRecoveryPasskeyClient
 import app.lody.android.e2ee.recovery.MaskedPasswordField
 import app.lody.android.e2ee.recovery.RecoverySegmentedStrip
+import app.lody.android.e2ee.settings.E2eeGlassConfirmDialog
 import app.lody.android.e2ee.settings.E2eeGlassPage
+import app.lody.android.e2ee.settings.E2eeSecureWindowEffect
 import app.lody.android.e2ee.settings.NfcPasswordValidator
 import app.lody.android.e2ee.settings.PasswordValidationResult
 import app.lody.android.e2ee.settings.e2eeErrorMessage
@@ -89,12 +91,15 @@ internal fun CreateEncryptedWorkspaceScreen(
     accountController: AccountController? = null,
     workspaceBilling: WorkspaceBilling? = null,
     onSelectWorkspace: ((Workspace) -> Unit)? = null,
+    onBackBlockedChange: (Boolean) -> Unit = {},
     onCreated: (Workspace) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val tasks = rememberCoroutineScope()
     val colors = LodyTheme.colors
+
+    E2eeSecureWindowEffect()
 
     if (e2eeStore == null || userId.isNullOrBlank()) {
         E2eeGlassPage(title = stringResource(R.string.e2ee_create_workspace_title), onBack = onBack) { padding ->
@@ -123,6 +128,7 @@ internal fun CreateEncryptedWorkspaceScreen(
     var workspaceName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
+    var showLeaveGateConfirm by remember { mutableStateOf(false) }
 
     val defaultFileName = stringResource(R.string.e2ee_recovery_file_default_name)
     val exportLauncher = rememberLauncherForActivityResult(
@@ -139,28 +145,44 @@ internal fun CreateEncryptedWorkspaceScreen(
         stateHolder.loadAvailability()
     }
 
+    val blockNavigation = stateHolder.busy || stateHolder.step == CreateEncryptedStep.MANDATORY_RECOVERY_GATE
+    LaunchedEffect(blockNavigation) {
+        onBackBlockedChange(blockNavigation)
+    }
+
     DisposableEffect(stateHolder) {
         onDispose {
+            onBackBlockedChange(false)
             password = ""
             confirmPassword = ""
             stateHolder.clearSensitiveBuffers()
         }
     }
 
-    BackHandler(enabled = stateHolder.busy || stateHolder.step == CreateEncryptedStep.MANDATORY_RECOVERY_GATE) {
-        // Keep gate pinned until recovery backup is confirmed or user cancels explicitly.
+    val requestBack: () -> Unit = {
+        when {
+            stateHolder.busy -> Unit
+            stateHolder.step == CreateEncryptedStep.MANDATORY_RECOVERY_GATE -> showLeaveGateConfirm = true
+            else -> {
+                password = ""
+                confirmPassword = ""
+                stateHolder.clearSensitiveBuffers()
+                onBack()
+            }
+        }
+    }
+
+    BackHandler(enabled = blockNavigation) {
+        if (!stateHolder.busy && stateHolder.step == CreateEncryptedStep.MANDATORY_RECOVERY_GATE) {
+            showLeaveGateConfirm = true
+        }
     }
 
     val limit = stateHolder.availability?.takeIf { !it.canCreateFree }
 
     E2eeGlassPage(
         title = stringResource(R.string.e2ee_create_workspace_title),
-        onBack = {
-            password = ""
-            confirmPassword = ""
-            stateHolder.clearSensitiveBuffers()
-            onBack()
-        },
+        onBack = requestBack,
         backEnabled = !stateHolder.busy,
     ) { padding ->
         Column(
@@ -219,11 +241,11 @@ internal fun CreateEncryptedWorkspaceScreen(
                     )
                     LodyFormSection(header = stringResource(R.string.e2ee_create_workspace_name_header)) {
                         LodyFormTextField(
-                            value = workspaceName,
-                            onValueChange = { workspaceName = it.take(120) },
+                            value = if (stateHolder.createdWorkspaceId != null) stateHolder.createdWorkspaceName else workspaceName,
+                            onValueChange = { if (stateHolder.createdWorkspaceId == null) workspaceName = it.take(120) },
                             placeholder = stringResource(R.string.workspace_create_name_placeholder),
-                            enabled = !stateHolder.busy,
-                            autoFocus = true,
+                            enabled = !stateHolder.busy && stateHolder.createdWorkspaceId == null,
+                            autoFocus = stateHolder.createdWorkspaceId == null,
                             keyboardOptions = KeyboardOptions(
                                 capitalization = KeyboardCapitalization.Words,
                                 imeAction = ImeAction.Next,
@@ -288,9 +310,14 @@ internal fun CreateEncryptedWorkspaceScreen(
                         }
                     }
 
+                    val effectiveWorkspaceName = if (stateHolder.createdWorkspaceId != null) {
+                        stateHolder.createdWorkspaceName
+                    } else {
+                        workspaceName
+                    }
                     val passwordReady = stateHolder.vaultMode != InitialVaultSetupMode.PASSWORD ||
                         (NfcPasswordValidator.validate(password) is PasswordValidationResult.Valid && password == confirmPassword)
-                    val canCreate = workspaceName.trim().isNotEmpty() && passwordReady && !stateHolder.busy
+                    val canCreate = effectiveWorkspaceName.trim().isNotEmpty() && passwordReady && !stateHolder.busy
 
                     LodyGlassCapsuleButton(
                         text = stringResource(
@@ -302,7 +329,7 @@ internal fun CreateEncryptedWorkspaceScreen(
                             password = ""
                             confirmPassword = ""
                             tasks.launch {
-                                stateHolder.createWorkspaceAndVault(workspaceName, pw)
+                                stateHolder.createWorkspaceAndVault(effectiveWorkspaceName, pw)
                             }
                         },
                         enabled = canCreate,
@@ -321,8 +348,12 @@ internal fun CreateEncryptedWorkspaceScreen(
                             LodyFormActionRow(
                                 title = stringResource(R.string.e2ee_recovery_export_file_action),
                                 icon = LodyIcons.Download,
-                                enabled = !stateHolder.busy,
-                                onClick = { exportLauncher.launch(defaultFileName) },
+                                enabled = !stateHolder.busy && stateHolder.hasPendingRecoveryFile,
+                                onClick = {
+                                    if (stateHolder.hasPendingRecoveryFile) {
+                                        exportLauncher.launch(defaultFileName)
+                                    }
+                                },
                                 modifier = Modifier.testTag("create-encrypted-export-file"),
                             )
                         } else {
@@ -393,5 +424,29 @@ internal fun CreateEncryptedWorkspaceScreen(
                 }
             }
         }
+    }
+
+    if (showLeaveGateConfirm) {
+        E2eeGlassConfirmDialog(
+            title = stringResource(R.string.e2ee_create_leave_title),
+            message = stringResource(R.string.e2ee_create_leave_message),
+            confirmLabel = stringResource(R.string.e2ee_create_leave_confirm),
+            dismissLabel = stringResource(R.string.e2ee_create_stay_action),
+            destructive = true,
+            loading = stateHolder.busy,
+            confirmTag = "create-encrypted-leave-confirm",
+            dismissTag = "create-encrypted-leave-stay",
+            onDismiss = { showLeaveGateConfirm = false },
+            onConfirm = {
+                tasks.launch {
+                    val adopted = stateHolder.adoptCreatedWorkspaceForEarlyExit()
+                    showLeaveGateConfirm = false
+                    if (adopted != null) {
+                        onCreated(adopted)
+                    }
+                    onBack()
+                }
+            },
+        )
     }
 }
