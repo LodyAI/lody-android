@@ -76,7 +76,6 @@ import app.lody.android.designsystem.LodyTheme
 import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.E2eeWorkspaceState
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
-import app.lody.android.e2ee.create.CreateEncryptedWorkspaceScreen
 import app.lody.android.e2ee.join.E2eeCheckpointReplaceScreen
 import app.lody.android.e2ee.join.E2eeInviteJoinScreen
 import app.lody.android.e2ee.join.E2eeInviteLinks
@@ -1146,17 +1145,6 @@ class HomeActivity : ComponentActivity() {
                                     app.runtimeOwner.lockE2ee(resetWsId, "checkpoint_replace")
                                 },
                             )
-                            E2eeFlowDestination.CreateEncryptedWorkspace -> CreateEncryptedWorkspaceScreen(
-                                e2eeStore = app.e2eeStore,
-                                passkeyBridge = app.passkeyBridge,
-                                userId = user.id,
-                                userDisplayName = user.name.ifBlank { user.email },
-                                accountController = app.account,
-                                workspaceBilling = app.workspaceBilling,
-                                onSelectWorkspace = { app.cloud.select(it) },
-                                onCreated = { activeE2eeFlow = null },
-                                onBack = { activeE2eeFlow = null },
-                            )
                         }
                     }
 
@@ -1299,10 +1287,6 @@ class HomeActivity : ComponentActivity() {
                                     userId = user.id,
                                     service = settingsDeps.workspace,
                                     onBack = { activeModal = null },
-                                    onCreateEncrypted = {
-                                        activeModal = null
-                                        activeE2eeFlow = E2eeFlowDestination.CreateEncryptedWorkspace
-                                    },
                                 )
                             }
                             is RegularModal.Settings -> SettingsModalHost(
@@ -1384,10 +1368,6 @@ class HomeActivity : ComponentActivity() {
                                     userId = user.id,
                                     service = settingsDeps.workspace,
                                     onBack = { activeModal = null },
-                                    onCreateEncrypted = {
-                                        activeModal = null
-                                        activeE2eeFlow = E2eeFlowDestination.CreateEncryptedWorkspace
-                                    },
                                 )
                             } else {
                                 renderChatList(
@@ -1577,8 +1557,6 @@ private sealed interface E2eeFlowDestination {
         val workspaceId: String,
         val workspaceName: String?,
     ) : E2eeFlowDestination
-
-    data object CreateEncryptedWorkspace : E2eeFlowDestination
 }
 
 /** Minimal slot-specific parameters for the movable Today host shared between pinned and unpinned slots. */
