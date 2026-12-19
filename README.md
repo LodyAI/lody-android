@@ -36,18 +36,26 @@ The debug launcher automatically runs compatibility checks and provides Run, Res
 
 Only debug runtimes for the `offline-fixture` account bypass account/workspace admission, so offline diagnostics need no login. All other debug accounts and every release runtime retain native plaintext/E2EE admission.
 
-### Debug with the pinned mobile SDK
+### Build with the pinned Rust SDK
 
-From this directory, run `node scripts/build-debug-with-sdk.mjs` after installing the
-runtime dependencies. It fetches the public Android archive in
-[`rust-uniffi.lock.json`](rust-uniffi.lock.json) with GitHub CLI, verifies its size
-and SHA-256, then supplies the Kotlin bindings and three native libraries to a
-single debug build. For an offline build pass a downloaded archive as the only
-argument. Use a clean checkout without local Rust outputs.
+After installing the runtime dependencies, choose the build type in this directory.
 
-This exercises packaging for the Rust client that supports ordinary Code Collab
-v3 reads. The default WebView runtime, developer opt-in and release builds stay
-unchanged. The command does not install the APK or change any device settings.
+```sh
+node scripts/build-with-sdk.mjs debug    # Debug APK
+node scripts/build-with-sdk.mjs release  # Release APK and Android App Bundle
+```
+
+The script downloads the public archive pinned in [rust-uniffi.lock.json](rust-uniffi.lock.json)
+with GitHub CLI. To use an existing archive, append its path after the build type.
+The script checks the size and SHA-256 before extracting anything. Use a clean
+checkout without local Rust outputs. Kotlin bindings and native libraries for
+arm64-v8a, armeabi-v7a and x86_64 apply only to the selected build type.
+
+Release uses the existing Gradle signing configuration. Without signing inputs,
+the APK and bundle are unsigned. Find them in `app/build/outputs/apk/release`
+and `app/build/outputs/bundle/release`. Neither command installs or publishes
+the app. The Rust client supports ordinary Code Collab v3 reads. WebView remains
+the default and switching to Rust still requires developer opt-in.
 
 ## System bars and keyboard
 

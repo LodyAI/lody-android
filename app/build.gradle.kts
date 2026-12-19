@@ -180,11 +180,13 @@ android {
         getByName("main") {
             kotlin.directories.add("build/generated/uniffi/kotlin")
         }
-        // The verified SDK probe must never populate main or release sources.
-        providers.gradleProperty("lody.debugRustSdk").orNull?.let { sdk ->
-            getByName("debug") {
-                kotlin.directories.add("$sdk/uniffi")
-                jniLibs.srcDir("$sdk/jniLibs")
+        // Scope the pinned SDK to the requested build type. Local Rust builds use main.
+        for (variant in listOf("debug", "release")) {
+            providers.gradleProperty("lody.${variant}RustSdk").orNull?.let { sdk ->
+                getByName(variant) {
+                    kotlin.directories.add("$sdk/uniffi")
+                    jniLibs.directories.add("$sdk/jniLibs")
+                }
             }
         }
     }

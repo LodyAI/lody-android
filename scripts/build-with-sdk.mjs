@@ -10,18 +10,24 @@ const lock = JSON.parse(readFileSync(join(root, 'rust-uniffi.lock.json'), 'utf8'
 const abis = ['arm64-v8a', 'armeabi-v7a', 'x86_64'];
 const libraries = abis.map(abi => `jniLibs/${abi}/liblody_mobile_uniffi.so`);
 const bindings = 'uniffi/lody_mobile_uniffi/lody_mobile_uniffi.kt';
-if (process.argv.length > 3) throw new Error('Usage: node scripts/build-debug-with-sdk.mjs [archive]');
+const [variant, localArchive] = process.argv.slice(2);
+if (!['debug', 'release'].includes(variant) || process.argv.length > 4) {
+  throw new Error('Usage: node scripts/build-with-sdk.mjs <debug|release> [archive]');
+}
+const tasks = variant === 'release'
+  ? [':app:assembleRelease', ':app:bundleRelease']
+  : [':app:assembleDebug'];
 if (existsSync(join(root, 'app/build/generated/uniffi/kotlin', bindings)) ||
     libraries.some(name => existsSync(join(root, 'app/src/main', name)))) {
   throw new Error('Local Rust outputs found. Use a clean checkout for the pinned SDK.');
 }
 
-const work = mkdtempSync(join(tmpdir(), 'lody-debug-sdk-'));
+const work = mkdtempSync(join(tmpdir(), 'lody-android-sdk-'));
 try {
   const file = `lody-mobile-uniffi-android-${lock.tag}.tar.gz`;
   const archive = join(work, file);
-  if (process.argv[2]) {
-    copyFileSync(resolve(process.argv[2]), archive);
+  if (localArchive) {
+    copyFileSync(resolve(localArchive), archive);
   } else {
     execFileSync('gh', ['release', 'download', lock.tag, '-R', 'LodyAI/Lody', '-p', file, '-D', work]);
   }
@@ -34,7 +40,7 @@ try {
     const stat = statSync(join(work, entry));
     if (!stat.isFile() || !stat.size) throw new Error(`Missing SDK component ${entry}`);
   }
-  execFileSync('./gradlew', [`-Plody.debugRustSdk=${work}`, ':app:assembleDebug'], {
+  execFileSync('./gradlew', [`-Plody.${variant}RustSdk=${work}`, ...tasks], {
     cwd: root, stdio: 'inherit',
   });
 } finally {
