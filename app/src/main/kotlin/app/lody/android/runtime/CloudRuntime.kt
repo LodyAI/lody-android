@@ -658,6 +658,8 @@ data class CatalogSnapshot(
     val statusView: StatusView? = null,
     /** Workspace pin sections, in order. */
     val pinSections: List<PinSection> = emptyList(),
+    /** Computer id to owner user id (`svc_ws_<workspaceId>` for shared workspace Cloud Machines). */
+    val machineOwners: Map<String, String> = emptyMap(),
 )
 /**
  * One transcript turn. [timestamp] is ISO-8601; [status] is upstream's (`seen` once the agent

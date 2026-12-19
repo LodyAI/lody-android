@@ -62,6 +62,7 @@ data class VisibilitySnapshot(
         if (owned.isEmpty() && sharedCloud.isEmpty()) return rows
         val keys = rows.mapTo(mutableSetOf()) { it.key }
         val added = projects.mapNotNull { project ->
+            if (project.rootPath.isBlank()) return@mapNotNull null
             val local = ProjectVisibilityModel.localId(project) ?: return@mapNotNull null
             when {
                 project.machineId in owned ->
@@ -115,7 +116,8 @@ internal object ProjectVisibilityModel {
      * Once the user's computers are known, unregistered projects on others' computers stay hidden.
      */
     fun machines(snapshot: VisibilitySnapshot?, catalog: CatalogSnapshot?): List<Machine> {
-        val projects = catalog?.projects.orEmpty()
+        // Machine catalog entries carry a root path; `:meta` session placeholders do not.
+        val projects = catalog?.projects.orEmpty().filter { localId(it) != null && it.rootPath.isNotBlank() }
         val byId = projects.associateBy { it.id }
         val order = mutableListOf<String>()
         val groups = mutableMapOf<String, MutableList<Item>>()

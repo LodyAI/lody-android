@@ -23,6 +23,37 @@ data class CreateTarget(
     val worktree: Boolean = false,
 )
 
+/**
+ * Workspace-scoped authorization for local projects on other members' personal computers.
+ * Own computers and plaintext shared workspace Cloud Machines always show all valid local projects;
+ * another member's personal computer shows only projects explicitly shared with the team.
+ */
+data class CreateProjectVisibility(
+    val ownedMachineIds: Set<String> = emptySet(),
+    val sharedCloudMachineIds: Set<String> = emptySet(),
+    val sharedProjectIds: Set<String> = emptySet(),
+) {
+    companion object {
+        fun fromSnapshot(snapshot: app.lody.android.home.VisibilitySnapshot): CreateProjectVisibility {
+            val owned = snapshot.ownedMachineIds.orEmpty().toMutableSet()
+            val sharedProjects = mutableSetOf<String>()
+            for (row in snapshot.rows) {
+                if (snapshot.userId.isNotEmpty() && row.ownerUserId == snapshot.userId) {
+                    owned += row.machineId
+                }
+                if (row.sharedWithTeam) {
+                    sharedProjects += "${row.machineId}:local:${row.localProjectId}"
+                }
+            }
+            return CreateProjectVisibility(
+                ownedMachineIds = owned,
+                sharedCloudMachineIds = snapshot.sharedCloudMachineIds.orEmpty(),
+                sharedProjectIds = sharedProjects,
+            )
+        }
+    }
+}
+
 object CreateSessionModel {
     /** Only resolve the initial automatic choice; never move an explicit choice or a local project. */
     fun withInitialAvailability(target: CreateTarget, options: app.lody.android.runtime.CreationOptions, explicitlySelected: Boolean = false): CreateTarget {
@@ -36,6 +67,48 @@ object CreateSessionModel {
     fun isGroup(projectId: String?) = projectId?.startsWith(GROUP_PREFIX) == true
     const val GROUP_PREFIX = "group:"
     fun isChat(projectId: String) = projectId.endsWith(":unassigned")
+
+    /**
+     * Excludes `:unassigned` sentinels and pathless local project placeholders synthesized from
+     * `:meta` session history before a machine's catalog syncs (or after a local folder is deleted).
+     */
+    fun isCreatableProject(project: CatalogProject): Boolean {
+        if (project.id.isEmpty() || isChat(project.id)) return false
+        if (isGithub(project.id) || isGroup(project.id)) return true
+        return project.rootPath.isNotBlank()
+    }
+
+    /**
+     * Whether a project may be picked in this workspace: creatable, and for local projects on
+     * another member's personal computer, explicitly shared with the team.
+     */
+    fun isProjectVisible(
+        project: CatalogProject,
+        snapshot: CatalogSnapshot,
+        userId: String? = null,
+        workspaceId: String? = null,
+        visibility: CreateProjectVisibility? = null,
+    ): Boolean {
+        if (!isCreatableProject(project)) return false
+        if (isGithub(project.id) || isGroup(project.id)) return true
+        val machineId = project.machineId
+        val owner = snapshot.machineOwners[machineId].orEmpty()
+        if ((!userId.isNullOrEmpty() && owner == userId) || visibility?.ownedMachineIds?.contains(machineId) == true) {
+            return true
+        }
+        val isSharedCloudOwner = !workspaceId.isNullOrEmpty() && owner == "svc_ws_$workspaceId"
+        if (isSharedCloudOwner || visibility?.sharedCloudMachineIds?.contains(machineId) == true) {
+            return true
+        }
+        if (visibility != null) {
+            return project.id in visibility.sharedProjectIds
+        }
+        if (owner.isNotEmpty() && !userId.isNullOrEmpty()) {
+            // Another member's personal computer: fail closed until team-sharing visibility loads.
+            return false
+        }
+        return true
+    }
 
     /** A local project's catalog id (`machineId:local:localProjectId`): the daemon's project id, else null. */
     fun localProjectId(machineId: String?, projectId: String?): String? {
@@ -89,7 +162,7 @@ object CreateSessionModel {
         val latest = snapshot.sessions.groupBy { it.projectId }.mapValues { (_, sessions) ->
             sessions.maxOf { it.lastMessageAt ?: 0L }
         }
-        return snapshot.projects.filterNot { isChat(it.id) }.sortedByDescending { latest[it.id] ?: 0L }
+        return snapshot.projects.filter(::isCreatableProject).sortedByDescending { latest[it.id] ?: 0L }
     }
 
     fun initial(snapshot: CatalogSnapshot, projectId: String? = null): CreateTarget {
@@ -110,7 +183,7 @@ object CreateSessionModel {
             val machine = savedMachine ?: machines(snapshot).firstOrNull()?.first
             return CreateTarget(chat = true, projectId = null, machineId = machine)
         }
-        val savedProject = saved.projectId?.let { id -> snapshot.projects.firstOrNull { it.id == id && !isChat(it.id) } }
+        val savedProject = saved.projectId?.let { id -> snapshot.projects.firstOrNull { it.id == id && isCreatableProject(it) } }
         if (savedProject != null) {
             return select(snapshot, CreateTarget(machineId = savedMachine), savedProject.id)
         }
@@ -124,7 +197,7 @@ object CreateSessionModel {
 
     /** Picks a project, keeping a chosen computer where the project allows any. */
     fun select(snapshot: CatalogSnapshot, target: CreateTarget, projectId: String): CreateTarget {
-        val project = snapshot.projects.firstOrNull { it.id == projectId } ?: return target
+        val project = snapshot.projects.firstOrNull { it.id == projectId && isCreatableProject(it) } ?: return target
         val machine = when {
             isGithub(project.id) -> target.machineId ?: machines(snapshot).firstOrNull()?.first
             // A group runs on its local members' computer, or on any when it has none.
@@ -179,17 +252,23 @@ object CreateSessionModel {
 
     /**
      * Merges freshly added local projects (before catalog sync reflects them) and live project groups
-     * onto [base], deduplicating by project id while preserving base rows when already synced.
+     * onto [base], deduplicating by project id while preserving base rows when already synced, and
+     * filtering out pathless placeholders and unshared local projects on others' computers.
      */
     fun catalogWith(
         base: CatalogSnapshot,
         added: List<CatalogProject> = emptyList(),
         groups: List<CatalogProject> = emptyList(),
         readyCloudNames: Map<String, String> = emptyMap(),
+        userId: String? = null,
+        workspaceId: String? = null,
+        visibility: CreateProjectVisibility? = null,
     ): CatalogSnapshot {
-        val baseWithoutGroups = base.projects.filterNot { isGroup(it.id) }
+        val baseWithoutGroups = base.projects.filter {
+            !isGroup(it.id) && isProjectVisible(it, base, userId, workspaceId, visibility)
+        }
         val knownIds = (baseWithoutGroups + groups).mapTo(HashSet()) { it.id }
-        val extra = added.filter { it.id !in knownIds }.distinctBy { it.id }
+        val extra = added.filter { it.id !in knownIds && isCreatableProject(it) }.distinctBy { it.id }
         val knownMachines = base.machineIds.toSet()
         // The workspace cloud list can arrive before the machine catalog.
         val extraMachines = (extra.map { it.machineId } + readyCloudNames.keys).filter { it.isNotEmpty() && it !in knownMachines }.distinct()

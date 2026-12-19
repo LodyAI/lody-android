@@ -360,3 +360,20 @@ test('createSession and switchAgentConfigId pass includeOffline so sleeping clou
  assert.equal(seen[1].includeOffline,true);
  assert.equal(created.length,2);
 });
+test('projectRows excludes deleted and non-standalone local projects',async()=>{
+ const {build}=await import('esbuild');
+ const bundle=await build({stdin:{contents:"export { projectRows } from './catalog.ts'",resolveDir:new URL('../vendor/cloud-runtime/src/protocol/',import.meta.url).pathname,loader:'ts'},bundle:true,format:'esm',platform:'node',write:false});
+ const {projectRows}=await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+ const machineCatalog=projectRows([
+  {key:['localProject','keep'],value:{name:'Keep',rootPath:'/Users/a/keep'}},
+  {key:['localProject','deleted'],value:{name:'Deleted',rootPath:'/Users/a/deleted'}},
+  {key:['cmd','deleteLocalProject','deleted'],value:{requestedAt:10}},
+  {key:['localProject','hidden'],value:{name:'Hidden',rootPath:'/Users/a/hidden',standaloneVisible:false}},
+ ],'m4');
+ assert.deepEqual(machineCatalog.projects.map(p=>p.id),['m4:local:keep']);
+ const legacyMeta=projectRows([
+  {key:['e','machine-m4'],value:true},
+  {key:['m','machine-m4'],value:{name:'m4',localProjects:{keep:{name:'Keep',rootPath:'/Users/a/keep'},hidden:{name:'Hidden',rootPath:'/Users/a/hidden',standaloneVisible:false}}}},
+ ],'meta');
+ assert.deepEqual(legacyMeta.projects.map(p=>p.id),['m4:local:keep']);
+});

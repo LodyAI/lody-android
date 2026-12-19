@@ -446,3 +446,8 @@ The `codeCollabV3CursorGuard` snapshot at `ca8e33e1` binds page cursors to
 the account, session owner, root and generation. The native broker preserves
 HTTP 401 and 403 when loading the machine directory or issuing an identity
 so the runtime can signal `permission_denied` and clear the old pages.
+
+The `sharedMachineLocalProjectProjection` update mirrors `src/protocol/catalog.ts`
+from the companion `lody-ios` fix so `projectRows` skips deleted local projects
+(`cmd/deleteLocalProject`) and non-standalone local projects
+(`standaloneVisible === false`). Dependencies and licenses are unchanged.

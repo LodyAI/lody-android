@@ -200,6 +200,8 @@ fun CreateSessionScreen(
         )
     }
     var extraProjects by remember(runtimeScope) { mutableStateOf<List<CatalogProject>>(emptyList()) }
+    var projectVisibility by remember(runtimeScope) { mutableStateOf<CreateProjectVisibility?>(null) }
+    var visibilityLoaded by remember(runtimeScope) { mutableStateOf(false) }
     val base = snapshot ?: CatalogSnapshot(0, emptyList(), emptyList(), emptyList())
     val context = androidx.compose.ui.platform.LocalContext.current
     val application = context.applicationContext as app.lody.android.LodyApplication
@@ -210,7 +212,15 @@ fun CreateSessionScreen(
     val readyCloudNames = remember(cloudInfoMap) {
         cloudInfoMap.filterValues { it.isReadyForNewChat }.mapValues { it.value.displayName }
     }
-    val catalog = CreateSessionModel.catalogWith(base, extraProjects, groupProjects, readyCloudNames)
+    val catalog = CreateSessionModel.catalogWith(
+        base = base,
+        added = extraProjects,
+        groups = groupProjects,
+        readyCloudNames = readyCloudNames,
+        userId = runtimeScope.accountId,
+        workspaceId = runtimeScope.workspaceId,
+        visibility = projectVisibility,
+    )
     // A cloud machine may be explicitly selected before the first catalog revision.
     var target by remember(runtimeScope) { mutableStateOf(CreateSessionModel.initial(catalog)) }
     val draftContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -441,7 +451,7 @@ fun CreateSessionScreen(
         }
     }
     var targetRestored by remember(runtimeScope, catalog.revision == 0L) { mutableStateOf(false) }
-    LaunchedEffect(runtimeScope, catalog.revision == 0L, groupsLoaded, runPrefs != null) {
+    LaunchedEffect(runtimeScope, catalog.revision == 0L, groupsLoaded, visibilityLoaded, runPrefs != null) {
         if (targetRestored) return@LaunchedEffect
         val prefs = runPrefs ?: return@LaunchedEffect
         if (targetChosen) {
@@ -458,8 +468,21 @@ fun CreateSessionScreen(
         if (!saved.chat && CreateSessionModel.isGroup(saved.projectId) && !groupsLoaded && catalog.projects.none { it.id == saved.projectId }) {
             return@LaunchedEffect
         }
+        if (!saved.chat && saved.projectId != null && !CreateSessionModel.isGithub(saved.projectId) &&
+            !CreateSessionModel.isGroup(saved.projectId) && !visibilityLoaded && catalog.projects.none { it.id == saved.projectId }
+        ) {
+            return@LaunchedEffect
+        }
         target = CreateSessionModel.restoreTarget(catalog, saved) ?: CreateSessionModel.initial(catalog)
         targetRestored = true
+    }
+    LaunchedEffect(runtimeScope, catalog.projects, target.projectId, target.chat, visibilityLoaded) {
+        if (!visibilityLoaded) return@LaunchedEffect
+        val id = target.projectId ?: return@LaunchedEffect
+        if (target.chat || CreateSessionModel.isGithub(id) || CreateSessionModel.isGroup(id)) return@LaunchedEffect
+        if (catalog.projects.none { it.id == id }) {
+            target = target.copy(chat = true, projectId = null, worktree = false)
+        }
     }
     LaunchedEffect(runtimeScope) {
         roles = null
@@ -611,6 +634,19 @@ fun CreateSessionScreen(
         }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { optionsFresh = false; onlineMachines = null }
+    }
+    LaunchedEffect(runtimeScope, optionsFresh) {
+        if (projectVisibility != null) return@LaunchedEffect
+        try {
+            val loaded = repository.projectVisibility(runtimeScope)
+            if (loaded != null) projectVisibility = loaded
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Keep non-owned machines closed until a live read succeeds.
+        } finally {
+            visibilityLoaded = true
+        }
     }
     LaunchedEffect(runtimeScope, options, optionsFresh, runPrefs != null, targetRestored) {
         val loaded = options ?: return@LaunchedEffect

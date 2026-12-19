@@ -62,7 +62,7 @@
   "src/protocol/agent-roles.ts": "e06d9ce74e438c480dda0fa9d9d69b5bc30bf4dc56ef00eade426894cb428aa4",
   "src/protocol/agent-usage.ts": "003c114f3dbd124e3e52c8f9d3d711ce420cbc822813ded52a74863514222b20",
   "src/protocol/capability.ts": "44488afedb886d8d2b5de05f4d014a6e60e132ff4cc7592b32148f1d2415538c",
-  "src/protocol/catalog.ts": "9361d2e137c20ac1b277143793e4e024a66dabc9b2bc7c6688759430936564a8",
+  "src/protocol/catalog.ts": "21ef45ca2b7843b3010d5f6c38f134f7f9cfc86752058ad5b15d1a0917a73404",
   "src/protocol/config-options.ts": "2356ea907da2660875eb279d97258431ee8aad95d676d6b7bc74fcb11da7045b",
   "src/protocol/conversation-markdown.ts": "a4f854de9261e7ebb02a4e12fd3c98fc41daea8cb720de0a56c61d32248b1b79",
   "src/protocol/conversation-share-image.ts": "6c1cbb7ff58920c6d9c6f1ef0cb0529e6e7ceffbd8e8f3a0c34f91476bd2ad07",
