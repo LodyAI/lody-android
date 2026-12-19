@@ -2488,4 +2488,6 @@
     <string name="e2ee_gate_reason_unknown">La vérification de l\'état du chiffrement a signalé une erreur inattendue.</string>
     <string name="e2ee_security_approve_new_device">Approuver un nouvel appareil</string>
     <string name="e2ee_pairing_safety_unavailable">Le numéro de sécurité est indisponible. Patientez jusqu\'à son chargement avant d\'approuver.</string>
+    <string name="e2ee_pairing_preview_unavailable">L\'aperçu de vérification d\'appairage n\'est pas encore disponible dans cette version. Approuvez cet appareil depuis Lody Desktop ou Web.</string>
+    <string name="e2ee_machines_offer_preview_unavailable">L\'aperçu d\'empreinte de la machine n\'est pas encore disponible dans cette version. Autorisez cette machine depuis Lody Desktop ou Web.</string>
 </resources>

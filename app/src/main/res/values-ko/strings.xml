@@ -2410,4 +2410,6 @@
     <string name="e2ee_gate_reason_unknown">암호화 상태 확인 중 예기치 않은 오류가 발생했습니다.</string>
     <string name="e2ee_security_approve_new_device">새 기기 승인</string>
     <string name="e2ee_pairing_safety_unavailable">안전 번호를 사용할 수 없습니다. 승인하기 전에 로드될 때까지 기다려 주세요.</string>
+    <string name="e2ee_pairing_preview_unavailable">이 앱 버전에서는 아직 페어링 확인 미리보기를 사용할 수 없습니다. Lody 데스크톱 또는 웹에서 이 기기를 승인해 주세요.</string>
+    <string name="e2ee_machines_offer_preview_unavailable">이 앱 버전에서는 아직 머신 지문 미리보기를 사용할 수 없습니다. Lody 데스크톱 또는 웹에서 이 머신을 승인해 주세요.</string>
 </resources>

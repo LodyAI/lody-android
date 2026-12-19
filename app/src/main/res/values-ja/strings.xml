@@ -2410,4 +2410,6 @@
     <string name="e2ee_gate_reason_unknown">暗号化状態の確認中に予期しないエラーが発生しました。</string>
     <string name="e2ee_security_approve_new_device">新しいデバイスを承認</string>
     <string name="e2ee_pairing_safety_unavailable">安全番号を取得できません。承認する前に読み込まれるまでお待ちください。</string>
+    <string name="e2ee_pairing_preview_unavailable">このアプリバージョンではペアリング確認プレビューをまだ利用できません。Lody デスクトップ版または Web 版から承認してください。</string>
+    <string name="e2ee_machines_offer_preview_unavailable">このアプリバージョンではマシンフィンガープリントのプレビューをまだ利用できません。Lody デスクトップ版または Web 版から承認してください。</string>
 </resources>

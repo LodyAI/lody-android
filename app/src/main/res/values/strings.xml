@@ -2471,4 +2471,6 @@
     <string name="e2ee_gate_reason_unknown">Encryption status check reported an unexpected error.</string>
     <string name="e2ee_security_approve_new_device">Approve a new device</string>
     <string name="e2ee_pairing_safety_unavailable">Safety number is unavailable. Wait for it to load before approving.</string>
+    <string name="e2ee_pairing_preview_unavailable">Pairing verification preview is not available in this app version yet. Approve this device from Lody Desktop or Web.</string>
+    <string name="e2ee_machines_offer_preview_unavailable">Machine fingerprint preview is not available in this app version yet. Authorize this machine from Lody Desktop or Web.</string>
 </resources>

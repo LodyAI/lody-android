@@ -2410,4 +2410,6 @@
     <string name="e2ee_gate_reason_unknown">檢查加密狀態時發生意外錯誤。</string>
     <string name="e2ee_security_approve_new_device">批准新裝置</string>
     <string name="e2ee_pairing_safety_unavailable">安全碼不可用，請等待載入完成後再批准。</string>
+    <string name="e2ee_pairing_preview_unavailable">目前應用程式版本暫不支援配對驗證預覽，請在 Lody 桌面版或網頁版批准此裝置。</string>
+    <string name="e2ee_machines_offer_preview_unavailable">目前應用程式版本暫不支援機器指紋預覽，請在 Lody 桌面版或網頁版授權此機器。</string>
 </resources>

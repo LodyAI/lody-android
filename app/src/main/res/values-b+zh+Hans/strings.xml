@@ -2432,4 +2432,6 @@
     <string name="e2ee_gate_reason_unknown">检查加密状态时发生意外错误。</string>
     <string name="e2ee_security_approve_new_device">批准新设备</string>
     <string name="e2ee_pairing_safety_unavailable">安全码不可用，请等待加载完成后再批准。</string>
+    <string name="e2ee_pairing_preview_unavailable">当前应用版本暂不支持配对验证预览，请在 Lody 桌面端或网页端批准此设备。</string>
+    <string name="e2ee_machines_offer_preview_unavailable">当前应用版本暂不支持机器指纹预览，请在 Lody 桌面端或网页端授权此机器。</string>
 </resources>

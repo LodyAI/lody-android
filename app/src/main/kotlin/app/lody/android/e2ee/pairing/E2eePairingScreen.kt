@@ -793,6 +793,7 @@ private fun ApproverPairingContent(
         is E2eeApproverStep.Failed -> {
             val message = when (current.code) {
                 "invalid_pairing_code" -> stringResource(R.string.e2ee_pairing_invalid_code)
+                "e2ee_pairing_preview_unavailable" -> stringResource(R.string.e2ee_pairing_preview_unavailable)
                 else -> current.sanitizedMessage ?: stringResource(R.string.e2ee_pairing_failed_message)
             }
             LodyFormNotice(

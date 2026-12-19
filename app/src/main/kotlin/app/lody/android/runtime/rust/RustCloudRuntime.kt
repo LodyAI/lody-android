@@ -510,10 +510,12 @@ internal class RustCloudRuntime internal constructor(
     }
 
     override suspend fun submitPairingCode(code: String): E2eePairingSubmitResult {
-        // Preview only: inspect workspace state without calling `pair_approve`.
-        // Never fall back to the workspace ledger checksum (`securityCode.payload`) or an
-        // unrelated single pending request; only return request-bound values actually returned
-        // by the runtime for this exact pairing code/request.
+        // Preview only: never call `pair_approve` here, and never fall back to the workspace
+        // ledger checksum (`securityCode.payload`) or an unrelated pending request.
+        // Note: the locked Rust SDK (`mobile-uniffi-70d99b12e03b-1`) only exposes `executeJson`
+        // with the 22 core actions and does not provide a pairing-preview RPC or `pendingApprovals`
+        // on `get_state`. Surface an explicit error instead of returning a blank preview that
+        // leaves the Review screen permanently unapprovable.
         val targetWs = scope.workspaceId
         val data = executeE2eeAction("get_state", targetWs)
         projectStateResponse(targetWs, data)
@@ -531,6 +533,12 @@ internal class RustCloudRuntime internal constructor(
                 matchedSafety = (obj.opt("safetyNumber") as? String)?.ifBlank { null }
                 break
             }
+        }
+        if (matchedRequestId.isNullOrBlank() || matchedSafety.isNullOrBlank()) {
+            throw E2eeCommandFailure(
+                "e2ee_pairing_preview_unavailable",
+                "Pairing preview with request-bound safety number is unavailable on this runtime version",
+            )
         }
         return E2eePairingSubmitResult(
             workspaceId = resolvedWs,
@@ -1240,8 +1248,11 @@ internal class RustCloudRuntime internal constructor(
 
     override suspend fun submitMachineOfferCode(workspaceId: String, offerCode: String): E2eeMachineOffer {
         // Preview only: never call `pair_approve` before the user compares a real request-bound
-        // fingerprint and confirms. Never fabricate a fingerprint from the input code or fall back
-        // to the workspace ledger checksum (`securityCode.payload`).
+        // fingerprint and confirms, and never fabricate a fingerprint from the input code or
+        // `securityCode.payload`.
+        // Note: the locked Rust SDK (`mobile-uniffi-70d99b12e03b-1`) does not expose a machine-offer
+        // preview RPC or `pendingApprovals`/`offers` on `get_state`. Fail explicitly instead of
+        // opening a permanently disabled authorize sheet.
         val cleanCode = offerCode.substringAfter("code=").substringBefore('&').trim().ifBlank { offerCode.trim() }
         val data = executeE2eeAction("get_state", workspaceId)
         projectStateResponse(workspaceId, data)
@@ -1275,16 +1286,21 @@ internal class RustCloudRuntime internal constructor(
                 }
             }
         }
-        val deviceId = matchedId ?: cleanCode
+        if (matchedId.isNullOrBlank() || matchedFingerprint.isNullOrBlank()) {
+            throw E2eeCommandFailure(
+                "e2ee_machine_offer_preview_unavailable",
+                "Machine offer preview with request-bound fingerprint is unavailable on this runtime version",
+            )
+        }
         val offer = E2eeMachineOffer(
-            machineId = deviceId,
-            name = matchedName ?: "CLI Machine (${deviceId.take(6)})",
+            machineId = matchedId,
+            name = matchedName ?: "CLI Machine (${matchedId.take(6)})",
             status = "pending",
             fingerprint = matchedFingerprint,
             createdAtMs = System.currentTimeMillis(),
         )
         cachedMachineOffersByWorkspace[workspaceId] =
-            cachedMachineOffersByWorkspace[workspaceId].orEmpty().filterNot { it.machineId == deviceId } + offer
+            cachedMachineOffersByWorkspace[workspaceId].orEmpty().filterNot { it.machineId == matchedId } + offer
         return offer
     }
 

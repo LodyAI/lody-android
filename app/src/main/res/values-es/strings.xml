@@ -2488,4 +2488,6 @@
     <string name="e2ee_gate_reason_unknown">La comprobación del estado de cifrado informó un error inesperado.</string>
     <string name="e2ee_security_approve_new_device">Aprobar un nuevo dispositivo</string>
     <string name="e2ee_pairing_safety_unavailable">El número de seguridad no está disponible. Espera a que cargue antes de aprobar.</string>
+    <string name="e2ee_pairing_preview_unavailable">La vista previa de verificación de emparejamiento aún no está disponible en esta versión. Aprueba este dispositivo desde Lody Desktop o Web.</string>
+    <string name="e2ee_machines_offer_preview_unavailable">La vista previa de huella de máquina aún no está disponible en esta versión. Autoriza esta máquina desde Lody Desktop o Web.</string>
 </resources>

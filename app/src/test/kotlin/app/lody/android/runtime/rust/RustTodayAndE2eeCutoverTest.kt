@@ -377,23 +377,41 @@ class RustTodayAndE2eeCutoverTest {
         runtime.unlockWorkspace("ws-enc")
         assertEquals(E2eeWorkspaceStateKind.READY, runtime.syncWorkspaceState("ws-enc").kind)
 
-        // Pairing initiate -> preview (no pair_approve yet) -> explicit verified approve -> complete
+        // Pairing initiate -> locked SDK preview fails explicitly (no pair_approve, no fake data)
         val pairStart = runtime.startPairing("ws-enc")
         assertEquals("PAIR-1234", pairStart.code)
+        var previewUnavailable = false
+        try {
+            runtime.submitPairingCode("PAIR-1234")
+        } catch (ex: E2eeCommandFailure) {
+            previewUnavailable = ex.code == "e2ee_pairing_preview_unavailable"
+        }
+        assertTrue("submitPairingCode must fail explicitly when get_state lacks pendingApprovals", previewUnavailable)
+        assertFalse("submitPairingCode must never call pair_approve", "pair_approve" in fakeNative.seenE2eeActions)
+
+        // When runtime DOES return request-bound pendingApprovals with safetyNumber, preview succeeds without pair_approve.
+        fakeNative.pendingApprovalsJson = JSONArray().put(
+            JSONObject()
+                .put("requestId", "req-pair-1")
+                .put("deviceId", "dev-2")
+                .put("deviceName", "Pixel 9")
+                .put("pairingCode", "PAIR-1234")
+                .put("safetyNumber", "123456789012345"),
+        )
         val pairPreview = runtime.submitPairingCode("PAIR-1234")
         assertFalse(pairPreview.completed)
-        assertNull(pairPreview.requestId)
-        assertNull(pairPreview.safetyNumber)
-        assertFalse("submitPairingCode must never call pair_approve", "pair_approve" in fakeNative.seenE2eeActions)
+        assertEquals("req-pair-1", pairPreview.requestId)
+        assertEquals("123456789012345", pairPreview.safetyNumber)
+        assertFalse("preview with request-bound safetyNumber must not call pair_approve", "pair_approve" in fakeNative.seenE2eeActions)
         var unverifiedRejected = false
         try {
-            runtime.decideApproval("ws-enc", "PAIR-1234", approve = true, verified = false)
+            runtime.decideApproval("ws-enc", "req-pair-1", approve = true, verified = false)
         } catch (ex: E2eeCommandFailure) {
             unverifiedRejected = ex.code == "safety_number_not_verified"
         }
         assertTrue("approve=true with verified=false must be rejected", unverifiedRejected)
         assertFalse("unverified approve must not call pair_approve", "pair_approve" in fakeNative.seenE2eeActions)
-        runtime.decideApproval("ws-enc", "PAIR-1234", approve = true, verified = true)
+        runtime.decideApproval("ws-enc", "req-pair-1", approve = true, verified = true)
         val pairDone = runtime.completePairing("ws-enc")
         assertEquals(E2eeWorkspaceStateKind.READY, pairDone.kind)
 
@@ -492,6 +510,7 @@ class RustTodayAndE2eeCutoverTest {
         var closeAllCalls = 0
         var lastTodayCommand: MobileTodayCommand? = null
         val seenE2eeActions = linkedSetOf<String>()
+        var pendingApprovalsJson: JSONArray? = null
 
         fun sampleSnapshot(revision: Long = 1L) = MobileTodayPageSnapshotPayload(
             workspaceId = "ws-plain",
@@ -633,6 +652,11 @@ class RustTodayAndE2eeCutoverTest {
                     .put("initialized", true)
                     .put("locked", false)
                     .put("genesisHash", "aa".repeat(32))
+                    .apply {
+                        if (action == "get_state") {
+                            pendingApprovalsJson?.let { put("pendingApprovals", it) }
+                        }
+                    }
                 else -> JSONObject()
             }
             return JSONObject().put("schemaVersion", 1).put("reply", JSONObject().put("data", data)).toString()

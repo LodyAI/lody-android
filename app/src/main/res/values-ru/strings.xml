@@ -2530,4 +2530,6 @@
     <string name="e2ee_gate_reason_unknown">При проверке статуса шифрования произошла непредвиденная ошибка.</string>
     <string name="e2ee_security_approve_new_device">Одобрить новое устройство</string>
     <string name="e2ee_pairing_safety_unavailable">Номер безопасности недоступен. Дождитесь загрузки перед одобрением.</string>
+    <string name="e2ee_pairing_preview_unavailable">Предпросмотр проверки сопряжения пока недоступен в этой версии приложения. Одобрите это устройство в Lody Desktop или Web.</string>
+    <string name="e2ee_machines_offer_preview_unavailable">Предпросмотр отпечатка машины пока недоступен в этой версии приложения. Авторизуйте эту машину в Lody Desktop или Web.</string>
 </resources>

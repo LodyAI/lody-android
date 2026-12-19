@@ -22,7 +22,6 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -104,11 +103,28 @@ class RustCloudRuntimeExtendedTest {
         runtime.revokeInvite("ws-enc", "tok-9")
         assertTrue(runtime.verifySafetyNumber("ws-enc", null, "dev-1", "a".repeat(64)))
 
+        // Locked Rust SDK without request-bound offers/pendingApprovals fails explicitly (never fabricates fingerprint).
+        var offerPreviewUnavailable = false
+        try {
+            runtime.submitMachineOfferCode("ws-enc", "MOFF-123")
+        } catch (ex: E2eeCommandFailure) {
+            offerPreviewUnavailable = ex.code == "e2ee_machine_offer_preview_unavailable"
+        }
+        assertTrue(offerPreviewUnavailable)
+
+        // When runtime returns a matching offer with a real request-bound fingerprint, preview succeeds without pair_approve.
+        fakeNative.offersJson = JSONArray().put(
+            JSONObject()
+                .put("machineId", "dev-9")
+                .put("name", "Mac")
+                .put("offerCode", "MOFF-123")
+                .put("status", "pending")
+                .put("fingerprint", "AB12-CD34-EF56"),
+        )
         val offer = runtime.submitMachineOfferCode("ws-enc", "MOFF-123")
-        assertEquals("MOFF-123", offer.machineId)
+        assertEquals("dev-9", offer.machineId)
         assertEquals("pending", offer.status)
-        // Must never fabricate a fingerprint from the input code or workspace ledger checksum.
-        assertNull(offer.fingerprint)
+        assertEquals("AB12-CD34-EF56", offer.fingerprint)
         runtime.decideMachineOffer("ws-enc", offer.machineId, approve = true)
 
         val policy = runtime.getMachineSharingPolicy("ws-enc")
@@ -197,6 +213,7 @@ class RustCloudRuntimeExtendedTest {
     private class FakeExtendedNativeClient(
         private val failOnAction: String? = null,
     ) : NativeLodyClient {
+        var offersJson: JSONArray? = null
         override fun start(
             authBridge: MobileAuthBridge,
             kekCustody: MobileKekCustodyBridge?,
@@ -245,6 +262,9 @@ class RustCloudRuntimeExtendedTest {
                     )
                     .put("version", 4)
                     .put("defaultAccess", "private")
+                    .apply {
+                        offersJson?.let { put("offers", it) }
+                    }
                 "vault_create" -> {
                     if (payload.optString("kind") == "file") {
                         JSONObject().put("vaultId", "v-1").put("recoveryFileB64", "AQIDBA==")
