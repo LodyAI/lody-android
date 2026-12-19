@@ -198,6 +198,7 @@ internal fun SettingsNavigator(
                 scope,
                 state.workspaces.firstOrNull { it.id == scope?.workspaceId },
                 onBack = closePage,
+                onOpenSecurity = if (isEncrypted) ({ navigateTo(SettingsPage.Security) }) else null,
             )
             SettingsPage.Machines -> MachinesScreen(
                 deps.machines,
@@ -277,18 +278,12 @@ internal fun SettingsHome(
     onGeneral: () -> Unit = {},
     onMachines: () -> Unit = {},
     onSecurity: (() -> Unit)? = null,
-    onRecoveryVault: (() -> Unit)? = null,
-    onCreateEncryptedWorkspace: (() -> Unit)? = null,
-    onMachineOffers: (() -> Unit)? = null,
 ) {
     var sheet by remember { mutableStateOf<String?>(null) }
     val onCreateWorkspace = LocalCreateWorkspace.current
     val settingsNavigate = LocalSettingsNavigate.current
     val openSecurity: () -> Unit = onSecurity ?: { settingsNavigate?.let { it(SettingsPage.Security) } }
     val openDiagnostics: () -> Unit = onDiagnostics ?: { settingsNavigate?.let { it(SettingsPage.Diagnostics) } }
-    val openRecoveryVault: () -> Unit = onRecoveryVault ?: { settingsNavigate?.let { it(SettingsPage.RecoveryVault) } }
-    val openCreateEncrypted: () -> Unit = onCreateEncryptedWorkspace ?: { settingsNavigate?.let { it(SettingsPage.CreateEncryptedWorkspace) } }
-    val openMachineOffers: () -> Unit = onMachineOffers ?: { settingsNavigate?.let { it(SettingsPage.MachineOffers) } }
     val context = LocalContext.current
     val notificationTitle = stringResource(R.string.settings_test_notification_title)
     val notificationBody = stringResource(R.string.settings_test_notification_body)
@@ -310,17 +305,14 @@ internal fun SettingsHome(
         item {
             SettingsGroup(stringResource(R.string.settings_personal)) {
                 SettingsLine(stringResource(R.string.settings_preferences), LodyIcons.Settings, onClick = onPreferences)
-                SettingsLine(stringResource(R.string.e2ee_recovery_vault_title), LodyIcons.Key, onClick = openRecoveryVault)
-                SettingsLine(stringResource(R.string.e2ee_create_workspace_title), LodyIcons.Lock, onClick = openCreateEncrypted)
             }
         }
         item {
             if (hasWorkspace) {
                 SettingsGroup(stringResource(R.string.settings_workspace_named, state.workspaceName)) {
                     SettingsLine(stringResource(R.string.settings_workspace_general), LodyIcons.ProjectGroup, onClick = onGeneral)
-                    SettingsLine(stringResource(R.string.e2ee_security_title), LodyIcons.PermissionDefault, onClick = openSecurity)
                     if (isEncrypted) {
-                        SettingsLine(stringResource(R.string.e2ee_machines_title), LodyIcons.Desktop, onClick = openMachineOffers)
+                        SettingsLine(stringResource(R.string.e2ee_security_title), LodyIcons.PermissionDefault, onClick = openSecurity)
                     }
                     SettingsLine(stringResource(R.string.workspace_members_title), LodyIcons.Users, onClick = onMembers)
                     SettingsLine(stringResource(R.string.machines_title), LodyIcons.Desktop, onClick = onMachines)
