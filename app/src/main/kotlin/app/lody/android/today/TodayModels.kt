@@ -213,6 +213,17 @@ sealed interface TodayCommandInput {
     data object Redo : TodayCommandInput
 }
 
+/**
+ * Backspace at the start of a node: a to-do (open or done) first turns back
+ * into plain text; only a plain node merges into the previous visible node.
+ */
+fun todayBackspaceAtStartCommand(row: TodayNodeRow, within: String? = null): TodayCommandInput =
+    if (row.todo != null) {
+        TodayCommandInput.SetTodo(listOf(row.id), "none")
+    } else {
+        TodayCommandInput.MergeWithPrevious(row.id, within = within)
+    }
+
 /** 1:1 compact outline metrics (`r = 16 + depth * 18` dp) matching iOS TodayIndentMetrics. */
 object TodayIndentMetrics {
     const val HORIZONTAL_PADDING_DP = 16f

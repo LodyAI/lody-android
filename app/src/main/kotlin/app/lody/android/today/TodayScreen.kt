@@ -890,8 +890,8 @@ fun TodayTabHost(
                         onEnterOnEmpty = { date, nodeId, within ->
                             runCommandAsync(date, TodayCommandInput.EnterOnEmpty(nodeId, within = within))
                         },
-                        onMergeWithPrevious = { date, nodeId, within ->
-                            runCommandAsync(date, TodayCommandInput.MergeWithPrevious(nodeId, within = within))
+                        onBackspaceAtStart = { date, row, within ->
+                            runCommandAsync(date, todayBackspaceAtStartCommand(row, within))
                         },
                         onPasteText = { date, nodeId, offset, pasted ->
                             runCommandAsync(date, TodayCommandInput.PasteText(TodayPasteKind.Text, nodeId, offset, pasted))
@@ -993,8 +993,8 @@ fun TodayTabHost(
                         onEnterOnEmpty = { date, nodeId ->
                             runCommandAsync(date, TodayCommandInput.EnterOnEmpty(nodeId))
                         },
-                        onMergeWithPrevious = { date, nodeId ->
-                            runCommandAsync(date, TodayCommandInput.MergeWithPrevious(nodeId))
+                        onBackspaceAtStart = { date, row ->
+                            runCommandAsync(date, todayBackspaceAtStartCommand(row))
                         },
                         onPasteText = { date, nodeId, offset, pasted ->
                             runCommandAsync(date, TodayCommandInput.PasteText(TodayPasteKind.Text, nodeId, offset, pasted))
@@ -1426,7 +1426,7 @@ private fun TodayStreamContent(
     onCommitEdit: (String, String, String, List<TodayMentionRef>, Int) -> Unit,
     onSplit: (String, String, Int) -> Unit,
     onEnterOnEmpty: (String, String) -> Unit,
-    onMergeWithPrevious: (String, String) -> Unit,
+    onBackspaceAtStart: (String, TodayNodeRow) -> Unit,
     onPasteText: (String, String, Int, String) -> Unit,
     onSelectedMentionChanged: (TodayMentionRef?) -> Unit,
     onMentionTriggerChanged: (TodayRichTextCodec.MentionTrigger?) -> Unit,
@@ -1705,7 +1705,7 @@ private fun TodayStreamContent(
                                 onCommitEdit = { text, mentions, caret -> onCommitEdit(item.date, row.id, text, mentions, caret) },
                                 onSplit = { offset -> onSplit(item.date, row.id, offset) },
                                 onEnterOnEmpty = { onEnterOnEmpty(item.date, row.id) },
-                                onMergeWithPrevious = { onMergeWithPrevious(item.date, row.id) },
+                                onMergeWithPrevious = { onBackspaceAtStart(item.date, row) },
                                 onPasteText = { offset, pasted -> onPasteText(item.date, row.id, offset, pasted) },
                                 onSelectedMentionChanged = onSelectedMentionChanged,
                                 onMentionTriggerChanged = onMentionTriggerChanged,
@@ -1910,7 +1910,7 @@ private fun TodayFocusContent(
     onCommitEdit: (String, String, String, List<TodayMentionRef>, Int) -> Unit,
     onSplit: (String, String, Int, Boolean) -> Unit,
     onEnterOnEmpty: (String, String, String?) -> Unit,
-    onMergeWithPrevious: (String, String, String?) -> Unit,
+    onBackspaceAtStart: (String, TodayNodeRow, String?) -> Unit,
     onPasteText: (String, String, Int, String) -> Unit,
     onSelectedMentionChanged: (TodayMentionRef?) -> Unit,
     onMentionTriggerChanged: (TodayRichTextCodec.MentionTrigger?) -> Unit,
@@ -2090,7 +2090,7 @@ private fun TodayFocusContent(
                 onCommitEdit = { text, mentions, caret -> onCommitEdit(focus.date, row.id, text, mentions, caret) },
                 onSplit = { offset -> onSplit(focus.date, row.id, offset, false) },
                 onEnterOnEmpty = { onEnterOnEmpty(focus.date, row.id, withinRootId) },
-                onMergeWithPrevious = { onMergeWithPrevious(focus.date, row.id, withinRootId) },
+                onMergeWithPrevious = { onBackspaceAtStart(focus.date, row, withinRootId) },
                 onPasteText = { offset, pasted -> onPasteText(focus.date, row.id, offset, pasted) },
                 onSelectedMentionChanged = onSelectedMentionChanged,
                 onMentionTriggerChanged = onMentionTriggerChanged,
