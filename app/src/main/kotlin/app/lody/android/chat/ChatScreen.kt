@@ -392,13 +392,21 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 // When a fresh burst arrives from idle, advance one frame immediately instead of
                 // wasting a full cadence interval with elapsed == 0.
                 pacer.advance(if (wasIdle && pacer.hasPending) now + 0.032 else now)
+                val (nextHasStreamingAssistant, nextRunningTurn) = assistantTurnFacts(snapshot.messages)
                 val paced = pacer.presentation()
                 val prewarmDark = isDarkTheme
                 val nextEntries = withContext(Dispatchers.Default) {
                     val transcriptMessages = paced.filterNot { it.role == "user" && it.status == "queued" }
+                    // The transcript can retain an unfinished turn after a daemon crash.
+                    // Preserve its Stop target, but only animate the live assistant.
+                    val liveTurn = nextRunningTurn.takeIf { snapshot.liveStatus != null }
                     val next = transcriptMessages.mapIndexed { index, message ->
                         val pairedStart = if (message.role == "assistant") pairedTurnStartEpochMs(transcriptMessages, index) else null
-                        rendered[message.id]?.takeIf { it.first == message && it.second == pairedStart }?.third ?: when (message.role) {
+                        val working = message.streaming && message.id == liveTurn
+                        rendered[message.id]?.takeIf {
+                            it.first == message && it.second == pairedStart &&
+                                ((it.third as? ChatEntry.Assistant)?.working == true) == working
+                        }?.third ?: when (message.role) {
                             "system" -> ChatEntry.Operations(message.id, message.operations, message.proposals, message.notices)
                             "user" -> ChatEntry.User(
                                 message.id, message.text,
@@ -437,11 +445,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     prose,
                                     TurnIdentity(message.model?.let { "$agentName · $it" } ?: agentName, time = turnTime(message.timestamp)),
                                     worked(message, workedFormat, durationSeconds, durationMinutes, durationHours, startOverrideMs = pairedStart),
-                                    working = message.streaming,
+                                    working = working,
                                     files = message.files,
                                     agentCliType = context.session?.cliType,
                                     agentType = context.session?.agentType,
-                                    startedAtMs = if (message.streaming) pairedStart else null,
+                                    startedAtMs = if (working) pairedStart else null,
                                     permissionWaitMs = message.permissionWaitMs,
                                 )
                             }
@@ -477,7 +485,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     }
                     if (m.role == "user") nextLatestUser = m.id
                 }
-                val (nextHasStreamingAssistant, nextRunningTurn) = assistantTurnFacts(snapMessages)
                 if (nextAuthors != authorsByMessage) authorsByMessage = nextAuthors
                 if (nextNonQueued != nonQueuedMessageIds) nonQueuedMessageIds = nextNonQueued
                 if (nextMsgQueued != messageQueuedTurnIds) messageQueuedTurnIds = nextMsgQueued
@@ -1071,33 +1078,33 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         latestUserTurnId = latestUserTurnId,
         lastMessageStreaming = lastMessageStreaming,
         findMessage = { mid -> latestMessages.get().firstOrNull { it.id == mid } },
-        enabled = status == "live" && canSend && session?.status !in RunningStatuses,
+        enabled = status == "live" && canSend && liveStatus == null && !hasStreamingAssistant,
         onOpen = onSelectTab,
         onCopyContextMarkdown = { turnId -> copyConversationMarkdown(throughMessageId = turnId) },
         onExplicitSend = { cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId) },
     )
-    val running = session?.status in RunningStatuses || pending.any { it.delivery == Delivery.Sending || it.delivery == Delivery.Waiting }
+    val running = liveStatus != null || pending.any { it.delivery == Delivery.Sending || it.delivery == Delivery.Waiting }
     val queuedBehavior = AppPreferences.queuedMessageBehavior(appContext)
     val foreground = SessionOutbox.Foreground(
         // Roost delivery follows send readiness, which survives a history subscription reconnect.
         live = sendReady,
-        busy = session?.status in RunningStatuses || hasStreamingAssistant || visibleQueuedMessages.isNotEmpty(),
+        busy = liveStatus != null || visibleQueuedMessages.isNotEmpty(),
         streaming = hasStreamingAssistant,
-        steerable = switchTarget == null && capability?.steer == true,
+        steerable = liveStatus != null && switchTarget == null && capability?.steer == true,
         queuedBehavior = queuedBehavior,
     )
     LaunchedEffect(scope, id, foreground) {
         application.sessionOutbox.setForeground(scope, id, foreground)
     }
     DisposableEffect(scope, id) { onDispose { application.sessionOutbox.leaveForeground(scope, id) } }
-    LaunchedEffect(outboxRecord, timingMessages, hasStreamingAssistant, session?.status, retryFailure) {
+    LaunchedEffect(outboxRecord, timingMessages, hasStreamingAssistant, liveStatus, retryFailure) {
         val activeSent = outboxRecord?.takeIf {
             it.creation == null && it.phase == "sent" && it.rpcAccepted == true && !it.guide
         }
-        val busyNow = session?.status in RunningStatuses
+        val busyNow = liveStatus != null
         var next = acceptedPendingReply
         if (activeSent != null && next?.turnId != activeSent.turnId) {
-            val startMs = parseIsoEpochMs(activeSent.at) ?: System.currentTimeMillis()
+            val startMs = parseIsoEpochMs(activeSent.at) ?: 0L
             next = AcceptedPendingReply(activeSent.turnId, startMs, sawBusy = busyNow)
         }
         val current = next ?: return@LaunchedEffect
@@ -1111,10 +1118,22 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             acceptedPendingReply = next
         }
     }
-    val pendingReplyStartMs = remember(timingMessages, outboxRecord, acceptedPendingReply, retryFailure, isDraftTab) {
+    val replyStart = remember(timingMessages, outboxRecord, acceptedPendingReply, retryFailure, isDraftTab) {
         if (isDraftTab) null
         else pendingReplyStartEpochMs(timingMessages, outboxRecord, acceptedPendingReply, hasFailure = retryFailure != null)
     }
+    // Expire even if neither the outbox nor the history emits again. Reopening
+    // the conversation uses the same persisted timestamp, never a fresh window.
+    var replyExpired by remember(id, scope, replyStart) {
+        mutableStateOf(pendingReplyRemainingMs(replyStart, System.currentTimeMillis()) == 0L)
+    }
+    LaunchedEffect(id, scope, replyStart) {
+        if (!replyExpired) {
+            delay(pendingReplyRemainingMs(replyStart, System.currentTimeMillis()))
+            replyExpired = true
+        }
+    }
+    val pendingReplyStartMs = replyStart.takeUnless { replyExpired }
     LaunchedEffect(scope, id) {
         var lastScrolledTurnId: String? = null
         application.sessionOutbox.dispatches.collect { dispatched ->
@@ -1809,7 +1828,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 }
             }
             is QueueRowAction.Steer -> {
-                if (!controlReady || queueBusy) return@handle
+                if (!controlReady || liveStatus == null || queueBusy) return@handle
                 val turnId = runningTurn ?: return@handle
                 val machineId = session?.machineId ?: return@handle
                 cloudRepo?.ensureAwakeForExplicitAction(scope, machineId)
@@ -2794,7 +2813,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                         items = queueRows,
                                         canMutate = canMutateQueue && !queueBusy,
                                         running = running || runningTurn != null,
-                                        canSteerNow = controlReady && runningTurn != null && !queueBusy && !context.readOnly,
+                                        canSteerNow = controlReady && liveStatus != null && runningTurn != null && !queueBusy && !context.readOnly,
                                         nativeSteerAvailable = capability?.steer == true,
                                         editingCid = queueEdit?.cid,
                                         steeringId = steeringQueueId,

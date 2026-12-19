@@ -44,6 +44,13 @@ internal fun messageStartEpochMs(message: SessionMessage): Long? =
 
 internal data class AcceptedPendingReply(val turnId: String, val startedAtMs: Long, val sawBusy: Boolean = false)
 
+private const val PendingReplyWindowMs = 30_000L
+
+internal fun pendingReplyRemainingMs(startMs: Long?, nowMs: Long): Long {
+    if (startMs == null || startMs <= 0 || startMs > nowMs) return 0
+    return (PendingReplyWindowMs - (nowMs - startMs)).coerceAtLeast(0)
+}
+
 private val PendingReplyTerminalUserStatuses = setOf(
     "failed", "canceled", "completed", "done", "not_sent", "delivery_unknown", "queued",
 )

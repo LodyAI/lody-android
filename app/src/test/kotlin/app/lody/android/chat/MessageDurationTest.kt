@@ -67,6 +67,15 @@ class MessageDurationTest {
         assertEquals(1767225602000L, pairedTurnStartEpochMs(barePair, 1))
     }
 
+    @Test fun acceptedWithoutAssistantStopsWorkingEvenAfterReopenOrClockSkew() {
+        val sent = 1767225600000L
+        assertEquals(1L, pendingReplyRemainingMs(sent, sent + 29_999))
+        assertEquals(0L, pendingReplyRemainingMs(sent, sent + 30_000))
+        assertEquals(0L, pendingReplyRemainingMs(sent, sent + 600_000))
+        assertEquals(0L, pendingReplyRemainingMs(sent, sent - 1))
+        assertEquals(0L, pendingReplyRemainingMs(null, sent))
+    }
+
     @Test fun pendingReplyStartsOnAcceptedNonGuideOutboxAndStopsOnReplyOrSupersede() {
         fun outbox(
             turnId: String = "t1",
