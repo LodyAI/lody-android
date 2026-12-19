@@ -1919,7 +1919,7 @@
     <string name="e2ee_recovery_password_mismatch">兩次輸入的密碼不一致。</string>
     <string name="e2ee_recovery_password_invalid">密碼無效或不符合高強度密碼要求。</string>
     <string name="e2ee_recovery_create_password_cta">使用密碼建立保險庫</string>
-    <string name="e2ee_recovery_file_create_hint">建立加密的復原檔案，可直接儲存到裝置或雲端空間。</string>
+    <string name="e2ee_recovery_file_create_hint">復原檔案包含解鎖金鑰，請儲存在只有你能存取的安全位置，切勿分享。</string>
     <string name="e2ee_recovery_create_file_cta">建立並匯出復原檔案</string>
     <string name="e2ee_recovery_prf_unavailable_message">目前裝置或通行密鑰提供者不支援加密復原，請改用復原檔案。</string>
     <string name="e2ee_recovery_fallback_to_file">改用復原檔案</string>
@@ -2042,11 +2042,11 @@
     <string name="e2ee_machines_allow_member_pairing_label">允許成員配對個人機器</string>
     <string name="e2ee_machines_rule_shared">已向工作區成員共享</string>
     <string name="e2ee_machines_rule_private">僅擁有者可見</string>
-    <string name="e2ee_machines_policy_v4_footer">變更會經此裝置加密並簽章。</string>
+    <string name="e2ee_machines_policy_v4_footer">目前變更僅儲存在此裝置的本機快取中，尚未同步給團隊。</string>
     <string name="e2ee_machines_save_policy">儲存策略</string>
     <string name="e2ee_machines_notice_approved">已授權該機器接入。</string>
     <string name="e2ee_machines_notice_rejected">已拒絕該機器接入請求。</string>
-    <string name="e2ee_machines_notice_policy_saved">機器共享策略已更新。</string>
+    <string name="e2ee_machines_notice_policy_saved">僅已儲存在此裝置本機，暫未同步給團隊。</string>
 
     <!-- E2EE Gate, Pairing, Invite Join & Checkpoint Replacement -->
     <string name="e2ee_gate_locked_title">工作區已鎖定</string>

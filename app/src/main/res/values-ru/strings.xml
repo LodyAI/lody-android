@@ -2036,7 +2036,7 @@
     <string name="e2ee_recovery_password_mismatch">Пароли не совпадают.</string>
     <string name="e2ee_recovery_password_invalid">Неверный пароль или пароль не соответствует требованиям.</string>
     <string name="e2ee_recovery_create_password_cta">Создать хранилище с паролем</string>
-    <string name="e2ee_recovery_file_create_hint">Создаёт зашифрованный файл восстановления, который можно сохранить прямо на устройство или в облако.</string>
+    <string name="e2ee_recovery_file_create_hint">Этот файл восстановления содержит ваш ключ разблокировки. Сохраните его в защищённом месте, доступном только вам, и никому не передавайте.</string>
     <string name="e2ee_recovery_create_file_cta">Создать и экспортировать файл восстановления</string>
     <string name="e2ee_recovery_prf_unavailable_message">Это устройство или поставщик ключей не поддерживает зашифрованное восстановление. Используйте файл восстановления.</string>
     <string name="e2ee_recovery_fallback_to_file">Использовать файл восстановления</string>
@@ -2159,11 +2159,11 @@
     <string name="e2ee_machines_allow_member_pairing_label">Разрешить участникам привязывать машины</string>
     <string name="e2ee_machines_rule_shared">Общий доступ для пространства</string>
     <string name="e2ee_machines_rule_private">Только владелец</string>
-    <string name="e2ee_machines_policy_v4_footer">Изменения шифруются и подписываются этим устройством.</string>
+    <string name="e2ee_machines_policy_v4_footer">Изменения пока сохраняются только в локальном кэше этого устройства и ещё не синхронизируются с командой.</string>
     <string name="e2ee_machines_save_policy">Сохранить политику</string>
     <string name="e2ee_machines_notice_approved">Запрос машины авторизован.</string>
     <string name="e2ee_machines_notice_rejected">Запрос машины отклонён.</string>
-    <string name="e2ee_machines_notice_policy_saved">Политика совместного доступа обновлена.</string>
+    <string name="e2ee_machines_notice_policy_saved">Сохранено только локально на этом устройстве. Синхронизация с командой пока недоступна.</string>
 
     <!-- E2EE Gate, Pairing, Invite Join & Checkpoint Replacement -->
     <string name="e2ee_gate_locked_title">Рабочее пространство заблокировано</string>

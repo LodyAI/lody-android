@@ -1919,7 +1919,7 @@
     <string name="e2ee_recovery_password_mismatch">パスワードが一致しません。</string>
     <string name="e2ee_recovery_password_invalid">パスワードが無効か、要件を満たしていません。</string>
     <string name="e2ee_recovery_create_password_cta">パスワードでボールトを作成</string>
-    <string name="e2ee_recovery_file_create_hint">暗号化されたリカバリファイルを作成し、デバイスやクラウドストレージに直接保存できます。</string>
+    <string name="e2ee_recovery_file_create_hint">リカバリファイルにはロック解除キーが含まれています。自分だけがアクセスできる安全な場所に保存し、決して共有しないでください。</string>
     <string name="e2ee_recovery_create_file_cta">リカバリファイルを作成してエクスポート</string>
     <string name="e2ee_recovery_prf_unavailable_message">このデバイスまたはパスキープロバイダーは暗号化リカバリに対応していません。リカバリファイルを使用してください。</string>
     <string name="e2ee_recovery_fallback_to_file">リカバリファイルに切り替え</string>
@@ -2042,11 +2042,11 @@
     <string name="e2ee_machines_allow_member_pairing_label">メンバーによるマシンペアリングを許可</string>
     <string name="e2ee_machines_rule_shared">ワークスペースメンバーと共有中</string>
     <string name="e2ee_machines_rule_private">所有者のみ</string>
-    <string name="e2ee_machines_policy_v4_footer">変更はこのデバイスで暗号化され署名されます。</string>
+    <string name="e2ee_machines_policy_v4_footer">変更は現在このデバイスのローカルキャッシュにのみ保存され、チームにはまだ同期されません。</string>
     <string name="e2ee_machines_save_policy">ポリシーを保存</string>
     <string name="e2ee_machines_notice_approved">マシンオファーを承認しました。</string>
     <string name="e2ee_machines_notice_rejected">マシンオファーを拒否しました。</string>
-    <string name="e2ee_machines_notice_policy_saved">マシン共有ポリシーを更新しました。</string>
+    <string name="e2ee_machines_notice_policy_saved">このデバイスにローカル保存されました。チーム同期はまだ利用できません。</string>
 
     <!-- E2EE Gate, Pairing, Invite Join & Checkpoint Replacement -->
     <string name="e2ee_gate_locked_title">ワークスペースがロックされています</string>

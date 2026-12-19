@@ -1941,7 +1941,7 @@
     <string name="e2ee_recovery_password_mismatch">两次输入的密码不一致。</string>
     <string name="e2ee_recovery_password_invalid">密码无效或不符合强密码要求。</string>
     <string name="e2ee_recovery_create_password_cta">使用密码创建保险库</string>
-    <string name="e2ee_recovery_file_create_hint">创建一个加密的恢复文件，可直接保存到设备或云盘中。</string>
+    <string name="e2ee_recovery_file_create_hint">恢复文件包含解锁密钥，请保存在只有你能访问的安全位置，切勿分享。</string>
     <string name="e2ee_recovery_create_file_cta">创建并导出恢复文件</string>
     <string name="e2ee_recovery_prf_unavailable_message">当前设备或通行密钥提供方不支持加密恢复，请改用恢复文件。</string>
     <string name="e2ee_recovery_fallback_to_file">改用恢复文件</string>
@@ -2064,11 +2064,11 @@
     <string name="e2ee_machines_allow_member_pairing_label">允许成员配对个人机器</string>
     <string name="e2ee_machines_rule_shared">已向工作区成员共享</string>
     <string name="e2ee_machines_rule_private">仅所有者可见</string>
-    <string name="e2ee_machines_policy_v4_footer">更改会经此设备加密并签名。</string>
+    <string name="e2ee_machines_policy_v4_footer">当前更改仅保存在此设备的本地缓存中，尚未同步给团队。</string>
     <string name="e2ee_machines_save_policy">保存策略</string>
     <string name="e2ee_machines_notice_approved">已授权该机器接入。</string>
     <string name="e2ee_machines_notice_rejected">已拒绝该机器接入请求。</string>
-    <string name="e2ee_machines_notice_policy_saved">机器共享策略已更新。</string>
+    <string name="e2ee_machines_notice_policy_saved">仅已保存在此设备本地，暂未同步给团队。</string>
 
     <!-- E2EE Gate, Pairing, Invite Join & Checkpoint Replacement -->
     <string name="e2ee_gate_locked_title">工作区已锁定</string>

@@ -1996,7 +1996,7 @@
     <string name="e2ee_recovery_password_mismatch">Las contraseñas no coinciden.</string>
     <string name="e2ee_recovery_password_invalid">Contraseña no válida o no cumple los requisitos.</string>
     <string name="e2ee_recovery_create_password_cta">Crear bóveda con contraseña</string>
-    <string name="e2ee_recovery_file_create_hint">Crea un archivo de recuperación cifrado que puedes guardar directamente en tu dispositivo o en la nube.</string>
+    <string name="e2ee_recovery_file_create_hint">Este archivo de recuperación contiene tu clave de desbloqueo. Guárdalo en un lugar privado al que solo tú tengas acceso y nunca lo compartas.</string>
     <string name="e2ee_recovery_create_file_cta">Crear y exportar archivo de recuperación</string>
     <string name="e2ee_recovery_prf_unavailable_message">Este dispositivo o proveedor no admite recuperación cifrada con claves de acceso. Usa un archivo de recuperación.</string>
     <string name="e2ee_recovery_fallback_to_file">Usar archivo de recuperación</string>
@@ -2119,11 +2119,11 @@
     <string name="e2ee_machines_allow_member_pairing_label">Permitir que los miembros emparejen máquinas</string>
     <string name="e2ee_machines_rule_shared">Compartida con el espacio</string>
     <string name="e2ee_machines_rule_private">Solo propietario</string>
-    <string name="e2ee_machines_policy_v4_footer">Los cambios se cifran y se firman con este dispositivo.</string>
+    <string name="e2ee_machines_policy_v4_footer">Los cambios se guardan actualmente solo en la caché local de este dispositivo y aún no se sincronizan con tu equipo.</string>
     <string name="e2ee_machines_save_policy">Guardar política</string>
     <string name="e2ee_machines_notice_approved">Oferta de máquina autorizada.</string>
     <string name="e2ee_machines_notice_rejected">Oferta de máquina rechazada.</string>
-    <string name="e2ee_machines_notice_policy_saved">Política de uso compartido actualizada.</string>
+    <string name="e2ee_machines_notice_policy_saved">Guardado solo localmente en este dispositivo. La sincronización con el equipo aún no está disponible.</string>
 
     <!-- E2EE Gate, Pairing, Invite Join & Checkpoint Replacement -->
     <string name="e2ee_gate_locked_title">Espacio de trabajo bloqueado</string>

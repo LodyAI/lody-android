@@ -1979,7 +1979,7 @@
     <string name="e2ee_recovery_password_mismatch">Passwords do not match.</string>
     <string name="e2ee_recovery_password_invalid">Invalid password or password does not meet requirements.</string>
     <string name="e2ee_recovery_create_password_cta">Create Vault with Password</string>
-    <string name="e2ee_recovery_file_create_hint">Creates an encrypted recovery file you can save directly to your device or cloud storage.</string>
+    <string name="e2ee_recovery_file_create_hint">This recovery file contains your unlock key. Save it in a private location only you can access, and never share it.</string>
     <string name="e2ee_recovery_create_file_cta">Create &amp; Export Recovery File</string>
     <string name="e2ee_recovery_prf_unavailable_message">This device or passkey provider doesn’t support encrypted recovery. Use a recovery file instead.</string>
     <string name="e2ee_recovery_fallback_to_file">Use Recovery File Instead</string>
@@ -2102,11 +2102,11 @@
     <string name="e2ee_machines_allow_member_pairing_label">Allow members to pair machines</string>
     <string name="e2ee_machines_rule_shared">Shared with workspace members</string>
     <string name="e2ee_machines_rule_private">Owner only</string>
-    <string name="e2ee_machines_policy_v4_footer">Changes are encrypted and signed by this device.</string>
+    <string name="e2ee_machines_policy_v4_footer">Changes are currently saved only in this device’s local cache and are not synced to your team yet.</string>
     <string name="e2ee_machines_save_policy">Save Policy</string>
     <string name="e2ee_machines_notice_approved">Machine offer authorized.</string>
     <string name="e2ee_machines_notice_rejected">Machine offer rejected.</string>
-    <string name="e2ee_machines_notice_policy_saved">Machine sharing policy updated.</string>
+    <string name="e2ee_machines_notice_policy_saved">Saved locally on this device only. Team sync isn’t available yet.</string>
 
     <!-- E2EE Gate, Pairing, Invite Join & Checkpoint Replacement -->
     <string name="e2ee_gate_locked_title">Workspace locked</string>

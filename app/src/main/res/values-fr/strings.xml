@@ -1996,7 +1996,7 @@
     <string name="e2ee_recovery_password_mismatch">Les mots de passe ne correspondent pas.</string>
     <string name="e2ee_recovery_password_invalid">Mot de passe invalide ou ne respectant pas les critères.</string>
     <string name="e2ee_recovery_create_password_cta">Créer un coffre avec mot de passe</string>
-    <string name="e2ee_recovery_file_create_hint">Crée un fichier de récupération chiffré que vous pouvez enregistrer directement sur votre appareil ou dans le cloud.</string>
+    <string name="e2ee_recovery_file_create_hint">Ce fichier de récupération contient votre clé de déverrouillage. Enregistrez-le dans un endroit privé auquel vous seul avez accès et ne le partagez jamais.</string>
     <string name="e2ee_recovery_create_file_cta">Créer et exporter le fichier de récupération</string>
     <string name="e2ee_recovery_prf_unavailable_message">Cet appareil ou ce fournisseur ne prend pas en charge la récupération chiffrée par clé d’accès. Utilisez un fichier de récupération.</string>
     <string name="e2ee_recovery_fallback_to_file">Utiliser un fichier de récupération</string>
@@ -2119,11 +2119,11 @@
     <string name="e2ee_machines_allow_member_pairing_label">Autoriser les membres à associer des machines</string>
     <string name="e2ee_machines_rule_shared">Partagée avec l’espace</string>
     <string name="e2ee_machines_rule_private">Propriétaire uniquement</string>
-    <string name="e2ee_machines_policy_v4_footer">Les modifications sont chiffrées et signées par cet appareil.</string>
+    <string name="e2ee_machines_policy_v4_footer">Les modifications sont actuellement enregistrées uniquement dans le cache local de cet appareil et ne sont pas encore synchronisées avec votre équipe.</string>
     <string name="e2ee_machines_save_policy">Enregistrer la politique</string>
     <string name="e2ee_machines_notice_approved">Offre de machine autorisée.</string>
     <string name="e2ee_machines_notice_rejected">Offre de machine refusée.</string>
-    <string name="e2ee_machines_notice_policy_saved">Politique de partage mise à jour.</string>
+    <string name="e2ee_machines_notice_policy_saved">Enregistré uniquement localement sur cet appareil. La synchronisation avec l’équipe n’est pas encore disponible.</string>
 
     <!-- E2EE Gate, Pairing, Invite Join & Checkpoint Replacement -->
     <string name="e2ee_gate_locked_title">Espace de travail verrouillé</string>

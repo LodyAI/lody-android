@@ -74,6 +74,7 @@ internal fun CreateWorkspaceScreen(
     service: WorkspaceOrganizationService?,
     onBack: () -> Unit,
     onCreated: (Workspace) -> Unit = {},
+    onCreateEncrypted: (() -> Unit)? = null,
 ) {
     if (userId == null || service == null) {
         LaunchedEffect(Unit) { onBack() }
@@ -200,6 +201,18 @@ internal fun CreateWorkspaceScreen(
                     enabled = trimmed.isNotEmpty(),
                     loading = submitting,
                 )
+
+                if (onCreateEncrypted != null) {
+                    LodyFormSection {
+                        LodyFormActionRow(
+                            title = stringResource(R.string.e2ee_create_workspace_title),
+                            icon = LodyIcons.Lock,
+                            chevron = true,
+                            enabled = !submitting,
+                            onClick = onCreateEncrypted,
+                        )
+                    }
+                }
             }
         }
     }
