@@ -57,6 +57,10 @@ and `app/build/outputs/bundle/release`. Neither command installs or publishes
 the app. The Rust client supports ordinary Code Collab v3 reads. WebView remains
 the default and switching to Rust still requires developer opt-in.
 
+Run `python3 verification/rust-sdk.py <archive>` to check both build types with
+a downloaded SDK. It inspects DEX and native libraries, then builds again without
+the SDK to catch stale classes. This leaves default outputs in place.
+
 ## System bars and keyboard
 
 Home and conversation backgrounds extend behind system bars. Custom headers and
