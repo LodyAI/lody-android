@@ -2448,4 +2448,27 @@
     <string name="home_mark_all_read_confirm">Mark all as read</string>
     <string name="home_mark_all_read_done">Marked all as read</string>
     <string name="home_mark_all_read_failed">Could not mark all as read. Try again.</string>
+    <string name="e2ee_create_leave_title">Leave backup setup?</string>
+    <string name="e2ee_create_leave_message">Your encrypted workspace has been created. If you leave now, we will still add it to your workspace list, and you should export or configure recovery in Recovery Vault right away.</string>
+    <string name="e2ee_create_leave_confirm">Leave anyway</string>
+    <string name="e2ee_create_stay_action">Stay here</string>
+    <string name="e2ee_recovery_file_export_unavailable">The recovery file was cleared before export finished. Nothing was saved; please export your recovery file from Recovery Vault.</string>
+    <string name="e2ee_recovery_file_export_failed">Could not export the recovery file. No backup was saved; please try again.</string>
+    <string name="e2ee_machines_confirm_fingerprint_match">I verified this fingerprint matches the machine</string>
+    <string name="e2ee_machines_fingerprint_missing">Fingerprint unavailable. Refresh offers and verify the machine before authorizing.</string>
+    <string name="e2ee_gate_action_open_store">Open Store</string>
+    <string name="e2ee_gate_reason_device_revoked">This device was revoked from the workspace.</string>
+    <string name="e2ee_gate_reason_member_removed">Your membership was removed from this workspace.</string>
+    <string name="e2ee_gate_reason_user_locked">This workspace was locked on this device.</string>
+    <string name="e2ee_gate_reason_account_changed">Your account session changed. Unlock to continue.</string>
+    <string name="e2ee_gate_reason_checkpoint_replaced">The previous local checkpoint was replaced.</string>
+    <string name="e2ee_gate_reason_pending_wipe">Local encrypted data is queued for removal.</string>
+    <string name="e2ee_gate_reason_sealing_held">Encryption updates are paused until keys sync.</string>
+    <string name="e2ee_gate_reason_network_error">A network error prevented checking encryption status.</string>
+    <string name="e2ee_gate_reason_pin_mismatch">The workspace encryption identity did not match this device\'s pin.</string>
+    <string name="e2ee_gate_reason_upgrade_required">This workspace uses a newer encryption format.</string>
+    <string name="e2ee_gate_reason_runtime_unavailable">The encryption engine is currently unavailable.</string>
+    <string name="e2ee_gate_reason_unknown">Encryption status check reported an unexpected error.</string>
+    <string name="e2ee_security_approve_new_device">Approve a new device</string>
+    <string name="e2ee_pairing_safety_unavailable">Safety number is unavailable. Wait for it to load before approving.</string>
 </resources>

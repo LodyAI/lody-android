@@ -59,14 +59,14 @@ class E2eePairingFlowTest {
         val review = controller.step.value as E2eeApproverStep.Review
         assertEquals("12345 67890 12345", review.safetyNumber)
         assertEquals(2, review.candidates.size)
-        // Never auto-approved: safetyNumberVerified starts false, canApprove is false.
+        // Never auto-approved or pre-selected across unreviewed workspaces.
         assertFalse(review.safetyNumberVerified)
         assertFalse(review.canApprove)
+        assertTrue(review.candidates.first { it.workspaceId == "ws-1" }.selected)
+        assertFalse(review.candidates.first { it.workspaceId == "ws-2" }.selected)
 
-        // Ensure ws-1 is selected and ws-2 is also checked.
-        if (!review.candidates.first { it.workspaceId == "ws-2" }.selected) {
-            controller.toggleWorkspaceSelection("ws-2")
-        }
+        // Explicitly check ws-2 to include it in approval.
+        controller.toggleWorkspaceSelection("ws-2")
         // Still cannot approve until safety number is explicitly confirmed!
         assertFalse((controller.step.value as E2eeApproverStep.Review).canApprove)
 

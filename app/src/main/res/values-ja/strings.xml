@@ -2387,4 +2387,27 @@
     <string name="home_mark_all_read_confirm">すべて既読にする</string>
     <string name="home_mark_all_read_done">すべて既読にしました</string>
     <string name="home_mark_all_read_failed">すべて既読にできませんでした。もう一度お試しください。</string>
+    <string name="e2ee_create_leave_title">バックアップ設定を離れますか？</string>
+    <string name="e2ee_create_leave_message">暗号化ワークスペースは作成済みです。今離れてもワークスペース一覧に追加されます。すぐにリカバリー保管庫で復旧方法をエクスポートまたは設定してください。</string>
+    <string name="e2ee_create_leave_confirm">このまま離れる</string>
+    <string name="e2ee_create_stay_action">ここにとどまる</string>
+    <string name="e2ee_recovery_file_export_unavailable">エクスポート完了前にリカバリーファイルが消去されたため、保存されませんでした。リカバリー保管庫からエクスポートしてください。</string>
+    <string name="e2ee_recovery_file_export_failed">リカバリーファイルをエクスポートできませんでした。バックアップは保存されていません。もう一度お試しください。</string>
+    <string name="e2ee_machines_confirm_fingerprint_match">このフィンガープリントがマシンと一致することを確認しました</string>
+    <string name="e2ee_machines_fingerprint_missing">フィンガープリントを取得できません。承認前にリクエストを更新してマシンを確認してください。</string>
+    <string name="e2ee_gate_action_open_store">ストアを開く</string>
+    <string name="e2ee_gate_reason_device_revoked">このデバイスはワークスペースから取り消されました。</string>
+    <string name="e2ee_gate_reason_member_removed">このワークスペースのメンバーシップが削除されました。</string>
+    <string name="e2ee_gate_reason_user_locked">このワークスペースはこのデバイスでロックされています。</string>
+    <string name="e2ee_gate_reason_account_changed">アカウントセッションが変更されました。続行するにはロックを解除してください。</string>
+    <string name="e2ee_gate_reason_checkpoint_replaced">以前のローカル Checkpoint は置き換えられました。</string>
+    <string name="e2ee_gate_reason_pending_wipe">ローカルの暗号化データは削除待ちです。</string>
+    <string name="e2ee_gate_reason_sealing_held">キーの同期が完了するまで暗号化の更新は一時停止されています。</string>
+    <string name="e2ee_gate_reason_network_error">ネットワークエラーにより暗号化状態を確認できませんでした。</string>
+    <string name="e2ee_gate_reason_pin_mismatch">ワークスペースの暗号化 ID がこのデバイスのピンと一致しませんでした。</string>
+    <string name="e2ee_gate_reason_upgrade_required">このワークスペースは新しい暗号化形式を使用しています。</string>
+    <string name="e2ee_gate_reason_runtime_unavailable">暗号化エンジンは現在利用できません。</string>
+    <string name="e2ee_gate_reason_unknown">暗号化状態の確認中に予期しないエラーが発生しました。</string>
+    <string name="e2ee_security_approve_new_device">新しいデバイスを承認</string>
+    <string name="e2ee_pairing_safety_unavailable">安全番号を取得できません。承認する前に読み込まれるまでお待ちください。</string>
 </resources>

@@ -2409,4 +2409,27 @@
     <string name="home_mark_all_read_confirm">全部标为已读</string>
     <string name="home_mark_all_read_done">已全部标为已读</string>
     <string name="home_mark_all_read_failed">未能全部标为已读，请重试。</string>
+    <string name="e2ee_create_leave_title">确定离开备份设置？</string>
+    <string name="e2ee_create_leave_message">加密工作区已创建。现在离开仍会将其添加到工作区列表，请尽快前往恢复保险库导出或配置恢复方式。</string>
+    <string name="e2ee_create_leave_confirm">仍然离开</string>
+    <string name="e2ee_create_stay_action">留在此处</string>
+    <string name="e2ee_recovery_file_export_unavailable">恢复文件在导出完成前已被清除，未写入任何文件。请前往恢复保险库重新导出恢复文件。</string>
+    <string name="e2ee_recovery_file_export_failed">未能导出恢复文件，未保存备份，请重试。</string>
+    <string name="e2ee_machines_confirm_fingerprint_match">我已核实此指纹与目标机器一致</string>
+    <string name="e2ee_machines_fingerprint_missing">指纹不可用。请刷新申请并在授权前核实目标机器。</string>
+    <string name="e2ee_gate_action_open_store">前往商店</string>
+    <string name="e2ee_gate_reason_device_revoked">此设备已从此工作区撤销。</string>
+    <string name="e2ee_gate_reason_member_removed">你的成员身份已从此工作区移除。</string>
+    <string name="e2ee_gate_reason_user_locked">此工作区已在当前设备上锁定。</string>
+    <string name="e2ee_gate_reason_account_changed">账号会话已变更，请解锁后继续。</string>
+    <string name="e2ee_gate_reason_checkpoint_replaced">先前的本地 Checkpoint 已被替换。</string>
+    <string name="e2ee_gate_reason_pending_wipe">本地加密数据正在等待清除。</string>
+    <string name="e2ee_gate_reason_sealing_held">密钥同步完成前，加密更新已暂停。</string>
+    <string name="e2ee_gate_reason_network_error">网络错误导致无法检查加密状态。</string>
+    <string name="e2ee_gate_reason_pin_mismatch">工作区加密身份与此设备的 Pin 不匹配。</string>
+    <string name="e2ee_gate_reason_upgrade_required">此工作区使用了更新的加密格式。</string>
+    <string name="e2ee_gate_reason_runtime_unavailable">加密引擎当前不可用。</string>
+    <string name="e2ee_gate_reason_unknown">检查加密状态时发生意外错误。</string>
+    <string name="e2ee_security_approve_new_device">批准新设备</string>
+    <string name="e2ee_pairing_safety_unavailable">安全码不可用，请等待加载完成后再批准。</string>
 </resources>

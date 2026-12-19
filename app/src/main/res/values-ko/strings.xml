@@ -2387,4 +2387,27 @@
     <string name="home_mark_all_read_confirm">모두 읽음으로 표시</string>
     <string name="home_mark_all_read_done">모두 읽음으로 표시했습니다</string>
     <string name="home_mark_all_read_failed">모두 읽음으로 표시하지 못했습니다. 다시 시도해 주세요.</string>
+    <string name="e2ee_create_leave_title">백업 설정을 나가시겠습니까?</string>
+    <string name="e2ee_create_leave_message">암호화된 워크스페이스가 생성되었습니다. 지금 나가도 워크스페이스 목록에 추가되며, 복구 보관소에서 즉시 복구 방법을 내보내거나 설정하는 것이 좋습니다.</string>
+    <string name="e2ee_create_leave_confirm">그래도 나가기</string>
+    <string name="e2ee_create_stay_action">계속 머무르기</string>
+    <string name="e2ee_recovery_file_export_unavailable">내보내기가 완료되기 전에 복구 파일이 삭제되어 아무것도 저장되지 않았습니다. 복구 보관소에서 복구 파일을 다시 내보내세요.</string>
+    <string name="e2ee_recovery_file_export_failed">복구 파일을 내보내지 못했습니다. 백업이 저장되지 않았습니다. 다시 시도해 주세요.</string>
+    <string name="e2ee_machines_confirm_fingerprint_match">이 지문이 해당 머신과 일치함을 확인했습니다</string>
+    <string name="e2ee_machines_fingerprint_missing">지문을 확인할 수 없습니다. 승인하기 전에 요청을 새로 고치고 머신을 확인하세요.</string>
+    <string name="e2ee_gate_action_open_store">스토어 열기</string>
+    <string name="e2ee_gate_reason_device_revoked">이 기기는 워크스페이스에서 취소되었습니다.</string>
+    <string name="e2ee_gate_reason_member_removed">이 워크스페이스에서 멤버십이 제거되었습니다.</string>
+    <string name="e2ee_gate_reason_user_locked">이 워크스페이스는 이 기기에서 잠겨 있습니다.</string>
+    <string name="e2ee_gate_reason_account_changed">계정 세션이 변경되었습니다. 계속하려면 잠금을 해제하세요.</string>
+    <string name="e2ee_gate_reason_checkpoint_replaced">이전 로컬 Checkpoint가 교체되었습니다.</string>
+    <string name="e2ee_gate_reason_pending_wipe">로컬 암호화 데이터가 삭제 대기 중입니다.</string>
+    <string name="e2ee_gate_reason_sealing_held">키가 동기화될 때까지 암호화 업데이트가 일시 중지됩니다.</string>
+    <string name="e2ee_gate_reason_network_error">네트워크 오류로 인해 암호화 상태를 확인할 수 없습니다.</string>
+    <string name="e2ee_gate_reason_pin_mismatch">워크스페이스 암호화 ID가 이 기기의 핀과 일치하지 않습니다.</string>
+    <string name="e2ee_gate_reason_upgrade_required">이 워크스페이스는 더 새로운 암호화 형식을 사용합니다.</string>
+    <string name="e2ee_gate_reason_runtime_unavailable">암호화 엔진을 현재 사용할 수 없습니다.</string>
+    <string name="e2ee_gate_reason_unknown">암호화 상태 확인 중 예기치 않은 오류가 발생했습니다.</string>
+    <string name="e2ee_security_approve_new_device">새 기기 승인</string>
+    <string name="e2ee_pairing_safety_unavailable">안전 번호를 사용할 수 없습니다. 승인하기 전에 로드될 때까지 기다려 주세요.</string>
 </resources>

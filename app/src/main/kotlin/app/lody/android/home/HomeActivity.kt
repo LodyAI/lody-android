@@ -658,6 +658,15 @@ class HomeActivity : ComponentActivity() {
                     val first = user?.workspaces?.firstOrNull()
                     if (first != null && catalog.workspace == null && !account.busy) app.cloud.select(first)
                 }
+                val latestOpenPairDevice by rememberUpdatedState { role: E2eePairingRole ->
+                    val target = catalog.workspace ?: user?.workspaces?.firstOrNull()
+                    if (target != null) {
+                        activeModal = null
+                        overlaySidebarOpen = false
+                        activeE2eeFlow = E2eeFlowDestination.Pairing(target.id, role)
+                    }
+                }
+                val openPairDevice = remember { { role: E2eePairingRole -> latestOpenPairDevice(role) } }
                 val settingsDeps = remember(creator, app.settingsCache) {
                     SettingsDependencies(
                         creation = creator,
@@ -682,6 +691,7 @@ class HomeActivity : ComponentActivity() {
                         accountController = app.account,
                         workspaceBilling = app.workspaceBilling,
                         onSelectWorkspace = { app.cloud.select(it) },
+                        onPairDevice = openPairDevice,
                     )
                 }
                 val latestOpenCreateWorkspace by rememberUpdatedState {

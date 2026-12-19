@@ -123,6 +123,10 @@ internal class E2eeMachinesStateHolder(
         statusNotice = null
     }
 
+    fun requestAuthorizeOffer(offer: E2eeMachineOffer) {
+        pendingAuthorizeOffer = offer
+    }
+
     fun dismissAuthorizeSheet() {
         pendingAuthorizeOffer = null
     }

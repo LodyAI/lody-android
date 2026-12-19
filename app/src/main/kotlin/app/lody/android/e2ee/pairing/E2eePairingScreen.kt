@@ -1,11 +1,5 @@
 package app.lody.android.e2ee.pairing
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
-import android.content.Context
-import android.os.Build
-import android.os.PersistableBundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -86,6 +80,8 @@ import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.E2eeWorkspaceState
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
 import app.lody.android.e2ee.gate.E2eeRedaction
+import app.lody.android.e2ee.settings.E2eeSecureWindowEffect
+import app.lody.android.e2ee.settings.copySensitiveText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -117,6 +113,8 @@ internal fun E2eePairingScreen(
     val colors = LodyTheme.colors
     val tasks = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+
+    E2eeSecureWindowEffect()
 
     // Pairing secrets & role live in memory only (`remember`, never `rememberSaveable`).
     var role by remember(workspaceId, initialRole) { mutableStateOf(initialRole) }
@@ -360,7 +358,7 @@ private fun RequesterPairingContent(
                 LodyGlassCapsuleButton(
                     text = stringResource(R.string.e2ee_pairing_copy_code),
                     onClick = {
-                        copySensitiveText(context, formattedCode)
+                        copySensitiveText(context, formattedCode, label = "pairing-code")
                         tasks.launch { snackbar.showSnackbar(copiedMsg) }
                     },
                     modifier = Modifier.weight(1f).testTag("e2ee-pairing-copy-button"),
@@ -608,7 +606,8 @@ private fun ApproverPairingContent(
         }
 
         is E2eeApproverStep.Review -> {
-            if (!current.safetyNumber.isNullOrBlank()) {
+            val hasSafetyNumber = !current.safetyNumber.isNullOrBlank()
+            if (hasSafetyNumber) {
                 LodyFormSection(
                     header = stringResource(R.string.e2ee_gate_safety_number_label),
                     footer = stringResource(R.string.e2ee_pairing_safety_compare_hint),
@@ -620,7 +619,7 @@ private fun ApproverPairingContent(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = current.safetyNumber,
+                            text = current.safetyNumber!!,
                             style = LodyTheme.typography.code,
                             color = colors.textPrimary,
                             textAlign = TextAlign.Center,
@@ -628,6 +627,12 @@ private fun ApproverPairingContent(
                         )
                     }
                 }
+            } else {
+                LodyFormNotice(
+                    lines = listOf(stringResource(R.string.e2ee_pairing_safety_unavailable)),
+                    tone = LodyNoticeTone.Warning,
+                    modifier = Modifier.testTag("e2ee-pairing-approver-safety-missing"),
+                )
             }
 
             LodyFormSection(
@@ -672,9 +677,18 @@ private fun ApproverPairingContent(
                                     style = LodyTheme.typography.body,
                                     color = if (hasRequest) colors.textPrimary else colors.textDisabled,
                                 )
-                                val subtitle = candidate.pendingRequest?.let { req ->
-                                    listOfNotNull(req.deviceName, req.platform).joinToString(" · ")
-                                } ?: stringResource(R.string.e2ee_pairing_workspace_no_request)
+                                val subtitle = buildString {
+                                    append(
+                                        candidate.pendingRequest?.let { req ->
+                                            listOfNotNull(req.deviceName, req.platform).joinToString(" · ")
+                                        } ?: stringResource(R.string.e2ee_pairing_workspace_no_request),
+                                    )
+                                    val candidateSafety = candidate.safetyNumber
+                                    if (!candidateSafety.isNullOrBlank() && candidateSafety != current.safetyNumber) {
+                                        append("\n")
+                                        append(candidateSafety)
+                                    }
+                                }
                                 Text(
                                     text = subtitle,
                                     style = LodyTheme.typography.footnote,
@@ -691,7 +705,7 @@ private fun ApproverPairingContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = LodySize.controlLg)
-                        .clickable(enabled = !current.submitting) {
+                        .clickable(enabled = !current.submitting && hasSafetyNumber) {
                             controller.setSafetyNumberVerified(!current.safetyNumberVerified)
                         }
                         .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm)
@@ -702,7 +716,7 @@ private fun ApproverPairingContent(
                     Checkbox(
                         checked = current.safetyNumberVerified,
                         onCheckedChange = { controller.setSafetyNumberVerified(it) },
-                        enabled = !current.submitting,
+                        enabled = !current.submitting && hasSafetyNumber,
                     )
                     Text(
                         text = stringResource(R.string.e2ee_pairing_confirm_safety_match),
@@ -798,15 +812,4 @@ private fun formatDurationSeconds(totalSeconds: Long): String {
     val min = totalSeconds / 60L
     val sec = totalSeconds % 60L
     return "%d:%02d".format(min, sec)
-}
-
-private fun copySensitiveText(context: Context, value: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    val clip = ClipData.newPlainText("pairing-code", value)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        clip.description.extras = PersistableBundle().apply {
-            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-        }
-    }
-    clipboard.setPrimaryClip(clip)
 }

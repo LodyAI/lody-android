@@ -55,6 +55,7 @@ import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
 import app.lody.android.e2ee.gate.E2eeRedaction
+import app.lody.android.e2ee.settings.E2eeSecureWindowEffect
 import app.lody.android.runtime.rust.UniFfiMobileClientFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -172,6 +173,8 @@ internal fun E2eeInviteJoinScreen(
 ) {
     val colors = LodyTheme.colors
     val tasks = rememberCoroutineScope()
+
+    E2eeSecureWindowEffect()
     val controller = remember(store, invite.inviteId) {
         E2eeInviteJoinController(
             store = store,

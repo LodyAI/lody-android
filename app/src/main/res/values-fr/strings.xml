@@ -2465,4 +2465,27 @@
     <string name="home_mark_all_read_confirm">Tout marquer comme lu</string>
     <string name="home_mark_all_read_done">Tout marqué comme lu</string>
     <string name="home_mark_all_read_failed">Impossible de tout marquer comme lu. Réessayez.</string>
+    <string name="e2ee_create_leave_title">Quitter la configuration de sauvegarde ?</string>
+    <string name="e2ee_create_leave_message">Votre espace de travail chiffré a été créé. Si vous quittez maintenant, il sera tout de même ajouté à votre liste et vous devrez exporter ou configurer la récupération dans le coffre de récupération dès que possible.</string>
+    <string name="e2ee_create_leave_confirm">Quitter quand même</string>
+    <string name="e2ee_create_stay_action">Rester ici</string>
+    <string name="e2ee_recovery_file_export_unavailable">Le fichier de récupération a été effacé avant la fin de l\'exportation. Rien n\'a été enregistré ; exportez-le depuis le coffre de récupération.</string>
+    <string name="e2ee_recovery_file_export_failed">Impossible d\'exporter le fichier de récupération. Aucune sauvegarde n\'a été enregistrée ; réessayez.</string>
+    <string name="e2ee_machines_confirm_fingerprint_match">J\'ai vérifié que cette empreinte correspond à la machine</string>
+    <string name="e2ee_machines_fingerprint_missing">Empreinte indisponible. Actualisez les demandes et vérifiez la machine avant d\'autoriser.</string>
+    <string name="e2ee_gate_action_open_store">Ouvrir la boutique</string>
+    <string name="e2ee_gate_reason_device_revoked">Cet appareil a été révoqué de l\'espace de travail.</string>
+    <string name="e2ee_gate_reason_member_removed">Votre accès membre a été retiré de cet espace de travail.</string>
+    <string name="e2ee_gate_reason_user_locked">Cet espace de travail a été verrouillé sur cet appareil.</string>
+    <string name="e2ee_gate_reason_account_changed">Votre session de compte a changé. Déverrouillez pour continuer.</string>
+    <string name="e2ee_gate_reason_checkpoint_replaced">L\'ancien Checkpoint local a été remplacé.</string>
+    <string name="e2ee_gate_reason_pending_wipe">Les données chiffrées locales sont en attente de suppression.</string>
+    <string name="e2ee_gate_reason_sealing_held">Les mises à jour de chiffrement sont suspendues jusqu\'à la synchronisation des clés.</string>
+    <string name="e2ee_gate_reason_network_error">Une erreur réseau a empêché de vérifier l\'état du chiffrement.</string>
+    <string name="e2ee_gate_reason_pin_mismatch">L\'identité de chiffrement de l\'espace ne correspond pas à l\'épingle de cet appareil.</string>
+    <string name="e2ee_gate_reason_upgrade_required">Cet espace de travail utilise un format de chiffrement plus récent.</string>
+    <string name="e2ee_gate_reason_runtime_unavailable">Le moteur de chiffrement est actuellement indisponible.</string>
+    <string name="e2ee_gate_reason_unknown">La vérification de l\'état du chiffrement a signalé une erreur inattendue.</string>
+    <string name="e2ee_security_approve_new_device">Approuver un nouvel appareil</string>
+    <string name="e2ee_pairing_safety_unavailable">Le numéro de sécurité est indisponible. Patientez jusqu\'à son chargement avant d\'approuver.</string>
 </resources>

@@ -104,8 +104,10 @@ class RustCloudRuntimeExtendedTest {
         assertTrue(runtime.verifySafetyNumber("ws-enc", null, "dev-1", "a".repeat(64)))
 
         val offer = runtime.submitMachineOfferCode("ws-enc", "MOFF-123")
-        assertEquals("dev-9", offer.machineId)
+        assertEquals("MOFF-123", offer.machineId)
+        assertEquals("pending", offer.status)
         assertTrue(offer.fingerprint != null)
+        runtime.decideMachineOffer("ws-enc", offer.machineId, approve = true)
 
         val policy = runtime.getMachineSharingPolicy("ws-enc")
         assertEquals(4, policy.version)
