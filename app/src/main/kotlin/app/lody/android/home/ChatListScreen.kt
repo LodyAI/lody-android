@@ -28,6 +28,8 @@ import sh.calvin.reorderable.ReorderableItem
 import androidx.compose.ui.platform.LocalWindowInfo
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import app.lody.android.designsystem.LodyGlassCapsuleButton
+import app.lody.android.designsystem.lodyFloatingSurface
+import app.lody.android.runtime.StatusClock
 import app.lody.android.auth.WorkspaceMember
 import app.lody.android.chat.launchSessionRename
 
@@ -292,6 +294,8 @@ fun ChatListScreen(
     onOpenChat: (ChatItem) -> Unit,
     /** Archives or unarchives a conversation (runtime `archiveSession`); null while no workspace is selected. */
     onDeleteArchive: (suspend (app.lody.android.runtime.RuntimeScope, String, List<String>) -> Unit)? = null,
+    /** Marks one conversation or child Tab read up to `lastReadAt` (runtime `markSessionRead`). */
+    onMarkSessionRead: (suspend (app.lody.android.runtime.RuntimeScope, String, Long) -> Unit)? = null,
     onSetArchived: (suspend (String, Boolean) -> Unit)? = null,
     /** Renames a conversation (runtime `renameSession`); null while no workspace is selected. */
     onRenameSession: (suspend (String, String) -> Unit)? = null,
@@ -697,6 +701,26 @@ fun ChatListScreen(
 
     val archivedPage = archived && tab == HomeTab.Chats
     val selectedWorkspace = state.workspaces.firstOrNull { it.id == state.workspaceId }
+    val e2eeLocked = selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE &&
+        e2eeWorkspaceState?.kind?.allowsContent != true
+    val markAllReadPlan = remember(effectiveSnapshot, archived, owner, activeMachineFilter, activeOwnerFilter, scope, onMarkSessionRead, e2eeLocked) {
+        if (archived || e2eeLocked || effectiveSnapshot == null || scope == null || onMarkSessionRead == null) {
+            ChatListModel.MarkAllReadPlan()
+        } else {
+            ChatListModel.markAllReadPlan(
+                snapshot = effectiveSnapshot,
+                owner = owner,
+                machineIds = activeMachineFilter,
+                ownerIds = activeOwnerFilter,
+                now = StatusClock.now(),
+            )
+        }
+    }
+    var markAllReadConfirm by remember(scope) { mutableStateOf<ChatListModel.MarkAllReadPlan?>(null) }
+    var markingAllRead by remember(scope) { mutableStateOf(false) }
+    val currentScope by androidx.compose.runtime.rememberUpdatedState(scope)
+    val markAllReadDoneText = stringResource(R.string.home_mark_all_read_done)
+    val markAllReadFailedText = stringResource(R.string.home_mark_all_read_failed)
     val canSelect = archivedPage && !searching && !readOnly && scope != null && onDeleteArchive != null &&
         selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT
     val selection = remember(scope, canSelect) { if (canSelect) ArchiveSelection() else null }
@@ -777,6 +801,43 @@ fun ChatListScreen(
         )
     }
     CompositionLocalProvider(LocalArchiveSelection provides selection, LocalArchivedPage provides archivedPage, LocalLodyBackdrop provides backdrop, LocalLodyGlassPage provides pageColor, LocalHomeOptimisticHolds provides activeHolds) {
+    markAllReadConfirm?.let { pendingPlan ->
+        val activeScope = scope
+        if (activeScope == null || onMarkSessionRead == null) {
+            markAllReadConfirm = null
+        } else {
+            MarkAllReadConfirmation(
+                count = pendingPlan.conversationCount,
+                dismiss = { markAllReadConfirm = null },
+                confirm = {
+                    markAllReadConfirm = null
+                    if (markingAllRead || pendingPlan.isEmpty) return@MarkAllReadConfirmation
+                    markingAllRead = true
+                    notices.launch {
+                        var failed = 0
+                        try {
+                            for (receipt in pendingPlan.receipts) {
+                                if (currentScope != activeScope) break
+                                val lastReadAt = receipt.lastReadAt ?: continue
+                                try {
+                                    onMarkSessionRead(activeScope, receipt.sessionId, lastReadAt)
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    failed += 1
+                                }
+                            }
+                        } finally {
+                            markingAllRead = false
+                        }
+                        if (currentScope == activeScope) {
+                            notice(if (failed == 0) markAllReadDoneText else markAllReadFailedText)
+                        }
+                    }
+                },
+            )
+        }
+    }
     archiveEditing?.confirmation?.let { plan ->
         val worktree = confirmedSnapshot?.sessions.orEmpty().any { it.id in plan && !ChatListModel.isChat(it.projectId) }
         ArchiveConfirmation(plan.size, worktree, dismiss = { archiveEditing.confirmation = null }) {
@@ -844,6 +905,8 @@ fun ChatListScreen(
                                     onToggle = toggleDetail,
                                     archived = archived,
                                     onArchived = { archived = it },
+                                    canMarkAllRead = !markingAllRead && !markAllReadPlan.isEmpty,
+                                    onMarkAllRead = { markAllReadConfirm = markAllReadPlan },
                                     machineCandidates = machineCandidates,
                                     selectedMachines = activeMachineFilter,
                                     ownerCandidates = ownerCandidates,
@@ -1388,6 +1451,8 @@ internal fun ViewMenu(
     onToggle: (ChatRowDetail) -> Unit,
     archived: Boolean,
     onArchived: (Boolean) -> Unit,
+    canMarkAllRead: Boolean = false,
+    onMarkAllRead: () -> Unit = {},
     machineCandidates: List<HomeMachineCandidate> = emptyList(),
     selectedMachines: Set<String> = emptySet(),
     ownerCandidates: List<HomeOwnerCandidate> = emptyList(),
@@ -1438,10 +1503,16 @@ internal fun ViewMenu(
             MenuCheckRow(detail.icon, stringResource(detail.label), detail in details) { onToggle(detail) }
         }
         MenuDivider()
+        MenuActionRow(
+            icon = LodyIcons.MailOpen,
+            label = stringResource(R.string.home_view_mark_all_read),
+            enabled = canMarkAllRead,
+            onClick = { onDismiss(); onMarkAllRead() },
+        )
+        MenuCheckRow(LodyIcons.Archive, stringResource(R.string.home_view_archived), archived) { onArchived(!archived) }
         LocalArchiveSelection.current?.let { selection ->
             MenuCheckRow(LodyIcons.Check, stringResource(R.string.home_batch_select), false) { onDismiss(); selection.start() }
         }
-        MenuCheckRow(LodyIcons.Archive, stringResource(R.string.home_view_archived), archived) { onArchived(!archived) }
         Spacer(Modifier.height(LodySpacing.xs))
     }
 }
@@ -1535,6 +1606,91 @@ private fun MenuDivider() {
         thickness = 0.5.dp,
         color = lodyFloatingOutlineColor(),
     )
+}
+
+@Composable
+private fun MenuActionRow(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val iconColor = if (enabled) colors.iconPrimary else colors.textTertiary
+    val textColor = if (enabled) colors.textPrimary else colors.textTertiary
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = LodySize.touchTarget)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(start = LodySpacing.md, end = LodySpacing.lg),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(Modifier.width(LodyIconSize.sm + LodySpacing.sm))
+        Glyph(icon, iconColor, LodyIconSize.md)
+        Spacer(Modifier.width(LodySpacing.md))
+        Text(
+            label,
+            style = LodyTheme.typography.body,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+internal fun MarkAllReadConfirmation(
+    count: Int,
+    dismiss: () -> Unit,
+    confirm: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val message = if (count == 1) {
+        stringResource(R.string.home_mark_all_read_message_one)
+    } else {
+        stringResource(R.string.home_mark_all_read_message_other, count)
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = dismiss) {
+        CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides colors.bgBase) {
+            Column(
+                Modifier
+                    .lodyFloatingSurface(shape = RoundedCornerShape(LodyRadius.xl))
+                    .padding(LodySpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(LodySpacing.lg),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+                    Text(
+                        stringResource(R.string.home_mark_all_read_title),
+                        style = LodyTheme.typography.headline,
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        message,
+                        style = LodyTheme.typography.body,
+                        color = colors.textSecondary,
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+                ) {
+                    LodyGlassCapsuleButton(
+                        stringResource(android.R.string.cancel),
+                        onClick = dismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    LodyGlassCapsuleButton(
+                        stringResource(R.string.home_mark_all_read_confirm),
+                        onClick = confirm,
+                        role = app.lody.android.designsystem.LodyGlassButtonRole.Primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

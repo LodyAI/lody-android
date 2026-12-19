@@ -2380,4 +2380,11 @@
     <string name="home_filter_by_member">メンバーで絞り込む</string>
     <string name="home_filter_you_suffix">%s（自分）</string>
     <string name="home_filter_empty">現在のフィルターに一致するチャットはありません</string>
+    <string name="home_view_mark_all_read">すべて既読にする</string>
+    <string name="home_mark_all_read_title">すべて既読にしますか？</string>
+    <string name="home_mark_all_read_message_one">このリスト内の未読の会話 1 件を既読にします。</string>
+    <string name="home_mark_all_read_message_other">このリスト内の未読の会話 %1$d 件をすべて既読にします。</string>
+    <string name="home_mark_all_read_confirm">すべて既読にする</string>
+    <string name="home_mark_all_read_done">すべて既読にしました</string>
+    <string name="home_mark_all_read_failed">すべて既読にできませんでした。もう一度お試しください。</string>
 </resources>

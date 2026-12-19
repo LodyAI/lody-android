@@ -2458,4 +2458,11 @@
     <string name="home_filter_by_member">Filtrer par membre</string>
     <string name="home_filter_you_suffix">%s (Vous)</string>
     <string name="home_filter_empty">Aucune discussion ne correspond aux filtres actifs</string>
+    <string name="home_view_mark_all_read">Tout marquer comme lu</string>
+    <string name="home_mark_all_read_title">Tout marquer comme lu ?</string>
+    <string name="home_mark_all_read_message_one">1 conversation non lue de cette liste sera marquée comme lue.</string>
+    <string name="home_mark_all_read_message_other">%1$d conversations non lues de cette liste seront marquées comme lues.</string>
+    <string name="home_mark_all_read_confirm">Tout marquer comme lu</string>
+    <string name="home_mark_all_read_done">Tout marqué comme lu</string>
+    <string name="home_mark_all_read_failed">Impossible de tout marquer comme lu. Réessayez.</string>
 </resources>

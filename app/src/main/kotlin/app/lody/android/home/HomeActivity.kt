@@ -1054,6 +1054,9 @@ class HomeActivity : ComponentActivity() {
                                     app.sessionOutbox.dismiss(scope, removed.toSet())
                                     check(removed.toSet() == ids.toSet())
                                 },
+                                onMarkSessionRead = { readScope, id, lastReadAt ->
+                                    repository.markRead(readScope, id, lastReadAt, null)
+                                },
                                 onSetArchived = workspace?.let { selected ->
                                     val write: suspend (String, Boolean) -> Unit = { id, archived -> repository.setArchived(RuntimeScope(user.id, selected.id), id, archived) }
                                     write

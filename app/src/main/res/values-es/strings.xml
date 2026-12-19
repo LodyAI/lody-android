@@ -2458,4 +2458,11 @@
     <string name="home_filter_by_member">Filtrar por miembro</string>
     <string name="home_filter_you_suffix">%s (Tú)</string>
     <string name="home_filter_empty">Ningún chat coincide con los filtros activos</string>
+    <string name="home_view_mark_all_read">Marcar todo como leído</string>
+    <string name="home_mark_all_read_title">¿Marcar todo como leído?</string>
+    <string name="home_mark_all_read_message_one">Se marcará como leída 1 conversación no leída de esta lista.</string>
+    <string name="home_mark_all_read_message_other">Se marcarán como leídas %1$d conversaciones no leídas de esta lista.</string>
+    <string name="home_mark_all_read_confirm">Marcar todo como leído</string>
+    <string name="home_mark_all_read_done">Todo marcado como leído</string>
+    <string name="home_mark_all_read_failed">No se pudo marcar todo como leído. Inténtalo de nuevo.</string>
 </resources>

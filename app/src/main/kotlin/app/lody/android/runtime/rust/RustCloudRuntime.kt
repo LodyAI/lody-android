@@ -2015,6 +2015,16 @@ internal fun encodeRustRuntimeCommand(scope: RuntimeScope, command: RuntimeComma
             .apply {
                 command.revision?.takeIf { it.isNotEmpty() }?.let { put("revision", it) }
             }
+        is RuntimeCommand.MarkRead -> "markSessionRead" to JSONObject()
+            .put("workspaceId", scope.workspaceId)
+            .put("sessionId", command.id)
+            .apply {
+                command.lastReadAt?.let { put("lastReadAt", it) }
+                command.seenFailedUserMsgId?.takeIf { it.isNotEmpty() }?.let { put("seenFailedUserMsgId", it) }
+            }
+        is RuntimeCommand.MarkUnread -> "markSessionUnread" to JSONObject()
+            .put("workspaceId", scope.workspaceId)
+            .put("sessionId", command.id)
         else -> null
     }
     if (extendedRuntime != null) {

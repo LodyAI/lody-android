@@ -2441,4 +2441,11 @@
     <string name="home_filter_by_member">Filter by member</string>
     <string name="home_filter_you_suffix">%s (You)</string>
     <string name="home_filter_empty">No chats match the active filters</string>
+    <string name="home_view_mark_all_read">Mark all as read</string>
+    <string name="home_mark_all_read_title">Mark all as read?</string>
+    <string name="home_mark_all_read_message_one">This will mark 1 unread conversation in this list as read.</string>
+    <string name="home_mark_all_read_message_other">This will mark %1$d unread conversations in this list as read.</string>
+    <string name="home_mark_all_read_confirm">Mark all as read</string>
+    <string name="home_mark_all_read_done">Marked all as read</string>
+    <string name="home_mark_all_read_failed">Could not mark all as read. Try again.</string>
 </resources>

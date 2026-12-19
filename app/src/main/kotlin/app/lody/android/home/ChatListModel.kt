@@ -2,6 +2,7 @@ package app.lody.android.home
 
 import app.lody.android.runtime.CatalogSession
 import app.lody.android.runtime.CatalogSnapshot
+import app.lody.android.runtime.StatusClock
 import app.lody.android.runtime.StatusTier
 import app.lody.android.runtime.StatusViewLayout
 import app.lody.android.runtime.StatusViewRow
@@ -417,6 +418,128 @@ object ChatListModel {
         val lastReadAt: Long? = null,
         val seenFailedUserMsgId: String? = null,
     )
+
+    data class MarkAllReadPlan(
+        val conversationCount: Int = 0,
+        val receipts: List<ReadReceipt> = emptyList(),
+    ) {
+        val isEmpty: Boolean get() = receipts.isEmpty()
+    }
+
+    /**
+     * Plans the ordered read receipts for "Mark all as read" in the current non-archived Chats scope.
+     * Mirrors iOS `InboxSections.markAllReadPlan` and desktop `planSidebarMarkAllRead`: covers every
+     * scoped non-archived conversation (including collapsed groups, folded openers and rows beyond
+     * [SETTLED_LIMIT]), includes woken snoozes, and orders unread open internal Tabs before their
+     * parent conversation so child unread dots clear cleanly without racing parent rollup.
+     */
+    fun markAllReadPlan(
+        snapshot: CatalogSnapshot,
+        owner: String? = null,
+        machineIds: Set<String> = emptySet(),
+        ownerIds: Set<String> = emptySet(),
+        now: Long = StatusClock.now(),
+    ): MarkAllReadPlan {
+        val hasExtraFilters = machineIds.isNotEmpty() || ownerIds.isNotEmpty()
+        val allSessions = all(snapshot)
+        fun matchesFilters(session: CatalogSession): Boolean =
+            (machineIds.isEmpty() || session.machineId in machineIds) &&
+                (ownerIds.isEmpty() || session.userId in ownerIds)
+        fun matchesId(id: String): Boolean = allSessions[id]?.let(::matchesFilters) ?: false
+
+        val scopedIds = LinkedHashSet<String>()
+        val layout = snapshot.statusView?.let { if (ownerIds.isEmpty() && owner != null) it.mine else it.team }
+        val layoutRowsById = mutableMapOf<String, StatusViewRow>()
+
+        if (layout != null) {
+            val allLayoutRows = buildList {
+                layout.pinned.forEach { group ->
+                    val kept = if (hasExtraFilters) filterLayoutRows(group.rows, ::matchesId) else group.rows
+                    addAll(flatten(kept))
+                }
+                listOf(layout.focus, layout.later, layout.settled).forEach { tier ->
+                    val kept = if (hasExtraFilters) filterLayoutRows(tier, ::matchesId) else tier
+                    addAll(flatten(kept))
+                }
+            }
+            for (row in allLayoutRows) {
+                scopedIds += row.id
+                layoutRowsById.putIfAbsent(row.id, row)
+            }
+        } else {
+            val baseScoped = if (ownerIds.isEmpty() && owner != null) {
+                val mine = snapshot.sessions.filter { it.userId == owner }.mapTo(mutableSetOf()) { it.id }
+                val included = families(snapshot, archived = false).filter { family -> family.any { it.id in mine } }.flatten().mapTo(mutableSetOf()) { it.id }
+                snapshot.copy(sessions = snapshot.sessions.filter { conversation(it.id, allSessions) in included })
+            } else snapshot
+            val scoped = if (hasExtraFilters) {
+                baseScoped.copy(sessions = baseScoped.sessions.filter { isTab(it) || matchesFilters(it) })
+            } else baseScoped
+            for (session in scoped.sessions) {
+                if (!session.archived && !isTab(session)) scopedIds += session.id
+            }
+        }
+
+        val tabsByOwner = mutableMapOf<String, MutableList<CatalogSession>>()
+        for (tab in snapshot.sessions) {
+            if (!isTab(tab) || tab.archived || tab.isTabClosed || tab.childSessionPlacement == "side-panel") continue
+            val rootId = conversation(tab.id, allSessions)
+            val root = allSessions[rootId] ?: continue
+            if (isTab(root) || root.archived || root.machineId != tab.machineId) continue
+            tabsByOwner.getOrPut(rootId) { mutableListOf() } += tab
+        }
+
+        val receipts = mutableListOf<ReadReceipt>()
+        val receiptIndex = mutableMapOf<String, Int>()
+        var conversationCount = 0
+
+        fun addReceipt(sessionId: String, lastReadAt: Long) {
+            val existingIndex = receiptIndex[sessionId]
+            if (existingIndex != null) {
+                val existing = receipts[existingIndex]
+                val next = maxOf(existing.lastReadAt ?: Long.MIN_VALUE, lastReadAt)
+                receipts[existingIndex] = existing.copy(lastReadAt = next)
+            } else {
+                receiptIndex[sessionId] = receipts.size
+                receipts += ReadReceipt(sessionId = sessionId, lastReadAt = lastReadAt)
+            }
+        }
+
+        for (id in scopedIds) {
+            val session = allSessions[id] ?: continue
+            if (session.archived || isTab(session)) continue
+            var conversationUnread = false
+
+            for (tab in tabsByOwner[id].orEmpty()) {
+                if (!isUnread(tab)) continue
+                val tabAt = tab.lastMessageAt ?: continue
+                addReceipt(tab.id, tabAt)
+                conversationUnread = true
+            }
+
+            var ownWatermark: Long? = if (isUnread(session)) session.lastMessageAt else null
+            val lastRead = session.lastReadAt ?: Long.MIN_VALUE
+            val wokeAt = session.snoozedUntil?.takeIf { it <= now && it > lastRead }
+            if (wokeAt != null) {
+                ownWatermark = maxOf(ownWatermark ?: Long.MIN_VALUE, wokeAt)
+            }
+            val layoutRow = layoutRowsById[id]
+            val layoutActivity = layoutRow?.activityAt
+            if (layoutRow != null && layoutRow.unread && layoutActivity != null && layoutActivity > lastRead) {
+                ownWatermark = maxOf(ownWatermark ?: Long.MIN_VALUE, layoutActivity)
+            }
+            if (ownWatermark != null) {
+                addReceipt(session.id, ownWatermark)
+                conversationUnread = true
+            }
+
+            if (conversationUnread) {
+                conversationCount += 1
+            }
+        }
+
+        return MarkAllReadPlan(conversationCount = conversationCount, receipts = receipts)
+    }
 
     /**
      * The read receipts and seen-failure acknowledgements opening [id] owes: the opened session

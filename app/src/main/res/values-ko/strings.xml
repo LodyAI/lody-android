@@ -2380,4 +2380,11 @@
     <string name="home_filter_by_member">멤버별 필터</string>
     <string name="home_filter_you_suffix">%s (나)</string>
     <string name="home_filter_empty">활성 필터와 일치하는 대화가 없습니다</string>
+    <string name="home_view_mark_all_read">모두 읽음으로 표시</string>
+    <string name="home_mark_all_read_title">모두 읽음으로 표시할까요?</string>
+    <string name="home_mark_all_read_message_one">이 목록의 읽지 않은 대화 1개를 읽음으로 표시합니다.</string>
+    <string name="home_mark_all_read_message_other">이 목록의 읽지 않은 대화 %1$d개를 모두 읽음으로 표시합니다.</string>
+    <string name="home_mark_all_read_confirm">모두 읽음으로 표시</string>
+    <string name="home_mark_all_read_done">모두 읽음으로 표시했습니다</string>
+    <string name="home_mark_all_read_failed">모두 읽음으로 표시하지 못했습니다. 다시 시도해 주세요.</string>
 </resources>
