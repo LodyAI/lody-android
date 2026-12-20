@@ -146,6 +146,8 @@ export function machineCommands(runtime, identity, machineRpc, getPresence, {ope
     const writing = input.action === 'rename' || input.action === 'remove';
     const meta = await openSettings(`${workspaceId}:meta`, grant, opSignal, {cached: !writing});
     check();
+    // A fresh settings replica can wait behind a different writer on the same Meta peer.
+    const appendOptions = { signal: opSignal, beforeAppend: check };
 
     if (input.action === 'rename') {
      const machineId = str(input.machineId);
@@ -159,7 +161,7 @@ export function machineCommands(runtime, identity, machineRpc, getPresence, {ope
      if (expectedName && currentName !== expectedName) throw Error('machine_conflict');
      await stageFlockAppend(meta.flock, meta.client, staged => {
       staged.set(['m', existing.roomId, 'name'], trimmed);
-     });
+     }, appendOptions);
      check();
     } else if (input.action === 'remove') {
      const machineId = str(input.machineId);
@@ -171,7 +173,7 @@ export function machineCommands(runtime, identity, machineRpc, getPresence, {ope
       if (!isOwner && input.allowAdmin !== true) throw Error('machine_read_only');
       await stageFlockAppend(meta.flock, meta.client, staged => {
        staged.set(['e', existing.roomId], false);
-      });
+      }, appendOptions);
       check();
      }
     }

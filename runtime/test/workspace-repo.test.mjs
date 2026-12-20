@@ -6,11 +6,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { build, transform } from 'esbuild';
 import { Flock } from '@loro-dev/flock-wasm/base64';
+import { StreamsClient } from '@loro-dev/streams-client';
 import 'fake-indexeddb/auto';
 import { contractBridge } from '../src/contract-bridge.mjs';
+import { machineCommands } from '../src/machine-commands.mjs';
+import { decodeFrames } from '../vendor/cloud-runtime/src/frames.ts';
 import { readCatalogRefresh, importCatalogUpdates, catalogBootstrapSlots } from '../vendor/cloud-runtime/src/runtime/catalog-sync.ts';
 import { retrySessionRead } from '../vendor/cloud-runtime/src/runtime/session-read.ts';
-import { streamErrorFromResult } from '../vendor/cloud-runtime/src/runtime/flock-stage.ts';
+import { bindMetaClient, retireMetaPeer, streamErrorFromResult } from '../vendor/cloud-runtime/src/runtime/flock-stage.ts';
 import { createTailReader, streamsWebSocket, streamsWebSocketFor } from '../vendor/cloud-runtime/src/runtime/live-read.ts';
 
 const runtimeRoot = new URL('../', import.meta.url);
@@ -18,9 +21,12 @@ const indexSource = await readFile(new URL('../vendor/cloud-runtime/src/runtime/
 const liveReadSource = await readFile(new URL('../vendor/cloud-runtime/src/runtime/live-read.ts', import.meta.url), 'utf8');
 
 async function importBundled(relPath, define = {}) {
-  const entry = path.resolve(runtimeRoot.pathname, relPath);
+  const entries = Array.isArray(relPath) ? relPath : [relPath];
   const result = await build({
-    entryPoints: [entry],
+    stdin: {
+      resolveDir: runtimeRoot.pathname,
+      contents: entries.map((entry) => `export * from ${JSON.stringify('./' + entry)};`).join('\n'),
+    },
     bundle: true,
     format: 'esm',
     platform: 'node',
@@ -42,6 +48,79 @@ async function importBundled(relPath, define = {}) {
 }
 
 const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+test('Android machine edits reuse the acknowledged Meta peer across uncached reads and retire it on lost ACK', async (t) => {
+  // Bundle together so the writer uses the same lease registry as openSettings.
+  const runtime = await importBundled([
+    'vendor/cloud-runtime/src/runtime/settings.ts',
+    'vendor/cloud-runtime/src/runtime/flock-stage.ts',
+  ]);
+  const identity = { userId: 'user', workspace: 'ws' };
+  runtime.setSettingsWorkspaceRepo(undefined, () => identity);
+  const server = new Flock('fixture');
+  server.set(['e', 'machine-a'], true);
+  server.set(['m', 'machine-a'], { ownerUserId: 'user', name: 'A' });
+  server.commit();
+  const clocks = [];
+  let dropAck = false;
+  let onQueued;
+  t.mock.method(StreamsClient.prototype, 'bootstrap', async () => ({
+    ok: true, result: {
+      snapshotOffset: '0', snapshot: { body: server.exportFile() },
+      updates: [], nextOffset: '1', upToDate: true,
+    },
+  }));
+  t.mock.method(StreamsClient.prototype, 'append', async ({ part }) => {
+    const [frame] = decodeFrames(part.body);
+    const update = JSON.parse(new TextDecoder().decode(frame));
+    server.importJson(update);
+    clocks.push(server.getEntry(JSON.parse(Object.keys(update.entries)[0])).clock);
+    if (dropAck) throw Error('lost ack');
+    return { ok: true };
+  });
+  const cancel = new AbortController();
+  const { machineSettings } = machineCommands(
+    { requestGrant: async () => ({ token: 'fixture', gatewayBaseUrl: 'https://example.org' }) },
+    () => ({ workspaceId: 'ws', userId: 'user' }), undefined,
+    () => ({ state: 'live', onlineMachineIds: [] }), {
+      openSettings: runtime.openSettings,
+      stageFlockAppend(...args) {
+        const pending = runtime.stageFlockAppend(...args);
+        onQueued?.();
+        return pending;
+      },
+    },
+  );
+  const rename = (name) => machineSettings({ action: 'rename', machineId: 'a', name });
+  for (let i = 0; i < 32; i++) {
+    assert.equal((await rename(`Box ${i}`)).machines[0].name, `Box ${i}`);
+  }
+  dropAck = true;
+  assert.deepEqual(await rename('Last'), { error: 'machine_write_unknown' });
+  assert.equal(server.get(['m', 'machine-a', 'name']), 'Last');
+  assert.equal(clocks.length, 33);
+  assert.equal(new Set(clocks.map((clock) => clock.peerId)).size, 1);
+  for (let i = 1; i < clocks.length; i++)
+    assert.ok(clocks[i].physicalTime > clocks[i - 1].physicalTime);
+
+  dropAck = false;
+  assert.equal((await rename('Recovered')).machines[0].name, 'Recovered');
+  const recoveredPeer = clocks.at(-1).peerId;
+  assert.notEqual(recoveredPeer, clocks[0].peerId);
+  const remove = { action: 'remove', machineId: 'a' };
+  // Invalidate a queued operation after admission, before the microtask can stage it.
+  onQueued = () => cancel.abort();
+  assert.deepEqual(await machineSettings(remove, cancel.signal), { error: 'machine_write_unknown' });
+  assert.equal(server.get(['e', 'machine-a']), true);
+  onQueued = () => { identity.userId = 'other'; };
+  assert.deepEqual(await rename('Stale'), { error: 'machine_write_unknown' });
+  assert.equal(server.get(['m', 'machine-a', 'name']), 'Recovered');
+  identity.userId = 'user';
+  onQueued = undefined;
+  assert.deepEqual((await machineSettings(remove)).machines, []);
+  assert.equal(clocks.length, 35);
+  assert.equal(clocks.at(-1).peerId, recoveredPeer);
+});
 
 test('workspace-repo-errors classifies IndexedDB storage errors separately from transport errors', async () => {
   const mod = await importBundled('vendor/cloud-runtime/src/runtime/workspace-repo-errors.ts');
@@ -225,6 +304,7 @@ test('LoroRepo room persistence error degrades cleanly to StreamsClient without 
     streamsWebSocketEnabled: false,
     resolveStreamsBucketId: () => 'lody',
     attemptProvisionMissingMetaStream: async ({ alreadyAttempted }) => ({ attempted: alreadyAttempted, recovered: false }),
+    bindMetaClient, retireMetaPeer,
     wrapProtectedStreamsClient: (client) => client,
     streamIdToStreamsRoomIdentity: (_workspace, stream) => stream,
     e2eeSession: undefined,
@@ -395,6 +475,7 @@ test('LoroRepo watcher races initial waitFor(caught-up) against terminal disconn
     streamsWebSocketEnabled: false,
     resolveStreamsBucketId: () => 'lody',
     attemptProvisionMissingMetaStream: async ({ alreadyAttempted }) => ({ attempted: alreadyAttempted, recovered: false }),
+    bindMetaClient, retireMetaPeer,
     wrapProtectedStreamsClient: (client) => client,
     streamIdToStreamsRoomIdentity: (_workspace, stream) => stream,
     e2eeSession: undefined,
