@@ -211,6 +211,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
                 workspaceBilling.entitlement(credential, key.workspaceId)
             }
         },
+        sealedNotificationKeys = sealedNotificationKeys,
     )
 
     // Legacy WebView fallback boundary: retained only for standalone CI builds without `.so`

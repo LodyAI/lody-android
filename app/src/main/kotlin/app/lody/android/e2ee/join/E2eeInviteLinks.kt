@@ -176,19 +176,15 @@ object E2eeInviteLinks {
         }
 
         val resolvedInviteId = inviteId ?: return null
-        val workspaceNameHint = (queryParams["workspaceName"] ?: queryParams["name"])
-            ?.let { E2eeRedaction.sanitize(it) }
-        val inviterHint = (queryParams["inviter"] ?: queryParams["from"])
-            ?.let { E2eeRedaction.sanitize(it) }
-
+        // Ignore unverified query-string workspaceName/name/inviter/from hints to prevent spoofing.
         return E2eeParsedInviteLink(
             workspaceId = workspaceId,
             workspaceSlug = workspaceSlug,
             inviteId = resolvedInviteId,
             offerJson = offerJson,
             secret = secret,
-            workspaceNameHint = workspaceNameHint,
-            inviterHint = inviterHint,
+            workspaceNameHint = null,
+            inviterHint = null,
         )
     }
 

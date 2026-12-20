@@ -107,6 +107,7 @@ internal fun E2eePairingScreen(
     workspaces: List<Workspace>,
     initialRole: E2eePairingRole,
     initialPairingCode: String? = null,
+    onBusyChange: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onCompleted: (workspaceId: String) -> Unit = { onBack() },
 ) {
@@ -143,6 +144,13 @@ internal fun E2eePairingScreen(
     val approverBusy = approverStep is E2eeApproverStep.SubmittingCode ||
         (approverStep as? E2eeApproverStep.Review)?.submitting == true
     val busy = requesterBusy || approverBusy
+
+    LaunchedEffect(busy) {
+        onBusyChange(busy)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onBusyChange(false) }
+    }
 
     BackHandler(enabled = busy) { /* Wait for in-flight pairing request to settle. */ }
 

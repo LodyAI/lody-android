@@ -5,6 +5,7 @@ import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.AndroidKeystoreKekCustody
 import app.lody.android.e2ee.E2eeCommandFailure
+import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
 import app.lody.android.e2ee.join.E2eeInviteJoinController
@@ -125,7 +126,26 @@ class RustCloudRuntimeExtendedTest {
         assertEquals("dev-9", offer.machineId)
         assertEquals("pending", offer.status)
         assertEquals("AB12-CD34-EF56", offer.fingerprint)
-        runtime.decideMachineOffer("ws-enc", offer.machineId, approve = true)
+        var offerApproveUnavailable = false
+        try {
+            runtime.decideMachineOffer("ws-enc", offer.machineId, approve = true)
+        } catch (ex: E2eeCommandFailure) {
+            offerApproveUnavailable = ex.code == "e2ee_machine_offer_unavailable"
+        }
+        assertTrue("decideMachineOffer(approve=true) must fail closed", offerApproveUnavailable)
+        assertFalse("decideMachineOffer must never call pair_approve", "pair_approve" in fakeNative.seenActions)
+
+        // listMachineOffers from activeDevices must preserve machineId and name without swapping.
+        fakeNative.offersJson = null
+        fakeNative.activeDevicesJson = JSONArray().put(
+            JSONObject()
+                .put("deviceId", "dev-mac-1")
+                .put("machineId", "machine-1")
+                .put("name", "Studio Mac"),
+        )
+        val listedOffers = runtime.listMachineOffers("ws-enc")
+        val macOffer = listedOffers.first { it.machineId == "machine-1" }
+        assertEquals("Studio Mac", macOffer.name)
 
         val policy = runtime.getMachineSharingPolicy("ws-enc")
         assertEquals(4, policy.version)
@@ -210,10 +230,128 @@ class RustCloudRuntimeExtendedTest {
         runtime.stop()
     }
 
+    @Test
+    fun acceptInviteNeverCallsPairApproveOrAdmitMemberAndRequiresWorkspace() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val rustDir = tempFolder.newFolder("rust-repo-invite-sec")
+        val custodyDir = tempFolder.newFolder("custody-invite-sec")
+        val pins = WorkspaceModePins(File(tempFolder.root, "pins-invite-sec.json"))
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
+        val e2eeStore = E2eeSessionStore(pins)
+        val custody = AndroidKeystoreKekCustody(
+            storageDir = custodyDir,
+            storageSuffix = "",
+            isUserUnlocked = { true },
+            keyBackend = InMemoryKeyBackend(),
+        )
+        val fakeNative = FakeExtendedNativeClient()
+        val runtime = RustCloudRuntime(
+            scope = RuntimeScope("acct-1", "ws-enc"),
+            rustDataDir = rustDir,
+            workspaceModePins = pins,
+            e2eeStore = e2eeStore,
+            kekCustody = custody,
+            passkeyBridge = null,
+            activityTracker = null,
+            authTokenProvider = { "tok" },
+            clientFactory = NativeLodyClientFactory { fakeNative },
+            ioDispatcher = dispatcher,
+        )
+
+        runtime.start()
+        fakeNative.seenActions.clear()
+
+        // Missing workspace in both invite and offer must fail closed (never fall back to scope.workspaceId).
+        try {
+            runtime.acceptInvite(
+                E2eePendingInvite(
+                    workspaceId = null,
+                    inviteId = "inv-missing-ws",
+                    offerJson = """{"pairingCode":"CODE-1"}""",
+                    secret = null,
+                ),
+            )
+            fail("Expected E2eeCommandFailure(invalid_invite_workspace)")
+        } catch (ex: E2eeCommandFailure) {
+            assertEquals("invalid_invite_workspace", ex.code)
+        }
+        assertTrue(fakeNative.seenActions.isEmpty())
+
+        // Offer carrying pairingCode must never invoke pair_approve or admit_member.
+        runtime.acceptInvite(
+            E2eePendingInvite(
+                workspaceId = "ws-invite-1",
+                inviteId = "inv-pair",
+                offerJson = """{"workspaceId":"ws-invite-1","genesisHash":"${"aa".repeat(32)}","pairingCode":"CODE-1"}""",
+                secret = null,
+            ),
+        )
+        assertFalse("pair_approve" in fakeNative.seenActions)
+        assertFalse("admit_member" in fakeNative.seenActions)
+
+        fakeNative.seenActions.clear()
+
+        // Offer carrying evidenceCborB64 and keyBundle must never invoke pair_approve or admit_member.
+        runtime.acceptInvite(
+            E2eePendingInvite(
+                workspaceId = "ws-invite-2",
+                inviteId = "inv-admit",
+                offerJson = """{"workspaceId":"ws-invite-2","genesisHash":"${"bb".repeat(32)}","evidenceCborB64":"ZXZp","keyBundle":{"controlPublicKeyB64":"AA=="}}""",
+                secret = null,
+            ),
+        )
+        assertFalse("pair_approve" in fakeNative.seenActions)
+        assertFalse("admit_member" in fakeNative.seenActions)
+
+        runtime.stop()
+    }
+
+    @Test
+    fun decideApprovalRejectPropagatesRevokeFailure() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val rustDir = tempFolder.newFolder("rust-repo-reject")
+        val custodyDir = tempFolder.newFolder("custody-reject")
+        val pins = WorkspaceModePins(File(tempFolder.root, "pins-reject.json"))
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
+        val e2eeStore = E2eeSessionStore(pins)
+        val custody = AndroidKeystoreKekCustody(
+            storageDir = custodyDir,
+            storageSuffix = "",
+            isUserUnlocked = { true },
+            keyBackend = InMemoryKeyBackend(),
+        )
+        val failingNative = FakeExtendedNativeClient(failOnAction = "revoke_device")
+        val runtime = RustCloudRuntime(
+            scope = RuntimeScope("acct-1", "ws-enc"),
+            rustDataDir = rustDir,
+            workspaceModePins = pins,
+            e2eeStore = e2eeStore,
+            kekCustody = custody,
+            passkeyBridge = null,
+            activityTracker = null,
+            authTokenProvider = { "tok" },
+            clientFactory = NativeLodyClientFactory { failingNative },
+            ioDispatcher = dispatcher,
+        )
+
+        runtime.start()
+        try {
+            runtime.decideApproval("ws-enc", "req-99", approve = false, verified = false)
+            fail("Expected E2eeCommandFailure when revoke_device fails")
+        } catch (ex: E2eeCommandFailure) {
+            assertEquals("invite_sync_rejected", ex.code)
+        }
+        val events = runtime.listSecurityEvents("ws-enc")
+        assertFalse("device_rejected must not be recorded when revoke_device fails", events.any { it.kind == "device_rejected" })
+        runtime.stop()
+    }
+
     private class FakeExtendedNativeClient(
         private val failOnAction: String? = null,
     ) : NativeLodyClient {
         var offersJson: JSONArray? = null
+        var activeDevicesJson: JSONArray? = null
+        val seenActions = mutableListOf<String>()
         override fun start(
             authBridge: MobileAuthBridge,
             kekCustody: MobileKekCustodyBridge?,
@@ -235,6 +373,7 @@ class RustCloudRuntimeExtendedTest {
         override fun executeJson(commandJson: String): String {
             val cmd = JSONObject(commandJson).getJSONObject("command")
             val action = cmd.getString("action")
+            seenActions.add(action)
             if (action == failOnAction) {
                 throw MobileClientException("invite_sync_rejected", "Simulated invite failure")
             }
@@ -264,6 +403,7 @@ class RustCloudRuntimeExtendedTest {
                     .put("defaultAccess", "private")
                     .apply {
                         offersJson?.let { put("offers", it) }
+                        activeDevicesJson?.let { put("activeDevices", it) }
                     }
                 "vault_create" -> {
                     if (payload.optString("kind") == "file") {

@@ -38,6 +38,7 @@ import app.lody.android.e2ee.settings.E2eePasskeyVaultItem
 import app.lody.android.e2ee.settings.E2eeSecurityEventItem
 import app.lody.android.e2ee.settings.MachineSharingAccessMode
 import app.lody.android.e2ee.settings.MachineSharingRule
+import app.lody.android.notifications.SealedNotificationKeys
 import app.lody.android.runtime.BillingProvider
 import app.lody.android.runtime.CloudRuntime
 import app.lody.android.runtime.RuntimeCommand
@@ -116,6 +117,7 @@ internal class RustCloudRuntime internal constructor(
     private val clientFactory: NativeLodyClientFactory = UniFfiMobileClientFactory,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val serverId: String = "",
+    private val sealedNotificationKeys: SealedNotificationKeys? = null,
 ) : CloudRuntime, SuspendableCloudRuntime, E2eeCommandGateway, E2eeExtendedGateway {
 
     constructor(
@@ -128,6 +130,7 @@ internal class RustCloudRuntime internal constructor(
         activityTracker: ForegroundActivityTracker?,
         authTokenProvider: () -> String?,
         billing: BillingProvider? = null,
+        sealedNotificationKeys: SealedNotificationKeys? = null,
     ) : this(
         scope = scope,
         rustDataDir = rustRepoDirectory(context),
@@ -138,6 +141,7 @@ internal class RustCloudRuntime internal constructor(
         activityTracker = activityTracker,
         authTokenProvider = authTokenProvider,
         billing = billing,
+        sealedNotificationKeys = sealedNotificationKeys,
     )
 
     private val lifecycleMutex = Mutex()
@@ -525,11 +529,11 @@ internal class RustCloudRuntime internal constructor(
         var matchedSafety: String? = null
         for (idx in 0 until pendingArr.length()) {
             val obj = pendingArr.optJSONObject(idx) ?: continue
-            val reqId = obj.optString("requestId").ifBlank { obj.optString("deviceId") }
+            val reqId = obj.optString("requestId")
             val devId = obj.optString("deviceId")
             val candidateCode = obj.optString("pairingCode")
-            if (reqId == code || devId == code || candidateCode == code) {
-                matchedRequestId = reqId.ifBlank { null }
+            if (reqId.isNotBlank() && (reqId == code || devId == code || candidateCode == code)) {
+                matchedRequestId = reqId
                 matchedSafety = (obj.opt("safetyNumber") as? String)?.ifBlank { null }
                 break
             }
@@ -689,9 +693,10 @@ internal class RustCloudRuntime internal constructor(
         val arr = data.optJSONArray("pendingApprovals") ?: JSONArray()
         val parsed = (0 until arr.length()).mapNotNull { idx ->
             val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
-            val devId = obj.optString("deviceId").ifBlank { obj.optString("requestId") }
+            val requestId = obj.optString("requestId").ifBlank { return@mapNotNull null }
+            val devId = obj.optString("deviceId")
             E2eePendingJoinRequest(
-                requestId = obj.optString("requestId").ifBlank { devId },
+                requestId = requestId,
                 deviceId = devId,
                 deviceName = obj.optString("deviceName").ifBlank { "Device" },
                 platform = (obj.opt("platform") as? String)?.ifBlank { null },
@@ -709,6 +714,9 @@ internal class RustCloudRuntime internal constructor(
         approve: Boolean,
         verified: Boolean,
     ) {
+        if (requestId.isBlank()) {
+            throw E2eeCommandFailure("invalid_request_id")
+        }
         if (approve) {
             if (!verified) {
                 throw E2eeCommandFailure("safety_number_not_verified")
@@ -717,15 +725,17 @@ internal class RustCloudRuntime internal constructor(
                 action = "pair_approve",
                 workspaceId = workspaceId,
                 payload = JSONObject()
-                    .put("pairingCode", requestId)
+                    .put("requestId", requestId)
                     .put("verified", true),
             )
             data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
             recordSecurityEvent(workspaceId, "device_approved", "Pending device approved")
         } else {
-            runCatching {
-                executeE2eeAction("revoke_device", workspaceId, JSONObject().put("targetDeviceId", requestId))
-            }
+            executeE2eeAction(
+                action = "revoke_device",
+                workspaceId = workspaceId,
+                payload = JSONObject().put("targetDeviceId", requestId),
+            )
             syncWorkspaceState(workspaceId)
             recordSecurityEvent(workspaceId, "device_rejected", "Pending device request rejected")
         }
@@ -863,10 +873,12 @@ internal class RustCloudRuntime internal constructor(
             (0 until devices.length()).mapNotNull { idx ->
                 val obj = devices.optJSONObject(idx) ?: return@mapNotNull null
                 val machineId = (obj.opt("machineId") as? String)?.ifBlank { null } ?: return@mapNotNull null
-                val deviceId = obj.optString("deviceId").ifBlank { machineId }
+                val displayName = (obj.opt("name") as? String)?.ifBlank { null }
+                    ?: (obj.opt("deviceName") as? String)?.ifBlank { null }
+                    ?: machineId
                 E2eeMachineOffer(
-                    machineId = deviceId,
-                    name = machineId,
+                    machineId = machineId,
+                    name = displayName,
                     status = "approved",
                     fingerprint = (obj.opt("fingerprint") as? String)?.ifBlank { null },
                 )
@@ -880,12 +892,12 @@ internal class RustCloudRuntime internal constructor(
 
     override suspend fun decideMachineOffer(workspaceId: String, machineId: String, approve: Boolean) {
         if (approve) {
-            val data = executeE2eeAction("pair_approve", workspaceId, JSONObject().put("pairingCode", machineId))
-            data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
-            cachedMachineOffersByWorkspace[workspaceId] = cachedMachineOffersByWorkspace[workspaceId]
-                .orEmpty()
-                .map { if (it.machineId == machineId) it.copy(status = "approved") else it }
-            recordSecurityEvent(workspaceId, "machine_approved", "Machine offer approved")
+            // The locked Rust SDK (`mobile-uniffi-70d99b12e03b-1`) has no machine-offer approve action.
+            // Never pass `machineId` into `pair_approve` as a `pairingCode`.
+            throw E2eeCommandFailure(
+                "e2ee_machine_offer_unavailable",
+                "Approving machine offers is unavailable on this runtime version",
+            )
         } else {
             val data = executeE2eeAction(
                 action = "revoke_device",
@@ -991,50 +1003,27 @@ internal class RustCloudRuntime internal constructor(
         if (parsedWs != null && explicitWs != null && parsedWs != explicitWs) {
             throw E2eeCommandFailure("invalid_invite_workspace")
         }
-        val resolvedWs = parsedWs ?: explicitWs ?: scope.workspaceId
-        if (resolvedWs.isBlank()) {
-            throw E2eeCommandFailure("invalid_invite_workspace")
-        }
+        val resolvedWs = parsedWs ?: explicitWs
+            ?: throw E2eeCommandFailure("invalid_invite_workspace")
         val genesisHash = (parsed.opt("genesisHash") as? String)?.ifBlank { null }
 
-        val pairingCode = (parsed.opt("pairingCode") as? String)?.ifBlank { null }
-        val evidence = (parsed.opt("evidenceCborB64") as? String)?.ifBlank { null }
-        val keyBundle = parsed.optJSONObject("keyBundle")
-        var confirmedGenesis = genesisHash
-        if (pairingCode != null) {
-            val data = executeE2eeAction("pair_approve", resolvedWs, JSONObject().put("pairingCode", pairingCode))
-            confirmedGenesis = (data.opt("genesisHash") as? String)?.ifBlank { null } ?: confirmedGenesis
-            data.optJSONObject("state")?.let { stateObj ->
-                val projected = projectStateResponse(resolvedWs, stateObj)
-                confirmedGenesis = projected.genesisHash ?: confirmedGenesis
-            }
-        } else if (evidence != null && keyBundle != null) {
-            val data = admitMember(
-                workspaceId = resolvedWs,
-                membershipId = (parsed.opt("membershipId") as? String)?.ifBlank { null },
-                userId = (parsed.opt("userId") as? String)?.ifBlank { null },
-                requestId = invite.inviteId,
-                evidenceCborB64 = evidence,
-                keyBundle = keyBundle,
-            )
-            confirmedGenesis = (data.opt("genesisHash") as? String)?.ifBlank { null } ?: confirmedGenesis
-        } else {
-            val ledgerData = executeE2eeAction(
-                action = "sync_ledger",
-                workspaceId = resolvedWs,
-                payload = JSONObject().apply {
-                    genesisHash?.let { put("genesisHash", it) }
-                },
-            )
-            val envData = executeE2eeAction("sync_envelopes", resolvedWs)
-            val stateData = executeE2eeAction("get_state", resolvedWs)
-            val stateObj = stateData.optJSONObject("state") ?: stateData
-            val projected = projectStateResponse(resolvedWs, stateObj)
-            confirmedGenesis = projected.genesisHash
-                ?: (envData.opt("genesisHash") as? String)?.ifBlank { null }
-                ?: (ledgerData.opt("genesisHash") as? String)?.ifBlank { null }
-                ?: confirmedGenesis
-        }
+        // Invite links only sync metadata/envelopes and read state for explicit approval;
+        // never invoke `pair_approve` or `admit_member` from link inputs.
+        val ledgerData = executeE2eeAction(
+            action = "sync_ledger",
+            workspaceId = resolvedWs,
+            payload = JSONObject().apply {
+                genesisHash?.let { put("genesisHash", it) }
+            },
+        )
+        val envData = executeE2eeAction("sync_envelopes", resolvedWs)
+        val stateData = executeE2eeAction("get_state", resolvedWs)
+        val stateObj = stateData.optJSONObject("state") ?: stateData
+        val projected = projectStateResponse(resolvedWs, stateObj)
+        val confirmedGenesis = projected.genesisHash
+            ?: (envData.opt("genesisHash") as? String)?.ifBlank { null }
+            ?: (ledgerData.opt("genesisHash") as? String)?.ifBlank { null }
+            ?: genesisHash
         workspaceModePins.observe(resolvedWs, WorkspaceContentMode.E2EE, confirmedGenesis)
         recordSecurityEvent(resolvedWs, "invite_accepted", "Workspace invite accepted")
         return resolvedWs
@@ -1614,6 +1603,11 @@ internal class RustCloudRuntime internal constructor(
                     )
                     e2eeStore.applyState(mapped)
                     if (mapped.kind == E2eeWorkspaceStateKind.REVOKED) {
+                        val genesis = workspaceModePins.genesisHash(mapped.workspaceId)?.takeIf { it.isNotBlank() }
+                            ?: mapped.genesisHash?.takeIf { it.isNotBlank() }
+                        if (genesis != null) {
+                            runCatching { sealedNotificationKeys?.remove(genesis.lowercase()) }
+                        }
                         // D3=3A: confirmed revocation triggers immediate E2eeRuntime::lock() + wipe finalization.
                         asyncScope?.launch {
                             runCatching { lockWorkspace(mapped.workspaceId, mapped.reason ?: "device_revoked") }

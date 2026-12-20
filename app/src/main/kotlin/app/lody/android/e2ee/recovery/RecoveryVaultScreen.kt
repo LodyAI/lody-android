@@ -3,6 +3,7 @@ package app.lody.android.e2ee.recovery
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -112,6 +113,7 @@ internal fun RecoveryVaultScreen(
     userId: String,
     userDisplayName: String,
     extendedGateway: E2eeExtendedGateway? = null,
+    onBackBlockedChange: (Boolean) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -147,6 +149,23 @@ internal fun RecoveryVaultScreen(
     }
 
     val recoveryState by stateHolder.recoveryState.collectAsState()
+    val lastGoodHolder = remember(stateHolder) {
+        object {
+            var state: E2eeRecoveryState? = null
+        }
+    }
+    if (recoveryState is E2eeRecoveryState.Available || recoveryState is E2eeRecoveryState.NeedsSetup) {
+        lastGoodHolder.state = recoveryState
+    }
+    val displayState = when (recoveryState) {
+        is E2eeRecoveryState.Available,
+        is E2eeRecoveryState.NeedsSetup -> recoveryState
+        is E2eeRecoveryState.Failed,
+        E2eeRecoveryState.CheckingVault,
+        E2eeRecoveryState.Unlocking,
+        E2eeRecoveryState.CreatingVault -> lastGoodHolder.state ?: recoveryState
+        else -> recoveryState
+    }
     var addingPasskey by remember { mutableStateOf(false) }
     var passkeyToDelete by remember { mutableStateOf<E2eePasskeyVaultItem?>(null) }
     var setupPassword by remember { mutableStateOf("") }
@@ -208,6 +227,14 @@ internal fun RecoveryVaultScreen(
         recoveryState is E2eeRecoveryState.Unlocking ||
         recoveryState is E2eeRecoveryState.CreatingVault
 
+    LaunchedEffect(busy) {
+        onBackBlockedChange(busy)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onBackBlockedChange(false) }
+    }
+    BackHandler(enabled = busy) { /* Wait for in-flight recovery action to settle. */ }
+
     E2eeGlassPage(
         title = stringResource(R.string.e2ee_recovery_vault_title),
         onBack = onBack,
@@ -266,13 +293,33 @@ internal fun RecoveryVaultScreen(
                 }
             }
 
-            stateHolder.errorCode?.takeIf { !stateHolder.prfFallbackSuggested && !stateHolder.lastMethodBlocked }?.let { code ->
+            val activeFailureCode = (recoveryState as? E2eeRecoveryState.Failed)?.code
+            val bannerErrorCode = when {
+                stateHolder.prfFallbackSuggested || stateHolder.lastMethodBlocked -> null
+                stateHolder.errorCode != null -> stateHolder.errorCode
+                else -> activeFailureCode
+            }
+            bannerErrorCode?.let { code ->
                 item(key = "error-banner") {
-                    LodyFormNotice(
-                        lines = listOf(e2eeErrorMessage(code)),
-                        tone = LodyNoticeTone.Danger,
-                        modifier = Modifier.padding(horizontal = LodyLayout.screenPaddingX),
-                    )
+                    Column(
+                        Modifier.padding(horizontal = LodyLayout.screenPaddingX),
+                        verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+                    ) {
+                        LodyFormNotice(
+                            lines = listOf(e2eeErrorMessage(code)),
+                            tone = LodyNoticeTone.Danger,
+                        )
+                        if (activeFailureCode != null) {
+                            LodyGlassCapsuleButton(
+                                text = stringResource(R.string.chat_retry),
+                                onClick = { tasks.launch { stateHolder.refresh() } },
+                                enabled = !busy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("recovery-retry-button"),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -295,7 +342,7 @@ internal fun RecoveryVaultScreen(
                 }
             }
 
-            when (val current = recoveryState) {
+            when (val current = displayState) {
                 is E2eeRecoveryState.NeedsSetup -> {
                     item(key = "setup-section") {
                         VaultSetupSection(
@@ -373,23 +420,7 @@ internal fun RecoveryVaultScreen(
                 E2eeRecoveryState.Idle,
                 E2eeRecoveryState.CheckingVault,
                 E2eeRecoveryState.Unlocking,
-                E2eeRecoveryState.CreatingVault -> {
-                    if (current is E2eeRecoveryState.Failed && stateHolder.errorCode == null) {
-                        item(key = "state-failed") {
-                            Column(
-                                Modifier.padding(horizontal = LodyLayout.screenPaddingX),
-                                verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
-                            ) {
-                                LodyFormNotice(listOf(e2eeErrorMessage(current.code)), LodyNoticeTone.Danger)
-                                LodyGlassCapsuleButton(
-                                    text = stringResource(R.string.chat_retry),
-                                    onClick = { tasks.launch { stateHolder.refresh() } },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-                    }
-                }
+                E2eeRecoveryState.CreatingVault -> Unit
             }
 
             item(key = "security-events") {

@@ -15,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -76,6 +77,7 @@ import app.lody.android.designsystem.LodyTheme
 import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.E2eeWorkspaceState
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
+import app.lody.android.e2ee.gate.E2eeGateStateView
 import app.lody.android.e2ee.join.E2eeCheckpointReplaceScreen
 import app.lody.android.e2ee.join.E2eeInviteJoinScreen
 import app.lody.android.e2ee.join.E2eeInviteLinks
@@ -90,8 +92,6 @@ import app.lody.android.today.appendSessionToLocalToday
 /** Launcher: sign-in when there is no account, otherwise the Home chat list. Reads app-owned state only. */
 class HomeActivity : ComponentActivity() {
     private var pushIntent by mutableStateOf<Intent?>(null)
-    // Display-only invite metadata keyed by inviteId (never persists secrets to disk/SavedStateHandle).
-    private var pendingInviteHints by mutableStateOf<Map<String, Pair<String?, String?>>>(emptyMap())
     private val notificationPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
         (application as LodyApplication).notifications.refresh()
     }
@@ -118,10 +118,6 @@ class HomeActivity : ComponentActivity() {
         val e2eeStore = (application as LodyApplication).e2eeStore
 
         E2eeInviteLinks.parse(raw)?.let { invite ->
-            if (invite.workspaceNameHint != null || invite.inviterHint != null || invite.workspaceSlug != null) {
-                val label = invite.workspaceNameHint ?: invite.workspaceSlug
-                pendingInviteHints = pendingInviteHints + (invite.inviteId to (label to invite.inviterHint))
-            }
             e2eeStore.receivePendingInvite(
                 workspaceId = invite.workspaceId ?: invite.workspaceSlug,
                 inviteId = invite.inviteId,
@@ -237,12 +233,10 @@ class HomeActivity : ComponentActivity() {
                     if (!account.verified || user == null) return@LaunchedEffect
                     if (pendingInvite == null) return@LaunchedEffect
                     val invite = app.e2eeStore.consumePendingInvite() ?: return@LaunchedEffect
-                    val hints = pendingInviteHints[invite.inviteId]
-                    pendingInviteHints = pendingInviteHints - invite.inviteId
                     activeE2eeFlow = E2eeFlowDestination.InviteJoin(
                         invite = invite,
-                        workspaceLabel = hints?.first ?: invite.workspaceId,
-                        inviterHint = hints?.second,
+                        workspaceLabel = null,
+                        inviterHint = null,
                     )
                 }
                 LaunchedEffect(pendingPairing, account.verified, user?.id, catalog.workspace?.id) {
@@ -497,11 +491,32 @@ class HomeActivity : ComponentActivity() {
                     )
                     pendingTodayDeepLink = null
                 }
-                LaunchedEffect(pushClick, account.verified, catalog.workspace?.id, catalog.snapshot) {
+                val pushE2eeRuntimeAvailable = app.isEncryptedRuntimeAvailable() &&
+                    catalog.failure != UniFfiMobileClientFactory.RUST_NATIVE_UNAVAILABLE_CODE
+                val pushWorkspaceE2eeState = pushClick?.let { target ->
+                    user?.workspaces?.firstOrNull { it.id == target.workspaceId }
+                }?.takeIf {
+                    it.contentMode == WorkspaceContentMode.E2EE && pushE2eeRuntimeAvailable
+                }?.let { ws ->
+                    e2eeStates[ws.id] ?: E2eeWorkspaceState(ws.id, E2eeWorkspaceStateKind.LOCKED)
+                }
+                LaunchedEffect(
+                    pushClick,
+                    account.verified,
+                    catalog.workspace?.id,
+                    catalog.snapshot,
+                    pushWorkspaceE2eeState?.kind,
+                ) {
                     val target = pushClick ?: return@LaunchedEffect
                     if (!account.verified) return@LaunchedEffect
                     val workspace = user?.workspaces?.firstOrNull { it.id == target.workspaceId } ?: return@LaunchedEffect
                     if (catalog.workspace?.id != workspace.id) { app.cloud.select(workspace); return@LaunchedEffect }
+                    if (workspace.contentMode == WorkspaceContentMode.E2EE &&
+                        pushWorkspaceE2eeState?.kind?.allowsContent != true
+                    ) {
+                        // Keep push click pending until the encrypted workspace unlocks / becomes ready.
+                        return@LaunchedEffect
+                    }
                     if (catalog.snapshot?.sessions?.any { it.id == target.sessionId } == true) {
                         openConversation(target.sessionId)
                         app.notifications.consumeClick()
@@ -872,6 +887,11 @@ class HomeActivity : ComponentActivity() {
                                     if (draftTab?.id == currentId) draftTab = null
                                     app.pendingSessionLinks.value = link
                                 },
+                                e2eeState = activeE2eeState,
+                                onE2eeUnlockRecovery = onE2eeUnlockRecovery,
+                                onE2eePairDevice = onE2eePairDevice,
+                                onE2eeReplaceCheckpoint = onE2eeReplaceCheckpoint,
+                                onE2eeRetry = onE2eeRetry,
                             )
                         },
                     )
@@ -879,6 +899,20 @@ class HomeActivity : ComponentActivity() {
                         movableContentOf<ConversationSlotArgs> { args ->
                             val env = latestConversationEnv ?: return@movableContentOf
                             val id = args.id
+                            val gateState = env.e2eeState
+                            if (gateState != null && !gateState.kind.allowsContent) {
+                                Box(Modifier.fillMaxSize().background(LodyTheme.colors.bgBase)) {
+                                    E2eeGateStateView(
+                                        state = gateState,
+                                        workspaceName = env.workspace.name,
+                                        onUnlockWithRecovery = env.onE2eeUnlockRecovery,
+                                        onPairDevice = { env.onE2eePairDevice(E2eePairingRole.Requester) },
+                                        onReplaceCheckpoint = env.onE2eeReplaceCheckpoint,
+                                        onRetry = env.onE2eeRetry,
+                                    )
+                                }
+                                return@movableContentOf
+                            }
                             val chatScope = env.scope
                             val activeDraft = env.draftTab?.takeIf { it.id == id }
                             key(id) {
@@ -1110,7 +1144,8 @@ class HomeActivity : ComponentActivity() {
                         }
                     }
 
-                    val renderE2eeFlow: @Composable (E2eeFlowDestination) -> Unit = { flow ->
+                    var e2eeFlowBusy by remember(activeE2eeFlow) { mutableStateOf(false) }
+                    val renderE2eeFlow: @Composable (E2eeFlowDestination, (Boolean) -> Unit) -> Unit = { flow, onBusyChange ->
                         when (flow) {
                             is E2eeFlowDestination.Pairing -> E2eePairingScreen(
                                 store = app.e2eeStore,
@@ -1118,6 +1153,7 @@ class HomeActivity : ComponentActivity() {
                                 workspaces = user.workspaces,
                                 initialRole = flow.role,
                                 initialPairingCode = flow.prefilledCode,
+                                onBusyChange = onBusyChange,
                                 onBack = { activeE2eeFlow = null },
                                 onCompleted = { completedWsId ->
                                     activeE2eeFlow = null
@@ -1129,6 +1165,7 @@ class HomeActivity : ComponentActivity() {
                                 invite = flow.invite,
                                 workspaceLabel = flow.workspaceLabel,
                                 inviterHint = flow.inviterHint,
+                                onBusyChange = onBusyChange,
                                 onClose = { activeE2eeFlow = null },
                                 onOpenWorkspace = { joinedWsId ->
                                     activeE2eeFlow = null
@@ -1140,6 +1177,7 @@ class HomeActivity : ComponentActivity() {
                                 store = app.e2eeStore,
                                 workspaceId = flow.workspaceId,
                                 workspaceName = flow.workspaceName,
+                                onBusyChange = onBusyChange,
                                 onBack = { activeE2eeFlow = null },
                                 onStartPairing = {
                                     activeE2eeFlow = E2eeFlowDestination.Pairing(
@@ -1324,8 +1362,13 @@ class HomeActivity : ComponentActivity() {
                             null -> Unit
                         }
                         activeE2eeFlow?.let { flow ->
-                            RegularModalContainer(onDismiss = { activeE2eeFlow = null }, maxWidth = 600.dp) {
-                                renderE2eeFlow(flow)
+                            RegularModalContainer(
+                                onDismiss = { if (!e2eeFlowBusy) activeE2eeFlow = null },
+                                maxWidth = 600.dp,
+                                dismissible = !e2eeFlowBusy,
+                                secure = true,
+                            ) {
+                                renderE2eeFlow(flow) { busy -> e2eeFlowBusy = busy }
                             }
                         }
                     } else {
@@ -1339,7 +1382,7 @@ class HomeActivity : ComponentActivity() {
                         // Telegram's back: the system gesture shrinks the page into a card, a swipe anywhere on
                         // the page drags it; Home stays composed underneath until the page is off screen.
                         val back = rememberBackGesture(
-                            enabled = route != "home",
+                            enabled = route != "home" && !(route == "e2ee-flow" && e2eeFlowBusy),
                             pages = { route.takeIf { it != "home" }?.let { it to "home" } },
                             onBack = {
                                 val open = selectedId
@@ -1347,7 +1390,7 @@ class HomeActivity : ComponentActivity() {
                                     if (draftTab?.id == open) draftTab = null
                                     selectedId = null
                                 } else if (activeE2eeFlow != null) {
-                                    activeE2eeFlow = null
+                                    if (!e2eeFlowBusy) activeE2eeFlow = null
                                 } else {
                                     sharedDraft = null
                                     activeModal = null
@@ -1369,7 +1412,7 @@ class HomeActivity : ComponentActivity() {
                                     ),
                                 )
                             } else if (destination == "e2ee-flow") {
-                                activeE2eeFlow?.let { renderE2eeFlow(it) }
+                                activeE2eeFlow?.let { renderE2eeFlow(it) { busy -> e2eeFlowBusy = busy } }
                             } else if (destination == "create" && workspace != null) {
                                 // Like web, new session is its own full screen over Home; back returns.
                                 renderCreateSession(workspace)
@@ -1517,6 +1560,11 @@ private class ConversationHostEnv(
     val onSubmitDraftTab: (RuntimeScope, app.lody.android.runtime.CreateRequest) -> Unit,
     val onOpenToday: (String, String) -> Unit,
     val onOpenSessionLink: (String, SessionAppLink) -> Unit,
+    val e2eeState: E2eeWorkspaceState?,
+    val onE2eeUnlockRecovery: () -> Unit,
+    val onE2eePairDevice: (E2eePairingRole) -> Unit,
+    val onE2eeReplaceCheckpoint: () -> Unit,
+    val onE2eeRetry: () -> Unit,
 )
 
 /** Minimal slot-specific parameters for the single movable conversation host. */

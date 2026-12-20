@@ -412,6 +412,10 @@ class RustTodayAndE2eeCutoverTest {
         assertTrue("approve=true with verified=false must be rejected", unverifiedRejected)
         assertFalse("unverified approve must not call pair_approve", "pair_approve" in fakeNative.seenE2eeActions)
         runtime.decideApproval("ws-enc", "req-pair-1", approve = true, verified = true)
+        val approvePayload = fakeNative.seenE2eePayloads.last { it.first == "pair_approve" }.second
+        assertEquals("req-pair-1", approvePayload.optString("requestId"))
+        assertFalse("decideApproval must not send requestId as pairingCode", approvePayload.has("pairingCode"))
+        assertTrue(approvePayload.optBoolean("verified"))
         val pairDone = runtime.completePairing("ws-enc")
         assertEquals(E2eeWorkspaceStateKind.READY, pairDone.kind)
 
@@ -439,7 +443,13 @@ class RustTodayAndE2eeCutoverTest {
         runtime.unlockWithPasskey("ws-enc", "cred-x", userHandle = null, prfFirst = ByteArray(32) { 2 })
 
         // Accept invite + lock + complete_pending_wipe
-        runtime.acceptInvite(E2eePendingInvite("ws-enc", "inv-1", """{"genesisHash":"${"aa".repeat(32)}","pairingCode":"CODE-1"}""", null))
+        val pairApproveCountBeforeInvite = fakeNative.seenE2eePayloads.count { it.first == "pair_approve" }
+        runtime.acceptInvite(E2eePendingInvite("ws-enc", "inv-1", """{"workspaceId":"ws-enc","genesisHash":"${"aa".repeat(32)}","pairingCode":"CODE-1"}""", null))
+        assertEquals(
+            "acceptInvite must never call pair_approve from link inputs",
+            pairApproveCountBeforeInvite,
+            fakeNative.seenE2eePayloads.count { it.first == "pair_approve" },
+        )
         runtime.lockWorkspace("ws-enc", "manual")
         runtime.completePendingWipe("ws-enc")
 
@@ -510,6 +520,7 @@ class RustTodayAndE2eeCutoverTest {
         var closeAllCalls = 0
         var lastTodayCommand: MobileTodayCommand? = null
         val seenE2eeActions = linkedSetOf<String>()
+        val seenE2eePayloads = mutableListOf<Pair<String, JSONObject>>()
         var pendingApprovalsJson: JSONArray? = null
 
         fun sampleSnapshot(revision: Long = 1L) = MobileTodayPageSnapshotPayload(
@@ -637,6 +648,7 @@ class RustTodayAndE2eeCutoverTest {
             val cmd = JSONObject(commandJson).getJSONObject("command")
             val action = cmd.getString("action")
             seenE2eeActions.add(action)
+            seenE2eePayloads.add(action to (cmd.optJSONObject("payload") ?: JSONObject()))
             val data = when (action) {
                 "create_group" -> JSONObject().put("genesisHash", "aa".repeat(32)).put("epoch", 0)
                 "pair_initiate" -> JSONObject().put("pairingCode", "PAIR-1234").put("channelId", "chan-1")

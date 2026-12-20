@@ -86,9 +86,11 @@ class E2eeJoinAndCheckpointTest {
             }
         }
 
-        composeRule.onNodeWithText("Acme Encrypted").assertIsDisplayed()
+        composeRule.onNodeWithText("Encrypted workspace").assertIsDisplayed()
+        composeRule.onNodeWithText("ws-invite").assertIsDisplayed()
         composeRule.onNodeWithText("inv-202").assertIsDisplayed()
-        composeRule.onNodeWithText("Alice").assertIsDisplayed()
+        composeRule.onNodeWithText("Acme Encrypted").assertDoesNotExist()
+        composeRule.onNodeWithText("Alice").assertDoesNotExist()
         // Submit has NOT happened automatically.
         assertEquals(0, gateway.acceptedInvites.size)
 

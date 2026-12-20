@@ -108,8 +108,9 @@ internal class E2eeInviteJoinController(
     private val mutableStep = MutableStateFlow<E2eeInviteJoinStep>(
         E2eeInviteJoinStep.Preview(
             invite = initialInvite,
-            workspaceLabel = workspaceLabel ?: initialInvite.workspaceId,
-            inviterHint = inviterHint,
+            // Never surface unverified query-string workspaceName/inviter hints as facts.
+            workspaceLabel = null,
+            inviterHint = null,
         ),
     )
     val step: StateFlow<E2eeInviteJoinStep> = mutableStep.asStateFlow()
@@ -152,7 +153,7 @@ internal class E2eeInviteJoinController(
 
     fun retryPreview(workspaceLabel: String?, inviterHint: String?) {
         val invite = currentInvite ?: return
-        mutableStep.value = E2eeInviteJoinStep.Preview(invite, workspaceLabel, inviterHint)
+        mutableStep.value = E2eeInviteJoinStep.Preview(invite, workspaceLabel = null, inviterHint = null)
     }
 }
 
@@ -168,6 +169,7 @@ internal fun E2eeInviteJoinScreen(
     invite: E2eePendingInvite,
     workspaceLabel: String? = null,
     inviterHint: String? = null,
+    onBusyChange: (Boolean) -> Unit = {},
     onClose: () -> Unit,
     onOpenWorkspace: (workspaceId: String) -> Unit = { onClose() },
 ) {
@@ -191,6 +193,12 @@ internal fun E2eeInviteJoinScreen(
     }
 
     val isSubmitting = step is E2eeInviteJoinStep.Submitting
+    LaunchedEffect(isSubmitting) {
+        onBusyChange(isSubmitting)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onBusyChange(false) }
+    }
     BackHandler(enabled = isSubmitting) { /* Wait for invite submission to finish. */ }
 
     val pageColor = colors.bgGrouped
@@ -264,20 +272,20 @@ internal fun E2eeInviteJoinScreen(
                         ) {
                             SummaryDetailRow(
                                 label = stringResource(R.string.e2ee_invite_workspace_label),
-                                value = current.workspaceLabel ?: stringResource(R.string.e2ee_invite_workspace_encrypted),
+                                value = stringResource(R.string.e2ee_invite_workspace_encrypted),
                             )
+                            current.invite.workspaceId?.takeIf { it.isNotBlank() }?.let { wsId ->
+                                LodyFormDivider()
+                                SummaryDetailRow(
+                                    label = stringResource(R.string.e2ee_invite_workspace_id_label),
+                                    value = wsId,
+                                )
+                            }
                             LodyFormDivider()
                             SummaryDetailRow(
                                 label = stringResource(R.string.e2ee_invite_id_label),
                                 value = current.invite.inviteId,
                             )
-                            if (!current.inviterHint.isNullOrBlank()) {
-                                LodyFormDivider()
-                                SummaryDetailRow(
-                                    label = stringResource(R.string.e2ee_invite_inviter_label),
-                                    value = current.inviterHint,
-                                )
-                            }
                         }
 
                         LodyGlassCapsuleButton(

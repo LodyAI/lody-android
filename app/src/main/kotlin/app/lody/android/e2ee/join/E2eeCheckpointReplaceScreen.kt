@@ -19,6 +19,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -127,6 +129,7 @@ internal fun E2eeCheckpointReplaceScreen(
     store: E2eeSessionStore,
     workspaceId: String,
     workspaceName: String?,
+    onBusyChange: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onStartPairing: () -> Unit,
     onOpenRecovery: () -> Unit,
@@ -141,6 +144,13 @@ internal fun E2eeCheckpointReplaceScreen(
     }
     val step by controller.step.collectAsState()
     val replacing = step is E2eeCheckpointReplaceStep.Replacing
+
+    LaunchedEffect(replacing) {
+        onBusyChange(replacing)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onBusyChange(false) }
+    }
 
     BackHandler(enabled = replacing) { /* Wait for checkpoint replacement to complete. */ }
 

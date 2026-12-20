@@ -2412,4 +2412,7 @@
     <string name="e2ee_pairing_safety_unavailable">安全番号を取得できません。承認する前に読み込まれるまでお待ちください。</string>
     <string name="e2ee_pairing_preview_unavailable">このアプリバージョンではペアリング確認プレビューをまだ利用できません。Lody デスクトップ版または Web 版から承認してください。</string>
     <string name="e2ee_machines_offer_preview_unavailable">このアプリバージョンではマシンフィンガープリントのプレビューをまだ利用できません。Lody デスクトップ版または Web 版から承認してください。</string>
+    <string name="e2ee_machines_offer_unavailable">このアプリバージョンではマシンオファーの承認をまだ利用できません。Lody デスクトップ版または Web 版から承認してください。</string>
+    <string name="e2ee_invite_workspace_id_label">ワークスペース ID</string>
+    <string name="e2ee_unlock_to_start_chat">チャットを始めるにはワークスペースをロック解除してください</string>
 </resources>

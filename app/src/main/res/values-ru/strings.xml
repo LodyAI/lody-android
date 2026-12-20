@@ -2532,4 +2532,7 @@
     <string name="e2ee_pairing_safety_unavailable">Номер безопасности недоступен. Дождитесь загрузки перед одобрением.</string>
     <string name="e2ee_pairing_preview_unavailable">Предпросмотр проверки сопряжения пока недоступен в этой версии приложения. Одобрите это устройство в Lody Desktop или Web.</string>
     <string name="e2ee_machines_offer_preview_unavailable">Предпросмотр отпечатка машины пока недоступен в этой версии приложения. Авторизуйте эту машину в Lody Desktop или Web.</string>
+    <string name="e2ee_machines_offer_unavailable">Одобрение запросов машин пока недоступно в этой версии приложения. Авторизуйте эту машину в Lody Desktop или Web.</string>
+    <string name="e2ee_invite_workspace_id_label">ID рабочего пространства</string>
+    <string name="e2ee_unlock_to_start_chat">Разблокируйте, чтобы начать чат</string>
 </resources>

@@ -44,11 +44,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import app.lody.android.R
 import app.lody.android.runtime.rust.UniFfiMobileClientFactory
 import app.lody.android.designsystem.LocalLodyBackdrop
@@ -273,6 +275,7 @@ internal fun e2eeErrorMessage(code: String?): String {
         "invalid_offer_code", "e2ee_invalid_offer_code" -> stringResource(R.string.e2ee_machines_offer_invalid)
         "e2ee_machine_fingerprint_missing" -> stringResource(R.string.e2ee_machines_fingerprint_missing)
         "e2ee_machine_offer_preview_unavailable" -> stringResource(R.string.e2ee_machines_offer_preview_unavailable)
+        "e2ee_machine_offer_unavailable" -> stringResource(R.string.e2ee_machines_offer_unavailable)
         "e2ee_pairing_preview_unavailable" -> stringResource(R.string.e2ee_pairing_preview_unavailable)
         "recovery_file_export_unavailable" -> stringResource(R.string.e2ee_recovery_file_export_unavailable)
         "recovery_file_export_failed" -> stringResource(R.string.e2ee_recovery_file_export_failed)
@@ -303,8 +306,10 @@ private tailrec fun Context.findSecureHostActivity(): Activity? = when (this) {
 @Composable
 internal fun E2eeSecureWindowEffect() {
     val context = LocalContext.current
-    DisposableEffect(context) {
-        val window = context.findSecureHostActivity()?.window
+    val view = LocalView.current
+    DisposableEffect(context, view) {
+        val window = (view.parent as? DialogWindowProvider)?.window
+            ?: context.findSecureHostActivity()?.window
         if (window != null) {
             val existing = secureWindowStates[window]
             if (existing == null) {

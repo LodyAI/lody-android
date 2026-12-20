@@ -143,6 +143,7 @@ internal fun SettingsNavigator(
     scope: RuntimeScope?,
     modifier: Modifier = Modifier,
     label: String = "settings-navigation",
+    onBackBlockedChange: (Boolean) -> Unit = {},
     rootContent: @Composable () -> Unit,
 ) {
     val accountState = deps.accountController?.state?.collectAsState()?.value
@@ -153,9 +154,15 @@ internal fun SettingsNavigator(
         if (page == SettingsPage.Root || page == SettingsPage.Security) {
             returnToSecurity = false
         }
-        if (page != SettingsPage.CreateEncryptedWorkspace) {
+        if (page != SettingsPage.CreateEncryptedWorkspace && page != SettingsPage.RecoveryVault) {
             blockBackSwipe = false
         }
+    }
+    LaunchedEffect(blockBackSwipe) {
+        onBackBlockedChange(blockBackSwipe)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onBackBlockedChange(false) }
     }
     val navigateTo: (SettingsPage) -> Unit = { target ->
         returnToSecurity = (page == SettingsPage.Security) &&
@@ -243,6 +250,7 @@ internal fun SettingsNavigator(
                 userId = scope?.accountId ?: state.accountEmail,
                 userDisplayName = state.accountName.ifBlank { state.accountEmail },
                 extendedGateway = deps.e2eeExtendedGateway,
+                onBackBlockedChange = { blockBackSwipe = it },
                 onBack = closeSubOrRoot,
             )
             SettingsPage.CreateEncryptedWorkspace -> CreateEncryptedWorkspaceScreen(

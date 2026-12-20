@@ -83,8 +83,8 @@ class E2eeDeepLinkAndRedactionTest {
         assertEquals("ws_9", p1!!.workspaceId)
         assertEquals("inv_42", p1.inviteId)
         assertEquals(secret, p1.secret)
-        assertEquals("Alpha", p1.workspaceNameHint)
-        assertEquals("Alice", p1.inviterHint)
+        assertNull(p1.workspaceNameHint)
+        assertNull(p1.inviterHint)
         assertFalse(p1.toString().contains(secret))
 
         val pending = p1.toPendingInvite()
