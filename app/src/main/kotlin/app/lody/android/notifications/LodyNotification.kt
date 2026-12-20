@@ -16,7 +16,7 @@ internal fun postLodyNotification(context: Context, id: Int, title: String?, bod
     val notification = Notification.Builder(context, "lody")
         .setSmallIcon(R.drawable.lody_notification).setContentTitle(title).setContentText(body)
         .setContentIntent(pending).setAutoCancel(true)
-    // Lock-screen content hidden by the user: the lock screen shows the generic text only.
+    // Sensitive text: secure lock screens that hide sensitive content (system setting) show the generic text.
     if (publicTitle != null || publicBody != null) {
         notification.setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(
             Notification.Builder(context, "lody").setSmallIcon(R.drawable.lody_notification)

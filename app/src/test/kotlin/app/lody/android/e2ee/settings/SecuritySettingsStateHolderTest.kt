@@ -9,8 +9,10 @@ import app.lody.android.e2ee.E2eeCommandGateway
 import app.lody.android.e2ee.E2eeCreateVaultRequest
 import app.lody.android.e2ee.E2eeCreateVaultResult
 import app.lody.android.e2ee.E2eeDeviceInfo
+import app.lody.android.e2ee.E2eeDevicesState
 import app.lody.android.e2ee.E2eeMachineOffer
 import app.lody.android.e2ee.E2eeMemberSecurityInfo
+import app.lody.android.e2ee.E2eeMembersSecurityState
 import app.lody.android.e2ee.E2eePairingCodeResult
 import app.lody.android.e2ee.E2eePairingSubmitResult
 import app.lody.android.e2ee.E2eePendingInvite
@@ -59,6 +61,36 @@ class SecuritySettingsStateHolderTest {
             SafetyNumberComparison.Mismatch,
             SafetyNumberFormatter.compare(code64, "0".repeat(64)),
         )
+    }
+
+    @Test
+    fun securityListsShowEmptyOnlyAfterTheyActuallyLoaded() {
+        val device = E2eeDeviceInfo("dev-1", "Pixel", "android", isCurrentDevice = true, isMachine = false, safetyNumber = null)
+        // Default build: no runtime gateway -> unavailable, never an empty list.
+        val unavailable = E2eeDevicesState.Failed("e2ee_runtime_unavailable")
+        assertTrue(SecurityDataContent.isRuntimeUnavailable(unavailable, E2eeMembersSecurityState.Idle, E2eeApprovalState.Idle))
+        assertEquals(SecuritySectionContent.Failed("e2ee_runtime_unavailable"), SecurityDataContent.devices(unavailable, null))
+        assertFalse(SecurityDataContent.isRuntimeUnavailable(E2eeDevicesState.Failed("network"), E2eeMembersSecurityState.Idle, E2eeApprovalState.Idle))
+
+        assertEquals(SecuritySectionContent.Loading, SecurityDataContent.devices(E2eeDevicesState.Idle, null))
+        assertEquals(SecuritySectionContent.Loading, SecurityDataContent.devices(E2eeDevicesState.Loading, null))
+        assertEquals(SecuritySectionContent.Failed("network"), SecurityDataContent.devices(E2eeDevicesState.Failed("network"), listOf(device)))
+        assertEquals(SecuritySectionContent.Loaded(emptyList<E2eeDeviceInfo>()), SecurityDataContent.devices(E2eeDevicesState.Ready("ws-1", emptyList()), null))
+        // A revoke in flight keeps the last loaded rows instead of flashing "No devices".
+        assertEquals(SecuritySectionContent.Loaded(listOf(device)), SecurityDataContent.devices(E2eeDevicesState.Revoking("ws-1", "dev-1"), listOf(device)))
+        assertEquals(SecuritySectionContent.Loading, SecurityDataContent.devices(E2eeDevicesState.Revoking("ws-1", "dev-1"), null))
+
+        assertEquals(SecuritySectionContent.Failed("network"), SecurityDataContent.members(E2eeMembersSecurityState.Failed("network"), null))
+        assertEquals(SecuritySectionContent.Loading, SecurityDataContent.members(E2eeMembersSecurityState.Removing("ws-1", "u"), null))
+
+        // A failed load has no rows; a failed decision keeps the rows it was made on.
+        val request = E2eePendingJoinRequest("req-1", "dev-2", "Phone", "android", "1234", null)
+        assertEquals(SecuritySectionContent.Failed("network"), SecurityDataContent.approvals(E2eeApprovalState.Failed("network")))
+        assertEquals(
+            SecuritySectionContent.Loaded(listOf(request)),
+            SecurityDataContent.approvals(E2eeApprovalState.Failed("decide_failed", requests = listOf(request))),
+        )
+        assertEquals(SecuritySectionContent.Loading, SecurityDataContent.approvals(E2eeApprovalState.Idle))
     }
 
     @Test

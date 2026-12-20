@@ -1971,7 +1971,6 @@
     <string name="live_activity_action_reject">Refuser</string>
     <string name="live_activity_completed_title">Terminées · %1$d non lu</string>
     <string name="live_activity_more_count">+%1$d de plus</string>
-    <string name="preferences_sealed_lock_screen">Afficher le contenu des notifications chiffrées sur l’écran de verrouillage</string>
     <string name="e2ee_continue">Continuer</string>
     <string name="e2ee_copied">Copié</string>
     <string name="e2ee_copy">Copier</string>
@@ -2493,5 +2492,13 @@
     <string name="e2ee_machines_offer_unavailable">L\'approbation des offres de machine n\'est pas encore disponible dans cette version. Autorisez cette machine depuis Lody Desktop ou Web.</string>
     <string name="e2ee_machines_offer_decline_unavailable">Cette version de l\'app ne peut pas refuser cette demande de machine. Refusez-la depuis Lody Desktop ou Web.</string>
     <string name="e2ee_invite_workspace_id_label">ID de l\'espace de travail</string>
+    <string name="e2ee_invite_web_title">Continuer sur Lody Web</string>
+    <string name="e2ee_invite_web_message">Rejoindre un espace de travail chiffré depuis un lien d’invitation n’est pas encore disponible sur Android. Ouvrez cette invitation dans votre navigateur pour terminer sur Lody Web.</string>
+    <string name="e2ee_invite_open_web">Ouvrir sur le Web</string>
+    <string name="e2ee_invite_web_open_failed">Aucun navigateur n’a pu ouvrir cette invitation.</string>
+    <string name="e2ee_security_unavailable_title">Pas encore disponible sur Android</string>
+    <string name="e2ee_security_unavailable_message">La gestion Sécurité et chiffrement n’est pas encore disponible dans cette version Android. Utilisez Lody Desktop ou Lody Web pour vérifier les appareils, les membres et les approbations en attente.</string>
+    <string name="e2ee_security_section_loading">Chargement…</string>
+    <string name="e2ee_security_section_failed">Impossible de charger cette liste. Réessayez.</string>
     <string name="e2ee_unlock_to_start_chat">Déverrouillez pour démarrer une discussion</string>
 </resources>

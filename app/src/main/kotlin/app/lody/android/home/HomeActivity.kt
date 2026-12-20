@@ -120,12 +120,8 @@ class HomeActivity : ComponentActivity() {
         E2eeInviteLinks.parse(raw)?.let { invite ->
             // Never substitute the link's slug for a workspace id; resolve it against known workspaces only.
             val knownWorkspaces = (application as LodyApplication).account.state.value.account?.workspaces.orEmpty()
-            e2eeStore.receivePendingInvite(
-                workspaceId = invite.resolveWorkspaceId(knownWorkspaces),
-                inviteId = invite.inviteId,
-                offerJson = invite.offerJson,
-                secret = invite.secret,
-            )
+            // Keeps web's `#e2ee=` member offer and the full HTTPS link for the web handoff.
+            e2eeStore.receivePendingInvite(invite.toPendingInvite(knownWorkspaces))
             incoming.data = null
             return
         }

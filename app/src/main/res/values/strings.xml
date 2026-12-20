@@ -1954,7 +1954,6 @@
     <string name="live_activity_action_reject">Reject</string>
     <string name="live_activity_completed_title">Completed · %1$d unread</string>
     <string name="live_activity_more_count">+%1$d more</string>
-    <string name="preferences_sealed_lock_screen">Show encrypted notification content on lock screen</string>
     <string name="e2ee_continue">Continue</string>
     <string name="e2ee_copied">Copied</string>
     <string name="e2ee_copy">Copy</string>
@@ -2476,5 +2475,13 @@
     <string name="e2ee_machines_offer_unavailable">Approving machine offers is not available in this app version yet. Authorize this machine from Lody Desktop or Web.</string>
     <string name="e2ee_machines_offer_decline_unavailable">This machine request can’t be declined from this app version. Decline it from Lody Desktop or Web.</string>
     <string name="e2ee_invite_workspace_id_label">Workspace ID</string>
+    <string name="e2ee_invite_web_title">Continue on Lody Web</string>
+    <string name="e2ee_invite_web_message">Joining an encrypted workspace from an invite link isn’t available on Android yet. Open this invitation in your browser to finish joining on Lody Web.</string>
+    <string name="e2ee_invite_open_web">Open in Web</string>
+    <string name="e2ee_invite_web_open_failed">No browser could open this invitation.</string>
+    <string name="e2ee_security_unavailable_title">Not available on Android yet</string>
+    <string name="e2ee_security_unavailable_message">Security &amp; Encryption management isn’t available in this Android build yet. Use Lody Desktop or Lody Web to review devices, members and pending approvals.</string>
+    <string name="e2ee_security_section_loading">Loading…</string>
+    <string name="e2ee_security_section_failed">Couldn’t load this list. Try again.</string>
     <string name="e2ee_unlock_to_start_chat">Unlock to start a chat</string>
 </resources>

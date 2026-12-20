@@ -68,4 +68,14 @@ class SealedNotificationTest {
         assertNull(resolveSealedPush(data("ascii"), "someone-else", keysFor("ascii")))
         assertNull(resolveSealedPush(data("ascii"), null, keysFor("ascii")))
     }
+
+    @Test fun decryptedTextAlwaysCarriesGenericLockScreenVersion() {
+        // No app toggle: decrypted text is always VISIBILITY_PRIVATE with the relay's generic text,
+        // so Android's own lock-screen privacy setting decides whether the plaintext is shown.
+        val shown = resolveSealedPush(data("ascii"), recipient, keysFor("ascii"))!!
+        val lock = shown.lockScreenPublicVersion()!!
+        assertNotEquals(shown.body, lock.second)
+        assertEquals(shown.publicTitle to shown.publicBody, lock)
+        assertNull(resolveSealedPush(data("ascii"), recipient, Keys(emptyList()))!!.lockScreenPublicVersion())
+    }
 }

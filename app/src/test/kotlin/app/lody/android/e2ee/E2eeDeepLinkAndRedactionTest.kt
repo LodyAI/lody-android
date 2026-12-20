@@ -3,6 +3,8 @@ package app.lody.android.e2ee
 import app.lody.android.auth.Workspace
 import app.lody.android.e2ee.gate.E2eeRedaction
 import app.lody.android.e2ee.join.E2eeInviteLinks
+import app.lody.android.e2ee.join.InviteWebHandoff
+import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.pairing.CrockfordBase32
 import app.lody.android.e2ee.pairing.E2eePairingLinks
 import app.lody.android.e2ee.pairing.QrCodeMatrix
@@ -128,6 +130,10 @@ class E2eeDeepLinkAndRedactionTest {
             assertNull("Expected rejection for $bad", E2eeInviteLinks.parse(bad))
         }
 
+        // Plain `#s=` links carry no member offer and need no web handoff.
+        assertNull(p3.memberOffer)
+        assertFalse(p3.toPendingInvite().requiresWebJoin)
+
         val sanitized = E2eeInviteLinks.redactForLog(url1)
         assertFalse(sanitized.contains(secret))
         assertTrue(sanitized.contains("<redacted>"))
@@ -206,5 +212,76 @@ class E2eeDeepLinkAndRedactionTest {
             "AndroidManifest.xml must accept lody://e2ee deep links",
             manifest.contains("""android:host="e2ee""""),
         )
+    }
+
+    @Test
+    fun webMemberOfferInviteLinksKeepTheFullHttpsUrlForWebHandoff() {
+        // Web generates `/join/<token>#e2ee=<offer>&s=<secret>` (e2ee-member-offer.ts).
+        val secret = "memberSecret_0123456789"
+        val offer = "AaBbCc-_memberOffer42"
+        val web = "https://lody.ai/join/tok_55#e2ee=$offer&s=$secret"
+        val parsed = E2eeInviteLinks.parse(web)!!
+        assertEquals("tok_55", parsed.inviteId)
+        assertEquals(offer, parsed.memberOffer)
+        assertEquals(secret, parsed.secret)
+        // The opaque member offer is not JSON and must not be fed to the JSON offer path.
+        assertNull(parsed.offerJson)
+        // The handoff URL is the original link, fragment included, so web can finish the join.
+        assertEquals(web, parsed.webUrl)
+
+        val pending = parsed.toPendingInvite()
+        assertTrue(pending.requiresWebJoin)
+        assertEquals(web, pending.webUrl)
+        assertEquals(offer, pending.memberOffer)
+        for (text in listOf(parsed.toString(), pending.toString())) {
+            assertFalse(text, text.contains(secret))
+            assertFalse(text, text.contains(offer))
+            assertFalse(text, text.contains("#e2ee"))
+        }
+
+        // Slugged web links and param order are accepted too.
+        val slugged = E2eeInviteLinks.parse("https://lody.ai/acme/join/tok_56#s=$secret&e2ee=$offer")!!
+        assertEquals(offer, slugged.memberOffer)
+        assertEquals("https://lody.ai/acme/join/tok_56#s=$secret&e2ee=$offer", slugged.webUrl)
+
+        // A custom-scheme member offer maps to the canonical HTTPS join URL, never back to lody://.
+        val custom = E2eeInviteLinks.parse("lody://join/tok_57#e2ee=$offer&s=$secret")!!
+        assertEquals("https://lody.ai/join/tok_57#e2ee=$offer&s=$secret", custom.webUrl)
+        assertTrue(custom.toPendingInvite().requiresWebJoin)
+
+        // A member offer without the secret is still rejected (fails closed).
+        assertNull(E2eeInviteLinks.parse("https://lody.ai/join/tok_58#e2ee=$offer"))
+    }
+
+    @Test
+    fun pendingInviteSurvivesSignInTeardownButNotLeavingAnAccount() {
+        val store = E2eeSessionStore(WorkspaceModePins())
+        store.receivePendingInvite(E2eeInviteLinks.parse("https://lody.ai/join/tok_60#e2ee=offer&s=sec")!!.toPendingInvite())
+        // Signed out -> signed in: the invite the user opened while signed out stays.
+        store.clearAll(preservePendingInvite = true)
+        assertEquals("tok_60", store.pendingInvite.value?.inviteId)
+        assertEquals("https://lody.ai/join/tok_60#e2ee=offer&s=sec", store.pendingInvite.value?.webUrl)
+        // Sign-out or account switch away drops it.
+        store.clearAll()
+        assertNull(store.pendingInvite.value)
+    }
+
+    @Test
+    fun webHandoffNeverResolvesBackToLody() {
+        val self = "app.lody.android"
+        assertEquals(
+            "com.android.chrome",
+            InviteWebHandoff.selectBrowser(self, defaultBrowser = "com.android.chrome", candidates = listOf(self, "org.mozilla.firefox", "com.android.chrome")),
+        )
+        // Lody itself (verified App Link) or the system resolver is never the target.
+        assertEquals(
+            "org.mozilla.firefox",
+            InviteWebHandoff.selectBrowser(self, defaultBrowser = self, candidates = listOf(self, "org.mozilla.firefox")),
+        )
+        assertEquals(
+            "org.mozilla.firefox",
+            InviteWebHandoff.selectBrowser(self, defaultBrowser = "android", candidates = listOf("org.mozilla.firefox")),
+        )
+        assertNull(InviteWebHandoff.selectBrowser(self, defaultBrowser = self, candidates = listOf(self)))
     }
 }

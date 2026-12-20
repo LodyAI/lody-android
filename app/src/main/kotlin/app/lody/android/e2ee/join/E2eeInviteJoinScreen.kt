@@ -23,11 +23,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -91,6 +94,15 @@ sealed interface E2eeInviteJoinStep {
     ) : E2eeInviteJoinStep {
         override fun toString(): String = "Failed(code=$code)"
     }
+
+    /**
+     * Android cannot finish this join (web member offers need a member-join submit path the
+     * locked SDK lacks, or the native attempt failed): hand the full HTTPS link to the browser.
+     * [webUrl] carries the invite secret in its fragment, so [toString] never prints it.
+     */
+    data class WebJoinRequired(val webUrl: String) : E2eeInviteJoinStep {
+        override fun toString(): String = "WebJoinRequired(webUrl=<redacted>)"
+    }
 }
 
 /**
@@ -106,12 +118,13 @@ internal class E2eeInviteJoinController(
     private var currentInvite: E2eePendingInvite? = initialInvite
 
     private val mutableStep = MutableStateFlow<E2eeInviteJoinStep>(
-        E2eeInviteJoinStep.Preview(
-            invite = initialInvite,
-            // Never surface unverified query-string workspaceName/inviter hints as facts.
-            workspaceLabel = null,
-            inviterHint = null,
-        ),
+        initialInvite.webUrl?.takeIf { initialInvite.requiresWebJoin }?.let { E2eeInviteJoinStep.WebJoinRequired(it) }
+            ?: E2eeInviteJoinStep.Preview(
+                invite = initialInvite,
+                // Never surface unverified query-string workspaceName/inviter hints as facts.
+                workspaceLabel = null,
+                inviterHint = null,
+            ),
     )
     val step: StateFlow<E2eeInviteJoinStep> = mutableStep.asStateFlow()
 
@@ -121,10 +134,12 @@ internal class E2eeInviteJoinController(
 
     suspend fun submitJoinRequest() {
         val invite = currentInvite ?: return
-        if (mutableStep.value is E2eeInviteJoinStep.Submitting) return
+        val current = mutableStep.value
+        if (current is E2eeInviteJoinStep.Submitting || current is E2eeInviteJoinStep.WebJoinRequired) return
         val gateway = store.commandGateway
         if (gateway == null) {
-            mutableStep.value = E2eeInviteJoinStep.Failed("e2ee_runtime_unavailable")
+            mutableStep.value = invite.webUrl?.let { E2eeInviteJoinStep.WebJoinRequired(it) }
+                ?: E2eeInviteJoinStep.Failed("e2ee_runtime_unavailable")
             return
         }
         mutableStep.value = E2eeInviteJoinStep.Submitting
@@ -144,10 +159,12 @@ internal class E2eeInviteJoinController(
             throw cancelled
         } catch (error: Throwable) {
             val code = if (error is E2eeCommandFailure) error.code else "invite_accept_failed"
-            mutableStep.value = E2eeInviteJoinStep.Failed(
-                code = code,
-                sanitizedMessage = E2eeRedaction.sanitize(error.message),
-            )
+            // Retrying the same native path cannot succeed; web can still finish the join.
+            mutableStep.value = invite.webUrl?.let { E2eeInviteJoinStep.WebJoinRequired(it) }
+                ?: E2eeInviteJoinStep.Failed(
+                    code = code,
+                    sanitizedMessage = E2eeRedaction.sanitize(error.message),
+                )
         }
     }
 
@@ -172,9 +189,13 @@ internal fun E2eeInviteJoinScreen(
     onBusyChange: (Boolean) -> Unit = {},
     onClose: () -> Unit,
     onOpenWorkspace: (workspaceId: String) -> Unit = { onClose() },
+    onOpenInWeb: ((url: String) -> Boolean)? = null,
 ) {
     val colors = LodyTheme.colors
     val tasks = rememberCoroutineScope()
+    val context = LocalContext.current
+    val openInWeb = onOpenInWeb ?: { url -> InviteWebHandoff.open(context, url) }
+    var webOpenFailed by remember { mutableStateOf(false) }
 
     E2eeSecureWindowEffect()
     val controller = remember(store, invite.inviteId) {
@@ -405,6 +426,58 @@ internal fun E2eeInviteJoinScreen(
                             text = stringResource(R.string.e2ee_invite_open_workspace),
                             onClick = { onOpenWorkspace(current.workspaceId) },
                             modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    is E2eeInviteJoinStep.WebJoinRequired -> {
+                        Box(
+                            modifier = Modifier
+                                .size(JoinHeroBadgeSize)
+                                .clip(CircleShape)
+                                .background(colors.accentSubtle),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = LodyIcons.ExternalLink,
+                                contentDescription = null,
+                                tint = colors.accentOnSubtle,
+                                modifier = Modifier.size(LodyIconSize.xl),
+                            )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+                            modifier = Modifier.testTag("e2ee-invite-web-required"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.e2ee_invite_web_title),
+                                style = LodyTheme.typography.title,
+                                color = colors.textPrimary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            Text(
+                                text = stringResource(R.string.e2ee_invite_web_message),
+                                style = LodyTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        if (webOpenFailed) {
+                            LodyFormNotice(
+                                lines = listOf(stringResource(R.string.e2ee_invite_web_open_failed)),
+                                tone = LodyNoticeTone.Danger,
+                            )
+                        }
+                        LodyGlassCapsuleButton(
+                            text = stringResource(R.string.e2ee_invite_open_web),
+                            onClick = {
+                                webOpenFailed = !openInWeb(current.webUrl)
+                                if (!webOpenFailed) onClose()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("e2ee-invite-open-web"),
                         )
                     }
 

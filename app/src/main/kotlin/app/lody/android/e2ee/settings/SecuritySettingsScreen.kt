@@ -192,6 +192,14 @@ internal fun SecuritySettingsScreen(
         }
     }
 
+    // Last loaded rows keep a list visible while a revoke/removal is in flight.
+    var lastDevices by remember(stateHolder) { mutableStateOf<List<E2eeDeviceInfo>?>(null) }
+    var lastMembers by remember(stateHolder) { mutableStateOf<List<E2eeMemberSecurityInfo>?>(null) }
+    LaunchedEffect(devicesState) { (devicesState as? E2eeDevicesState.Ready)?.let { lastDevices = it.devices } }
+    LaunchedEffect(membersState) { (membersState as? E2eeMembersSecurityState.Ready)?.let { lastMembers = it.members } }
+    val runtimeUnavailable = SecurityDataContent.isRuntimeUnavailable(devicesState, membersState, approvalState)
+    val retry: () -> Unit = { tasks.launch { stateHolder.refreshAll() } }
+
     val busy = stateHolder.actionBusy ||
         devicesState is E2eeDevicesState.Loading ||
         devicesState is E2eeDevicesState.Revoking ||
@@ -225,7 +233,7 @@ internal fun SecuritySettingsScreen(
                 item(key = "progress") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             }
 
-            stateHolder.errorCode?.let { code ->
+            stateHolder.errorCode?.takeUnless { runtimeUnavailable }?.let { code ->
                 item(key = "error") {
                     LodyFormNotice(
                         lines = listOf(e2eeErrorMessage(code)),
@@ -256,14 +264,16 @@ internal fun SecuritySettingsScreen(
                                 Text(epochLabel, style = LodyTheme.typography.footnote, color = colors.textSecondary)
                             }
                         }
-                        LodyFormDivider()
-                        LodyFormActionRow(
-                            title = stringResource(R.string.e2ee_security_rotate_epoch),
-                            icon = LodyIcons.Refresh,
-                            enabled = !busy,
-                            onClick = { confirmRotate = true },
-                            modifier = Modifier.testTag("security-rotate-epoch"),
-                        )
+                        if (!runtimeUnavailable) {
+                            LodyFormDivider()
+                            LodyFormActionRow(
+                                title = stringResource(R.string.e2ee_security_rotate_epoch),
+                                icon = LodyIcons.Refresh,
+                                enabled = !busy,
+                                onClick = { confirmRotate = true },
+                                modifier = Modifier.testTag("security-rotate-epoch"),
+                            )
+                        }
                         LodyFormDivider()
                         LodyFormActionRow(
                             title = stringResource(R.string.e2ee_recovery_vault_title),
@@ -278,7 +288,7 @@ internal fun SecuritySettingsScreen(
                             chevron = true,
                             onClick = onOpenMachineOffers,
                         )
-                        if (onApproveNewDevice != null) {
+                        if (onApproveNewDevice != null && !runtimeUnavailable) {
                             LodyFormDivider()
                             LodyFormActionRow(
                                 title = stringResource(R.string.e2ee_security_approve_new_device),
@@ -290,6 +300,13 @@ internal fun SecuritySettingsScreen(
                         }
                     }
                 }
+            }
+
+            if (runtimeUnavailable) {
+                // Default build: the E2EE runtime is off. Say so instead of empty device/member/
+                // approval lists, which would read as "no lost device, no stranger".
+                item(key = "unavailable") { SecurityUnavailableCard() }
+                return@LazyColumn
             }
 
             item(key = "safety-number") {
@@ -306,8 +323,9 @@ internal fun SecuritySettingsScreen(
 
             item(key = "approvals") {
                 PendingApprovalsSection(
-                    state = approvalState,
+                    content = SecurityDataContent.approvals(approvalState),
                     busy = busy,
+                    onRetry = retry,
                     onApprove = { req -> approvalTarget = req to true },
                     onReject = { req -> approvalTarget = req to false },
                 )
@@ -315,8 +333,9 @@ internal fun SecuritySettingsScreen(
 
             item(key = "devices") {
                 DevicesSection(
-                    state = devicesState,
+                    content = SecurityDataContent.devices(devicesState, lastDevices),
                     busy = busy,
+                    onRetry = retry,
                     onRevoke = { device, all -> stateHolder.requestDeviceRevoke(device, all) },
                 )
             }
@@ -332,8 +351,9 @@ internal fun SecuritySettingsScreen(
 
             item(key = "members") {
                 MembersSecuritySection(
-                    state = membersState,
+                    content = SecurityDataContent.members(membersState, lastMembers),
                     busy = busy,
+                    onRetry = retry,
                     onRemoveMember = { memberToRemove = it },
                 )
             }
@@ -689,21 +709,19 @@ private fun SafetyNumberCompareSheet(
 
 @Composable
 private fun PendingApprovalsSection(
-    state: E2eeApprovalState,
+    content: SecuritySectionContent<E2eePendingJoinRequest>,
     busy: Boolean,
+    onRetry: () -> Unit,
     onApprove: (E2eePendingJoinRequest) -> Unit,
     onReject: (E2eePendingJoinRequest) -> Unit,
 ) {
     val colors = LodyTheme.colors
-    val requests = when (state) {
-        is E2eeApprovalState.Ready -> state.requests
-        is E2eeApprovalState.Submitting -> state.requests
-        is E2eeApprovalState.Failed -> state.requests
-        else -> emptyList()
-    }
     Column(Modifier.padding(horizontal = LodyLayout.screenPaddingX)) {
         LodyFormSection(header = stringResource(R.string.e2ee_security_approvals_header)) {
-            if (requests.isEmpty()) {
+            val requests = (content as? SecuritySectionContent.Loaded)?.rows
+            if (requests == null) {
+                SecuritySectionStatus(content, busy, onRetry, failedTag = "security-approvals-failed")
+            } else if (requests.isEmpty()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md)) {
                     Text(
                         stringResource(R.string.e2ee_security_approvals_empty),
@@ -747,15 +765,18 @@ private fun PendingApprovalsSection(
 
 @Composable
 private fun DevicesSection(
-    state: E2eeDevicesState,
+    content: SecuritySectionContent<E2eeDeviceInfo>,
     busy: Boolean,
+    onRetry: () -> Unit,
     onRevoke: (E2eeDeviceInfo, List<E2eeDeviceInfo>) -> Unit,
 ) {
     val colors = LodyTheme.colors
-    val devices = (state as? E2eeDevicesState.Ready)?.devices.orEmpty()
     Column(Modifier.padding(horizontal = LodyLayout.screenPaddingX)) {
         LodyFormSection(header = stringResource(R.string.e2ee_security_devices_header)) {
-            if (devices.isEmpty()) {
+            val devices = (content as? SecuritySectionContent.Loaded)?.rows
+            if (devices == null) {
+                SecuritySectionStatus(content, busy, onRetry, failedTag = "security-devices-failed")
+            } else if (devices.isEmpty()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md)) {
                     Text(
                         stringResource(R.string.e2ee_security_devices_empty),
@@ -932,15 +953,18 @@ private fun InviteLinkSheet(
 
 @Composable
 private fun MembersSecuritySection(
-    state: E2eeMembersSecurityState,
+    content: SecuritySectionContent<E2eeMemberSecurityInfo>,
     busy: Boolean,
+    onRetry: () -> Unit,
     onRemoveMember: (E2eeMemberSecurityInfo) -> Unit,
 ) {
     val colors = LodyTheme.colors
-    val members = (state as? E2eeMembersSecurityState.Ready)?.members.orEmpty()
     Column(Modifier.padding(horizontal = LodyLayout.screenPaddingX)) {
         LodyFormSection(header = stringResource(R.string.workspace_members_title)) {
-            if (members.isEmpty()) {
+            val members = (content as? SecuritySectionContent.Loaded)?.rows
+            if (members == null) {
+                SecuritySectionStatus(content, busy, onRetry, failedTag = "security-members-failed")
+            } else if (members.isEmpty()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md)) {
                     Text(
                         stringResource(R.string.e2ee_security_members_empty),
@@ -984,6 +1008,75 @@ private fun MembersSecuritySection(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SecurityUnavailableCard() {
+    val colors = LodyTheme.colors
+    Column(Modifier.padding(horizontal = LodyLayout.screenPaddingX).testTag("security-unavailable")) {
+        LodyFormSection {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
+                horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+            ) {
+                Icon(LodyIcons.Info, null, Modifier.size(LodyIconSize.md), tint = colors.warningDefault)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
+                    Text(
+                        stringResource(R.string.e2ee_security_unavailable_title),
+                        style = LodyTheme.typography.bodyEmphasis,
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        stringResource(R.string.e2ee_security_unavailable_message),
+                        style = LodyTheme.typography.footnote,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A list that has not loaded: loading text, or a retryable error. Never the empty-list copy. */
+@Composable
+private fun SecuritySectionStatus(
+    content: SecuritySectionContent<*>,
+    busy: Boolean,
+    onRetry: () -> Unit,
+    failedTag: String,
+) {
+    val colors = LodyTheme.colors
+    if (content is SecuritySectionContent.Failed) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md).testTag(failedTag),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+        ) {
+            Icon(LodyIcons.StateFailed, null, Modifier.size(LodyIconSize.md), tint = colors.dangerDefault)
+            Text(
+                stringResource(R.string.e2ee_security_section_failed),
+                style = LodyTheme.typography.footnote,
+                color = colors.textSecondary,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        LodyFormDivider()
+        LodyFormActionRow(
+            title = stringResource(R.string.e2ee_gate_action_retry),
+            icon = LodyIcons.Refresh,
+            enabled = !busy,
+            onClick = onRetry,
+            modifier = Modifier.testTag("security-section-retry"),
+        )
+    } else {
+        Row(Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md)) {
+            Text(
+                stringResource(R.string.e2ee_security_section_loading),
+                style = LodyTheme.typography.footnote,
+                color = colors.textSecondary,
+            )
         }
     }
 }

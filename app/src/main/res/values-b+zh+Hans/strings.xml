@@ -1916,7 +1916,6 @@
     <string name="live_activity_action_reject">拒绝</string>
     <string name="live_activity_completed_title">已完成 · %1$d 条未读</string>
     <string name="live_activity_more_count">还有 %1$d 项</string>
-    <string name="preferences_sealed_lock_screen">在锁屏上显示加密通知内容</string>
     <string name="e2ee_continue">继续</string>
     <string name="e2ee_copied">已复制</string>
     <string name="e2ee_copy">复制</string>
@@ -2437,5 +2436,13 @@
     <string name="e2ee_machines_offer_unavailable">当前应用版本暂不支持批准机器授权请求，请在 Lody 桌面端或网页端授权此机器。</string>
     <string name="e2ee_machines_offer_decline_unavailable">当前应用版本无法拒绝此机器请求，请在 Lody 桌面端或网页端拒绝。</string>
     <string name="e2ee_invite_workspace_id_label">工作区 ID</string>
+    <string name="e2ee_invite_web_title">在 Lody 网页版继续</string>
+    <string name="e2ee_invite_web_message">Android 暂不支持通过邀请链接加入加密工作区。请在浏览器中打开此邀请，在 Lody 网页版完成加入。</string>
+    <string name="e2ee_invite_open_web">在网页中打开</string>
+    <string name="e2ee_invite_web_open_failed">没有可打开此邀请的浏览器。</string>
+    <string name="e2ee_security_unavailable_title">Android 暂不支持</string>
+    <string name="e2ee_security_unavailable_message">此 Android 版本暂不支持安全与加密管理。请使用 Lody 桌面版或网页版查看设备、成员和待处理的审批。</string>
+    <string name="e2ee_security_section_loading">正在加载…</string>
+    <string name="e2ee_security_section_failed">无法加载此列表，请重试。</string>
     <string name="e2ee_unlock_to_start_chat">请先解锁工作区后再发起对话</string>
 </resources>

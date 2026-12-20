@@ -11,6 +11,11 @@ import java.util.Base64
 /**
  * In-memory parsed E2EE workspace invitation from `lody://...#s=` or `https://lody.ai/...#s=`.
  * Never persisted to disk or `SavedStateHandle`; [toString] strictly redacts secret material.
+ *
+ * [memberOffer] is web's opaque member offer (`#e2ee=<offer>&s=<secret>`, `e2ee-member-offer.ts`).
+ * The locked SDK has no native member-join submit path, so such invites hand off to [webUrl]: the
+ * original HTTPS link with its fragment, or the canonical `https://lody.ai/join/<id>#...` for a
+ * custom-scheme link.
  */
 data class E2eeParsedInviteLink(
     val workspaceId: String?,
@@ -20,6 +25,8 @@ data class E2eeParsedInviteLink(
     val secret: String,
     val workspaceNameHint: String? = null,
     val inviterHint: String? = null,
+    val memberOffer: String? = null,
+    val webUrl: String? = null,
 ) {
     /**
      * The workspace id to accept into. A slug is untrusted link text and is never used as an id:
@@ -37,10 +44,12 @@ data class E2eeParsedInviteLink(
         inviteId = inviteId,
         offerJson = offerJson,
         secret = secret,
+        memberOffer = memberOffer,
+        webUrl = webUrl,
     )
 
     override fun toString(): String =
-        "E2eeParsedInviteLink(workspaceId=$workspaceId, workspaceSlug=$workspaceSlug, inviteId=$inviteId, hasOffer=${offerJson != null}, hasSecret=true)"
+        "E2eeParsedInviteLink(workspaceId=$workspaceId, workspaceSlug=$workspaceSlug, inviteId=$inviteId, hasOffer=${offerJson != null}, hasMemberOffer=${memberOffer != null}, hasWebUrl=${webUrl != null}, hasSecret=true)"
 }
 
 /**
@@ -56,6 +65,7 @@ data class E2eeParsedInviteLink(
  * - `https://lody.ai/join/<inviteId>#s=<secret>`
  * - `https://lody.ai/<workspaceSlug>/invite/<inviteId>#s=<secret>`
  * - `https://lody.ai/<workspaceSlug>/join/<inviteId>#s=<secret>`
+ * - any of the `invite`/`join` forms with web's member offer: `#e2ee=<offer>&s=<secret>`
  */
 object E2eeInviteLinks {
     private const val MAX_LENGTH = 8192
@@ -98,6 +108,7 @@ object E2eeInviteLinks {
             ?: fragmentParams["secret"]?.takeIf { it.isNotBlank() }
             ?: return null
 
+        val memberOffer = fragmentParams["e2ee"]?.takeIf { it.isNotBlank() }
         val queryParams = parseKeyValues(uri.rawQuery)
         var offerJson = (fragmentParams["offer"] ?: fragmentParams["o"] ?: queryParams["offer"])
             ?.takeIf { it.isNotBlank() }
@@ -188,6 +199,13 @@ object E2eeInviteLinks {
         }
 
         val resolvedInviteId = inviteId ?: return null
+        // Web finishes what Android cannot: keep the whole HTTPS link (fragment included) so the
+        // browser receives the same offer and secret. Never hand off a custom-scheme URL.
+        val webUrl = when {
+            isHttpsLody -> raw
+            memberOffer != null -> "https://lody.ai/join/$resolvedInviteId#$rawFragment"
+            else -> null
+        }
         // Ignore unverified query-string workspaceName/name/inviter/from hints to prevent spoofing.
         return E2eeParsedInviteLink(
             workspaceId = workspaceId,
@@ -197,6 +215,8 @@ object E2eeInviteLinks {
             secret = secret,
             workspaceNameHint = null,
             inviterHint = null,
+            memberOffer = memberOffer,
+            webUrl = webUrl,
         )
     }
 

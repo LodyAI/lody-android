@@ -67,15 +67,23 @@ data class E2eeWorkspaceState(
     val isReady: Boolean get() = kind.isReady
 }
 
-/** In-memory pending invite payload from `#s=` deep links; never persisted to disk, redacted in logs. */
+/**
+ * In-memory pending invite payload from `#s=` deep links; never persisted to disk, redacted in logs.
+ * [memberOffer] is web's `#e2ee=` member offer; [webUrl] the HTTPS link to hand off to the browser.
+ */
 data class E2eePendingInvite(
     val workspaceId: String?,
     val inviteId: String,
     val offerJson: String?,
     val secret: String?,
+    val memberOffer: String? = null,
+    val webUrl: String? = null,
 ) {
+    /** Web member offers need a member-join submit path the locked SDK lacks: finish them on web. */
+    val requiresWebJoin: Boolean get() = memberOffer != null
+
     override fun toString(): String =
-        "E2eePendingInvite(workspaceId=$workspaceId, inviteId=$inviteId, hasOffer=${offerJson != null}, hasSecret=${secret != null})"
+        "E2eePendingInvite(workspaceId=$workspaceId, inviteId=$inviteId, hasOffer=${offerJson != null}, hasMemberOffer=${memberOffer != null}, hasWebUrl=${webUrl != null}, hasSecret=${secret != null})"
 }
 
 /** In-memory pending pairing code from `lody://pair/...`; never persisted to disk, redacted in logs. */
@@ -434,7 +442,11 @@ internal class E2eeSessionStore(
     }
 
     fun receivePendingInvite(workspaceId: String?, inviteId: String, offerJson: String?, secret: String?) {
-        mutablePendingInvite.value = E2eePendingInvite(workspaceId, inviteId, offerJson, secret)
+        receivePendingInvite(E2eePendingInvite(workspaceId, inviteId, offerJson, secret))
+    }
+
+    fun receivePendingInvite(invite: E2eePendingInvite) {
+        mutablePendingInvite.value = invite
     }
 
     fun consumePendingInvite(): E2eePendingInvite? {
@@ -859,10 +871,14 @@ internal class E2eeSessionStore(
         }
     }
 
-    fun clearAll() {
+    /**
+     * Account teardown. [preservePendingInvite] keeps an invite opened while signed out across the
+     * signed-out -> signed-in transition; leaving a signed-in account always drops it.
+     */
+    fun clearAll(preservePendingInvite: Boolean = false) {
         attachmentTokens.clear()
         mutableStates.value = emptyMap()
-        mutablePendingInvite.value = null
+        if (!preservePendingInvite) mutablePendingInvite.value = null
         mutablePendingPairing.value = null
         mutablePendingUnlockWorkspaceId.value = null
         mutablePairingState.value = E2eePairingState.Idle

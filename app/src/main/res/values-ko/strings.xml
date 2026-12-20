@@ -1894,7 +1894,6 @@
     <string name="live_activity_action_reject">거부</string>
     <string name="live_activity_completed_title">완료 · 안 읽음 %1$d건</string>
     <string name="live_activity_more_count">외 %1$d개</string>
-    <string name="preferences_sealed_lock_screen">잠금 화면에 암호화된 알림 내용 표시</string>
     <string name="e2ee_continue">계속</string>
     <string name="e2ee_copied">복사됨</string>
     <string name="e2ee_copy">복사</string>
@@ -2415,5 +2414,13 @@
     <string name="e2ee_machines_offer_unavailable">이 앱 버전에서는 아직 머신 승인 요청을 처리할 수 없습니다. Lody 데스크톱 또는 웹에서 이 머신을 승인해 주세요.</string>
     <string name="e2ee_machines_offer_decline_unavailable">이 앱 버전에서는 이 머신 요청을 거부할 수 없습니다. Lody 데스크톱 또는 웹에서 거부해 주세요.</string>
     <string name="e2ee_invite_workspace_id_label">워크스페이스 ID</string>
+    <string name="e2ee_invite_web_title">Lody 웹에서 계속</string>
+    <string name="e2ee_invite_web_message">초대 링크로 암호화된 워크스페이스에 참여하는 기능은 Android에서 아직 지원되지 않습니다. 브라우저에서 이 초대를 열어 Lody 웹에서 참여를 완료하세요.</string>
+    <string name="e2ee_invite_open_web">웹에서 열기</string>
+    <string name="e2ee_invite_web_open_failed">이 초대를 열 수 있는 브라우저가 없습니다.</string>
+    <string name="e2ee_security_unavailable_title">Android에서 아직 지원되지 않음</string>
+    <string name="e2ee_security_unavailable_message">이 Android 빌드에서는 보안 및 암호화 관리를 아직 사용할 수 없습니다. 기기, 멤버, 대기 중인 승인은 Lody 데스크톱 또는 Lody 웹에서 확인하세요.</string>
+    <string name="e2ee_security_section_loading">불러오는 중…</string>
+    <string name="e2ee_security_section_failed">이 목록을 불러올 수 없습니다. 다시 시도하세요.</string>
     <string name="e2ee_unlock_to_start_chat">채팅을 시작하려면 잠금을 해제하세요</string>
 </resources>

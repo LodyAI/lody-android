@@ -1894,7 +1894,6 @@
     <string name="live_activity_action_reject">拒絕</string>
     <string name="live_activity_completed_title">已完成 · %1$d 則未讀</string>
     <string name="live_activity_more_count">還有 %1$d 項</string>
-    <string name="preferences_sealed_lock_screen">在鎖定畫面顯示加密通知內容</string>
     <string name="e2ee_continue">繼續</string>
     <string name="e2ee_copied">已複製</string>
     <string name="e2ee_copy">複製</string>
@@ -2415,5 +2414,13 @@
     <string name="e2ee_machines_offer_unavailable">目前應用程式版本暫不支援批准機器授權請求，請在 Lody 桌面版或網頁版授權此機器。</string>
     <string name="e2ee_machines_offer_decline_unavailable">目前應用程式版本無法拒絕此機器請求，請在 Lody 桌面版或網頁版拒絕。</string>
     <string name="e2ee_invite_workspace_id_label">工作區 ID</string>
+    <string name="e2ee_invite_web_title">在 Lody 網頁版繼續</string>
+    <string name="e2ee_invite_web_message">Android 暫不支援透過邀請連結加入加密工作區。請在瀏覽器中開啟此邀請，在 Lody 網頁版完成加入。</string>
+    <string name="e2ee_invite_open_web">在網頁中開啟</string>
+    <string name="e2ee_invite_web_open_failed">沒有可開啟此邀請的瀏覽器。</string>
+    <string name="e2ee_security_unavailable_title">Android 暫不支援</string>
+    <string name="e2ee_security_unavailable_message">此 Android 版本暫不支援安全與加密管理。請使用 Lody 桌面版或網頁版檢視裝置、成員和待處理的審核。</string>
+    <string name="e2ee_security_section_loading">正在載入…</string>
+    <string name="e2ee_security_section_failed">無法載入此列表，請重試。</string>
     <string name="e2ee_unlock_to_start_chat">請先解鎖工作區後再開始對話</string>
 </resources>

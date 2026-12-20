@@ -8,7 +8,7 @@ internal data class SealedDisplay(
     val body: String,
     val route: String?,
     val decrypted: Boolean,
-    /** Generic text for the lock screen when the user hides content there. */
+    /** Generic text for secure lock screens that hide sensitive content (Android system setting). */
     val publicTitle: String,
     val publicBody: String,
 )
@@ -34,3 +34,11 @@ internal fun resolveSealedPush(data: Map<String, String>, accountId: String?, ke
     }
     return fallback()
 }
+
+/**
+ * The public (lock-screen) version for a sealed notification: decrypted text is always posted
+ * `VISIBILITY_PRIVATE` with the relay's generic text, so Android's own lock-screen privacy setting
+ * decides whether it appears. The generic fallback is already public, so it needs none.
+ */
+internal fun SealedDisplay.lockScreenPublicVersion(): Pair<String, String>? =
+    if (decrypted) publicTitle to publicBody else null

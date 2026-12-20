@@ -2011,7 +2011,6 @@
     <string name="live_activity_action_reject">Отклонить</string>
     <string name="live_activity_completed_title">Завершено · непрочитанных: %1$d</string>
     <string name="live_activity_more_count">Ещё %1$d</string>
-    <string name="preferences_sealed_lock_screen">Показывать содержимое зашифрованных уведомлений на экране блокировки</string>
     <string name="e2ee_continue">Продолжить</string>
     <string name="e2ee_copied">Скопировано</string>
     <string name="e2ee_copy">Копировать</string>
@@ -2535,5 +2534,13 @@
     <string name="e2ee_machines_offer_unavailable">Одобрение запросов машин пока недоступно в этой версии приложения. Авторизуйте эту машину в Lody Desktop или Web.</string>
     <string name="e2ee_machines_offer_decline_unavailable">В этой версии приложения нельзя отклонить запрос этой машины. Отклоните его в Lody Desktop или Web.</string>
     <string name="e2ee_invite_workspace_id_label">ID рабочего пространства</string>
+    <string name="e2ee_invite_web_title">Продолжить в Lody Web</string>
+    <string name="e2ee_invite_web_message">Присоединение к зашифрованному рабочему пространству по ссылке-приглашению пока недоступно на Android. Откройте это приглашение в браузере, чтобы завершить присоединение в Lody Web.</string>
+    <string name="e2ee_invite_open_web">Открыть в браузере</string>
+    <string name="e2ee_invite_web_open_failed">Не найден браузер, который может открыть это приглашение.</string>
+    <string name="e2ee_security_unavailable_title">Пока недоступно на Android</string>
+    <string name="e2ee_security_unavailable_message">Управление безопасностью и шифрованием пока недоступно в этой сборке Android. Просматривайте устройства, участников и ожидающие запросы в Lody Desktop или Lody Web.</string>
+    <string name="e2ee_security_section_loading">Загрузка…</string>
+    <string name="e2ee_security_section_failed">Не удалось загрузить список. Повторите попытку.</string>
     <string name="e2ee_unlock_to_start_chat">Разблокируйте, чтобы начать чат</string>
 </resources>

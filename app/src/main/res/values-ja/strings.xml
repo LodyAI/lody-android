@@ -1894,7 +1894,6 @@
     <string name="live_activity_action_reject">拒否</string>
     <string name="live_activity_completed_title">完了 · 未読 %1$d 件</string>
     <string name="live_activity_more_count">他 %1$d 件</string>
-    <string name="preferences_sealed_lock_screen">暗号化された通知の内容をロック画面に表示</string>
     <string name="e2ee_continue">続行</string>
     <string name="e2ee_copied">コピーしました</string>
     <string name="e2ee_copy">コピー</string>
@@ -2415,5 +2414,13 @@
     <string name="e2ee_machines_offer_unavailable">このアプリバージョンではマシンオファーの承認をまだ利用できません。Lody デスクトップ版または Web 版から承認してください。</string>
     <string name="e2ee_machines_offer_decline_unavailable">このアプリバージョンではこのマシンのリクエストを拒否できません。Lody デスクトップ版または Web 版から拒否してください。</string>
     <string name="e2ee_invite_workspace_id_label">ワークスペース ID</string>
+    <string name="e2ee_invite_web_title">Lody Web で続ける</string>
+    <string name="e2ee_invite_web_message">招待リンクから暗号化ワークスペースに参加する機能は、Android ではまだ利用できません。ブラウザでこの招待を開き、Lody Web で参加を完了してください。</string>
+    <string name="e2ee_invite_open_web">Web で開く</string>
+    <string name="e2ee_invite_web_open_failed">この招待を開けるブラウザがありません。</string>
+    <string name="e2ee_security_unavailable_title">Android ではまだ利用できません</string>
+    <string name="e2ee_security_unavailable_message">この Android ビルドでは、セキュリティと暗号化の管理はまだ利用できません。デバイス、メンバー、保留中の承認は Lody Desktop または Lody Web で確認してください。</string>
+    <string name="e2ee_security_section_loading">読み込み中…</string>
+    <string name="e2ee_security_section_failed">このリストを読み込めませんでした。もう一度お試しください。</string>
     <string name="e2ee_unlock_to_start_chat">チャットを始めるにはワークスペースをロック解除してください</string>
 </resources>
