@@ -1383,25 +1383,25 @@ class HomeActivity : ComponentActivity() {
                             }
                         }
                     } else {
-                        val route = when {
-                            selectedId != null -> selectedId!!
-                            activeE2eeFlow != null -> "e2ee-flow"
-                            activeModal is RegularModal.CreateSession -> "create"
-                            activeModal is RegularModal.CreateWorkspace -> "create-workspace"
-                            else -> "home"
-                        }
+                        // An arriving invite/pairing flow outranks an open chat (see CompactSessionRoute).
+                        val route = CompactSessionRoute.route(
+                            selectedId = selectedId,
+                            e2eeFlowOpen = activeE2eeFlow != null,
+                            creatingSession = activeModal is RegularModal.CreateSession,
+                            creatingWorkspace = activeModal is RegularModal.CreateWorkspace,
+                        )
                         // Telegram's back: the system gesture shrinks the page into a card, a swipe anywhere on
                         // the page drags it; Home stays composed underneath until the page is off screen.
                         val back = rememberBackGesture(
                             enabled = route != "home" && !(route == "e2ee-flow" && e2eeFlowBusy),
-                            pages = { route.takeIf { it != "home" }?.let { it to "home" } },
+                            pages = { CompactSessionRoute.backTarget(route, selectedId)?.let { route to it } },
                             onBack = {
                                 val open = selectedId
-                                if (open != null) {
+                                if (activeE2eeFlow != null) {
+                                    if (!e2eeFlowBusy) activeE2eeFlow = null
+                                } else if (open != null) {
                                     if (draftTab?.id == open) draftTab = null
                                     selectedId = null
-                                } else if (activeE2eeFlow != null) {
-                                    if (!e2eeFlowBusy) activeE2eeFlow = null
                                 } else {
                                     sharedDraft = null
                                     activeModal = null
@@ -1410,7 +1410,7 @@ class HomeActivity : ComponentActivity() {
                         )
                         BackGestureContent(
                             route, back, isRoot = { it == "home" }, modifier = Modifier.fillMaxSize(),
-                            transitionSpec = { pushTransition(popping = targetState == "home") },
+                            transitionSpec = { pushTransition(popping = CompactSessionRoute.isPop(initialState, targetState)) },
                             label = "session-navigation",
                         ) { destination ->
                             val id = destination.takeUnless { it == "create" || it == "create-workspace" || it == "e2ee-flow" || it == "home" }

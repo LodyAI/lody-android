@@ -10,7 +10,7 @@ import java.util.Date
  * and safety numbers are never emitted in logs, error summaries, or exception messages.
  */
 object E2eeRedaction {
-    private val fragmentSecretRegex = Regex("(?i)([#&?])(s|secret|code|offer)=[^&#\\s]+")
+    private val fragmentSecretRegex = Regex("(?i)([#&?])(s|secret|code|offer|e2ee)=[^&#\\s]+")
     private val pairUriRegex = Regex("(?i)lody://pair/[^?#\\s]+")
     private val crockfordCodeRegex = Regex("(?i)\\b[0-9a-hjkmnp-tv-z]{4}(?:[-\\s]?[0-9a-hjkmnp-tv-z]{4}){6}\\b")
     private val safetyDigitsRegex = Regex("\\b\\d{5}(?:\\s+\\d{5})+\\b")

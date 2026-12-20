@@ -249,6 +249,9 @@ class E2eeDeepLinkAndRedactionTest {
         assertEquals("https://lody.ai/join/tok_57#e2ee=$offer&s=$secret", custom.webUrl)
         assertTrue(custom.toPendingInvite().requiresWebJoin)
 
+        // Logs redact web's member offer as well as the secret.
+        assertFalse(E2eeInviteLinks.redactForLog(web).contains(offer))
+
         // A member offer without the secret is still rejected (fails closed).
         assertNull(E2eeInviteLinks.parse("https://lody.ai/join/tok_58#e2ee=$offer"))
     }
