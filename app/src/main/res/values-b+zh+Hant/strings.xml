@@ -2413,6 +2413,7 @@
     <string name="e2ee_pairing_preview_unavailable">目前應用程式版本暫不支援配對驗證預覽，請在 Lody 桌面版或網頁版批准此裝置。</string>
     <string name="e2ee_machines_offer_preview_unavailable">目前應用程式版本暫不支援機器指紋預覽，請在 Lody 桌面版或網頁版授權此機器。</string>
     <string name="e2ee_machines_offer_unavailable">目前應用程式版本暫不支援批准機器授權請求，請在 Lody 桌面版或網頁版授權此機器。</string>
+    <string name="e2ee_machines_offer_decline_unavailable">目前應用程式版本無法拒絕此機器請求，請在 Lody 桌面版或網頁版拒絕。</string>
     <string name="e2ee_invite_workspace_id_label">工作區 ID</string>
     <string name="e2ee_unlock_to_start_chat">請先解鎖工作區後再開始對話</string>
 </resources>

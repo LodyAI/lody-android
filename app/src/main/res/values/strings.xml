@@ -2474,6 +2474,7 @@
     <string name="e2ee_pairing_preview_unavailable">Pairing verification preview is not available in this app version yet. Approve this device from Lody Desktop or Web.</string>
     <string name="e2ee_machines_offer_preview_unavailable">Machine fingerprint preview is not available in this app version yet. Authorize this machine from Lody Desktop or Web.</string>
     <string name="e2ee_machines_offer_unavailable">Approving machine offers is not available in this app version yet. Authorize this machine from Lody Desktop or Web.</string>
+    <string name="e2ee_machines_offer_decline_unavailable">This machine request can’t be declined from this app version. Decline it from Lody Desktop or Web.</string>
     <string name="e2ee_invite_workspace_id_label">Workspace ID</string>
     <string name="e2ee_unlock_to_start_chat">Unlock to start a chat</string>
 </resources>

@@ -2435,6 +2435,7 @@
     <string name="e2ee_pairing_preview_unavailable">当前应用版本暂不支持配对验证预览，请在 Lody 桌面端或网页端批准此设备。</string>
     <string name="e2ee_machines_offer_preview_unavailable">当前应用版本暂不支持机器指纹预览，请在 Lody 桌面端或网页端授权此机器。</string>
     <string name="e2ee_machines_offer_unavailable">当前应用版本暂不支持批准机器授权请求，请在 Lody 桌面端或网页端授权此机器。</string>
+    <string name="e2ee_machines_offer_decline_unavailable">当前应用版本无法拒绝此机器请求，请在 Lody 桌面端或网页端拒绝。</string>
     <string name="e2ee_invite_workspace_id_label">工作区 ID</string>
     <string name="e2ee_unlock_to_start_chat">请先解锁工作区后再发起对话</string>
 </resources>

@@ -1,5 +1,6 @@
 package app.lody.android.e2ee
 
+import app.lody.android.auth.Workspace
 import app.lody.android.e2ee.gate.E2eeRedaction
 import app.lody.android.e2ee.join.E2eeInviteLinks
 import app.lody.android.e2ee.pairing.CrockfordBase32
@@ -99,6 +100,16 @@ class E2eeDeepLinkAndRedactionTest {
         assertEquals("""{"k":1}""", p2.offerJson)
         assertFalse(p2.toString().contains(secret))
         assertFalse(p2.toString().contains("""{"k":1}"""))
+        // A slug is untrusted link text: never substituted as the workspace id.
+        assertNull(p2.workspaceId)
+        assertNull(p2.toPendingInvite().workspaceId)
+        assertNull(p2.resolveWorkspaceId(listOf(Workspace(id = "ws-other", name = "Other", slug = "other-org"))))
+        // Only a known workspace with that exact slug resolves it to its id.
+        val known = listOf(Workspace(id = "ws-acme-id", name = "Acme", slug = "acme-org"))
+        assertEquals("ws-acme-id", p2.resolveWorkspaceId(known))
+        assertEquals("ws-acme-id", p2.toPendingInvite(known).workspaceId)
+        // An explicit workspace id always wins over the slug lookup.
+        assertEquals("ws_9", p1.resolveWorkspaceId(known))
 
         val joinLink = "https://lody.ai/join/inv_88#s=$secret"
         val p3 = E2eeInviteLinks.parse(joinLink)

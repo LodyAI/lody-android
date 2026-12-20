@@ -695,7 +695,12 @@ private fun PendingApprovalsSection(
     onReject: (E2eePendingJoinRequest) -> Unit,
 ) {
     val colors = LodyTheme.colors
-    val requests = (state as? E2eeApprovalState.Ready)?.requests.orEmpty()
+    val requests = when (state) {
+        is E2eeApprovalState.Ready -> state.requests
+        is E2eeApprovalState.Submitting -> state.requests
+        is E2eeApprovalState.Failed -> state.requests
+        else -> emptyList()
+    }
     Column(Modifier.padding(horizontal = LodyLayout.screenPaddingX)) {
         LodyFormSection(header = stringResource(R.string.e2ee_security_approvals_header)) {
             if (requests.isEmpty()) {

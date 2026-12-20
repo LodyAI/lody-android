@@ -276,6 +276,7 @@ internal fun e2eeErrorMessage(code: String?): String {
         "e2ee_machine_fingerprint_missing" -> stringResource(R.string.e2ee_machines_fingerprint_missing)
         "e2ee_machine_offer_preview_unavailable" -> stringResource(R.string.e2ee_machines_offer_preview_unavailable)
         "e2ee_machine_offer_unavailable" -> stringResource(R.string.e2ee_machines_offer_unavailable)
+        "e2ee_machine_offer_id_missing" -> stringResource(R.string.e2ee_machines_offer_decline_unavailable)
         "e2ee_pairing_preview_unavailable" -> stringResource(R.string.e2ee_pairing_preview_unavailable)
         "recovery_file_export_unavailable" -> stringResource(R.string.e2ee_recovery_file_export_unavailable)
         "recovery_file_export_failed" -> stringResource(R.string.e2ee_recovery_file_export_failed)

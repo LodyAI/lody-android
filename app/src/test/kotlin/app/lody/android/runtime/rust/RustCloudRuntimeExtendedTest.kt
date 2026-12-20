@@ -143,9 +143,9 @@ class RustCloudRuntimeExtendedTest {
                 .put("machineId", "machine-1")
                 .put("name", "Studio Mac"),
         )
+        // Already-authorized machines are devices, never pending offers with a Reject action.
         val listedOffers = runtime.listMachineOffers("ws-enc")
-        val macOffer = listedOffers.first { it.machineId == "machine-1" }
-        assertEquals("Studio Mac", macOffer.name)
+        assertTrue(listedOffers.none { it.machineId == "machine-1" })
 
         val policy = runtime.getMachineSharingPolicy("ws-enc")
         assertEquals(4, policy.version)
@@ -307,7 +307,7 @@ class RustCloudRuntimeExtendedTest {
     }
 
     @Test
-    fun decideApprovalRejectPropagatesRevokeFailure() = runTest {
+    fun decideApprovalRejectPropagatesDeclineFailure() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val rustDir = tempFolder.newFolder("rust-repo-reject")
         val custodyDir = tempFolder.newFolder("custody-reject")
@@ -320,7 +320,7 @@ class RustCloudRuntimeExtendedTest {
             isUserUnlocked = { true },
             keyBackend = InMemoryKeyBackend(),
         )
-        val failingNative = FakeExtendedNativeClient(failOnAction = "revoke_device")
+        val failingNative = FakeExtendedNativeClient(failOnAction = "pair_decline")
         val runtime = RustCloudRuntime(
             scope = RuntimeScope("acct-1", "ws-enc"),
             rustDataDir = rustDir,
@@ -337,12 +337,74 @@ class RustCloudRuntimeExtendedTest {
         runtime.start()
         try {
             runtime.decideApproval("ws-enc", "req-99", approve = false, verified = false)
-            fail("Expected E2eeCommandFailure when revoke_device fails")
+            fail("Expected E2eeCommandFailure when pair_decline fails")
         } catch (ex: E2eeCommandFailure) {
             assertEquals("invite_sync_rejected", ex.code)
         }
         val events = runtime.listSecurityEvents("ws-enc")
-        assertFalse("device_rejected must not be recorded when revoke_device fails", events.any { it.kind == "device_rejected" })
+        assertFalse("device_rejected must not be recorded when pair_decline fails", events.any { it.kind == "device_rejected" })
+        assertEquals(listOf("pair_decline"), failingNative.seenActions.filter { it == "pair_decline" || it == "revoke_device" })
+        runtime.stop()
+    }
+
+    @Test
+    fun machineOfferDeclineUsesOfferIdsAndFailsClosedWithoutThem() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val pins = WorkspaceModePins(File(tempFolder.root, "pins-machine.json"))
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
+        val e2eeStore = E2eeSessionStore(pins)
+        val custody = AndroidKeystoreKekCustody(
+            storageDir = tempFolder.newFolder("custody-machine"),
+            storageSuffix = "",
+            isUserUnlocked = { true },
+            keyBackend = InMemoryKeyBackend(),
+        )
+        val fakeNative = FakeExtendedNativeClient()
+        val runtime = RustCloudRuntime(
+            scope = RuntimeScope("acct-1", "ws-enc"),
+            rustDataDir = tempFolder.newFolder("rust-repo-machine"),
+            workspaceModePins = pins,
+            e2eeStore = e2eeStore,
+            kekCustody = custody,
+            passkeyBridge = null,
+            activityTracker = null,
+            authTokenProvider = { "tok" },
+            clientFactory = NativeLodyClientFactory { fakeNative },
+            ioDispatcher = dispatcher,
+        )
+        runtime.start()
+        val ledgerDeviceId = "ab".repeat(32)
+        fakeNative.activeDevicesJson = JSONArray().put(
+            JSONObject().put("deviceId", "cd".repeat(32)).put("machineId", "machine-authorized").put("name", "Old Mac"),
+        )
+        fakeNative.offersJson = JSONArray()
+            .put(JSONObject().put("machineId", "machine-req").put("requestId", "req-m1").put("status", "pending"))
+            .put(JSONObject().put("machineId", "machine-dev").put("deviceId", ledgerDeviceId).put("status", "pending"))
+            .put(JSONObject().put("machineId", "machine-bare").put("status", "pending"))
+            .put(JSONObject().put("machineId", "machine-authorized").put("requestId", "req-old").put("status", "pending"))
+        val offers = runtime.listMachineOffers("ws-enc")
+        assertEquals(listOf("machine-req", "machine-dev", "machine-bare"), offers.map { it.machineId })
+        assertEquals("req-m1", offers[0].requestId)
+        assertEquals(ledgerDeviceId, offers[1].deviceId)
+
+        fakeNative.seenPayloads.clear()
+        runtime.decideMachineOffer("ws-enc", "machine-req", approve = false)
+        assertEquals("pair_decline", fakeNative.seenPayloads.last().first)
+        assertEquals("req-m1", fakeNative.seenPayloads.last().second.optString("requestId"))
+
+        runtime.decideMachineOffer("ws-enc", "machine-dev", approve = false)
+        assertEquals("revoke_device", fakeNative.seenPayloads.last().first)
+        assertEquals(ledgerDeviceId, fakeNative.seenPayloads.last().second.optString("targetDeviceId"))
+
+        val before = fakeNative.seenPayloads.size
+        try {
+            runtime.decideMachineOffer("ws-enc", "machine-bare", approve = false)
+            fail("Expected E2eeCommandFailure(e2ee_machine_offer_id_missing)")
+        } catch (ex: E2eeCommandFailure) {
+            assertEquals("e2ee_machine_offer_id_missing", ex.code)
+        }
+        assertEquals("No command may run without a request or device id", before, fakeNative.seenPayloads.size)
+        assertTrue(fakeNative.seenPayloads.none { it.second.optString("targetDeviceId") == "machine-bare" })
         runtime.stop()
     }
 
@@ -352,6 +414,7 @@ class RustCloudRuntimeExtendedTest {
         var offersJson: JSONArray? = null
         var activeDevicesJson: JSONArray? = null
         val seenActions = mutableListOf<String>()
+        val seenPayloads = mutableListOf<Pair<String, JSONObject>>()
         override fun start(
             authBridge: MobileAuthBridge,
             kekCustody: MobileKekCustodyBridge?,
@@ -378,6 +441,7 @@ class RustCloudRuntimeExtendedTest {
                 throw MobileClientException("invite_sync_rejected", "Simulated invite failure")
             }
             val payload = cmd.optJSONObject("payload") ?: JSONObject()
+            if (action != "get_state") seenPayloads.add(action to payload)
             val data = when (action) {
                 "get_state" -> JSONObject()
                     .put("workspaceId", "ws-enc")

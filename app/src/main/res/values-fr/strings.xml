@@ -2491,6 +2491,7 @@
     <string name="e2ee_pairing_preview_unavailable">L\'aperçu de vérification d\'appairage n\'est pas encore disponible dans cette version. Approuvez cet appareil depuis Lody Desktop ou Web.</string>
     <string name="e2ee_machines_offer_preview_unavailable">L\'aperçu d\'empreinte de la machine n\'est pas encore disponible dans cette version. Autorisez cette machine depuis Lody Desktop ou Web.</string>
     <string name="e2ee_machines_offer_unavailable">L\'approbation des offres de machine n\'est pas encore disponible dans cette version. Autorisez cette machine depuis Lody Desktop ou Web.</string>
+    <string name="e2ee_machines_offer_decline_unavailable">Cette version de l\'app ne peut pas refuser cette demande de machine. Refusez-la depuis Lody Desktop ou Web.</string>
     <string name="e2ee_invite_workspace_id_label">ID de l\'espace de travail</string>
     <string name="e2ee_unlock_to_start_chat">Déverrouillez pour démarrer une discussion</string>
 </resources>

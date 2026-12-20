@@ -4,6 +4,7 @@ import android.app.Application
 import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.E2eeApprovalState
 import app.lody.android.e2ee.E2eeAttachmentToken
+import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eeCommandGateway
 import app.lody.android.e2ee.E2eeCreateVaultRequest
 import app.lody.android.e2ee.E2eeCreateVaultResult
@@ -106,6 +107,34 @@ class SecuritySettingsStateHolderTest {
     }
 
     @Test
+    fun failedApprovalDecisionNeverShowsSuccessAndKeepsRequestForRetry() = runTest {
+        val store = E2eeSessionStore(WorkspaceModePins())
+        val gateway = FakeSecurityGateway()
+        store.commandGateway = gateway
+        val holder = SecuritySettingsStateHolder(store, "ws-1") { gateway }
+        store.refreshPendingApprovals("ws-1")
+        val pending = (store.approvalState.value as E2eeApprovalState.Ready).requests.single()
+
+        for (approve in listOf(true, false)) {
+            gateway.approvalFailure = E2eeCommandFailure("e2ee_pairing_preview_unavailable")
+            holder.dismissNotice()
+            holder.decideApproval(pending, approve = approve, verified = true)
+            assertNull("A failed decision must not report success", holder.statusNotice)
+            assertEquals("e2ee_pairing_preview_unavailable", holder.errorCode)
+            val failed = store.approvalState.value as E2eeApprovalState.Failed
+            assertEquals("The request stays listed so the user can retry", listOf(pending), failed.requests)
+            assertFalse(holder.actionBusy)
+        }
+
+        // Retry succeeds: only now is the rejection reported.
+        gateway.approvalFailure = null
+        holder.decideApproval(pending, approve = false, verified = false)
+        assertEquals(SecuritySettingsNotice.APPROVAL_REJECTED, holder.statusNotice)
+        assertNull(holder.errorCode)
+        assertEquals(listOf(Triple(pending.requestId, false, false)), gateway.decidedApprovals)
+    }
+
+    @Test
     fun inviteLinksRedactSecretsAndClearMemoryOnCopyAndApprovalsAndRotationWork() = runTest {
         val store = E2eeSessionStore(WorkspaceModePins())
         val gateway = FakeSecurityGateway()
@@ -167,6 +196,7 @@ class SecuritySettingsStateHolderTest {
         val revokedInvites = mutableListOf<String>()
         val removedMembers = mutableListOf<String>()
         val decidedApprovals = mutableListOf<Triple<String, Boolean, Boolean>>()
+        var approvalFailure: Throwable? = null
 
         override suspend fun listDevices(workspaceId: String) = devices.toList()
         override suspend fun revokeDevice(workspaceId: String, deviceId: String) {
@@ -174,6 +204,7 @@ class SecuritySettingsStateHolderTest {
         }
         override suspend fun listPendingApprovals(workspaceId: String) = approvals.toList()
         override suspend fun decideApproval(workspaceId: String, requestId: String, approve: Boolean, verified: Boolean) {
+            approvalFailure?.let { throw it }
             decidedApprovals.add(Triple(requestId, approve, verified))
             approvals.removeAll { it.requestId == requestId }
         }

@@ -1,5 +1,6 @@
 package app.lody.android.e2ee.join
 
+import app.lody.android.auth.Workspace
 import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.gate.E2eeRedaction
 import org.json.JSONObject
@@ -20,8 +21,19 @@ data class E2eeParsedInviteLink(
     val workspaceNameHint: String? = null,
     val inviterHint: String? = null,
 ) {
-    fun toPendingInvite(): E2eePendingInvite = E2eePendingInvite(
-        workspaceId = workspaceId ?: workspaceSlug,
+    /**
+     * The workspace id to accept into. A slug is untrusted link text and is never used as an id:
+     * it only resolves through [knownWorkspaces] (slug -> id). Otherwise the id stays `null`, so
+     * `acceptInvite` fails closed with `invalid_invite_workspace`.
+     */
+    fun resolveWorkspaceId(knownWorkspaces: List<Workspace> = emptyList()): String? {
+        workspaceId?.takeIf { it.isNotBlank() }?.let { return it }
+        val slug = workspaceSlug?.takeIf { it.isNotBlank() } ?: return null
+        return knownWorkspaces.singleOrNull { it.slug == slug }?.id
+    }
+
+    fun toPendingInvite(knownWorkspaces: List<Workspace> = emptyList()): E2eePendingInvite = E2eePendingInvite(
+        workspaceId = resolveWorkspaceId(knownWorkspaces),
         inviteId = inviteId,
         offerJson = offerJson,
         secret = secret,

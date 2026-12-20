@@ -118,8 +118,10 @@ class HomeActivity : ComponentActivity() {
         val e2eeStore = (application as LodyApplication).e2eeStore
 
         E2eeInviteLinks.parse(raw)?.let { invite ->
+            // Never substitute the link's slug for a workspace id; resolve it against known workspaces only.
+            val knownWorkspaces = (application as LodyApplication).account.state.value.account?.workspaces.orEmpty()
             e2eeStore.receivePendingInvite(
-                workspaceId = invite.workspaceId ?: invite.workspaceSlug,
+                workspaceId = invite.resolveWorkspaceId(knownWorkspaces),
                 inviteId = invite.inviteId,
                 offerJson = invite.offerJson,
                 secret = invite.secret,
@@ -218,6 +220,7 @@ class HomeActivity : ComponentActivity() {
                 }
                 val user = account.account
                 val pushClick by app.notifications.click.collectAsState()
+                var pushClickRouting by remember { mutableStateOf<Pair<Any, PushClickWorkspaceRouting.Progress>?>(null) }
                 val pendingSessionLink by app.pendingSessionLinks.collectAsState()
                 val e2eeStates by app.e2eeStore.states.collectAsState()
                 val pendingInvite by app.e2eeStore.pendingInvite.collectAsState()
@@ -507,10 +510,22 @@ class HomeActivity : ComponentActivity() {
                     catalog.snapshot,
                     pushWorkspaceE2eeState?.kind,
                 ) {
-                    val target = pushClick ?: return@LaunchedEffect
+                    val target = pushClick ?: run { pushClickRouting = null; return@LaunchedEffect }
                     if (!account.verified) return@LaunchedEffect
                     val workspace = user?.workspaces?.firstOrNull { it.id == target.workspaceId } ?: return@LaunchedEffect
-                    if (catalog.workspace?.id != workspace.id) { app.cloud.select(workspace); return@LaunchedEffect }
+                    val previous = pushClickRouting?.takeIf { it.first == target }?.second
+                    val step = PushClickWorkspaceRouting.step(workspace.id, catalog.workspace?.id, previous)
+                    pushClickRouting = step.progress?.let { target to it }
+                    when (step.action) {
+                        PushClickWorkspaceRouting.Action.SELECT_TARGET -> { app.cloud.select(workspace); return@LaunchedEffect }
+                        PushClickWorkspaceRouting.Action.WAIT -> return@LaunchedEffect
+                        PushClickWorkspaceRouting.Action.ABANDON -> {
+                            // The user switched workspaces themselves; never pull them back to the click's workspace.
+                            app.notifications.consumeClick()
+                            return@LaunchedEffect
+                        }
+                        PushClickWorkspaceRouting.Action.PROCEED -> Unit
+                    }
                     if (workspace.contentMode == WorkspaceContentMode.E2EE &&
                         pushWorkspaceE2eeState?.kind?.allowsContent != true
                     ) {

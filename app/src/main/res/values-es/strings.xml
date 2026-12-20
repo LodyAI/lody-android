@@ -2491,6 +2491,7 @@
     <string name="e2ee_pairing_preview_unavailable">La vista previa de verificación de emparejamiento aún no está disponible en esta versión. Aprueba este dispositivo desde Lody Desktop o Web.</string>
     <string name="e2ee_machines_offer_preview_unavailable">La vista previa de huella de máquina aún no está disponible en esta versión. Autoriza esta máquina desde Lody Desktop o Web.</string>
     <string name="e2ee_machines_offer_unavailable">La aprobación de ofertas de máquina aún no está disponible en esta versión. Autoriza esta máquina desde Lody Desktop o Web.</string>
+    <string name="e2ee_machines_offer_decline_unavailable">Esta versión de la app no puede rechazar esta solicitud de máquina. Recházala desde Lody Desktop o Web.</string>
     <string name="e2ee_invite_workspace_id_label">ID del espacio de trabajo</string>
     <string name="e2ee_unlock_to_start_chat">Desbloquea para iniciar un chat</string>
 </resources>

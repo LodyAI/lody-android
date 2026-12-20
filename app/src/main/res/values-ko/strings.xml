@@ -2413,6 +2413,7 @@
     <string name="e2ee_pairing_preview_unavailable">이 앱 버전에서는 아직 페어링 확인 미리보기를 사용할 수 없습니다. Lody 데스크톱 또는 웹에서 이 기기를 승인해 주세요.</string>
     <string name="e2ee_machines_offer_preview_unavailable">이 앱 버전에서는 아직 머신 지문 미리보기를 사용할 수 없습니다. Lody 데스크톱 또는 웹에서 이 머신을 승인해 주세요.</string>
     <string name="e2ee_machines_offer_unavailable">이 앱 버전에서는 아직 머신 승인 요청을 처리할 수 없습니다. Lody 데스크톱 또는 웹에서 이 머신을 승인해 주세요.</string>
+    <string name="e2ee_machines_offer_decline_unavailable">이 앱 버전에서는 이 머신 요청을 거부할 수 없습니다. Lody 데스크톱 또는 웹에서 거부해 주세요.</string>
     <string name="e2ee_invite_workspace_id_label">워크스페이스 ID</string>
     <string name="e2ee_unlock_to_start_chat">채팅을 시작하려면 잠금을 해제하세요</string>
 </resources>
