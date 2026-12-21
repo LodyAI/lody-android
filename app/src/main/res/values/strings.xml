@@ -1515,7 +1515,7 @@
     <string name="status_section_new">New section</string>
     <string name="status_section_rename">Rename section</string>
     <string name="status_section_delete">Delete section</string>
-    <string name="status_section_delete_message">Its conversations stay pinned and return to Pinned.</string>
+    <string name="status_section_delete_message">Its conversations return to Focus.</string>
     <string name="status_section_name">Section name</string>
     <string name="status_section_actions">Section actions</string>
     <string name="status_section_save">Save</string>

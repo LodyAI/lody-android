@@ -2662,23 +2662,15 @@ private fun rowActions(
     val addToToday = if (!archivedList) onAddToToday?.let { action -> { action(chat) } } else null
     val actions = controls?.actions
     val tier = chat.tier
-    // A row the layout carries under a pinned opener is not pinned itself: its own snooze / settle
-    // metadata decides Settle and Move to Focus there.
-    val carried = tier == app.lody.android.runtime.StatusTier.Pinned && !chat.pinned
-    val status = actions != null && chat.canManage && tier != null && (tier != app.lody.android.runtime.StatusTier.Pinned || carried)
-    // A pinned row can be settled, which unpins it (the planner's rule, as on desktop); Undo pins it back.
-    val settlePinned = actions != null && chat.canManage && tier == app.lody.android.runtime.StatusTier.Pinned && !carried
-    val customSection = (section.header as? HomeSection.Header.Pinned)?.sectionId != null
-    val settled = if (carried) chat.ownSettled else tier == app.lody.android.runtime.StatusTier.Settled
-    val later = if (carried) chat.ownSnoozedUntil != null else tier == app.lody.android.runtime.StatusTier.Later
+    val status = actions != null && chat.canManage && tier != null
+    val settled = tier == app.lody.android.runtime.StatusTier.Settled
+    val later = tier == app.lody.android.runtime.StatusTier.Later
     val target = controls?.target?.invoke(chat) ?: StatusTarget(chat.id, tier)
     val pin = controls?.takeIf { chat.canPrefer }?.let { c -> { c.run(app.lody.android.runtime.StatusViewCommand.SetPinned(chat.id, !chat.pinned)) {} } }
     val trailing = buildList {
-        // In a custom pin section a trailing swipe settles the pinned row.
-        if (settlePinned && customSection) add(SwipeAction(labels.settle, LodyIcons.Check, SwipeTone.Success) { actions!!.settle(target) })
         if (status && !settled) {
             add(SwipeAction(labels.settle, LodyIcons.Check, SwipeTone.Success) { actions!!.settle(target) })
-            add(SwipeAction(labels.later, LodyIcons.Clock, SwipeTone.Warning) { actions!!.later(target) })
+            if (tier != app.lody.android.runtime.StatusTier.Pinned) add(SwipeAction(labels.later, LodyIcons.Clock, SwipeTone.Warning) { actions!!.later(target) })
         } else if (settled) {
             if (status && tier == app.lody.android.runtime.StatusTier.Settled) {
                 add(SwipeAction(labels.focus, LodyIcons.Undo, SwipeTone.Unread) { actions!!.focus(target) })
@@ -2700,7 +2692,7 @@ private fun rowActions(
     val setParent = parents?.onPickParent?.let { pick -> { pick(chat) } }
     val detach = parents?.takeIf { parentId != null }?.let { c -> { c.run(app.lody.android.runtime.StatusViewCommand.SetParent(chat.id, null)) {} } }
     return RowActions(
-        target, status, settle = (status && !settled) || settlePinned, focus = status && (settled || later), pin, rename, archive, addToToday, leading, trailing,
+        target, status, settle = status && !settled, focus = status && (settled || later), pin, rename, archive, addToToday, leading, trailing,
         setParent = setParent, detach = detach, hasParent = parentId != null,
     )
 }

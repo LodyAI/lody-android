@@ -282,7 +282,7 @@ object ChatListModel {
                 val settledFiltered = if (hasExtraFilters) filterLayoutRows(layout.settled, ::matchesId) else layout.settled
                 val settledRows = rows(settledFiltered, items)
                 groups + listOfNotNull(
-                    HomeSection(tierKey(StatusTier.Settled), HomeSection.Header.Tier(StatusTier.Settled), settledRows, showsPlace = true).takeIf { settledRows.isNotEmpty() },
+                    HomeSection(tierKey(StatusTier.Settled), HomeSection.Header.Tier(StatusTier.Settled), settledRows, showsPlace = true),
                 )
             }
             return pinned + rest
@@ -317,12 +317,12 @@ object ChatListModel {
     fun collapsedByDefault(sectionId: String) = sectionId == tierKey(StatusTier.Later) || sectionId == tierKey(StatusTier.Settled)
 
     /**
-     * Focus always lists (it is where rows are dropped back); Later and Settled only when nonempty.
+     * Focus and Settled always list. Later appears only when nonempty.
      * [pending] (new chats the runtime has not read back yet) lead Focus, where a new chat opens.
      */
     private fun tiers(layout: StatusViewLayout, items: Map<String, ChatItem>, pending: List<ChatItem> = emptyList()): List<HomeSection> =
         listOf(StatusTier.Focus to layout.focus, StatusTier.Later to layout.later, StatusTier.Settled to layout.settled)
-            .filter { (tier, rows) -> tier == StatusTier.Focus || rows.isNotEmpty() }
+            .filter { (tier, rows) -> tier != StatusTier.Later || rows.isNotEmpty() }
             .map { (tier, rows) -> HomeSection(tierKey(tier), HomeSection.Header.Tier(tier), (if (tier == StatusTier.Focus) pending else emptyList()) + rows(rows, items)) }
 
     /**
@@ -397,6 +397,7 @@ object ChatListModel {
         },
         activityAt = row.activityAt.takeIf { it > 0 } ?: item.activityAt,
         tier = row.tier,
+        pinned = row.tier == StatusTier.Pinned && item.pinSectionId == null && item.pinned,
         snoozedUntil = row.snoozedUntil,
         woken = row.woken,
         idle = row.idle,
@@ -656,7 +657,10 @@ object ChatListModel {
 
     /** Where each pinned row of [layout] sits, for an Undo that pins it back. */
     fun pinPlaces(layout: StatusViewLayout?): Map<String, PinPlace> = layout?.pinned.orEmpty().flatMap { group ->
-        group.rows.mapIndexed { index, row -> row.id to PinPlace(group.sectionId, group.rows.getOrNull(index + 1)?.id) }
+        group.rows.flatMapIndexed { index, row ->
+            val place = PinPlace(group.sectionId, group.rows.getOrNull(index + 1)?.id)
+            flatten(listOf(row)).map { it.id to place }
+        }
     }.toMap()
 
     /** Conversations whose open internal Tabs (same machine, not side panels) have unread output. */

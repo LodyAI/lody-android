@@ -1483,7 +1483,7 @@
     <string name="status_section_new">新建分组</string>
     <string name="status_section_rename">重命名分组</string>
     <string name="status_section_delete">删除分组</string>
-    <string name="status_section_delete_message">其中的对话仍保持置顶，回到「已置顶」。</string>
+    <string name="status_section_delete_message">其中的对话将移回「进行中」。</string>
     <string name="status_section_name">分组名称</string>
     <string name="status_section_actions">分组操作</string>
     <string name="status_section_save">保存</string>

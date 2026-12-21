@@ -1461,7 +1461,7 @@
     <string name="status_section_new">新增分區</string>
     <string name="status_section_rename">重新命名分區</string>
     <string name="status_section_delete">刪除分區</string>
-    <string name="status_section_delete_message">其中的對話仍會保持釘選，並回到「已釘選」。</string>
+    <string name="status_section_delete_message">其中的對話將移回「進行中」。</string>
     <string name="status_section_name">分區名稱</string>
     <string name="status_section_actions">分區操作</string>
     <string name="status_section_save">儲存</string>

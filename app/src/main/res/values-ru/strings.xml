@@ -1560,7 +1560,7 @@
     <string name="status_section_new">Новый раздел</string>
     <string name="status_section_rename">Переименовать раздел</string>
     <string name="status_section_delete">Удалить раздел</string>
-    <string name="status_section_delete_message">Чаты из него останутся закреплёнными и вернутся в раздел «Закреплённые».</string>
+    <string name="status_section_delete_message">Диалоги вернутся в раздел «Фокус».</string>
     <string name="status_section_name">Название раздела</string>
     <string name="status_section_actions">Действия с разделом</string>
     <string name="status_section_save">Сохранить</string>

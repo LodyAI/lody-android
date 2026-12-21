@@ -65,7 +65,7 @@ class StatusViewTest {
 
     @Test fun statusGroupingListsPinSectionsThenTiersInLayoutOrder() {
         val sections = home(HomeGrouping.Status)
-        assertEquals(listOf("pinned", "pin-maint", "status-focus", "status-later"), sections.map { it.id })
+        assertEquals(listOf("pinned", "pin-maint", "status-focus", "status-later", "status-settled"), sections.map { it.id })
         assertEquals(HomeSection.Header.Pinned("maint", "Maintenance"), sections[1].header)
         assertEquals(2, sections[1].hiddenCount)
         // Layout order, not newest activity; the opened child stays under its opener.
@@ -82,11 +82,26 @@ class StatusViewTest {
 
     @Test fun focusAlwaysListsAndLaterAndSettledStartCollapsed() {
         val empty = StatusViewJson.statusView(JSONObject().put("mine", JSONObject()).put("team", JSONObject()))
-        assertEquals(listOf("status-focus"), home(HomeGrouping.Status, empty).map { it.id })
+        assertEquals(listOf("status-focus", "status-settled"), home(HomeGrouping.Status, empty).map { it.id })
         assertTrue(ChatListModel.collapsedByDefault("status-later"))
         assertTrue(ChatListModel.collapsedByDefault("status-settled"))
         assertFalse(ChatListModel.collapsedByDefault("status-focus"))
         assertFalse(ChatListModel.collapsedByDefault("pinned"))
+    }
+
+    @Test fun settledParentLeavesActiveChildVisibleInEveryGrouping() {
+        val layout = JSONObject().put("focus", JSONArray().put(row("kid", "focus")))
+            .put("settled", JSONArray().put(row("old", "settled")))
+        val view = StatusViewJson.statusView(JSONObject().put("mine", layout).put("team", layout)
+            .put("parents", JSONObject().put("kid", "old")))
+        for (grouping in HomeGrouping.entries) {
+            val sections = home(grouping, view)
+            assertEquals("status-settled", sections.last().id)
+            assertEquals(listOf("old"), sections.last().chats.map { it.id })
+            val child = sections.dropLast(1).flatMap { it.chats }.single { it.id == "kid" }
+            assertNull(child.nestedUnder)
+            assertEquals(StatusTier.Focus, child.tier)
+        }
     }
 
     @Test fun otherGroupingsTakeOnlyThePinnedAreaFromTheLayout() {
@@ -186,7 +201,7 @@ class StatusViewTest {
             .put(JSONObject().put("sectionId", JSONObject.NULL).put("name", JSONObject.NULL).put("rows", rows).put("hiddenCount", hidden))
             .put(JSONObject().put("sectionId", "maint").put("name", "Maintenance").put("rows", JSONArray()).put("hiddenCount", 0)))
         fun ids(layout: JSONObject) = home(HomeGrouping.Status, StatusViewJson.statusView(JSONObject().put("mine", layout).put("team", layout))).map { it.id }
-        assertEquals(listOf("pin-maint", "status-focus", "status-later"), ids(pinned(JSONArray(), 0)))
+        assertEquals(listOf("pin-maint", "status-focus", "status-later", "status-settled"), ids(pinned(JSONArray(), 0)))
         // Rows the scope hid keep the default section, which names them.
         assertEquals("pinned", ids(pinned(JSONArray(), 1)).first())
         assertEquals("pinned", ids(pinned(JSONArray().put(row("pin", "pinned")), 0)).first())

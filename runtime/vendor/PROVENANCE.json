@@ -1360,5 +1360,16 @@
       "src/runtime/provider-settings.ts"
     ],
     "note": "Applies the companion iOS commit's diff to these files: this workspace's cloud machine (svc_ws_<workspaceId> exactly) may open and change its Agents, a machine that holds its Agents but cannot answer fails the detail read (provider_detail_unavailable), option categories are kept, and rows carry modelListReadAt. Dependencies and licenses are unchanged."
+  },
+  "conversationSections": {
+    "source": "LodyAI/lody-ios@e84a57f9d64319bb7ecb012f97f6ecac976a2377",
+    "files": [
+      "src/protocol/lody-shared/provenance.json",
+      "src/runtime/status-view.ts",
+      "src/protocol/lody-shared/status-view/layout.ts",
+      "src/protocol/lody-shared/status-view/command.ts",
+      "src/protocol/lody-shared/status-view/vectors/layout.json",
+      "src/protocol/lody-shared/status-view/vectors/commands.json"
+    ]
   }
 }

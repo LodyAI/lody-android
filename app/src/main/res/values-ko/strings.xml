@@ -1461,7 +1461,7 @@
     <string name="status_section_new">새 섹션</string>
     <string name="status_section_rename">섹션 이름 변경</string>
     <string name="status_section_delete">섹션 삭제</string>
-    <string name="status_section_delete_message">섹션 내 대화는 고정이 유지되며 \'고정됨\'으로 돌아갑니다.</string>
+    <string name="status_section_delete_message">포함된 대화는 ‘집중’으로 돌아갑니다.</string>
     <string name="status_section_name">섹션 이름</string>
     <string name="status_section_actions">섹션 작업</string>
     <string name="status_section_save">저장</string>

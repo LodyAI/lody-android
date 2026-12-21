@@ -1526,7 +1526,7 @@
     <string name="status_section_new">Nouvelle section</string>
     <string name="status_section_rename">Renommer la section</string>
     <string name="status_section_delete">Supprimer la section</string>
-    <string name="status_section_delete_message">Ses conversations restent épinglées et reviennent dans Épinglées.</string>
+    <string name="status_section_delete_message">Ses conversations reviennent dans Focus.</string>
     <string name="status_section_name">Nom de la section</string>
     <string name="status_section_actions">Actions de la section</string>
     <string name="status_section_save">Enregistrer</string>

@@ -1461,7 +1461,7 @@
     <string name="status_section_new">新しいセクション</string>
     <string name="status_section_rename">セクション名を変更</string>
     <string name="status_section_delete">セクションを削除</string>
-    <string name="status_section_delete_message">セクション内の会話はピン留めされたまま「ピン留め」に戻ります。</string>
+    <string name="status_section_delete_message">含まれる会話は「フォーカス」に戻ります。</string>
     <string name="status_section_name">セクション名</string>
     <string name="status_section_actions">セクションの操作</string>
     <string name="status_section_save">保存</string>

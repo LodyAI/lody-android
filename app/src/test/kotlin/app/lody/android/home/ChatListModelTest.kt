@@ -177,9 +177,9 @@ class ChatListModelTest {
             assertEquals(groups.map(HomeSection::id), targets.map(items::get))
         }
         // The empty layout pins nothing, so "pin" lists in its project: header, pin, parent, child.
-        assertDestinations(rendered(emptySet()), listOf(0, 4, 6))
+        assertDestinations(rendered(emptySet()), listOf(0, 4, 6, 8))
         // Folded, the child is no item and every later header moves up one.
-        assertDestinations(rendered(setOf("parent")), listOf(0, 3, 5))
+        assertDestinations(rendered(setOf("parent")), listOf(0, 3, 5, 7))
         assertEquals(emptyList<Int>(), projectIndexTargets(emptyList()))
     }
 
@@ -564,9 +564,9 @@ class ChatListModelTest {
             // Seven quiet days never settle: the row stays in its group with the idle mark.
             assertTrue(sections.dropLast(1).flatMap { it.chats }.first { it.id == "3" }.idle)
         }
-        // Nothing settled, no Settled group.
+        // The empty Settled header remains available.
         val none = StatusViewLayout(focus = layout.focus + StatusViewRow("1", StatusTier.Focus))
-        assertFalse(ChatListModel.home(snapshot.copy(statusView = StatusView(none, none)), HomeGrouping.Time).any { it.id == "status-settled" })
+        assertEquals("status-settled", ChatListModel.home(snapshot.copy(statusView = StatusView(none, none)), HomeGrouping.Time).last().id)
     }
 
     @Test

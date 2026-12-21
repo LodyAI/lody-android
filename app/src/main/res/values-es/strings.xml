@@ -1526,7 +1526,7 @@
     <string name="status_section_new">Nueva sección</string>
     <string name="status_section_rename">Renombrar sección</string>
     <string name="status_section_delete">Eliminar sección</string>
-    <string name="status_section_delete_message">Sus conversaciones permanecen fijadas y vuelven a Fijadas.</string>
+    <string name="status_section_delete_message">Sus conversaciones vuelven a Enfoque.</string>
     <string name="status_section_name">Nombre de la sección</string>
     <string name="status_section_actions">Acciones de la sección</string>
     <string name="status_section_save">Guardar</string>

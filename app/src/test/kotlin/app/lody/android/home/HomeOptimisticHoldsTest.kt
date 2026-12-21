@@ -372,11 +372,11 @@ class HomeOptimisticHoldsTest {
         val pinnedApplied = pinHolds.apply(snapshot, workspace)!!
         assertEquals(listOf(null, "sec1"), pinnedApplied.statusView!!.mine.pinned.map { it.sectionId })
         assertEquals(listOf("f1"), pinnedApplied.statusView.mine.pinned.first().rows.map { it.id })
-        assertEquals(listOf("c1"), pinnedApplied.statusView.mine.pinned.first().rows.single().children.map { it.id })
+        assertTrue(pinnedApplied.statusView.mine.pinned.first().rows.single().children.isEmpty())
         assertTrue(pinnedApplied.sessions.first { it.id == "f1" }.pinned)
-        assertEquals(listOf("f2"), pinnedApplied.statusView.mine.focus.map { it.id })
+        assertEquals(listOf("c1", "f2"), pinnedApplied.statusView.mine.focus.map { it.id })
 
-        // Unpinning moves row + unpinned carried child to Focus and drops empty default section.
+        // Rejoining the same section restores nesting.
         val (unpinHolds, _) = HomeOptimisticHolds().add(
             workspace,
             HoldAction.SetPinned("f1", pinned = false),
@@ -751,7 +751,7 @@ class HomeOptimisticHoldsTest {
         assertEquals(setOf("s1"), archiveTargets(controller.confirmedSnapshot?.sessions.orEmpty(), "s1"))
     }
 
-    @Test fun moveToPinnedPreservesLaterSnoozeForSubsequentSettleUndo() {
+    @Test fun moveToNamedSectionClearsLaterSnoozeForSubsequentSettleUndo() {
         val snapshot = baseSnapshot(
             layout = StatusViewLayout(
                 pinned = listOf(StatusViewPinGroup("sec1", "Release", emptyList())),
@@ -770,8 +770,9 @@ class HomeOptimisticHoldsTest {
         val moved = pinnedSnapshot.sessions.first { it.id == "l1" }
         assertTrue(moved.pinned)
         assertEquals("sec1", moved.pinSectionId)
-        assertEquals(80_000L, moved.snoozedUntil)
-        val undoCommands = ChatListModel.restore(pinnedSnapshot.sessions, listOf("l1"), StatusTier.Pinned, now = 2_000L)
-        assertTrue(undoCommands.any { it is StatusViewCommand.Snooze && it.sessionId == "l1" && it.until == 80_000L })
+        assertNull(moved.snoozedUntil)
+        val undoCommands = ChatListModel.restore(pinnedSnapshot.sessions, listOf("l1"), StatusTier.Pinned, now = 2_000L, pins = ChatListModel.pinPlaces(pinnedSnapshot.statusView!!.team))
+        assertEquals(StatusViewCommand.Move("l1", StatusViewTarget.Pinned("sec1"), null), undoCommands.last())
+        assertFalse(undoCommands.any { it is StatusViewCommand.Snooze })
     }
 }
