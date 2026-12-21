@@ -9,6 +9,7 @@ const known = new Set([
  'machine_invalid',
  'machine_unavailable',
  'machine_ping_failed',
+ 'machine_ping_timeout',
 ]);
 
 const obj = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -134,7 +135,15 @@ export function machineCommands(runtime, identity, machineRpc, getPresence, {ope
      if (!machineId) throw Error('machine_invalid');
      if (presence.state !== 'live' || !presence.onlineMachineIds.includes(machineId)) throw Error('machine_unavailable');
      const startedAt = Date.now();
-     const reply = await machineRpc(workspaceId, machineId, 'machine/ping', {requestId: crypto.randomUUID()}, grant, opSignal, undefined, 25_000);
+     let reply;
+     try {
+      reply = await machineRpc(workspaceId, machineId, 'machine/ping', {requestId: crypto.randomUUID()}, grant, opSignal, undefined, 25_000);
+     } catch (error) {
+      // No answer in time is its own outcome ("Ping timed out"), not an unknown write.
+      const timedOut = value => value?.name === 'TimeoutError' || value?.code === 'timeout';
+      if (timedOut(error) || (opSignal.aborted && timedOut(opSignal.reason))) throw Error('machine_ping_timeout');
+      throw error;
+     }
      check();
      if (reply?.error) throw Error(reply.error.message || reply.error.code || 'machine_ping_failed');
      const record = obj(reply?.result);

@@ -278,6 +278,13 @@ internal fun SecuritySettingsScreen(
                             chevron = true,
                             onClick = onOpenMachineOffers,
                         )
+                        LodyFormDivider()
+                        LodyFormActionRow(
+                            title = stringResource(R.string.e2ee_create_workspace_title),
+                            icon = LodyIcons.Lock,
+                            chevron = true,
+                            onClick = onOpenCreateEncrypted,
+                        )
                     }
                 }
             }

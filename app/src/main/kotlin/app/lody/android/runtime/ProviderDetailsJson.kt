@@ -32,6 +32,7 @@ internal object ProviderDetailsJson {
         val overrides = v.getJSONObject("runtimeOverrides")
         val title = v.optJSONObject("titleGeneration")?.optJSONObject("configOptionValues")
         val auth = v.optJSONObject("codexAuth")
+        val account = v.optJSONObject("accountProfile")
         return ProviderDetail(
             v.getString("id"),
             v.getString("machineId"),
@@ -51,6 +52,9 @@ internal object ProviderDetailsJson {
             v.optBoolean("supportsPiExtensions"),
             v.rows("unavailableActions").associate { it.getString("action") to it.getString("reason") },
             v.optBoolean("supportsRateLimitsRefresh"),
+            account?.let { ProviderAccountProfile(it.getString("mode"), it.getString("profileId")) },
+            v.optBoolean("profileSharedAssets"),
+            v.optBoolean("supportsAgentProfiles"),
         )
     }
     fun probe(value: JSONObject): ProviderProbe { val v = checked(value); return ProviderProbe(v.getBoolean("success"), v.getBoolean("authRequired"), capabilities(v.getJSONObject("capabilities"))) }
@@ -82,6 +86,8 @@ internal object ProviderDetailsJson {
             a.titleValues?.let { fields.put("titleGeneration", JSONObject().put("action", "set").put("value", JSONObject().put("configOptionValues", JSONObject(it)))) }
         }
         a.codexAuth?.let { fields.put("codexAuth", JSONObject().put("mode", it.mode).put("profileId", it.profileId).apply { it.baseUrl?.let { url -> put("baseUrl", url) } }) }
+        a.accountProfile?.let { fields.put("accountProfile", JSONObject().put("mode", it.mode).put("profileId", it.profileId)) }
+        a.profileSharedAssets?.let { fields.put("profileSharedAssets", it) }
         a.presetId?.let { fields.put("presetId", it) }
         a.presetModeId?.let { fields.put("presetModeId", it) }
         a.presetEndpoint?.let { fields.put("presetEndpoint", it) }

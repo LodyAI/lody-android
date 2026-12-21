@@ -217,6 +217,7 @@ class AgentSettingsTest {
         val reading = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         var lists = 0
+        val models = ProviderCapabilities(models = listOf(ProviderChoice("gpt", "GPT")))
         val state = AgentSettingsState(object : AgentProviderService {
             override suspend fun perform(scope: RuntimeScope, action: ProviderAction): AgentProviders {
                 check(action == ProviderAction.List || action is ProviderAction.ListMachine) { "refresh must not write the list" }
@@ -224,31 +225,31 @@ class AgentSettingsTest {
                 return snapshot()
             }
             override suspend fun refreshModels(scope: RuntimeScope, machineId: String, id: String): ProviderProbe {
-                reading.complete(Unit)
-                finish.await()
-                return ProviderProbe(true, false, ProviderCapabilities())
+                if (id == provider.id) { reading.complete(Unit); finish.await() }
+                return ProviderProbe(true, false, models)
             }
         }, scope)
         state.refresh()
         val pending = async { state.refreshModels(provider) }
         reading.await()
-        assertEquals(provider.id, state.refreshing)
+        assertTrue(state.isRefreshing(provider))
         // Another provider's frame is ignored; this one names the model.
         state.onRefreshProgress(RuntimeEvent.ProviderRefreshProgress(machine.id, "other", "Other", 1, 2))
-        assertNull(state.refreshProgress)
+        assertTrue(state.refreshProgress.isEmpty())
         val frame = RuntimeEvent.ProviderRefreshProgress(machine.id, provider.id, "GPT-6 Astra", 2, 7)
         state.onRefreshProgress(frame)
-        assertEquals(frame, state.refreshProgress)
-        // The row keeps its refresh button in place, disabled with progress, and "…" waits too.
+        assertEquals(frame, state.progressFor(provider))
+        // The row keeps its refresh button in place, disabled with progress; other rows refresh in parallel.
         assertEquals(ProviderRowActions(refreshVisible = true, refreshEnabled = false, refreshing = true, menuVisible = true, menuEnabled = false), state.rowActions(machine, provider))
         val sibling = provider.copy(id = "sibling")
-        assertEquals(ProviderRowActions(refreshVisible = true, refreshEnabled = false, refreshing = false, menuVisible = true, menuEnabled = false), state.rowActions(machine, sibling))
-        assertFalse("a second refresh waits for the first", state.refreshModels(provider))
+        assertEquals(ProviderRowActions(refreshVisible = true, refreshEnabled = true, refreshing = false, menuVisible = true, menuEnabled = true), state.rowActions(machine, sibling))
+        assertEquals(ProviderRefreshOutcome.Refreshed, state.refreshModels(sibling)?.first)
+        assertNull("a second refresh of the same provider waits for the first", state.refreshModels(provider))
         finish.complete(Unit)
-        assertTrue(pending.await())
-        assertNull(state.refreshing)
-        assertNull(state.refreshProgress)
-        assertEquals(2, lists)
+        assertEquals(ProviderRefreshOutcome.Refreshed, pending.await()?.first)
+        assertTrue(state.refreshingKeys.isEmpty())
+        assertTrue(state.refreshProgress.isEmpty())
+        assertEquals(3, lists)
         assertTrue(state.canManage(machine))
         assertEquals(ProviderRowActions(refreshVisible = true, refreshEnabled = true, refreshing = false, menuVisible = true, menuEnabled = true), state.rowActions(machine, provider))
     }
@@ -259,9 +260,8 @@ class AgentSettingsTest {
         // Nothing before the list is live.
         assertFalse(state.rowActions(machine, provider).refreshVisible)
         state.refresh()
-        val blocked = machine.copy(agentBlock = "outdated")
-        // A machine that refuses Agent changes still refreshes; Delete (the menu) goes away.
-        assertEquals(ProviderRowActions(true, true, false, false, false), state.rowActions(blocked, provider))
+        // A blocked machine shows its providers read-only: no refresh and no menu.
+        assertEquals(ProviderRowActions(false, false, false, false, false), state.rowActions(machine.copy(agentBlock = "outdated"), provider))
         assertFalse(state.rowActions(machine.copy(online = false), provider).refreshVisible)
         assertFalse(state.rowActions(machine.copy(readOnly = true), provider).refreshVisible)
         assertEquals(ProviderRowActions(false, false, false, false, false), state.rowActions(machine, provider.copy(readOnly = true)))
@@ -315,5 +315,257 @@ class AgentSettingsTest {
         assertEquals(DEEPSEEK_OFFICIAL_URL, dsEnv["DEEPSEEK_BASE_URL"])
         dsDraft.clearSecrets()
         assertEquals("", dsDraft.credentialDraft)
+    }
+
+    private val profileMachine = machine.copy(supportsCodexProfiles = true, supportsAgentProfiles = true)
+    private fun builtinDraft(agentType: String, count: Int, machine: ProviderMachine = profileMachine) = ProviderDraftState(
+        machine = machine,
+        base = null,
+        selectedOption = ProviderCatalogEntry(agentType, agentType, "builtin", agentType),
+        presets = emptyList(),
+        existingSameAgentCount = count,
+    )
+    private fun savedFields(draft: ProviderDraftState) =
+        AgentProviderJson.request(ProviderAction.Save(machine.id, draft.providerId, draft.base, draft.buildFields())).getJSONObject("fields")
+
+    @Test fun sameTypeCountIgnoresBrandsGatewaysOtherMachinesAndTheEditedProvider() {
+        val providers = listOf(
+            provider,
+            provider.copy(id = "branded", brandId = "brand"),
+            provider.copy(id = "gateway", account = "gateway"),
+            provider.copy(id = "custom", cliType = "custom"),
+            provider.copy(id = "elsewhere", machineId = "other"),
+            provider.copy(id = "claude", agentType = "claude"),
+        )
+        val setups = listOf(ProviderSetup("setup", machine.id, "Codex", "codex", "queued", 1, false, true, null))
+        assertEquals(2, countSameBuiltinProviders(providers, setups, machine.id, "codex"))
+        assertEquals(1, countSameBuiltinProviders(providers, setups, machine.id, "codex", excludeId = provider.id))
+        assertEquals(0, countSameBuiltinProviders(providers, emptyList(), machine.id, "grok"))
+    }
+
+    @Test fun firstCodexUsesMachineDefaultAndSendsNoAccountWhileAnotherDefaultsToChatGpt() {
+        val first = builtinDraft("codex", count = 0)
+        assertEquals(AccountPolicy.Codex, first.accountPolicy)
+        assertEquals(AccountMode.DEFAULT, first.accountMode)
+        assertFalse(first.showsSharedDefaultWarning)
+        first.name = "Codex"
+        val firstFields = savedFields(first)
+        assertFalse(firstFields.has("codexAuth"))
+        assertFalse(firstFields.has("accountProfile"))
+        assertFalse(firstFields.has("profileSharedAssets"))
+
+        val second = builtinDraft("codex", count = 1)
+        assertEquals(AccountMode.CHATGPT, second.accountMode)
+        second.name = "Codex 2"
+        val chatGpt = savedFields(second).getJSONObject("codexAuth")
+        assertEquals("chatgpt", chatGpt.getString("mode"))
+        assertFalse(chatGpt.has("baseUrl"))
+        val profileId = chatGpt.getString("profileId")
+        assertEquals(profileId.lowercase(), profileId)
+
+        second.selectAccountMode(AccountMode.API_KEY)
+        val custom = savedFields(second).getJSONObject("codexAuth")
+        assertEquals("api-key", custom.getString("mode"))
+        assertEquals(CODEX_DEFAULT_URL, custom.getString("baseUrl"))
+        assertEquals(profileId, custom.getString("profileId"))
+
+        second.selectAccountMode(AccountMode.DEFAULT)
+        assertTrue(second.showsSharedDefaultWarning)
+        assertFalse(savedFields(second).has("codexAuth"))
+    }
+
+    @Test fun managedAgentsCreateIsolatedOAuthAccountsWithSharedAssets() {
+        for (agentType in listOf("claude", "grok", "minimax")) {
+            val first = builtinDraft(agentType, count = 0)
+            assertEquals(AccountPolicy.ManagedOauth, first.accountPolicy)
+            assertEquals(AccountMode.DEFAULT, first.accountMode)
+            first.name = agentType
+            assertFalse(savedFields(first).has("accountProfile"))
+
+            val second = builtinDraft(agentType, count = 2)
+            assertEquals(AccountMode.OAUTH, second.accountMode)
+            assertTrue(second.hasIsolatedAccount)
+            second.name = agentType
+            second.profileSharedAssets = true
+            val fields = savedFields(second)
+            assertEquals("oauth", fields.getJSONObject("accountProfile").getString("mode"))
+            assertTrue(fields.getBoolean("profileSharedAssets"))
+            assertFalse(fields.has("codexAuth"))
+        }
+        // Without the machine capability there is no selector and nothing is sent.
+        val unsupported = builtinDraft("claude", count = 3, machine = machine)
+        assertEquals(AccountPolicy.None, unsupported.accountPolicy)
+        unsupported.name = "Claude"
+        assertFalse(savedFields(unsupported).has("accountProfile"))
+        assertFalse(savedFields(builtinDraft("codex", count = 3, machine = machine).also { it.name = "Codex" }).has("codexAuth"))
+    }
+
+    @Test fun restrictedAgentsNeverOfferIsolationAndWarnOnlyWhenAddingAnother() {
+        val kimi = builtinDraft("kimi", count = 1)
+        assertEquals(AccountPolicy.Restricted, kimi.accountPolicy)
+        assertTrue(kimi.restrictedMultipleProviders)
+        assertFalse(kimi.hasIsolatedAccount)
+        assertFalse(builtinDraft("antigravity", count = 0).restrictedMultipleProviders)
+    }
+
+    @Test fun editKeepsTheAccountFixedAndSendsOnlyAChangedSharedAssetsSwitch() {
+        val detail = ProviderDetailsJson.detail(org.json.JSONObject(
+            """{"id":"provider","machineId":"machine","revision":"rev","description":"","env":[],"endpoints":[],"runtimeOverrides":{},"titleGeneration":null,"accountProfile":{"mode":"oauth","profileId":"00000000-0000-4000-8000-000000000001"},"capabilities":{"models":[],"modes":[],"sessionTitle":false,"options":[],"authMethods":[]},"supportsAuthentication":true,"supportsMethodSelection":false,"supportsCodexProfiles":true,"supportsAgentProfiles":true}"""
+        ))
+        assertEquals("00000000-0000-4000-8000-000000000001", detail.accountProfile?.profileId)
+        assertFalse(detail.profileSharedAssets)
+        val draft = ProviderDraftState(
+            machine = profileMachine,
+            base = provider.copy(agentType = "claude", account = "isolated"),
+            selectedOption = ProviderCatalogEntry("claude", "Claude Code", "builtin", "claude"),
+            presets = emptyList(),
+        )
+        draft.load(detail)
+        assertEquals(AccountMode.OAUTH, draft.accountMode)
+        assertTrue(draft.hasIsolatedAccount)
+        draft.selectAccountMode(AccountMode.DEFAULT)
+        assertEquals(AccountMode.OAUTH, draft.accountMode)
+        draft.name = "Renamed"
+        val renamed = savedFields(draft)
+        assertFalse(renamed.has("accountProfile"))
+        assertFalse(renamed.has("codexAuth"))
+        assertFalse(renamed.has("profileSharedAssets"))
+        draft.profileSharedAssets = true
+        draft.profileSharedAssetsChanged = true
+        assertTrue(savedFields(draft).getBoolean("profileSharedAssets"))
+    }
+
+    @Test fun providerRowStatesTheAccountOfPlainAccountAwareBuiltinsOnly() {
+        val parsed = AgentProviderJson.result(org.json.JSONObject(
+            """{"machines":[{"id":"m","name":"M","readOnly":false,"online":true,"supportsAgentProfiles":true}],"providers":[{"id":"a","machineId":"m","name":"A","cliType":"builtin","agentType":"codex","readOnly":false,"account":"custom-api"},{"id":"b","machineId":"m","name":"B","cliType":"builtin","agentType":"claude","readOnly":false,"account":"isolated-shared","brandId":"brand"},{"id":"c","machineId":"m","name":"C","cliType":"builtin","agentType":"grok","readOnly":false,"account":"unknown"}],"setups":[],"catalog":[]}"""
+        ))
+        assertTrue(parsed.machines.single().supportsAgentProfiles)
+        val (codex, branded, grok) = parsed.providers
+        assertEquals(ProviderAccountFact.CustomApi, providerAccountFact(codex))
+        assertEquals("brand", branded.brandId)
+        assertNull(providerAccountFact(branded))
+        assertNull(grok.account)
+        assertEquals(ProviderAccountFact.MachineDefault, providerAccountFact(grok))
+        assertEquals(ProviderAccountFact.IsolatedShared, providerAccountFact(provider.copy(agentType = "minimax", account = "isolated-shared")))
+        assertEquals(ProviderAccountFact.Isolated, providerAccountFact(provider.copy(agentType = "claude", account = "isolated")))
+        assertNull(providerAccountFact(provider.copy(account = "gateway")))
+        assertNull(providerAccountFact(provider.copy(agentType = "kimi")))
+        assertNull(providerAccountFact(provider.copy(cliType = "custom")))
+    }
+
+    @Test fun defaultMachineIsTheFirstTheUserManages() {
+        val shared = machine.copy(id = "shared", readOnly = true)
+        val mine = machine.copy(id = "mine")
+        assertEquals(mine, defaultProviderMachine(listOf(shared, mine)))
+        assertEquals(shared, defaultProviderMachine(listOf(shared)))
+        assertNull(defaultProviderMachine(emptyList()))
+    }
+
+    @Test fun blockedMachinesFollowDesktopOrderAndAReadyCloudMachineCountsOnline() {
+        val offline = machine.copy(online = false)
+        assertEquals(AgentMachineBlock.NotOwner, agentMachineBlock(offline.copy(readOnly = true, agentBlock = "not-owner"), emptySet()))
+        assertEquals(AgentMachineBlock.NotOwner, agentMachineBlock(offline.copy(readOnly = true), emptySet()))
+        assertEquals(AgentMachineBlock.Outdated, agentMachineBlock(offline.copy(agentBlock = "outdated"), emptySet()))
+        assertEquals(AgentMachineBlock.Offline, agentMachineBlock(offline, emptySet()))
+        assertNull(agentMachineBlock(offline, setOf(machine.id)))
+        assertEquals(AgentMachineBlock.Offline, agentMachineBlock(offline.copy(agentBlock = "encrypted"), emptySet()))
+        assertEquals(AgentMachineBlock.Encrypted, agentMachineBlock(machine.copy(agentBlock = "encrypted"), emptySet()))
+        assertNull(agentMachineBlock(machine, emptySet()))
+    }
+
+    @Test fun refreshOutcomePicksDesktopsToast() {
+        val models = ProviderCapabilities(models = listOf(ProviderChoice("m", "M")))
+        assertEquals(ProviderRefreshOutcome.Refreshed, providerRefreshOutcome(ProviderProbe(true, false, models), null, true))
+        assertEquals(ProviderRefreshOutcome.SignIn, providerRefreshOutcome(ProviderProbe(false, true, models), null, true))
+        // Desktop: only a model selector without choices is empty; an agent with no selector is not.
+        val emptyModelOption = ProviderCapabilities(options = listOf(ProviderOption("model", "Model", "select", null, null, emptyList())))
+        assertEquals(ProviderRefreshOutcome.EmptyCatalog, providerRefreshOutcome(ProviderProbe(true, false, emptyModelOption), null, true))
+        assertEquals(ProviderRefreshOutcome.Refreshed, providerRefreshOutcome(ProviderProbe(true, false, ProviderCapabilities()), null, true))
+        // The quiet probe after signing in reads no model options, so an empty list is no failure.
+        assertEquals(ProviderRefreshOutcome.Refreshed, providerRefreshOutcome(ProviderProbe(true, false, ProviderCapabilities()), null, false))
+        assertEquals(ProviderRefreshOutcome.Failed("provider_refresh_failed"), providerRefreshOutcome(ProviderProbe(false, false, models), null, true))
+        assertEquals(ProviderRefreshOutcome.Failed("machine_unavailable"), providerRefreshOutcome(null, "machine_unavailable", true))
+
+        assertEquals(ProviderRefreshMessage(true, null, null), providerRefreshMessage(ProviderRefreshOutcome.Refreshed, 42L))
+        assertEquals(ProviderRefreshMessage(false, app.lody.android.R.string.settings_agent_refresh_sign_in, null), providerRefreshMessage(ProviderRefreshOutcome.SignIn, null))
+        assertEquals(ProviderRefreshMessage(false, app.lody.android.R.string.settings_agent_refresh_empty_catalog, 42L), providerRefreshMessage(ProviderRefreshOutcome.EmptyCatalog, 42L))
+        assertEquals(ProviderRefreshMessage(false, app.lody.android.R.string.settings_agent_offline_write, 42L), providerRefreshMessage(ProviderRefreshOutcome.Failed("machine_unavailable"), 42L))
+        assertEquals(app.lody.android.R.string.settings_agent_refresh_failed, providerRefreshMessage(ProviderRefreshOutcome.Failed("provider_refresh_failed"), null).reason)
+    }
+
+    @Test fun refreshFailureIsReportedNotShownInline() = runTest {
+        val state = AgentSettingsState(object : AgentProviderService {
+            override suspend fun perform(scope: RuntimeScope, action: ProviderAction) = snapshot()
+            override suspend fun refreshModels(scope: RuntimeScope, machineId: String, id: String): ProviderProbe =
+                throw app.lody.android.runtime.RuntimeException(RuntimeFault("machine_unavailable", RuntimeErrorCategory.BUSINESS))
+        }, scope)
+        assertNull("nothing refreshes before the list is live", state.refreshModels(provider))
+        state.refresh()
+        assertEquals(ProviderRefreshOutcome.Failed("machine_unavailable"), state.refreshModels(provider)?.first)
+        assertNull(state.error)
+        assertFalse(state.authRequired)
+    }
+
+    @Test fun quotaRefreshesOnlyEligibleProvidersOnceAtATime() = runTest {
+        val eligible = provider.copy(quotaRefreshable = true)
+        val providers = listOf(eligible, provider.copy(id = "plain"), eligible.copy(id = "review", needsReview = true), eligible.copy(id = "other", machineId = "elsewhere"))
+        assertEquals(listOf(eligible), quotaAutoRefreshTargets(true, machine, providers, emptySet()))
+        assertTrue(quotaAutoRefreshTargets(false, machine, providers, emptySet()).isEmpty())
+        assertTrue(quotaAutoRefreshTargets(true, machine.copy(online = false), providers, emptySet()).isEmpty())
+        assertEquals(listOf(eligible), quotaAutoRefreshTargets(true, machine.copy(online = false), providers, setOf(machine.id)))
+        assertTrue(quotaAutoRefreshTargets(true, machine.copy(agentBlock = "outdated"), providers, emptySet()).isEmpty())
+        assertTrue(quotaAutoRefreshTargets(true, machine.copy(readOnly = true), providers, emptySet()).isEmpty())
+
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        var calls = 0
+        val state = AgentSettingsState(object : AgentProviderService {
+            override suspend fun perform(scope: RuntimeScope, action: ProviderAction) = snapshot()
+            override suspend fun operation(scope: RuntimeScope, machineId: String, id: String?, action: String, cliType: String?, agentType: String?): ProviderOperation {
+                assertEquals("rate-limits-refresh", action)
+                calls += 1
+                started.complete(Unit)
+                finish.await()
+                throw IllegalStateException("offline")
+            }
+        }, scope)
+        val first = async { state.refreshQuota(eligible) }
+        started.await()
+        assertFalse("one request per provider at a time", state.refreshQuota(eligible))
+        finish.complete(Unit)
+        assertFalse("failures stay silent", first.await())
+        assertEquals(1, calls)
+    }
+
+    @Test fun pingReportsLatencyFailureAndTimeout() = runTest {
+        assertEquals(MachinePingOutcome.Reached(12), machinePingOutcome { 12 })
+        assertEquals(MachinePingOutcome.Failed, machinePingOutcome { throw MachineSettingsFailure("machine_ping_failed") })
+        assertEquals(MachinePingOutcome.TimedOut, machinePingOutcome { throw app.lody.android.runtime.RuntimeException(RuntimeFault("runtime_timeout", RuntimeErrorCategory.NETWORK)) })
+        assertEquals(MachinePingOutcome.TimedOut, machinePingOutcome { kotlinx.coroutines.delay(MACHINE_PING_TIMEOUT_MS + 1); 1 })
+    }
+
+    @Test fun providerRowReadsLastReadTimeAndQuotaAndTheCacheRoundTrips() = runTest {
+        val parsed = AgentProviderJson.result(org.json.JSONObject(
+            """{"machines":[{"id":"m","name":"M","readOnly":false,"online":true,"agentBlock":"outdated"}],"providers":[{"id":"a","machineId":"m","name":"A","cliType":"builtin","agentType":"codex","readOnly":false,"capabilitiesReadAt":1700000000000,"quotaRefreshable":true},{"id":"b","machineId":"m","name":"B","cliType":"builtin","agentType":"codex","readOnly":false,"capabilitiesReadAt":0}],"setups":[],"catalog":[{"id":"codex","name":"Codex","cliType":"builtin","agentType":"codex"}]}"""
+        ))
+        assertEquals(listOf(1700000000000L, null), parsed.providers.map { it.capabilitiesReadAt })
+        assertEquals(listOf(true, false), parsed.providers.map { it.quotaRefreshable })
+        assertEquals(parsed, AgentProviderJson.result(AgentProviderJson.encode(parsed)))
+
+        // The persisted list shows before the first read, but never grants editing.
+        val store = object : SettingsSnapshotStore {
+            var saved: org.json.JSONObject? = AgentProviderJson.encode(snapshot())
+            override suspend fun readSettings(scope: RuntimeScope, kind: String) = saved.takeIf { kind == "agent-providers" }
+            override suspend fun writeSettings(scope: RuntimeScope, kind: String, value: org.json.JSONObject) { saved = value }
+        }
+        val restored = AgentSettingsState(object : AgentProviderService {
+            override suspend fun perform(scope: RuntimeScope, action: ProviderAction) = parsed
+        }, RuntimeScope("cache-account", "cache-workspace"), store)
+        restored.restore()
+        assertEquals(listOf(provider), restored.snapshot?.providers)
+        assertFalse(restored.live)
+        assertFalse(restored.canManage(machine))
+        restored.refresh()
+        assertEquals(parsed, AgentProviderJson.result(store.saved!!))
     }
 }

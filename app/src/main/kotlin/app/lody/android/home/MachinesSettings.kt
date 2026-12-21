@@ -14,6 +14,9 @@ import app.lody.android.runtime.RuntimeCommand
 import app.lody.android.runtime.RuntimeOwner
 import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
+import androidx.compose.runtime.mutableStateMapOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -107,7 +110,9 @@ data class MachinePermissions(
                 return MachinePermissions(
                     canRename = false,
                     canShare = false,
-                    canPing = false,
+                    // Like desktop: only your own cloud machine, and only while it is awake.
+                    canPing = live && snapshot.userId.isNotEmpty() && machine.ownerUserId == snapshot.userId &&
+                        machine.cloud?.displayState == CloudMachineDisplayState.AWAKE,
                     canRevoke = false,
                     canRemove = false,
                 )
@@ -245,6 +250,41 @@ internal fun machineFailureCode(error: Throwable): String =
     (error as? app.lody.android.runtime.RuntimeException)?.fault?.code
         ?: (error as? MachineSettingsFailure)?.code
         ?: "machine_write_unknown"
+
+/** One Ping as desktop runs it: the round trip in ms, a failure, or no reply within [MACHINE_PING_TIMEOUT_MS]. */
+internal sealed interface MachinePingOutcome {
+    data class Reached(val ms: Int) : MachinePingOutcome
+    data object Failed : MachinePingOutcome
+    data object TimedOut : MachinePingOutcome
+}
+
+internal const val MACHINE_PING_TIMEOUT_MS = 30_000L
+
+internal suspend fun machinePingOutcome(ping: suspend () -> Int): MachinePingOutcome = try {
+    withTimeoutOrNull(MACHINE_PING_TIMEOUT_MS) { ping() }?.let { MachinePingOutcome.Reached(it) } ?: MachinePingOutcome.TimedOut
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (error: Exception) {
+    if ("timeout" in machineFailureCode(error)) MachinePingOutcome.TimedOut else MachinePingOutcome.Failed
+}
+
+/** The last Ping latency per machine, in process memory only; Machines rows and the AI Providers page share it. */
+internal object MachinePingLatencies {
+    private val values = mutableStateMapOf<String, Int>()
+    private fun key(scope: RuntimeScope, machineId: String) = "${scope.accountId}\u0000${scope.workspaceId}\u0000$machineId"
+    fun get(scope: RuntimeScope, machineId: String): Int? = values[key(scope, machineId)]
+    fun record(scope: RuntimeScope, machineId: String, outcome: MachinePingOutcome) {
+        if (outcome is MachinePingOutcome.Reached) values[key(scope, machineId)] = outcome.ms
+    }
+}
+
+/** `machine/ping` through the runtime's Machines settings command (the Machines page and the AI Providers page). */
+internal suspend fun RuntimeOwner.pingMachine(scope: RuntimeScope, machineId: String): Int {
+    val result = use(scope) {
+        (it.execute(RuntimeCommand.MachineSettings(MachineSettingsAction.Ping(machineId))) as RuntimeResult.MachineSettings).value
+    }
+    return result.latencyMs ?: throw MachineSettingsFailure("machine_ping_failed")
+}
 
 interface MachinesService {
     suspend fun load(scope: RuntimeScope, encrypted: Boolean): MachinesSnapshot
@@ -445,12 +485,7 @@ internal class LiveMachinesService(
         }
     }
 
-    override suspend fun ping(scope: RuntimeScope, machineId: String): Int {
-        val result = runtimeOwner.use(scope) {
-            (it.execute(RuntimeCommand.MachineSettings(MachineSettingsAction.Ping(machineId))) as RuntimeResult.MachineSettings).value
-        }
-        return result.latencyMs ?: throw MachineSettingsFailure("machine_ping_failed")
-    }
+    override suspend fun ping(scope: RuntimeScope, machineId: String): Int = runtimeOwner.pingMachine(scope, machineId)
 
     override suspend fun setShared(scope: RuntimeScope, machineId: String, shared: Boolean) {
         convexCall(

@@ -102,4 +102,16 @@ test('machineSettings validates identity, rename ownership/conflict, offline rem
  assert.equal(ping.presenceState, 'live');
  assert.equal(typeof ping.latencyMs, 'number');
  assert.deepEqual(rpcCalls, [['ws1', 'm1', 'machine/ping']]);
+
+ // A ping with no answer in time is a timeout, not an unknown write.
+ const slow = machineCommands(
+  {requestGrant: async () => 'g'},
+  () => ({workspaceId: 'ws1', userId: 'u1'}),
+  async () => {
+   throw new DOMException('The operation timed out.', 'TimeoutError');
+  },
+  () => ({state: 'live', onlineMachineIds: ['m1']}),
+  deps,
+ );
+ assert.deepEqual(await slow.machineSettings({action: 'ping', machineId: 'm1'}), {error: 'machine_ping_timeout'});
 });

@@ -183,7 +183,6 @@ class ProviderQuotaLineTest {
                 Box(Modifier.width(390.dp)) {
                     ProviderRow(
                         provider = provider,
-                        catalog = emptyList(),
                         quotas = quotas,
                         subtitle = null,
                         actions = ProviderRowActions(

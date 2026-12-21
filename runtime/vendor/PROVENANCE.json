@@ -1319,5 +1319,19 @@
       "src/runtime/session.ts"
     ],
     "note": "Preserve queued input on interrupt and bound the retry indicator even when the old turn never ends. Dependencies and licenses are unchanged."
+  },
+  "agentAccountModes": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "273c8172dcd5b37af552361c9804e2229f0e9c0f",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/provider-details.ts",
+      "src/contract/settings.ts",
+      "src/runtime/provider-detail.ts",
+      "src/runtime/provider-machine-change.ts",
+      "src/runtime/provider-settings.ts",
+      "src/runtime/machine-settings.ts"
+    ],
+    "note": "Desktop account modes for AI Providers: isolated Claude/Grok/MiniMax accounts (accountProfile, profileSharedAssets, supportsAgentProfiles), row account kind and brand, Antigravity and MiniMax Code built-ins, machines ordered online first then by name. Dependencies and licenses are unchanged. Rows also carry the capability read time and quota refreshability. A ping without an answer in time reports machine_ping_timeout."
   }
 }

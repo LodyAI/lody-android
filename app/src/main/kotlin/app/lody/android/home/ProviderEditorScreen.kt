@@ -28,6 +28,10 @@ import app.lody.android.runtime.*
 @Composable
 internal fun ProviderEditorScreen(
     draft: ProviderDraftState,
+    /** When the machine last read this provider's models and modes (epoch ms), if it has. */
+    lastReadAt: Long? = null,
+    /** A refresh of this provider started elsewhere (its list row) is still running. */
+    refreshInFlight: Boolean = false,
     catalog: List<ProviderCatalogEntry>,
     canManage: Boolean,
     canChange: Boolean,
@@ -101,7 +105,8 @@ internal fun ProviderEditorScreen(
                 typeBadge = typeBadge,
                 draft = draft,
                 quotas = quotas,
-                canRefresh = canOperate && !draft.refreshingModels,
+                canRefresh = canOperate && !draft.refreshingModels && !refreshInFlight,
+                lastReadAt = lastReadAt,
                 onRefresh = onRefreshModels,
                 onStatusTap = {
                     if (draft.authRequired && draft.supportsAuthentication) onOpenSignIn()
@@ -117,8 +122,9 @@ internal fun ProviderEditorScreen(
                     color = colors.dangerDefault,
                 )
             } else if (draft.detailFailed) {
+                // Each open re-reads the provider from its machine; after the bounded retries, name it as desktop does.
                 Text(
-                    stringResource(R.string.settings_agent_load_failed),
+                    stringResource(R.string.settings_agent_open_failed, draft.base?.name ?: displayName),
                     Modifier.padding(horizontal = LodyLayout.screenPaddingX),
                     style = LodyTheme.typography.footnote,
                     color = colors.dangerDefault,
@@ -154,15 +160,21 @@ internal fun ProviderEditorScreen(
 
             // 3. Connection & Account
             val showPresetModes = (draft.preset?.modes?.size ?: 0) >= 2
-            val showCodexCreate = draft.showsCodex && draft.isNew
-            val showCodexLocked = draft.showsCodex && !draft.isNew && draft.hasIsolatedCodex
+            val accountPolicy = draft.accountPolicy
+            val selectablePolicy = accountPolicy == AccountPolicy.Codex || accountPolicy == AccountPolicy.ManagedOauth
+            // A new plain built-in picks its account; once created the account stays fixed and shows read-only.
+            val showAccountSelector = draft.isNew && selectablePolicy
+            // Until the machine's copy loads the account is unknown; never guess "Machine default".
+            val showAccountLocked = !draft.isNew && draft.detail != null && (selectablePolicy || draft.hasIsolatedAccount)
+            val machineDefaultLabel = stringResource(R.string.settings_agent_account_machine_default)
+            val customApiLabel = stringResource(R.string.settings_agent_codex_custom_api)
             val clusterEndpoints = draft.activePresetMode?.endpoints.orEmpty()
             val showEndpointInput = (draft.isDeepSeek && draft.deepSeekCustomEndpoint) ||
                 (draft.activePresetMode?.customEndpoint == true) ||
-                (draft.showsCodex && draft.isNew && draft.codexMode == "api-key")
+                draft.isCodexApiKeyCreate
             val showSignIn = draft.supportsAuthentication
-            val showAccountGroup = showPresetModes || draft.isDeepSeek || showCodexCreate || showCodexLocked ||
-                draft.hasCredentials || showSignIn
+            val showAccountGroup = showPresetModes || draft.isDeepSeek || showAccountSelector || showAccountLocked ||
+                draft.hasCredentials || showSignIn || draft.hasIsolatedAccount
 
             if (showAccountGroup) {
                 ProviderCardGroup(stringResource(R.string.settings_agent_account)) {
@@ -211,27 +223,47 @@ internal fun ProviderEditorScreen(
                         }
                     }
 
-                    if (showCodexCreate) {
+                    if (showAccountSelector) {
                         divider()
+                        val codex = accountPolicy == AccountPolicy.Codex
                         ProviderSegmentedRow(
-                            label = stringResource(R.string.settings_agent_auth_method),
+                            label = stringResource(if (codex) R.string.settings_agent_codex_authentication else R.string.settings_agent_account_mode),
                             icon = LodyIcons.Key,
-                            options = listOf("chatgpt" to "ChatGPT", "api-key" to stringResource(R.string.settings_agent_api_key_short)),
-                            selectedId = draft.codexMode,
+                            options = if (codex) {
+                                listOf(AccountMode.DEFAULT to machineDefaultLabel, AccountMode.CHATGPT to "ChatGPT", AccountMode.API_KEY to customApiLabel)
+                            } else {
+                                listOf(AccountMode.DEFAULT to machineDefaultLabel, AccountMode.OAUTH to stringResource(R.string.settings_agent_account_new_isolated))
+                            },
+                            selectedId = draft.accountMode,
                             enabled = editable,
-                        ) { draft.codexMode = it }
+                        ) { draft.selectAccountMode(it) }
                     }
 
-                    if (showCodexLocked) {
+                    if (showAccountLocked) {
                         divider()
                         ProviderNavRow(
-                            title = stringResource(R.string.settings_agent_auth_method),
+                            title = stringResource(R.string.settings_agent_account_mode),
                             icon = LodyIcons.Key,
-                            badge = if (draft.codexMode == "api-key") stringResource(R.string.settings_agent_api_key_short) else "ChatGPT",
+                            badge = when (draft.accountMode) {
+                                AccountMode.DEFAULT -> machineDefaultLabel
+                                AccountMode.API_KEY -> customApiLabel
+                                else -> stringResource(R.string.settings_agent_account_isolated)
+                            },
                             badgeIcon = LodyIcons.Lock,
                             showChevron = false,
                             onClick = null,
                         )
+                    }
+
+                    if (draft.hasIsolatedAccount) {
+                        divider()
+                        ProviderSharedAssetsRow(
+                            checked = draft.profileSharedAssets,
+                            enabled = editable,
+                        ) { checked ->
+                            draft.profileSharedAssets = checked
+                            draft.profileSharedAssetsChanged = true
+                        }
                     }
 
                     if (draft.hasCredentials) {
@@ -277,10 +309,10 @@ internal fun ProviderEditorScreen(
                         ProviderInlineInputRow(
                             label = stringResource(R.string.settings_agent_endpoint),
                             icon = LodyIcons.Link,
-                            value = if (draft.showsCodex) draft.codexUrl else draft.currentEndpointText,
+                            value = if (draft.isCodexApiKeyCreate) draft.codexUrl else draft.currentEndpointText,
                             onValueChange = { next ->
                                 if (next.length <= 2048) {
-                                    if (draft.showsCodex) {
+                                    if (draft.isCodexApiKeyCreate) {
                                         draft.codexUrl = next
                                     } else {
                                         draft.endpointValue = next
@@ -309,6 +341,40 @@ internal fun ProviderEditorScreen(
                             onClick = onOpenSignIn,
                         )
                     }
+                }
+            }
+
+            // 3B. Account notes (desktop agent-config-dialog): restricted agents, a shared machine login,
+            // the fixed isolated account on edit, and the compliance reminder for isolated accounts.
+            val accountNotes = buildList {
+                if (accountPolicy == AccountPolicy.Restricted) {
+                    val multi = draft.restrictedMultipleProviders
+                    val note = when (draft.agentType) {
+                        "antigravity" -> if (multi) R.string.settings_agent_account_restricted_multi_antigravity else R.string.settings_agent_account_restricted_antigravity
+                        else -> if (multi) R.string.settings_agent_account_restricted_multi_kimi else R.string.settings_agent_account_restricted_kimi
+                    }
+                    add(stringResource(note) to multi)
+                }
+                if (draft.showsSharedDefaultWarning) add(stringResource(R.string.settings_agent_account_shared_default_warning) to true)
+                if (!draft.isNew && draft.hasIsolatedAccount && draft.accountMode != AccountMode.API_KEY) {
+                    add(stringResource(R.string.settings_agent_account_isolated_edit_note) to false)
+                }
+                if (draft.hasIsolatedAccount) add(stringResource(R.string.settings_agent_account_compliance_hint) to false)
+            }
+            accountNotes.forEach { (note, warning) ->
+                if (warning) {
+                    LodyFormNotice(
+                        lines = listOf(note),
+                        tone = LodyNoticeTone.Warning,
+                        modifier = Modifier.padding(horizontal = LodyLayout.screenPaddingX),
+                    )
+                } else {
+                    Text(
+                        note,
+                        Modifier.padding(horizontal = LodyLayout.screenPaddingX + LodySpacing.xs),
+                        style = LodyTheme.typography.footnote,
+                        color = colors.textSecondary,
+                    )
                 }
             }
 
@@ -378,6 +444,7 @@ private fun ProviderHeaderCard(
     draft: ProviderDraftState,
     quotas: List<UsageQuota>,
     canRefresh: Boolean,
+    lastReadAt: Long?,
     onRefresh: () -> Unit,
     onStatusTap: () -> Unit,
     onQuotaTap: () -> Unit,
@@ -467,7 +534,7 @@ private fun ProviderHeaderCard(
                         draft.refreshingModels -> {
                             CircularProgressIndicator(Modifier.size(14.dp), color = colors.accentFg, strokeWidth = 2.dp)
                             val label = if (draft.refreshTotal > 0) "${draft.refreshIndex}/${draft.refreshTotal} · ${draft.refreshModelName}"
-                            else stringResource(R.string.settings_agent_refreshing)
+                            else stringResource(R.string.settings_agent_refreshing_models)
                             Text(label, style = LodyTheme.typography.footnote.copy(fontWeight = FontWeight.Medium), color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         draft.authRequired -> {
@@ -510,6 +577,15 @@ private fun ProviderHeaderCard(
                     }
                 }
             }
+            if (lastReadAt != null && !draft.refreshingModels) {
+                Text(
+                    stringResource(R.string.settings_agent_last_read, relativeReadTime(lastReadAt)),
+                    style = LodyTheme.typography.caption,
+                    color = colors.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (draft.refreshingModels && draft.refreshTotal > 0) {
                 LodyLinearProgressIndicator(
                     progress = { draft.refreshIndex.toFloat() / draft.refreshTotal.coerceAtLeast(1) },
@@ -519,6 +595,34 @@ private fun ProviderHeaderCard(
                 )
             }
         }
+    }
+}
+
+/** "Share host skills and instruction files" switch for an isolated account. */
+@Composable
+private fun ProviderSharedAssetsRow(checked: Boolean, enabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val colors = LodyTheme.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+    ) {
+        Icon(LodyIcons.Copy, null, Modifier.size(LodyIconSize.md), tint = if (enabled) colors.iconSecondary else colors.iconDisabled)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs)) {
+            Text(
+                stringResource(R.string.settings_agent_profile_shared_assets),
+                style = LodyTheme.typography.body,
+                color = if (enabled) colors.textPrimary else colors.textDisabled,
+            )
+            Text(
+                stringResource(R.string.settings_agent_profile_shared_assets_hint),
+                style = LodyTheme.typography.footnote,
+                color = colors.textSecondary,
+            )
+        }
+        LodySettingsSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }
 

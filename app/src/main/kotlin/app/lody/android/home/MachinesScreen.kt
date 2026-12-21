@@ -134,8 +134,7 @@ private sealed interface MachineRoute {
 private sealed interface PingState {
     data object Idle : PingState
     data object Pinging : PingState
-    data class Reached(val ms: Int) : PingState
-    data object Unreachable : PingState
+    data class Done(val outcome: MachinePingOutcome) : PingState
 }
 
 /**
@@ -296,6 +295,7 @@ internal fun MachinesScreen(
                     onQueryChange = { query = it },
                     onRefresh = { refresh(userInitiated = it) },
                     onOpenMachine = { route = MachineRoute.Detail(it) },
+                    pingLatency = { id -> scope?.let { MachinePingLatencies.get(it, id) } },
                     onBack = onBack,
                 )
 
@@ -508,6 +508,7 @@ private fun MachinesListPage(
     onQueryChange: (String) -> Unit,
     onRefresh: (Boolean) -> Unit,
     onOpenMachine: (String) -> Unit,
+    pingLatency: (String) -> Int?,
     onBack: () -> Unit,
 ) {
     val colors = LodyTheme.colors
@@ -570,7 +571,7 @@ private fun MachinesListPage(
                                 )
                             }
                         } else {
-                            machineGroups(visible, onOpenMachine)
+                            machineGroups(visible, pingLatency, onOpenMachine)
                             if (visible.count == 0) item(key = "no-results") {
                                 Text(
                                     stringResource(R.string.machines_no_results),
@@ -589,18 +590,19 @@ private fun MachinesListPage(
 }
 
 /** Mine, then teammates', with only the section gap between them. */
-private fun LazyListScope.machineGroups(groups: MachineGroups, onOpen: (String) -> Unit) {
+private fun LazyListScope.machineGroups(groups: MachineGroups, pingLatency: (String) -> Int?, onOpen: (String) -> Unit) {
     listOf("mine" to groups.mine, "teammates" to groups.teammates).filter { it.second.isNotEmpty() }
         .forEachIndexed { index, (group, machines) ->
             item(key = "gap-$group") { Spacer(Modifier.height(if (index == 0) LodySpacing.xs else LodyLayout.sectionGap)) }
             items(machines, key = { "machine-${it.id}" }) { machine ->
-                MachineListRow(machine, onClick = { onOpen(machine.id) })
+                // The last Ping this session, while the machine is still online.
+                MachineListRow(machine, latency = pingLatency(machine.id)?.takeIf { machine.isOnline }, onClick = { onOpen(machine.id) })
             }
         }
 }
 
 @Composable
-private fun MachineListRow(machine: ResolvedMachine, onClick: () -> Unit) {
+private fun MachineListRow(machine: ResolvedMachine, latency: Int?, onClick: () -> Unit) {
     val colors = LodyTheme.colors
     val owner = if (machine.isOwn || machine.isCloud) null else machine.ownerDisplayName ?: stringResource(R.string.machines_owner_unknown)
     val cloudSubtitle = if (machine.isCloud) {
@@ -652,6 +654,14 @@ private fun MachineListRow(machine: ResolvedMachine, onClick: () -> Unit) {
         }
         if (machine.isPrivate) {
             Icon(LodyIcons.Lock, null, Modifier.size(LodyIconSize.sm).testTag("machine-private"), tint = colors.textTertiary)
+        }
+        if (latency != null) {
+            Text(
+                stringResource(R.string.machines_ping_latency, latency),
+                style = LodyTheme.typography.footnote,
+                color = colors.textSecondary,
+                maxLines = 1,
+            )
         }
         Icon(LodyIcons.Forward, null, Modifier.size(LodyIconSize.sm), tint = colors.textTertiary)
     }
@@ -787,7 +797,9 @@ private fun MachineDetailPage(
         if (ping == PingState.Pinging) return
         ping = PingState.Pinging
         tasks.launch {
-            ping = try { PingState.Reached(service.ping(scope, machine.id)) } catch (_: Exception) { PingState.Unreachable }
+            val outcome = machinePingOutcome { service.ping(scope, machine.id) }
+            MachinePingLatencies.record(scope, machine.id, outcome)
+            ping = PingState.Done(outcome)
         }
     }
 
@@ -1031,19 +1043,15 @@ private fun MachineDetailPage(
                         onClick = ::runPing,
                         chevron = false,
                         trailing = {
-                            when (val state = ping) {
-                                PingState.Idle -> Unit
-                                PingState.Pinging -> SmallSpinner()
-                                is PingState.Reached -> Text(
-                                    stringResource(R.string.machines_ping_latency, state.ms),
-                                    style = LodyTheme.typography.body,
-                                    color = colors.successDefault,
-                                )
-                                PingState.Unreachable -> Text(
-                                    stringResource(R.string.machines_ping_failed),
-                                    style = LodyTheme.typography.body,
-                                    color = colors.dangerDefault,
-                                )
+                            // Before this page pings, the last latency from this session shows.
+                            val outcome = when (val state = ping) {
+                                PingState.Idle -> MachinePingLatencies.get(scope, machine.id)?.let { MachinePingOutcome.Reached(it) }
+                                PingState.Pinging -> null
+                                is PingState.Done -> state.outcome
+                            }
+                            when {
+                                ping == PingState.Pinging -> SmallSpinner()
+                                outcome != null -> MachinePingText(outcome)
                             }
                         },
                     )
@@ -1522,6 +1530,24 @@ private fun MachineSwitchLine(
 @Composable
 private fun CountLabel(count: Int) {
     Text("$count", style = LodyTheme.typography.body, color = LodyTheme.colors.textSecondary)
+}
+
+/** "12 ms", "Ping failed" or "Ping timed out", as desktop words a Ping. */
+@Composable
+internal fun MachinePingText(outcome: MachinePingOutcome) {
+    val colors = LodyTheme.colors
+    when (outcome) {
+        is MachinePingOutcome.Reached -> Text(
+            stringResource(R.string.machines_ping_latency, outcome.ms),
+            style = LodyTheme.typography.body,
+            color = colors.successDefault,
+        )
+        MachinePingOutcome.Failed, MachinePingOutcome.TimedOut -> Text(
+            stringResource(if (outcome == MachinePingOutcome.TimedOut) R.string.machines_ping_timeout else R.string.machines_ping_failed),
+            style = LodyTheme.typography.body,
+            color = colors.dangerDefault,
+        )
+    }
 }
 
 @Composable

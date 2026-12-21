@@ -7,6 +7,56 @@ import java.util.UUID
 internal const val DEEPSEEK_OFFICIAL_URL = "https://api.deepseek.com/anthropic"
 internal const val CODEX_DEFAULT_URL = "https://api.openai.com/v1"
 
+/** Built-ins that may run on an isolated OAuth account besides the machine's own login. */
+internal val MANAGED_ACCOUNT_AGENTS = setOf("claude", "grok", "minimax")
+/** Built-ins whose terms forbid multi-account isolation; they always use the machine's login. */
+internal val RESTRICTED_ACCOUNT_AGENTS = setOf("antigravity", "kimi")
+/** Built-ins whose row names the account they run with (desktop `provider-row.tsx`). */
+private val ACCOUNT_FACT_AGENTS = setOf("codex") + MANAGED_ACCOUNT_AGENTS
+
+/** Desktop `resolveBuiltinAccountModeState` policies. */
+internal enum class AccountPolicy { None, Restricted, Codex, ManagedOauth }
+
+/** Account selections: machine default, Codex ChatGPT or Custom API, or a new isolated OAuth account. */
+internal object AccountMode {
+    const val DEFAULT = "default"
+    const val CHATGPT = "chatgpt"
+    const val API_KEY = "api-key"
+    const val OAUTH = "oauth"
+}
+
+/**
+ * Plain built-ins of [agentType] on [machineId] that use the machine's sign-in pool: providers without
+ * a preset brand or gateway, plus pending setups, excluding [excludeId] (desktop `countExistingNativeBuiltinProviders`).
+ */
+internal fun countSameBuiltinProviders(
+    providers: List<AgentProvider>,
+    setups: List<ProviderSetup>,
+    machineId: String,
+    agentType: String,
+    excludeId: String? = null,
+): Int {
+    val ids = providers.filter {
+        it.id != excludeId && it.machineId == machineId && it.cliType == "builtin" && it.agentType == agentType &&
+            it.brandId == null && it.account != "gateway"
+    }.map { it.id } + setups.filter { it.id != excludeId && it.machineId == machineId && it.agentType == agentType }.map { it.id }
+    return ids.toSet().size
+}
+
+/** Which account a built-in row runs with, as desktop's provider row states it; null when the row states none. */
+internal enum class ProviderAccountFact { CustomApi, Isolated, IsolatedShared, MachineDefault }
+
+internal fun providerAccountFact(provider: AgentProvider): ProviderAccountFact? {
+    if (provider.cliType != "builtin" || provider.agentType !in ACCOUNT_FACT_AGENTS || provider.brandId != null) return null
+    return when (provider.account) {
+        "gateway" -> null
+        "custom-api" -> ProviderAccountFact.CustomApi
+        "isolated" -> ProviderAccountFact.Isolated
+        "isolated-shared" -> ProviderAccountFact.IsolatedShared
+        else -> ProviderAccountFact.MachineDefault
+    }
+}
+
 /**
  * Shared mutable draft for creating or editing a provider across Level 2 and Level 3 screens.
  * Untouched server-owned fields stay omitted on save so stored values remain intact.
@@ -17,6 +67,8 @@ internal class ProviderDraftState(
     val base: AgentProvider?,
     selectedOption: ProviderCatalogEntry?,
     val presets: List<ProviderPreset>,
+    /** Other plain built-ins of this agent type on the machine ([countSameBuiltinProviders]). */
+    val existingSameAgentCount: Int = 0,
     val providerId: String = base?.id ?: UUID.randomUUID().toString().lowercase(),
 ) {
     var selected by mutableStateOf(selectedOption)
@@ -36,9 +88,14 @@ internal class ProviderDraftState(
     var deepSeekEndpointChanged by mutableStateOf(false)
     var credentialDraft by mutableStateOf("")
     var codexSupported by mutableStateOf(machine.supportsCodexProfiles)
-    var codexMode by mutableStateOf("chatgpt")
+    var agentProfilesSupported by mutableStateOf(machine.supportsAgentProfiles)
+    /** The user's explicit account choice on create; null keeps the default chosen by [existingSameAgentCount]. */
+    var accountSelection by mutableStateOf<String?>(null)
     var codexUrl by mutableStateOf(CODEX_DEFAULT_URL)
-    private val codexProfileId: String = UUID.randomUUID().toString().lowercase()
+    var profileSharedAssets by mutableStateOf(false)
+    var profileSharedAssetsChanged by mutableStateOf(false)
+    /** One isolated-account id per draft, used for a Codex or OAuth account alike. */
+    private val accountProfileId: String = UUID.randomUUID().toString().lowercase()
 
     // Title generation (explicit user choices only; unset stays empty)
     var titleValues by mutableStateOf<Map<String, Any>>(emptyMap())
@@ -66,8 +123,43 @@ internal class ProviderDraftState(
     val activePresetMode: ProviderPresetMode? get() = preset?.let { p -> p.modes.find { it.id == presetModeId } ?: p.modes.firstOrNull() }
     val isDeepSeek: Boolean get() = cliType == "builtin" && agentType == "deepseek"
     val isCustom: Boolean get() = cliType == "custom"
-    val hasIsolatedCodex: Boolean get() = detail?.codexAuth != null
-    val showsCodex: Boolean get() = cliType == "builtin" && agentType == "codex" && codexSupported
+    /** A plain built-in: no preset, brand or gateway. */
+    private val nativeBuiltin: Boolean
+        get() = cliType == "builtin" && preset == null && base?.brandId == null && base?.account != "gateway"
+    val accountPolicy: AccountPolicy
+        get() = when {
+            !nativeBuiltin -> AccountPolicy.None
+            agentType in RESTRICTED_ACCOUNT_AGENTS -> AccountPolicy.Restricted
+            agentType == "codex" && codexSupported -> AccountPolicy.Codex
+            agentType in MANAGED_ACCOUNT_AGENTS && agentProfilesSupported -> AccountPolicy.ManagedOauth
+            else -> AccountPolicy.None
+        }
+    /** The selected account; a new provider defaults to Machine default only while none of its type exists. */
+    val accountMode: String
+        get() = when (accountPolicy) {
+            AccountPolicy.Codex -> if (isNew) accountSelection ?: (if (existingSameAgentCount > 0) AccountMode.CHATGPT else AccountMode.DEFAULT)
+                else detail?.codexAuth?.mode ?: AccountMode.DEFAULT
+            AccountPolicy.ManagedOauth -> if (isNew) accountSelection ?: (if (existingSameAgentCount > 0) AccountMode.OAUTH else AccountMode.DEFAULT)
+                else if (detail?.accountProfile != null) AccountMode.OAUTH else AccountMode.DEFAULT
+            else -> detail?.codexAuth?.mode ?: if (detail?.accountProfile != null) AccountMode.OAUTH else AccountMode.DEFAULT
+        }
+    /** Runs on its own Codex or OAuth account rather than the machine's login. */
+    val hasIsolatedAccount: Boolean
+        get() = if (isNew) accountPolicy in setOf(AccountPolicy.Codex, AccountPolicy.ManagedOauth) && accountMode != AccountMode.DEFAULT
+            else detail?.codexAuth != null || detail?.accountProfile != null
+    /** Creating another provider of this type on the machine's shared login. */
+    val showsSharedDefaultWarning: Boolean
+        get() = isNew && existingSameAgentCount > 0 && accountMode == AccountMode.DEFAULT &&
+            accountPolicy in setOf(AccountPolicy.Codex, AccountPolicy.ManagedOauth)
+    /** Antigravity and Kimi on create warn that another provider shares the machine login. */
+    val restrictedMultipleProviders: Boolean get() = isNew && existingSameAgentCount > 0
+    val isCodexApiKeyCreate: Boolean get() = isNew && accountPolicy == AccountPolicy.Codex && accountMode == AccountMode.API_KEY
+
+    fun selectAccountMode(mode: String) {
+        if (!isNew) return
+        accountSelection = mode
+        if (mode == AccountMode.DEFAULT) profileSharedAssets = false
+    }
     val hasCredentials: Boolean get() = preset != null || isDeepSeek
     val supportsAuthentication: Boolean get() = !isNew && !isReadOnly && machine.online && detail?.supportsAuthentication == true
 
@@ -128,6 +220,7 @@ internal class ProviderDraftState(
             }
             if (credentialDraft.isNotEmpty() || presetChanged || deepSeekEndpointChanged) return true
             if (titleChanged || envHasPendingChanges) return true
+            if (profileSharedAssetsChanged && profileSharedAssets != detail?.profileSharedAssets) return true
             return false
         }
 
@@ -140,6 +233,7 @@ internal class ProviderDraftState(
             val prefix = activePresetMode?.tokenPrefix
             if (prefix != null && credentialDraft.isNotEmpty() && !credentialDraft.startsWith(prefix)) return false
             if (isDeepSeek && deepSeekCustomEndpoint && currentEndpointText.trim().isEmpty()) return false
+            if (isCodexApiKeyCreate && codexUrl.trim().isEmpty()) return false
             return cliType.isNotBlank() && agentType.isNotBlank()
         }
 
@@ -147,6 +241,9 @@ internal class ProviderDraftState(
         detail = loaded
         capabilities = loaded.capabilities
         codexSupported = loaded.supportsCodexProfiles
+        agentProfilesSupported = loaded.supportsAgentProfiles || machine.supportsAgentProfiles
+        profileSharedAssets = loaded.profileSharedAssets
+        profileSharedAssetsChanged = false
         envKeys = loaded.envKeys
         titleValues = loaded.titleValues
         titleChanged = false
@@ -155,10 +252,7 @@ internal class ProviderDraftState(
                 selected = ProviderCatalogEntry(p.id, p.name, p.cliType, p.agentType, p.id)
             }
         }
-        loaded.codexAuth?.let { auth ->
-            codexMode = auth.mode
-            auth.baseUrl?.let { codexUrl = it }
-        }
+        loaded.codexAuth?.baseUrl?.let { codexUrl = it }
         val currentUrl = loaded.endpoints.values.firstOrNull()
         if (currentUrl != null) {
             endpointValue = currentUrl
@@ -221,9 +315,20 @@ internal class ProviderDraftState(
             }
         }
 
-        val outCodexAuth = if (isNew && showsCodex) {
-            ProviderCodexAuth(codexMode, codexProfileId, if (codexMode == "api-key") codexUrl.trim() else null)
+        // The account is fixed once created: an edit never sends codexAuth or accountProfile.
+        val mode = accountMode
+        val outCodexAuth = if (isNew && accountPolicy == AccountPolicy.Codex && mode != AccountMode.DEFAULT) {
+            ProviderCodexAuth(mode, accountProfileId, if (mode == AccountMode.API_KEY) codexUrl.trim() else null)
         } else null
+        val outAccountProfile = if (isNew && accountPolicy == AccountPolicy.ManagedOauth && mode == AccountMode.OAUTH) {
+            ProviderAccountProfile(AccountMode.OAUTH, accountProfileId)
+        } else null
+        val outSharedAssets = when {
+            !hasIsolatedAccount -> null
+            isNew -> true.takeIf { profileSharedAssets }
+            profileSharedAssetsChanged && profileSharedAssets != detail?.profileSharedAssets -> profileSharedAssets
+            else -> null
+        }
 
         val outTitleValues = if (titleChanged && titleValues.isNotEmpty()) titleValues else null
         val outClearTitle = titleChanged && titleValues.isEmpty()
@@ -234,6 +339,8 @@ internal class ProviderDraftState(
             titleValues = outTitleValues,
             clearTitleGeneration = outClearTitle,
             codexAuth = outCodexAuth,
+            accountProfile = outAccountProfile,
+            profileSharedAssets = outSharedAssets,
             presetId = outPresetId,
             presetModeId = outPresetModeId,
             presetEndpoint = outPresetEndpoint,

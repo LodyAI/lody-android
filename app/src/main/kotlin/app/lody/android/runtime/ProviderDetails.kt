@@ -8,6 +8,8 @@ data class ProviderPresetMode(val id: String, val name: String, val endpoint: St
 data class ProviderEndpoint(val id: String, val name: String, val url: String)
 data class ProviderPreset(val id: String, val name: String, val cliType: String, val agentType: String, val tokenEnvKey: String, val protectedEnvKeys: List<String>, val modes: List<ProviderPresetMode>)
 data class ProviderCodexAuth(val mode: String, val profileId: String, val baseUrl: String? = null)
+/** An isolated Claude, Grok or MiniMax login; carries no credential or path. */
+data class ProviderAccountProfile(val mode: String, val profileId: String)
 data class ProviderDetail(
     val id: String,
     val machineId: String,
@@ -27,6 +29,10 @@ data class ProviderDetail(
     val supportsPiExtensions: Boolean = false,
     val unavailableActions: Map<String, String> = emptyMap(),
     val supportsRateLimitsRefresh: Boolean = false,
+    val accountProfile: ProviderAccountProfile? = null,
+    /** The isolated account links the host's skills and instruction files. */
+    val profileSharedAssets: Boolean = false,
+    val supportsAgentProfiles: Boolean = false,
 )
 data class ProviderProbe(val success: Boolean, val authRequired: Boolean, val capabilities: ProviderCapabilities)
 data class ProviderAuthField(val id: String, val label: String, val type: String, val required: Boolean, val options: List<ProviderChoice>)
@@ -42,6 +48,9 @@ class ProviderAdvanced(
     val titleValues: Map<String, Any>? = null,
     val clearTitleGeneration: Boolean = false,
     val codexAuth: ProviderCodexAuth? = null,
+    /** Sent only when the provider is created; the machine keeps the account fixed. */
+    val accountProfile: ProviderAccountProfile? = null,
+    val profileSharedAssets: Boolean? = null,
     val presetId: String? = null,
     val presetModeId: String? = null,
     val presetEndpoint: String? = null,
