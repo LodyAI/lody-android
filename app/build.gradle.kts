@@ -207,6 +207,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("dev.convex:android-convexmobile:0.9.0@aar") { isTransitive = true }
     implementation(libs.credentials)
     implementation(libs.credentials.play)
     implementation(libs.googleid)
@@ -275,6 +276,11 @@ val generateRuntimeAssets = tasks.register<RuntimeAssets>("generateRuntimeAssets
     inputs.property("backendStorageSuffix", backends["STORAGE_SUFFIX"].toString())
     inputs.property("streamsWebSocket", backends["LORO_STREAMS_WS_ENABLED"].toString())
     inputs.file(rootProject.file("../shared/markdown-repair/entry.js"))
+    listOfNotNull(
+        providers.environmentVariable("LODY_GENUI_ROOT").orNull?.let { File(it, "src") },
+        rootProject.file("../../../packages/genui/src"),
+        rootProject.file("../genui/src"),
+    ).firstOrNull { it.isDirectory }?.let { inputs.dir(it) }
     inputs.file(rootProject.file("runtime/snapshot.mjs"))
     inputs.file(rootProject.file("runtime/package-lock.json"))
     mainAssets.set(layout.buildDirectory.dir("generated/runtime/main"))
@@ -293,6 +299,9 @@ tasks.withType<Test>().configureEach {
     val markdownRepair = layout.buildDirectory.file("generated/runtime/main/markdown/MarkdownRepair.js")
     inputs.file(markdownRepair)
     systemProperty("markdown.repair", markdownRepair.get().asFile.absolutePath)
+    val genuiRender = layout.buildDirectory.file("generated/runtime/main/markdown/GenuiRender.js")
+    inputs.file(genuiRender)
+    systemProperty("genui.bundle", genuiRender.get().asFile.absolutePath)
     inputs.file(rootProject.file("runtime/contract/fixtures.json"))
     systemProperty("runtime.fixtures", rootProject.file("runtime/contract/fixtures.json").absolutePath)
 }

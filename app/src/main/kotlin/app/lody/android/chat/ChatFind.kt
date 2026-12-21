@@ -229,7 +229,7 @@ internal object MarkdownPlainText {
         (startOffset.toLong() shl 32) or (endOffset.toLong() and 0xFFFF_FFFFL)
 
     fun leaves(parsed: ParsedMarkdownBlock): List<MarkdownTextLeaf> {
-        if (parsed.mermaidSource != null) return emptyList()
+        if (parsed.mermaidSource != null || parsed.genuiFence != null) return emptyList()
         parsed.codeFence?.let { fence ->
             return if (fence.code.isEmpty()) emptyList() else listOf(MarkdownTextLeaf(CODE_LEAF_KEY, fence.code))
         }

@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.lody.android.R
+import app.lody.android.chat.genui.GenuiInlineMarkdown
 import app.lody.android.designsystem.LodyDarkColors
 import app.lody.android.designsystem.LodyIconButton
 import app.lody.android.designsystem.LodyIconSize
@@ -690,13 +691,36 @@ private fun LodyCachedMarkdownText(
 ) {
     val settings = annotatorSettings()
     val themeSignature = LocalLodyMarkdownThemeSignature.current
-    val inlineContent = LocalMarkdownInlineContent.current.inlineContent
+    val baseInlineContent = LocalMarkdownInlineContent.current.inlineContent
+    val colors = LodyTheme.colors
     val streamingTail = LocalLodyActiveParsedBlock.current?.isStreamingTail == true
-    val prepared = remember(content, node.startOffset, node.endOffset, style, themeSignature, trimLeadingSpace, streamingTail) {
-        fun build(): PreparedInlineText {
+    val sliceMayHaveGenui = remember(content, node.startOffset, node.endOffset) {
+        val start = node.startOffset.coerceIn(0, content.length)
+        val end = node.endOffset.coerceIn(start, content.length)
+        GenuiInlineMarkdown.mayContainInlineTag(content.substring(start, end))
+    }
+    val (prepared, inlineContent) = remember(
+        content,
+        node.startOffset,
+        node.endOffset,
+        style,
+        themeSignature,
+        trimLeadingSpace,
+        streamingTail,
+        sliceMayHaveGenui,
+        baseInlineContent,
+    ) {
+        if (sliceMayHaveGenui) {
+            val extraInline = LinkedHashMap<String, androidx.compose.foundation.text.InlineTextContent>(baseInlineContent)
             val raw = buildAnnotatedString {
                 pushStyle(style.toSpanStyle())
-                buildMarkdownAnnotatedString(content = content, node = node, annotatorSettings = settings)
+                appendMarkdownWithInlineGenui(
+                    content = content,
+                    node = node,
+                    settings = settings,
+                    colors = colors,
+                    inlineContent = extraInline,
+                )
                 pop()
             }
             val normalized = if (trimLeadingSpace && raw.text.startsWith(" ")) {
@@ -704,20 +728,35 @@ private fun LodyCachedMarkdownText(
             } else {
                 raw
             }
-            return prepareInlineText(normalized)
-        }
-        if (streamingTail) {
-            // Ephemeral streaming prefixes must not evict finalized historical blocks from the LRU.
-            build()
+            prepareInlineText(normalized) to extraInline
         } else {
-            val cacheKey = AnnotatedBlockCache.Key(
-                content = content,
-                startOffset = node.startOffset,
-                endOffset = node.endOffset,
-                styleHash = style.hashCode() * 31 + if (trimLeadingSpace) 1 else 0,
-                themeSignature = themeSignature,
-            )
-            AnnotatedBlockCache.getOrBuild(cacheKey, ::build)
+            fun build(): PreparedInlineText {
+                val raw = buildAnnotatedString {
+                    pushStyle(style.toSpanStyle())
+                    buildMarkdownAnnotatedString(content = content, node = node, annotatorSettings = settings)
+                    pop()
+                }
+                val normalized = if (trimLeadingSpace && raw.text.startsWith(" ")) {
+                    raw.subSequence(1, raw.length)
+                } else {
+                    raw
+                }
+                return prepareInlineText(normalized)
+            }
+            val result = if (streamingTail) {
+                // Ephemeral streaming prefixes must not evict finalized historical blocks from the LRU.
+                build()
+            } else {
+                val cacheKey = AnnotatedBlockCache.Key(
+                    content = content,
+                    startOffset = node.startOffset,
+                    endOffset = node.endOffset,
+                    styleHash = style.hashCode() * 31 + if (trimLeadingSpace) 1 else 0,
+                    themeSignature = themeSignature,
+                )
+                AnnotatedBlockCache.getOrBuild(cacheKey, ::build)
+            }
+            result to baseInlineContent
         }
     }
     val semanticsModifier = when {
@@ -759,6 +798,60 @@ private fun LodyCachedMarkdownText(
             inlineContent = inlineContent,
         )
     }
+}
+
+private fun AnnotatedString.Builder.appendMarkdownWithInlineGenui(
+    content: String,
+    node: ASTNode,
+    settings: com.mikepenz.markdown.annotator.AnnotatorSettings,
+    colors: app.lody.android.designsystem.LodyColors,
+    inlineContent: MutableMap<String, androidx.compose.foundation.text.InlineTextContent>,
+) {
+    val children = node.children
+    var i = 0
+    while (i < children.size) {
+        val child = children[i]
+        val start = child.startOffset
+        val isCandidate = (child.type == MarkdownTokenTypes.HTML_TAG || child.type == MarkdownTokenTypes.LT) &&
+            (content.startsWith("<Icon", start) || content.startsWith("<Badge", start))
+        if (isCandidate) {
+            // Scan forward only across plain/inline-HTML tokens (never crossing code spans or links).
+            var j = i
+            while (j < children.size && isInlineGenuiToken(children[j].type)) j++
+            val sliceEnd = if (j > i) children[j - 1].endOffset else child.endOffset
+            val rawSlice = content.substring(start, sliceEnd.coerceAtMost(content.length))
+            val segments = GenuiInlineMarkdown.tokenize(rawSlice)
+            if (segments.any { it !is GenuiInlineMarkdown.Segment.Plain }) {
+                GenuiInlineMarkdown.appendTokenized(
+                    builder = this,
+                    text = rawSlice,
+                    colors = colors,
+                    inlineContent = inlineContent,
+                    idPrefix = "md-genui-$start",
+                )
+                i = j
+                continue
+            }
+        }
+        val wrapped = org.intellij.markdown.ast.CompositeASTNode(node.type, listOf(child))
+        buildMarkdownAnnotatedString(content = content, node = wrapped, annotatorSettings = settings)
+        i++
+    }
+}
+
+private fun isInlineGenuiToken(type: IElementType): Boolean = when (type) {
+    MarkdownElementTypes.CODE_SPAN,
+    MarkdownElementTypes.INLINE_LINK,
+    MarkdownElementTypes.FULL_REFERENCE_LINK,
+    MarkdownElementTypes.SHORT_REFERENCE_LINK,
+    MarkdownElementTypes.AUTOLINK,
+    MarkdownElementTypes.IMAGE,
+    MarkdownElementTypes.STRONG,
+    MarkdownElementTypes.EMPH,
+    GFMElementTypes.STRIKETHROUGH,
+    GFMTokenTypes.GFM_AUTOLINK,
+    -> false
+    else -> true
 }
 
 internal fun lodyMarkdownComponents(secondary: Boolean): MarkdownComponents = markdownComponents(

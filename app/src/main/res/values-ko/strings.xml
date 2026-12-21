@@ -1556,6 +1556,7 @@
     <string name="chat_queue_move_up">위로 이동</string>
     <string name="chat_queue_move_down">아래로 이동</string>
     <string name="chat_queue_details">세부 정보</string>
+    <string name="chat_queue_delete_confirm">대기열에서 이 메시지를 삭제할까요?</string>
     <string name="chat_queue_delete">삭제</string>
     <string name="chat_queue_editing_banner">대기 메시지 %1$d 편집 중</string>
     <string name="chat_queue_cancel_edit">편집 취소</string>

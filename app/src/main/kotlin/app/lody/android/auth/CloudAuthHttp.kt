@@ -85,18 +85,90 @@ internal class CloudAuthHttp(private val pins: WorkspaceModePins, private val tr
         }
         val account = decode {
             val user = JSONObject(session).getJSONObject("user")
-            val list = JSONArray(workspaces)
-            require(list.length() <= 1000)
             Account(
                 user.text("id"),
                 user.optString("name").ifBlank { "Lody account" },
-                (0 until list.length()).map { parseOrganizationWorkspace(list.getJSONObject(it)) },
+                organizations(workspaces),
                 httpsImage(user.optString("image")),
                 user.optString("email").takeUnless { it == "null" }.orEmpty(),
             )
         }
         account.copy(workspaces = resolveWorkspaceModes(credential, account.workspaces, jwtCall))
     }
+    private fun organizations(raw: String): List<Workspace> {
+        val list = JSONArray(raw)
+        require(list.length() <= 1000)
+        val rows = linkedMapOf<String, Workspace>()
+        repeat(list.length()) { index ->
+            val row = parseOrganizationWorkspace(list.getJSONObject(index))
+            val old = rows[row.id]
+            // Keep encrypted evidence even if two membership records disagree.
+            if (old == null || (row.contentMode == WorkspaceContentMode.E2EE && old.genesisHash == null)) {
+                rows[row.id] = row
+            }
+        }
+        return rows.values.toList()
+    }
+
+    internal fun membershipChanges(credential: Credential) = workspaceMembershipChanges {
+        JSONObject(request("/api/auth/convex/token", credential)).text("token")
+    }
+
+    override suspend fun joinedWorkspaces(credential: Credential, previous: List<Workspace>): List<Workspace> {
+        val raw = request("/api/auth/organization/list", credential)
+        val listed = decode { organizations(raw) }.associateByTo(linkedMapOf()) { it.id }
+        // Encrypted-only members may have no Better Auth organization. An unavailable
+        // second list cannot confirm that those memberships have disappeared.
+        val encrypted = try {
+            withTimeoutOrNull(6000) { encryptedMemberships(credential) }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+        currentCoroutineContext().ensureActive()
+        if (encrypted == null) {
+            previous.filter { it.contentMode != WorkspaceContentMode.PLAINTEXT }
+                .forEach { listed.putIfAbsent(it.id, it) }
+        } else for (member in encrypted) {
+            val organization = listed[member.id]
+            listed[member.id] = organization?.copy(
+                name = member.name, slug = member.slug ?: organization.slug, image = member.image ?: organization.image,
+                contentMode = WorkspaceContentMode.E2EE,
+                genesisHash = member.genesisHash ?: organization.genesisHash,
+            ) ?: member
+        }
+
+        // A metadata refresh must not issue a descriptor query for every known workspace.
+        val known = previous.associateBy { it.id }
+        val pending = listed.values.filter { row ->
+            val old = known[row.id]
+            old == null || old.contentMode == WorkspaceContentMode.UNKNOWN ||
+                old.contentMode != pins.mode(row.id) ||
+                (row.contentMode == WorkspaceContentMode.E2EE && old.contentMode != row.contentMode) ||
+                (row.genesisHash != null && row.genesisHash != old.genesisHash)
+        }
+        val resolved = workspaceModes(credential, pending).associateBy { it.id }
+        return listed.values.map { row ->
+            resolved[row.id] ?: known.getValue(row.id).copy(name = row.name, slug = row.slug, image = row.image)
+        }
+    }
+
+    private suspend fun encryptedMemberships(credential: Credential): List<Workspace> {
+        val bearer = Credential(JSONObject(request("/api/auth/convex/token", credential)).text("token"))
+        val raw = request("/api/query", bearer, JSONObject().put("path", "e2eeMembers:workspaces")
+            .put("format", "convex_encoded_json").put("args", JSONArray().put(JSONObject())))
+        val reply = JSONObject(raw)
+        require(reply.getString("status") == "success")
+        val values = reply.getJSONArray("value")
+        require(values.length() <= 1000)
+        return List(values.length()) { index ->
+            val item = values.getJSONObject(index)
+            val id = item.text("id")
+            val slug = (item.opt("slug") as? String)?.takeIf { it.isNotBlank() }
+            val name = (item.opt("name") as? String)?.takeIf { it.isNotBlank() } ?: slug ?: id
+            Workspace(id, name, image = httpsImage(item.opt("logo") as? String), slug = slug, contentMode = WorkspaceContentMode.E2EE,
+                genesisHash = (item.opt("genesisHash") as? String)?.takeIf { it.isNotBlank() })
+        }
+    }
+
     override suspend fun workspaceModes(credential: Credential, workspaces: List<Workspace>): List<Workspace> =
         resolveWorkspaceModes(credential, workspaces, prefetchedJwt = null)
     private suspend fun resolveWorkspaceModes(

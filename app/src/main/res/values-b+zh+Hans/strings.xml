@@ -1578,6 +1578,7 @@
     <string name="chat_queue_move_up">上移</string>
     <string name="chat_queue_move_down">下移</string>
     <string name="chat_queue_details">详情</string>
+    <string name="chat_queue_delete_confirm">删除这条排队中的消息？</string>
     <string name="chat_queue_delete">删除</string>
     <string name="chat_queue_editing_banner">正在编辑第 %1$d 条排队消息</string>
     <string name="chat_queue_cancel_edit">取消编辑</string>

@@ -1,6 +1,7 @@
 import { verifySnapshot } from './snapshot.mjs';
 import { buildMarkdownRepair } from './src/markdown-repair.mjs';
 import { buildMermaidRender } from './src/mermaid-render.mjs';
+import { buildGenuiRender } from './src/genui-render.mjs';
 import { loadBackendConfig } from '../../backend-config.mjs';
 await verifySnapshot();
 import { observeReceipts } from './src/streams-hooks.mjs';
@@ -83,6 +84,8 @@ const markdown=path.join(output,'main/markdown');await mkdir(markdown,{recursive
 await writeFile(path.join(markdown,'MarkdownRepair.js'),await buildMarkdownRepair());
 // Mermaid diagrams for the chat renderer (QuickJS, Pele). Its license is in the inventory above.
 await writeFile(path.join(markdown,'MermaidRender.js'),await buildMermaidRender());
+// GenUI interactive surfaces for the chat renderer (QuickJS, @lody/genui + acorn/acorn-jsx).
+await writeFile(path.join(markdown,'GenuiRender.js'),await buildGenuiRender());
 console.log('Generated release and debug runtime assets with dependency licenses.');
 
 await writeFile(path.join(output,'debug/runtime/MismatchRuntime.html'),`<!doctype html><script>LodyHost.postMessage(JSON.stringify({type:'hostReady',protocol:2,capabilities:['ping']}))</script>`);

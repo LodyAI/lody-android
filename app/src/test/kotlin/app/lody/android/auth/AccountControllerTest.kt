@@ -2,6 +2,7 @@ package app.lody.android.auth
 import app.lody.android.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
+import kotlinx.coroutines.flow.*
 import org.junit.Assert.*
 import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -13,6 +14,105 @@ class AccountControllerTest {
   val result=async { try { controller.withVerifiedAccount(RuntimeScope("user","workspace")) { late.await() } } catch(e:AuthFailure) { e.code } }
   runCurrent();controller.logout().join();late.complete("stale branches")
   assertEquals("account_changed",result.await())
+ }
+ @Test fun foregroundMembershipRefreshReconcilesAndRetriesWithoutOverwritingLocalChanges()=runTest {
+  var rows=listOf(Workspace("workspace","Renamed",contentMode=WorkspaceContentMode.PLAINTEXT),Workspace("new","Joined"))
+  var reads=0
+  var hold:CompletableDeferred<Unit>?=null
+  val api=object:Api(){
+   override suspend fun joinedWorkspaces(credential:Credential,previous:List<Workspace>):List<Workspace>{
+    reads++
+    if(reads==2) throw AuthFailure("network_unavailable")
+    hold?.await()
+    return rows
+   }
+  }
+  val cache=Context()
+  val controller=AccountController(api,Store(Credential("saved")),backgroundScope,cache)
+  val visible=kotlinx.coroutines.flow.MutableStateFlow(false)
+  val signals=MutableSharedFlow<Unit>()
+  controller.watchWorkspaces(visible) { signals.onStart { emit(Unit) } }
+  controller.restore().join();runCurrent()
+  assertEquals(0,reads)
+  visible.value=true;runCurrent()
+  assertEquals(rows,cache.saved?.account?.workspaces)
+  advanceTimeBy(300000);runCurrent()
+  assertEquals(1,reads)
+  signals.emit(Unit);runCurrent()
+  assertEquals(rows,controller.state.value.account?.workspaces)
+  hold=CompletableDeferred()
+  advanceTimeBy(1000);runCurrent()
+  controller.replaceWorkspaceMetadata(RuntimeScope("user","workspace"),name="Local")
+  hold.complete(Unit);runCurrent()
+  assertEquals("Local",controller.state.value.account?.workspaces?.first()?.name)
+  rows=rows.map { it.copy(name="Remote",image="https://example.org/new.png") }
+  advanceTimeBy(2000);runCurrent()
+  assertEquals(rows,controller.state.value.account?.workspaces)
+  visible.value=false;runCurrent()
+  signals.emit(Unit);advanceTimeBy(30000);runCurrent()
+  assertEquals(4,reads)
+  rows=rows.drop(1)
+  visible.value=true;runCurrent()
+  assertEquals(rows,controller.state.value.account?.workspaces)
+  assertTrue(controller.authSnapshot()!!.plaintextWorkspaceIds.isEmpty())
+  controller.logout().join();advanceTimeBy(30000);runCurrent()
+  assertEquals(5,reads)
+ }
+ @Test fun missingNativeLibraryRefreshesOncePerForegroundSession()=runTest {
+  var reads=0
+  val api=object:Api(){
+   override suspend fun joinedWorkspaces(credential:Credential,previous:List<Workspace>):List<Workspace>{
+    reads++
+    return previous
+   }
+  }
+  val controller=AccountController(api,Store(Credential("saved")),backgroundScope)
+  controller.restore().join()
+  val visible=MutableStateFlow(true)
+  controller.watchWorkspaces(visible) { flow { throw UnsatisfiedLinkError("convexmobile") } }
+  advanceTimeBy(120000);runCurrent()
+  assertEquals(1,reads)
+  visible.value=false;runCurrent()
+  visible.value=true;runCurrent()
+  assertEquals(2,reads)
+ }
+ @Test fun reconnectsAfterLongOutageAndResetsDelayOnSuccessfulUpdate()=runTest {
+  var connections=0
+  val controller=AccountController(Api(),Store(Credential("saved")),backgroundScope)
+  controller.restore().join()
+  val visible=MutableStateFlow(true)
+  controller.watchWorkspaces(visible) {
+   flow {
+    connections++
+    if(connections>=8) emit(Unit)
+    if(connections==9) awaitCancellation()
+    throw AuthFailure("network_unavailable")
+   }
+  }
+  advanceTimeBy(123000);runCurrent()
+  assertEquals(8,connections)
+  advanceTimeBy(1000);runCurrent()
+  assertEquals(9,connections)
+  visible.value=false;runCurrent()
+  advanceTimeBy(120000);runCurrent()
+  assertEquals(9,connections)
+ }
+ @Test fun accountChangeDiscardsLateMembershipList()=runTest {
+  val late=CompletableDeferred<List<Workspace>>()
+  val api=object:Api(){
+   override suspend fun joinedWorkspaces(credential:Credential,previous:List<Workspace>)=
+    withContext(NonCancellable){ late.await() }
+  }
+  val cache=Context()
+  val controller=AccountController(api,Store(Credential("saved")),backgroundScope,cache)
+  controller.restore().join()
+  controller.watchWorkspaces(flowOf(true)) { flowOf(Unit) }
+  runCurrent()
+  controller.logout().join()
+  late.complete(listOf(Workspace("stale","Stale")))
+  runCurrent()
+  assertNull(controller.state.value.account)
+  assertNull(cache.saved)
  }
  private class Store(var saved:Credential?=null):CredentialStore {
   override suspend fun read()=saved

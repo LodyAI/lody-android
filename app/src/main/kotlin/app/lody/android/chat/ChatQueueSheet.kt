@@ -11,6 +11,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -36,6 +37,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.lody.android.R
 import app.lody.android.designsystem.*
 import app.lody.android.runtime.MessageQuoteCard
@@ -46,6 +49,35 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+
+internal fun canDeleteQueueEdit(
+    edit: QueueEditState?,
+    visibleQueuedMessages: List<QueuedMessage>,
+    canMutateQueue: Boolean,
+    queueBusy: Boolean,
+    sending: Boolean,
+    stopping: Boolean,
+): Boolean {
+    if (edit == null || edit.saving || !canMutateQueue || queueBusy || sending || stopping) return false
+    return visibleQueuedMessages.any { it.cid == edit.cid && it.id == edit.id && !it.steering }
+}
+
+internal fun List<QueuedMessage>.excludingQueueRemovals(removals: Map<String, Pair<String, Boolean>>): List<QueuedMessage> {
+    if (removals.isEmpty()) return this
+    val removedIds = removals.values.mapTo(mutableSetOf()) { it.first }
+    return filterNot { it.cid in removals || it.id in removedIds }
+}
+
+internal suspend fun confirmedQueueRemoval(remove: suspend () -> String): Boolean = try {
+    when (remove()) {
+        "ok", "gone" -> true
+        else -> false
+    }
+} catch (cancelled: kotlinx.coroutines.CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    false
+}
 
 internal data class ChatQueueRowItem(
     val cid: String,
@@ -432,6 +464,8 @@ internal fun ChatQueueSheet(
 @Composable
 internal fun QueueEditBanner(
     edit: QueueEditState,
+    deleteEnabled: Boolean,
+    onDelete: (QueueEditState) -> Unit,
     onCancel: () -> Unit,
     onRemoveKept: (String) -> Unit,
 ) {
@@ -463,10 +497,95 @@ internal fun QueueEditBanner(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            var confirming by remember(edit.cid, edit.id) { mutableStateOf(false) }
+            val deleteLabel = stringResource(R.string.chat_queue_delete)
+            val deleteActive = deleteEnabled && !edit.saving
+            Box(
+                Modifier
+                    .size(LodySize.controlLg)
+                    .clip(CircleShape)
+                    .clickable(enabled = deleteActive, role = Role.Button) { confirming = true }
+                    .semantics { contentDescription = deleteLabel }
+                    .testTag("composer-queue-edit-delete"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    LodyIcons.Trash,
+                    contentDescription = null,
+                    tint = if (deleteActive) colors.dangerDefault else colors.iconSecondary,
+                    modifier = Modifier.size(LodyIconSize.sm),
+                )
+            }
+            if (confirming) {
+                Dialog(
+                    onDismissRequest = { confirming = false },
+                    properties = DialogProperties(usePlatformDefaultWidth = false),
+                ) {
+                    CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides colors.bgBase) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { confirming = false },
+                                )
+                                .padding(horizontal = LodySpacing.xxl),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(
+                                Modifier
+                                    .widthIn(max = 360.dp)
+                                    .fillMaxWidth()
+                                    .lodyFloatingSurface(
+                                        shape = RoundedCornerShape(LodyRadius.xl),
+                                        elevation = LodyElevations.lg,
+                                        fillAlpha = LodyOpacity.glassControlFill,
+                                    )
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {},
+                                    )
+                                    .padding(LodySpacing.xl),
+                                verticalArrangement = Arrangement.spacedBy(LodySpacing.md),
+                            ) {
+                                Text(
+                                    stringResource(R.string.chat_queue_delete_confirm),
+                                    style = type.headline,
+                                    color = colors.textPrimary,
+                                )
+                                Spacer(Modifier.height(LodySpacing.xs))
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+                                ) {
+                                    LodyGlassCapsuleButton(
+                                        text = stringResource(R.string.preview_cancel),
+                                        onClick = { confirming = false },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("composer-queue-edit-confirm-cancel"),
+                                    )
+                                    LodyGlassCapsuleButton(
+                                        text = deleteLabel,
+                                        onClick = { confirming = false; onDelete(edit) },
+                                        enabled = deleteActive,
+                                        role = LodyGlassButtonRole.Destructive,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("composer-queue-edit-confirm-delete"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             val cancelLabel = stringResource(R.string.chat_queue_cancel_edit)
             Box(
                 Modifier
-                    .size(28.dp)
+                    .size(LodySize.controlLg)
                     .clip(CircleShape)
                     .clickable(enabled = !edit.saving, role = Role.Button, onClick = onCancel)
                     .semantics { contentDescription = cancelLabel }

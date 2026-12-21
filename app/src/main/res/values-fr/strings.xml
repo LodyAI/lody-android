@@ -1633,6 +1633,7 @@
     <string name="chat_queue_move_up">Monter</string>
     <string name="chat_queue_move_down">Descendre</string>
     <string name="chat_queue_details">Détails</string>
+    <string name="chat_queue_delete_confirm">Supprimer ce message en attente ?</string>
     <string name="chat_queue_delete">Supprimer</string>
     <string name="chat_queue_editing_banner">Modification du message en file %1$d</string>
     <string name="chat_queue_cancel_edit">Annuler la modification</string>

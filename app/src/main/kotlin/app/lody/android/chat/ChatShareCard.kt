@@ -64,6 +64,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import app.lody.android.chat.genui.GenuiBridge
+import app.lody.android.chat.genui.GenuiMountResult
+import app.lody.android.chat.genui.GenuiSurfaceContent
+import app.lody.android.chat.genui.genuiFenceSource
 import app.lody.android.designsystem.LodyColors
 import app.lody.android.designsystem.LodyMonoFontFamily
 import app.lody.android.designsystem.LodyRadius
@@ -367,6 +371,7 @@ internal fun ChatShareCard(
     meta: ShareCardMeta,
     modifier: Modifier = Modifier,
     diagramCache: Map<String, MermaidDiagram> = emptyMap(),
+    genuiCache: Map<String, GenuiMountResult> = emptyMap(),
 ) {
     val layout = ShareCardModel.layout(destination)
     val matDp = ShareCardModel.effectiveMat(backdrop, mat)
@@ -441,12 +446,13 @@ internal fun ChatShareCard(
                             val gap = ShareCardModel.itemTopGapDp(layout, messages, index)
                             if (gap > 0) Spacer(Modifier.height(gap.dp))
                             if (message.role == "user") {
-                                ShareUserPrompt(message, layout, isDark, diagramCache)
+                                ShareUserPrompt(message, layout, isDark, diagramCache, genuiCache)
                             } else {
                                 ShareAssistantProse(
                                     text = message.text,
                                     innerWidthDp = layout.width - layout.gutter * 2,
                                     diagramCache = diagramCache,
+                                    genuiCache = genuiCache,
                                 )
                             }
                         }
@@ -490,6 +496,7 @@ private fun ShareUserPrompt(
     layout: ShareCardLayout,
     isDark: Boolean,
     diagramCache: Map<String, MermaidDiagram>,
+    genuiCache: Map<String, GenuiMountResult>,
 ) {
     val promptFill = if (isDark) Color(0x12FFFFFF) else Color(0x0C1C1C1C)
     val promptBorder = if (isDark) Color(0x1CFFFFFF) else Color(0x121C1C1C)
@@ -542,6 +549,7 @@ private fun ShareUserPrompt(
                         snapshot = segment.snapshot,
                         innerWidthDp = promptInnerWidthDp,
                         diagramCache = diagramCache,
+                        genuiCache = genuiCache,
                     )
                 }
             }
@@ -554,6 +562,7 @@ private fun ShareExpandedQuote(
     snapshot: String,
     innerWidthDp: Int,
     diagramCache: Map<String, MermaidDiagram>,
+    genuiCache: Map<String, GenuiMountResult>,
 ) {
     val colors = LodyTheme.colors
     val barWidth = LodyStroke.focus + LodyStroke.default
@@ -581,6 +590,7 @@ private fun ShareExpandedQuote(
             text = snapshot,
             innerWidthDp = quoteInnerWidthDp,
             diagramCache = diagramCache,
+            genuiCache = genuiCache,
             textColor = colors.textSecondary,
         )
     }
@@ -648,6 +658,7 @@ private fun ShareAssistantProse(
     text: String,
     innerWidthDp: Int,
     diagramCache: Map<String, MermaidDiagram>,
+    genuiCache: Map<String, GenuiMountResult>,
     textColor: Color = LodyTheme.colors.textPrimary,
 ) {
     val blocks = remember(text) { MarkdownBlockSplitter.split(text) }
@@ -655,8 +666,14 @@ private fun ShareAssistantProse(
         blocks.forEachIndexed { index, block ->
             val spacing = markdownBlockSpacing(blocks, index, trailingBottomDp = 0)
             val blockModifier = Modifier.padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)
-            val mermaid = remember(block) { mermaidSource(block) }
+            val genui = remember(block) { genuiFenceSource(block, allowUnclosed = false) }
+            val mermaid = remember(block, genui) { if (genui == null) mermaidSource(block) else null }
             when {
+                genui != null -> Box(blockModifier) {
+                    ShareGenuiBlock(genui.source, genuiCache) {
+                        ShareMarkdownBlock(block, textColor = textColor)
+                    }
+                }
                 mermaid != null -> Box(blockModifier) {
                     ShareMermaidBlock(mermaid, diagramCache) {
                         ShareMarkdownBlock(block, textColor = textColor)
@@ -853,6 +870,29 @@ private fun extractCodeBlock(model: MarkdownComponentModel, fenced: Boolean): Pa
         ""
     }
     return language to inner.trimEnd('\n', '\r')
+}
+
+@Composable
+private fun ShareGenuiBlock(
+    source: String,
+    genuiCache: Map<String, GenuiMountResult>,
+    fallback: @Composable () -> Unit,
+) {
+    val context = LocalContext.current
+    val bridge = remember(context) { GenuiBridge.get(context) }
+    val surfaceId = "share:$source"
+    var mounted by remember(source, genuiCache) {
+        mutableStateOf(genuiCache[source] ?: bridge.cached(surfaceId, source, false))
+    }
+    LaunchedEffect(source) {
+        if (mounted == null) mounted = bridge.mount(surfaceId, source, streaming = false)
+    }
+    val current = mounted
+    if (current == null || current.fatal || current.nodes.isEmpty()) {
+        fallback()
+        return
+    }
+    GenuiSurfaceContent(nodes = current.nodes)
 }
 
 @Composable

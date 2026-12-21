@@ -1556,6 +1556,7 @@
     <string name="chat_queue_move_up">上へ移動</string>
     <string name="chat_queue_move_down">下へ移動</string>
     <string name="chat_queue_details">詳細</string>
+    <string name="chat_queue_delete_confirm">キュー内のこのメッセージを削除しますか？</string>
     <string name="chat_queue_delete">削除</string>
     <string name="chat_queue_editing_banner">待機中メッセージ %1$d を編集中</string>
     <string name="chat_queue_cancel_edit">編集をキャンセル</string>

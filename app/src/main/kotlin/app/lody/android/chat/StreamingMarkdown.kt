@@ -155,7 +155,7 @@ internal class StreamingMarkdownSession {
                                 val blockText = rawTail.substring(node.startOffset, node.endOffset)
                                 if (blockText.isBlank()) continue
                                 val parsed = ChatMarkdownStore.getOrParse(blockText)
-                                if (prewarmCodeDark != null && parsed.mermaidSource == null) {
+                                if (prewarmCodeDark != null && parsed.mermaidSource == null && parsed.genuiFence == null) {
                                     parsed.codeFence?.let { fence ->
                                         val reusable = lastTailCodeHighlight?.takeIf {
                                             lastTailCodeText == fence.code &&
@@ -220,7 +220,7 @@ internal class StreamingMarkdownSession {
                     } else {
                         ChatMarkdownStore.parseBlock(blockText, isStreamingTail = true)
                     }
-                    if (prewarmCodeDark != null && parsed.mermaidSource == null) {
+                    if (prewarmCodeDark != null && parsed.mermaidSource == null && parsed.genuiFence == null) {
                         parsed.codeFence?.let { fence ->
                             parsed.streamingCodeHighlight = highlightStreamingCode(
                                 code = fence.code,
@@ -232,7 +232,7 @@ internal class StreamingMarkdownSession {
                     parsedList.add(parsed)
                 } else {
                     val parsed = ChatMarkdownStore.getOrParse(blockText)
-                    if (prewarmCodeDark != null && parsed.mermaidSource == null) {
+                    if (prewarmCodeDark != null && parsed.mermaidSource == null && parsed.genuiFence == null) {
                         parsed.codeFence?.let { fence ->
                             CodeHighlightCache.prewarm(fence.code, fence.language, prewarmCodeDark)
                         }

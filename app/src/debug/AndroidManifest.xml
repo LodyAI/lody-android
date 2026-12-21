@@ -20,6 +20,8 @@
         </activity>
         <activity android:name="app.lody.android.diagnostics.MarkdownStylesProbeActivity" android:exported="true" android:label="Markdown styles">
         </activity>
+        <activity android:name="app.lody.android.diagnostics.GenuiProbeActivity" android:exported="true" android:label="GenUI probe" android:windowSoftInputMode="adjustResize">
+        </activity>
         <activity android:name="app.lody.android.diagnostics.RuntimeProbeActivity" android:exported="true">
         </activity>
     </application>
