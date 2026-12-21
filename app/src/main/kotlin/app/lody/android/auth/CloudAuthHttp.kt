@@ -1,5 +1,6 @@
 package app.lody.android.auth
 
+import app.lody.android.cloud.ROUTE_ORIGINS
 import app.lody.android.runtime.ShortLivedGrant
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
@@ -275,5 +276,5 @@ internal class CloudAuthHttp(
 /** Known short route names only; anything else in the grant is ignored. */
 internal fun routeCandidates(data: JSONObject): List<String> {
     val values = data.optJSONArray("routeCandidates") ?: return emptyList()
-    return (0 until minOf(values.length(), 8)).mapNotNull { values.opt(it) as? String }.filter { it == "tokyo" }.distinct()
+    return (0 until minOf(values.length(), 8)).mapNotNull { values.opt(it) as? String }.filter { it in ROUTE_ORIGINS }.distinct()
 }

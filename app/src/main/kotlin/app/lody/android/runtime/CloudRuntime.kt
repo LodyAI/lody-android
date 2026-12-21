@@ -1180,7 +1180,6 @@ class ShortLivedGrant(
     val routeCandidates: List<String> = emptyList(),
 ) {
     init { require(token.isNotBlank()); require(expiresIn in 1..86_400) }
-    val offersTokyo: Boolean get() = "tokyo" in routeCandidates
     fun remainingSeconds(nowNanos: Long = System.nanoTime()): Int =
         (expiresIn - ((nowNanos - receivedAtNanos).coerceAtLeast(0) / 1_000_000_000L)).coerceAtLeast(0).toInt()
     override fun toString() = "ShortLivedGrant(token=<redacted>, expiresIn=$expiresIn)"

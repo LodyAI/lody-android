@@ -18,7 +18,7 @@ internal class ReadOnlyCloudRuntime(
     /** The member's workspace is read-only (a viewer role): the runtime then offers no Status view writes. */
     private val workspaceReadOnly: suspend (RuntimeScope) -> Boolean = { false },
 ) : CloudRuntime {
-    private val access = StreamAccess(scope.workspaceId, initialGrant.gatewayBaseUrl, initialGrant.shardHostSuffix, initialGrant.offersTokyo)
+    private val access = StreamAccess(scope.workspaceId, initialGrant.gatewayBaseUrl, initialGrant.shardHostSuffix, initialGrant.routeCandidates)
     private val runtime = WebViewRuntime(scope, WebViewCloudRuntime(context, "NetworkRuntime.html", access))
     override val state = runtime.state
     private val mutableEvents = MutableSharedFlow<RuntimeEmission>()
@@ -118,7 +118,7 @@ internal class ReadOnlyCloudRuntime(
                     if (grantChangesTopology(access, grant)) throw RuntimeException(RuntimeFault("grant_endpoint_changed", RuntimeErrorCategory.AUTH))
                     val payload = JSONObject().put("token", grant.token).put("gatewayBaseUrl", access.origin).put("expiresIn", grant.remainingSeconds().also { if (it <= 0) throw RuntimeException(RuntimeFault("grant_expired", RuntimeErrorCategory.AUTH)) })
                     access.shardHostSuffix?.let { payload.put("shardHostSuffix", it) }
-                    if (access.routesTokyo) payload.put("routeCandidates", JSONArray().put("tokyo"))
+                    if (access.offeredRoutes.isNotEmpty()) payload.put("routeCandidates", JSONArray(access.offeredRoutes.toList()))
                     grantPending = false
                     grantRequested = false
                     runtime.call("grant", JSONArray().put(payload))
@@ -283,6 +283,6 @@ internal class EntitlementCache(
  * workspace.
  */
 internal fun grantChangesTopology(access: StreamAccess, grant: ShortLivedGrant): Boolean {
-    val next = StreamAccess(access.workspaceId, grant.gatewayBaseUrl, grant.shardHostSuffix, grant.offersTokyo)
-    return next.origin != access.origin || next.shardHostSuffix != access.shardHostSuffix || next.routesTokyo != access.routesTokyo
+    val next = StreamAccess(access.workspaceId, grant.gatewayBaseUrl, grant.shardHostSuffix, grant.routeCandidates)
+    return next.origin != access.origin || next.shardHostSuffix != access.shardHostSuffix || next.offeredRoutes != access.offeredRoutes
 }

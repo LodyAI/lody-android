@@ -530,3 +530,26 @@ test('a grant delivered before connect still decides the route once the scope is
   assert.deepEqual(sent,[tokyo+'/ds/lody/workspace:meta']);
  } finally { routes.reset(); }
 });
+
+test('a grant offering gcp lets reads move to the GCP endpoint after two wins',async(t)=>{
+ const {StreamsRoutes,managedGatewayFor}=await import('../vendor/cloud-runtime/src/runtime/streams-routes.ts');
+ let now=Date.UTC(2027,0,1);
+ t.mock.method(Date,'now',()=>now);
+ const gcp='https://streams-api.loro.dev';
+ const gatewayBaseUrl=managedGatewayFor('https://write-a.streams-api-x.loro.dev');
+ const routes=new StreamsRoutes(async base=>base===gcp?30:400);
+ const sent=[];
+ const access=createReadAccess(async request=>{sent.push(request.url);return new Response('ok');},undefined,{routes,managedGatewayFor});
+ const read=()=>access.fetch(gatewayBaseUrl+'/ds/lody/workspace:meta');
+ try {
+  access.configure({workspaceId:'workspace',gatewayBaseUrl});
+  access.grant({token:'jwt',gatewayBaseUrl,expiresIn:3600,routeCandidates:['gcp']});
+  await routes.refresh();
+  await read();
+  now+=10*60_000+1;
+  await read();
+  await routes.refresh();
+  await read();
+  assert.deepEqual(sent,[gatewayBaseUrl,gatewayBaseUrl,gcp].map(origin=>origin+'/ds/lody/workspace:meta'));
+ } finally { routes.reset(); }
+});

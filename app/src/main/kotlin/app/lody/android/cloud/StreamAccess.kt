@@ -4,8 +4,8 @@ import java.net.URI
 import java.net.URLDecoder
 
 /** Only a successful official grant response may construct this permission. */
-/** [tokyoRoute]: the grant offers the Tokyo relay (`routeCandidates` lists `tokyo`). */
-internal class StreamAccess(val workspaceId: String, gateway: String, rawShardHostSuffix: String? = null, private val tokyoRoute: Boolean = false) {
+/** [routes]: alternative routes the grant offers (`routeCandidates`: `tokyo`, `gcp`). */
+internal class StreamAccess(val workspaceId: String, gateway: String, rawShardHostSuffix: String? = null, routes: Collection<String> = emptyList()) {
     val origin: String
     val shardHostSuffix: String?
     private val shardOrigins: Set<String>
@@ -36,12 +36,10 @@ internal class StreamAccess(val workspaceId: String, gateway: String, rawShardHo
         }
         allowedOrigins = setOf(origin) + shardOrigins
     }
-    private val pilotOrigins: Set<String>
-        get() = if (tokyoRoute && origin == "https://api.streams-api-x.loro.dev")
-            setOf("https://tokyo-streams.lody.ai") else emptySet()
-
-    /** Whether this permission includes the relay; a grant that changes it needs a fresh runtime. */
-    val routesTokyo: Boolean get() = pilotOrigins.isNotEmpty()
+    /** Offered routes that apply: only the official gateway can route. A change needs a fresh runtime. */
+    val offeredRoutes: Set<String> =
+        if (origin == "https://api.streams-api-x.loro.dev") ROUTE_ORIGINS.keys.filterTo(sortedSetOf()) { it in routes } else emptySet()
+    private val pilotOrigins: Set<String> = offeredRoutes.mapTo(mutableSetOf()) { ROUTE_ORIGINS.getValue(it) }
 
     fun allowsHealth(url: String, method: String, headers: Map<String, String>): Boolean =
         method == "GET" && pilotOrigins.isNotEmpty() &&
@@ -103,6 +101,12 @@ internal class StreamAccess(val workspaceId: String, gateway: String, rawShardHo
         method == "GET" && (pilotOrigins + origin).any { url == "$it/ds/ws" } &&
             headers.keys.none { it.equals("Authorization", true) || it.equals("Cookie", true) }
 }
+
+/** Route names a grant may offer, and the origin each one routes through. */
+internal val ROUTE_ORIGINS = mapOf(
+    "tokyo" to "https://tokyo-streams.lody.ai",
+    "gcp" to "https://streams-api.loro.dev",
+)
 
 /**
  * The one request the network runtime makes outside its stream gateway: the server time

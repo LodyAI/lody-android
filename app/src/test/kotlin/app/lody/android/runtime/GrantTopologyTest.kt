@@ -24,12 +24,14 @@ class GrantTopologyTest {
  @Test fun addingOrWithdrawingTheTokyoOfferRequiresANewRuntime() {
   val gateway = "https://api.streams-api-x.loro.dev"
   val plain = StreamAccess("workspace", gateway)
-  val routed = StreamAccess("workspace", gateway, tokyoRoute = true)
+  val routed = StreamAccess("workspace", gateway, routes = listOf("tokyo"))
   val offered = ShortLivedGrant("token", gateway, 600, routeCandidates = listOf("tokyo"))
   val withdrawn = ShortLivedGrant("token", gateway, 600)
   assertTrue(grantChangesTopology(plain, offered))
   assertTrue(grantChangesTopology(routed, withdrawn))
   assertFalse(grantChangesTopology(routed, offered))
+  // Adding GCP to the offer changes the allowlist as well.
+  assertTrue(grantChangesTopology(routed, ShortLivedGrant("token", gateway, 600, routeCandidates = listOf("tokyo", "gcp"))))
   // An offer for a gateway that cannot route is not a topology change.
   assertFalse(grantChangesTopology(access(null), ShortLivedGrant("token", "https://api.example.org", 600, routeCandidates = listOf("tokyo"))))
  }
