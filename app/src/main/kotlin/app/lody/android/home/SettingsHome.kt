@@ -351,7 +351,7 @@ internal fun SettingsHome(
             }
             item {
                 SettingsGroup(stringResource(R.string.settings_section_usage_billing)) {
-                    SettingsLine(stringResource(R.string.settings_usage), LodyIcons.StateRunning, onClick = onUsage)
+                    SettingsLine(stringResource(R.string.settings_usage), LodyIcons.ChartNoAxesCombined, onClick = onUsage)
                 }
             }
         }
