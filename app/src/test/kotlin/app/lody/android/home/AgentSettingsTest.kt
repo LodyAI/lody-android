@@ -593,9 +593,23 @@ class AgentSettingsTest {
     }
 
     @Test fun aMachineComingBackOnlineIsReadAgainEvenWhenSyncDoesNotChange() {
-        assertFalse(machinePresenceChanged(null, setOf("m")))
         assertFalse(machinePresenceChanged(setOf("m"), setOf("m")))
         assertTrue(machinePresenceChanged(emptySet(), setOf("m")))
         assertTrue(machinePresenceChanged(setOf("m"), emptySet()))
+        // Presence going unknown and coming back (a reconnect), or first becoming known, is read again too.
+        assertTrue(machinePresenceChanged(setOf("m"), null))
+        assertTrue(machinePresenceChanged(null, setOf("m")))
+    }
+
+    @Test fun theChosenMachineStaysWhenAnotherComesOnlineAndSortsFirst() {
+        val mine = machine.copy(id = "m", name = "Mac")
+        val other = machine.copy(id = "a", name = "Air")
+        // First open: the default is the only online machine, and the page pins it.
+        val first = selectedProviderMachine(listOf(mine), null)
+        assertEquals("m", first?.id)
+        // "Air" comes online and sorts first; the pinned machine (and its editor) stays.
+        assertEquals("m", selectedProviderMachine(listOf(other, mine), first?.id)?.id)
+        // A pinned machine that left the list falls back to the default.
+        assertEquals("a", selectedProviderMachine(listOf(other), "m")?.id)
     }
 }

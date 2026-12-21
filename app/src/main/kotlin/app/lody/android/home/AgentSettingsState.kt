@@ -84,10 +84,11 @@ internal fun cacheableProviders(value: AgentProviders): AgentProviders =
     value.copy(authRequired = false, providers = value.providers.map { it.copy(command = "", args = emptyList()) })
 
 /**
- * Machine presence changed after it was first known. The Agents list carries each machine's online state, so it is
- * read again then; workspace sync may stay live while only presence moves (desktop reads `onlineMachineIds`).
+ * Machine presence changed, including becoming unknown (null) and known again after a reconnect. The Agents list
+ * carries each machine's online state, so it is read again then; workspace sync may stay live while only presence
+ * moves (desktop reads the current `onlineMachineIds`).
  */
-internal fun machinePresenceChanged(previous: Set<String>?, next: Set<String>?): Boolean = previous != null && previous != next
+internal fun machinePresenceChanged(previous: Set<String>?, next: Set<String>?): Boolean = previous != next
 
 internal fun providerRefreshOutcome(probe: ProviderProbe?, failureCode: String?, readModelOptions: Boolean): ProviderRefreshOutcome = when {
     probe == null -> ProviderRefreshOutcome.Failed(failureCode ?: "provider_refresh_failed")

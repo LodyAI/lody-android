@@ -84,8 +84,10 @@ internal fun AgentSettingsScreen(
     fun toast(text: String) { tasks.launch { snackbar.showSnackbar(text) } }
     var machineId by rememberSaveable(scope) { mutableStateOf<String?>(null) }
     val data = state?.snapshot
-    // With nothing chosen, open the first machine the user manages (the runtime lists online first, then by name).
-    val machine = data?.machines?.find { it.id == machineId } ?: defaultProviderMachine(data?.machines.orEmpty())
+    // With nothing chosen, open the first machine the user manages (the runtime lists online first, then by name),
+    // then keep it: another machine coming online re-sorts the list and must not swap the page or its editor.
+    val machine = selectedProviderMachine(data?.machines.orEmpty(), machineId)
+    LaunchedEffect(machine?.id) { if (machineId == null && machine != null) machineId = machine.id }
 
     var routeStack by remember(scope, machine?.id) { mutableStateOf<List<AgentRoute>>(listOf(AgentRoute.List)) }
     var activeDraft by remember(scope, machine?.id) { mutableStateOf<ProviderDraftState?>(null) }
@@ -121,7 +123,7 @@ internal fun AgentSettingsScreen(
         var previous: Set<String>? = currentHome.onlineMachineIds
         snapshotFlow { currentHome.onlineMachineIds }.collect { next ->
             if (machinePresenceChanged(previous, next)) state.refresh()
-            previous = next ?: previous
+            previous = next
         }
     }
     LaunchedEffect(state, service, scope) {
@@ -907,6 +909,10 @@ private fun SetupRow(
 /** The first machine the user manages, else the first listed. */
 internal fun defaultProviderMachine(machines: List<ProviderMachine>): ProviderMachine? =
     machines.firstOrNull { !it.readOnly } ?: machines.firstOrNull()
+
+/** The chosen (or pinned default) machine while it is listed, else [defaultProviderMachine]. */
+internal fun selectedProviderMachine(machines: List<ProviderMachine>, machineId: String?): ProviderMachine? =
+    machines.find { it.id == machineId } ?: defaultProviderMachine(machines)
 
 /**
  * Desktop `provider-row.tsx` meta line, joined with " · ": the review notice, the kind ("Custom" or
