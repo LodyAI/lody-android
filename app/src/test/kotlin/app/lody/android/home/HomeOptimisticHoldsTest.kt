@@ -347,6 +347,17 @@ class HomeOptimisticHoldsTest {
         assertEquals(listOf("l2"), focused.statusView.team.later.map { it.id })
     }
 
+    @Test fun pinningANamedRowWaitsForTheDefaultSection() {
+        val before = baseSnapshot()
+        val hold = OptimisticHold(1L, workspace, action = HoldAction.SetPinned("pin2", true), baseSnapshot = before)
+        assertFalse(hold.isConfirmed(before))
+        val after = hold.apply(before)
+        assertTrue(hold.isConfirmed(after))
+        val named = StatusTarget("pin2", StatusTier.Pinned, pins = ChatListModel.pinPlaces(before.statusView?.team))
+        assertTrue(named.canMoveToFocus)
+        assertFalse(named.copy(pins = ChatListModel.pinPlaces(after.statusView?.team)).canMoveToFocus)
+    }
+
     @Test fun setPinnedHoldPinsToDefaultSectionAndUnpinsBackToFocus() {
         // Pinning when default section is currently omitted creates default section at index 0.
         val noDefaultLayout = StatusViewLayout(

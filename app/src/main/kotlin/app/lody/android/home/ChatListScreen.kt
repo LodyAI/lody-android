@@ -2664,7 +2664,6 @@ private fun rowActions(
     val tier = chat.tier
     val status = actions != null && chat.canManage && tier != null
     val settled = tier == app.lody.android.runtime.StatusTier.Settled
-    val later = tier == app.lody.android.runtime.StatusTier.Later
     val target = controls?.target?.invoke(chat) ?: StatusTarget(chat.id, tier)
     val pin = controls?.takeIf { chat.canPrefer }?.let { c -> { c.run(app.lody.android.runtime.StatusViewCommand.SetPinned(chat.id, !chat.pinned)) {} } }
     val trailing = buildList {
@@ -2692,7 +2691,7 @@ private fun rowActions(
     val setParent = parents?.onPickParent?.let { pick -> { pick(chat) } }
     val detach = parents?.takeIf { parentId != null }?.let { c -> { c.run(app.lody.android.runtime.StatusViewCommand.SetParent(chat.id, null)) {} } }
     return RowActions(
-        target, status, settle = status && !settled, focus = status && (settled || later), pin, rename, archive, addToToday, leading, trailing,
+        target, status, settle = status && !settled, focus = status && target.canMoveToFocus, pin, rename, archive, addToToday, leading, trailing,
         setParent = setParent, detach = detach, hasParent = parentId != null,
     )
 }

@@ -905,14 +905,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val statusActions = app.lody.android.home.rememberStatusActions(statusView.takeUnless { context.readOnly }, snackbar, app.lody.android.runtime.StatusViewScope.Team) { sessionsNow }
     val statusRow = context.statusRow
     val statusMenu = statusRow?.takeIf { statusActions != null && it.canManage }?.let { row ->
-        val conversation = context.relatedSessions.firstOrNull { it.id == row.id }
-        // A conversation the layout carries under a pinned opener is not pinned itself: its own
-        // snooze / settle metadata decides the actions. A pinned one can only be settled (which
-        // unpins it, like desktop); Undo pins it back where it sat.
-        val carried = row.tier == app.lody.android.runtime.StatusTier.Pinned
-        val pinned = carried && conversation?.pinned != false
-        val settled = !pinned && if (carried) conversation?.settledAt != null else row.tier == app.lody.android.runtime.StatusTier.Settled
-        val later = !pinned && if (carried) conversation?.snoozedUntil != null else row.tier == app.lody.android.runtime.StatusTier.Later
         val tree = app.lody.android.home.ChatListModel.openedTree(context.relatedSessions, context.parents, row.id)
         val visibleIds = row.children.map { it.id }
         val byId = context.relatedSessions.associateBy { it.id }
@@ -922,8 +914,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             visibleOpened = visibleIds,
             visibleWorking = visibleWorking,
         )
-        if (pinned) return@let StatusMenu(later = false, settle = true, focus = false, { }, { statusActions!!.settle(target) }, { })
-        StatusMenu(later = true, settle = !settled, focus = settled || later, { statusActions!!.later(target) }, { statusActions!!.settle(target) }, { statusActions!!.focus(target) })
+        val defaultPin = row.tier == app.lody.android.runtime.StatusTier.Pinned && !target.inNamedSection
+        StatusMenu(
+            later = !defaultPin,
+            settle = row.tier != app.lody.android.runtime.StatusTier.Settled,
+            focus = target.canMoveToFocus,
+            { statusActions!!.later(target) }, { statusActions!!.settle(target) }, { statusActions!!.focus(target) },
+        )
     }
     val forgetFailure = stringResource(R.string.chat_forget_failed)
     val recoverFailure = stringResource(R.string.chat_recover_failed)

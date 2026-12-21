@@ -605,7 +605,7 @@ private fun SessionContextMenuCard(
             }
         }
 
-        // For Later / carried rows where both Focus and Settle apply, expose Move to Focus in the list.
+        // When both Focus and Settle apply, expose Move to Focus in the list.
         if (!chat.pinned && row.status && actions != null && row.settle && row.focus) {
             LodyDropdownMenuItem(
                 text = { Text(stringResource(R.string.status_action_focus), style = LodyTheme.typography.body, color = colors.textPrimary) },
@@ -634,8 +634,8 @@ private fun SessionContextMenuCard(
         }
 
         if (sectionsOpen && status != null && chat.canPrefer) {
-            val current = (section.header as? HomeSection.Header.Pinned)?.sectionId.takeIf { chat.pinned && section.header is HomeSection.Header.Pinned }
-            status.pinSections.filter { (sectionId, _) -> !(chat.pinned && sectionId == current) }.forEach { (sectionId, name) ->
+            val current = section.header as? HomeSection.Header.Pinned
+            status.pinSections.filterNot { (sectionId, _) -> current != null && sectionId == current.sectionId }.forEach { (sectionId, name) ->
                 LodyDropdownMenuItem(
                     text = { Text("  " + (name ?: stringResource(R.string.home_group_pinned)), style = LodyTheme.typography.body, color = colors.textPrimary) },
                     modifier = Modifier.height(LodyMenuItemHeight),

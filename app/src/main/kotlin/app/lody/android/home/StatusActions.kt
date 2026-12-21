@@ -53,6 +53,8 @@ data class StatusTarget(
     val visibleWorking: Int = working,
 ) {
     val children: Int get() = opened.size
+    val inNamedSection: Boolean get() = tier == StatusTier.Pinned && pins[id]?.sectionId != null
+    val canMoveToFocus: Boolean get() = inNamedSection || tier == StatusTier.Later || tier == StatusTier.Settled
 }
 
 private fun StatusActions.Pending.followOpened(): List<String> =

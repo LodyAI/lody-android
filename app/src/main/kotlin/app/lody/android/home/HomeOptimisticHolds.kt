@@ -278,10 +278,11 @@ internal data class OptimisticHold(
                 fallbackMatches = { rootSession.settledAt == null && rootSession.snoozedUntil == null },
             )
             is HoldAction.SetPinned -> {
-                if (rootSession.pinned != action.pinned) return false
+                if (rootSession.pinned != action.pinned || rootSession.pinSectionId != null) return false
                 if (layout == null) return true
-                if (action.pinned) layout.pinned.any { group -> flattenRows(group.rows).any { it.id == action.sessionId } }
-                else !isTopLevelInPinned(layout, action.sessionId)
+                if (action.pinned) layout.pinned.any { group ->
+                    group.sectionId == null && flattenRows(group.rows).any { it.id == action.sessionId }
+                } else flat?.get(action.sessionId)?.tier != StatusTier.Pinned
             }
             is HoldAction.Move -> {
                 if (layout == null) return true
@@ -729,9 +730,6 @@ private fun flattenRows(rows: List<StatusViewRow>): List<StatusViewRow> =
 private fun indexRows(layout: StatusViewLayout): Map<String, StatusViewRow> =
     flattenRows(layout.pinned.flatMap { it.rows } + layout.focus + layout.later + layout.settled)
         .associateBy { it.id }
-
-private fun isTopLevelInPinned(layout: StatusViewLayout, id: String): Boolean =
-    layout.pinned.any { group -> group.rows.any { it.id == id } }
 
 private fun isNestedInPinned(layout: StatusViewLayout, id: String): Boolean =
     layout.pinned.any { group ->
