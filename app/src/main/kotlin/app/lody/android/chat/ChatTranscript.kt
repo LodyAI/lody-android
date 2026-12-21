@@ -1663,7 +1663,7 @@ private fun AgentAuthorAvatar(
                 }
                 author.reasoningEffort?.takeIf { it.isNotBlank() }?.let { effort ->
                     Text(
-                        stringResource(R.string.chat_message_author_reasoning, effort),
+                        stringResource(R.string.chat_message_author_reasoning, app.lody.android.runtime.rememberRunConfigLabels().effort(effort)),
                         style = LodyTheme.typography.footnote,
                         color = colors.textPrimary,
                     )

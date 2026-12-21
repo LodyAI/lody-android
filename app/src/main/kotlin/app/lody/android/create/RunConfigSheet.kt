@@ -48,6 +48,7 @@ import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.runtime.CreationCapability
 import app.lody.android.runtime.CreationChoice
+import app.lody.android.runtime.rememberRunConfigLabels
 
 /**
  * One row of [RunConfigSheet]:
@@ -142,6 +143,7 @@ internal fun ComposerRunConfigSheet(
         CreateSessionModel.RoleUnavailable.Agent to stringResource(R.string.create_role_unavailable_agent),
         CreateSessionModel.RoleUnavailable.Offline to stringResource(R.string.create_role_unavailable_offline),
     )
+    val labels = rememberRunConfigLabels()
     val rows = buildList {
         if (showRole) {
             add(
@@ -187,25 +189,26 @@ internal fun ComposerRunConfigSheet(
                 ),
             )
         }
-        val resolvedEffortLabel = effortId?.let { capability?.effortLabel(it) ?: it }
+        val resolvedEffortLabel = effortId?.let { capability?.effortLabel(it, labels) ?: labels.effort(it) }
         if (efforts.isNotEmpty() || resolvedEffortLabel != null) {
             add(
                 RunConfigRow.Select(
                     id = ROW_EFFORT,
                     label = stringResource(R.string.create_effort),
-                    options = efforts.map { PickerOption(it, capability?.effortLabel(it) ?: it, it == effortId) },
+                    options = efforts.map { PickerOption(it, capability?.effortLabel(it, labels) ?: labels.effort(it), it == effortId) },
                     locked = efforts.isEmpty(),
                     valueLabel = resolvedEffortLabel,
                 ),
             )
         }
-        val resolvedModeLabel = modeId?.let { id -> modeOptions.firstOrNull { it.id == id }?.name ?: id }
+        val localizedModes = labels.modes(capability, modeOptions)
+        val resolvedModeLabel = modeId?.let { id -> localizedModes.firstOrNull { it.id == id }?.name ?: labels.mode(capability, id, id) }
         if (modeOptions.isNotEmpty() || resolvedModeLabel != null) {
             add(
                 RunConfigRow.Select(
                     id = ROW_MODE,
                     label = modeLabel?.takeIf { it.isNotBlank() } ?: stringResource(R.string.create_mode),
-                    options = modeOptions.map { PickerOption(it.id, it.name, it.id == modeId) },
+                    options = localizedModes.map { PickerOption(it.id, it.name, it.id == modeId) },
                     locked = modeOptions.isEmpty(),
                     valueLabel = resolvedModeLabel,
                 ),
@@ -213,12 +216,13 @@ internal fun ComposerRunConfigSheet(
         }
         capability?.extraSelectOptions.orEmpty().forEach { option ->
             val selected = extraSelectValues[option.id]
+            val choices = labels.choices(capability, option)
             add(
                 RunConfigRow.Select(
                     id = "$ROW_OPTION_PREFIX${option.id}",
-                    label = option.name,
-                    options = option.options.map { PickerOption(it.id, it.name, it.id == selected) },
-                    valueLabel = selected?.let { id -> option.options.firstOrNull { it.id == id }?.name ?: id },
+                    label = labels.title(capability, option),
+                    options = choices.map { PickerOption(it.id, it.name, it.id == selected) },
+                    valueLabel = selected?.let { id -> choices.firstOrNull { it.id == id }?.name ?: id },
                 ),
             )
         }
@@ -230,7 +234,7 @@ internal fun ComposerRunConfigSheet(
         }
         capability?.extraBooleanSwitches.orEmpty().forEach { option ->
             extraBooleans[option.id]?.let { on ->
-                add(RunConfigRow.Switch("$ROW_OPTION_PREFIX${option.id}", option.name, checked = on))
+                add(RunConfigRow.Switch("$ROW_OPTION_PREFIX${option.id}", labels.title(capability, option), checked = on))
             }
         }
     }

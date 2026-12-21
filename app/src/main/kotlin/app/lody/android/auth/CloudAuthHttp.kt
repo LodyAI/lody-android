@@ -10,7 +10,12 @@ import java.net.URI
 
 internal class HttpReply(val status: Int, val body: String)
 internal fun interface AuthTransport { suspend fun request(path: String, credential: Credential?, body: String?): HttpReply }
-internal class CloudAuthHttp(private val pins: WorkspaceModePins, private val transport: AuthTransport) : CloudAuthApi {
+internal class CloudAuthHttp(
+    private val pins: WorkspaceModePins,
+    /** Localized display name for an account whose profile has no name. */
+    private val unnamedAccount: () -> String,
+    private val transport: AuthTransport,
+) : CloudAuthApi {
     override fun workspaceMode(workspaceId: String) = pins.mode(workspaceId)
     private suspend fun request(path: String, credential: Credential? = null, body: JSONObject? = null, polling: Boolean = false): String {
         val reply = transport.request(path, credential, body?.toString())
@@ -87,7 +92,7 @@ internal class CloudAuthHttp(private val pins: WorkspaceModePins, private val tr
             val user = JSONObject(session).getJSONObject("user")
             Account(
                 user.text("id"),
-                user.optString("name").ifBlank { "Lody account" },
+                user.optString("name").ifBlank { unnamedAccount() },
                 organizations(workspaces),
                 httpsImage(user.optString("image")),
                 user.optString("email").takeUnless { it == "null" }.orEmpty(),

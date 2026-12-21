@@ -189,7 +189,8 @@ internal fun AgentSettingsScreen(
 
     val canManage = state?.canManage(machine, readyCloudIds) == true
     val canChange = state?.canChange(machine, readyCloudIds) == true
-    val availableCatalog = remember(data?.catalog, machine?.supportsSetup) {
+    val customProviderFallback = stringResource(R.string.settings_agent_custom_acp_provider)
+    val availableCatalog = remember(data?.catalog, machine?.supportsSetup, customProviderFallback) {
         val supportsSetup = machine?.supportsSetup == true
         val raw = data?.catalog.orEmpty().filter {
             it.cliType != "custom" &&
@@ -197,7 +198,7 @@ internal fun AgentSettingsScreen(
                 !(it.cliType == "builtin" && it.agentType == "sorbet") &&
                 (supportsSetup || it.cliType != "builtin" || it.agentType == "deepseek")
         }
-        val customLabel = data?.catalog.orEmpty().find { it.cliType == "custom" }?.name ?: "Custom ACP Provider"
+        val customLabel = data?.catalog.orEmpty().find { it.cliType == "custom" }?.name ?: customProviderFallback
         raw + ProviderCatalogEntry("custom", customLabel, "custom", "custom")
     }
 

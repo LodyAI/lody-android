@@ -267,12 +267,14 @@ internal object ShareCardModel {
         selectedMessages: List<ShareCardMessage>,
         fallbackAgentName: String?,
         tokensFormat: (String) -> String,
+        /** Localized name for a custom agent with no name of its own. */
+        customAgentLabel: String,
         locale: Locale = Locale.getDefault(),
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): ShareCardMeta {
         val resolvedName = data.agentName?.trim()?.takeIf { it.isNotEmpty() }
             ?: fallbackAgentName?.trim()?.takeIf { it.isNotEmpty() }
-            ?: displayAgentType(data.cliType, data.agentType)
+            ?: displayAgentType(data.cliType, data.agentType, customAgentLabel)
             ?: "Lody"
         val lastModel = selectedMessages
             .lastOrNull { it.role == "assistant" && !it.modelName.isNullOrBlank() }
@@ -296,8 +298,8 @@ internal object ShareCardModel {
         )
     }
 
-    private fun displayAgentType(cliType: String?, agentType: String?): String? {
-        if (cliType == "custom") return "Custom"
+    private fun displayAgentType(cliType: String?, agentType: String?, customAgentLabel: String): String? {
+        if (cliType == "custom") return customAgentLabel
         val raw = agentType?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
         return when (raw) {
             "claude", "claude-code", "claude-p" -> "Claude Code"

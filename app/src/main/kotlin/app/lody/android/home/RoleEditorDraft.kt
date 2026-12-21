@@ -492,6 +492,7 @@ internal class RoleEditorDraft(
             return combined.ifEmpty { normalizeMentionSlug(roleName) }
         }
 
+        /** Capitalizes an effort label; known ids are localized before this through [RunConfigLabels.effort]. */
         fun formatEffortLabel(id: String): String =
             if (id == "xhigh") "X-High" else id.replaceFirstChar { it.uppercaseChar() }
 
@@ -689,6 +690,7 @@ internal class RoleEditorDraft(
             modeId: String?,
             configOptionValues: Map<String, Any>,
             capability: CreationCapability?,
+            labels: RunConfigLabels = RunConfigLabels.Verbatim,
         ): List<String> {
             val parts = mutableListOf<String>()
             val resolvedModelId = modelId?.takeIf { it.isNotBlank() }
@@ -700,12 +702,12 @@ internal class RoleEditorDraft(
             val sorted = configOptionValues.toSortedMap()
             for ((key, value) in sorted) {
                 if (key in effortKeys && value is String && value.isNotBlank() && !value.equals("default", ignoreCase = true)) {
-                    parts.add(capability?.effortLabel(value)?.let(::formatEffortLabel) ?: formatEffortLabel(value))
+                    parts.add(formatEffortLabel(capability?.effortLabel(value, labels) ?: labels.effort(value)))
                 }
             }
             if (!modeId.isNullOrBlank()) {
                 val modes = capability?.legacyModes ?: capability?.modes.orEmpty()
-                parts.add(modes.firstOrNull { it.id == modeId }?.name ?: modeId)
+                parts.add(labels.mode(capability, modeId, modes.firstOrNull { it.id == modeId }?.name ?: modeId))
             }
             val modelOptId = capability?.modelOptionId
             for ((key, value) in sorted) {
@@ -713,14 +715,21 @@ internal class RoleEditorDraft(
                 when (value) {
                     is Boolean -> if (value) {
                         val sw = capability?.switches?.firstOrNull { it.id == key }
-                        parts.add(sw?.name?.takeIf { it.isNotBlank() } ?: key)
+                        parts.add(sw?.let { labels.title(capability, it) }?.takeIf { it.isNotBlank() } ?: key)
                     }
 
                     is String -> if (value.isNotBlank() && value != "off" && value != "default") {
                         val select = listOfNotNull(capability?.permissionOption, capability?.modeOption)
                             .plus(capability?.extraSelectOptions.orEmpty())
                             .firstOrNull { it.id == key }
-                        parts.add(select?.options?.firstOrNull { it.id == value }?.name ?: value)
+                        val name = select?.options?.firstOrNull { it.id == value }?.name ?: value
+                        parts.add(
+                            when {
+                                select == null -> labels.value(key, value, value, capability?.cliType, capability?.agentType)
+                                select === capability?.permissionOption || select === capability?.modeOption -> labels.mode(capability, value, name)
+                                else -> labels.value(capability, select, value, name)
+                            },
+                        )
                     }
                 }
             }

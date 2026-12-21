@@ -187,10 +187,11 @@ internal fun ProviderEditorScreen(
                     if (showPresetModes) {
                         divider()
                         val preset = draft.preset!!
+                        val runConfigLabels = rememberRunConfigLabels()
                         ProviderSegmentedRow(
                             label = stringResource(R.string.settings_agent_mode),
                             icon = LodyIcons.Settings,
-                            options = preset.modes.map { it.id to it.name },
+                            options = preset.modes.map { it.id to runConfigLabels.presetMode(it.id, it.name) },
                             selectedId = draft.activePresetMode?.id.orEmpty(),
                             enabled = editable,
                         ) { nextId ->

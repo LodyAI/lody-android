@@ -613,7 +613,7 @@ internal fun DeleteWorkspaceScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (encrypted) {
-                        Icon(LodyIcons.Lock, contentDescription = "E2EE", tint = colors.textSecondary, modifier = Modifier.size(LodyIconSize.md))
+                        Icon(LodyIcons.Lock, contentDescription = stringResource(R.string.workspace_encrypted_content_description), tint = colors.textSecondary, modifier = Modifier.size(LodyIconSize.md))
                     }
                 }
 

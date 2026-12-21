@@ -18,11 +18,17 @@ internal data class SealedDisplay(
  * addressed to the verified account (never display it). Any decryption problem yields the
  * fallback text the relay supplied, never nothing and never partial plaintext.
  */
-internal fun resolveSealedPush(data: Map<String, String>, accountId: String?, keys: SealedNotificationKeys): SealedDisplay? {
+internal fun resolveSealedPush(
+    data: Map<String, String>,
+    accountId: String?,
+    keys: SealedNotificationKeys,
+    /** Localized body used only when the relay sent no `fallbackBody`. */
+    defaultBody: String,
+): SealedDisplay? {
     val recipient = data["recipientUserId"]
     if (recipient.isNullOrBlank() || recipient != accountId) return null
     val fallbackTitle = data["fallbackTitle"] ?: "Lody"
-    val fallbackBody = data["fallbackBody"] ?: "New activity in an encrypted workspace"
+    val fallbackBody = data["fallbackBody"] ?: defaultBody
     val route = data["route"]?.takeIf { PushRoute.fromPath(it) != null }
     fun fallback() = SealedDisplay(fallbackTitle, fallbackBody, route, false, fallbackTitle, fallbackBody)
     val eventId = data["eventId"] ?: return fallback()

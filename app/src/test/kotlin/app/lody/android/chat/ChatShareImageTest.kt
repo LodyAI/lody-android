@@ -192,6 +192,7 @@ class ChatShareImageTest {
             selectedMessages = selected,
             fallbackAgentName = null,
             tokensFormat = { "~$it tokens" },
+            customAgentLabel = "Custom",
             locale = Locale.US,
             zoneId = ZoneOffset.UTC,
         )

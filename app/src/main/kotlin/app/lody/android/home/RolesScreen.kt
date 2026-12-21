@@ -464,14 +464,15 @@ private fun RoleListRow(
     val multiTarget = role.targets.size > 1
     val hasUnavailable = role.targets.any { it.state != RoleTargetState.Configured }
     val primaryAgent = primary?.let { t -> agents.firstOrNull { it.machineId == t.machineId && it.id == t.agentConfigId } }
-    val subtitle = remember(role, agents, capabilities) {
+    val runConfigLabels = rememberRunConfigLabels()
+    val subtitle = remember(role, agents, capabilities, runConfigLabels) {
         if (primary == null) {
             role.description.trim()
         } else if (multiTarget) {
             null
         } else {
             val cap = RoleEditorDraft.capabilityFor(primary, agents, capabilities)
-            val summary = RoleEditorDraft.runConfigSummary(primary.runConfig.modelId, primary.runConfig.modeId, primary.runConfig.options, cap)
+            val summary = RoleEditorDraft.runConfigSummary(primary.runConfig.modelId, primary.runConfig.modeId, primary.runConfig.options, cap, runConfigLabels)
             val parts = buildList {
                 add(primary.agentName)
                 addAll(summary.take(2))

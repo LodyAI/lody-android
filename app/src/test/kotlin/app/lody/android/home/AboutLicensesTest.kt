@@ -24,7 +24,7 @@ class AboutLicensesTest {
             ]
         """.trimIndent()
 
-        val catalog = AboutLicenses.buildCatalog(depsJson) { assets[it] }
+        val catalog = AboutLicenses.buildCatalog(depsJson, "Open Source License") { assets[it] }
 
         assertEquals(6, catalog.size)
         assertTrue(catalog.first().firstParty)

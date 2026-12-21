@@ -412,8 +412,13 @@ private fun RequesterPairingContent(
         is E2eePairingState.Failed -> {
             LodyFormNotice(
                 lines = listOf(
-                    E2eeRedaction.sanitize(pairingState.message)
-                        ?: stringResource(R.string.e2ee_pairing_failed_message),
+                    // A known code reads localized; the runtime's English diagnostic must not win over it.
+                    when (pairingState.code) {
+                        "e2ee_pairing_preview_unavailable" -> stringResource(R.string.e2ee_pairing_preview_unavailable)
+                        "invalid_pairing_code" -> stringResource(R.string.e2ee_pairing_invalid_code)
+                        else -> E2eeRedaction.sanitize(pairingState.message)
+                            ?: stringResource(R.string.e2ee_pairing_failed_message)
+                    },
                 ),
                 tone = LodyNoticeTone.Danger,
             )

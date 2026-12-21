@@ -113,12 +113,14 @@ internal fun ChatShareImageSheet(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val tokensPattern = stringResource(R.string.share_image_tokens)
-    val meta = remember(shareData, selectedMessages, fallbackAgentName, tokensPattern) {
+    val customAgentLabel = stringResource(R.string.settings_agent_kind_custom)
+    val meta = remember(shareData, selectedMessages, fallbackAgentName, tokensPattern, customAgentLabel) {
         ShareCardModel.buildMeta(
             data = shareData,
             selectedMessages = selectedMessages,
             fallbackAgentName = fallbackAgentName,
             tokensFormat = { compact -> String.format(tokensPattern, compact) },
+            customAgentLabel = customAgentLabel,
         )
     }
 

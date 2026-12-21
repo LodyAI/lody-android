@@ -329,7 +329,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             plaintextHttp = SessionFileHttp(),
         )
         val credentialStore = KeystoreCredentialStore(this)
-        val authApi = CloudAuthHttp(workspaceModePins, OkHttpAuthTransport())
+        val authApi = CloudAuthHttp(workspaceModePins, { getString(R.string.auth_unnamed_account) }, OkHttpAuthTransport())
         account = AccountController(authApi, credentialStore, applicationScope, cache) { leavingSignedInAccount ->
             if (::machinePairing.isInitialized) machinePairing.clear()?.join()
             // D3=3A: lock E2EE runtime on logout / account switch / expired auth; NEVER delete KEK or WorkspaceModePins.

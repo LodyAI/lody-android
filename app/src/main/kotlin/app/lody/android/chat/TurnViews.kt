@@ -2364,9 +2364,10 @@ private fun taskStateLabel(state: String): String = when (state) {
 
 @Composable
 private fun taskConfigurationLabel(task: TurnItem.Task): String {
+    val labels = app.lody.android.runtime.rememberRunConfigLabels()
     val parts = buildList {
         task.modelId?.trim()?.takeIf { it.isNotEmpty() }?.let { add(stringResource(R.string.chat_task_model, it)) }
-        task.reasoningEffort?.trim()?.takeIf { it.isNotEmpty() }?.let { add(stringResource(R.string.chat_task_reasoning_effort, it)) }
+        task.reasoningEffort?.trim()?.takeIf { it.isNotEmpty() }?.let { add(stringResource(R.string.chat_task_reasoning_effort, labels.effort(it))) }
     }
     return parts.joinToString(" · ")
 }

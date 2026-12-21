@@ -10,7 +10,7 @@ class CloudAuthHttpTest {
   val pins=WorkspaceModePins()
   pins.observe("plain",WorkspaceContentMode.PLAINTEXT)
   var unavailable=false
-  val api=CloudAuthHttp(pins) { path,_,body ->
+  val api=CloudAuthHttp(pins, { "Lody account" }) { path,_,body ->
    when(path) {
     "/api/auth/organization/list" -> HttpReply(200,"""[{"id":"plain","name":"Renamed","slug":"new","logo":"https://example.org/icon"},{"id":"plain","name":"Duplicate"}]""")
     "/api/auth/convex/token" -> HttpReply(200,"""{"token":"test"}""")
@@ -36,7 +36,7 @@ class CloudAuthHttpTest {
   pins.observe("secret", WorkspaceContentMode.E2EE)
   pins.observe("crypto", WorkspaceContentMode.PLAINTEXT)
   var jwtRequests = 0
-  val api = CloudAuthHttp(pins) { path, _, body ->
+  val api = CloudAuthHttp(pins, { "Lody account" }) { path, _, body ->
    if (path.endsWith("convex/token")) { jwtRequests++; HttpReply(200, """{"token":"jwt"}""") }
    else {
     val id = JSONObject(body!!).getJSONArray("args").getJSONObject(0).getString("workspaceId")
@@ -57,7 +57,7 @@ class CloudAuthHttpTest {
  }
  @Test fun modeQueriesHaveFourSlotsAndOneDeadlineWithoutRevokingCompletedAdmission()=runTest {
   var active=0;var maximum=0;var jwtRequests=0
-  val api=CloudAuthHttp(WorkspaceModePins()) { path,_,body ->
+  val api=CloudAuthHttp(WorkspaceModePins(), { "Lody account" }) { path,_,body ->
    if(path.endsWith("convex/token")) { jwtRequests++;HttpReply(200,"""{"token":"jwt"}""") }
    else {
     active++;maximum=maxOf(maximum,active)
@@ -80,7 +80,7 @@ class CloudAuthHttpTest {
    val file=java.io.File(directory,"pins.json")
    java.io.File(file.path+".pending").writeText("interrupted plaintext cache")
    val pins=WorkspaceModePins(file) { _,_->throw java.io.IOException("disk full") }
-   val api=CloudAuthHttp(pins) { path,_,_->when(path) {
+   val api=CloudAuthHttp(pins, { "Lody account" }) { path,_,_->when(path) {
     "/api/auth/get-session"->HttpReply(200,"""{"user":{"id":"u","name":"User"}}""")
     "/api/auth/organization/list"->HttpReply(200,"""[{"id":"plain","name":"Plain"}]""")
     "/api/auth/convex/token"->HttpReply(200,"""{"token":"jwt"}""")
@@ -113,30 +113,30 @@ class CloudAuthHttpTest {
     "/api/loro-streams/token" -> HttpReply(200, """{"token":"grant","gatewayBaseUrl":"https://streams.example","expiresIn":60}""")
     else -> error("Unexpected auth request")
    } }
-   var api = CloudAuthHttp(pins, transport)
+   var api = CloudAuthHttp(pins, { "Lody account" }, transport)
    assertEquals(listOf(WorkspaceContentMode.E2EE, WorkspaceContentMode.UNKNOWN), api.account(Credential("fixture")).workspaces.map { it.contentMode })
    descriptor = "plaintext"
-   api = CloudAuthHttp(WorkspaceModePins(file), transport)
+   api = CloudAuthHttp(WorkspaceModePins(file), { "Lody account" }, transport)
    assertEquals(WorkspaceContentMode.E2EE, api.account(Credential("fixture")).workspaces.first().contentMode)
    for(id in listOf("w", "new")) {
     try { api.grant(Credential("fixture"), id); fail("Encrypted/unknown workspace must not receive a grant") }
     catch(error: AuthFailure) { assertEquals("workspace_mode_unconfirmed", error.code) }
    }
    val plainFile = java.io.File(directory, "plain.json")
-   api = CloudAuthHttp(WorkspaceModePins(plainFile), transport)
+   api = CloudAuthHttp(WorkspaceModePins(plainFile), { "Lody account" }, transport)
    assertEquals(WorkspaceContentMode.PLAINTEXT, api.account(Credential("fixture")).workspaces.first().contentMode)
    assertEquals("grant", api.grant(Credential("fixture"), "w").token)
    failMode = true
-   api = CloudAuthHttp(WorkspaceModePins(plainFile), transport)
+   api = CloudAuthHttp(WorkspaceModePins(plainFile), { "Lody account" }, transport)
    assertEquals(listOf(WorkspaceContentMode.PLAINTEXT, WorkspaceContentMode.UNKNOWN), api.account(Credential("fixture")).workspaces.map { it.contentMode })
    java.io.File(plainFile.path + ".pending").writeText("incomplete")
-   assertEquals(WorkspaceContentMode.PLAINTEXT, CloudAuthHttp(WorkspaceModePins(plainFile), transport).workspaceMode("w"))
+   assertEquals(WorkspaceContentMode.PLAINTEXT, CloudAuthHttp(WorkspaceModePins(plainFile), { "Lody account" }, transport).workspaceMode("w"))
   } finally { directory.deleteRecursively() }
  }
 
  @Test fun membersUseUserIdsAndFollowPagination()=runTest {
   var calls=0
-  val api=CloudAuthHttp(WorkspaceModePins()) {path,_,_->
+  val api=CloudAuthHttp(WorkspaceModePins(), { "Lody account" }) {path,_,_->
    assertTrue(path.contains("organizationId=w")); assertTrue(path.contains("offset=${calls}"))
    calls++
    HttpReply(200,"""{"total":2,"members":[{"id":"membership-$calls","userId":"u$calls","user":{"id":"u$calls","name":"Person $calls","image":"http://unsafe/avatar"}}]}""")
@@ -148,7 +148,7 @@ class CloudAuthHttpTest {
  }
 
  @Test fun nativeEmailUsesBetterAuthAndReturnsOnlyNativeCredential()=runTest {
-  val api=CloudAuthHttp(WorkspaceModePins()) {path,credential,body->
+  val api=CloudAuthHttp(WorkspaceModePins(), { "Lody account" }) {path,credential,body->
    assertEquals("/api/auth/sign-in/email",path);assertNull(credential)
    assertEquals("person@example.com",JSONObject(body!!).getString("email"))
    assertEquals("password",JSONObject(body).getString("password"))
@@ -159,7 +159,7 @@ class CloudAuthHttpTest {
   assertEquals("native-secret",credential.token);assertFalse(credential.toString().contains("native-secret"))
  }
  @Test fun googleIdTokenAndNonceUseSocialEndpointWithoutRedirect()=runTest {
-  val api=CloudAuthHttp(WorkspaceModePins()) {path,_,body->
+  val api=CloudAuthHttp(WorkspaceModePins(), { "Lody account" }) {path,_,body->
    assertEquals("/api/auth/sign-in/social",path)
    val data=JSONObject(body!!);assertEquals("google",data.getString("provider"))
    assertEquals("nonce",data.getJSONObject("idToken").getString("nonce"))
@@ -169,13 +169,13 @@ class CloudAuthHttpTest {
   assertEquals("native",api.google("google-token","nonce").token)
  }
  @Test fun verificationRequiredRegistrationDoesNotInventSession()=runTest {
-  val api=CloudAuthHttp(WorkspaceModePins()) {_,_,_->HttpReply(200,"""{"token":null,"user":{"id":"u"}}""")}
+  val api=CloudAuthHttp(WorkspaceModePins(), { "Lody account" }) {_,_,_->HttpReply(200,"""{"token":null,"user":{"id":"u"}}""")}
   assertNull(api.register("Name","person@example.com","password"))
  }
  @Test fun credentialErrorsAreSafeCodesNeverServerMessages()=runTest {
-  val api=CloudAuthHttp(WorkspaceModePins()) {_,_,_->HttpReply(401,"""{"code":"INVALID_EMAIL_OR_PASSWORD","message":"private details"}""")}
+  val api=CloudAuthHttp(WorkspaceModePins(), { "Lody account" }) {_,_,_->HttpReply(401,"""{"code":"INVALID_EMAIL_OR_PASSWORD","message":"private details"}""")}
   try{api.email("person@example.com","wrong");fail()}catch(e:AuthFailure){assertEquals("invalid_credentials",e.code)}
-  val expired=CloudAuthHttp(WorkspaceModePins()) {_,_,_->HttpReply(401,"private server details")}
+  val expired=CloudAuthHttp(WorkspaceModePins(), { "Lody account" }) {_,_,_->HttpReply(401,"private server details")}
   try{expired.account(Credential("fixture"));fail()}catch(e:AuthFailure){assertEquals("auth_expired",e.code)}
  }
  @Test fun accountPrefetchesWorkspacesAndConvexJwtInParallelAndCancelsOnExpiredSession()=runTest {
@@ -183,7 +183,7 @@ class CloudAuthHttpTest {
   val sessionGate=CompletableDeferred<HttpReply>()
   val workspacesEntered=CompletableDeferred<Unit>()
   val jwtEntered=CompletableDeferred<Unit>()
-  val api=CloudAuthHttp(WorkspaceModePins()) { path,_,_->
+  val api=CloudAuthHttp(WorkspaceModePins(), { "Lody account" }) { path,_,_->
    requested += path
    when(path) {
     "/api/auth/get-session" -> sessionGate.await()
@@ -202,7 +202,7 @@ class CloudAuthHttpTest {
   assertEquals(1, requested.count { it == "/api/auth/convex/token" })
 
   val cancelledWorkspaces=CompletableDeferred<Unit>()
-  val expiredApi=CloudAuthHttp(WorkspaceModePins()) { path,_,_->
+  val expiredApi=CloudAuthHttp(WorkspaceModePins(), { "Lody account" }) { path,_,_->
    when(path) {
     "/api/auth/get-session" -> HttpReply(200, "null")
     "/api/auth/organization/list" -> try { awaitCancellation() } finally { cancelledWorkspaces.complete(Unit) }
@@ -215,7 +215,7 @@ class CloudAuthHttpTest {
  }
 
  @Test fun parsesHttpsAvatarsOnly()=runTest {
-  val api=CloudAuthHttp(WorkspaceModePins()) {path,_,_-> when(path) {
+  val api=CloudAuthHttp(WorkspaceModePins(), { "Lody account" }) {path,_,_-> when(path) {
    "/api/auth/get-session"->HttpReply(200,"""{"user":{"id":"u","name":"Fixture","image":"https://avatars.example/u.png"}}""")
    else->HttpReply(200,"""[{"id":"w","name":"Work","logo":"https://cdn.example/w.png"},{"id":"x","name":"Other","logo":"http://insecure/x.png"}]""")
   }}
@@ -230,7 +230,7 @@ class CloudAuthHttpTest {
   assertFalse(url.toString().contains(flow.verifier))
   val expected=java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(flow.verifier.toByteArray()))
   assertTrue(url.rawQuery.contains("code_challenge=$expected"))
-  val api=CloudAuthHttp(WorkspaceModePins()) {path,credential,body->
+  val api=CloudAuthHttp(WorkspaceModePins(), { "Lody account" }) {path,credential,body->
    assertEquals("/api/auth/mobile/exchange",path);assertNull(credential)
    val data=JSONObject(body!!);assertEquals(flow.verifier,data.getString("code_verifier"));assertEquals(NATIVE_CALLBACK,data.getString("redirect_uri"))
    HttpReply(200,"""{"token":"native"}""")
@@ -251,13 +251,13 @@ class CloudAuthHttpTest {
 
  @Test fun nonproductionPasswordResetIsRejectedBeforeAnyRequest()=runTest {
   org.junit.Assume.assumeTrue(app.lody.android.BackendEnvironment.site != "https://backend.lody.ai")
-  val api=CloudAuthHttp(WorkspaceModePins()) {_,_,_-> error("Nonproduction reset must never send a request") }
+  val api=CloudAuthHttp(WorkspaceModePins(), { "Lody account" }) {_,_,_-> error("Nonproduction reset must never send a request") }
   try { api.requestReset("person@example.com"); fail("Reset must be unsupported") }
   catch (error: AuthFailure) { assertEquals("unsupported_local_reset",error.code) }
  }
  @Test fun passwordResetRequestsKeepBearerCapabilityOnTheHttpsWebsite()=runTest {
   org.junit.Assume.assumeTrue(app.lody.android.BackendEnvironment.site == "https://backend.lody.ai")
-  val api=CloudAuthHttp(WorkspaceModePins()) {path,credential,body->
+  val api=CloudAuthHttp(WorkspaceModePins(), { "Lody account" }) {path,credential,body->
    assertEquals("/api/auth/request-password-reset",path);assertNull(credential)
    val data=JSONObject(body!!)
    assertEquals("https://lody.ai/reset-password",data.getString("redirectTo"))

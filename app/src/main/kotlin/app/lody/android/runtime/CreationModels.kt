@@ -89,8 +89,9 @@ data class CreationCapability(
     fun effortsFor(modelId: String?, values: Map<String, Any> = emptyMap()): List<String> =
         efforts[chosenModelId(modelId, values) ?: defaultModelId] ?: defaultEfforts
 
-    fun effortLabel(effortId: String): String =
-        effortOption?.options?.firstOrNull { it.id == effortId }?.name ?: effortId
+    /** Display label of an effort level; [labels] localizes Lody's shared effort ladder by id. */
+    fun effortLabel(effortId: String, labels: RunConfigLabels = RunConfigLabels.Verbatim): String =
+        labels.effort(effortId, effortOption?.options?.firstOrNull { it.id == effortId }?.name ?: effortId)
 
     fun chosenEffort(effort: String?, values: Map<String, Any> = emptyMap()): String? =
         effort?.takeIf { it.isNotBlank() }

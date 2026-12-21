@@ -581,10 +581,11 @@ private fun RoleCompactTargetCard(
             cap?.models?.firstOrNull { it.id == id }?.name ?: id.takeIf { it.isNotBlank() }
         }
         val effortId = cap?.selectedEffort(selectedModelId, null, target.configOptionValues)
-        val effortName = effortId?.let { id -> RoleEditorDraft.formatEffortLabel(cap.effortLabel(id)) }
+        val runConfigLabels = app.lody.android.runtime.rememberRunConfigLabels()
+        val effortName = effortId?.let { id -> RoleEditorDraft.formatEffortLabel(cap.effortLabel(id, runConfigLabels)) }
         val perm = cap?.permissionMode(target.modeId, target.configOptionValues)
         val permId = perm?.value
-        val permName = permId?.let { id -> perm.options.firstOrNull { it.id == id }?.name ?: id }
+        val permName = permId?.let { id -> runConfigLabels.mode(cap, id, perm.options.firstOrNull { it.id == id }?.name ?: id) }
         val isFullAccess = permId?.lowercase() in RoleEditorDraft.FULL_ACCESS_MODES
         val fastOn = cap?.fastOn(target.configOptionValues, selectedModelId) == true
         val planOn = cap?.planOn(target.configOptionValues) == true
@@ -766,9 +767,10 @@ private fun RoleRunConfigSheet(
     val cap = draft.capabilityFor(target)
     val selectedModelId = RoleEditorDraft.pinnedModelId(target, cap)
     val perm = cap?.permissionMode(target.modeId, target.configOptionValues)
+    val runConfigLabels = app.lody.android.runtime.rememberRunConfigLabels()
     val modeLabel = when {
-        perm?.configId != null && perm.configId == cap.permissionOption?.id -> cap.permissionOption.name
-        perm?.configId != null && perm.configId == cap.modeOption?.id -> cap.modeOption.name
+        perm?.configId != null && perm.configId == cap.permissionOption?.id -> runConfigLabels.title(cap, cap.permissionOption)
+        perm?.configId != null && perm.configId == cap.modeOption?.id -> runConfigLabels.title(cap, cap.modeOption)
         else -> null
     }
     val sheetTitle = if (multiTarget) target.machineName else stringResource(R.string.create_run_config)

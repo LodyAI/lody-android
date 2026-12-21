@@ -775,11 +775,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     val capability = turnSession?.let { options?.capability(it.machineId, it.cliType, it.agentType, it.agentConfigId) }
     val pendingOverride = outboxRecord?.takeIf { requestedId == null && it.runConfig.hasOverrides && it.phase !in setOf("sent", "queued") }?.runConfig
+    val runConfigLabels = app.lody.android.runtime.rememberRunConfigLabels()
     val resolvedConfig = composerConfig.resolve(
         isDraftTab = isDraftTab,
         catalogModelName = turnSession?.modelName,
         pendingOverride = pendingOverride,
         capability = capability,
+        labels = runConfigLabels,
     )
     val modelId = resolvedConfig.model.valueOrNull
     val effort = resolvedConfig.effort.valueOrNull
@@ -3639,6 +3641,7 @@ private fun ChatQueueAndQuoteSheets(
         }
     }
     inspectingQueued?.let { item ->
+        val runConfigLabels = app.lody.android.runtime.rememberRunConfigLabels()
         val rc = item.runConfig
         val rcModelId = rc?.modelId
         val rcModeId = rc?.modeId
@@ -3646,8 +3649,8 @@ private fun ChatQueueAndQuoteSheets(
             agentLabel = options?.agents?.firstOrNull { it.id == session?.agentConfigId }?.name ?: agentName.takeIf { it.isNotBlank() },
             roleName = rc?.agentRoleId?.let { rid -> roleItems.firstOrNull { it.role.id == rid }?.role?.name ?: rid },
             modelLabel = rcModelId?.let { mid -> capability?.models?.firstOrNull { it.id == mid }?.name ?: mid },
-            reasoningLabel = rc?.effort?.takeIf { !it.equals("default", ignoreCase = true) }?.let { capability?.effortLabel(it) ?: it },
-            modeLabel = rcModeId?.let { mid -> resolvedConfig.modeOptions.firstOrNull { it.id == mid }?.name ?: mid },
+            reasoningLabel = rc?.effort?.takeIf { !it.equals("default", ignoreCase = true) }?.let { capability?.effortLabel(it, runConfigLabels) ?: runConfigLabels.effort(it) },
+            modeLabel = rcModeId?.let { mid -> resolvedConfig.modeOptions.firstOrNull { it.id == mid }?.name ?: runConfigLabels.mode(capability, mid, mid) },
             planOn = rc?.configOptionValues?.let { capability?.planOn(it) == true } ?: false,
             fastOn = rc?.configOptionValues?.let { capability?.fastOn(it, rcModelId) == true } ?: false,
         )

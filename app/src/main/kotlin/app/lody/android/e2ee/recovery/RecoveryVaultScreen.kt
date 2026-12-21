@@ -87,6 +87,7 @@ import app.lody.android.e2ee.settings.E2eeSecurityEventItem
 import app.lody.android.e2ee.settings.NfcPasswordValidator
 import app.lody.android.e2ee.settings.PasswordValidationResult
 import app.lody.android.e2ee.settings.e2eeErrorMessage
+import app.lody.android.e2ee.settings.localizedSummary
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -790,7 +791,7 @@ private fun SecurityEventsSection(
                     ) {
                         Icon(LodyIcons.History, null, Modifier.size(LodyIconSize.sm), tint = colors.textSecondary)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs)) {
-                            Text(ev.summary, style = LodyTheme.typography.body, color = colors.textPrimary)
+                            Text(ev.localizedSummary(), style = LodyTheme.typography.body, color = colors.textPrimary)
                             val meta = listOfNotNull(
                                 ev.actorName,
                                 ev.deviceName,

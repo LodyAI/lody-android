@@ -6,6 +6,7 @@ import app.lody.android.runtime.CreationCapability
 import app.lody.android.runtime.CreationChoice
 import app.lody.android.runtime.FieldUpdate
 import app.lody.android.runtime.RunChoice
+import app.lody.android.runtime.RunConfigLabels
 import app.lody.android.runtime.SessionMessage
 import app.lody.android.runtime.SessionSnapshot
 import app.lody.android.runtime.TurnRunConfig
@@ -312,6 +313,7 @@ internal data class SessionComposerConfigState(
         catalogModelName: String?,
         pendingOverride: TurnRunConfig?,
         capability: CreationCapability?,
+        labels: RunConfigLabels = RunConfigLabels.Verbatim,
     ): ResolvedSessionComposerConfig = SessionComposerConfig.resolve(
         isDraftTab = isDraftTab,
         sessionSynced = synced || stagedAgent != null,
@@ -321,6 +323,7 @@ internal data class SessionComposerConfigState(
         pendingOverride = pendingOverride.takeIf { stagedAgent == null },
         edits = edits,
         capability = capability,
+        labels = labels,
     )
 
     fun buildSendConfig(
@@ -372,6 +375,8 @@ internal object SessionComposerConfig {
         pendingOverride: TurnRunConfig?,
         edits: SessionComposerEdits,
         capability: CreationCapability?,
+        /** Localizes effort, mode and select labels by id; [RunConfigLabels.Verbatim] keeps provider text. */
+        labels: RunConfigLabels = RunConfigLabels.Verbatim,
     ): ResolvedSessionComposerConfig {
         val allowCapabilityDefault = isDraftTab || (sessionSynced && !history.hasHistoryTurns && snapshotChoice == null)
         val allowSwitchDefault = isDraftTab || sessionSynced
@@ -429,24 +434,24 @@ internal object SessionComposerConfig {
         val effort: ResolvedField = when {
             edits.effort is FieldUpdate.Set -> ResolvedField.Selected(
                 edits.effort.value,
-                capability?.effortLabel(edits.effort.value) ?: edits.effort.value,
+                capability?.effortLabel(edits.effort.value, labels) ?: labels.effort(edits.effort.value),
             )
             edits.effort is FieldUpdate.Clear -> ResolvedField.Unresolved
             pendingOverride?.effort is FieldUpdate.Set -> ResolvedField.Selected(
                 pendingOverride.effort.value,
-                capability?.effortLabel(pendingOverride.effort.value) ?: pendingOverride.effort.value,
+                capability?.effortLabel(pendingOverride.effort.value, labels) ?: labels.effort(pendingOverride.effort.value),
             )
             pendingOverride?.effort is FieldUpdate.Clear -> ResolvedField.Unresolved
             snapshotEffort != null -> ResolvedField.Selected(
                 snapshotEffort,
-                capability?.effortLabel(snapshotEffort) ?: snapshotEffort,
+                capability?.effortLabel(snapshotEffort, labels) ?: labels.effort(snapshotEffort),
             )
             historyEffort != null -> ResolvedField.Selected(
                 historyEffort,
-                capability?.effortLabel(historyEffort) ?: historyEffort,
+                capability?.effortLabel(historyEffort, labels) ?: labels.effort(historyEffort),
             )
             allowCapabilityDefault -> capability?.defaultEffortFor(model.valueOrNull, optionValues)
-                ?.let { ResolvedField.Selected(it, capability.effortLabel(it)) }
+                ?.let { ResolvedField.Selected(it, capability.effortLabel(it, labels)) }
                 ?: ResolvedField.Unresolved
             else -> ResolvedField.Unresolved
         }
@@ -454,7 +459,7 @@ internal object SessionComposerConfig {
         // 3. Mode / Permission
         val rawModeForPermission = edits.modeId ?: pendingOverride?.modeId ?: snapshotChoice?.modeId ?: history.lastUserModeId
         val permission = capability?.permissionMode(rawModeForPermission, optionValues, allowCapabilityDefault = allowCapabilityDefault)
-        val modeOptions = permission?.options ?: capability?.modes.orEmpty()
+        val modeOptions = labels.modes(capability, permission?.options ?: capability?.modes.orEmpty())
         val modeConfigId = permission?.configId
 
         val explicitModeFromOption = modeConfigId?.let { (edits.editedOptions[it] as? String)?.takeIf { v -> v.isNotBlank() } }
@@ -472,7 +477,7 @@ internal object SessionComposerConfig {
             ?: snapshotModeFromOption
             ?: history.lastUserModeId
             ?: if (allowCapabilityDefault) permission?.value else null
-        val mode: ResolvedField = resolvedModeId?.let { ResolvedField.Selected(it, choiceLabel(it, modeOptions)) }
+        val mode: ResolvedField = resolvedModeId?.let { ResolvedField.Selected(it, labels.mode(capability, it, choiceLabel(it, modeOptions))) }
             ?: ResolvedField.Unresolved
 
         // 4. Extra dynamic select options
@@ -482,7 +487,7 @@ internal object SessionComposerConfig {
                     ?: (pendingOverride?.configOptionValues?.get(option.id) as? String)?.takeIf { it.isNotBlank() }
                     ?: (snapshotChoice?.configOptionValues?.get(option.id) as? String)?.takeIf { it.isNotBlank() }
                     ?: if (allowCapabilityDefault) option.currentValue?.takeIf { id -> option.options.any { it.id == id } } else null
-                put(option.id, resolvedId?.let { ResolvedField.Selected(it, choiceLabel(it, option.options)) } ?: ResolvedField.Unresolved)
+                put(option.id, resolvedId?.let { ResolvedField.Selected(it, choiceLabel(it, labels.choices(capability, option))) } ?: ResolvedField.Unresolved)
             }
         }
 

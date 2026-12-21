@@ -908,10 +908,12 @@ fun CreateSessionScreen(
             }
             val displayModelId = capability?.selectedModelId(modelId, optionValues)?.withoutDefaultSentinel()
             val modelName = capability?.models?.firstOrNull { it.id == displayModelId }?.name ?: displayModelId
-            val displayEffort = capability?.resolvedEffort(modelId, effort, optionValues)?.let { capability.effortLabel(it) }
-                ?: effort?.withoutDefaultSentinel()?.let { capability?.effortLabel(it) ?: it }
+            val runConfigLabels = rememberRunConfigLabels()
+            val displayEffort = capability?.resolvedEffort(modelId, effort, optionValues)?.let { capability.effortLabel(it, runConfigLabels) }
+                ?: effort?.withoutDefaultSentinel()?.let { capability?.effortLabel(it, runConfigLabels) ?: runConfigLabels.effort(it) }
             val displayModeId = permission?.value ?: modeId
-            val modeName = permission?.options?.firstOrNull { it.id == permission.value }?.name ?: capability?.modes?.firstOrNull { it.id == modeId }?.name
+            val modeName = (permission?.options?.firstOrNull { it.id == permission.value } ?: capability?.modes?.firstOrNull { it.id == modeId })
+                ?.let { runConfigLabels.mode(capability, it.id, it.name) }
             val selectedCloudInfo = target.machineId?.let { cloudInfoMap[it] }
             val wakeFailedFallback = stringResource(R.string.cloud_machines_compute_wake_failed)
             if (!coverComposer && selectedCloudInfo != null && selectedCloudInfo.displayState != CloudMachineDisplayState.AWAKE) {
@@ -1121,6 +1123,7 @@ fun CreateSessionScreen(
                 )
             }
             val recents = CreateSessionModel.recentItems(runPrefs?.recents.orEmpty(), target.machineId, agents, roleItems, currentKey)
+            val runConfigLabels = rememberRunConfigLabels()
             val selectedModelId = capability?.selectedModelId(modelId, optionValues) ?: modelId
             val selectedEffortId = capability?.selectedEffort(modelId, effort, optionValues) ?: effort
             val selectedModeId = permission?.value ?: modeId
@@ -1137,13 +1140,13 @@ fun CreateSessionScreen(
                             recentCapability?.modeOption?.id -> recentCapability?.modeOption
                             else -> null
                         }
-                        opt?.options?.firstOrNull { it.id == value }?.name ?: value
-                    } ?: selection.modeId?.let { id -> recentCapability?.modes?.firstOrNull { it.id == id }?.name ?: id }
+                        runConfigLabels.mode(recentCapability, value, opt?.options?.firstOrNull { it.id == value }?.name ?: value)
+                    } ?: selection.modeId?.let { id -> runConfigLabels.mode(recentCapability, id, recentCapability?.modes?.firstOrNull { it.id == id }?.name ?: id) }
                     PickerOption(
                         CreateSessionModel.recentKey(record), role?.role?.name ?: recentAgent.name, selected = false,
                         subtitle = listOfNotNull(
                             selection.modelId?.let { id -> recentCapability?.models?.firstOrNull { it.id == id }?.name ?: id },
-                            selection.effort,
+                            selection.effort?.let { recentCapability?.effortLabel(it, runConfigLabels) ?: runConfigLabels.effort(it) },
                             recentModeLabel,
                         ).joinToString(" · "),
                         agent = (recentAgent.cliType to recentAgent.agentType).takeIf { role == null },

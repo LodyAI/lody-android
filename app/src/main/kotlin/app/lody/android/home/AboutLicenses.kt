@@ -1,6 +1,7 @@
 package app.lody.android.home
 
 import android.content.Context
+import app.lody.android.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -102,18 +103,20 @@ internal object AboutLicenses {
     )
 
     @Volatile
-    private var cachedCatalog: List<LicenseEntry>? = null
+    /** Built catalog, keyed by the localized unknown-license label it was built with. */
+    private var cachedCatalog: Pair<String, List<LicenseEntry>>? = null
 
     suspend fun loadCatalog(context: Context): List<LicenseEntry> {
-        cachedCatalog?.let { return it }
+        val unknownLicense = context.getString(R.string.about_license_unknown)
+        cachedCatalog?.takeIf { it.first == unknownLicense }?.let { return it.second }
         return withContext(Dispatchers.IO) {
-            cachedCatalog?.let { return@withContext it }
+            cachedCatalog?.takeIf { it.first == unknownLicense }?.let { return@withContext it.second }
             val assets = context.assets
             val readAsset: (String) -> String? = { path ->
                 runCatching { assets.open(path).bufferedReader().use { it.readText() } }.getOrNull()
             }
-            val built = buildCatalog(readAsset(DEPENDENCIES_INDEX_PATH), readAsset)
-            cachedCatalog = built
+            val built = buildCatalog(readAsset(DEPENDENCIES_INDEX_PATH), unknownLicense, readAsset)
+            cachedCatalog = unknownLicense to built
             built
         }
     }
@@ -126,6 +129,7 @@ internal object AboutLicenses {
 
     internal fun buildCatalog(
         dependenciesJson: String?,
+        unknownLicense: String,
         readAsset: (String) -> String?,
     ): List<LicenseEntry> {
         val raw = mutableListOf<LicenseEntry>()
@@ -145,7 +149,7 @@ internal object AboutLicenses {
                     id = "npm:$name@$version",
                     name = name,
                     version = version,
-                    license = detectSpdx(text),
+                    license = detectSpdx(text, unknownLicense),
                     assetPath = assetPath,
                 )
             }
@@ -209,7 +213,7 @@ internal object AboutLicenses {
         return if (first != null && first in 'A'..'Z') first.toString() else "#"
     }
 
-    internal fun detectSpdx(text: String): String {
+    internal fun detectSpdx(text: String, unknownLicense: String): String {
         val head = text.take(1500)
         return when {
             head.contains("GNU AFFERO GENERAL PUBLIC LICENSE", ignoreCase = true) -> "AGPL-3.0-only"
@@ -228,7 +232,7 @@ internal object AboutLicenses {
             head.contains("GNU LESSER GENERAL PUBLIC LICENSE", ignoreCase = true) -> "LGPL"
             head.contains("GNU GENERAL PUBLIC LICENSE", ignoreCase = true) -> "GPL"
             head.contains("unlicense.org", ignoreCase = true) -> "Unlicense"
-            else -> "Open Source License"
+            else -> unknownLicense
         }
     }
 }

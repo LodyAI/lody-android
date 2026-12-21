@@ -43,7 +43,7 @@ class SealedNotificationTest {
 
     @Test fun opensReferenceFramesIncludingUnicode() {
         for (name in listOf("ascii", "unicode")) {
-            val shown = resolveSealedPush(data(name), recipient, keysFor(name))!!
+            val shown = resolveSealedPush(data(name), recipient, keysFor(name), "Fallback body")!!
             assertTrue(name, shown.decrypted)
             val plain = JSONObject(String(hex(case(name).getString("plaintext")), Charsets.UTF_8))
             assertEquals(plain.getString("title"), shown.title)
@@ -52,30 +52,30 @@ class SealedNotificationTest {
     }
 
     @Test fun fallsBackWhenKeyMissingOrWrongEventOrTampered() {
-        val missing = resolveSealedPush(data("ascii"), recipient, Keys(emptyList()))!!
-        val replayed = resolveSealedPush(data("ascii", event = "other-event"), recipient, keysFor("ascii"))!!
+        val missing = resolveSealedPush(data("ascii"), recipient, Keys(emptyList()), "Fallback body")!!
+        val replayed = resolveSealedPush(data("ascii", event = "other-event"), recipient, keysFor("ascii"), "Fallback body")!!
         val tampered = data("ascii").toMutableMap().also {
             val raw = Base64.getUrlDecoder().decode(it["lodySealed"]); raw[80] = (raw[80].toInt() xor 1).toByte()
             it["lodySealed"] = Base64.getUrlEncoder().withoutPadding().encodeToString(raw)
         }
-        for (shown in listOf(missing, replayed, resolveSealedPush(tampered, recipient, keysFor("ascii"))!!)) {
+        for (shown in listOf(missing, replayed, resolveSealedPush(tampered, recipient, keysFor("ascii"), "Fallback body")!!)) {
             assertFalse(shown.decrypted)
             assertEquals("New activity in an encrypted workspace", shown.body)
         }
     }
 
     @Test fun neverDisplaysForAnotherAccount() {
-        assertNull(resolveSealedPush(data("ascii"), "someone-else", keysFor("ascii")))
-        assertNull(resolveSealedPush(data("ascii"), null, keysFor("ascii")))
+        assertNull(resolveSealedPush(data("ascii"), "someone-else", keysFor("ascii"), "Fallback body"))
+        assertNull(resolveSealedPush(data("ascii"), null, keysFor("ascii"), "Fallback body"))
     }
 
     @Test fun decryptedTextAlwaysCarriesGenericLockScreenVersion() {
         // No app toggle: decrypted text is always VISIBILITY_PRIVATE with the relay's generic text,
         // so Android's own lock-screen privacy setting decides whether the plaintext is shown.
-        val shown = resolveSealedPush(data("ascii"), recipient, keysFor("ascii"))!!
+        val shown = resolveSealedPush(data("ascii"), recipient, keysFor("ascii"), "Fallback body")!!
         val lock = shown.lockScreenPublicVersion()!!
         assertNotEquals(shown.body, lock.second)
         assertEquals(shown.publicTitle to shown.publicBody, lock)
-        assertNull(resolveSealedPush(data("ascii"), recipient, Keys(emptyList()))!!.lockScreenPublicVersion())
+        assertNull(resolveSealedPush(data("ascii"), recipient, Keys(emptyList()), "Fallback body")!!.lockScreenPublicVersion())
     }
 }
