@@ -118,6 +118,12 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
                     reconnectMs = minOf(60_000L, reconnectMs * 2)
                     true
                 }
+                .catch { cause ->
+                    // Convex has no native library for 32-bit x86. Refresh once per
+                    // foreground session there without crashing or starting a timer.
+                    if (cause !is LinkageError) throw cause
+                    emit(Unit)
+                }
                 .conflate()
                 .collect {
                     // Retry only a failed invalidation. No timer runs while synchronized.

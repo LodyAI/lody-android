@@ -58,6 +58,24 @@ class AccountControllerTest {
   controller.logout().join();advanceTimeBy(30000);runCurrent()
   assertEquals(5,reads)
  }
+ @Test fun missingNativeLibraryRefreshesOncePerForegroundSession()=runTest {
+  var reads=0
+  val api=object:Api(){
+   override suspend fun joinedWorkspaces(credential:Credential,previous:List<Workspace>):List<Workspace>{
+    reads++
+    return previous
+   }
+  }
+  val controller=AccountController(api,Store(Credential("saved")),backgroundScope)
+  controller.restore().join()
+  val visible=MutableStateFlow(true)
+  controller.watchWorkspaces(visible) { flow { throw UnsatisfiedLinkError("convexmobile") } }
+  advanceTimeBy(120000);runCurrent()
+  assertEquals(1,reads)
+  visible.value=false;runCurrent()
+  visible.value=true;runCurrent()
+  assertEquals(2,reads)
+ }
  @Test fun reconnectsAfterLongOutageAndResetsDelayOnSuccessfulUpdate()=runTest {
   var connections=0
   val controller=AccountController(Api(),Store(Credential("saved")),backgroundScope)
