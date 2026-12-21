@@ -1556,6 +1556,7 @@
     <string name="chat_queue_move_up">上移</string>
     <string name="chat_queue_move_down">下移</string>
     <string name="chat_queue_details">詳細資料</string>
+    <string name="chat_queue_delete_confirm">刪除這則排隊中的訊息？</string>
     <string name="chat_queue_delete">刪除</string>
     <string name="chat_queue_editing_banner">正在編輯第 %1$d 則排隊訊息</string>
     <string name="chat_queue_cancel_edit">取消編輯</string>

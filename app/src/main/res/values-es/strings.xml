@@ -1633,6 +1633,7 @@
     <string name="chat_queue_move_up">Subir</string>
     <string name="chat_queue_move_down">Bajar</string>
     <string name="chat_queue_details">Detalles</string>
+    <string name="chat_queue_delete_confirm">¿Eliminar este mensaje de la cola?</string>
     <string name="chat_queue_delete">Eliminar</string>
     <string name="chat_queue_editing_banner">Editando mensaje en cola %1$d</string>
     <string name="chat_queue_cancel_edit">Cancelar edición</string>

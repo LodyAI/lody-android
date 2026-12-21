@@ -91,7 +91,7 @@ class ComposerMotionProbeActivity : ComponentActivity() {
                                 position = 1,
                                 keptAttachments = first.attachments,
                                 original = first,
-                                stashedPrompt = TextFieldValue(""),
+                                stashedPrompt = TextFieldValue("Check the release checklist"),
                                 stashedAttachments = emptyList(),
                                 stashedQuotes = emptyList(),
                                 stashedRunConfig = ComposerRunConfigStash(),
@@ -147,8 +147,10 @@ class ComposerMotionProbeActivity : ComponentActivity() {
                                         is QueueRowAction.Remove -> queuedItems = queuedItems.filterNot { it.cid == action.item.cid }
                                         is QueueRowAction.Edit -> {
                                             val item = action.item
+                                            val stashed = prompt
+                                            queuedItems = queuedItems.map { it.copy(isEditing = it.cid == item.cid) }
                                             prompt = TextFieldValue(item.editText, androidx.compose.ui.text.TextRange(item.editText.length))
-                                            queueEdit = QueueEditState(item.cid, item.id, action.position, item.attachments, item, stashedPrompt = TextFieldValue(""), stashedAttachments = emptyList(), stashedQuotes = emptyList(), stashedRunConfig = ComposerRunConfigStash(), initialModelId = null, initialEffort = null, initialModeId = null, initialOptionValues = emptyMap(), initialRoleId = null)
+                                            queueEdit = QueueEditState(item.cid, item.id, action.position, item.attachments, item, stashedPrompt = stashed, stashedAttachments = emptyList(), stashedQuotes = emptyList(), stashedRunConfig = ComposerRunConfigStash(), initialModelId = null, initialEffort = null, initialModeId = null, initialOptionValues = emptyMap(), initialRoleId = null)
                                         }
                                         else -> Unit
                                     }
@@ -168,7 +170,18 @@ class ComposerMotionProbeActivity : ComponentActivity() {
                             attachments = emptyList(), onPickPhotos = {}, onPickFiles = {}, onRemoveAttachment = {},
                             onSend = {}, onStop = {},
                             queueEdit = queueEdit,
-                            onCancelQueueEdit = { queueEdit = null; prompt = TextFieldValue("") },
+                            queueDeleteEnabled = true,
+                            onDeleteQueueEdit = { edit ->
+                                queuedItems = queuedItems.filterNot { it.cid == edit.cid }
+                                queueEdit = null
+                                prompt = edit.stashedPrompt
+                            },
+                            onCancelQueueEdit = {
+                                val edit = queueEdit
+                                queuedItems = queuedItems.map { it.copy(isEditing = false) }
+                                queueEdit = null
+                                prompt = edit?.stashedPrompt ?: TextFieldValue("")
+                            },
                             onRemoveKeptAttachment = { editId -> queueEdit = queueEdit?.let { it.copy(keptAttachments = it.keptAttachments.filterNot { a -> a.editId == editId }) } },
                             onSaveQueueEdit = {
                                 val edit = queueEdit ?: return@ChatComposer

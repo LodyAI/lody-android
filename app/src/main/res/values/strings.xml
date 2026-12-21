@@ -1616,6 +1616,7 @@
     <string name="chat_queue_move_up">Move up</string>
     <string name="chat_queue_move_down">Move down</string>
     <string name="chat_queue_details">Details</string>
+    <string name="chat_queue_delete_confirm">Delete this queued message?</string>
     <string name="chat_queue_delete">Delete</string>
     <string name="chat_queue_editing_banner">Editing queued message %1$d</string>
     <string name="chat_queue_cancel_edit">Cancel editing</string>
