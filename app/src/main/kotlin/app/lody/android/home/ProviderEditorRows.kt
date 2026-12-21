@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -346,7 +347,9 @@ internal fun ProviderSegmentedRow(
                         title,
                         style = LodyTheme.typography.footnote.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
                         color = if (!enabled) colors.textDisabled else if (selected) colors.textPrimary else colors.textSecondary,
-                        maxLines = 1,
+                        // Three choices ("Machine default", "ChatGPT", "Custom API") do not fit one line on narrow phones.
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

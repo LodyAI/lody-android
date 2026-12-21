@@ -39,7 +39,7 @@ import app.lody.android.navigation.handoffBackSwipeAtLeadingEdge
 import app.lody.android.navigation.pushTransition
 import app.lody.android.navigation.rememberBackGesture
 import app.lody.android.runtime.*
-import android.content.Context
+import android.content.res.Resources
 import android.text.format.DateUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -68,6 +68,7 @@ internal fun AgentSettingsScreen(
     val state = remember(service, scope, cache) { if (service != null && scope != null) AgentSettingsState(service, scope, cache) else null }
     val context = androidx.compose.ui.platform.LocalContext.current
     val appContext = context.applicationContext
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val cloudRepo = remember(appContext) { runCatching { (appContext as? LodyApplication)?.cloudMachines }.getOrNull() }
     val cloudInfoMap by remember(cloudRepo, scope?.workspaceId) {
         val wsId = scope?.workspaceId
@@ -230,8 +231,8 @@ internal fun AgentSettingsScreen(
         val message = providerRefreshMessage(outcome, previousReadAt)
         // An unnamed provider is named by its agent type, never left blank ("Refreshed ").
         val name = provider.name.ifBlank { provider.agentType }
-        toast(providerRefreshToast(context, name, message))
-        return if (message.success) null else context.getString(R.string.settings_agent_refresh_failed_title, name)
+        toast(providerRefreshToast(resources, name, message))
+        return if (message.success) null else resources.getString(R.string.settings_agent_refresh_failed_title, name)
     }
 
     fun refreshProvider(provider: AgentProvider) {
@@ -913,12 +914,12 @@ internal fun relativeReadTime(at: Long, now: Long = System.currentTimeMillis()):
     DateUtils.getRelativeTimeSpanString(at, now, DateUtils.MINUTE_IN_MILLIS).toString()
 
 /** The toast text for [ProviderRefreshMessage]: a title, then the reason and the cached list's age on their own lines. */
-internal fun providerRefreshToast(context: Context, name: String, message: ProviderRefreshMessage): String =
-    if (message.success) context.getString(R.string.settings_agent_refresh_success, name)
+internal fun providerRefreshToast(resources: Resources, name: String, message: ProviderRefreshMessage): String =
+    if (message.success) resources.getString(R.string.settings_agent_refresh_success, name)
     else listOfNotNull(
-        context.getString(R.string.settings_agent_refresh_failed_title, name),
-        message.reason?.let(context::getString),
-        message.previousReadAt?.let { context.getString(R.string.settings_agent_previous_model_list, relativeReadTime(it)) },
+        resources.getString(R.string.settings_agent_refresh_failed_title, name),
+        message.reason?.let(resources::getString),
+        message.previousReadAt?.let { resources.getString(R.string.settings_agent_previous_model_list, relativeReadTime(it)) },
     ).joinToString("\n")
 
 /** Glass toasts for this page, as Settings › Machines shows them. */
