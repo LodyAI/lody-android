@@ -297,8 +297,8 @@ internal fun SettingsHome(
     val currentWorkspace = state.workspaces.firstOrNull { it.id == state.workspaceId }
     val hasWorkspace = state.workspaceId != null && currentWorkspace != null
     val isEncrypted = currentWorkspace?.contentMode == WorkspaceContentMode.E2EE
-    // Keep rows inside the viewport even mid-scroll, above the floating tabs and gesture area.
-    LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+    // Rows scroll under the floating glass bars, which sample them; contentPadding keeps the ends clear.
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
         item {
             SettingsGroup {
                 SettingsLine(state.accountName.ifEmpty { "—" }, LodyIcons.User, state.accountEmail, onClick = { sheet = "account" }, leading = {
