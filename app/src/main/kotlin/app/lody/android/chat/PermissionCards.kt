@@ -2,10 +2,10 @@ package app.lody.android.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,12 +14,10 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateListOf
@@ -33,12 +31,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import app.lody.android.R
 import app.lody.android.designsystem.LodyButton
+import app.lody.android.designsystem.LodyFormDivider
 import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyLoadingIndicator
 import app.lody.android.designsystem.LodyRadius
@@ -61,6 +57,12 @@ import kotlinx.coroutines.launch
  * session cannot take an answer: requests then only wait.
  */
 typealias PermissionResponder = suspend (entryId: String, itemId: String, requestId: String, optionId: String, answers: Map<String, Any>?) -> String
+
+/** Request IDs already answered on this device (shared between the modal sheet and inline cards). */
+internal val LocalAnsweredPermissionIds = compositionLocalOf<Set<String>> { emptySet() }
+
+/** Notifies the session permission gate when an inline card accepts an answer. */
+internal val LocalOnPermissionAnswered = compositionLocalOf<((String) -> Unit)?> { null }
 
 /** Content type of a row whose request waits on the reader; the transcript brings a new one into view. */
 internal const val PendingPermissionRow = "permission-pending"
@@ -154,10 +156,13 @@ internal fun PermissionDecision(entryId: String, tool: TurnItem.Tool, details: S
     val haptics = LocalHapticFeedback.current
     var busy by remember(permission.requestId) { mutableStateOf<String?>(null) }
     var failure by remember(permission.requestId) { mutableStateOf<String?>(null) }
+    val answeredIds = LocalAnsweredPermissionIds.current
+    val onAnswered = LocalOnPermissionAnswered.current
     // The option this device answered with, shown until the transcript records it.
     var answered by rememberSaveable(permission.requestId) { mutableStateOf<String?>(null) }
+    val alreadyAnswered = answered != null || permission.requestId in answeredIds
     val options = permission.options
-    if (permission.pending && answered == null) {
+    if (permission.pending && !alreadyAnswered) {
         val submit: (PermissionOption, Map<String, Any>?) -> Unit = { option, answers ->
             if (busy == null && respond != null) {
                 busy = option.optionId
@@ -166,7 +171,10 @@ internal fun PermissionDecision(entryId: String, tool: TurnItem.Tool, details: S
                 scope.launch {
                     try {
                         when (respond(entryId, tool.id, permission.requestId, option.optionId, answers)) {
-                            "accepted" -> answered = option.optionId
+                            "accepted" -> {
+                                answered = option.optionId
+                                onAnswered?.invoke(permission.requestId)
+                            }
                             "conflict" -> failure = "conflict"
                             else -> failure = "stale"
                         }
@@ -225,7 +233,7 @@ internal fun PermissionDecision(entryId: String, tool: TurnItem.Tool, details: S
             return
         }
     }
-    val chosen = permission.chosenOptionId ?: answered ?: return
+    val chosen = permission.chosenOptionId ?: answered ?: if (permission.requestId in answeredIds) "" else return
     val option = options.firstOrNull { it.optionId == chosen }
     // An unknown option id (stale history) reads as allowed (web `resolvePermissionRecord`).
     val label = option?.name ?: stringResource(R.string.chat_permission_approved)
@@ -250,70 +258,55 @@ private fun OptionButton(option: PermissionOption, primary: Boolean, pending: Bo
     }
 }
 
-/** One question's draft: chosen labels, or typed text (iOS `PermissionQuestionView.Draft`). */
-private data class Draft(val labels: List<String> = emptyList(), val text: String = "") {
-    val answered: Boolean get() = text.isNotBlank() || labels.isNotEmpty()
-}
-
 /**
- * iOS `PermissionQuestionView` inline: every question with its header, choices (one, or several
- * when it is multi-select) with their descriptions and previews, and a text answer where the
- * question allows one (masked when secret). Typing replaces the choices and choosing clears the
- * text, as the runtime takes one or the other. Submit sends every answer by its question key.
+ * iOS `PermissionQuestionView` inline: every question with its question text as the prominent
+ * heading, clickable option rows with trailing checkmarks and descriptions/previews, and an
+ * `Other…` / `Your answer` row (pencil icon) that opens the Glass answer prompt when free text is
+ * allowed. A custom answer replaces the choices and choosing a choice clears the custom answer, as
+ * the runtime takes one or the other. Submit sends every answer by its question key.
  */
 @Composable
 private fun QuestionForm(requestId: String, meta: QuestionMeta, busy: String?, submitting: Boolean, onSubmit: (Map<String, Any>) -> Unit) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    val drafts = remember(requestId) { mutableStateListOf<Draft>().apply { repeat(meta.questions.size) { add(Draft()) } } }
+    val drafts = remember(requestId) { mutableStateListOf<QuestionDraft>().apply { repeat(meta.questions.size) { add(QuestionDraft()) } } }
+    var editing by remember(requestId) { mutableStateOf<Int?>(null) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(LodySpacing.lg)) {
         meta.questions.forEachIndexed { index, question ->
             val draft = drafts[index]
             Column(verticalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
-                if (question.header.isNotBlank()) Text(question.header, style = type.caption, color = colors.textSecondary)
-                Text(question.question, style = type.subhead, color = colors.textPrimary)
-                Text(
-                    stringResource(
-                        when {
-                            question.options.isEmpty() -> R.string.chat_question_free_text
-                            question.multiSelect -> R.string.chat_question_multiple
-                            else -> R.string.chat_question_single
-                        },
-                    ),
-                    style = type.footnote, color = colors.textTertiary,
-                )
-                for (option in question.options) {
+                Text(question.question, style = type.headline, color = colors.textPrimary)
+                question.options.forEachIndexed { optIndex, option ->
+                    if (optIndex > 0) LodyFormDivider()
                     val selected = option.label in draft.labels
                     val choose = {
-                        drafts[index] = Draft(
+                        drafts[index] = QuestionDraft(
                             labels = if (!question.multiSelect) listOf(option.label)
                             else if (selected) draft.labels - option.label else draft.labels + option.label,
                         )
                     }
-                    Row(
-                        Modifier.fillMaxWidth().clickable(enabled = busy == null, role = if (question.multiSelect) Role.Checkbox else Role.RadioButton, onClick = choose),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
-                    ) {
-                        if (question.multiSelect) Checkbox(selected, onCheckedChange = null, enabled = busy == null)
-                        else RadioButton(selected, onClick = null, enabled = busy == null)
-                        Column(Modifier.weight(1f).padding(top = LodySpacing.xs), verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs)) {
-                            Text(option.label, style = type.callout, color = colors.textPrimary)
-                            option.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = type.footnote, color = colors.textSecondary) }
-                            option.preview?.takeIf { it.isNotBlank() }?.let { Text(it, style = type.code, color = colors.textSecondary) }
-                        }
-                    }
-                }
-                if (meta.allowsText(index)) {
-                    OutlinedTextField(
-                        draft.text, { drafts[index] = Draft(text = it) },
-                        modifier = Modifier.fillMaxWidth(),
+                    QuestionOptionRow(
+                        option = option,
+                        selected = selected,
                         enabled = busy == null,
-                        placeholder = { Text(stringResource(if (question.options.isEmpty()) R.string.chat_question_custom else R.string.chat_question_other)) },
-                        singleLine = question.isSecret,
-                        visualTransformation = if (question.isSecret) PasswordVisualTransformation() else VisualTransformation.None,
+                        onClick = choose,
+                        contentPadding = PaddingValues(horizontal = LodySpacing.xs, vertical = LodySpacing.sm),
                     )
                 }
+                if (meta.allowsText(index)) {
+                    if (question.options.isNotEmpty()) LodyFormDivider()
+                    QuestionCustomRow(
+                        title = questionCustomRowTitle(question, draft.text),
+                        selected = draft.text.isNotEmpty(),
+                        enabled = busy == null,
+                        onClick = { editing = index },
+                        contentPadding = PaddingValues(horizontal = LodySpacing.xs, vertical = LodySpacing.sm),
+                    )
+                }
+                Text(
+                    questionHelperText(question),
+                    style = type.footnote, color = colors.textTertiary,
+                )
             }
         }
         val ready = drafts.all { it.answered }
@@ -331,6 +324,19 @@ private fun QuestionForm(requestId: String, meta: QuestionMeta, busy: String?, s
             }.toMap())
         }
     }
+    editing?.let { index ->
+        val question = meta.questions.getOrNull(index) ?: return@let
+        QuestionCustomAnswerDialog(
+            question = question,
+            initialText = drafts[index].text,
+            enabled = busy == null,
+            onDismiss = { editing = null },
+            onConfirm = { answer ->
+                drafts[index] = QuestionDraft(text = answer)
+                editing = null
+            },
+        )
+    }
 }
 
 /** An answered question's answers, read only; a secret answer stays masked. */
@@ -342,13 +348,13 @@ private fun QuestionAnswers(meta: QuestionMeta, answers: Map<String, List<String
         meta.questions.forEachIndexed { index, question ->
             val values = answers[meta.key(index)] ?: return@forEachIndexed
             Text(question.header.ifBlank { question.question }, style = type.caption, color = colors.textTertiary)
-            Text(if (question.isSecret) "••••••••" else values.joinToString(", "), style = type.footnote, color = colors.textSecondary)
+            Text(if (question.isSecret) SecretQuestionAnswerMask else values.joinToString(", "), style = type.footnote, color = colors.textSecondary)
         }
     }
 }
 
 @Composable
-private fun permissionFailure(code: String): String = stringResource(
+internal fun permissionFailure(code: String): String = stringResource(
     when (code) {
         "stale" -> R.string.chat_permission_error_stale
         "conflict" -> R.string.chat_permission_error_answered

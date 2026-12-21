@@ -22,6 +22,7 @@ import app.lody.android.e2ee.AndroidPasskeyBridge
 import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.create.CreateEncryptedWorkspaceScreen
 import app.lody.android.e2ee.machines.E2eeMachinesScreen
+import app.lody.android.e2ee.pairing.E2eePairingRole
 import app.lody.android.e2ee.recovery.RecoveryVaultScreen
 import app.lody.android.e2ee.settings.E2eeExtendedGateway
 import app.lody.android.e2ee.settings.SecuritySettingsScreen
@@ -60,6 +61,8 @@ class SettingsDependencies(
         private set
     internal var onSelectWorkspace: ((Workspace) -> Unit)? = null
         private set
+    internal var onPairDevice: ((E2eePairingRole) -> Unit)? = null
+        private set
 
     internal constructor(
         creation: CreationService? = null,
@@ -79,6 +82,7 @@ class SettingsDependencies(
         accountController: AccountController? = null,
         workspaceBilling: WorkspaceBilling? = null,
         onSelectWorkspace: ((Workspace) -> Unit)? = null,
+        onPairDevice: ((E2eePairingRole) -> Unit)? = null,
     ) : this(
         creation = creation,
         agentProviders = agentProviders,
@@ -98,6 +102,7 @@ class SettingsDependencies(
         this.accountController = accountController
         this.workspaceBilling = workspaceBilling
         this.onSelectWorkspace = onSelectWorkspace
+        this.onPairDevice = onPairDevice
     }
 }
 
@@ -141,15 +146,26 @@ internal fun SettingsNavigator(
     scope: RuntimeScope?,
     modifier: Modifier = Modifier,
     label: String = "settings-navigation",
+    onBackBlockedChange: (Boolean) -> Unit = {},
     rootContent: @Composable () -> Unit,
 ) {
     val accountState = deps.accountController?.state?.collectAsState()?.value
     val closePage = { onPageChange(SettingsPage.Root) }
     var returnToSecurity by remember { mutableStateOf(false) }
+    var blockBackSwipe by remember { mutableStateOf(false) }
     LaunchedEffect(page) {
         if (page == SettingsPage.Root || page == SettingsPage.Security) {
             returnToSecurity = false
         }
+        if (page != SettingsPage.CreateEncryptedWorkspace && page != SettingsPage.RecoveryVault) {
+            blockBackSwipe = false
+        }
+    }
+    LaunchedEffect(blockBackSwipe) {
+        onBackBlockedChange(blockBackSwipe)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onBackBlockedChange(false) }
     }
     val navigateTo: (SettingsPage) -> Unit = { target ->
         returnToSecurity = (page == SettingsPage.Security) && target in SecuritySubpages
@@ -169,7 +185,7 @@ internal fun SettingsNavigator(
         SettingsPage.Root
     }
     val back = rememberBackGesture(
-        enabled = page != SettingsPage.Root,
+        enabled = page != SettingsPage.Root && !blockBackSwipe,
         pages = { page.takeIf { it != SettingsPage.Root }?.let { it to backTarget } },
         onBack = closeSubOrRoot,
     )
@@ -200,6 +216,7 @@ internal fun SettingsNavigator(
                 scope,
                 state.workspaces.firstOrNull { it.id == scope?.workspaceId },
                 onBack = closePage,
+                onOpenSecurity = if (isEncrypted) ({ navigateTo(SettingsPage.Security) }) else null,
             )
             SettingsPage.Machines -> MachinesScreen(
                 deps.machines,
@@ -223,6 +240,9 @@ internal fun SettingsNavigator(
                 onOpenRecoveryVault = { navigateTo(SettingsPage.RecoveryVault) },
                 onOpenMachineOffers = { navigateTo(SettingsPage.MachineOffers) },
                 onOpenCreateEncrypted = { navigateTo(SettingsPage.CreateEncryptedWorkspace) },
+                onApproveNewDevice = deps.onPairDevice?.let { open ->
+                    { open(E2eePairingRole.Approver) }
+                },
                 onBack = closePage,
             )
             SettingsPage.RecoveryVault -> RecoveryVaultScreen(
@@ -232,6 +252,7 @@ internal fun SettingsNavigator(
                 userId = scope?.accountId ?: state.accountEmail,
                 userDisplayName = state.accountName.ifBlank { state.accountEmail },
                 extendedGateway = deps.e2eeExtendedGateway,
+                onBackBlockedChange = { blockBackSwipe = it },
                 onBack = closeSubOrRoot,
             )
             SettingsPage.CreateEncryptedWorkspace -> CreateEncryptedWorkspaceScreen(
@@ -242,6 +263,7 @@ internal fun SettingsNavigator(
                 accountController = deps.accountController,
                 workspaceBilling = deps.workspaceBilling,
                 onSelectWorkspace = deps.onSelectWorkspace,
+                onBackBlockedChange = { blockBackSwipe = it },
                 onBack = closeSubOrRoot,
             )
             SettingsPage.MachineOffers -> E2eeMachinesScreen(
@@ -279,14 +301,12 @@ internal fun SettingsHome(
     onGeneral: () -> Unit = {},
     onMachines: () -> Unit = {},
     onSecurity: (() -> Unit)? = null,
-    onMachineOffers: (() -> Unit)? = null,
 ) {
     var sheet by remember { mutableStateOf<String?>(null) }
     val onCreateWorkspace = LocalCreateWorkspace.current
     val settingsNavigate = LocalSettingsNavigate.current
     val openSecurity: () -> Unit = onSecurity ?: { settingsNavigate?.let { it(SettingsPage.Security) } }
     val openDiagnostics: () -> Unit = onDiagnostics ?: { settingsNavigate?.let { it(SettingsPage.Diagnostics) } }
-    val openMachineOffers: () -> Unit = onMachineOffers ?: { settingsNavigate?.let { it(SettingsPage.MachineOffers) } }
     val context = LocalContext.current
     val notificationTitle = stringResource(R.string.settings_test_notification_title)
     val notificationBody = stringResource(R.string.settings_test_notification_body)
@@ -306,8 +326,7 @@ internal fun SettingsHome(
                 })
             }
         }
-        // Desktop's personal group has no heading. Recovery Vault and New Encrypted Workspace live under Security &
-        // Encryption, or in the Workspace group while there is no workspace.
+        // Desktop's personal group has no heading.
         item {
             SettingsGroup {
                 SettingsLine(stringResource(R.string.settings_preferences), LodyIcons.Settings, onClick = onPreferences)
@@ -318,9 +337,8 @@ internal fun SettingsHome(
                 SettingsGroup(stringResource(R.string.settings_workspace_named, state.workspaceName)) {
                     SettingsLine(stringResource(R.string.settings_workspace_general), LodyIcons.ProjectGroup, onClick = onGeneral)
                     SettingsLine(stringResource(R.string.workspace_members_title), LodyIcons.Users, onClick = onMembers)
-                    SettingsLine(stringResource(R.string.e2ee_security_title), LodyIcons.PermissionDefault, onClick = openSecurity)
                     if (isEncrypted) {
-                        SettingsLine(stringResource(R.string.e2ee_machines_title), LodyIcons.Desktop, onClick = openMachineOffers)
+                        SettingsLine(stringResource(R.string.e2ee_security_title), LodyIcons.PermissionDefault, onClick = openSecurity)
                     }
                     SettingsLine(stringResource(R.string.machines_title), LodyIcons.Desktop, onClick = onMachines)
                     SettingsLine(stringResource(R.string.settings_projects), LodyIcons.Folder, onClick = onProjects)
@@ -332,13 +350,6 @@ internal fun SettingsHome(
                     if (onCreateWorkspace != null) {
                         SettingsLine(stringResource(R.string.workspace_create_title), LodyIcons.Plus, onClick = onCreateWorkspace)
                     }
-                    // Without a workspace there is no Security page; keep its account-level entries reachable.
-                    SettingsLine(stringResource(R.string.e2ee_create_workspace_title), LodyIcons.Lock, onClick = {
-                        settingsNavigate?.let { it(SettingsPage.CreateEncryptedWorkspace) }
-                    })
-                    SettingsLine(stringResource(R.string.e2ee_recovery_vault_title), LodyIcons.Key, onClick = {
-                        settingsNavigate?.let { it(SettingsPage.RecoveryVault) }
-                    })
                 }
             }
         }

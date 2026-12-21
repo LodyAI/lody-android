@@ -675,4 +675,82 @@ class RuntimeProtocolTest {
    detail.blocks,
   )
  }
+
+ @Test fun parsesThinkAskUserQuestionProposedPlanMetadataAndAssistantProposal() {
+  val event = RuntimeProtocol.event(JSONObject("""{
+   "type": "session",
+   "sessionId": "s-1",
+   "session": ${JSONObject.quote("""{
+    "v": 1,
+    "sessionId": "s-1",
+    "status": "live",
+    "entries": [
+     {
+      "id": "a-1",
+      "role": "assistant",
+      "finished": true,
+      "items": [
+       {
+        "itemId": "q-1",
+        "type": "tool_call",
+        "kind": "think",
+        "title": "Clarify target",
+        "status": "pending",
+        "permission": {
+         "requestId": "req-q1",
+         "pending": true,
+         "kind": "ask_user_question",
+         "options": [{"optionId": "allow", "name": "Submit", "kind": "allow_once"}],
+         "questionMeta": {
+          "allowCustomAnswer": true,
+          "questions": [
+           {"id": "scope", "header": "Scope", "question": "Which module?", "multiSelect": false, "options": [{"label": "Android"}]}
+          ]
+         }
+        }
+       },
+       {
+        "itemId": "plan-1",
+        "type": "proposed_plan",
+        "status": "completed",
+        "isLatest": true,
+        "turnId": "turn-42",
+        "markdown": "## Plan\\n1. Fix it"
+       },
+       {
+        "itemId": "notice-1",
+        "type": "system_notice",
+        "proposal": {
+         "kind": "schedule",
+         "title": "Nightly check",
+         "prompt": "Run checks"
+        }
+       }
+      ]
+     }
+    ]
+   }""")}
+  }""")) as RuntimeEvent.SessionUpdated
+
+  val msg = event.snapshot.messages.single()
+  assertEquals(3, msg.items.size)
+
+  val questionTool = msg.items[0] as TurnItem.Tool
+  assertEquals("think", questionTool.kind)
+  assertTrue(questionTool.permission?.pending == true)
+  assertTrue(questionTool.permission?.question == true)
+  assertEquals("Scope", questionTool.permission?.questions?.questions?.single()?.header)
+
+  val plan = msg.items[1] as TurnItem.ProposedPlan
+  assertEquals("completed", plan.status)
+  assertEquals(true, plan.isLatest)
+  assertEquals("turn-42", plan.turnId)
+  assertFalse(plan.streaming)
+
+  val proposal = msg.items[2] as TurnItem.Proposal
+  assertEquals("a-1", proposal.proposal.entryId)
+  assertEquals("notice-1", proposal.proposal.itemId)
+  assertEquals("schedule", proposal.proposal.kind)
+  assertEquals("Nightly check", proposal.proposal.title)
+ }
 }

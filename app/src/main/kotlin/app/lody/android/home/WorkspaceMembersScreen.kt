@@ -40,11 +40,17 @@ private fun roleLabel(role: String) = when (role) {
 /**
  * Settings › Members (iOS `WorkspaceMembersController`, web Settings › Members): the signed-in member
  * first, roles, pending invitations, invite, role changes, removal and Leave. Encrypted workspaces
- * list their members read-only; their management stays on desktop.
+ * list their members read-only here; invitations, approvals and removal are managed in Security & Encryption.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun WorkspaceMembersScreen(service: WorkspaceOrganizationService?, scope: RuntimeScope?, workspace: Workspace?, onBack: () -> Unit) {
+internal fun WorkspaceMembersScreen(
+    service: WorkspaceOrganizationService?,
+    scope: RuntimeScope?,
+    workspace: Workspace?,
+    onBack: () -> Unit,
+    onOpenSecurity: (() -> Unit)? = null,
+) {
     val state = remember(service, scope) { if (service != null && scope != null) WorkspaceMembersState(service, scope) else null }
     val colors = LodyTheme.colors
     val context = LocalContext.current
@@ -136,7 +142,14 @@ internal fun WorkspaceMembersScreen(service: WorkspaceOrganizationService?, scop
                             }
                         }
                     }
-                    if (encrypted) MembersHint(stringResource(R.string.workspace_members_encrypted))
+                    if (encrypted) {
+                        MembersHint(stringResource(R.string.workspace_members_encrypted))
+                        if (onOpenSecurity != null) {
+                            SettingsGroup {
+                                SettingsLine(stringResource(R.string.e2ee_security_title), LodyIcons.PermissionDefault, onClick = onOpenSecurity)
+                            }
+                        }
+                    }
                 }
                 val pending = team.pending()
                 if (pending.isNotEmpty() && !encrypted) item(key = "invitations") {

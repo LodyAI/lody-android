@@ -2,6 +2,7 @@ package app.lody.android.e2ee.create
 
 import android.content.ContentResolver
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -78,6 +79,7 @@ internal class CreateEncryptedWorkspaceStateHolder(
     var backupConfirmed by mutableStateOf(false)
 
     private var stagedRecoveryFile: SensitiveByteBuffer? = null
+    private var adoptedWorkspace: Workspace? = null
     var hasPendingRecoveryFile by mutableStateOf(false)
         private set
 
@@ -165,14 +167,21 @@ internal class CreateEncryptedWorkspaceStateHolder(
                 InitialVaultSetupMode.RECOVERY_FILE -> Unit
             }
 
-            val newWorkspaceId = gateway.createEncryptedWorkspace(trimmedName)
-            if (newWorkspaceId.isBlank()) {
-                errorCode = "create_workspace_failed"
-                return
+            val targetWorkspaceId = createdWorkspaceId?.takeIf { it.isNotBlank() } ?: run {
+                val newWorkspaceId = gateway.createEncryptedWorkspace(trimmedName)
+                if (newWorkspaceId.isBlank()) {
+                    errorCode = "create_workspace_failed"
+                    return
+                }
+                // Persist the newly created workspace ID immediately so retrying a failed vault setup
+                // re-runs vault creation for this workspace instead of creating a duplicate orphan.
+                createdWorkspaceId = newWorkspaceId
+                createdWorkspaceName = trimmedName
+                newWorkspaceId
             }
 
             val vaultReq = E2eeCreateVaultRequest(
-                workspaceId = newWorkspaceId,
+                workspaceId = targetWorkspaceId,
                 password = passwordChars,
                 passkeyCredentialId = passkeyCredId,
                 passkeyPrfOutput = passkeyPrf,
@@ -180,10 +189,13 @@ internal class CreateEncryptedWorkspaceStateHolder(
             store.createRecoveryVault(vaultReq)
             when (val recState = store.recoveryState.value) {
                 is E2eeRecoveryState.Created -> {
-                    stageRecoveryFile(recState.result.recoveryFileBytes)
-                    recState.result.recoveryFileBytes.fill(0)
-                    createdWorkspaceId = newWorkspaceId
-                    createdWorkspaceName = trimmedName
+                    val fileBytes = recState.result.recoveryFileBytes
+                    if (vaultMode == InitialVaultSetupMode.RECOVERY_FILE && fileBytes.isEmpty()) {
+                        errorCode = "recovery_file_export_failed"
+                        return
+                    }
+                    stageRecoveryFile(fileBytes)
+                    fileBytes.fill(0)
                     vaultMethodConfigured = (vaultMode != InitialVaultSetupMode.RECOVERY_FILE)
                     recoveryFileExported = false
                     backupConfirmed = false
@@ -214,12 +226,22 @@ internal class CreateEncryptedWorkspaceStateHolder(
 
     /**
      * Writes the initial recovery file directly to the SAF [uri] (no unencrypted temp file)
-     * and immediately zeroes the staged buffer.
+     * and immediately zeroes the staged buffer. Guards against 0-byte writes if the buffer
+     * was reset while the document picker was open by removing the empty SAF document.
      */
     suspend fun exportRecoveryFileToUri(contentResolver: ContentResolver, uri: Uri): Boolean {
-        val staged = stagedRecoveryFile ?: return false
+        val staged = stagedRecoveryFile
+        if (staged == null) {
+            deleteEmptySafDocument(contentResolver, uri)
+            errorCode = "recovery_file_export_unavailable"
+            return false
+        }
         val bytes = staged.copyBytes()
-        if (bytes.isEmpty()) return false
+        if (bytes.isEmpty()) {
+            deleteEmptySafDocument(contentResolver, uri)
+            errorCode = "recovery_file_export_unavailable"
+            return false
+        }
         return try {
             withContext(Dispatchers.IO) {
                 contentResolver.openOutputStream(uri)?.use { out ->
@@ -234,10 +256,28 @@ internal class CreateEncryptedWorkspaceStateHolder(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
+            deleteEmptySafDocument(contentResolver, uri)
             errorCode = "recovery_file_export_failed"
             false
         } finally {
             bytes.fill(0)
+        }
+    }
+
+    /**
+     * Adopts the already-created workspace when the user explicitly confirms leaving
+     * the mandatory recovery gate early, so the created workspace is never orphaned.
+     */
+    suspend fun adoptCreatedWorkspaceForEarlyExit(): Workspace? {
+        val wsId = createdWorkspaceId ?: return null
+        busy = true
+        return try {
+            val adopted = adoptIfNeeded(wsId, createdWorkspaceName)
+            clearSensitiveBuffers()
+            adopted
+        } finally {
+            clearSensitiveBuffers()
+            busy = false
         }
     }
 
@@ -251,23 +291,37 @@ internal class CreateEncryptedWorkspaceStateHolder(
             return null
         }
         val wsId = createdWorkspaceId ?: return null
-        val wsName = createdWorkspaceName
         busy = true
         try {
-            val baseWorkspace = Workspace(
-                id = wsId,
-                name = wsName,
-                slug = wsId,
-                contentMode = WorkspaceContentMode.E2EE,
-            )
-            val adopted = accountController?.adoptCreatedWorkspace(userId, baseWorkspace) ?: baseWorkspace
-            onSelectWorkspace?.invoke(adopted)
+            val adopted = adoptIfNeeded(wsId, createdWorkspaceName)
             clearSensitiveBuffers()
             step = CreateEncryptedStep.COMPLETED
             return adopted
         } finally {
             clearSensitiveBuffers()
             busy = false
+        }
+    }
+
+    private suspend fun adoptIfNeeded(wsId: String, wsName: String): Workspace {
+        adoptedWorkspace?.let { existing ->
+            if (existing.id == wsId) return existing
+        }
+        val baseWorkspace = Workspace(
+            id = wsId,
+            name = wsName,
+            slug = wsId,
+            contentMode = WorkspaceContentMode.E2EE,
+        )
+        val adopted = accountController?.adoptCreatedWorkspace(userId, baseWorkspace) ?: baseWorkspace
+        adoptedWorkspace = adopted
+        onSelectWorkspace?.invoke(adopted)
+        return adopted
+    }
+
+    private fun deleteEmptySafDocument(contentResolver: ContentResolver, uri: Uri) {
+        if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
+            runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }
         }
     }
 

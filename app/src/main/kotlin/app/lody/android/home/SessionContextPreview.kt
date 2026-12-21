@@ -150,7 +150,7 @@ internal object SessionPreviewTail {
                                         items += PreviewTailItem.Activity("${message.id}:${item.id}", label, isError = item.state == "failed")
                                     }
                                 }
-                                is TurnItem.Compaction, is TurnItem.Checklist -> Unit
+                                is TurnItem.Compaction, is TurnItem.Checklist, is TurnItem.Proposal -> Unit
                             }
                         }
                     } else {

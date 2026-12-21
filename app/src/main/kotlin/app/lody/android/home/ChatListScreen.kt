@@ -744,6 +744,7 @@ fun ChatListScreen(
     val todayOpenAction = stringResource(R.string.today_open_action)
     val todayAddFailedText = stringResource(R.string.today_error_add_failed)
     val todayE2eeBlockedText = stringResource(R.string.today_e2ee_blocked_toast)
+    val e2eeUnlockToCreateText = stringResource(R.string.e2ee_unlock_to_start_chat)
     val addToTodayAction: ((ChatItem) -> Unit)? = if (onAddToToday != null && selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT) {
         { chat ->
             notices.launch {
@@ -960,7 +961,13 @@ fun ChatListScreen(
                                 (activeWs?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE &&
                                     e2eeWorkspaceState?.kind == app.lody.android.e2ee.E2eeWorkspaceStateKind.READY)
                             if (!allowsCreate) {
-                                notice(state.placeholder)
+                                notice(
+                                    if (activeWs?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE && e2eeRuntimeAvailable) {
+                                        e2eeUnlockToCreateText
+                                    } else {
+                                        state.placeholder
+                                    },
+                                )
                             } else if (addsSchedule) {
                                 sidebarHost.onNewSchedule()
                             } else {
@@ -986,7 +993,15 @@ fun ChatListScreen(
                             val allowsCreate = activeWs?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT ||
                                 (activeWs?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE &&
                                     e2eeWorkspaceState?.kind == app.lody.android.e2ee.E2eeWorkspaceStateKind.READY)
-                            if (!allowsCreate) notice(state.placeholder) else if (adds) scheduleEditor = ScheduleEditorTarget.New else onNewChat()
+                            if (!allowsCreate) {
+                                notice(
+                                    if (activeWs?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE && e2eeRuntimeAvailable) {
+                                        e2eeUnlockToCreateText
+                                    } else {
+                                        state.placeholder
+                                    },
+                                )
+                            } else if (adds) scheduleEditor = ScheduleEditorTarget.New else onNewChat()
                         },
                     )
                 }

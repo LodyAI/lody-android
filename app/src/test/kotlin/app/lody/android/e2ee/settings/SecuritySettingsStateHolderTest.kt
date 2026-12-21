@@ -4,12 +4,15 @@ import android.app.Application
 import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.E2eeApprovalState
 import app.lody.android.e2ee.E2eeAttachmentToken
+import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eeCommandGateway
 import app.lody.android.e2ee.E2eeCreateVaultRequest
 import app.lody.android.e2ee.E2eeCreateVaultResult
 import app.lody.android.e2ee.E2eeDeviceInfo
+import app.lody.android.e2ee.E2eeDevicesState
 import app.lody.android.e2ee.E2eeMachineOffer
 import app.lody.android.e2ee.E2eeMemberSecurityInfo
+import app.lody.android.e2ee.E2eeMembersSecurityState
 import app.lody.android.e2ee.E2eePairingCodeResult
 import app.lody.android.e2ee.E2eePairingSubmitResult
 import app.lody.android.e2ee.E2eePendingInvite
@@ -61,6 +64,36 @@ class SecuritySettingsStateHolderTest {
     }
 
     @Test
+    fun securityListsShowEmptyOnlyAfterTheyActuallyLoaded() {
+        val device = E2eeDeviceInfo("dev-1", "Pixel", "android", isCurrentDevice = true, isMachine = false, safetyNumber = null)
+        // Default build: no runtime gateway -> unavailable, never an empty list.
+        val unavailable = E2eeDevicesState.Failed("e2ee_runtime_unavailable")
+        assertTrue(SecurityDataContent.isRuntimeUnavailable(unavailable, E2eeMembersSecurityState.Idle, E2eeApprovalState.Idle))
+        assertEquals(SecuritySectionContent.Failed("e2ee_runtime_unavailable"), SecurityDataContent.devices(unavailable, null))
+        assertFalse(SecurityDataContent.isRuntimeUnavailable(E2eeDevicesState.Failed("network"), E2eeMembersSecurityState.Idle, E2eeApprovalState.Idle))
+
+        assertEquals(SecuritySectionContent.Loading, SecurityDataContent.devices(E2eeDevicesState.Idle, null))
+        assertEquals(SecuritySectionContent.Loading, SecurityDataContent.devices(E2eeDevicesState.Loading, null))
+        assertEquals(SecuritySectionContent.Failed("network"), SecurityDataContent.devices(E2eeDevicesState.Failed("network"), listOf(device)))
+        assertEquals(SecuritySectionContent.Loaded(emptyList<E2eeDeviceInfo>()), SecurityDataContent.devices(E2eeDevicesState.Ready("ws-1", emptyList()), null))
+        // A revoke in flight keeps the last loaded rows instead of flashing "No devices".
+        assertEquals(SecuritySectionContent.Loaded(listOf(device)), SecurityDataContent.devices(E2eeDevicesState.Revoking("ws-1", "dev-1"), listOf(device)))
+        assertEquals(SecuritySectionContent.Loading, SecurityDataContent.devices(E2eeDevicesState.Revoking("ws-1", "dev-1"), null))
+
+        assertEquals(SecuritySectionContent.Failed("network"), SecurityDataContent.members(E2eeMembersSecurityState.Failed("network"), null))
+        assertEquals(SecuritySectionContent.Loading, SecurityDataContent.members(E2eeMembersSecurityState.Removing("ws-1", "u"), null))
+
+        // A failed load has no rows; a failed decision keeps the rows it was made on.
+        val request = E2eePendingJoinRequest("req-1", "dev-2", "Phone", "android", "1234", null)
+        assertEquals(SecuritySectionContent.Failed("network"), SecurityDataContent.approvals(E2eeApprovalState.Failed("network")))
+        assertEquals(
+            SecuritySectionContent.Loaded(listOf(request)),
+            SecurityDataContent.approvals(E2eeApprovalState.Failed("decide_failed", requests = listOf(request))),
+        )
+        assertEquals(SecuritySectionContent.Loading, SecurityDataContent.approvals(E2eeApprovalState.Idle))
+    }
+
+    @Test
     fun lastPersonalDeviceRevocationEnforcesTwoStepHighRiskConfirmationAndTriggersD3Lock() = runTest {
         val store = E2eeSessionStore(WorkspaceModePins())
         val gateway = FakeSecurityGateway()
@@ -103,6 +136,34 @@ class SecuritySettingsStateHolderTest {
         assertNull(holder.revokeDialogState)
         assertEquals(listOf("dev-phone"), gateway.revokedDevices)
         assertEquals(E2eeWorkspaceStateKind.REVOKED, store.state("ws-1")?.kind)
+    }
+
+    @Test
+    fun failedApprovalDecisionNeverShowsSuccessAndKeepsRequestForRetry() = runTest {
+        val store = E2eeSessionStore(WorkspaceModePins())
+        val gateway = FakeSecurityGateway()
+        store.commandGateway = gateway
+        val holder = SecuritySettingsStateHolder(store, "ws-1") { gateway }
+        store.refreshPendingApprovals("ws-1")
+        val pending = (store.approvalState.value as E2eeApprovalState.Ready).requests.single()
+
+        for (approve in listOf(true, false)) {
+            gateway.approvalFailure = E2eeCommandFailure("e2ee_pairing_preview_unavailable")
+            holder.dismissNotice()
+            holder.decideApproval(pending, approve = approve, verified = true)
+            assertNull("A failed decision must not report success", holder.statusNotice)
+            assertEquals("e2ee_pairing_preview_unavailable", holder.errorCode)
+            val failed = store.approvalState.value as E2eeApprovalState.Failed
+            assertEquals("The request stays listed so the user can retry", listOf(pending), failed.requests)
+            assertFalse(holder.actionBusy)
+        }
+
+        // Retry succeeds: only now is the rejection reported.
+        gateway.approvalFailure = null
+        holder.decideApproval(pending, approve = false, verified = false)
+        assertEquals(SecuritySettingsNotice.APPROVAL_REJECTED, holder.statusNotice)
+        assertNull(holder.errorCode)
+        assertEquals(listOf(Triple(pending.requestId, false, false)), gateway.decidedApprovals)
     }
 
     @Test
@@ -167,6 +228,7 @@ class SecuritySettingsStateHolderTest {
         val revokedInvites = mutableListOf<String>()
         val removedMembers = mutableListOf<String>()
         val decidedApprovals = mutableListOf<Triple<String, Boolean, Boolean>>()
+        var approvalFailure: Throwable? = null
 
         override suspend fun listDevices(workspaceId: String) = devices.toList()
         override suspend fun revokeDevice(workspaceId: String, deviceId: String) {
@@ -174,6 +236,7 @@ class SecuritySettingsStateHolderTest {
         }
         override suspend fun listPendingApprovals(workspaceId: String) = approvals.toList()
         override suspend fun decideApproval(workspaceId: String, requestId: String, approve: Boolean, verified: Boolean) {
+            approvalFailure?.let { throw it }
             decidedApprovals.add(Triple(requestId, approve, verified))
             approvals.removeAll { it.requestId == requestId }
         }

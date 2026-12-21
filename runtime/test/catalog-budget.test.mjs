@@ -6,12 +6,13 @@ import {StreamsClient} from '@loro-dev/streams-client';
 import {Flock} from '@loro-dev/flock-wasm/base64';
 import {readCatalogRefresh, importCatalogUpdates, catalogBootstrapSlots} from '../vendor/cloud-runtime/src/runtime/catalog-sync.ts';
 import {retrySessionRead} from '../vendor/cloud-runtime/src/runtime/session-read.ts';
-import {streamErrorFromResult} from '../vendor/cloud-runtime/src/runtime/flock-stage.ts';
+import {bindMetaClient,retireMetaPeer,streamErrorFromResult} from '../vendor/cloud-runtime/src/runtime/flock-stage.ts';
 import {createReadAccess} from '../src/read-access.mjs';
 import {createTailReader,streamsWebSocket,streamsWebSocketFor} from '../vendor/cloud-runtime/src/runtime/live-read.ts';
 import {decodeClientFrame,encodeServerFrame} from '@loro-dev/streams-client';
 // The watcher's live-read & repo bindings; WebSocket and LoroRepo stay off unless a test enables them.
 const LIVE_READ={
+ bindMetaClient,retireMetaPeer,
  createTailReader,streamsWebSocket,streamsWebSocketFor,streamsWebSocketEnabled:false,
  canUseWorkspaceRepo:()=>false,
  isStreamNotFoundError:()=>false,

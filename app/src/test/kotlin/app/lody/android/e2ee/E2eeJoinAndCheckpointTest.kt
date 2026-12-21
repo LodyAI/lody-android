@@ -16,8 +16,11 @@ import app.lody.android.e2ee.join.E2eeCheckpointReplaceStep
 import app.lody.android.e2ee.join.E2eeInviteJoinController
 import app.lody.android.e2ee.join.E2eeInviteJoinScreen
 import app.lody.android.e2ee.join.E2eeInviteJoinStep
+import app.lody.android.e2ee.join.E2eeInviteLinks
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -67,6 +70,26 @@ class E2eeJoinAndCheckpointTest {
     }
 
     @Test
+    fun slugOnlyInviteLinkNeverPassesSlugAsWorkspaceId() = runTest {
+        val store = E2eeSessionStore(WorkspaceModePins())
+        val gateway = FakeJoinGateway(store)
+        store.commandGateway = gateway
+
+        val parsed = E2eeInviteLinks.parse("https://lody.ai/acme-org/invite/inv_303#s=slug-secret")!!
+        assertEquals("acme-org", parsed.workspaceSlug)
+        val controller = E2eeInviteJoinController(
+            store = store,
+            initialInvite = parsed.toPendingInvite(),
+            workspaceLabel = "Acme",
+        )
+        controller.submitJoinRequest()
+
+        // The gateway receives no workspace id (so the runtime fails closed with
+        // `invalid_invite_workspace`), never the untrusted slug.
+        assertNull(gateway.acceptedInvites.single().workspaceId)
+    }
+
+    @Test
     fun inviteJoinUiShowsSummarySubmitsExplicitlyAndRendersApprovalWaitingWithSafetyNumber() {
         val store = E2eeSessionStore(WorkspaceModePins())
         val gateway = FakeJoinGateway(store)
@@ -86,9 +109,11 @@ class E2eeJoinAndCheckpointTest {
             }
         }
 
-        composeRule.onNodeWithText("Acme Encrypted").assertIsDisplayed()
+        composeRule.onNodeWithText("Encrypted workspace").assertIsDisplayed()
+        composeRule.onNodeWithText("ws-invite").assertIsDisplayed()
         composeRule.onNodeWithText("inv-202").assertIsDisplayed()
-        composeRule.onNodeWithText("Alice").assertIsDisplayed()
+        composeRule.onNodeWithText("Acme Encrypted").assertDoesNotExist()
+        composeRule.onNodeWithText("Alice").assertDoesNotExist()
         // Submit has NOT happened automatically.
         assertEquals(0, gateway.acceptedInvites.size)
 
@@ -100,6 +125,65 @@ class E2eeJoinAndCheckpointTest {
         composeRule.onNodeWithTag("e2ee-invite-waiting-title").assertIsDisplayed()
         composeRule.onNodeWithTag("e2ee-invite-safety-number").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("99999 88888").assertIsDisplayed()
+    }
+
+    @Test
+    fun webMemberOfferInviteGoesStraightToWebHandoffAndNeverSubmitsNatively() = runTest {
+        val store = E2eeSessionStore(WorkspaceModePins())
+        val gateway = FakeJoinGateway(store)
+        store.commandGateway = gateway
+        val web = "https://lody.ai/join/tok_70#e2ee=offer70&s=secret70"
+        val controller = E2eeInviteJoinController(store, E2eeInviteLinks.parse(web)!!.toPendingInvite())
+
+        val step = controller.step.value as E2eeInviteJoinStep.WebJoinRequired
+        assertEquals(web, step.webUrl)
+        assertFalse(step.toString().contains("secret70"))
+        controller.submitJoinRequest()
+        assertEquals(0, gateway.acceptedInvites.size)
+        assertTrue(controller.step.value is E2eeInviteJoinStep.WebJoinRequired)
+    }
+
+    @Test
+    fun failedOrUnavailableHttpsInviteOffersWebInsteadOfDeadRetry() = runTest {
+        val store = E2eeSessionStore(WorkspaceModePins())
+        val web = "https://lody.ai/join/tok_71#s=secret71"
+        // Default build: no E2EE runtime gateway.
+        val unavailable = E2eeInviteJoinController(store, E2eeInviteLinks.parse(web)!!.toPendingInvite())
+        unavailable.submitJoinRequest()
+        assertEquals(web, (unavailable.step.value as E2eeInviteJoinStep.WebJoinRequired).webUrl)
+
+        // Runtime present but the join fails (no native member-join path).
+        store.commandGateway = FakeJoinGateway(store, failWith = E2eeCommandFailure("invite_accept_failed"))
+        val failed = E2eeInviteJoinController(store, E2eeInviteLinks.parse(web)!!.toPendingInvite())
+        failed.submitJoinRequest()
+        assertEquals(web, (failed.step.value as E2eeInviteJoinStep.WebJoinRequired).webUrl)
+
+        // Without an HTTPS URL to hand off, the plain failure stays.
+        val custom = E2eeInviteJoinController(store, E2eePendingInvite("ws-1", "inv-1", null, "s"))
+        custom.submitJoinRequest()
+        assertTrue(custom.step.value is E2eeInviteJoinStep.Failed)
+    }
+
+    @Test
+    fun webHandoffUiExplainsAndOpensThePreservedUrl() {
+        val store = E2eeSessionStore(WorkspaceModePins())
+        val web = "https://lody.ai/join/tok_72#e2ee=offer72&s=secret72"
+        val opened = mutableListOf<String>()
+        composeRule.setContent {
+            LodyTheme {
+                E2eeInviteJoinScreen(
+                    store = store,
+                    invite = E2eeInviteLinks.parse(web)!!.toPendingInvite(),
+                    onClose = {},
+                    onOpenInWeb = { opened += it; true },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("e2ee-invite-web-required").assertIsDisplayed()
+        composeRule.onNodeWithText("Retry").assertDoesNotExist()
+        composeRule.onNodeWithTag("e2ee-invite-submit-button").assertDoesNotExist()
+        composeRule.onNodeWithTag("e2ee-invite-open-web").performScrollTo().performClick()
+        assertEquals(listOf(web), opened)
     }
 
     @Test
@@ -178,7 +262,7 @@ class E2eeJoinAndCheckpointTest {
         assertTrue(pairingOpened)
     }
 
-    private class FakeJoinGateway(private val store: E2eeSessionStore) : E2eeCommandGateway {
+    private class FakeJoinGateway(private val store: E2eeSessionStore, private val failWith: Throwable? = null) : E2eeCommandGateway {
         val acceptedInvites = mutableListOf<E2eePendingInvite>()
         val lockedWorkspaces = mutableListOf<Pair<String, String>>()
 
@@ -205,6 +289,7 @@ class E2eeJoinAndCheckpointTest {
         override suspend fun lockAll(reason: String) = Unit
         override suspend fun acceptInvite(invite: E2eePendingInvite): String {
             acceptedInvites += invite
+            failWith?.let { throw it }
             val wsId = invite.workspaceId ?: "ws-invite"
             store.applyState(
                 E2eeWorkspaceState(

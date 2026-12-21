@@ -3,6 +3,8 @@ package app.lody.android.home
 import app.lody.android.runtime.MachineRuntimeAgent
 import app.lody.android.runtime.MachineRuntimeItem
 import app.lody.android.runtime.MachineRuntimeProject
+import app.lody.android.runtime.RuntimeScope
+import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -275,5 +277,39 @@ class MachinesSettingsTest {
 
         assertNull(MachinesSnapshotJson.decode(JSONObject(encoded.toString()).put("version", 99)))
         assertNull(MachinesSnapshotJson.decode(JSONObject().put("machines", "nope")))
+    }
+
+    @Test
+    fun snapshotCachePolicySkipsAndDeletesForEncryptedScopes() = runTest {
+        val stored = mutableMapOf<String, JSONObject>()
+        val deleted = mutableListOf<String>()
+        val fakeCache = object : SettingsSnapshotStore {
+            override suspend fun readSettings(scope: RuntimeScope, kind: String) = stored["${scope.accountId}:${scope.workspaceId}:$kind"]
+            override suspend fun writeSettings(scope: RuntimeScope, kind: String, value: JSONObject) {
+                stored["${scope.accountId}:${scope.workspaceId}:$kind"] = value
+            }
+            override suspend fun deleteSettings(scope: RuntimeScope, kind: String) {
+                val key = "${scope.accountId}:${scope.workspaceId}:$kind"
+                stored.remove(key)
+                deleted += key
+            }
+        }
+        val scope = RuntimeScope("u1", "ws1")
+        val plain = snapshot(listOf(item("m1", "Studio Mac", "u1", true)), encrypted = false)
+        val encrypted = plain.copy(encrypted = true)
+
+        // Plaintext scopes round-trip normally.
+        MachinesSnapshotCachePolicy.write(fakeCache, scope, plain)
+        assertEquals(plain, MachinesSnapshotCachePolicy.read(fakeCache, scope, encrypted = false))
+
+        // Reading or writing an encrypted scope skips disk cache and deletes any stale entry.
+        assertNull(MachinesSnapshotCachePolicy.read(fakeCache, scope, encrypted = true))
+        assertTrue(stored.isEmpty())
+        assertTrue(deleted.contains("u1:ws1:machines"))
+
+        MachinesSnapshotCachePolicy.write(fakeCache, scope, plain)
+        assertFalse(stored.isEmpty())
+        MachinesSnapshotCachePolicy.write(fakeCache, scope, encrypted)
+        assertTrue(stored.isEmpty())
     }
 }

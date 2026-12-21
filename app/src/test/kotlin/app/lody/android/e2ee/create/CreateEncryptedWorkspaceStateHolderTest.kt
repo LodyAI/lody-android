@@ -8,6 +8,7 @@ import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.AndroidPasskeyBridge
 import app.lody.android.e2ee.E2eeAttachmentToken
+import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eeCommandGateway
 import app.lody.android.e2ee.E2eeCreateVaultRequest
 import app.lody.android.e2ee.E2eeCreateVaultResult
@@ -137,11 +138,68 @@ class CreateEncryptedWorkspaceStateHolderTest {
         assertFalse(holder.hasPendingRecoveryFile)
     }
 
+    @Test
+    fun retryAfterVaultFailureReusesCreatedWorkspaceAndGuardsEmptyExport() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val store = E2eeSessionStore(WorkspaceModePins())
+        val gateway = FakeCreateGateway().apply { failVaultOnce = true }
+        store.commandGateway = gateway
+        val selected = mutableListOf<Workspace>()
+
+        val holder = CreateEncryptedWorkspaceStateHolder(
+            store = store,
+            userId = "u-1",
+            userDisplayName = "Alice",
+            onSelectWorkspace = { selected += it },
+        )
+
+        // First attempt creates workspace, fails vault creation, and preserves createdWorkspaceId.
+        holder.vaultMode = InitialVaultSetupMode.RECOVERY_FILE
+        holder.createWorkspaceAndVault("Retry Team")
+        assertEquals(1, gateway.createWorkspaceCalls)
+        assertEquals("ws-e2ee-created", holder.createdWorkspaceId)
+        assertEquals("vault_temporarily_failed", holder.errorCode)
+        assertEquals(CreateEncryptedStep.CONFIGURE_WORKSPACE, holder.step)
+
+        // Retry reuses createdWorkspaceId without creating a duplicate workspace.
+        holder.createWorkspaceAndVault("Retry Team")
+        assertEquals(1, gateway.createWorkspaceCalls)
+        assertEquals(2, gateway.createVaultCalls)
+        assertEquals("ws-e2ee-created", gateway.lastVaultWorkspaceId)
+        assertEquals(CreateEncryptedStep.MANDATORY_RECOVERY_GATE, holder.step)
+
+        // Simulate buffer reset while SAF document picker was open -> never exports 0 bytes silently.
+        holder.clearSensitiveBuffers()
+        val outFile = File(tempFolder.root, "empty-guard.lodykey")
+        assertFalse(holder.exportRecoveryFileToUri(app.contentResolver, Uri.fromFile(outFile)))
+        assertEquals("recovery_file_export_unavailable", holder.errorCode)
+        assertFalse(holder.recoveryFileExported)
+
+        // Leaving early adopts the created workspace once.
+        val adopted = holder.adoptCreatedWorkspaceForEarlyExit()
+        assertNotNull(adopted)
+        assertEquals("ws-e2ee-created", adopted!!.id)
+        assertEquals(1, selected.size)
+    }
+
     private class FakeCreateGateway : E2eeCommandGateway {
         var lastPasswordCleared = false
+        var createWorkspaceCalls = 0
+        var createVaultCalls = 0
+        var lastVaultWorkspaceId: String? = null
+        var failVaultOnce = false
 
-        override suspend fun createEncryptedWorkspace(name: String) = "ws-e2ee-created"
+        override suspend fun createEncryptedWorkspace(name: String): String {
+            createWorkspaceCalls += 1
+            return "ws-e2ee-created"
+        }
         override suspend fun createRecoveryVault(request: E2eeCreateVaultRequest): E2eeCreateVaultResult {
+            createVaultCalls += 1
+            lastVaultWorkspaceId = request.workspaceId
+            if (failVaultOnce) {
+                failVaultOnce = false
+                throw E2eeCommandFailure("vault_temporarily_failed")
+            }
             val pwRef = request.password
             val result = E2eeCreateVaultResult("v-new", byteArrayOf(7, 8, 9))
             // `E2eeSessionStore.createRecoveryVault` zeroes `request` in `finally`; track ref here.

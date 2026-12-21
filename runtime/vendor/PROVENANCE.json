@@ -1333,5 +1333,18 @@
       "src/runtime/machine-settings.ts"
     ],
     "note": "Desktop account modes for AI Providers: isolated Claude/Grok/MiniMax accounts (accountProfile, profileSharedAssets, supportsAgentProfiles), row account kind and brand, Antigravity and MiniMax Code built-ins, machines ordered online first then by name. Dependencies and licenses are unchanged. Rows also carry the capability read time and quota refreshability. A ping without an answer in time reports machine_ping_timeout."
+  },
+  "metaPeerLease": {
+    "repository": "LodyAI/lody-ios",
+    "baseCommit": "76b8de1f6fe82f155c66f97dcc0455145e691b0c",
+    "sourceCommit": "af474faf9c5ef91a16179beee4c802cf02e8b7f3",
+    "sourceSha256": {
+      "src/runtime/create-session.ts": "6cbe6ecbb7bfce02a7d86ac2fe339f50a5f118d58fda6d72667a37ad10f3c79a",
+      "src/runtime/flock-stage.ts": "3a7f43ea8e480175280e7aaabd2c0b89e62c9d6a622021863df1263eae572351",
+      "src/runtime/index.ts": "20b02286e1ae7e4148ffd29e1040a40cbfe91c6394af6bb374fbb7f5b58422a5",
+      "src/runtime/settings.ts": "a87f015328816ef700ae688bea4651f2fbdbf7809aaad8bd874fa2280baa2399",
+      "src/runtime/today.ts": "d8c7d2365e0747ec3adb0ad0f8df6461f89602c2066606c330737bf13605d51b"
+    },
+    "note": "Mirrors the companion iOS commit’s changes to packages/cloud-runtime relative to baseCommit. The index.ts changes cover only peer leases, preserving Android's existing routing. The other four files match the source hashes verbatim. No dependency or contract changes."
   }
 }

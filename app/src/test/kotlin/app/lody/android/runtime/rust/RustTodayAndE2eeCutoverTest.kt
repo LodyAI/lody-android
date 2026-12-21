@@ -4,6 +4,7 @@ import android.app.Application
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.AndroidKeystoreKekCustody
+import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eeCreateVaultRequest
 import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.E2eeSessionStore
@@ -376,11 +377,82 @@ class RustTodayAndE2eeCutoverTest {
         runtime.unlockWorkspace("ws-enc")
         assertEquals(E2eeWorkspaceStateKind.READY, runtime.syncWorkspaceState("ws-enc").kind)
 
-        // Pairing initiate -> approve -> complete
+        // Pairing initiate -> locked SDK preview fails explicitly (no pair_approve, no fake data)
         val pairStart = runtime.startPairing("ws-enc")
         assertEquals("PAIR-1234", pairStart.code)
-        val pairApprove = runtime.submitPairingCode("PAIR-1234")
-        assertEquals("dev-2", pairApprove.requestId)
+        var previewUnavailable = false
+        try {
+            runtime.submitPairingCode("PAIR-1234")
+        } catch (ex: E2eeCommandFailure) {
+            previewUnavailable = ex.code == "e2ee_pairing_preview_unavailable"
+        }
+        assertTrue("submitPairingCode must fail explicitly when get_state lacks pendingApprovals", previewUnavailable)
+        assertFalse("submitPairingCode must never call pair_approve", "pair_approve" in fakeNative.seenE2eeActions)
+
+        // When runtime DOES return request-bound pendingApprovals with safetyNumber, preview succeeds without pair_approve.
+        fakeNative.pendingApprovalsJson = JSONArray().put(
+            JSONObject()
+                .put("requestId", "req-pair-1")
+                .put("deviceId", "dev-2")
+                .put("deviceName", "Pixel 9")
+                .put("pairingCode", "PAIR-1234")
+                .put("safetyNumber", "123456789012345"),
+        )
+        val pairPreview = runtime.submitPairingCode("PAIR-1234")
+        assertFalse(pairPreview.completed)
+        assertEquals("req-pair-1", pairPreview.requestId)
+        assertEquals("123456789012345", pairPreview.safetyNumber)
+        assertFalse("preview with request-bound safetyNumber must not call pair_approve", "pair_approve" in fakeNative.seenE2eeActions)
+        var unverifiedRejected = false
+        try {
+            runtime.decideApproval("ws-enc", "req-pair-1", approve = true, verified = false)
+        } catch (ex: E2eeCommandFailure) {
+            unverifiedRejected = ex.code == "safety_number_not_verified"
+        }
+        assertTrue("approve=true with verified=false must be rejected", unverifiedRejected)
+        assertFalse("unverified approve must not call pair_approve", "pair_approve" in fakeNative.seenE2eeActions)
+        // Locked SDK `pair_list_pending` summaries carry no pairing code: approving by requestId fails closed.
+        fakeNative.pairListPendingJson = JSONArray().put(
+            JSONObject()
+                .put("requestId", "req-pair-1")
+                .put("status", "pending")
+                .put("deviceName", "Pixel 9")
+                .put("requestedAt", 1_000L)
+                .put("expiresAt", 2_000L),
+        )
+        val listedPending = runtime.listPendingApprovals("ws-enc")
+        assertEquals(listOf("req-pair-1"), listedPending.map { it.requestId })
+        assertEquals(1_000L, listedPending.single().createdAtMs)
+        assertTrue("pending approvals come from pair_list_pending", "pair_list_pending" in fakeNative.seenE2eeActions)
+        var approveWithoutCode: String? = null
+        try {
+            runtime.decideApproval("ws-enc", "req-pair-1", approve = true, verified = true)
+        } catch (ex: E2eeCommandFailure) {
+            approveWithoutCode = ex.code
+        }
+        assertEquals("e2ee_pairing_preview_unavailable", approveWithoutCode)
+        assertFalse("requestId must never be passed to pair_approve", "pair_approve" in fakeNative.seenE2eeActions)
+
+        // When the SDK supplies a real pairingCode, pair_approve receives exactly `{ pairingCode }`.
+        fakeNative.pairListPendingJson = JSONArray().put(
+            JSONObject()
+                .put("requestId", "req-pair-1")
+                .put("status", "pending")
+                .put("deviceName", "Pixel 9")
+                .put("pairingCode", "PAIR-1234"),
+        )
+        runtime.listPendingApprovals("ws-enc")
+        runtime.decideApproval("ws-enc", "req-pair-1", approve = true, verified = true)
+        val approvePayload = fakeNative.seenE2eePayloads.last { it.first == "pair_approve" }.second
+        assertEquals("PAIR-1234", approvePayload.optString("pairingCode"))
+        assertFalse("pair_approve must not carry requestId", approvePayload.has("requestId"))
+
+        // Decline uses pair_decline(requestId), never revoke_device.
+        val revokeCountBeforeDecline = fakeNative.seenE2eePayloads.count { it.first == "revoke_device" }
+        runtime.decideApproval("ws-enc", "req-pair-2", approve = false, verified = false)
+        val declinePayload = fakeNative.seenE2eePayloads.last { it.first == "pair_decline" }.second
+        assertEquals("req-pair-2", declinePayload.optString("requestId"))
+        assertEquals(revokeCountBeforeDecline, fakeNative.seenE2eePayloads.count { it.first == "revoke_device" })
         val pairDone = runtime.completePairing("ws-enc")
         assertEquals(E2eeWorkspaceStateKind.READY, pairDone.kind)
 
@@ -408,7 +480,13 @@ class RustTodayAndE2eeCutoverTest {
         runtime.unlockWithPasskey("ws-enc", "cred-x", userHandle = null, prfFirst = ByteArray(32) { 2 })
 
         // Accept invite + lock + complete_pending_wipe
-        runtime.acceptInvite(E2eePendingInvite("ws-enc", "inv-1", """{"genesisHash":"${"aa".repeat(32)}","pairingCode":"CODE-1"}""", null))
+        val pairApproveCountBeforeInvite = fakeNative.seenE2eePayloads.count { it.first == "pair_approve" }
+        runtime.acceptInvite(E2eePendingInvite("ws-enc", "inv-1", """{"workspaceId":"ws-enc","genesisHash":"${"aa".repeat(32)}","pairingCode":"CODE-1"}""", null))
+        assertEquals(
+            "acceptInvite must never call pair_approve from link inputs",
+            pairApproveCountBeforeInvite,
+            fakeNative.seenE2eePayloads.count { it.first == "pair_approve" },
+        )
         runtime.lockWorkspace("ws-enc", "manual")
         runtime.completePendingWipe("ws-enc")
 
@@ -479,6 +557,9 @@ class RustTodayAndE2eeCutoverTest {
         var closeAllCalls = 0
         var lastTodayCommand: MobileTodayCommand? = null
         val seenE2eeActions = linkedSetOf<String>()
+        val seenE2eePayloads = mutableListOf<Pair<String, JSONObject>>()
+        var pendingApprovalsJson: JSONArray? = null
+        var pairListPendingJson: JSONArray? = null
 
         fun sampleSnapshot(revision: Long = 1L) = MobileTodayPageSnapshotPayload(
             workspaceId = "ws-plain",
@@ -605,10 +686,13 @@ class RustTodayAndE2eeCutoverTest {
             val cmd = JSONObject(commandJson).getJSONObject("command")
             val action = cmd.getString("action")
             seenE2eeActions.add(action)
+            seenE2eePayloads.add(action to (cmd.optJSONObject("payload") ?: JSONObject()))
             val data = when (action) {
                 "create_group" -> JSONObject().put("genesisHash", "aa".repeat(32)).put("epoch", 0)
                 "pair_initiate" -> JSONObject().put("pairingCode", "PAIR-1234").put("channelId", "chan-1")
                 "pair_approve" -> JSONObject().put("approvedDeviceId", "dev-2")
+                "pair_list_pending" -> JSONObject().put("pending", pairListPendingJson ?: JSONArray())
+                "pair_decline" -> JSONObject().put("requestId", cmd.getJSONObject("payload").optString("requestId")).put("status", "declined")
                 "invite_member" -> JSONObject().put("tokenHex", "tok-1").put("genesisHash", "aa".repeat(32))
                 "rotate_epoch" -> JSONObject().put("epoch", 3)
                 "resume_pending_rotations" -> JSONObject().put("completedEpochs", JSONArray().put(3))
@@ -620,6 +704,11 @@ class RustTodayAndE2eeCutoverTest {
                     .put("initialized", true)
                     .put("locked", false)
                     .put("genesisHash", "aa".repeat(32))
+                    .apply {
+                        if (action == "get_state") {
+                            pendingApprovalsJson?.let { put("pendingApprovals", it) }
+                        }
+                    }
                 else -> JSONObject()
             }
             return JSONObject().put("schemaVersion", 1).put("reply", JSONObject().put("data", data)).toString()

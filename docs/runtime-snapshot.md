@@ -14,6 +14,14 @@ For Roost, snapshot the generated `src/runtime/upstream-roost.js` and the runtim
 licenses. Keep `vendor/upstream-roost/` and `scripts/build-upstream-roost.mjs` in
 the iOS package, where the iOS asset build verifies the generated module.
 
+The `metaPeerLease` entry records the iOS source hashes for the shared Meta writer.
+Android machine edits open a fresh settings replica for each write. The runtime
+binds its client to the same account, gateway, bucket and stream as the catalog
+writer so both use one queue, including conversation creation. The peer and
+clock stay in memory. Losing an acknowledgement, observing a missing stream,
+evicting an idle queue or restarting the WebView makes the next write use a
+new peer. This does not remove existing peers from stored snapshots.
+
 The `incrementalCatalog` entry mirrors the companion iOS publisher, channel,
 contract and catalog-specific changes to the runtime entry and generated schema.
 Android consumes the same copy ranges and literal rows in its serial decoder.

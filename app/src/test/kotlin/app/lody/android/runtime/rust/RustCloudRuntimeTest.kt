@@ -13,6 +13,7 @@ import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
+import app.lody.android.notifications.SealedNotificationKeys
 import app.lody.android.runtime.RuntimeCommand
 import app.lody.android.runtime.RuntimeErrorCategory
 import app.lody.android.runtime.RuntimeException as LodyRuntimeException
@@ -119,6 +120,16 @@ class RustCloudRuntimeTest {
             keyBackend = InMemoryCustodyKeyBackend(),
         )
         val fakeNative = FakeNativeClient()
+        val removedNotificationGenesis = mutableListOf<String>()
+        val fakeSealedKeys = object : SealedNotificationKeys {
+            override fun candidates(epoch: Long) = emptyList<Pair<String, ByteArray>>()
+            override fun put(genesisHex: String, epoch: Long, key: ByteArray) = Unit
+            override fun replace(genesisHex: String, keys: Map<Long, ByteArray>) = Unit
+            override fun remove(genesisHex: String) {
+                removedNotificationGenesis.add(genesisHex)
+            }
+            override fun clear() = Unit
+        }
         val runtime = RustCloudRuntime(
             scope = RuntimeScope("acct-1", "ws-enc"),
             rustDataDir = rustDir,
@@ -130,6 +141,7 @@ class RustCloudRuntimeTest {
             authTokenProvider = { "bearer-tok-1" },
             clientFactory = NativeLodyClientFactory { fakeNative },
             ioDispatcher = dispatcher,
+            sealedNotificationKeys = fakeSealedKeys,
         )
 
         runtime.start()
@@ -196,6 +208,17 @@ class RustCloudRuntimeTest {
         ) as RuntimeResult.Sent
         assertEquals("sent", sent.state)
         assertTrue(fakeNative.lastCommandJson!!.contains(""""schemaVersion":1"""))
+
+        // REVOKED event removes sealed notification keys using the pinned genesis hash.
+        fakeNative.listener?.onClientEvent(
+            MobileClientEvent(
+                seq = 2L,
+                timestampMs = 200L,
+                kind = MobileClientEventKind.E2ee(MobileE2eeState.PinRejected("ws-enc", "revoked:device_revoked")),
+            ),
+        )
+        assertEquals(E2eeWorkspaceStateKind.REVOKED, e2eeStore.state("ws-enc")?.kind)
+        assertEquals(listOf("genesis-1"), removedNotificationGenesis)
 
         runtime.stop()
         assertEquals(RuntimePhase.STOPPED, runtime.state.value.phase)

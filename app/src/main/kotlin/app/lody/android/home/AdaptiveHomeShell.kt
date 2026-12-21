@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import app.lody.android.R
 import app.lody.android.auth.Workspace
 import app.lody.android.auth.WorkspaceContentMode
@@ -486,16 +487,19 @@ internal fun RegularModalContainer(
     onDismiss: () -> Unit,
     maxWidth: Dp = 600.dp,
     maxHeightFraction: Float = 0.88f,
+    dismissible: Boolean = true,
+    secure: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val colors = LodyTheme.colors
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (dismissible) onDismiss() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true,
+            dismissOnBackPress = dismissible,
+            dismissOnClickOutside = dismissible,
+            securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
         ),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -506,6 +510,7 @@ internal fun RegularModalContainer(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
+                        enabled = dismissible,
                         onClick = onDismiss,
                     ),
             )
@@ -760,14 +765,26 @@ internal fun SettingsModalHost(
     onDismiss: () -> Unit,
 ) {
     val colors = LodyTheme.colors
+    var blockBackSwipe by remember { mutableStateOf(false) }
+    val isSecurePage = page == SettingsPage.RecoveryVault ||
+        page == SettingsPage.CreateEncryptedWorkspace ||
+        page == SettingsPage.MachineOffers ||
+        page == SettingsPage.Security
+    val dismissEnabled = !blockBackSwipe
 
-    RegularModalContainer(onDismiss = onDismiss, maxWidth = 600.dp) {
+    RegularModalContainer(
+        onDismiss = { if (dismissEnabled) onDismiss() },
+        maxWidth = 600.dp,
+        dismissible = dismissEnabled,
+        secure = isSecurePage,
+    ) {
         SettingsNavigator(
             page = page,
             onPageChange = onPageChange,
             state = state,
             deps = deps,
             scope = scope,
+            onBackBlockedChange = { blockBackSwipe = it },
             modifier = Modifier.fillMaxSize(),
             label = "modal-settings-navigation",
         ) {
@@ -787,7 +804,10 @@ internal fun SettingsModalHost(
                             )
                         },
                         actions = {
-                            LodyIconButton(onClick = onDismiss) {
+                            LodyIconButton(
+                                onClick = { if (dismissEnabled) onDismiss() },
+                                enabled = dismissEnabled,
+                            ) {
                                 Icon(
                                     imageVector = LodyIcons.Close,
                                     contentDescription = stringResource(R.string.accessibility_close_panel),

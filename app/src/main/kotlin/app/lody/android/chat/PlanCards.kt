@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,7 +20,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,13 +49,16 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import app.lody.android.R
+import app.lody.android.designsystem.LodyButton
 import app.lody.android.designsystem.LodyIconButton
 import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
@@ -66,9 +73,16 @@ import kotlinx.coroutines.delay
 /** A history plan clamps to this height; the header opens it in full. */
 private val PlanClampHeight = 240.dp
 
+data class CodexPlanDecisionActions(
+    val state: CodexPlanDecisionUiState?,
+    val onExecute: () -> Unit,
+    val onDiscuss: () -> Unit,
+)
+
 /**
  * A `proposed_plan` row (Codex): web `ProposedPlanBlock`, the plan panel on its own. It opens in
- * full while the turn's plan approval waits or the plan is still being written.
+ * full while the turn's plan approval waits, while the plan is still being written, or while its
+ * idle execution decision is offered.
  */
 internal fun LazyListScope.proposedPlan(
     entry: ChatEntry.Assistant,
@@ -76,12 +90,111 @@ internal fun LazyListScope.proposedPlan(
     key: String,
     open: Map<String, Boolean>,
     toggle: (String, Boolean) -> Unit,
+    codexDecision: CodexPlanDecisionActions? = null,
 ) {
+    val activeDecision = codexDecision?.state?.takeIf { it.entryId == entry.id && it.itemId == plan.id }
     item(key = key, contentType = "plan") {
         PlanCard(
             plan.markdown, entry.prose[plan.id], key, open, toggle,
-            defaultOpen = entry.layout.planAwaiting || (plan.streaming && entry.working),
+            defaultOpen = entry.layout.planAwaiting || (plan.streaming && entry.working) || activeDecision != null,
+            footer = activeDecision?.let { decision ->
+                {
+                    CodexPlanDecisionFooter(
+                        state = decision,
+                        onExecute = codexDecision.onExecute,
+                        onDiscuss = codexDecision.onDiscuss,
+                    )
+                }
+            },
         )
+    }
+}
+
+@Composable
+private fun CodexPlanDecisionFooter(
+    state: CodexPlanDecisionUiState,
+    onExecute: () -> Unit,
+    onDiscuss: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val type = LodyTheme.typography
+    val executeLabel = stringResource(if (state.pending) R.string.chat_proposed_plan_sending else R.string.chat_proposed_plan_execute_compact)
+    val executeDescription = stringResource(R.string.chat_proposed_plan_execute)
+    val discussLabel = stringResource(R.string.chat_proposed_plan_discuss)
+    val primaryColors = if (state.pending) {
+        // Keep the primary pill dark while sending so "Sending…" and the spinner stay legible.
+        ButtonDefaults.buttonColors(
+            containerColor = colors.bgInverse,
+            contentColor = colors.textInverse,
+            disabledContainerColor = colors.bgInverse,
+            disabledContentColor = colors.textInverse,
+        )
+    } else {
+        ButtonDefaults.buttonColors(containerColor = colors.bgInverse, contentColor = colors.textInverse)
+    }
+    val buttonPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LodyButton(
+                onClick = onExecute,
+                enabled = state.enabled && !state.pending,
+                shape = CircleShape,
+                modifier = Modifier.semantics { contentDescription = executeDescription },
+                colors = primaryColors,
+                elevation = null,
+                contentPadding = buttonPadding,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+                ) {
+                    if (state.pending) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(LodyIconSize.sm),
+                            color = colors.textInverse,
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                    Text(
+                        executeLabel,
+                        style = type.footnote.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            LodyButton(
+                onClick = onDiscuss,
+                enabled = state.discussEnabled && !state.pending,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = colors.fillTertiary, contentColor = colors.textPrimary),
+                elevation = null,
+                contentPadding = buttonPadding,
+            ) {
+                Text(
+                    discussLabel,
+                    style = type.footnote,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        val statusMessage = when (state.phase) {
+            "failed" -> stringResource(R.string.chat_proposed_plan_failed)
+            "unknown" -> stringResource(R.string.chat_proposed_plan_unknown)
+            else -> null
+        }
+        statusMessage?.let { message ->
+            Text(
+                message,
+                style = type.footnote,
+                color = if (state.phase == "failed") colors.dangerDefault else colors.textSecondary,
+            )
+        }
     }
 }
 

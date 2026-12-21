@@ -196,7 +196,7 @@ internal fun MachinesScreen(
                 snapshot = loaded
                 live = true
                 failed = false
-                cache?.writeSettings(scope, "machines", MachinesSnapshotJson.encode(loaded))
+                MachinesSnapshotCachePolicy.write(cache, scope, loaded)
                 if (allowCloud && cloudRepo != null) {
                     if (loaded.presenceLive) {
                         cloudRepo.updateRealOnlineMachineIds(
@@ -238,10 +238,8 @@ internal fun MachinesScreen(
             failed = true
             return@LaunchedEffect
         }
-        val cached = cache?.readSettings(scope, "machines")?.let(MachinesSnapshotJson::decode)
-        if (cached != null && cached.userId == scope.accountId && cached.workspaceId == scope.workspaceId &&
-            cached.encrypted == encrypted && snapshot == null
-        ) {
+        val cached = MachinesSnapshotCachePolicy.read(cache, scope, encrypted)
+        if (cached != null && snapshot == null) {
             snapshot = cached
         }
         refresh(userInitiated = false)

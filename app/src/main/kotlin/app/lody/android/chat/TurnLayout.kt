@@ -9,7 +9,8 @@ import app.lody.android.runtime.TurnItem
  *   its tools ("Ran 3 commands · Read 2 files") or reads "Thought" / "Thinking…" when thought-only.
  *   Every provider shows `thought` items in chronological order alongside adjacent tool calls, with
  *   the group key anchored to its first item so appended steps preserve explicit toggles. `think`
- *   tool steps are never shown.
+ *   tool steps without a permission are never shown (while `think` steps carrying a permission,
+ *   such as `ask_user_question` from `elicitation/create`, stay visible and interactive).
  * - A streaming turn stays expanded. A finished turn keeps its answer — the final contiguous text
  *   run before the never-folded tail (plans, checklists, notices) — and folds the earlier work
  *   under one "Worked for …" row, but only when such an answer exists: a cancelled or tool-only
@@ -66,7 +67,7 @@ object TurnLayout {
         val tasks = items.filterIsInstance<TurnItem.Task>()
         val shown = planOrder(items.filter { item ->
             when (item) {
-                is TurnItem.Tool -> item.kind != "think"
+                is TurnItem.Tool -> item.kind != "think" || item.permission != null
                 is TurnItem.Task -> false
                 else -> true
             }
@@ -142,7 +143,7 @@ object TurnLayout {
         item is TurnItem.Thought || (item is TurnItem.Tool && item.kind != "switch_mode")
 
     private fun neverFolded(item: TurnItem): Boolean =
-        item is TurnItem.ProposedPlan || item is TurnItem.Checklist || item is TurnItem.Notice || item is TurnItem.Images || item is TurnItem.File ||
+        item is TurnItem.ProposedPlan || item is TurnItem.Checklist || item is TurnItem.Notice || item is TurnItem.Proposal || item is TurnItem.Images || item is TurnItem.File ||
             (item is TurnItem.Tool && item.kind == "switch_mode")
 
     /** Web `getFinalTextRunStart`: skip the never-folded tail, then walk back over adjacent text. */

@@ -211,6 +211,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
                 workspaceBilling.entitlement(credential, key.workspaceId)
             }
         },
+        sealedNotificationKeys = sealedNotificationKeys,
     )
 
     // Legacy WebView fallback boundary: retained only for standalone CI builds without `.so`
@@ -327,12 +328,13 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             plaintextHttp = SessionFileHttp(),
         )
         val credentialStore = KeystoreCredentialStore(this)
-        account = AccountController(CloudAuthHttp(workspaceModePins, OkHttpAuthTransport()), credentialStore, applicationScope, cache) {
+        account = AccountController(CloudAuthHttp(workspaceModePins, OkHttpAuthTransport()), credentialStore, applicationScope, cache) { leavingSignedInAccount ->
             if (::machinePairing.isInitialized) machinePairing.clear()?.join()
             // D3=3A: lock E2EE runtime on logout / account switch / expired auth; NEVER delete KEK or WorkspaceModePins.
             try { e2eeStore.lockAll("account_changed") } catch (c: CancellationException) { throw c } catch (_: Exception) {}
             try { runtimeOwner.lockE2ee(null, "account_changed") } catch (c: CancellationException) { throw c } catch (_: Exception) {}
-            e2eeStore.clearAll()
+            // An invite opened while signed out must survive sign-in; leaving an account drops it.
+            e2eeStore.clearAll(preservePendingInvite = !leavingSignedInAccount)
             if (::notifications.isInitialized) notifications.clear()
             sealedNotificationKeys.clear()
             if (::liveActivities.isInitialized) liveActivities.clear()

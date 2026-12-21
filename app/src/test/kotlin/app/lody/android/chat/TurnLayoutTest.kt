@@ -151,4 +151,50 @@ class TurnLayoutTest {
         assertEquals(listOf("t:content:2"), layout.visible.map { it.key })
         assertTrue("The answer still ends the turn, so the work folds", layout.folded)
     }
+
+    @Test fun thinkToolWithPermissionStaysVisibleWhileBareThinkStaysHidden() {
+        val bareThink = tool("0", "think")
+        val pendingQuestion = TurnItem.Tool(
+            id = "1",
+            kind = "think",
+            title = "Ask user question",
+            status = "pending",
+            permission = app.lody.android.runtime.ToolPermission(
+                requestId = "req-1",
+                pending = true,
+                options = emptyList(),
+                question = true,
+            ),
+        )
+        val layout = TurnLayout.build("t", listOf(bareThink, pendingQuestion, text("2")), finished = true)
+        val group = layout.blocks.first() as TurnLayout.Activity
+        assertTrue("Pending think permission keeps activity group attention=true", group.attention)
+        assertEquals(listOf("1"), group.items.map { it.id })
+        assertEquals(1, group.summary.others)
+        assertTrue("Pending think permission group stays visible", group in layout.visible)
+
+        val answeredQuestion = pendingQuestion.copy(
+            status = "completed",
+            permission = pendingQuestion.permission!!.copy(pending = false, chosenOptionId = "allow"),
+        )
+        val settled = TurnLayout.build("t", listOf(bareThink, answeredQuestion, text("2")), finished = true)
+        assertTrue("Answered think permission folds into work when answer follows", settled.folded)
+        val foldedGroup = settled.folding.first() as TurnLayout.Activity
+        assertEquals(listOf("1"), foldedGroup.items.map { it.id })
+    }
+
+    @Test fun assistantProposalIsNeverFolded() {
+        val proposal = TurnItem.Proposal(
+            id = "prop-1",
+            proposal = app.lody.android.runtime.ProposalCard(
+                entryId = "a1",
+                itemId = "prop-1",
+                kind = "schedule",
+                title = "Daily check",
+            ),
+        )
+        val layout = TurnLayout.build("t", listOf(tool("1"), proposal), finished = true)
+        assertTrue(layout.folded)
+        assertEquals(listOf("t:content:prop-1"), layout.visible.map { it.key })
+    }
 }

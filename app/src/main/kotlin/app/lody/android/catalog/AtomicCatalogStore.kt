@@ -177,21 +177,37 @@ internal class AtomicCatalogStore(context: Context, name: String = "catalog") : 
             ?.sortedByDescending { it.lastModified() }?.drop(8)?.forEach { AtomicFile(it).delete() }
         Unit
     }
+    private fun isEncryptedWorkspace(scope: RuntimeScope): Boolean =
+        context()?.account?.workspaces?.firstOrNull { it.id == scope.workspaceId }?.contentMode == WorkspaceContentMode.E2EE
     private fun settingsFile(scope: RuntimeScope, kind: String): File {
         require(kind.matches(Regex("[a-z0-9-]{1,40}")))
         return File(directory, "settings-$kind-" + catalogFile(scope).name)
     }
     override suspend fun readSettings(scope: RuntimeScope, kind: String): JSONObject? = io {
         if (!owns(scope)) return@io null
-        val data = load(settingsFile(scope, kind), 2L * 1024 * 1024) ?: return@io null
+        val file = settingsFile(scope, kind)
+        if (isEncryptedWorkspace(scope)) {
+            AtomicFile(file).delete()
+            return@io null
+        }
+        val data = load(file, 2L * 1024 * 1024) ?: return@io null
         try {
             require(data.getString("account") == scope.accountId && data.getString("workspace") == scope.workspaceId && data.getString("kind") == kind)
             data.getJSONObject("value")
-        } catch (_: Exception) { AtomicFile(settingsFile(scope, kind)).delete(); null }
+        } catch (_: Exception) { AtomicFile(file).delete(); null }
     }
     override suspend fun writeSettings(scope: RuntimeScope, kind: String, value: JSONObject) = io {
         require(owns(scope)) { "cache_scope_changed" }
-        save(settingsFile(scope, kind), JSONObject().put("account", scope.accountId).put("workspace", scope.workspaceId).put("kind", kind).put("value", value), 2 * 1024 * 1024)
+        val file = settingsFile(scope, kind)
+        if (isEncryptedWorkspace(scope)) {
+            AtomicFile(file).delete()
+            return@io
+        }
+        save(file, JSONObject().put("account", scope.accountId).put("workspace", scope.workspaceId).put("kind", kind).put("value", value), 2 * 1024 * 1024)
+    }
+    override suspend fun deleteSettings(scope: RuntimeScope, kind: String) = io {
+        AtomicFile(settingsFile(scope, kind)).delete()
+        Unit
     }
     override suspend fun readContext(): AccountContext? = io { context() }
     private fun membersFile(scope: RuntimeScope) = File(directory, "members-" + catalogFile(scope).name)
@@ -221,9 +237,17 @@ internal class AtomicCatalogStore(context: Context, name: String = "catalog") : 
             deleteCatalog(catalogFile(scope))
             deleteCatalog(databaseFile(scope))
         }
-        directory.listFiles()?.filter { (it.name.startsWith("options-") || it.name.startsWith("roles-") || it.name.startsWith("branches-") || it.name.startsWith("members-") || it.name.startsWith("schedules-") || it.name.startsWith("runconfig-")) && it.name.endsWith(".json") }?.forEach { file ->
+        directory.listFiles()?.filter {
+            (it.name.startsWith("options-") || it.name.startsWith("roles-") || it.name.startsWith("branches-") || it.name.startsWith("members-") || it.name.startsWith("schedules-") || it.name.startsWith("runconfig-") || it.name.startsWith("settings-")) && it.name.endsWith(".json")
+        }?.forEach { file ->
             val cached = load(file)
-            if (cached == null || cached.optString("account") != account.id || account.workspaces.none { it.id == cached.optString("workspace") }) AtomicFile(file).delete()
+            val wsId = cached?.optString("workspace")
+            val ws = wsId?.let { id -> account.workspaces.firstOrNull { it.id == id } }
+            if (cached == null || cached.optString("account") != account.id || ws == null ||
+                (file.name.startsWith("settings-") && ws.contentMode == WorkspaceContentMode.E2EE)
+            ) {
+                AtomicFile(file).delete()
+            }
         }
         saveContext(AccountContext(account, previous?.workspaceId?.takeIf { previous.account.id == account.id && account.workspaces.any { w -> w.id == it } }))
     }

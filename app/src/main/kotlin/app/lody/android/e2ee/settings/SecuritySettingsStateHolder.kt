@@ -4,6 +4,7 @@ import androidx.core.net.toUri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.lody.android.e2ee.E2eeApprovalDecisionResult
 import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eeDeviceInfo
 import app.lody.android.e2ee.E2eeMemberSecurityInfo
@@ -209,11 +210,16 @@ internal class SecuritySettingsStateHolder(
         actionBusy = true
         errorCode = null
         try {
-            store.decideApproval(workspaceId, request.requestId, approve = approve, verified = verified)
-            statusNotice = if (approve) {
-                SecuritySettingsNotice.APPROVAL_APPROVED
-            } else {
-                SecuritySettingsNotice.APPROVAL_REJECTED
+            when (val result = store.decideApproval(workspaceId, request.requestId, approve = approve, verified = verified)) {
+                E2eeApprovalDecisionResult.Succeeded -> {
+                    statusNotice = if (approve) {
+                        SecuritySettingsNotice.APPROVAL_APPROVED
+                    } else {
+                        SecuritySettingsNotice.APPROVAL_REJECTED
+                    }
+                }
+                // Never show a success notice for a failed decision; the request stays listed for retry.
+                is E2eeApprovalDecisionResult.Failed -> errorCode = result.code
             }
         } finally {
             actionBusy = false

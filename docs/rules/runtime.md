@@ -10,6 +10,8 @@ Read before changing the WebView runtime, its owner and lifecycle, the `CloudRun
 
 - `LodyApplication` owns `RuntimeOwner`; pages never create or destroy a runtime. Tie foreground/background to ProcessLifecycleOwner, not Activity callbacks. Every operation supplies its expected account/workspace scope; switching/logout cancels the old lease and observers.
 
+- **Peer Lease invariant.** All WebView Workspace Meta writes, including Android machine rename and removal, use the shared runtime's `stageFlockAppend`. One owner serializes each staging peer's writes and advances its clock strictly, including across uncached settings reads. Pass the cancellation signal when available and recheck account and workspace after waiting. Reuse only after a confirmed append to the same stream. An uncertain result retires the peer. Never copy a peer from the live Flock, persist a lease in the catalog or revive one after a WebView restart. Rust clients leave peer ownership to the repo engine.
+
 - Features depend on the suspend/StateFlow `CloudRuntime` contract. Keep JSON, WebView and callback transport inside the adapter. Debug-only commands and fixture scopes stay under `src/debug`.
 
 - Negotiate protocol/capabilities before READY. Keep native control/query/diagnostic deadlines and bounded chunk assembly; coroutine cancellation removes native waiters and cooperatively aborts JS. Cancellation is not rollback. No replay across recovery or process restart.

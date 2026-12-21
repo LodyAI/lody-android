@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +81,7 @@ fun LodyGlassCapsuleButton(
     enabled: Boolean = true,
     loading: Boolean = false,
     role: LodyGlassButtonRole = LodyGlassButtonRole.Primary,
+    emphasized: Boolean = false,
 ) {
     val colors = LodyTheme.colors
     val active = enabled && !loading
@@ -88,6 +90,7 @@ fun LodyGlassCapsuleButton(
     val tint = when {
         !enabled -> colors.textDisabled
         role == LodyGlassButtonRole.Destructive -> colors.dangerDefault
+        emphasized -> colors.accentDefault
         else -> colors.textPrimary
     }
     Box(
@@ -101,7 +104,13 @@ fun LodyGlassCapsuleButton(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
             if (loading) LodyLoadingIndicator(Modifier.size(LodyIconSize.md), color = tint)
-            Text(text, style = LodyTheme.typography.headline, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text,
+                style = if (emphasized) LodyTheme.typography.headline.copy(fontWeight = FontWeight.Bold) else LodyTheme.typography.headline,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -146,8 +155,10 @@ fun LodyGlassPageHeader(
 }
 
 /**
- * Bottom form sheet on the grouped page colour: round glass close (leading), centred [title],
- * optional [trailing] glass control, then [content] in a scrolling column with screen padding.
+ * Bottom form sheet on the grouped page colour: round glass close (leading by default, or
+ * trailing when [closeAtEnd] mirrors an iOS sheet whose navigation bar puts close on the right),
+ * centred [title], optional [trailing] glass control on the opposite side, then [content] in a
+ * scrolling column with screen padding.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -157,6 +168,7 @@ fun LodyGlassFormSheet(
     onDismiss: () -> Unit,
     dismissEnabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
+    closeAtEnd: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val page = LodyTheme.colors.bgGrouped
@@ -177,7 +189,7 @@ fun LodyGlassFormSheet(
                         LodyIcons.Close,
                         closeLabel,
                         onClick = { if (canDismiss) onDismiss() },
-                        modifier = Modifier.align(Alignment.CenterStart),
+                        modifier = Modifier.align(if (closeAtEnd) Alignment.CenterEnd else Alignment.CenterStart),
                         fillAlpha = LodyOpacity.glassControlFill,
                         enabled = dismissEnabled,
                     )
@@ -190,7 +202,9 @@ fun LodyGlassFormSheet(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (trailing != null) Box(Modifier.align(Alignment.CenterEnd)) { trailing() }
+                    if (trailing != null) {
+                        Box(Modifier.align(if (closeAtEnd) Alignment.CenterStart else Alignment.CenterEnd)) { trailing() }
+                    }
                 }
                 Spacer(Modifier.height(LodySpacing.md))
                 Column(

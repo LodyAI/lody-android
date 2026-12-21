@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import app.lody.android.LodyApplication
-import app.lody.android.home.AppPreferences
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.launch
@@ -30,11 +29,10 @@ class LodyMessagingService : FirebaseMessagingService() {
                 if (!app.notifications.canDisplayDirect()) return@launch
                 if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return@launch
                 val shown = resolveSealedPush(message.data, app.account.state.value.account?.id, app.sealedNotificationKeys) ?: return@launch
-                val showContent = shown.decrypted && AppPreferences.sealedLockScreenContent(this@LodyMessagingService)
+                val lockScreen = shown.lockScreenPublicVersion()
                 val id = message.data["eventId"]?.hashCode() ?: message.messageId?.hashCode() ?: message.data.hashCode()
                 postLodyNotification(this@LodyMessagingService, id, shown.title, shown.body, shown.route, message.data["recipientUserId"],
-                    publicTitle = if (shown.decrypted && !showContent) shown.publicTitle else null,
-                    publicBody = if (shown.decrypted && !showContent) shown.publicBody else null)
+                    publicTitle = lockScreen?.first, publicBody = lockScreen?.second)
             }
             return
         }

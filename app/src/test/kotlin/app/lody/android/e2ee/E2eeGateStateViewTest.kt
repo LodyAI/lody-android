@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performClick
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.e2ee.gate.E2eeGateAction
 import app.lody.android.e2ee.gate.E2eeGateMapper
+import app.lody.android.e2ee.gate.E2eeGateReason
 import app.lody.android.e2ee.gate.E2eeGateStateView
 import app.lody.android.e2ee.gate.E2eeGateTone
 import app.lody.android.today.TodayE2eeLockScreen
@@ -58,13 +59,14 @@ class E2eeGateStateViewTest {
             E2eeWorkspaceState("ws-1", E2eeWorkspaceStateKind.REVOKED, reason = "device_revoked"),
         )
         assertEquals(E2eeGateTone.Danger, revoked.tone)
+        assertEquals(E2eeGateReason.DEVICE_REVOKED, revoked.reasonCode)
         assertEquals(E2eeGateAction.ReplaceCheckpoint, revoked.primaryAction)
 
         val upgrade = E2eeGateMapper.map(
             E2eeWorkspaceState("ws-1", E2eeWorkspaceStateKind.UPGRADE_REQUIRED, requiredAtMs = 1_760_000_000_000L),
         )
         assertEquals(E2eeGateTone.Warning, upgrade.tone)
-        assertEquals(E2eeGateAction.Retry, upgrade.primaryAction)
+        assertEquals(E2eeGateAction.OpenStore, upgrade.primaryAction)
 
         val error = E2eeGateMapper.map(
             E2eeWorkspaceState(
@@ -74,8 +76,15 @@ class E2eeGateStateViewTest {
             ),
         )
         assertEquals(E2eeGateTone.Danger, error.tone)
+        assertEquals(E2eeGateReason.UNKNOWN, error.reasonCode)
+        assertEquals(null, error.sanitizedReason)
         assertEquals(E2eeGateAction.Retry, error.primaryAction)
         assertFalse(error.sanitizedReason.orEmpty().contains("topsecretvalue123"))
+
+        val networkError = E2eeGateMapper.map(
+            E2eeWorkspaceState("ws-1", E2eeWorkspaceStateKind.ERROR, reason = "network_error"),
+        )
+        assertEquals(E2eeGateReason.NETWORK_ERROR, networkError.reasonCode)
 
         val ready = E2eeGateMapper.map(E2eeWorkspaceState("ws-1", E2eeWorkspaceStateKind.READY))
         assertTrue(ready.allowsContent)
@@ -97,6 +106,7 @@ class E2eeGateStateViewTest {
         var unlockClicks = 0
         var pairClicks = 0
         var replaceClicks = 0
+        var openStoreClicks = 0
         var retryClicks = 0
 
         val stateHolder = androidx.compose.runtime.mutableStateOf(currentState)
@@ -109,6 +119,7 @@ class E2eeGateStateViewTest {
                     onUnlockWithRecovery = { unlockClicks++ },
                     onPairDevice = { pairClicks++ },
                     onReplaceCheckpoint = { replaceClicks++ },
+                    onOpenStore = { openStoreClicks++ },
                     onRetry = { retryClicks++ },
                 )
             }
@@ -152,6 +163,8 @@ class E2eeGateStateViewTest {
         stateHolder.value = E2eeWorkspaceState("ws-1", E2eeWorkspaceStateKind.UPGRADE_REQUIRED, requiredAtMs = 1_760_000_000_000L)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("e2ee-gate-upgrade_required").assertIsDisplayed()
+        composeRule.onNodeWithTag("e2ee-gate-action-OpenStore").performClick()
+        assertEquals(1, openStoreClicks)
 
         // 6. ERROR
         stateHolder.value = E2eeWorkspaceState("ws-1", E2eeWorkspaceStateKind.ERROR, reason = "network_error")

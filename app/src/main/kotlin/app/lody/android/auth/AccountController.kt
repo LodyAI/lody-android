@@ -21,8 +21,13 @@ internal data class AuthSnapshot(
         "AuthSnapshot(epoch=$epoch, accountId=$accountId, workspaces=${plaintextWorkspaceIds.size})"
 }
 
-/** One serialized account operation. UI state never contains either kind of token. */
-class AccountController(private val api: CloudAuthApi, private val store: CredentialStore, private val tasks: CoroutineScope, private val context: AccountContextStore? = null, private val beforeAccountChange: suspend () -> Unit = {}) {
+/**
+ * One serialized account operation. UI state never contains either kind of token.
+ * [beforeAccountChange] receives `true` only when a signed-in account is being left (sign-out,
+ * account switch, mid-session revocation); signing in from signed out and cold-start restores
+ * report `false`, so state the signed-out user opened (a pending invite link) can survive.
+ */
+class AccountController(private val api: CloudAuthApi, private val store: CredentialStore, private val tasks: CoroutineScope, private val context: AccountContextStore? = null, private val beforeAccountChange: suspend (leavingSignedInAccount: Boolean) -> Unit = {}) {
     private val mutable = MutableStateFlow(AuthState())
     val state: StateFlow<AuthState> = mutable.asStateFlow()
     private var pending: Job? = null
@@ -62,7 +67,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
     }
 
     fun browser(provider: BrowserProvider, open: (String) -> Unit): Job = operation {
-        beforeAccountChange(); credential = null; snapshot = null; clearLocal()
+        beforeAccountChange(credential != null); credential = null; snapshot = null; clearLocal()
         val store = browserStore ?: throw AuthFailure("not_configured")
         val flow = PendingBrowserAuth.create(now())
         try {
@@ -169,7 +174,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
         api.requestReset(email.trim()); currentCoroutineContext().ensureActive(); mutable.value = AuthState(notice = "email_sent")
     }
     private fun authenticate(acquire: suspend () -> Credential?): Job = operation {
-        beforeAccountChange(); credential = null; snapshot = null; clearLocal()
+        beforeAccountChange(credential != null); credential = null; snapshot = null; clearLocal()
         val token = acquire()
         currentCoroutineContext().ensureActive()
         if (token == null) { mutable.value = AuthState(notice = "verify_email"); return@operation }
@@ -192,7 +197,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
             throw error
         }
     }
-    fun cancel(): Job = operation { beforeAccountChange(); credential = null; snapshot = null; clearLocal(); mutable.value = AuthState() }
+    fun cancel(): Job = operation { beforeAccountChange(credential != null); credential = null; snapshot = null; clearLocal(); mutable.value = AuthState() }
 
     /** Android may restore Activity state into a fresh process. Any prior account operation owns this process's state. */
     internal fun restoreIfUninitialized() {
@@ -208,11 +213,11 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
     fun restore(): Job = operation {
         credential = null; snapshot = null
         val saved = try { store.read() } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
-            withContext(NonCancellable) { beforeAccountChange() }
+            withContext(NonCancellable) { beforeAccountChange(false) }
             context?.clear(); clearCachedGrant(); throw error
         }
         if (saved == null) {
-            withContext(NonCancellable) { beforeAccountChange() }
+            withContext(NonCancellable) { beforeAccountChange(false) }
             context?.clear()
             clearCachedGrant()
             cache { onWorkspaceModeDegraded() }
@@ -245,7 +250,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
             if (error.code == "auth_expired") {
                 snapshot = null
                 mutable.value = AuthState()
-                withContext(NonCancellable) { try { beforeAccountChange() } finally { clearLocal() } }
+                withContext(NonCancellable) { try { beforeAccountChange(false) } finally { clearLocal() } }
             }
             throw error
         }
@@ -254,7 +259,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
         val old = credential
         credential = null
         snapshot = null
-        withContext(NonCancellable) { try { beforeAccountChange() } finally { clearLocal() } }
+        withContext(NonCancellable) { try { beforeAccountChange(true) } finally { clearLocal() } }
         mutable.value = AuthState()
         if (old != null) try { api.signOut(old) } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { mutable.value = AuthState(failure = "local_logout_complete_server_unavailable") }
@@ -294,7 +299,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
                 operation {
                     credential = null
                     snapshot = null
-                    withContext(NonCancellable) { try { beforeAccountChange() } finally { clearLocal() } }
+                    withContext(NonCancellable) { try { beforeAccountChange(true) } finally { clearLocal() } }
                     mutable.value = AuthState(failure = "auth_expired")
                 }
             }

@@ -136,8 +136,16 @@ internal class UnreadEntryAnchorTracker(initiallyUnread: Boolean) {
         return Action.AnchorToUser(lastUserId)
     }
 
-    /** Suppresses the initial pending-permission auto-jump so an unread opening stays on the last user bubble. */
-    fun consumeInitialPermissionSuppression(): Boolean {
+    /**
+     * Suppresses the initial pending-permission auto-jump so an unread opening stays on the last
+     * user bubble — unless an inline `switch_mode` plan approval awaits the reader.
+     */
+    fun consumeInitialPermissionSuppression(hasInlinePlanApproval: Boolean = false): Boolean {
+        if (hasInlinePlanApproval) {
+            suppressPermissionJump = false
+            active = false
+            return false
+        }
         if (!suppressPermissionJump) return false
         suppressPermissionJump = false
         return !cancelled

@@ -495,4 +495,20 @@ class AccountControllerTest {
   controller.logout().join()
   assertNull(controller.adoptCreatedWorkspace("user",Workspace("ws-stale","Stale")))
  }
+ @Test fun teardownReportsWhetherASignedInAccountIsBeingLeft()=runTest {
+  // Pending invites opened while signed out must survive sign-in: only leaving a signed-in
+  // account (sign-out, account switch, revocation mid-session) reports `true`.
+  val leaving=mutableListOf<Boolean>()
+  AccountController(Api(),Store(),backgroundScope){leaving+=it}.restore().join()
+  assertEquals(listOf(false),leaving)
+  leaving.clear()
+  val controller=AccountController(Api(),Store(),backgroundScope){leaving+=it}
+  val login=controller.login("a@example.com","password");advanceTimeBy(1001);runCurrent();login.join()
+  assertEquals("user",controller.state.value.account?.id)
+  assertEquals(listOf(false),leaving)
+  val switch=controller.login("b@example.com","password");advanceTimeBy(1001);runCurrent();switch.join()
+  assertEquals(listOf(false,true),leaving)
+  controller.logout().join()
+  assertEquals(listOf(false,true,true),leaving)
+ }
 }

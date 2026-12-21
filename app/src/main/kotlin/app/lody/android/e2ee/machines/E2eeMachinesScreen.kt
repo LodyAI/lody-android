@@ -1,5 +1,6 @@
 package app.lody.android.e2ee.machines
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SnackbarHostState
@@ -228,7 +230,7 @@ internal fun E2eeMachinesScreen(
                 PendingOffersSection(
                     state = offerState,
                     busy = busy,
-                    onApprove = { offer -> tasks.launch { stateHolder.decideOffer(offer, approve = true) } },
+                    onApprove = { offer -> stateHolder.requestAuthorizeOffer(offer) },
                     onReject = { offer -> tasks.launch { stateHolder.decideOffer(offer, approve = false) } },
                 )
             }
@@ -262,12 +264,21 @@ internal fun E2eeMachinesScreen(
     }
 
     stateHolder.pendingAuthorizeOffer?.let { offer ->
+        val hasFingerprint = !offer.fingerprint.isNullOrBlank()
+        var fingerprintVerified by remember(offer.machineId) { mutableStateOf(false) }
         LodyGlassFormSheet(
             title = stringResource(R.string.e2ee_machines_authorize_title),
             closeLabel = stringResource(R.string.settings_agent_cancel),
             onDismiss = { stateHolder.dismissAuthorizeSheet() },
             dismissEnabled = !busy,
         ) {
+            stateHolder.errorCode?.let { code ->
+                LodyFormNotice(
+                    lines = listOf(e2eeErrorMessage(code)),
+                    tone = LodyNoticeTone.Danger,
+                    modifier = Modifier.testTag("machine-authorize-error"),
+                )
+            }
             LodyFormSection(header = offer.name) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
@@ -277,11 +288,44 @@ internal fun E2eeMachinesScreen(
                     Icon(LodyIcons.Desktop, null, Modifier.size(LodyIconSize.md), tint = colors.textSecondary)
                     Column(Modifier.weight(1f)) {
                         Text(offer.name, style = LodyTheme.typography.bodyEmphasis, color = colors.textPrimary)
-                        offer.fingerprint?.let { fp ->
-                            Text(fp, style = LodyTheme.typography.codeSmall, color = colors.textSecondary)
+                        offer.fingerprint?.takeIf { it.isNotBlank() }?.let { fp ->
+                            Text(
+                                fp,
+                                style = LodyTheme.typography.codeSmall,
+                                color = colors.textSecondary,
+                                modifier = Modifier.testTag("machine-authorize-fingerprint"),
+                            )
                         }
                     }
                 }
+            }
+            if (hasFingerprint) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !busy) { fingerprintVerified = !fingerprintVerified }
+                        .padding(vertical = LodySpacing.xs)
+                        .testTag("machine-authorize-fingerprint-checkbox"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+                ) {
+                    Checkbox(
+                        checked = fingerprintVerified,
+                        onCheckedChange = { fingerprintVerified = it },
+                        enabled = !busy,
+                    )
+                    Text(
+                        text = stringResource(R.string.e2ee_machines_confirm_fingerprint_match),
+                        style = LodyTheme.typography.footnote,
+                        color = colors.textPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else {
+                LodyFormNotice(
+                    lines = listOf(stringResource(R.string.e2ee_machines_fingerprint_missing)),
+                    tone = LodyNoticeTone.Warning,
+                )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
                 LodyGlassCapsuleButton(
@@ -294,8 +338,8 @@ internal fun E2eeMachinesScreen(
                 LodyGlassCapsuleButton(
                     text = stringResource(R.string.e2ee_machines_authorize_action),
                     onClick = { tasks.launch { stateHolder.decideOffer(offer, approve = true) } },
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f),
+                    enabled = !busy && hasFingerprint && fingerprintVerified,
+                    modifier = Modifier.weight(1f).testTag("machine-authorize-confirm"),
                 )
             }
         }

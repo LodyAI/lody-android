@@ -145,6 +145,14 @@ import kotlinx.coroutines.delay
 import app.lody.android.runtime.TurnItem
 import kotlin.math.roundToInt
 
+internal data class ProposalRowActions(
+    val meId: String? = null,
+    val decide: ProposalDecider? = null,
+    val inspect: ProposalInspector? = null,
+    val openSchedule: ((String) -> Unit)? = null,
+    val reads: Int = 0,
+)
+
 /**
  * Lazy rows for [blocks] of one agent turn, web-style: prose renders as pre-parsed Markdown blocks;
  * an activity group is a disclosure row ("Ran 3 commands · Read 2 files ›") whose steps follow
@@ -160,11 +168,13 @@ internal fun LazyListScope.turnBlocks(
     details: StepDetails,
     respond: PermissionResponder? = null,
     quotableEnabled: Boolean = true,
+    proposalActions: ProposalRowActions? = null,
+    codexPlanDecision: CodexPlanDecisionActions? = null,
 ) {
     val active = entry.layout.activeActivityKey(entry.working)
     for (block in blocks) {
         when (block) {
-            is TurnLayout.Content -> content(entry, block, open, toggle, details, respond, quotableEnabled)
+            is TurnLayout.Content -> content(entry, block, open, toggle, details, respond, quotableEnabled, proposalActions, codexPlanDecision)
             is TurnLayout.Activity -> {
                 // A step waiting on the reader's answer is never hidden inside a closed group (web).
                 val expanded = block.attention || (open[block.key] ?: false)
@@ -195,12 +205,25 @@ private fun LazyListScope.content(
     details: StepDetails,
     respond: PermissionResponder?,
     quotableEnabled: Boolean,
+    proposalActions: ProposalRowActions?,
+    codexPlanDecision: CodexPlanDecisionActions?,
 ) {
     when (val value = block.item) {
         is TurnItem.Text -> prose(block.key, entry.prose[value.id], secondary = false, quotable = quotableEnabled)
-        is TurnItem.ProposedPlan -> proposedPlan(entry, value, block.key, open, toggle)
+        is TurnItem.ProposedPlan -> proposedPlan(entry, value, block.key, open, toggle, codexPlanDecision)
         is TurnItem.Checklist -> item(key = block.key, contentType = "checklist") { Checklist(value) }
         is TurnItem.Notice -> item(key = block.key, contentType = "notice") { Notice(value) }
+        is TurnItem.Proposal -> item(key = block.key, contentType = "proposals") {
+            ProposalCards(
+                proposals = listOf(value.proposal),
+                meId = proposalActions?.meId,
+                decide = proposalActions?.decide,
+                modifier = Modifier.padding(bottom = LodySpacing.md),
+                inspect = proposalActions?.inspect,
+                openSchedule = proposalActions?.openSchedule,
+                reads = proposalActions?.reads ?: 0,
+            )
+        }
         is TurnItem.Images -> item(key = block.key, contentType = "images") { TurnImages(value) }
         is TurnItem.File -> item(key = block.key, contentType = "file") { AgentFileCard(value) }
         // A plan approval renders as the plan and its decision; a bare mode switch stays a step.

@@ -285,6 +285,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // Stripped of prose/items so streaming text deltas never recompose top-level ChatScreen.
     var timingMessages by remember(id, scope) { mutableStateOf<List<SessionMessage>>(emptyList()) }
     var retryFailure by remember(id, scope) { mutableStateOf<SystemNotice.Failure?>(null) }
+    val decisionHolders = remember(id, scope) { ChatDecisionHolders(scope) }
     var loadedShareEntryIds by remember(id, scope) { mutableStateOf<Set<String>>(emptySet()) }
     var queuedMessages by remember(id, scope) { mutableStateOf(emptyList<QueuedMessage>()) }
     var queueEdit by remember(id, scope) { mutableStateOf<QueueEditState?>(null) }
@@ -505,6 +506,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 latestUserTurnId = nextLatestUser
                 lastMessageStreaming = snapMessages.lastOrNull()?.streaming
                 retryFailure = ChatFailures.retryable(snapMessages)
+                decisionHolders.updateFromMessages(snapMessages)
                 queuedMessages = snapshot.queuedMessages
                 if (optimisticQueueRemovals.isNotEmpty()) {
                     val presentCids = snapshot.queuedMessages.mapTo(mutableSetOf()) { it.cid }
@@ -1324,6 +1326,31 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             app.lody.android.home.ProviderAuthenticationSheet(flow, detail, enabled = true) { signingIn = null }
         }
     }
+    val codexPlanExecutePrompt = stringResource(R.string.chat_proposed_plan_execute_prompt)
+    val codexPlanDecisionActions = buildCodexPlanDecisionActions(
+        coroutines = coroutines,
+        executePrompt = codexPlanExecutePrompt,
+        scope = scope,
+        sessionId = id,
+        holders = decisionHolders,
+        enabled = canSend && status == "live" && !running &&
+            session?.agentType == "codex" && session.status == "idle" &&
+            !isDraftTab && !context.readOnly && retriedFailure == null,
+        machineId = session?.machineId,
+        cliType = turnSession?.cliType,
+        agentType = turnSession?.agentType,
+        resume = turnSession?.resume,
+        agentConfigId = turnSession?.agentConfigId,
+        switchAgent = switchTarget != null,
+        capability = capability,
+        composerConfig = composerConfig,
+        pendingOverride = pendingOverride,
+        roleSend = SessionRoles.send(roles != null, activeRole, composerConfig.pickedRole, durableRole),
+        mcpServerIds = sendMcpServerIds,
+        onBeforeSend = { cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId) },
+        sendTurn = { s, req -> repository.send(s, req) },
+        onSubmitted = { composerConfig = composerConfig.onSubmitted() },
+    )
     // Native has no schedule subscription: edit proposals read their schedule again on return.
     var proposalReads by remember(scope, id) { mutableIntStateOf(0) }
     androidx.lifecycle.compose.LifecycleResumeEffect(scope, id) {
@@ -2432,6 +2459,20 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var sharePreviewOpen by remember(scope, id) { mutableStateOf(false) }
     var shareLoading by remember(scope, id) { mutableStateOf(false) }
     val selectingForShare = shareSelectionData != null
+    PermissionSheetHost(
+        scope = scope,
+        sessionId = id,
+        tabClosed = context.session?.isTabClosed == true,
+        selectingForShare = selectingForShare,
+        controlReady = controlReady,
+        holders = decisionHolders,
+        awaitingUserSince = session?.awaitingUserSince,
+        loadDetail = { entryId, itemId -> repository.detail(scope, id, entryId, itemId) },
+        respond = { entryId, itemId, requestId, optionId, answers ->
+            cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId)
+            repository.respondPermission(scope, id, entryId, itemId, requestId, optionId, answers)
+        },
+    )
     val findController = remember(scope, id, initialFindQuery) { ChatFindController(initialFindQuery) }
     var findBarHeightPx by remember(scope, id) { mutableIntStateOf(0) }
     LaunchedEffect(findController.open) { if (!findController.open) findBarHeightPx = 0 }
@@ -2613,7 +2654,23 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 onToggle = { entryId -> shareSelectedIds = ChatMessageSelection.toggle(shareSelectedIds, entryId) },
                             )
                         }
-                        CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides transcriptLinks, LocalSessionImageContext provides sessionImageContext, LocalSessionFiles provides sessionFiles, LocalTranscriptMediaHost provides transcriptMediaHost, LocalMessageQuoter provides quoter.takeIf { context.session?.isTabClosed != true && !selectingForShare }, LocalTranscriptSelection provides transcriptSelection) { ChatTranscript(
+                        CompositionLocalProvider(
+                            androidx.compose.ui.platform.LocalUriHandler provides transcriptLinks,
+                            LocalSessionImageContext provides sessionImageContext,
+                            LocalSessionFiles provides sessionFiles,
+                            LocalTranscriptMediaHost provides transcriptMediaHost,
+                            LocalMessageQuoter provides quoter.takeIf { context.session?.isTabClosed != true && !selectingForShare },
+                            LocalTranscriptSelection provides transcriptSelection,
+                            LocalAnsweredPermissionIds provides decisionHolders.permissionGate.answeredRequestIds,
+                            LocalOnPermissionAnswered provides { reqId ->
+                                val gate = decisionHolders.permissionGate
+                                decisionHolders.permissionGate = if (gate.open && decisionHolders.pendingPermissionTarget?.requestId == reqId) {
+                                    gate.closed(answeredRequestId = reqId)
+                                } else {
+                                    gate.markAnswered(reqId)
+                                }
+                            },
+                        ) { ChatTranscript(
                             all, Modifier.fillMaxSize().clearsTranscriptSelection(transcriptSelection), contentPadding = PaddingValues(top = top + if (creationNotice != null) LodySize.controlLg else LodySpacing.none, bottom = bottomInset), state = listState, scrollToLatest = scrollToLatest,
                                 historyHasMore = historyHasMore, historyLoading = historyLoading,
                                 loadEarlier = { repository.loadOlder(scope, id) },
@@ -2671,6 +2728,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId)
                                     repository.respondPermission(scope, id, entryId, itemId, requestId, optionId, answers)
                                 }) else null,
+                                codexPlanDecision = codexPlanDecisionActions,
                                 shareSelection = transcriptShareSelection,
                                 liveStatusLabel = liveStatusLabel,
                                 pendingReplyStartMs = pendingReplyStartMs,
@@ -3109,97 +3167,31 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     },
                 )
             }
-            val selectedAutomationNote = selectedAutomationNoteId?.let { targetId ->
-                automationNotes.firstOrNull { it.id == targetId }
-            }
-            if (selectedAutomationNote != null) {
-                AutomationDetailSheet(
-                    note = selectedAutomationNote,
-                    settings = automationState.settings,
-                    supported = automationSupported,
-                    canMutate = !context.readOnly,
-                    busy = automationState.busy,
-                    clockMs = automationController.clockMs,
-                    onDismiss = { selectedAutomationNoteId = null },
-                    onOpenPullRequest = { url ->
-                        val parsed = PullRequestLink.parse(url)
-                        if (parsed != null) linkedPullRequest = parsed else runCatching { browser.openUri(url) }
-                    },
-                    onUpdateAutoDeliver = { options ->
-                        automationController.setAutoDeliver(
-                            options = options,
-                            onSuccess = if (options == null) ({ selectedAutomationNoteId = null }) else null,
-                        )
-                    },
-                    onCancelWait = { waitId ->
-                        automationController.cancelWait(waitId) { selectedAutomationNoteId = null }
-                    },
-                    onResume = if (automationSupported && !context.readOnly) ({
-                        automationController.resumeCollaboration { selectedAutomationNoteId = null }
-                    }) else null,
-                    onOpenSettings = if (automationSupported) ({
-                        automationSettingsOpen = true
-                        automationController.refreshNow(includeSettings = true)
-                    }) else null,
-                )
-            }
-            if (automationSettingsOpen && automationSupported) {
-                AutomationSettingsSheet(
-                    settings = automationState.settings,
-                    unavailable = automationState.settingsUnavailable,
-                    canMutate = !context.readOnly,
-                    busy = automationState.busy,
-                    recoverCapacitySupported = context.quotaRecoverySupported,
-                    onDismiss = { automationSettingsOpen = false },
-                    onConfigure = { patch -> automationController.configure(patch) },
-                )
-            }
-            if (autoDeliveryStartOpen && automationSupported && !context.readOnly) {
-                val openPullRequests = remember(session) { AutomationPresentation.openPullRequestOptions(session) }
-                AutoDeliveryStartSheet(
-                    openPullRequests = openPullRequests,
-                    busy = automationState.busy,
-                    onDismiss = { autoDeliveryStartOpen = false },
-                    onStart = { options ->
-                        automationController.setAutoDeliver(options) { autoDeliveryStartOpen = false }
-                    },
-                )
-            }
-            if (deleteOpen) {
-                val message = if (deleteIds.size > 1) {
-                    val children = deleteIds.size - 1
-                    resources.getQuantityString(R.plurals.session_delete_with_tabs, children, context.title, children)
-                } else {
-                    resources.getString(R.string.session_delete_message, context.title)
-                }
-                AlertDialog(
-                    onDismissRequest = { deleteOpen = false },
-                    title = { Text(stringResource(R.string.session_delete_title)) },
-                    text = { Text(message) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            deleteOpen = false
-                            coroutines.launch {
-                                try {
-                                    repository.delete(scope, id, deleteIds)
-                                    // A session deleted before the catalog listed it must not keep
-                                    // its optimistic Home row alive from the persisted outbox record.
-                                    application.sessionOutbox.dismiss(scope, deleteIds.toSet())
-                                    // A deleted contained Tab leaves its parent conversation alive; go
-                                    // back to it as iOS's navigation stack does, not all the way Home.
-                                    val parent = SessionRelations.afterDelete(context.session, context.relatedSessions)
-                                    if (parent != null) onSelectTab(parent.id) else onBack()
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    snackbar.showSnackbar(resources.getString(R.string.session_delete_failed))
-                                }
-                            }
-                        }) { Text(stringResource(R.string.session_delete_action), color = colors.dangerDefault) }
-                    },
-                    dismissButton = { TextButton(onClick = { deleteOpen = false }) { Text(stringResource(android.R.string.cancel)) } },
-                )
-            }
+            ChatAutomationAndDeleteDialogs(
+                scope = scope,
+                id = id,
+                context = context,
+                session = session,
+                repository = repository,
+                application = application,
+                automationSupported = automationSupported,
+                automationNotes = automationNotes,
+                automationState = automationState,
+                automationController = automationController,
+                selectedAutomationNoteId = selectedAutomationNoteId,
+                onSelectedAutomationNoteIdChange = { selectedAutomationNoteId = it },
+                automationSettingsOpen = automationSettingsOpen,
+                onAutomationSettingsOpenChange = { automationSettingsOpen = it },
+                autoDeliveryStartOpen = autoDeliveryStartOpen,
+                onAutoDeliveryStartOpenChange = { autoDeliveryStartOpen = it },
+                deleteOpen = deleteOpen,
+                onDeleteOpenChange = { deleteOpen = it },
+                deleteIds = deleteIds,
+                onOpenPullRequest = { linkedPullRequest = it },
+                onSelectTab = onSelectTab,
+                onBack = onBack,
+                snackbar = snackbar,
+            )
         }
     }
     }
@@ -3224,48 +3216,27 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     sessionFiles.preview?.let { target ->
         key(target.ref) { SessionFileAttachmentSheet(target, sessionFiles) { sessionFiles.preview = null } }
     }
-    quoteEditor?.let { editing ->
-        key(editing) {
-            QuoteSheet(
-                editing.snapshot, editing.comment, editing.cardId != null,
-                onDismiss = { quoteEditor = null },
-                onSave = { comment ->
-                    quotes = if (editing.cardId == null) quotes + MessageQuoteCard(UUID.randomUUID().toString(), editing.snapshot, comment)
-                        else quotes.map { if (it.id == editing.cardId) it.copy(comment = comment) else it }
-                    quoteEditor = null
-                },
-                onRemove = { quotes = quotes.filterNot { it.id == editing.cardId }; quoteEditor = null },
-            )
-        }
-    }
-    inspectingQueued?.let { item ->
-        val rc = item.runConfig
-        val rcModelId = rc?.modelId
-        val rcModeId = rc?.modeId
-        val summary = DescribedQueuedRunConfig(
-            agentLabel = options?.agents?.firstOrNull { it.id == session?.agentConfigId }?.name ?: agentName.takeIf { it.isNotBlank() },
-            roleName = rc?.agentRoleId?.let { rid -> roleItems.firstOrNull { it.role.id == rid }?.role?.name ?: rid },
-            modelLabel = rcModelId?.let { mid -> capability?.models?.firstOrNull { it.id == mid }?.name ?: mid },
-            reasoningLabel = rc?.effort?.takeIf { !it.equals("default", ignoreCase = true) }?.let { capability?.effortLabel(it) ?: it },
-            modeLabel = rcModeId?.let { mid -> resolvedConfig.modeOptions.firstOrNull { it.id == mid }?.name ?: mid },
-            planOn = rc?.configOptionValues?.let { capability?.planOn(it) == true } ?: false,
-            fastOn = rc?.configOptionValues?.let { capability?.fastOn(it, rcModelId) == true } ?: false,
-        )
-        val senderName = item.userId?.let { uid -> members[uid]?.name?.takeIf { it.isNotBlank() } }
-            ?: item.userName?.takeIf { it.isNotBlank() }
-            ?: item.userId?.takeIf { it == context.me?.id }?.let { context.me?.name }
-        QueuedMessageDetailsSheet(
-            item = item,
-            senderName = senderName,
-            summary = summary,
-            editDisabled = !canMutateQueue || queueBusy || queueEdit != null || item.isEditing || item.steering,
-            onDismiss = { inspectingQueued = null },
-            onEdit = {
-                val idx = visibleQueuedMessages.indexOfFirst { it.cid == item.cid }
-                if (idx >= 0) handleQueueAction(QueueRowAction.Edit(item, idx + 1))
-            },
-        )
-    }
+    ChatQueueAndQuoteSheets(
+        quoteEditor = quoteEditor,
+        onQuoteEditorChange = { quoteEditor = it },
+        quotes = quotes,
+        onQuotesChange = { quotes = it },
+        inspectingQueued = inspectingQueued,
+        onInspectingQueuedChange = { inspectingQueued = it },
+        options = options,
+        session = session,
+        agentName = agentName,
+        roleItems = roleItems,
+        capability = capability,
+        resolvedConfig = resolvedConfig,
+        members = members,
+        context = context,
+        canMutateQueue = canMutateQueue,
+        queueBusy = queueBusy,
+        queueEditActive = queueEdit != null,
+        visibleQueuedMessages = visibleQueuedMessages,
+        onEditQueued = { item, pos -> handleQueueAction(QueueRowAction.Edit(item, pos)) },
+    )
     if (runConfig && session != null) {
         ModalBottomSheet(
             onDismissRequest = { runConfig = false },
@@ -3461,6 +3432,196 @@ internal fun chatConnectionOverlaySlot(
 }
 
 /** Isolates live token/quota usage reads so streaming usage updates never recompose `ChatScreen` or `ChatComposer`. */
+@Composable
+private fun ChatAutomationAndDeleteDialogs(
+    scope: app.lody.android.runtime.RuntimeScope,
+    id: String,
+    context: ChatContext,
+    session: app.lody.android.runtime.CatalogSession?,
+    repository: ChatRepository,
+    application: app.lody.android.LodyApplication,
+    automationSupported: Boolean,
+    automationNotes: List<AutomationNoteItem>,
+    automationState: SessionAutomationController.State,
+    automationController: SessionAutomationController,
+    selectedAutomationNoteId: String?,
+    onSelectedAutomationNoteIdChange: (String?) -> Unit,
+    automationSettingsOpen: Boolean,
+    onAutomationSettingsOpenChange: (Boolean) -> Unit,
+    autoDeliveryStartOpen: Boolean,
+    onAutoDeliveryStartOpenChange: (Boolean) -> Unit,
+    deleteOpen: Boolean,
+    onDeleteOpenChange: (Boolean) -> Unit,
+    deleteIds: List<String>,
+    onOpenPullRequest: (PullRequestLink) -> Unit,
+    onSelectTab: (String) -> Unit,
+    onBack: () -> Unit,
+    snackbar: SnackbarHostState,
+) {
+    val colors = LodyTheme.colors
+    val browser = androidx.compose.ui.platform.LocalUriHandler.current
+    val resources = LocalContext.current.resources
+    val coroutines = rememberCoroutineScope()
+    val selectedAutomationNote = selectedAutomationNoteId?.let { targetId ->
+        automationNotes.firstOrNull { it.id == targetId }
+    }
+    if (selectedAutomationNote != null) {
+        AutomationDetailSheet(
+            note = selectedAutomationNote,
+            settings = automationState.settings,
+            supported = automationSupported,
+            canMutate = !context.readOnly,
+            busy = automationState.busy,
+            clockMs = automationController.clockMs,
+            onDismiss = { onSelectedAutomationNoteIdChange(null) },
+            onOpenPullRequest = { url ->
+                val parsed = PullRequestLink.parse(url)
+                if (parsed != null) onOpenPullRequest(parsed) else runCatching { browser.openUri(url) }
+            },
+            onUpdateAutoDeliver = { options ->
+                automationController.setAutoDeliver(
+                    options = options,
+                    onSuccess = if (options == null) ({ onSelectedAutomationNoteIdChange(null) }) else null,
+                )
+            },
+            onCancelWait = { waitId ->
+                automationController.cancelWait(waitId) { onSelectedAutomationNoteIdChange(null) }
+            },
+            onResume = if (automationSupported && !context.readOnly) ({
+                automationController.resumeCollaboration { onSelectedAutomationNoteIdChange(null) }
+            }) else null,
+            onOpenSettings = if (automationSupported) ({
+                onAutomationSettingsOpenChange(true)
+                automationController.refreshNow(includeSettings = true)
+            }) else null,
+        )
+    }
+    if (automationSettingsOpen && automationSupported) {
+        AutomationSettingsSheet(
+            settings = automationState.settings,
+            unavailable = automationState.settingsUnavailable,
+            canMutate = !context.readOnly,
+            busy = automationState.busy,
+            recoverCapacitySupported = context.quotaRecoverySupported,
+            onDismiss = { onAutomationSettingsOpenChange(false) },
+            onConfigure = { patch -> automationController.configure(patch) },
+        )
+    }
+    if (autoDeliveryStartOpen && automationSupported && !context.readOnly) {
+        val openPullRequests = remember(session) { AutomationPresentation.openPullRequestOptions(session) }
+        AutoDeliveryStartSheet(
+            openPullRequests = openPullRequests,
+            busy = automationState.busy,
+            onDismiss = { onAutoDeliveryStartOpenChange(false) },
+            onStart = { options ->
+                automationController.setAutoDeliver(options) { onAutoDeliveryStartOpenChange(false) }
+            },
+        )
+    }
+    if (deleteOpen) {
+        val message = if (deleteIds.size > 1) {
+            val children = deleteIds.size - 1
+            resources.getQuantityString(R.plurals.session_delete_with_tabs, children, context.title, children)
+        } else {
+            resources.getString(R.string.session_delete_message, context.title)
+        }
+        AlertDialog(
+            onDismissRequest = { onDeleteOpenChange(false) },
+            title = { Text(stringResource(R.string.session_delete_title)) },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteOpenChange(false)
+                    coroutines.launch {
+                        try {
+                            repository.delete(scope, id, deleteIds)
+                            application.sessionOutbox.dismiss(scope, deleteIds.toSet())
+                            val parent = SessionRelations.afterDelete(context.session, context.relatedSessions)
+                            if (parent != null) onSelectTab(parent.id) else onBack()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            snackbar.showSnackbar(resources.getString(R.string.session_delete_failed))
+                        }
+                    }
+                }) { Text(stringResource(R.string.session_delete_action), color = colors.dangerDefault) }
+            },
+            dismissButton = { TextButton(onClick = { onDeleteOpenChange(false) }) { Text(stringResource(android.R.string.cancel)) } },
+        )
+    }
+}
+
+@Composable
+private fun ChatQueueAndQuoteSheets(
+    quoteEditor: QuoteEditing?,
+    onQuoteEditorChange: (QuoteEditing?) -> Unit,
+    quotes: List<MessageQuoteCard>,
+    onQuotesChange: (List<MessageQuoteCard>) -> Unit,
+    inspectingQueued: QueuedMessage?,
+    onInspectingQueuedChange: (QueuedMessage?) -> Unit,
+    options: CreationOptions?,
+    session: app.lody.android.runtime.CatalogSession?,
+    agentName: String,
+    roleItems: List<app.lody.android.create.CreateSessionModel.RoleItem>,
+    capability: CreationCapability?,
+    resolvedConfig: ResolvedSessionComposerConfig,
+    members: Map<String, app.lody.android.auth.WorkspaceMember>,
+    context: ChatContext,
+    canMutateQueue: Boolean,
+    queueBusy: Boolean,
+    queueEditActive: Boolean,
+    visibleQueuedMessages: List<QueuedMessage>,
+    onEditQueued: (QueuedMessage, Int) -> Unit,
+) {
+    quoteEditor?.let { editing ->
+        key(editing) {
+            QuoteSheet(
+                editing.snapshot, editing.comment, editing.cardId != null,
+                onDismiss = { onQuoteEditorChange(null) },
+                onSave = { comment ->
+                    onQuotesChange(
+                        if (editing.cardId == null) quotes + MessageQuoteCard(UUID.randomUUID().toString(), editing.snapshot, comment)
+                        else quotes.map { if (it.id == editing.cardId) it.copy(comment = comment) else it },
+                    )
+                    onQuoteEditorChange(null)
+                },
+                onRemove = {
+                    onQuotesChange(quotes.filterNot { it.id == editing.cardId })
+                    onQuoteEditorChange(null)
+                },
+            )
+        }
+    }
+    inspectingQueued?.let { item ->
+        val rc = item.runConfig
+        val rcModelId = rc?.modelId
+        val rcModeId = rc?.modeId
+        val summary = DescribedQueuedRunConfig(
+            agentLabel = options?.agents?.firstOrNull { it.id == session?.agentConfigId }?.name ?: agentName.takeIf { it.isNotBlank() },
+            roleName = rc?.agentRoleId?.let { rid -> roleItems.firstOrNull { it.role.id == rid }?.role?.name ?: rid },
+            modelLabel = rcModelId?.let { mid -> capability?.models?.firstOrNull { it.id == mid }?.name ?: mid },
+            reasoningLabel = rc?.effort?.takeIf { !it.equals("default", ignoreCase = true) }?.let { capability?.effortLabel(it) ?: it },
+            modeLabel = rcModeId?.let { mid -> resolvedConfig.modeOptions.firstOrNull { it.id == mid }?.name ?: mid },
+            planOn = rc?.configOptionValues?.let { capability?.planOn(it) == true } ?: false,
+            fastOn = rc?.configOptionValues?.let { capability?.fastOn(it, rcModelId) == true } ?: false,
+        )
+        val senderName = item.userId?.let { uid -> members[uid]?.name?.takeIf { it.isNotBlank() } }
+            ?: item.userName?.takeIf { it.isNotBlank() }
+            ?: item.userId?.takeIf { it == context.me?.id }?.let { context.me?.name }
+        QueuedMessageDetailsSheet(
+            item = item,
+            senderName = senderName,
+            summary = summary,
+            editDisabled = !canMutateQueue || queueBusy || queueEditActive || item.isEditing || item.steering,
+            onDismiss = { onInspectingQueuedChange(null) },
+            onEdit = {
+                val idx = visibleQueuedMessages.indexOfFirst { it.cid == item.cid }
+                if (idx >= 0) onEditQueued(item, idx + 1)
+            },
+        )
+    }
+}
+
 @Composable
 private fun ScopedSessionUsageButton(
     usage: app.lody.android.runtime.SessionUsage?,

@@ -67,15 +67,23 @@ data class E2eeWorkspaceState(
     val isReady: Boolean get() = kind.isReady
 }
 
-/** In-memory pending invite payload from `#s=` deep links; never persisted to disk, redacted in logs. */
+/**
+ * In-memory pending invite payload from `#s=` deep links; never persisted to disk, redacted in logs.
+ * [memberOffer] is web's `#e2ee=` member offer; [webUrl] the HTTPS link to hand off to the browser.
+ */
 data class E2eePendingInvite(
     val workspaceId: String?,
     val inviteId: String,
     val offerJson: String?,
     val secret: String?,
+    val memberOffer: String? = null,
+    val webUrl: String? = null,
 ) {
+    /** Web member offers need a member-join submit path the locked SDK lacks: finish them on web. */
+    val requiresWebJoin: Boolean get() = memberOffer != null
+
     override fun toString(): String =
-        "E2eePendingInvite(workspaceId=$workspaceId, inviteId=$inviteId, hasOffer=${offerJson != null}, hasSecret=${secret != null})"
+        "E2eePendingInvite(workspaceId=$workspaceId, inviteId=$inviteId, hasOffer=${offerJson != null}, hasMemberOffer=${memberOffer != null}, hasWebUrl=${webUrl != null}, hasSecret=${secret != null})"
 }
 
 /** In-memory pending pairing code from `lody://pair/...`; never persisted to disk, redacted in logs. */
@@ -156,8 +164,25 @@ sealed interface E2eeApprovalState {
     data object Idle : E2eeApprovalState
     data object Loading : E2eeApprovalState
     data class Ready(val workspaceId: String, val requests: List<E2eePendingJoinRequest>) : E2eeApprovalState
-    data class Submitting(val workspaceId: String, val requestId: String) : E2eeApprovalState
-    data class Failed(val code: String, val message: String? = null) : E2eeApprovalState
+    data class Submitting(
+        val workspaceId: String,
+        val requestId: String,
+        val requests: List<E2eePendingJoinRequest> = emptyList(),
+    ) : E2eeApprovalState
+
+    /** [requests] keeps the last known rows so a failed decision can be retried. */
+    data class Failed(
+        val code: String,
+        val message: String? = null,
+        val requests: List<E2eePendingJoinRequest> = emptyList(),
+        val workspaceId: String? = null,
+    ) : E2eeApprovalState
+}
+
+/** Outcome of [E2eeSessionStore.decideApproval]; only [Succeeded] may be reported as approved or rejected. */
+sealed interface E2eeApprovalDecisionResult {
+    data object Succeeded : E2eeApprovalDecisionResult
+    data class Failed(val code: String, val message: String? = null) : E2eeApprovalDecisionResult
 }
 
 data class E2eeDeviceInfo(
@@ -203,12 +228,19 @@ sealed interface E2eeRotationState {
     data class Failed(val code: String, val message: String? = null) : E2eeRotationState
 }
 
+/**
+ * A machine waiting for authorization. Only pending offers belong here; machines already in the
+ * ledger are devices. [requestId] (pairing request), [machineId] (Lody machine) and [deviceId]
+ * (32-byte ledger device id, hex) are distinct identifiers and are never substituted for each other.
+ */
 data class E2eeMachineOffer(
     val machineId: String,
     val name: String,
     val status: String,
     val fingerprint: String?,
     val createdAtMs: Long? = null,
+    val requestId: String? = null,
+    val deviceId: String? = null,
 )
 
 sealed interface E2eeMachineOfferState {
@@ -410,7 +442,11 @@ internal class E2eeSessionStore(
     }
 
     fun receivePendingInvite(workspaceId: String?, inviteId: String, offerJson: String?, secret: String?) {
-        mutablePendingInvite.value = E2eePendingInvite(workspaceId, inviteId, offerJson, secret)
+        receivePendingInvite(E2eePendingInvite(workspaceId, inviteId, offerJson, secret))
+    }
+
+    fun receivePendingInvite(invite: E2eePendingInvite) {
+        mutablePendingInvite.value = invite
     }
 
     fun consumePendingInvite(): E2eePendingInvite? {
@@ -625,18 +661,45 @@ internal class E2eeSessionStore(
         }
     }
 
-    suspend fun decideApproval(workspaceId: String, requestId: String, approve: Boolean, verified: Boolean) {
-        val gateway = requireGateway<E2eeApprovalState> { mutableApprovalState.value = it } ?: return
-        mutableApprovalState.value = E2eeApprovalState.Submitting(workspaceId, requestId)
+    suspend fun decideApproval(
+        workspaceId: String,
+        requestId: String,
+        approve: Boolean,
+        verified: Boolean,
+    ): E2eeApprovalDecisionResult {
+        val knownRows = when (val current = mutableApprovalState.value) {
+            is E2eeApprovalState.Ready -> current.requests.takeIf { current.workspaceId == workspaceId }
+            is E2eeApprovalState.Submitting -> current.requests.takeIf { current.workspaceId == workspaceId }
+            is E2eeApprovalState.Failed -> current.requests.takeIf { current.workspaceId == workspaceId }
+            else -> null
+        }.orEmpty()
+        fun fail(code: String, message: String? = null): E2eeApprovalDecisionResult {
+            mutableApprovalState.value = E2eeApprovalState.Failed(code, message, knownRows, workspaceId)
+            return E2eeApprovalDecisionResult.Failed(code, message)
+        }
+        val gateway = commandGateway ?: return fail("e2ee_runtime_unavailable")
+        if (approve && !verified) return fail("safety_number_not_verified")
+        mutableApprovalState.value = E2eeApprovalState.Submitting(workspaceId, requestId, knownRows)
         try {
             gateway.decideApproval(workspaceId, requestId, approve, verified)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            return fail(errorCode(error), error.message)
+        }
+        // The decision itself succeeded; a failed refresh must not turn it into a reported failure.
+        try {
             val rows = gateway.listPendingApprovals(workspaceId)
             mutableApprovalState.value = E2eeApprovalState.Ready(workspaceId, rows)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (error: Throwable) {
-            mutableApprovalState.value = E2eeApprovalState.Failed(errorCode(error), error.message)
+        } catch (_: Throwable) {
+            mutableApprovalState.value = E2eeApprovalState.Ready(
+                workspaceId,
+                knownRows.filterNot { it.requestId == requestId },
+            )
         }
+        return E2eeApprovalDecisionResult.Succeeded
     }
 
     // --- Device management & revocation (D3=3A triggers lock when current device revoked) ---
@@ -808,10 +871,14 @@ internal class E2eeSessionStore(
         }
     }
 
-    fun clearAll() {
+    /**
+     * Account teardown. [preservePendingInvite] keeps an invite opened while signed out across the
+     * signed-out -> signed-in transition; leaving a signed-in account always drops it.
+     */
+    fun clearAll(preservePendingInvite: Boolean = false) {
         attachmentTokens.clear()
         mutableStates.value = emptyMap()
-        mutablePendingInvite.value = null
+        if (!preservePendingInvite) mutablePendingInvite.value = null
         mutablePendingPairing.value = null
         mutablePendingUnlockWorkspaceId.value = null
         mutablePairingState.value = E2eePairingState.Idle

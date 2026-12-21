@@ -8,6 +8,7 @@ import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eeDeviceInfo
 import app.lody.android.e2ee.E2eeDevicesState
 import app.lody.android.e2ee.E2eeMachineOffer
+import app.lody.android.e2ee.E2eeMachineOfferState
 import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.settings.E2eeExtendedGateway
 import app.lody.android.e2ee.settings.E2eeMachineSharingPolicy
@@ -123,6 +124,10 @@ internal class E2eeMachinesStateHolder(
         statusNotice = null
     }
 
+    fun requestAuthorizeOffer(offer: E2eeMachineOffer) {
+        pendingAuthorizeOffer = offer
+    }
+
     fun dismissAuthorizeSheet() {
         pendingAuthorizeOffer = null
     }
@@ -156,16 +161,37 @@ internal class E2eeMachinesStateHolder(
     }
 
     suspend fun decideOffer(offer: E2eeMachineOffer, approve: Boolean) {
+        if (approve && offer.fingerprint.isNullOrBlank()) {
+            errorCode = "e2ee_machine_fingerprint_missing"
+            return
+        }
         actionBusy = true
         errorCode = null
         try {
             store.decideMachineOffer(workspaceId, offer.machineId, approve)
-            if (pendingAuthorizeOffer?.machineId == offer.machineId) {
-                pendingAuthorizeOffer = null
+            when (val resultState = store.machineOfferState.value) {
+                is E2eeMachineOfferState.Failed -> {
+                    // Keep the authorize sheet open so the user sees the error and can retry.
+                    errorCode = resultState.code
+                }
+                is E2eeMachineOfferState.Ready -> {
+                    if (pendingAuthorizeOffer?.machineId == offer.machineId) {
+                        pendingAuthorizeOffer = null
+                    }
+                    statusNotice = if (approve) E2eeMachinesNotice.OFFER_APPROVED else E2eeMachinesNotice.OFFER_REJECTED
+                    store.refreshDevices(workspaceId)
+                    refreshPolicy()
+                }
+                else -> {
+                    errorCode = "e2ee_command_failed"
+                }
             }
-            statusNotice = if (approve) E2eeMachinesNotice.OFFER_APPROVED else E2eeMachinesNotice.OFFER_REJECTED
-            store.refreshDevices(workspaceId)
-            refreshPolicy()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (ex: E2eeCommandFailure) {
+            errorCode = ex.code
+        } catch (_: Throwable) {
+            errorCode = "e2ee_command_failed"
         } finally {
             actionBusy = false
         }

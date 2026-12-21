@@ -53,9 +53,11 @@ import {
   type WorkspaceRepoSession,
 } from './workspace-repo.ts';
 import {
+  bindMetaClient,
   bumpFlockGeneration,
   flockMutationGeneration,
   lastStagedBeforeGeneration,
+  retireMetaPeer,
   stageFlockAppend,
   streamErrorFromResult,
 } from './flock-stage.ts';
@@ -404,7 +406,7 @@ function enterWorkspaceRepoCooldown() {
   workspaceRepoCooldownUntil = Date.now() + WORKSPACE_REPO_STORAGE_COOLDOWN_MS;
 }
 
-setSettingsWorkspaceRepo(currentWorkspaceRepo);
+setSettingsWorkspaceRepo(currentWorkspaceRepo, () => state);
 setSessionWorkspaceRepo(async (workspaceId, signal) => {
   if (!canUseWorkspaceRepo() || state.workspace !== workspaceId) {
     return undefined;
@@ -1502,6 +1504,7 @@ function watch(mode: string) {
         let unsubFlock: (() => void) | undefined;
         let unsubStatus: (() => void) | undefined;
         let activeRepoSession: WorkspaceRepoSession | undefined;
+        let metaClient: StreamsClient | undefined;
         let errorGraceTimer: ReturnType<typeof setTimeout> | undefined;
         let applyTimer: ReturnType<typeof setTimeout> | undefined;
         const clearErrorGrace = () => {
@@ -1566,6 +1569,16 @@ function watch(mode: string) {
                   room: streamIdToStreamsRoomIdentity(state.workspace, stream),
                 })
               : rawClient;
+          if (mode === 'meta') {
+            metaClient = client;
+            bindMetaClient(
+              client,
+              repoSession.accountId,
+              repoSession,
+              stream,
+              () => state,
+            );
+          }
           channel.emit('diagnostic', { stage: 'repo_join', stream: mode });
           const joinPromise =
             mode === 'meta'
@@ -1827,6 +1840,7 @@ function watch(mode: string) {
             activeRepoSession
           ) {
             const targetRepoSession = activeRepoSession;
+            if (metaClient) retireMetaPeer(metaClient);
             const provisionOutcome = await attemptProvisionMissingMetaStream({
               mode,
               readOnly: state.workspaceReadOnly,
@@ -1899,6 +1913,14 @@ function watch(mode: string) {
                 room: streamIdToStreamsRoomIdentity(state.workspace, stream),
               })
             : rawClient;
+        if (mode === 'meta')
+          bindMetaClient(
+            client,
+            state.userId,
+            authorization,
+            stream,
+            () => state,
+          );
         // Without the build switch every read stays exactly as before.
         // Encrypted streams bypass raw WS tailReader so reads pass through protected client.readOnce.
         const reader = (tail =
@@ -1947,6 +1969,7 @@ function watch(mode: string) {
             continue;
           }
           if (initial.result.code === 'not_found' && mode === 'meta') {
+            retireMetaPeer(client);
             const provisionOutcome = await attemptProvisionMissingMetaStream({
               mode,
               readOnly: state.workspaceReadOnly,
@@ -2084,7 +2107,11 @@ function watch(mode: string) {
                 grant = undefined;
             },
           );
-          if (!response.ok) throw streamErrorFrom(response.result);
+          if (!response.ok) {
+            if (mode === 'meta' && response.result.code === 'not_found')
+              retireMetaPeer(client);
+            throw streamErrorFrom(response.result);
+          }
           const next = response.result;
           if (signal.aborted) return;
           if (

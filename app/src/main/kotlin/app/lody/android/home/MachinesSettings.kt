@@ -391,6 +391,47 @@ internal object MachinesSnapshotJson {
     }
 }
 
+/**
+ * Disk snapshot cache boundary for Settings › Machines.
+ * Skips unencrypted reads/writes for E2EE scopes and deletes any stale cached snapshot for them.
+ */
+internal object MachinesSnapshotCachePolicy {
+    const val CACHE_KIND = "machines"
+
+    suspend fun read(
+        cache: SettingsSnapshotStore?,
+        scope: RuntimeScope,
+        encrypted: Boolean,
+    ): MachinesSnapshot? {
+        if (cache == null) return null
+        if (encrypted) {
+            cache.deleteSettings(scope, CACHE_KIND)
+            return null
+        }
+        val decoded = cache.readSettings(scope, CACHE_KIND)?.let(MachinesSnapshotJson::decode) ?: return null
+        if (decoded.encrypted || decoded.userId != scope.accountId || decoded.workspaceId != scope.workspaceId) {
+            if (decoded.encrypted) {
+                cache.deleteSettings(scope, CACHE_KIND)
+            }
+            return null
+        }
+        return decoded
+    }
+
+    suspend fun write(
+        cache: SettingsSnapshotStore?,
+        scope: RuntimeScope,
+        snapshot: MachinesSnapshot,
+    ) {
+        if (cache == null) return
+        if (snapshot.encrypted) {
+            cache.deleteSettings(scope, CACHE_KIND)
+            return
+        }
+        cache.writeSettings(scope, CACHE_KIND, MachinesSnapshotJson.encode(snapshot))
+    }
+}
+
 internal class LiveMachinesService(
     private val runtimeOwner: RuntimeOwner,
     private val account: AccountController,
