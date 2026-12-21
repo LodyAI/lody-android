@@ -4,6 +4,7 @@ import app.lody.android.cloud.StreamAccess
 import app.lody.android.runtime.RuntimeScope
 import app.lody.android.runtime.ShortLivedGrant
 import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.Base64
@@ -72,6 +73,7 @@ internal class StreamsGrantCache(
             expiresIn = remainingSeconds,
             receivedAtNanos = nowNanos(),
             shardHostSuffix = access.shardHostSuffix,
+            routeCandidates = routeCandidates(json),
         )
     }
 
@@ -83,6 +85,7 @@ internal class StreamsGrantCache(
             gatewayBaseUrl = grant.gatewayBaseUrl,
             expiresInSeconds = grant.remainingSeconds(nowNanos()).toLong(),
             shardHostSuffix = grant.shardHostSuffix,
+            routeCandidates = grant.routeCandidates,
         )
     }
 
@@ -93,6 +96,7 @@ internal class StreamsGrantCache(
         gatewayBaseUrl: String,
         expiresInSeconds: Long,
         shardHostSuffix: String? = null,
+        routeCandidates: List<String> = emptyList(),
     ) {
         if (authToken.isBlank() || token.isBlank() || expiresInSeconds <= MIN_REMAINING_SECONDS) return
         val access = try {
@@ -111,6 +115,7 @@ internal class StreamsGrantCache(
             .put("gatewayBaseUrl", access.origin)
             .put("expiresAtMs", nowMillis() + clampedLifetimeSeconds * 1_000L)
         access.shardHostSuffix?.let { payload.put("shardHostSuffix", it) }
+        if (routeCandidates.isNotEmpty()) payload.put("routeCandidates", JSONArray(routeCandidates))
 
         val encoded = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(payload.toString().toByteArray(Charsets.UTF_8))

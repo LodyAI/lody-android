@@ -51,7 +51,7 @@ function shardOriginsFor(suffix) {
  * prompt-suggestions channels.
  */
 export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket,routes,managedGatewayFor}={}) {
- let config, active=true;
+ let config, active=true, routeScope;
  const time=timeUrl ? new URL(timeUrl) : undefined;
  if(time && (time.protocol!=='https:' || time.username || time.password || time.search || time.hash || time.port || time.pathname!=='/api/time')) throw Error('network_denied');
  const requests=new Set(), waiters=new Set(), sockets=new Set();
@@ -62,18 +62,20 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket,ro
   const streamPath=gateway.pathname.replace(/\/$/, '')+'/ds/';
   const allowedOrigins=new Set([gateway.origin,...shardOriginsFor(value.shardHostSuffix)]);
   config={origin:gateway.origin,allowedOrigins,prefix:streamPath+'lody/',workspace:value.workspaceId};
-  let startup;
+  routeScope=undefined;
   if(routes && managedGatewayFor) {
    routes.reset();
-   if(gateway.pathname==='/' && managedGatewayFor(gateway.origin)===gateway.origin) {
-    const shards = value.shardHostSuffix==='streams-api-x.loro.dev' ? allowedOrigins : new Set();
-    const decision=routes.configure(gateway.href,undefined,Infinity,shards,{gateway:gateway.origin});
-    if(decision)startup=routes.waitForStartup(decision);
-   }
+   if(gateway.pathname==='/' && managedGatewayFor(gateway.origin)===gateway.origin)
+    routeScope={gateway:gateway.href,shards:value.shardHostSuffix==='streams-api-x.loro.dev' ? allowedOrigins : new Set()};
   }
   // A socket authenticated for the previous scope never serves the next one.
   for(const socket of [...sockets]) socket.close(4000,'scope_changed');
-  return startup;
+ }
+ // As on iOS, each grant decides: route only while it lists `tokyo`; a grant without it withdraws.
+ function grant(value) {
+  if(!routes || !routeScope) return;
+  if(!value) return routes.reset();
+  routes.configure(routeScope.gateway,value.routeCandidates,Date.now()+value.expiresIn*1000,routeScope.shards,null);
  }
  function allowed(request) {
   const url=new URL(request.url);
@@ -261,5 +263,5 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket,ro
   }
   close(code,reason){this.#socket.close(code,reason);}
  }
- return {configure,setActive,fetch:guardedFetch,...(NativeWebSocket?{WebSocket:GuardedWebSocket}:{})};
+ return {configure,grant,setActive,fetch:guardedFetch,...(NativeWebSocket?{WebSocket:GuardedWebSocket}:{})};
 }

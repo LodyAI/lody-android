@@ -6,12 +6,12 @@ export function cloudCommands(runtime, access, stopSessions) {
    if(userId!==undefined && (typeof userId!=='string' || !userId.trim() || userId.length>128))throw Error('invalid_identity');
    // The dispatcher appends an AbortSignal after the declared arguments; only a string is a shard suffix.
    const suffix=typeof shardHostSuffix==='string' && shardHostSuffix.trim() ? shardHostSuffix : undefined;
-   const startup=access.configure({workspaceId,gatewayBaseUrl,...(suffix ? {shardHostSuffix:suffix} : {})});
+   access.configure({workspaceId,gatewayBaseUrl,...(suffix ? {shardHostSuffix:suffix} : {})});
    connected=true;
    // The verified native identity enables presence for creation; offline probes omit it.
    // A read-only member (viewer) is offered no Status view, pin or section writes by the runtime.
    const start=()=>runtime.start(workspaceId,userId,Boolean(userId),workspaceReadOnly===true);
-   return startup?.then ? startup.then(start) : start();
+   return start();
   },
   watchSession(id,historyStart,historyAnchorId,_signal) {
    if(!connected)throw Error('not_connected');
@@ -33,6 +33,7 @@ export function cloudCommands(runtime, access, stopSessions) {
   },
   grant(value) {
    if(value!==null && (!value || typeof value.token!=='string' || typeof value.gatewayBaseUrl!=='string' || !Number.isFinite(value.expiresIn) || value.expiresIn<=0))throw Error('invalid_grant');
+   access.grant?.(value);
    runtime.grant(value);return true;
   },
  };

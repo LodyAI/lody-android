@@ -2,15 +2,15 @@ package app.lody.android.cloud
 import org.junit.Assert.*
 import org.junit.Test
 class StreamAccessTest {
- @Test fun pilotRequiresOfficialGatewayAndAuthorizedScope() {
+ @Test fun tokyoRouteRequiresAGrantOfferOfficialGatewayAndAuthorizedScope() {
   val gateway = "https://api.streams-api-x.loro.dev"
   val proxy = "https://tokyo-streams.lody.ai"
   val url = "$proxy/ds/lody/workspace:meta"
-  val access = StreamAccess("workspace", gateway, pilot = true)
+  val access = StreamAccess("workspace", gateway, tokyoRoute = true)
   assertTrue(access.allows(url, "POST"))
   assertFalse(access.allows("$proxy/ds/lody/other:meta", "POST"))
   assertFalse(StreamAccess("workspace", gateway).allows(url, "POST"))
-  assertFalse(StreamAccess("workspace", "https://example.org", pilot = true).allows(url, "POST"))
+  assertFalse(StreamAccess("workspace", "https://example.org", tokyoRoute = true).allows(url, "POST"))
   assertTrue(access.allowsHealth("$proxy/readyz", "GET", emptyMap()))
   assertFalse(access.allowsHealth("$proxy/readyz", "GET", mapOf("Authorization" to "test")))
   assertTrue(access.allowsWebSocketProbe("$proxy/ds/ws", "GET", emptyMap()))
@@ -20,6 +20,9 @@ class StreamAccessTest {
   assertFalse(disabled.allowsWebSocketProbe("$proxy/ds/ws", "GET", emptyMap()))
   assertFalse(disabled.allows(url, "GET"))
   assertFalse(disabled.connectSources.contains(proxy))
+  // Only the Tokyo relay; the Hong Kong origin is never offered by a grant.
+  assertFalse(access.allows("https://streams-api.loro.dev/ds/lody/workspace:meta", "GET"))
+  assertFalse(access.connectSources.contains("streams-api.loro.dev"))
  }
 
  @Test fun cspSourcesIncludeOnlyTheValidatedGrantAndItsSecureWebSocketOrigin() {

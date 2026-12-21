@@ -18,7 +18,7 @@ internal class ReadOnlyCloudRuntime(
     /** The member's workspace is read-only (a viewer role): the runtime then offers no Status view writes. */
     private val workspaceReadOnly: suspend (RuntimeScope) -> Boolean = { false },
 ) : CloudRuntime {
-    private val access = StreamAccess(scope.workspaceId, initialGrant.gatewayBaseUrl, initialGrant.shardHostSuffix, app.lody.android.BuildConfig.STREAMS_PILOT)
+    private val access = StreamAccess(scope.workspaceId, initialGrant.gatewayBaseUrl, initialGrant.shardHostSuffix, initialGrant.offersTokyo)
     private val runtime = WebViewRuntime(scope, WebViewCloudRuntime(context, "NetworkRuntime.html", access))
     override val state = runtime.state
     private val mutableEvents = MutableSharedFlow<RuntimeEmission>()
@@ -118,6 +118,7 @@ internal class ReadOnlyCloudRuntime(
                     if (grantChangesTopology(access, grant)) throw RuntimeException(RuntimeFault("grant_endpoint_changed", RuntimeErrorCategory.AUTH))
                     val payload = JSONObject().put("token", grant.token).put("gatewayBaseUrl", access.origin).put("expiresIn", grant.remainingSeconds().also { if (it <= 0) throw RuntimeException(RuntimeFault("grant_expired", RuntimeErrorCategory.AUTH)) })
                     access.shardHostSuffix?.let { payload.put("shardHostSuffix", it) }
+                    if (access.routesTokyo) payload.put("routeCandidates", JSONArray().put("tokyo"))
                     grantPending = false
                     grantRequested = false
                     runtime.call("grant", JSONArray().put(payload))
@@ -275,12 +276,13 @@ internal class EntitlementCache(
 }
 
 /**
- * A refreshed grant must describe the same gateway and shard topology the running generation was
- * built for: [access] fixes the CSP and request allowlist at construction, and the runtime's grant
- * payload carries its shard suffix. A different gateway or suffix needs a fresh runtime, not a
- * silently stale allowlist, so the catalog reselects this workspace.
+ * A refreshed grant must describe the same gateway, shard topology and route offer the running
+ * generation was built for: [access] fixes the CSP and request allowlist at construction, and the
+ * runtime's grant payload carries its shard suffix and routes. A different gateway, suffix or
+ * Tokyo offer needs a fresh runtime, not a silently stale allowlist, so the catalog reselects this
+ * workspace.
  */
 internal fun grantChangesTopology(access: StreamAccess, grant: ShortLivedGrant): Boolean {
-    val next = StreamAccess(access.workspaceId, grant.gatewayBaseUrl, grant.shardHostSuffix)
-    return next.origin != access.origin || next.shardHostSuffix != access.shardHostSuffix
+    val next = StreamAccess(access.workspaceId, grant.gatewayBaseUrl, grant.shardHostSuffix, grant.offersTokyo)
+    return next.origin != access.origin || next.shardHostSuffix != access.shardHostSuffix || next.routesTokyo != access.routesTokyo
 }

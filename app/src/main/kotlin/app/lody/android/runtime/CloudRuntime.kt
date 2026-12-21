@@ -1176,8 +1176,11 @@ class ShortLivedGrant(
     val expiresIn: Int,
     private val receivedAtNanos: Long = System.nanoTime(),
     val shardHostSuffix: String? = null,
+    /** Server-selected alternative Streams routes for this user; empty means the gateway only. */
+    val routeCandidates: List<String> = emptyList(),
 ) {
     init { require(token.isNotBlank()); require(expiresIn in 1..86_400) }
+    val offersTokyo: Boolean get() = "tokyo" in routeCandidates
     fun remainingSeconds(nowNanos: Long = System.nanoTime()): Int =
         (expiresIn - ((nowNanos - receivedAtNanos).coerceAtLeast(0) / 1_000_000_000L)).coerceAtLeast(0).toInt()
     override fun toString() = "ShortLivedGrant(token=<redacted>, expiresIn=$expiresIn)"

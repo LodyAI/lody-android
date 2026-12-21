@@ -36,7 +36,7 @@ const streamsWebSocket=typeof LODY_MOBILE_STREAMS_WS!=='undefined' && LODY_MOBIL
 const NativeWebSocket=streamsWebSocket ? globalThis.WebSocket : undefined;
 import { StreamsRoutes, managedGatewayFor } from '../vendor/cloud-runtime/src/runtime/streams-routes.ts';
 import { watchPath } from './streams-pilot.mjs';
-const routes=typeof LODY_ANDROID_STREAMS_PILOT!=='undefined' && LODY_ANDROID_STREAMS_PILOT ? new StreamsRoutes() : undefined;
+const routes=typeof LODY_ANDROID_STREAMS_ROUTES!=='undefined' && LODY_ANDROID_STREAMS_ROUTES ? new StreamsRoutes() : undefined;
 if(routes) watchPath(routes);
 const access=createReadAccess(globalThis.fetch.bind(globalThis),emit,{timeUrl:`${LODY_MOBILE_WORKER_URL}/api/time`,NativeWebSocket,routes,managedGatewayFor});
 globalThis.fetch=access.fetch;

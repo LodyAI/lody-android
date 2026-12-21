@@ -43,6 +43,7 @@ class StreamsGrantCacheTest {
             expiresIn = 600,
             receivedAtNanos = nowNs,
             shardHostSuffix = "Shards.Lody.AI",
+            routeCandidates = listOf("tokyo"),
         )
         cache.save(scope, "auth-token-1", original)
         assertNotNull(store.saved)
@@ -55,6 +56,7 @@ class StreamsGrantCacheTest {
         assertEquals("streams-tok-1", restored!!.token)
         assertEquals("https://streams.lody.ai", restored.gatewayBaseUrl)
         assertEquals("shards.lody.ai", restored.shardHostSuffix)
+        assertEquals(listOf("tokyo"), restored.routeCandidates)
         assertEquals(500, restored.remainingSeconds(nowNs))
     }
 

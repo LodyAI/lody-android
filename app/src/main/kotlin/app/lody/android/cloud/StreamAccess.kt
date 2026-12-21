@@ -4,7 +4,8 @@ import java.net.URI
 import java.net.URLDecoder
 
 /** Only a successful official grant response may construct this permission. */
-internal class StreamAccess(val workspaceId: String, gateway: String, rawShardHostSuffix: String? = null, private val pilot: Boolean = false) {
+/** [tokyoRoute]: the grant offers the Tokyo relay (`routeCandidates` lists `tokyo`). */
+internal class StreamAccess(val workspaceId: String, gateway: String, rawShardHostSuffix: String? = null, private val tokyoRoute: Boolean = false) {
     val origin: String
     val shardHostSuffix: String?
     private val shardOrigins: Set<String>
@@ -36,8 +37,11 @@ internal class StreamAccess(val workspaceId: String, gateway: String, rawShardHo
         allowedOrigins = setOf(origin) + shardOrigins
     }
     private val pilotOrigins: Set<String>
-        get() = if (pilot && origin == "https://api.streams-api-x.loro.dev")
-            setOf("https://tokyo-streams.lody.ai", "https://streams-api.loro.dev") else emptySet()
+        get() = if (tokyoRoute && origin == "https://api.streams-api-x.loro.dev")
+            setOf("https://tokyo-streams.lody.ai") else emptySet()
+
+    /** Whether this permission includes the relay; a grant that changes it needs a fresh runtime. */
+    val routesTokyo: Boolean get() = pilotOrigins.isNotEmpty()
 
     fun allowsHealth(url: String, method: String, headers: Map<String, String>): Boolean =
         method == "GET" && pilotOrigins.isNotEmpty() &&

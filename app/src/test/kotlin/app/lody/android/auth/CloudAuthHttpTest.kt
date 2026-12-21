@@ -110,7 +110,7 @@ class CloudAuthHttpTest {
      if(failMode || id == "new") HttpReply(503, "{}")
      else HttpReply(200, """{"status":"success","value":{"workspaceId":"w","contentMode":"$descriptor","contentModeVersion":1}}""")
     }
-    "/api/loro-streams/token" -> HttpReply(200, """{"token":"grant","gatewayBaseUrl":"https://streams.example","expiresIn":60}""")
+    "/api/loro-streams/token" -> HttpReply(200, """{"token":"grant","gatewayBaseUrl":"https://streams.example","expiresIn":60,"routeCandidates":["tokyo","unknown",7]}""")
     else -> error("Unexpected auth request")
    } }
    var api = CloudAuthHttp(pins, { "Lody account" }, transport)
@@ -125,7 +125,9 @@ class CloudAuthHttpTest {
    val plainFile = java.io.File(directory, "plain.json")
    api = CloudAuthHttp(WorkspaceModePins(plainFile), { "Lody account" }, transport)
    assertEquals(WorkspaceContentMode.PLAINTEXT, api.account(Credential("fixture")).workspaces.first().contentMode)
-   assertEquals("grant", api.grant(Credential("fixture"), "w").token)
+   val granted = api.grant(Credential("fixture"), "w")
+   assertEquals("grant", granted.token)
+   assertEquals(listOf("tokyo"), granted.routeCandidates)
    failMode = true
    api = CloudAuthHttp(WorkspaceModePins(plainFile), { "Lody account" }, transport)
    assertEquals(listOf(WorkspaceContentMode.PLAINTEXT, WorkspaceContentMode.UNKNOWN), api.account(Credential("fixture")).workspaces.map { it.contentMode })

@@ -490,3 +490,25 @@ test('pilot routes only authorized requests and preserves the append body',async
  await append('workspace');
  assert.deepEqual(sent,[['https://tokyo-streams.lody.ai/ds/lody/workspace:meta','omit','error','bytes']]);
 });
+
+test('each grant decides whether reads use the Tokyo relay',async(t)=>{
+ const {StreamsRoutes,managedGatewayFor}=await import('../vendor/cloud-runtime/src/runtime/streams-routes.ts');
+ t.mock.method(Date,'now',()=>Date.UTC(2027,0,1));
+ const tokyo='https://tokyo-streams.lody.ai';
+ const gatewayBaseUrl=managedGatewayFor('https://write-a.streams-api-x.loro.dev');
+ const routes=new StreamsRoutes(async base=>base===tokyo?40:400);
+ const sent=[];
+ const access=createReadAccess(async request=>{sent.push(request.url);return new Response('ok');},undefined,{routes,managedGatewayFor});
+ access.configure({workspaceId:'workspace',gatewayBaseUrl});
+ const read=()=>access.fetch(gatewayBaseUrl+'/ds/lody/workspace:meta');
+ const grant=routeCandidates=>({token:'jwt',gatewayBaseUrl,expiresIn:600,...(routeCandidates?{routeCandidates}:{})});
+ try {
+  await read();
+  access.grant(grant(['tokyo']));
+  await routes.refresh();
+  await read();
+  access.grant(grant(undefined));
+  await read();
+  assert.deepEqual(sent,[gatewayBaseUrl,tokyo,gatewayBaseUrl].map(origin=>origin+'/ds/lody/workspace:meta'));
+ } finally { routes.reset(); }
+});

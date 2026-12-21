@@ -117,7 +117,6 @@ android {
             val name = if (key == "STORAGE_SUFFIX") "BACKEND_STORAGE_SUFFIX" else key
             buildConfigField("String", name, groovy.json.JsonOutput.toJson(backends[key] ?: ""))
         }
-        buildConfigField("boolean", "STREAMS_PILOT", (providers.environmentVariable("LODY_STREAMS_PILOT").orNull == "1" && backends["STORAGE_SUFFIX"] == "").toString())
         buildConfigField("boolean", "STREAMS_WEBSOCKET", (backends["LORO_STREAMS_WS_ENABLED"] == "1").toString())
         minSdk = 26
         targetSdk = 36
@@ -266,7 +265,6 @@ abstract class RuntimeAssets : Exec() {
 }
 val generateRuntimeAssets = tasks.register<RuntimeAssets>("generateRuntimeAssets") {
     workingDir(rootProject.file("runtime"))
-    inputs.property("streamsPilot", providers.environmentVariable("LODY_STREAMS_PILOT").orElse("0"))
     inputs.property("mobileVersionName", mobileVersionName)
     environment("LODY_MOBILE_VERSION", mobileVersionName)
     commandLine(nodeExecutable, "build.mjs")

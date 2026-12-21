@@ -239,7 +239,7 @@ internal class CloudAuthHttp(
         return decode {
             val data = JSONObject(body)
             val shardHostSuffix = data.optString("shardHostSuffix", "").trim().takeIf { it.isNotEmpty() }
-            ShortLivedGrant(data.text("token"), data.text("gatewayBaseUrl").trimEnd('/'), data.seconds("expiresIn", 86_400), shardHostSuffix = shardHostSuffix)
+            ShortLivedGrant(data.text("token"), data.text("gatewayBaseUrl").trimEnd('/'), data.seconds("expiresIn", 86_400), shardHostSuffix = shardHostSuffix, routeCandidates = routeCandidates(data))
         }
     }
     override suspend fun members(credential: Credential, workspaceId: String): List<WorkspaceMember> {
@@ -270,4 +270,10 @@ internal class CloudAuthHttp(
         throw AuthFailure("members_too_large")
     }
     override suspend fun signOut(credential: Credential) { request("/api/auth/sign-out", credential, JSONObject()) }
+}
+
+/** Known short route names only; anything else in the grant is ignored. */
+internal fun routeCandidates(data: JSONObject): List<String> {
+    val values = data.optJSONArray("routeCandidates") ?: return emptyList()
+    return (0 until minOf(values.length(), 8)).mapNotNull { values.opt(it) as? String }.filter { it == "tokyo" }.distinct()
 }

@@ -21,6 +21,18 @@ class GrantTopologyTest {
  @Test fun invalidShardSuffixesOnBothSidesDoNotForceAReselect() {
   assertFalse(grantChangesTopology(access("bad..example.org"),grant(suffix="localhost")))
  }
+ @Test fun addingOrWithdrawingTheTokyoOfferRequiresANewRuntime() {
+  val gateway = "https://api.streams-api-x.loro.dev"
+  val plain = StreamAccess("workspace", gateway)
+  val routed = StreamAccess("workspace", gateway, tokyoRoute = true)
+  val offered = ShortLivedGrant("token", gateway, 600, routeCandidates = listOf("tokyo"))
+  val withdrawn = ShortLivedGrant("token", gateway, 600)
+  assertTrue(grantChangesTopology(plain, offered))
+  assertTrue(grantChangesTopology(routed, withdrawn))
+  assertFalse(grantChangesTopology(routed, offered))
+  // An offer for a gateway that cannot route is not a topology change.
+  assertFalse(grantChangesTopology(access(null), ShortLivedGrant("token", "https://api.example.org", 600, routeCandidates = listOf("tokyo"))))
+ }
  @Test fun changedGatewayRequiresANewRuntime() {
   assertTrue(grantChangesTopology(access("streams.example.org"),grant(gateway="https://other.example.org",suffix="streams.example.org")))
  }
