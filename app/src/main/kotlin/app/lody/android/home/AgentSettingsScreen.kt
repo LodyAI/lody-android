@@ -93,6 +93,8 @@ internal fun AgentSettingsScreen(
     var deletionName by remember { mutableStateOf("") }
     var usageFor by remember(scope, machine?.id) { mutableStateOf<AgentProvider?>(null) }
     var showAuthSheet by remember(scope, machine?.id) { mutableStateOf(false) }
+    /** A setup waiting for its account: signing in finishes adding the Agent. */
+    var setupAuth by remember(scope, machine?.id) { mutableStateOf<ProviderSetup?>(null) }
 
     val currentHome by rememberUpdatedState(home)
     LaunchedEffect(state) {
@@ -112,6 +114,15 @@ internal fun AgentSettingsScreen(
     }
     LaunchedEffect(state, service, scope) {
         if (state != null && service != null && scope != null) service.changes(scope).collect { state.refresh(it) }
+    }
+    // A machine coming online (or going offline) reopens or blocks its Agents without leaving the page.
+    LaunchedEffect(state) {
+        if (state == null) return@LaunchedEffect
+        var previous: Set<String>? = currentHome.onlineMachineIds
+        snapshotFlow { currentHome.onlineMachineIds }.collect { next ->
+            if (machinePresenceChanged(previous, next)) state.refresh()
+            previous = next ?: previous
+        }
     }
     LaunchedEffect(state, service, scope) {
         if (state != null && service != null && scope != null) {
@@ -238,7 +249,7 @@ internal fun AgentSettingsScreen(
     fun refreshProvider(provider: AgentProvider) {
         if (state == null) return
         if (scope != null) cloudRepo?.ensureAwakeForExplicitAction(scope, provider.machineId)
-        val previousReadAt = provider.capabilitiesReadAt
+        val previousReadAt = provider.modelListReadAt
         tasks.launch {
             val (outcome, _) = state.refreshModels(provider) ?: return@launch
             reportRefresh(provider, outcome, previousReadAt)
@@ -252,8 +263,8 @@ internal fun AgentSettingsScreen(
         if (state == null || service == null || scope == null || draft.refreshingModels || draft.isNew || !draftAllowed) return
         if (state.isRefreshing(base)) return
         cloudRepo?.ensureAwakeForExplicitAction(scope, draft.machine.id)
-        val previousReadAt = state.snapshot?.providers?.find { it.id == base.id && it.machineId == base.machineId }?.capabilitiesReadAt
-            ?: base.capabilitiesReadAt
+        val previousReadAt = state.snapshot?.providers?.find { it.id == base.id && it.machineId == base.machineId }?.modelListReadAt
+            ?: base.modelListReadAt
         tasks.launch {
             draft.refreshingModels = true
             draft.refreshModelName = ""
@@ -267,7 +278,11 @@ internal fun AgentSettingsScreen(
                 if (readModelOptions || outcome !is ProviderRefreshOutcome.Refreshed && outcome !is ProviderRefreshOutcome.SignIn) {
                     draft.refreshError = reportRefresh(base, outcome, previousReadAt).takeIf { outcome !is ProviderRefreshOutcome.SignIn }
                 }
-                runCatching { service.detail(scope, draft.machine.id, draft.providerId) }.getOrNull()?.let { draft.load(it) }
+                // Refreshing writes no configuration. Re-reading the Agent would replace unsaved edits (name, shared
+                // assets, …) with the machine's values, so it is skipped while there are any.
+                if (!draft.hasChanges) {
+                    runCatching { service.detail(scope, draft.machine.id, draft.providerId) }.getOrNull()?.let { draft.load(it) }
+                }
             } finally {
                 draft.refreshingModels = false
             }
@@ -315,6 +330,7 @@ internal fun AgentSettingsScreen(
                         tasks.launch { state?.perform(ProviderAction.RetrySetup(s)) }
                     },
                     onDeleteSetup = { s -> deletionName = s.name; deletion = ProviderAction.DeleteSetup(s) },
+                    onSignInSetup = { s -> setupAuth = s },
                 )
             }
             AgentRoute.TypePicker -> {
@@ -420,6 +436,29 @@ internal fun AgentSettingsScreen(
         }
     }
 
+    // Sign-in for a setup waiting for its account (desktop `provider-setup-row.tsx`). The machine answers for the
+    // pending Agent by its setup id; once signed in, its list is read again and the Agent appears.
+    setupAuth?.let { setup ->
+        var setupDetail by remember(setup.id) { mutableStateOf<ProviderDetail?>(null) }
+        LaunchedEffect(setup.id, service, scope) {
+            if (service == null || scope == null) { setupAuth = null; return@LaunchedEffect }
+            setupDetail = try { service.detail(scope, setup.machineId, setup.id) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { toast(resources.getString(R.string.settings_agent_open_failed, setup.name)); setupAuth = null; null }
+        }
+        val loaded = setupDetail
+        if (loaded != null && service != null && scope != null) {
+            val flow = rememberProviderAuth(service, scope, setup.machineId, setup.id, loaded, enabled = canChange)
+            LaunchedEffect(flow.state?.status) {
+                if (flow.state?.status == "authenticated") {
+                    setupAuth = null
+                    state?.refresh(setup.machineId)
+                }
+            }
+            ProviderAuthenticationSheet(flow, loaded, enabled = canChange) { setupAuth = null }
+        }
+    }
+
     // Usage / Quota Sheet
     usageFor?.let { provider ->
         val quotas = machine?.let { home.snapshot?.agentUsage?.get(it.id)?.forProvider(provider) }.orEmpty()
@@ -493,6 +532,7 @@ internal fun AgentListScreen(
     onDeleteProvider: (AgentProvider) -> Unit,
     onRetrySetup: (ProviderSetup) -> Unit,
     onDeleteSetup: (ProviderSetup) -> Unit,
+    onSignInSetup: (ProviderSetup) -> Unit = {},
 ) {
     val colors = LodyTheme.colors
     val data = state?.snapshot
@@ -744,6 +784,10 @@ internal fun AgentListScreen(
                                             supportsSetup = pageMachine.supportsSetup,
                                             onRetry = { onRetrySetup(setup) },
                                             onDelete = { onDeleteSetup(setup) },
+                                            // Desktop's setup row signs in right there: the Agent is not listed until it has.
+                                            onSignIn = { onSignInSetup(setup) }.takeIf {
+                                                setup.status == "awaiting-auth" && pageCanChange && pageMachine.supportsAuthentication
+                                            },
                                         )
                                         if (index < pageSetups.lastIndex) ProviderCardDivider(startInset = ProviderRowDividerStartInset)
                                     }
@@ -811,6 +855,7 @@ private fun SetupRow(
     supportsSetup: Boolean,
     onRetry: () -> Unit,
     onDelete: () -> Unit,
+    onSignIn: (() -> Unit)? = null,
 ) {
     val colors = LodyTheme.colors
     Row(
@@ -840,6 +885,11 @@ private fun SetupRow(
                     else -> colors.accentFg
                 },
             )
+        }
+        if (onSignIn != null) {
+            IconButton(onClick = onSignIn) {
+                Icon(LodyIcons.Key, stringResource(R.string.settings_agent_sign_in), Modifier.size(LodyIconSize.sm), tint = colors.accentFg)
+            }
         }
         if (setup.canRetry) {
             IconButton(enabled = canManage && supportsSetup, onClick = onRetry) {

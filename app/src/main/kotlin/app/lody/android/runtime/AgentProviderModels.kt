@@ -20,7 +20,7 @@ data class ProviderMachine(
  * `isolated-shared` or `gateway`; null means the machine's own sign-in. [capabilitiesReadAt]: epoch ms the machine
  * last read this provider's models and modes. [quotaRefreshable]: the machine can re-read its subscription quota.
  */
-data class AgentProvider(val id: String, val machineId: String, val name: String, val prompt: String, val cliType: String, val agentType: String, val command: String, val args: List<String>, val readOnly: Boolean, val needsReview: Boolean = false, val brandId: String? = null, val account: String? = null, val capabilitiesReadAt: Long? = null, val quotaRefreshable: Boolean = false)
+data class AgentProvider(val id: String, val machineId: String, val name: String, val prompt: String, val cliType: String, val agentType: String, val command: String, val args: List<String>, val readOnly: Boolean, val needsReview: Boolean = false, val brandId: String? = null, val account: String? = null, val capabilitiesReadAt: Long? = null, val quotaRefreshable: Boolean = false, /** When the machine last read a usable model list (desktop `previousModelListTime`). */ val modelListReadAt: Long? = null)
 data class ProviderSetup(val id: String, val machineId: String, val name: String, val agentType: String, val status: String, val attempt: Int, val canRetry: Boolean, val canDelete: Boolean, val failureCode: String?)
 data class ProviderCatalogEntry(val id: String, val name: String, val cliType: String, val agentType: String, val presetId: String? = null)
 data class AgentProviders(val machines: List<ProviderMachine>, val providers: List<AgentProvider>, val setups: List<ProviderSetup>, val catalog: List<ProviderCatalogEntry>, val authRequired: Boolean = false, val presets: List<ProviderPreset> = emptyList())

@@ -22,7 +22,7 @@ internal object ProviderDetailsJson {
         choices(v, "modes"),
         v.optBoolean("sessionTitle"),
         v.rows("options").map {
-            ProviderOption(it.getString("id"), it.getString("name"), it.getString("type"), it.opt("value") as? String, it.opt("value") as? Boolean, choices(it, "choices"))
+            ProviderOption(it.getString("id"), it.getString("name"), it.getString("type"), it.opt("value") as? String, it.opt("value") as? Boolean, choices(it, "choices"), it.optString("category").takeIf { c -> c.isNotBlank() && c != "null" })
         },
         choices(v, "authMethods"),
     )

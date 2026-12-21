@@ -1346,5 +1346,19 @@
       "src/runtime/today.ts": "d8c7d2365e0747ec3adb0ad0f8df6461f89602c2066606c330737bf13605d51b"
     },
     "note": "Mirrors the companion iOS commit’s changes to packages/cloud-runtime relative to baseCommit. The index.ts changes cover only peer leases, preserving Android's existing routing. The other four files match the source hashes verbatim. No dependency or contract changes."
+  },
+  "agentProviderReview": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "ca21468ed2a50f06e3f4cc5a2e4e791dfeeaaa5c",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/provider-details.ts",
+      "src/contract/settings.ts",
+      "src/runtime/create-session.ts",
+      "src/runtime/handlers/projects.ts",
+      "src/runtime/provider-detail.ts",
+      "src/runtime/provider-settings.ts"
+    ],
+    "note": "Applies the companion iOS commit's diff to these files: this workspace's cloud machine (svc_ws_<workspaceId> exactly) may open and change its Agents, a machine that holds its Agents but cannot answer fails the detail read (provider_detail_unavailable), option categories are kept, and rows carry modelListReadAt. Dependencies and licenses are unchanged."
   }
 }

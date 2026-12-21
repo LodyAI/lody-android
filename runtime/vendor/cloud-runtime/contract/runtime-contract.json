@@ -5856,6 +5856,7 @@
               "id": { "type": "string" },
               "name": { "type": "string" },
               "type": { "type": "string", "enum": ["select", "boolean"] },
+              "category": { "type": "string" },
               "value": {},
               "choices": {
                 "type": "array",
@@ -5931,6 +5932,7 @@
           "enum": ["custom-api", "isolated", "isolated-shared", "gateway"]
         },
         "capabilitiesReadAt": { "type": "number" },
+        "modelListReadAt": { "type": "number" },
         "quotaRefreshable": { "type": "boolean" }
       },
       "required": [

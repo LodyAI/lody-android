@@ -73,12 +73,21 @@ internal sealed interface ProviderRefreshOutcome {
 }
 
 /**
- * Desktop `hasEmptyModelSelectOption`: the agent offers a model selector but listed no models; an agent with no
- * model selector is not empty. The runtime omits option categories, so a select option whose id names a model
- * stands for desktop's `category == "model"` (iOS `emptyCatalog`).
+ * Desktop `hasEmptyModelSelectOption`: the agent offers a model selector (`category == "model"`) but listed no
+ * models; an agent with no model selector is not empty (iOS `emptyCatalog`).
  */
 internal fun emptyModelCatalog(capabilities: ProviderCapabilities): Boolean =
-    capabilities.options.any { it.type == "select" && it.id.lowercase().contains("model") && it.choices.isEmpty() }
+    capabilities.options.any { it.type == "select" && it.category == "model" && it.choices.isEmpty() }
+
+/** The list as it may be kept on disk: launch commands and arguments can carry credentials. */
+internal fun cacheableProviders(value: AgentProviders): AgentProviders =
+    value.copy(authRequired = false, providers = value.providers.map { it.copy(command = "", args = emptyList()) })
+
+/**
+ * Machine presence changed after it was first known. The Agents list carries each machine's online state, so it is
+ * read again then; workspace sync may stay live while only presence moves (desktop reads `onlineMachineIds`).
+ */
+internal fun machinePresenceChanged(previous: Set<String>?, next: Set<String>?): Boolean = previous != null && previous != next
 
 internal fun providerRefreshOutcome(probe: ProviderProbe?, failureCode: String?, readModelOptions: Boolean): ProviderRefreshOutcome = when {
     probe == null -> ProviderRefreshOutcome.Failed(failureCode ?: "provider_refresh_failed")
@@ -256,7 +265,7 @@ internal class AgentSettingsState(
         val accepted = snapshot!!.copy(authRequired = false)
         remembered = scope to accepted
         if (store != null) {
-            try { store.writeSettings(scope, CACHE_KIND, AgentProviderJson.encode(accepted)) }
+            try { store.writeSettings(scope, CACHE_KIND, AgentProviderJson.encode(cacheableProviders(accepted))) }
             catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { /* Only the cache is lost. */ }
         }
     }

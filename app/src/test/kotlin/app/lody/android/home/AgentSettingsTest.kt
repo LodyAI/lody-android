@@ -478,8 +478,11 @@ class AgentSettingsTest {
         assertEquals(ProviderRefreshOutcome.Refreshed, providerRefreshOutcome(ProviderProbe(true, false, models), null, true))
         assertEquals(ProviderRefreshOutcome.SignIn, providerRefreshOutcome(ProviderProbe(false, true, models), null, true))
         // Desktop: only a model selector without choices is empty; an agent with no selector is not.
-        val emptyModelOption = ProviderCapabilities(options = listOf(ProviderOption("model", "Model", "select", null, null, emptyList())))
+        // The option's category decides, as desktop's `category === 'model'` does, not its id.
+        val emptyModelOption = ProviderCapabilities(options = listOf(ProviderOption("engine", "Engine", "select", null, null, emptyList(), category = "model")))
         assertEquals(ProviderRefreshOutcome.EmptyCatalog, providerRefreshOutcome(ProviderProbe(true, false, emptyModelOption), null, true))
+        val emptyOtherOption = ProviderCapabilities(options = listOf(ProviderOption("model_style", "Style", "select", null, null, emptyList(), category = "mode")))
+        assertEquals(ProviderRefreshOutcome.Refreshed, providerRefreshOutcome(ProviderProbe(true, false, emptyOtherOption), null, true))
         assertEquals(ProviderRefreshOutcome.Refreshed, providerRefreshOutcome(ProviderProbe(true, false, ProviderCapabilities()), null, true))
         // The quiet probe after signing in reads no model options, so an empty list is no failure.
         assertEquals(ProviderRefreshOutcome.Refreshed, providerRefreshOutcome(ProviderProbe(true, false, ProviderCapabilities()), null, false))
@@ -567,5 +570,32 @@ class AgentSettingsTest {
         assertFalse(restored.canManage(machine))
         restored.refresh()
         assertEquals(parsed, AgentProviderJson.result(store.saved!!))
+    }
+
+    @Test fun theDiskCacheNeverKeepsLaunchCommandsButTheLiveListDoes() = runTest {
+        val custom = provider.copy(id = "custom", cliType = "custom", agentType = "custom", command = "agent", args = listOf("--token", "synthetic-private-token"), modelListReadAt = 5L)
+        val live = snapshot().copy(providers = listOf(provider, custom))
+        val store = object : SettingsSnapshotStore {
+            var saved: org.json.JSONObject? = null
+            override suspend fun readSettings(scope: RuntimeScope, kind: String) = saved
+            override suspend fun writeSettings(scope: RuntimeScope, kind: String, value: org.json.JSONObject) { saved = value }
+        }
+        val state = AgentSettingsState(object : AgentProviderService {
+            override suspend fun perform(scope: RuntimeScope, action: ProviderAction) = live
+        }, RuntimeScope("strip-account", "strip-workspace"), store)
+        state.refresh()
+        // The open page keeps the command for editing; only the copy on disk drops it.
+        assertEquals(listOf("--token", "synthetic-private-token"), state.snapshot!!.providers.single { it.id == "custom" }.args)
+        assertFalse(store.saved.toString().contains("synthetic-private-token"))
+        val cached = AgentProviderJson.result(store.saved!!).providers.single { it.id == "custom" }
+        assertEquals("" to emptyList<String>(), cached.command to cached.args)
+        assertEquals(5L, cached.modelListReadAt)
+    }
+
+    @Test fun aMachineComingBackOnlineIsReadAgainEvenWhenSyncDoesNotChange() {
+        assertFalse(machinePresenceChanged(null, setOf("m")))
+        assertFalse(machinePresenceChanged(setOf("m"), setOf("m")))
+        assertTrue(machinePresenceChanged(emptySet(), setOf("m")))
+        assertTrue(machinePresenceChanged(setOf("m"), emptySet()))
     }
 }

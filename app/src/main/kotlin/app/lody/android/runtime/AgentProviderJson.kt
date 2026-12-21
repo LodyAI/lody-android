@@ -9,14 +9,14 @@ private val PROVIDER_ACCOUNTS = setOf("custom-api", "isolated", "isolated-shared
 internal object AgentProviderJson {
     private fun JSONObject.rows(key: String): List<JSONObject> = getJSONArray(key).let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) } }
     private fun JSONObject.strings(key: String): List<String> = optJSONArray(key)?.let { rows -> (0 until rows.length()).map { rows.getString(it) } }.orEmpty()
-    /** `capabilitiesReadAt`: a positive, finite epoch-ms time, else unknown. */
-    private fun JSONObject.readAt(): Long? = if (isNull("capabilitiesReadAt")) null
-        else optDouble("capabilitiesReadAt", Double.NaN).takeIf { it.isFinite() && it > 0 }?.toLong()
+    /** A positive, finite epoch-ms time (`capabilitiesReadAt`, `modelListReadAt`), else unknown. */
+    private fun JSONObject.readAt(key: String = "capabilitiesReadAt"): Long? = if (isNull(key)) null
+        else optDouble(key, Double.NaN).takeIf { it.isFinite() && it > 0 }?.toLong()
     fun result(value: JSONObject): AgentProviders {
         if (value.has("error")) throw RuntimeException(RuntimeFault(value.getString("error"), RuntimeErrorCategory.BUSINESS))
         return AgentProviders(
             value.rows("machines").map { ProviderMachine(it.getString("id"), it.getString("name"), it.optString("os"), it.optBoolean("readOnly", true), it.optBoolean("online"), it.optBoolean("supportsSetup"), it.optBoolean("supportsCodexProfiles"), it.optBoolean("supportsAuthentication"), it.optBoolean("supportsPiExtensions"), it.optString("agentBlock").takeIf { block -> block in AGENT_BLOCKS }, it.optBoolean("supportsAgentProfiles")) },
-            value.rows("providers").map { AgentProvider(it.getString("id"), it.getString("machineId"), it.getString("name"), it.optString("prompt"), it.getString("cliType"), it.getString("agentType"), it.optString("command"), it.strings("args"), it.optBoolean("readOnly", true), it.optBoolean("needsReview"), it.optString("brandId").takeIf { b -> b.isNotBlank() && b != "null" }, it.optString("account").takeIf { a -> a in PROVIDER_ACCOUNTS }, it.readAt(), it.optBoolean("quotaRefreshable")) },
+            value.rows("providers").map { AgentProvider(it.getString("id"), it.getString("machineId"), it.getString("name"), it.optString("prompt"), it.getString("cliType"), it.getString("agentType"), it.optString("command"), it.strings("args"), it.optBoolean("readOnly", true), it.optBoolean("needsReview"), it.optString("brandId").takeIf { b -> b.isNotBlank() && b != "null" }, it.optString("account").takeIf { a -> a in PROVIDER_ACCOUNTS }, it.readAt(), it.optBoolean("quotaRefreshable"), it.readAt("modelListReadAt")) },
             value.rows("setups").map { ProviderSetup(it.getString("id"), it.getString("machineId"), it.getString("name"), it.getString("agentType"), it.getString("status"), it.getInt("attempt"), it.optBoolean("canRetry"), it.optBoolean("canDelete"), it.optString("failureCode").takeIf { code -> code.isNotBlank() }) },
             value.rows("catalog").map { ProviderCatalogEntry(it.getString("id"), it.getString("name"), it.getString("cliType"), it.getString("agentType"), it.optString("presetId").takeIf { p -> p.isNotBlank() && p != "null" }) },
             value.optBoolean("authRequired"), ProviderDetailsJson.presets(value),
@@ -35,6 +35,7 @@ internal object AgentProviderJson {
                 p.brandId?.let { put("brandId", it) }
                 p.account?.let { put("account", it) }
                 p.capabilitiesReadAt?.let { put("capabilitiesReadAt", it) }
+                p.modelListReadAt?.let { put("modelListReadAt", it) }
             }
         }))
         .put("setups", JSONArray(value.setups.map(::setup)))

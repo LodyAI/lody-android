@@ -2,7 +2,7 @@ package app.lody.android.runtime
 
 /** Native provider metadata. Stored credentials are deliberately absent. */
 data class ProviderChoice(val id: String, val name: String)
-data class ProviderOption(val id: String, val name: String, val type: String, val value: String?, val booleanValue: Boolean?, val choices: List<ProviderChoice>)
+data class ProviderOption(val id: String, val name: String, val type: String, val value: String?, val booleanValue: Boolean?, val choices: List<ProviderChoice>, /** The agent's category; `model` marks its model selector. */ val category: String? = null)
 data class ProviderCapabilities(val models: List<ProviderChoice> = emptyList(), val modes: List<ProviderChoice> = emptyList(), val sessionTitle: Boolean = false, val options: List<ProviderOption> = emptyList(), val authMethods: List<ProviderChoice> = emptyList())
 data class ProviderPresetMode(val id: String, val name: String, val endpoint: String?, val tokenPrefix: String?, val customEndpoint: Boolean, val endpoints: List<ProviderEndpoint>)
 data class ProviderEndpoint(val id: String, val name: String, val url: String)
