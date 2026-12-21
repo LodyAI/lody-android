@@ -12,7 +12,7 @@ class CloudAuthHttpTest {
   var unavailable=false
   val api=CloudAuthHttp(pins) { path,_,body ->
    when(path) {
-    "/api/auth/organization/list" -> HttpReply(200,"""[{"id":"plain","name":"Renamed","slug":"new","logo":"https://example.org/icon"}]""")
+    "/api/auth/organization/list" -> HttpReply(200,"""[{"id":"plain","name":"Renamed","slug":"new","logo":"https://example.org/icon"},{"id":"plain","name":"Duplicate"}]""")
     "/api/auth/convex/token" -> HttpReply(200,"""{"token":"test"}""")
     else -> {
      assertEquals("e2eeMembers:workspaces",JSONObject(body!!).getString("path"))

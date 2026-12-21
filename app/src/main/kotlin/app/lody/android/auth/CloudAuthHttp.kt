@@ -98,9 +98,16 @@ internal class CloudAuthHttp(private val pins: WorkspaceModePins, private val tr
     private fun organizations(raw: String): List<Workspace> {
         val list = JSONArray(raw)
         require(list.length() <= 1000)
-        val rows = List(list.length()) { parseOrganizationWorkspace(list.getJSONObject(it)) }
-        require(rows.distinctBy { it.id }.size == rows.size)
-        return rows
+        val rows = linkedMapOf<String, Workspace>()
+        repeat(list.length()) { index ->
+            val row = parseOrganizationWorkspace(list.getJSONObject(index))
+            val old = rows[row.id]
+            // Keep encrypted evidence even if two membership records disagree.
+            if (old == null || (row.contentMode == WorkspaceContentMode.E2EE && old.genesisHash == null)) {
+                rows[row.id] = row
+            }
+        }
+        return rows.values.toList()
     }
 
     internal fun membershipChanges(credential: Credential) = workspaceMembershipChanges {

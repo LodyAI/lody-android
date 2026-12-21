@@ -43,10 +43,10 @@ class AccountControllerTest {
   hold=CompletableDeferred()
   advanceTimeBy(1000);runCurrent()
   controller.replaceWorkspaceMetadata(RuntimeScope("user","workspace"),name="Local")
-  hold!!.complete(Unit);runCurrent()
+  hold.complete(Unit);runCurrent()
   assertEquals("Local",controller.state.value.account?.workspaces?.first()?.name)
   rows=rows.map { it.copy(name="Remote",image="https://example.org/new.png") }
-  signals.emit(Unit);runCurrent()
+  advanceTimeBy(2000);runCurrent()
   assertEquals(rows,controller.state.value.account?.workspaces)
   visible.value=false;runCurrent()
   signals.emit(Unit);advanceTimeBy(30000);runCurrent()
@@ -57,6 +57,27 @@ class AccountControllerTest {
   assertTrue(controller.authSnapshot()!!.plaintextWorkspaceIds.isEmpty())
   controller.logout().join();advanceTimeBy(30000);runCurrent()
   assertEquals(5,reads)
+ }
+ @Test fun reconnectsAfterLongOutageAndResetsDelayOnSuccessfulUpdate()=runTest {
+  var connections=0
+  val controller=AccountController(Api(),Store(Credential("saved")),backgroundScope)
+  controller.restore().join()
+  val visible=MutableStateFlow(true)
+  controller.watchWorkspaces(visible) {
+   flow {
+    connections++
+    if(connections>=8) emit(Unit)
+    if(connections==9) awaitCancellation()
+    throw AuthFailure("network_unavailable")
+   }
+  }
+  advanceTimeBy(123000);runCurrent()
+  assertEquals(8,connections)
+  advanceTimeBy(1000);runCurrent()
+  assertEquals(9,connections)
+  visible.value=false;runCurrent()
+  advanceTimeBy(120000);runCurrent()
+  assertEquals(9,connections)
  }
  @Test fun accountChangeDiscardsLateMembershipList()=runTest {
   val late=CompletableDeferred<List<Workspace>>()

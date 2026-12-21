@@ -109,14 +109,15 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
         }.distinctUntilChanged().collectLatest { userId ->
             if (userId == null) return@collectLatest
             val token = credential ?: return@collectLatest
+            var reconnectMs = 1000L
             changes(token)
-                .retryWhen { _, attempt ->
-                    if (attempt >= 3) false else {
-                        delay(1000L shl attempt.toInt())
-                        true
-                    }
+                .onEach { reconnectMs = 1000L }
+                .retryWhen { cause, _ ->
+                    if (cause !is Exception || cause is CancellationException) return@retryWhen false
+                    delay(reconnectMs)
+                    reconnectMs = minOf(60_000L, reconnectMs * 2)
+                    true
                 }
-                .catch { emit(Unit) } // One foreground read if the subscription is unavailable.
                 .conflate()
                 .collect {
                     // Retry only a failed invalidation. No timer runs while synchronized.
@@ -139,8 +140,9 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
         val rows = api.joinedWorkspaces(token, captured.workspaces)
         currentCoroutineContext().ensureActive()
         // A concurrent create, rename, leave or account switch wins over this read.
-        if (identity != epoch || credential !== token || state.value.account !== captured ||
-            !state.value.verified || rows == captured.workspaces) return
+        if (identity != epoch || credential !== token || !state.value.verified) return
+        if (state.value.account !== captured) throw AuthFailure("workspace_list_changed")
+        if (rows == captured.workspaces) return
         val updated = captured.copy(workspaces = rows)
         val previousPlaintext = snapshot?.plaintextWorkspaceIds.orEmpty()
         val ids = rows.mapTo(mutableSetOf()) { it.id }
