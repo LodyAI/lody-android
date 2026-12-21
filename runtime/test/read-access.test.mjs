@@ -531,10 +531,9 @@ test('a grant delivered before connect still decides the route once the scope is
  } finally { routes.reset(); }
 });
 
-test('a grant offering gcp lets reads move to the GCP endpoint after two wins',async(t)=>{
+test('a grant offering gcp lets reads move to the faster GCP endpoint',async(t)=>{
  const {StreamsRoutes,managedGatewayFor}=await import('../vendor/cloud-runtime/src/runtime/streams-routes.ts');
- let now=Date.UTC(2027,0,1);
- t.mock.method(Date,'now',()=>now);
+ t.mock.method(Date,'now',()=>Date.UTC(2027,0,1));
  const gcp='https://streams-api.loro.dev';
  const gatewayBaseUrl=managedGatewayFor('https://write-a.streams-api-x.loro.dev');
  const routes=new StreamsRoutes(async base=>base===gcp?30:400);
@@ -546,10 +545,6 @@ test('a grant offering gcp lets reads move to the GCP endpoint after two wins',a
   access.grant({token:'jwt',gatewayBaseUrl,expiresIn:3600,routeCandidates:['gcp']});
   await routes.refresh();
   await read();
-  now+=10*60_000+1;
-  await read();
-  await routes.refresh();
-  await read();
-  assert.deepEqual(sent,[gatewayBaseUrl,gatewayBaseUrl,gcp].map(origin=>origin+'/ds/lody/workspace:meta'));
+  assert.deepEqual(sent,[gcp+'/ds/lody/workspace:meta']);
  } finally { routes.reset(); }
 });
