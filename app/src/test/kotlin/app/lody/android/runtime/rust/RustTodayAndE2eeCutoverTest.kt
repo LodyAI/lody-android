@@ -1,6 +1,7 @@
 package app.lody.android.runtime.rust
 
 import android.app.Application
+import android.content.Context
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.AndroidKeystoreKekCustody
@@ -61,7 +62,7 @@ class RustTodayAndE2eeCutoverTest {
         val app = RuntimeEnvironment.getApplication()
         RoostPreferences.setDeveloper(app, false)
         RustRuntimePreferences.setRustExposureEnabled(app, false)
-        RustRuntimePreferences.setWebViewFallback(app, false)
+        app.getSharedPreferences("lody.beta", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     @Test
@@ -76,13 +77,15 @@ class RustTodayAndE2eeCutoverTest {
         RoostPreferences.setDeveloper(app, true)
         assertFalse(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = true))
 
-        // Explicit opt-in + nativeAvailable enables Rust runtime unless WebView fallback is ON.
+        // Explicit opt-in + nativeAvailable enables Rust runtime.
         RustRuntimePreferences.setRustExposureEnabled(app, true)
         assertTrue(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = true))
         assertFalse(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = false))
 
-        RustRuntimePreferences.setWebViewFallback(app, true)
-        assertFalse(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = true))
+        // The Rust switch alone decides: a WebView fallback choice left by an older build is ignored.
+        app.getSharedPreferences("lody.beta", Context.MODE_PRIVATE).edit()
+            .putBoolean("rustWebViewFallback", true).commit()
+        assertTrue(RustRuntimePreferences.shouldUseRust(app, nativeAvailable = true))
 
         // Turning Developer mode OFF closes the guardrail immediately.
         RoostPreferences.setDeveloper(app, false)

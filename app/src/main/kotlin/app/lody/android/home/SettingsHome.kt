@@ -313,7 +313,6 @@ internal fun SettingsHome(
     var developer by remember { mutableStateOf(RoostPreferences.developer(context)) }
     var roost by remember { mutableStateOf(RoostPreferences.experiment(context)) }
     var rustExposure by remember { mutableStateOf(app.lody.android.runtime.rust.RustRuntimePreferences.rustExposureEnabled(context)) }
-    var webViewFallback by remember { mutableStateOf(app.lody.android.runtime.rust.RustRuntimePreferences.webViewFallback(context)) }
     val currentWorkspace = state.workspaces.firstOrNull { it.id == state.workspaceId }
     val hasWorkspace = state.workspaceId != null && currentWorkspace != null
     val isEncrypted = currentWorkspace?.contentMode == WorkspaceContentMode.E2EE
@@ -395,13 +394,6 @@ internal fun SettingsHome(
                             LodySettingsSwitch(checked = rustExposure, onCheckedChange = {
                                 rustExposure = it
                                 app.lody.android.runtime.rust.RustRuntimePreferences.setRustExposureEnabled(context, it)
-                            })
-                        })
-                    SettingsLine(stringResource(R.string.settings_webview_fallback), LodyIcons.Lock,
-                        subtitle = stringResource(R.string.settings_webview_fallback_hint), trailing = {
-                            LodySettingsSwitch(checked = webViewFallback, onCheckedChange = {
-                                webViewFallback = it
-                                app.lody.android.runtime.rust.RustRuntimePreferences.setWebViewFallback(context, it)
                             })
                         })
                     SettingsLine(stringResource(R.string.settings_test_notification), LodyIcons.Bell,

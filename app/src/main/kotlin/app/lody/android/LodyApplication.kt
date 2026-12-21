@@ -161,10 +161,10 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
     internal val workspaceBilling by lazy { app.lody.android.cloud.WorkspaceBilling(convexCloud) }
 
     /**
-     * Backend cutover (`D1`): uses [RustCloudRuntime] by default whenever native
-     * `liblody_mobile_uniffi` is loaded and Developer WebView fallback is OFF, avoiding any
-     * startup offscreen `NetworkRuntime.html` WebView. Falls back cleanly in standalone CI
-     * (no `.so` packaged) or when the Developer fallback switch is enabled.
+     * Backend cutover (`D1`): uses [RustCloudRuntime] when native `liblody_mobile_uniffi` is
+     * loaded and the Developer-mode Rust runtime switch is on, avoiding any startup offscreen
+     * `NetworkRuntime.html` WebView. Otherwise, including builds without the `.so`, the WebView
+     * runtime is used.
      */
     protected open fun useRustRuntime(): Boolean = RustRuntimePreferences.shouldUseRust(this)
 
@@ -215,8 +215,8 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         sealedNotificationKeys = sealedNotificationKeys,
     )
 
-    // Legacy WebView fallback boundary: retained only for standalone CI builds without `.so`
-    // and Developer fallback until 1.0 real-device Rust interoperability sign-off.
+    // WebView runtime: used whenever the Rust runtime is not selected (switch off or no `.so`)
+    // until 1.0 real-device Rust interoperability sign-off.
     protected open fun createOfflineRuntime(scope: RuntimeScope): CloudRuntime = WebViewRuntime(this, scope)
 
     protected open fun admitRuntime(scope: RuntimeScope) {
