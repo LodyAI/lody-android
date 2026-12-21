@@ -1,0 +1,201 @@
+package app.lody.android.chat.genui
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import app.lody.android.designsystem.LodyColors
+
+/**
+ * Pure-Kotlin strict parser for inline leaf GenUI tags (`<Icon ... />` and `<Badge ...>text</Badge>`)
+ * inside ordinary Markdown prose. Mirrors Web `remark-genui-inline` and iOS `GenuiInlineMarkdown`:
+ * accepts ONLY literal string, finite number, or boolean props (never expressions, spreads, or
+ * nested markup) so non-matching tags remain untouched.
+ */
+internal object GenuiInlineMarkdown {
+    sealed interface Segment {
+        data class Plain(val text: String) : Segment
+        data class InlineIcon(val name: String, val size: Double, val color: String?) : Segment
+        data class InlineBadge(val text: String, val tone: GenuiBadgeTone) : Segment
+    }
+
+    private val PropPattern = Regex(
+        """([A-Za-z][A-Za-z0-9_-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*("([^"]*)"|'([^']*)'|(true|false)|(-?\d+(?:\.\d+)?))\s*\}))?""",
+    )
+
+    fun mayContainInlineTag(text: String): Boolean =
+        text.contains("<Icon") || text.contains("<Badge")
+
+    /**
+     * Parses a single opening or self-closing `<Icon ... />` or `<Badge ...>` tag with strict
+     * literal-only props. Returns `null` on expressions, spreads, unknown tags, or malformed syntax.
+     */
+    fun parseOpenTag(raw: String): Pair<GenuiInlineTag, Boolean>? {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith('<') || !trimmed.endsWith('>')) return null
+        val selfClosing = trimmed.endsWith("/>")
+        val inner = trimmed.substring(1, trimmed.length - if (selfClosing) 2 else 1).trim()
+        if (inner.isEmpty()) return null
+        val spaceIdx = inner.indexOfFirst { it.isWhitespace() }
+        val tag = if (spaceIdx < 0) inner else inner.substring(0, spaceIdx)
+        if (tag !in GenuiCatalog.inlineLeafTags) return null
+        val attrStr = if (spaceIdx < 0) "" else inner.substring(spaceIdx).trim()
+        val props = parseLiteralProps(attrStr) ?: return null
+        return GenuiInlineTag(tag = tag, props = props, selfClosing = selfClosing) to selfClosing
+    }
+
+    internal fun parseLiteralProps(attrStr: String): Map<String, GenuiValue>? {
+        if (attrStr.isEmpty()) return emptyMap()
+        val props = LinkedHashMap<String, GenuiValue>()
+        var pos = 0
+        val len = attrStr.length
+        while (pos < len) {
+            while (pos < len && attrStr[pos].isWhitespace()) pos++
+            if (pos >= len) break
+            val match = PropPattern.matchAt(attrStr, pos) ?: return null
+            val name = match.groupValues[1]
+            val value: GenuiValue = when {
+                match.groups[2] != null -> GenuiValue.Text(match.groupValues[2])
+                match.groups[3] != null -> GenuiValue.Text(match.groupValues[3])
+                match.groups[5] != null -> GenuiValue.Text(match.groupValues[5])
+                match.groups[6] != null -> GenuiValue.Text(match.groupValues[6])
+                match.groups[7] != null -> GenuiValue.Bool(match.groupValues[7] == "true")
+                match.groups[8] != null -> {
+                    val parsed = match.groupValues[8].toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+                    GenuiValue.Number(parsed)
+                }
+                match.value == name -> GenuiValue.Bool(true)
+                else -> return null
+            }
+            props[name] = value
+            pos = match.range.last + 1
+            if (pos < len && !attrStr[pos].isWhitespace()) return null
+        }
+        return props
+    }
+
+    /**
+     * Splits a plain-text prose slice containing `<Icon ... />` or `<Badge ...>text</Badge>` into
+     * ordered segments. Any tag with expressions, nested `<`, or non-catalog name stays literal text.
+     */
+    fun tokenize(text: String): List<Segment> {
+        if (!mayContainInlineTag(text)) return listOf(Segment.Plain(text))
+        val out = ArrayList<Segment>()
+        var cursor = 0
+        var plainStart = 0
+
+        fun flushPlain(end: Int) {
+            if (end > plainStart) out.add(Segment.Plain(text.substring(plainStart, end)))
+        }
+
+        while (cursor < text.length) {
+            val lt = text.indexOf('<', cursor)
+            if (lt < 0) break
+            val isIcon = text.startsWith("<Icon", lt) && lt + 5 < text.length && (text[lt + 5].isWhitespace() || text[lt + 5] == '/' || text[lt + 5] == '>')
+            val isBadge = text.startsWith("<Badge", lt) && lt + 6 < text.length && (text[lt + 6].isWhitespace() || text[lt + 6] == '/' || text[lt + 6] == '>')
+            if (!isIcon && !isBadge) {
+                cursor = lt + 1
+                continue
+            }
+            val gt = text.indexOf('>', lt + 1)
+            if (gt < 0) break
+            val openRaw = text.substring(lt, gt + 1)
+            val parsed = parseOpenTag(openRaw)
+            if (parsed == null) {
+                cursor = lt + 1
+                continue
+            }
+            val (inlineTag, selfClosing) = parsed
+            if (inlineTag.tag == "Icon" && selfClosing) {
+                val iconName = inlineTag.props.genuiString("name")
+                if (GenuiIconRegistry.resolve(iconName) != null) {
+                    flushPlain(lt)
+                    out.add(
+                        Segment.InlineIcon(
+                            name = iconName,
+                            size = inlineTag.props.genuiNumber("size", 14.0).coerceIn(10.0, 28.0),
+                            color = inlineTag.props.genuiOptionalString("color"),
+                        ),
+                    )
+                    cursor = gt + 1
+                    plainStart = cursor
+                    continue
+                }
+            } else if (inlineTag.tag == "Badge" && !selfClosing) {
+                val closeTag = "</Badge>"
+                val closeIdx = text.indexOf(closeTag, gt + 1)
+                if (closeIdx > gt) {
+                    val body = text.substring(gt + 1, closeIdx)
+                    if ('<' !in body && '>' !in body) {
+                        flushPlain(lt)
+                        out.add(
+                            Segment.InlineBadge(
+                                text = body,
+                                tone = GenuiBadgeTone.parse(inlineTag.props.genuiOptionalString("tone")),
+                            ),
+                        )
+                        cursor = closeIdx + closeTag.length
+                        plainStart = cursor
+                        continue
+                    }
+                }
+            }
+            cursor = lt + 1
+        }
+        flushPlain(text.length)
+        return out
+    }
+
+    /** Appends tokenized inline GenUI segments into [builder] and registers any icon placeholders in [inlineContent]. */
+    fun appendTokenized(
+        builder: AnnotatedString.Builder,
+        text: String,
+        colors: LodyColors,
+        inlineContent: MutableMap<String, InlineTextContent>,
+        idPrefix: String,
+    ) {
+        val segments = tokenize(text)
+        var idx = 0
+        for (segment in segments) {
+            when (segment) {
+                is Segment.Plain -> builder.append(segment.text)
+                is Segment.InlineIcon -> {
+                    val vector = GenuiIconRegistry.resolve(segment.name) ?: continue
+                    val id = "$idPrefix-${idx++}"
+                    val tint = genuiIconTintColor(segment.color, colors)
+                    inlineContent[id] = InlineTextContent(
+                        Placeholder(segment.size.sp, segment.size.sp, PlaceholderVerticalAlign.TextCenter),
+                    ) {
+                        Icon(vector, contentDescription = null, tint = tint, modifier = Modifier.size(segment.size.dp))
+                    }
+                    builder.appendInlineContent(id, " ")
+                }
+                is Segment.InlineBadge -> {
+                    if (segment.text.isNotEmpty()) {
+                        val (bg, fg) = genuiBadgeColors(segment.tone, colors)
+                        builder.withStyle(
+                            SpanStyle(
+                                color = fg,
+                                background = bg,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 0.85.em,
+                            ),
+                        ) {
+                            append(" ${segment.text} ")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

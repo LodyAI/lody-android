@@ -2,6 +2,8 @@ package app.lody.android.chat
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.AnnotatedString
+import app.lody.android.chat.genui.GenuiFence
+import app.lody.android.chat.genui.genuiFenceSource
 import dev.snipme.highlights.model.SyntaxTheme
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.MarkdownTokenTypes
@@ -94,6 +96,7 @@ internal class ParsedMarkdownBlock(
     val table: ParsedMarkdownTable?,
     val codeFence: ParsedCodeFence?,
     val isStreamingTail: Boolean = false,
+    val genuiFence: GenuiFence? = null,
 ) {
     /**
      * Opaque cached slot for the synchronous mikepenz `State.Success` wrapper. Typed as `Any?`
@@ -138,7 +141,7 @@ internal object ChatMarkdownStore {
     fun prewarm(blockTexts: List<String>, prewarmCodeDark: Boolean? = null) {
         for (text in blockTexts) {
             val parsed = getOrParse(text)
-            if (prewarmCodeDark != null && parsed.mermaidSource == null) {
+            if (prewarmCodeDark != null && parsed.mermaidSource == null && parsed.genuiFence == null) {
                 parsed.codeFence?.let { fence ->
                     CodeHighlightCache.prewarm(fence.code, fence.language, prewarmCodeDark)
                 }
@@ -164,11 +167,12 @@ internal object ChatMarkdownStore {
         isStreamingTail: Boolean = false,
     ): ParsedMarkdownBlock {
         val kind = markdownBlockKind(text)
-        val mermaid = if (kind == MarkdownBlockKind.CodeFence) mermaidSource(text) else null
+        val genui = if (kind == MarkdownBlockKind.CodeFence) genuiFenceSource(text, allowUnclosed = isStreamingTail) else null
+        val mermaid = if (kind == MarkdownBlockKind.CodeFence && genui == null) mermaidSource(text) else null
         val tableNode = if (kind == MarkdownBlockKind.Table) findFirstNode(tree, GFMElementTypes.TABLE) else null
         val table = tableNode?.let { extractMarkdownTable(text, it) }
         val codeFence = if (mermaid == null) extractCodeFenceFromTree(text, tree) else null
-        val contentType = classifyContentType(tree, kind, mermaid != null)
+        val contentType = classifyContentType(tree, kind, isMermaid = mermaid != null, isGenui = genui != null)
         return ParsedMarkdownBlock(
             text = text,
             kind = kind,
@@ -178,10 +182,12 @@ internal object ChatMarkdownStore {
             table = table,
             codeFence = codeFence,
             isStreamingTail = isStreamingTail,
+            genuiFence = genui,
         )
     }
 
-    private fun classifyContentType(tree: ASTNode, kind: MarkdownBlockKind, isMermaid: Boolean): String {
+    private fun classifyContentType(tree: ASTNode, kind: MarkdownBlockKind, isMermaid: Boolean, isGenui: Boolean): String {
+        if (isGenui) return "md-genui"
         if (isMermaid) return "md-mermaid"
         return when (kind) {
             MarkdownBlockKind.Heading -> "md-heading"

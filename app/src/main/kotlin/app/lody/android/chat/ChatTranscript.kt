@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lody.android.R
+import app.lody.android.chat.genui.GenuiBlock
 import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodySize
@@ -2122,18 +2123,39 @@ fun MarkdownBlock(text: String, modifier: Modifier = Modifier, secondary: Boolea
 }
 
 @Composable
-internal fun MarkdownBlock(parsed: ParsedMarkdownBlock, modifier: Modifier = Modifier, secondary: Boolean = false, findBlockKey: String? = null) {
+internal fun MarkdownBlock(
+    parsed: ParsedMarkdownBlock,
+    modifier: Modifier = Modifier,
+    secondary: Boolean = false,
+    findBlockKey: String? = null,
+    genuiSurfaceId: String? = null,
+    genuiStreaming: Boolean = false,
+) {
+    val genui = parsed.genuiFence
     val mermaid = parsed.mermaidSource
-    if (mermaid != null) {
-        MermaidBlock(mermaid, modifier) { MarkdownText(parsed, modifier, secondary) }
-    } else {
-        val blockFind = if (findBlockKey != null) LocalTranscriptFindState.current?.blockContext(findBlockKey) else null
-        if (blockFind != null) {
-            CompositionLocalProvider(LocalBlockFindContext provides blockFind) {
+    when {
+        genui != null -> {
+            GenuiBlock(
+                surfaceId = genuiSurfaceId ?: "code:${genui.source}",
+                source = genui.source,
+                streaming = genuiStreaming || !genui.closed,
+                modifier = modifier,
+            ) {
                 MarkdownText(parsed, modifier, secondary)
             }
-        } else {
-            MarkdownText(parsed, modifier, secondary)
+        }
+        mermaid != null -> {
+            MermaidBlock(mermaid, modifier) { MarkdownText(parsed, modifier, secondary) }
+        }
+        else -> {
+            val blockFind = if (findBlockKey != null) LocalTranscriptFindState.current?.blockContext(findBlockKey) else null
+            if (blockFind != null) {
+                CompositionLocalProvider(LocalBlockFindContext provides blockFind) {
+                    MarkdownText(parsed, modifier, secondary)
+                }
+            } else {
+                MarkdownText(parsed, modifier, secondary)
+            }
         }
     }
 }

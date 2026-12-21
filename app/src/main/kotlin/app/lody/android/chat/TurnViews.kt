@@ -305,6 +305,12 @@ private fun LazyListScope.step(
 private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondary: Boolean, quotable: Boolean = false) {
     if (markdown == null || markdown.blocks.isEmpty()) return
     val parsedBlocks = markdown.resolvedParsedBlocks()
+    val genuiOrdinals = IntArray(parsedBlocks.size) { -1 }.also { out ->
+        var ordinal = 0
+        for (i in parsedBlocks.indices) {
+            if (parsedBlocks[i].genuiFence != null) out[i] = ordinal++
+        }
+    }
     if (quotable && !markdown.streaming && parsedBlocks.size > 1) {
         val runKey = "$key#0"
         item(key = runKey, contentType = "markdown-run") {
@@ -347,6 +353,7 @@ private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondar
                             } else {
                                 Modifier
                             }
+                            val genuiOrd = genuiOrdinals[index]
                             MarkdownBlock(
                                 parsed,
                                 Modifier
@@ -356,6 +363,8 @@ private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondar
                                     .background(blockHighlightTint, RoundedCornerShape(LodyRadius.sm)),
                                 secondary = secondary,
                                 findBlockKey = blockKey,
+                                genuiSurfaceId = if (genuiOrd >= 0) "$key#genui.$genuiOrd" else null,
+                                genuiStreaming = false,
                             )
                         }
                     }
@@ -389,9 +398,27 @@ private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondar
                 .padding(horizontal = TranscriptMargin)
                 .padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)
                 .background(highlightTint, RoundedCornerShape(LodyRadius.sm))
+            val genuiOrd = genuiOrdinals[index]
+            val genuiSurfaceId = if (genuiOrd >= 0) "$key#genui.$genuiOrd" else null
+            val genuiStreaming = markdown.streaming && (parsed.isStreamingTail || parsed.genuiFence?.closed == false)
             val rowBody: @Composable () -> Unit = {
-                if (quotable) QuotableSelection(modifier) { MarkdownBlock(parsed, secondary = secondary, findBlockKey = rowKey) }
-                else MarkdownBlock(parsed, modifier, secondary = secondary, findBlockKey = rowKey)
+                if (quotable) QuotableSelection(modifier) {
+                    MarkdownBlock(
+                        parsed,
+                        secondary = secondary,
+                        findBlockKey = rowKey,
+                        genuiSurfaceId = genuiSurfaceId,
+                        genuiStreaming = genuiStreaming,
+                    )
+                }
+                else MarkdownBlock(
+                    parsed,
+                    modifier,
+                    secondary = secondary,
+                    findBlockKey = rowKey,
+                    genuiSurfaceId = genuiSurfaceId,
+                    genuiStreaming = genuiStreaming,
+                )
             }
             if (findRowAnchor != null) {
                 CompositionLocalProvider(LocalFindRowAnchor provides findRowAnchor, content = rowBody)

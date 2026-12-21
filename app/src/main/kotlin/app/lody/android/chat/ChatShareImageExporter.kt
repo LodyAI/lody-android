@@ -23,6 +23,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.core.content.FileProvider
 import app.lody.android.R
+import app.lody.android.chat.genui.GenuiBridge
+import app.lody.android.chat.genui.GenuiMountResult
+import app.lody.android.chat.genui.genuiFenceSource
 import app.lody.android.designsystem.LodyDarkColors
 import app.lody.android.designsystem.LodyLightColors
 import app.lody.android.runtime.ShareCardMessage
@@ -103,6 +106,7 @@ internal object ChatShareImageExporter {
         withContext(Dispatchers.IO) { pruneStaleCache(context) }
 
         val diagramCache = prewarmMermaidDiagrams(context, messages, theme)
+        val genuiCache = prewarmGenuiSurfaces(context, messages)
         if (!canProceed()) return@withContext ShareImageExportResult.Aborted
 
         val outerWidthDp = ShareCardModel.outerWidthDp(destination, backdrop, mat)
@@ -126,6 +130,7 @@ internal object ChatShareImageExporter {
                         backdrop = backdrop,
                         meta = meta,
                         diagramCache = diagramCache,
+                        genuiCache = genuiCache,
                     )
                 }
             }
@@ -300,6 +305,44 @@ internal object ChatShareImageExporter {
                     if (key in rendered) continue
                     val diagram = diagrams.cached(source, palette) ?: diagrams.render(source, palette)
                     if (diagram != null) rendered[key] = diagram
+                }
+            }
+        }
+        return rendered
+    }
+
+    private suspend fun prewarmGenuiSurfaces(
+        context: Context,
+        messages: List<ShareCardMessage>,
+    ): Map<String, GenuiMountResult> {
+        val bridge = GenuiBridge.get(context)
+        val rendered = LinkedHashMap<String, GenuiMountResult>()
+        for (message in messages) {
+            val markdownTexts = if (message.role == "assistant") {
+                listOf(message.text)
+            } else {
+                message.references
+                    .filter { it.kind == "quote" || it.kind == "message_quote" }
+                    .mapNotNull { ref ->
+                        if (ref.kind == "quote" && ref.label.isNotBlank()) return@mapNotNull ref.label
+                        if (ref.start >= 0 && ref.end <= message.text.length && ref.end > ref.start) {
+                            val slice = message.text.substring(ref.start, ref.end)
+                            (MessageQuotes.snapshotFromBlock(slice) ?: slice).takeIf { it.isNotBlank() }
+                        } else {
+                            ref.label.takeIf { it.isNotBlank() }
+                        }
+                    }
+            }
+            for (markdown in markdownTexts) {
+                for (block in MarkdownBlockSplitter.split(markdown)) {
+                    val fence = genuiFenceSource(block, allowUnclosed = false) ?: continue
+                    if (fence.source in rendered) continue
+                    val surfaceId = "share:${fence.source}"
+                    val mounted = bridge.cached(surfaceId, fence.source, false)
+                        ?: bridge.mount(surfaceId, fence.source, streaming = false)
+                    if (mounted != null && !mounted.fatal && mounted.nodes.isNotEmpty()) {
+                        rendered[fence.source] = mounted
+                    }
                 }
             }
         }

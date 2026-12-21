@@ -81,6 +81,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import app.lody.android.R
 import app.lody.android.auth.Account
+import app.lody.android.chat.genui.GenuiBridge
+import app.lody.android.chat.genui.LocalGenuiSendPrompt
 import app.lody.android.cloud.CloudMachineComposerStrip
 import app.lody.android.cloud.CloudMachineDisplayInfo
 import app.lody.android.cloud.CloudMachineDisplayState
@@ -324,6 +326,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // @ references: the catalogs, the panel's levels, and Role labels to resolve at send.
     val mentions = rememberMentionState(id, scope)
     val appContext = LocalContext.current.applicationContext
+    LaunchedEffect(scope, id) {
+        GenuiBridge.get(appContext).resetForSession("${scope.accountId}:${scope.workspaceId}:$id")
+    }
     val coroutines = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -2692,6 +2697,16 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             LocalSessionFiles provides sessionFiles,
                             LocalTranscriptMediaHost provides transcriptMediaHost,
                             LocalMessageQuoter provides quoter.takeIf { context.session?.isTabClosed != true && !selectingForShare },
+                            LocalGenuiSendPrompt provides (
+                                if (canSend && !context.readOnly && context.session?.isTabClosed != true && !selectingForShare) {
+                                    { promptText: String ->
+                                        val trimmed = promptText.trim()
+                                        if (trimmed.isNotEmpty()) sendText(trimmed, emptyList(), emptyList())
+                                    }
+                                } else {
+                                    null
+                                }
+                            ),
                             LocalTranscriptSelection provides transcriptSelection,
                             LocalAnsweredPermissionIds provides decisionHolders.permissionGate.answeredRequestIds,
                             LocalOnPermissionAnswered provides { reqId ->
