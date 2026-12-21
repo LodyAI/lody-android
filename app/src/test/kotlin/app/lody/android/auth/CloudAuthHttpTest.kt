@@ -6,6 +6,31 @@ import org.junit.Assert.*
 import org.junit.Test
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class CloudAuthHttpTest {
+ @Test fun membershipRefreshMergesEncryptedOnlyRowsAndToleratesPartialOutage()=runTest {
+  val pins=WorkspaceModePins()
+  pins.observe("plain",WorkspaceContentMode.PLAINTEXT)
+  var unavailable=false
+  val api=CloudAuthHttp(pins) { path,_,body ->
+   when(path) {
+    "/api/auth/organization/list" -> HttpReply(200,"""[{"id":"plain","name":"Renamed","slug":"new","logo":"https://example.org/icon"}]""")
+    "/api/auth/convex/token" -> HttpReply(200,"""{"token":"test"}""")
+    else -> {
+     assertEquals("e2eeMembers:workspaces",JSONObject(body!!).getString("path"))
+     if(unavailable) HttpReply(503,"")
+     else HttpReply(200,"""{"status":"success","value":[{"id":"encrypted","name":"Secret","logo":"https://example.org/secret"}]}""")
+    }
+   }
+  }
+  val previous=listOf("plain","left").map { Workspace(it,"Old",contentMode=WorkspaceContentMode.PLAINTEXT) }
+  val rows=api.joinedWorkspaces(Credential("test"),previous)
+  assertEquals(listOf("plain","encrypted"),rows.map { it.id })
+  assertEquals("Renamed",rows.first().name)
+  assertEquals("new",rows.first().slug)
+  assertEquals(listOf("https://example.org/icon","https://example.org/secret"),rows.map { it.image })
+  assertEquals(WorkspaceContentMode.E2EE,pins.mode("encrypted"))
+  unavailable=true
+  assertEquals(rows,api.joinedWorkspaces(Credential("test"),rows))
+ }
  @Test fun legacyAdmissionIsCompatibleButNeverOverridesEncryptedOrPartialDescriptors()=runTest {
   val pins = WorkspaceModePins()
   pins.observe("secret", WorkspaceContentMode.E2EE)

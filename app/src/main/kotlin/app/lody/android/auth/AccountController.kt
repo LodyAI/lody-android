@@ -38,6 +38,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
     private val grantCacheMutex = Mutex()
     internal var browserStore: BrowserAuthStore? = null
     internal var grantCache: StreamsGrantCache? = null
+    internal var onEncryptedMembershipMissing: suspend (String) -> Unit = {}
     internal var onClearLocal: suspend () -> Unit = {}
     internal var onWorkspaceModeDegraded: suspend () -> Unit = {}
     internal var now: () -> Long = System::currentTimeMillis
@@ -99,6 +100,67 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
             accept(token)
         }.join()
     }
+    internal fun watchWorkspaces(
+        foreground: Flow<Boolean>,
+        changes: (Credential) -> Flow<Unit>,
+    ): Job = tasks.launch {
+        combine(foreground, state) { visible, auth ->
+            auth.account?.id?.takeIf { visible && auth.verified && !auth.busy }
+        }.distinctUntilChanged().collectLatest { userId ->
+            if (userId == null) return@collectLatest
+            val token = credential ?: return@collectLatest
+            changes(token)
+                .retryWhen { _, attempt ->
+                    if (attempt >= 3) false else {
+                        delay(1000L shl attempt.toInt())
+                        true
+                    }
+                }
+                .catch { emit(Unit) } // One foreground read if the subscription is unavailable.
+                .conflate()
+                .collect {
+                    // Retry only a failed invalidation. No timer runs while synchronized.
+                    for (attempt in 0..3) {
+                        if (attempt > 0) delay(1000L shl (attempt - 1))
+                        try {
+                            refreshMemberships(userId)
+                            break
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { /* Keep the last account until the next read. */ }
+                    }
+                }
+        }
+    }
+
+    private suspend fun refreshMemberships(userId: String) {
+        val captured = state.value.account?.takeIf { it.id == userId } ?: return
+        val token = credential ?: return
+        val identity = epoch
+        val rows = api.joinedWorkspaces(token, captured.workspaces)
+        currentCoroutineContext().ensureActive()
+        // A concurrent create, rename, leave or account switch wins over this read.
+        if (identity != epoch || credential !== token || state.value.account !== captured ||
+            !state.value.verified || rows == captured.workspaces) return
+        val updated = captured.copy(workspaces = rows)
+        val previousPlaintext = snapshot?.plaintextWorkspaceIds.orEmpty()
+        val ids = rows.mapTo(mutableSetOf()) { it.id }
+        mutable.value = state.value.copy(account = updated)
+        publishAuthSnapshot()
+        val degraded = (previousPlaintext - snapshot?.plaintextWorkspaceIds.orEmpty()).isNotEmpty()
+        val missing = captured.workspaces.filter { it.id !in ids }
+        // Once published, finish the local transition even if the app backgrounds.
+        withContext(NonCancellable) {
+            for (row in missing) {
+                if (identity != epoch) return@withContext
+                if (row.contentMode == WorkspaceContentMode.E2EE) cache { onEncryptedMembershipMissing(row.id) }
+            }
+            if (identity != epoch) return@withContext
+            if (missing.isNotEmpty()) clearCachedGrant()
+            if (degraded && identity == epoch) cache { onWorkspaceModeDegraded() }
+            if (identity == epoch && state.value.account === updated) cache { context?.saveAccount(updated) }
+        }
+    }
+
     fun refreshWorkspaceModes(): Job {
         modeRefresh?.takeIf { it.isActive }?.let { return it }
         val captured = state.value.account ?: return tasks.launch { }

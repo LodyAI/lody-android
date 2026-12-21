@@ -207,6 +207,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("dev.convex:android-convexmobile:0.9.0@aar") { isTransitive = true }
     implementation(libs.credentials)
     implementation(libs.credentials.play)
     implementation(libs.googleid)

@@ -79,6 +79,8 @@ interface CloudAuthApi {
     suspend fun requestReset(email: String) { throw AuthFailure("not_configured") }
     fun workspaceMode(workspaceId: String): WorkspaceContentMode? = null
     suspend fun workspaceModes(credential: Credential, workspaces: List<Workspace>): List<Workspace> = account(credential).workspaces
+    suspend fun joinedWorkspaces(credential: Credential, previous: List<Workspace>): List<Workspace> =
+        account(credential).workspaces
     suspend fun account(credential: Credential): Account
     suspend fun grant(credential: Credential, workspaceId: String): ShortLivedGrant
     suspend fun members(credential: Credential, workspaceId: String): List<WorkspaceMember> = throw AuthFailure("members_unavailable")
