@@ -5,7 +5,7 @@
   "path": "packages/cloud-runtime",
   "export": "git -C apps/mobile/ios archive ca8e33e145c9d2e442f9f1146bae8d47853deedb packages/cloud-runtime",
   "note": "Complete snapshot of the pinned iOS cloud-runtime package, excluding the Roost and E2EE authoring sources (vendor/upstream-roost, vendor/upstream-e2ee) and their generator scripts; the generated src/runtime/upstream-roost.js and upstream-e2ee.js are kept. SHA256.json records every mirrored file. Earlier entries retain the source-update history.",
-  "routePilot": "Only src/runtime/streams-routes.ts and streams-quality.ts mirrored from LodyAI/lody-ios@88bb0d35 (LodyAI/lody-ios#480), checked by SHA256.json.",
+  "routePilot": "Only src/runtime/streams-routes.ts and streams-quality.ts mirrored from LodyAI/lody-ios@85d67e3d (LodyAI/lody-ios#480), checked by SHA256.json.",
   "roostHistory": {
     "files": [
       "README.md",
