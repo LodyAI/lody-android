@@ -200,7 +200,7 @@
   "src/runtime/status-view.ts": "ee41dda558964cc3e78f6dffcd91603ee0996a7925ec8b9a57c882a87ed24e02",
   "src/runtime/streams-bucket.ts": "c2fd3762708d6c898b654b491138678ed51ad4f4fea3d73c9831cc777c6717cc",
   "src/runtime/streams-quality.ts": "1020b4a3641281afb82db203fe31d3fc37f6225a2eb8695bbf31be2ee69efd3f",
-  "src/runtime/streams-routes.ts": "6e748840affc69a8274e3e2657971f7a10b070af46bdf28aadc1689c5275a477",
+  "src/runtime/streams-routes.ts": "8252ab32c136fdce1ae99b2c4731d52541ecb3e44d136bde7a2f9e5102f9afbd",
   "src/runtime/today.ts": "d8c7d2365e0747ec3adb0ad0f8df6461f89602c2066606c330737bf13605d51b",
   "src/runtime/upstream-e2ee.d.ts": "6fb3d9736b53f90cd1b29e735b6ee620ece7bc94e37730b9b830a9518977618f",
   "src/runtime/upstream-e2ee.js": "34a450f33c9097d08a9078564f47ec537b0465ace32c562064c6bc29c5b63c9e",
