@@ -51,7 +51,7 @@ function shardOriginsFor(suffix) {
  * prompt-suggestions channels.
  */
 export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket,routes,managedGatewayFor}={}) {
- let config, active=true, routeScope;
+ let config, active=true, routeScope, latestGrant;
  const time=timeUrl ? new URL(timeUrl) : undefined;
  if(time && (time.protocol!=='https:' || time.username || time.password || time.search || time.hash || time.port || time.pathname!=='/api/time')) throw Error('network_denied');
  const requests=new Set(), waiters=new Set(), sockets=new Set();
@@ -67,15 +67,23 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket,ro
    routes.reset();
    if(gateway.pathname==='/' && managedGatewayFor(gateway.origin)===gateway.origin)
     routeScope={gateway:gateway.href,shards:value.shardHostSuffix==='streams-api-x.loro.dev' ? allowedOrigins : new Set()};
+   // On a cold start the grant can arrive before connect configures the scope.
+   if(routeScope && latestGrant) applyGrant(latestGrant);
   }
   // A socket authenticated for the previous scope never serves the next one.
   for(const socket of [...sockets]) socket.close(4000,'scope_changed');
  }
+ function applyGrant(value) {
+  routes.configure(routeScope.gateway,value.routeCandidates,value.expires,routeScope.shards,null);
+ }
  // As on iOS, each grant decides: route only while it lists `tokyo`; a grant without it withdraws.
+ // The latest grant is kept (with its original expiry) so a later configure still applies it.
  function grant(value) {
-  if(!routes || !routeScope) return;
-  if(!value) return routes.reset();
-  routes.configure(routeScope.gateway,value.routeCandidates,Date.now()+value.expiresIn*1000,routeScope.shards,null);
+  if(!routes) return;
+  latestGrant=value ? {routeCandidates:value.routeCandidates,expires:Date.now()+value.expiresIn*1000} : undefined;
+  if(!routeScope) return;
+  if(!latestGrant) return routes.reset();
+  applyGrant(latestGrant);
  }
  function allowed(request) {
   const url=new URL(request.url);

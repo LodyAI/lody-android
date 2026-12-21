@@ -512,3 +512,21 @@ test('each grant decides whether reads use the Tokyo relay',async(t)=>{
   assert.deepEqual(sent,[gatewayBaseUrl,tokyo,gatewayBaseUrl].map(origin=>origin+'/ds/lody/workspace:meta'));
  } finally { routes.reset(); }
 });
+
+test('a grant delivered before connect still decides the route once the scope is configured',async(t)=>{
+ const {StreamsRoutes,managedGatewayFor}=await import('../vendor/cloud-runtime/src/runtime/streams-routes.ts');
+ t.mock.method(Date,'now',()=>Date.UTC(2027,0,1));
+ const tokyo='https://tokyo-streams.lody.ai';
+ const gatewayBaseUrl=managedGatewayFor('https://write-a.streams-api-x.loro.dev');
+ const routes=new StreamsRoutes(async base=>base===tokyo?40:400);
+ const sent=[];
+ const access=createReadAccess(async request=>{sent.push(request.url);return new Response('ok');},undefined,{routes,managedGatewayFor});
+ try {
+  // Cold start: native refresh() hands the cached grant over before connect().
+  access.grant({token:'jwt',gatewayBaseUrl,expiresIn:600,routeCandidates:['tokyo']});
+  access.configure({workspaceId:'workspace',gatewayBaseUrl});
+  await routes.refresh();
+  await access.fetch(gatewayBaseUrl+'/ds/lody/workspace:meta');
+  assert.deepEqual(sent,[tokyo+'/ds/lody/workspace:meta']);
+ } finally { routes.reset(); }
+});
