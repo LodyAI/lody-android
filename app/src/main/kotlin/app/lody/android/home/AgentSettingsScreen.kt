@@ -831,12 +831,13 @@ private fun SetupRow(
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs)) {
             Text(setup.name, style = LodyTheme.typography.body, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            ProviderPill(
+            Text(
                 text = setupStatus(setup.status),
-                tone = when (setup.status) {
-                    "failed" -> ProviderBadgeTone.Destructive
-                    "awaiting-auth" -> ProviderBadgeTone.Warning
-                    else -> ProviderBadgeTone.Accent
+                style = LodyTheme.typography.caption,
+                color = when (setup.status) {
+                    "failed" -> colors.dangerDefault
+                    "awaiting-auth" -> colors.warningDefault
+                    else -> colors.accentFg
                 },
             )
         }

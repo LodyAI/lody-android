@@ -6,10 +6,11 @@ import android.os.LocaleList
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import app.lody.android.auth.Workspace
+import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.home.*
 import app.lody.android.runtime.*
@@ -28,7 +29,7 @@ class AgentSettingsProbeActivity : ComponentActivity() {
             )
         } else {
             listOf(
-                ProviderMachine("online", "Studio computer", "darwin", false, true, true),
+                ProviderMachine("online", "Studio computer", "darwin", false, true, true, supportsCodexProfiles = true),
                 ProviderMachine("other", "Second computer", "linux", false, true, true),
                 ProviderMachine("empty", "Empty computer", "linux", false, true, true),
                 ProviderMachine("readonly", "Shared computer", "linux", true, true, false),
@@ -179,12 +180,24 @@ class AgentSettingsProbeActivity : ComponentActivity() {
                 LocalContext provides localizedContext,
             ) {
                 LodyTheme(darkTheme = dark ?: androidx.compose.foundation.isSystemInDarkTheme()) {
-                    var agents by remember { mutableStateOf(intent.getBooleanExtra("agents", true)) }
-                    val home = ChatListUiState(accountName = "Alex Example", accountEmail = "alex@example.invalid", workspaceName = "Example workspace",
+                    val workspace = Workspace("workspace", "Example workspace", contentMode = WorkspaceContentMode.PLAINTEXT)
+                    val home = ChatListUiState(accountName = "Alex Example", accountEmail = "alex@example.invalid", workspaceName = workspace.name,
                         initial = "E", sync = HomeSyncState.Live, snapshot = usageSnapshot, userId = "fixture",
-                        placeholder = "", workspaces = emptyList(), workspaceId = "workspace")
-                    if (agents) AgentSettingsScreen(home, service, RuntimeScope("fixture", "workspace")) { agents = false }
-                    else SettingsHome(home, PaddingValues(), {}, { agents = true }, {}, {}, {}, {}, {}, {}, {}, {})
+                        placeholder = "", workspaces = listOf(workspace), workspaceId = workspace.id)
+                    var tab by remember { mutableStateOf(HomeTab.Settings) }
+                    var page by remember {
+                        mutableStateOf(if (intent.getBooleanExtra("agents", true)) SettingsPage.Agents else SettingsPage.Root)
+                    }
+                    ChatListScreen(
+                        state = home,
+                        onSelectWorkspace = {},
+                        onSignOut = {},
+                        onOpenChat = {},
+                        onNewChat = {},
+                        settingsDeps = SettingsDependencies(agentProviders = service),
+                        scope = RuntimeScope("fixture", workspace.id),
+                        hostMode = HomeListHostMode.Compact(tab, { tab = it }, page, { page = it }),
+                    )
                 }
             }
         }

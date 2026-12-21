@@ -326,6 +326,7 @@ internal fun ProviderSegmentedRow(
         Row(
             Modifier
                 .fillMaxWidth()
+                .height(IntrinsicSize.Min)
                 .clip(RoundedCornerShape(LodyRadius.md))
                 .background(colors.fillTertiary)
                 .padding(3.dp),
@@ -337,6 +338,7 @@ internal fun ProviderSegmentedRow(
                     Modifier
                         .weight(1f)
                         .heightIn(min = 34.dp)
+                        .fillMaxHeight()
                         .clip(RoundedCornerShape(LodyRadius.sm))
                         .background(if (selected) colors.bgRaised else Color.Transparent)
                         .clickable(enabled = enabled && !selected, role = Role.RadioButton) { onSelect(id) }

@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -29,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.util.Locale
 import kotlin.math.abs
 
@@ -39,7 +41,7 @@ class AgentSettingsLayoutTest {
     val composeRule = createComposeRule()
 
     private val scope = RuntimeScope("demo-user", "demo-workspace")
-    private val machine = ProviderMachine("machine-1", "MacBook Pro", "darwin", readOnly = false, online = true, supportsSetup = true)
+    private val machine = ProviderMachine("machine-1", "MacBook Pro", "darwin", readOnly = false, online = true, supportsSetup = true, supportsCodexProfiles = true)
     private val providers = listOf(
         AgentProvider("antigravity", machine.id, "Antigravity", "", "builtin", "antigravity", "", emptyList(), false),
         AgentProvider("claude", machine.id, "Claude", "", "builtin", "claude", "", emptyList(), false),
@@ -119,6 +121,26 @@ class AgentSettingsLayoutTest {
         var density = 1f
         renderAgentSettings(width = 240.dp, locale = Locale.US) { density = it }
         assertQuotaLayout(density = density, expectedQuotaDescription = "Show usage", expectTwoWindows = false)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun codexAccountChoicesShareOneHeightWhenMachineDefaultWraps() {
+        renderAgentSettings(width = 360.dp, locale = Locale.US) {}
+        composeRule.onNodeWithContentDescription("Add provider").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Codex").performClick()
+        composeRule.waitForIdle()
+
+        fun assertAligned() {
+            val choices = listOf("Machine default", "ChatGPT", "Custom API").map {
+                composeRule.onNodeWithText(it).fetchSemanticsNode().boundsInRoot
+            }
+            assertTrue("Account options must share their top and bottom edges: $choices",
+                choices.all { it.height > 0 && it.top == choices.first().top && it.bottom == choices.first().bottom })
+        }
+        assertAligned()
+        composeRule.onNodeWithText("Machine default").performClick()
+        assertAligned()
     }
 
     @Test fun tappingQuotaStripOpensUsageSheet() {
