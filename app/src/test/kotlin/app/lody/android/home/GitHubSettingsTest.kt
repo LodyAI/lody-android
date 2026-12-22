@@ -218,6 +218,11 @@ class GitHubSettingsTest {
             }
             is GitHostsAction.Test -> error("unused")
             is GitHostsAction.Remove -> { hosts.remove(action.instanceId); GitHostsOutcome(hosts = hosts.values.toList()) }
+            is GitHostsAction.MachinesOverview,
+            is GitHostsAction.ListRepos,
+            is GitHostsAction.ListGitHubPrs,
+            is GitHostsAction.ListGitLabMrs,
+            -> error("unused")
         }
     }
 

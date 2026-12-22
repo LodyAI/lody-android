@@ -166,6 +166,7 @@ fun CreateSessionScreen(
     onBack: () -> Unit,
     persistDraft: Boolean = false,
     initialPrompt: String? = null,
+    initialProjectId: String? = null,
     promptSeedKey: Int = 0,
     titleOverride: String? = null,
     headerContent: (@Composable () -> Unit)? = null,
@@ -222,7 +223,25 @@ fun CreateSessionScreen(
         visibility = projectVisibility,
     )
     // A cloud machine may be explicitly selected before the first catalog revision.
-    var target by remember(runtimeScope) { mutableStateOf(CreateSessionModel.initial(catalog)) }
+    var target by remember(runtimeScope, initialProjectId) {
+        val baseTarget = CreateSessionModel.initial(catalog)
+        val seeded = if (!initialProjectId.isNullOrBlank()) {
+            val matchedLocal = catalog.projects.firstOrNull { it.id == initialProjectId }
+            when {
+                matchedLocal != null -> baseTarget.copy(
+                    chat = false,
+                    projectId = matchedLocal.id,
+                    machineId = matchedLocal.machineId.takeIf { it.isNotEmpty() } ?: baseTarget.machineId,
+                )
+                initialProjectId.startsWith("github:") -> baseTarget.copy(
+                    chat = false,
+                    projectId = initialProjectId,
+                )
+                else -> baseTarget
+            }
+        } else baseTarget
+        mutableStateOf(seeded)
+    }
     val draftContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var userEditedPrompt by remember { mutableStateOf(false) }
     var prompt by rememberSaveable {

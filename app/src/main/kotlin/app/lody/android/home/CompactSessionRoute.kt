@@ -10,22 +10,32 @@ internal object CompactSessionRoute {
     const val E2EE_FLOW = "e2ee-flow"
     const val CREATE = "create"
     const val CREATE_WORKSPACE = "create-workspace"
+    const val PULL_REQUESTS = "pull-requests"
 
-    fun route(selectedId: String?, e2eeFlowOpen: Boolean, creatingSession: Boolean, creatingWorkspace: Boolean): String = when {
+    fun route(
+        selectedId: String?,
+        e2eeFlowOpen: Boolean,
+        creatingSession: Boolean,
+        creatingWorkspace: Boolean,
+        pullRequestsOpen: Boolean = false,
+    ): String = when {
         e2eeFlowOpen -> E2EE_FLOW
         selectedId != null -> selectedId
         creatingSession -> CREATE
         creatingWorkspace -> CREATE_WORKSPACE
+        pullRequestsOpen -> PULL_REQUESTS
         else -> HOME
     }
 
-    /** The page a back gesture reveals: an E2EE flow goes back to the open chat, everything else to Home. */
-    fun backTarget(route: String, selectedId: String?): String? = when (route) {
+    /** The page a back gesture reveals: an E2EE flow goes back to the open chat (or Pull Requests), chats opened from Pull Requests return to Pull Requests, and everything else returns to Home. */
+    fun backTarget(route: String, selectedId: String?, pullRequestsOpen: Boolean = false): String? = when (route) {
         HOME -> null
-        E2EE_FLOW -> selectedId ?: HOME
-        else -> HOME
+        E2EE_FLOW -> selectedId ?: if (pullRequestsOpen) PULL_REQUESTS else HOME
+        PULL_REQUESTS -> HOME
+        else -> if (pullRequestsOpen) PULL_REQUESTS else HOME
     }
 
     /** Leaving a page for the page under it animates as a pop. */
-    fun isPop(from: String, to: String): Boolean = to == HOME || from == E2EE_FLOW
+    fun isPop(from: String, to: String): Boolean =
+        to == HOME || from == E2EE_FLOW || (to == PULL_REQUESTS && from != HOME)
 }

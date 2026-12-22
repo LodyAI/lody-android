@@ -2192,12 +2192,23 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         else -> null
     }
     val reference = catalogView?.pr ?: link?.reference(context.session?.pullRequests.orEmpty())
-    if (reference != null) key(scope, reference.repository, reference.number) {
-        PullRequestSheet(
-            reference, catalogView, repository, scope, panelFor,
-            onCopied = { coroutines.launch { snackbar.showSnackbar(it) } },
-            onDismiss = { linkedPullRequest = null; actionBarPullRequest = null },
-        )
+    if (reference != null) {
+        if (reference.isGitLab) {
+            LaunchedEffect(reference.resolvedUrl) {
+                val target = app.lody.android.prs.PullRequestsOverviewModel.safeHttpUrl(reference.resolvedUrl)
+                if (target != null) runCatching { browser.openUri(target) }
+                linkedPullRequest = null
+                actionBarPullRequest = null
+            }
+        } else {
+            key(scope, reference.repository, reference.number) {
+                PullRequestSheet(
+                    reference, catalogView, repository, scope, panelFor,
+                    onCopied = { coroutines.launch { snackbar.showSnackbar(it) } },
+                    onDismiss = { linkedPullRequest = null; actionBarPullRequest = null },
+                )
+            }
+        }
     }
     // Remote previews. Device sessions and managed browser WebViews live in `application.previewCache`
     // so switching conversations keeps them alive until explicit Stop, eviction, or logout.

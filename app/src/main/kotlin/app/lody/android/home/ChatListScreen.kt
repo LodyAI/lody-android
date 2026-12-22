@@ -334,6 +334,8 @@ fun ChatListScreen(
     onE2eePairDevice: (app.lody.android.e2ee.pairing.E2eePairingRole) -> Unit = {},
     onE2eeReplaceCheckpoint: () -> Unit = {},
     onE2eeRetry: () -> Unit = {},
+    pullRequestsAttentionCount: Int = 0,
+    onOpenPullRequests: (() -> Unit)? = null,
 ) {
     val colors = LodyTheme.colors
     val sidebarHost = hostMode as? HomeListHostMode.RegularSidebar
@@ -915,6 +917,8 @@ fun ChatListScreen(
                                     onOpenMachines = { onDismiss(); machineFilterSheetOpen = true },
                                     onOpenOwners = { onDismiss(); ownerFilterSheetOpen = true },
                                     onClearFilters = clearAllFilters,
+                                    pullRequestsAttentionCount = pullRequestsAttentionCount,
+                                    onOpenPullRequests = onOpenPullRequests,
                                 )
                             } else {
                                 ScheduleViewMenu(expanded, onDismiss, showFinished) { showFinished = it }
@@ -1475,6 +1479,8 @@ internal fun ViewMenu(
     onOpenMachines: () -> Unit = {},
     onOpenOwners: () -> Unit = {},
     onClearFilters: () -> Unit = {},
+    pullRequestsAttentionCount: Int = 0,
+    onOpenPullRequests: (() -> Unit)? = null,
 ) {
     val showMachines = machineCandidates.size > 1
     val showOwners = ownerCandidates.size > 1
@@ -1493,6 +1499,16 @@ internal fun ViewMenu(
     }
 
     ViewMenuDropdown(expanded, onDismiss) {
+        if (onOpenPullRequests != null) {
+            MenuActionRow(
+                icon = LodyIcons.PullRequest,
+                label = stringResource(R.string.prs_title),
+                enabled = true,
+                badgeCount = pullRequestsAttentionCount,
+                onClick = { onDismiss(); onOpenPullRequests() },
+            )
+            MenuDivider()
+        }
         MenuHeading(stringResource(R.string.home_view_scope))
         ChoiceTiles(HomeScope.entries, if (selectedOwners.isNotEmpty()) HomeScope.Team else scope, { it.icon }, { stringResource(it.label) }, onSelectScope)
         if (showMachines || showOwners) {
@@ -1628,6 +1644,7 @@ private fun MenuActionRow(
     icon: ImageVector,
     label: String,
     enabled: Boolean,
+    badgeCount: Int = 0,
     onClick: () -> Unit,
 ) {
     val colors = LodyTheme.colors
@@ -1652,6 +1669,18 @@ private fun MenuActionRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (badgeCount > 0) {
+            Spacer(Modifier.width(LodySpacing.sm))
+            Text(
+                text = badgeCount.toString(),
+                style = LodyTheme.typography.caption,
+                color = colors.warningOnSubtle,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.warningSubtle)
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+            )
+        }
     }
 }
 
