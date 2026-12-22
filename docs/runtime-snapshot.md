@@ -337,8 +337,8 @@ document keeps `WebSocket` undefined and every request stays on HTTP. When on, c
 catalog and session reads, Machine RPC replies, read-only workspace presence and prompt
 suggestions, and appends
 (once the pooled socket is ready) use one `loro-ds-v1` socket, and `read-access.mjs`
-installs the only `WebSocket`: it connects solely to `wss://<grant origin>/ds/ws`, opens
-nothing while the runtime is inactive, closes its sockets on suspension and scope changes,
+installs the only `WebSocket`: it accepts only `wss://<grant origin>/ds/ws` (when an offered
+route is selected, `routes.webSocketFactory` opens it on that route's origin), opens nothing while the runtime is inactive, closes its sockets on suspension and scope changes,
 and decodes every client frame. Each frame passes exactly when its HTTP equivalent would:
 JOIN = GET, APPEND = POST (by stream or by its JOIN alias), `createIfNotFound` = PUT. The
 ephemeral JOINs of this workspace's `:meta` `presence` and `prompt-suggestions` channels are
