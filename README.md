@@ -57,12 +57,25 @@ and `app/build/outputs/bundle/release`. Neither command installs or publishes
 the app. The Rust client supports ordinary Code Collab v3 reads. WebView remains
 the default and switching to Rust still requires developer opt-in. Startup checks
 that switch before touching the library, so `liblody_mobile_uniffi.so` is loaded only
-once it is on. On a device where the library cannot load, such as one that is not
-arm64-v8a, the developer switch is shown off and disabled with a note.
+once it is on. If the library cannot load on a device, the developer switch is shown
+off and disabled with a note.
 
 Run `python3 verification/rust-sdk.py <archive>` to check both build types with
 a downloaded SDK. It inspects DEX and native libraries, then builds again without
 the SDK to catch stale classes. This leaves default outputs in place.
+
+### Encrypted Roost conversations
+
+In a build with the pinned SDK, enable Developer mode, the Rust runtime and Roost in
+Settings. Open an admitted encrypted workspace. New conversations and Tabs select
+Roost on machines advertising `sessionHistory >= 5` and `e2eeRoostStreams >= 1`.
+Other machines keep encrypted Loro for new conversations. Opening an existing
+conversation preserves its history backend regardless of the switch.
+
+The Rust client uses the configured backend tuple and a per-account directory under
+`noBackupFilesDir`. The workspace security pin, local unlock and matching ledger
+precede encrypted session access. Catalog and session updates arrive as runtime
+events. Outbox creates the session and sends its first turn as separate operations.
 
 ## System bars and keyboard
 

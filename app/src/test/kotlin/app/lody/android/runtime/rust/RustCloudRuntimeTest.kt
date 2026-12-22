@@ -14,12 +14,19 @@ import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
 import app.lody.android.notifications.SealedNotificationKeys
+import app.lody.android.runtime.CreateRequest
+import app.lody.android.runtime.RoostHistorySync
 import app.lody.android.runtime.RuntimeCommand
+import app.lody.android.runtime.RuntimeEvent
+import app.lody.android.runtime.SendTextRequest
 import app.lody.android.runtime.RuntimeErrorCategory
 import app.lody.android.runtime.RuntimeException as LodyRuntimeException
 import app.lody.android.runtime.RuntimePhase
 import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
@@ -185,11 +192,6 @@ class RustCloudRuntimeTest {
         runtime.trimMemory(8L * 1024 * 1024, 4)
         assertEquals(1, fakeNative.trimCalls)
 
-        // D3=3A: initial get_state + lockE2ee dispatches real `e2ee:lock` JSON command and marks workspace locked.
-        runtime.lockE2ee("ws-enc", "user_locked")
-        assertEquals(listOf("get_state" to "ws-enc", "lock" to "ws-enc"), fakeNative.e2eeActions.map { it.first to it.second })
-        assertEquals(E2eeWorkspaceStateKind.LOCKED, e2eeStore.state("ws-enc")?.kind)
-
         // execute() serializes schemaVersion=1 envelope and parses reply.
         val pong = runtime.execute(RuntimeCommand.Ping) as RuntimeResult.Pong
         assertTrue(pong.healthy)
@@ -206,13 +208,40 @@ class RustCloudRuntimeTest {
                 ),
             ),
         ) as RuntimeResult.Sent
-        assertEquals("sent", sent.state)
-        assertTrue(fakeNative.lastCommandJson!!.contains(""""schemaVersion":1"""))
+        assertEquals("uploaded", sent.state)
+        val wire = JSONObject(fakeNative.lastCommandJson!!).getJSONObject("command")
+        assertEquals("sendTurn", wire.getString("action"))
+        assertEquals("t1", wire.getJSONObject("payload").getString("id"))
+        assertEquals("ws-enc", wire.getJSONObject("payload").getString("workspaceId"))
+
+        val reading = async(start = CoroutineStart.UNDISPATCHED) { runtime.events.first().event }
+        fun session(seq: Long, workspace: String, anchor: String) {
+            val payload = JSONObject().put("sessionId", "s1").put("historyAnchorId", anchor)
+                .put("synced", true).put("session", """
+                    {"v":1,"entries":[],"status":"live","historySync":{"source":"streams","phase":"ready"}}
+                """.trimIndent())
+            val envelope = JSONObject().put("v", 1).put("kind", "event").put("method", "session")
+                .put("workspaceId", workspace).put("payload", payload)
+            fakeNative.listener!!.onClientEvent(MobileClientEvent(seq, 1, MobileClientEventKind.Runtime(envelope.toString())))
+        }
+        session(20, "another-workspace", "foreign")
+        session(21, "ws-enc", "frontier")
+        val snapshot = (reading.await() as RuntimeEvent.SessionUpdated).snapshot
+        assertEquals("frontier", snapshot.historyAnchorId)
+        assertEquals(RoostHistorySync.Phase.Ready, snapshot.historySync?.phase)
+
+        // Lock also fences the session RPC path even when a native status callback arrives late.
+        runtime.lockE2ee("ws-enc", "user_locked")
+        assertEquals("ws-enc", fakeNative.e2eeActions.last().second)
+        assertEquals(E2eeWorkspaceStateKind.LOCKED, e2eeStore.state("ws-enc")?.kind)
+
+        val blocked = runCatching { runtime.execute(RuntimeCommand.WatchSession("s1")) }.exceptionOrNull()
+        assertEquals("workspace_locked", (blocked as LodyRuntimeException).fault.code)
 
         // REVOKED event removes sealed notification keys using the pinned genesis hash.
         fakeNative.listener?.onClientEvent(
             MobileClientEvent(
-                seq = 2L,
+                seq = 22L,
                 timestampMs = 200L,
                 kind = MobileClientEventKind.E2ee(MobileE2eeState.PinRejected("ws-enc", "revoked:device_revoked")),
             ),
@@ -224,7 +253,82 @@ class RustCloudRuntimeTest {
         assertEquals(RuntimePhase.STOPPED, runtime.state.value.phase)
     }
 
-    private class FakeNativeClient : NativeLodyClient {
+    @Test
+    fun aLedgerForADifferentWorkspaceCannotOpenSessionTraffic() = runTest {
+        val pins = WorkspaceModePins(File(tempFolder.root, "pins.json"))
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
+        val store = E2eeSessionStore(pins)
+        val native = FakeNativeClient(ledgerWorkspace = "other-workspace")
+        val runtime = RustCloudRuntime(
+            scope = RuntimeScope("acct-1", "ws-enc"),
+            rustDataDir = tempFolder.newFolder("rust-repo"),
+            workspaceModePins = pins,
+            e2eeStore = store,
+            kekCustody = AndroidKeystoreKekCustody(
+                storageDir = tempFolder.newFolder("custody"), storageSuffix = "",
+                isUserUnlocked = { true }, keyBackend = InMemoryCustodyKeyBackend(),
+            ),
+            passkeyBridge = null, activityTracker = null, authTokenProvider = { null },
+            clientFactory = NativeLodyClientFactory { native },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        try {
+            val failure = runCatching { runtime.start() }.exceptionOrNull()
+            assertEquals("workspace_ledger_unverified", (failure as E2eeCommandFailure).code)
+            assertFalse(runtime.state.value.phase == RuntimePhase.READY)
+            assertEquals(E2eeWorkspaceStateKind.LOCKED, store.state("ws-enc")?.kind)
+            val read = runCatching { runtime.execute(RuntimeCommand.WatchSession("s1")) }.exceptionOrNull()
+            assertEquals("workspace_locked", (read as LodyRuntimeException).fault.code)
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    @Test
+    fun roostIsSelectedOnlyAtCreationAndMismatchedConfirmationsNeverAdvanceOutbox() {
+        val scope = RuntimeScope("user", "ws")
+        val request = CreateRequest(
+            "s", "turn", "project", "machine", "agent", "first turn", "main", true, null, null, null,
+        )
+        val create = RuntimeCommand.CreateSession(request)
+        fun wire(command: RuntimeCommand, prefer: Boolean) =
+            JSONObject(encodeRustRuntimeCommand(scope, command, prefer)).getJSONObject("command")
+        val enabled = wire(create, true)
+        assertEquals("runtime", enabled.getString("namespace"))
+        assertEquals("createSession", enabled.getString("action"))
+        val args = enabled.getJSONObject("payload")
+        assertTrue(args.getBoolean("preferRoost"))
+        assertTrue(args.getBoolean("useWorktree"))
+        assertEquals("user", args.getString("userId"))
+        assertFalse(args.has("text") || args.has("prompt"))
+        assertFalse(wire(create, false).getJSONObject("payload").getBoolean("preferRoost"))
+        val tab = wire(RuntimeCommand.CreateTab("s", "tab", "Title"), true).getJSONObject("payload")
+        assertEquals("s", tab.getString("parentSessionId"))
+        assertTrue(tab.getBoolean("preferRoost"))
+        val watch = wire(RuntimeCommand.WatchSession("s", historyAnchorId = "anchor"), false)
+        assertEquals("openSession", watch.getString("action"))
+        assertEquals("anchor", watch.getJSONObject("payload").getString("historyAnchorId"))
+        assertFalse(watch.getJSONObject("payload").has("preferRoost"))
+        fun result(command: RuntimeCommand, data: String) =
+            decodeRustRuntimeResult(command, """{"schemaVersion":1,"reply":{"kind":"json","data":$data}}""")
+        val accepted = result(create, """{"state":"created","session":{"id":"s","machineId":"machine"}}""") as RuntimeResult.Created
+        assertEquals("machine", accepted.value.session?.machineId)
+        val rejected = result(create, """{"state":"rejected","reason":"machine_not_ready"}""") as RuntimeResult.Created
+        assertEquals("machine_not_ready", rejected.value.reason)
+        val send = RuntimeCommand.SendText(SendTextRequest("s", "turn", "follow-up", "machine", "cli", "agent", guide = true))
+        assertTrue(wire(send, false).getJSONObject("payload").getBoolean("guide"))
+        for ((cmd, data) in listOf(
+            create to """{"state":"created","session":{"id":"other"}}""",
+            send to """{"state":"uploaded","id":"other-turn"}""",
+            send to """{"state":"accepted"}""",
+            send to "{}",
+        )) {
+            val error = runCatching { result(cmd, data) }.exceptionOrNull() as LodyRuntimeException
+            assertEquals("invalid_session_reply", error.fault.code)
+        }
+    }
+
+    private class FakeNativeClient(private val ledgerWorkspace: String = "ws-enc") : NativeLodyClient {
         var authBridge: MobileAuthBridge? = null
         var kekBridge: MobileKekCustodyBridge? = null
         var listener: MobileEventListener? = null
@@ -270,11 +374,15 @@ class RustCloudRuntimeTest {
                 val wsId = cmd.optString("workspace_id")
                 val payload = cmd.optJSONObject("payload") ?: org.json.JSONObject()
                 e2eeActions.add(Triple(action, wsId, payload))
+                if (action == "unlock" || action == "sync_ledger") {
+                    val workspace = if (action == "sync_ledger") ledgerWorkspace else wsId
+                    return """{"schemaVersion":1,"reply":{"kind":"json","data":{"workspaceId":"$workspace","genesisHash":"genesis-1","state":{"workspaceId":"$wsId","phase":"unlocked","genesisHash":"genesis-1"}}}}"""
+                }
                 if (action == "lock") {
                     return """{"schemaVersion":1,"reply":{"data":{"workspaceId":"$wsId","locked":true,"state":{"workspaceId":"$wsId","phase":"locked"}}}}"""
                 }
             }
-            return """{"schemaVersion":1,"reply":{"data":{"state":"sent"}}}"""
+            return """{"schemaVersion":1,"reply":{"kind":"json","data":{"state":"uploaded","id":"t1"}}}"""
         }
         override fun openExternalDoc(workspaceId: String, docId: String) = error("unused")
         override fun applyExternalDocUpdate(handleId: String, updateBytes: ByteArray) = Unit

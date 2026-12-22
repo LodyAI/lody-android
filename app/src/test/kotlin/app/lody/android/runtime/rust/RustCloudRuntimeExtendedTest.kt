@@ -47,7 +47,7 @@ class RustCloudRuntimeExtendedTest {
         val rustDir = tempFolder.newFolder("rust-repo")
         val custodyDir = tempFolder.newFolder("custody")
         val pins = WorkspaceModePins(File(tempFolder.root, "pins.json"))
-        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "aa".repeat(32))
         val e2eeStore = E2eeSessionStore(pins)
         val custody = AndroidKeystoreKekCustody(
             storageDir = custodyDir,
@@ -174,7 +174,7 @@ class RustCloudRuntimeExtendedTest {
         val rustDir = tempFolder.newFolder("rust-repo-fail")
         val custodyDir = tempFolder.newFolder("custody-fail")
         val pins = WorkspaceModePins(File(tempFolder.root, "pins-fail.json"))
-        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "aa".repeat(32))
         val e2eeStore = E2eeSessionStore(pins)
         val custody = AndroidKeystoreKekCustody(
             storageDir = custodyDir,
@@ -236,7 +236,7 @@ class RustCloudRuntimeExtendedTest {
         val rustDir = tempFolder.newFolder("rust-repo-invite-sec")
         val custodyDir = tempFolder.newFolder("custody-invite-sec")
         val pins = WorkspaceModePins(File(tempFolder.root, "pins-invite-sec.json"))
-        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "aa".repeat(32))
         val e2eeStore = E2eeSessionStore(pins)
         val custody = AndroidKeystoreKekCustody(
             storageDir = custodyDir,
@@ -312,7 +312,7 @@ class RustCloudRuntimeExtendedTest {
         val rustDir = tempFolder.newFolder("rust-repo-reject")
         val custodyDir = tempFolder.newFolder("custody-reject")
         val pins = WorkspaceModePins(File(tempFolder.root, "pins-reject.json"))
-        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "aa".repeat(32))
         val e2eeStore = E2eeSessionStore(pins)
         val custody = AndroidKeystoreKekCustody(
             storageDir = custodyDir,
@@ -351,7 +351,7 @@ class RustCloudRuntimeExtendedTest {
     fun machineOfferDeclineUsesOfferIdsAndFailsClosedWithoutThem() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val pins = WorkspaceModePins(File(tempFolder.root, "pins-machine.json"))
-        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "aa".repeat(32))
         val e2eeStore = E2eeSessionStore(pins)
         val custody = AndroidKeystoreKekCustody(
             storageDir = tempFolder.newFolder("custody-machine"),
@@ -443,7 +443,9 @@ class RustCloudRuntimeExtendedTest {
             val payload = cmd.optJSONObject("payload") ?: JSONObject()
             if (action != "get_state") seenPayloads.add(action to payload)
             val data = when (action) {
-                "get_state" -> JSONObject()
+                "sync_ledger" -> JSONObject().put("workspaceId", "ws-enc").put("genesisHash", "aa".repeat(32))
+                    .put("state", JSONObject().put("workspaceId", "ws-enc").put("phase", "unlocked"))
+                "unlock", "get_state" -> JSONObject()
                     .put("workspaceId", "ws-enc")
                     .put("phase", "unlocked")
                     .put("initialized", true)
