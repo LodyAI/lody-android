@@ -33,11 +33,16 @@ internal object RustRuntimePreferences {
     fun isExposureGateOpen(context: Context): Boolean =
         exposureEnabledOverride ?: (RoostPreferences.developer(context) && rustExposureEnabled(context))
 
+    /**
+     * The exposure gate is checked first, and `liblody_mobile_uniffi.so` is probed only behind it. A
+     * default argument would run `System.loadLibrary` on every cold start, even with the switch off.
+     */
     fun shouldUseRust(
         context: Context,
-        nativeAvailable: Boolean = UniFfiMobileClientFactory.isNativeLibraryAvailable(),
+        nativeAvailable: Boolean? = null,
         exposureGateOpen: Boolean = isExposureGateOpen(context),
-    ): Boolean = exposureGateOpen && nativeAvailable
+    ): Boolean = exposureGateOpen &&
+        (nativeAvailable ?: UniFfiMobileClientFactory.isNativeLibraryAvailable())
 
     @VisibleForTesting
     internal fun resetForTests() {

@@ -313,6 +313,10 @@ internal fun SettingsHome(
     var developer by remember { mutableStateOf(RoostPreferences.developer(context)) }
     var roost by remember { mutableStateOf(RoostPreferences.experiment(context)) }
     var rustExposure by remember { mutableStateOf(app.lody.android.runtime.rust.RustRuntimePreferences.rustExposureEnabled(context)) }
+    // Evaluated lazily, only once developer mode shows the switch, so ordinary sessions never load the library here.
+    val rustNativeAvailable = remember(developer) {
+        developer && app.lody.android.runtime.rust.UniFfiMobileClientFactory.isNativeLibraryAvailable()
+    }
     val currentWorkspace = state.workspaces.firstOrNull { it.id == state.workspaceId }
     val hasWorkspace = state.workspaceId != null && currentWorkspace != null
     val isEncrypted = currentWorkspace?.contentMode == WorkspaceContentMode.E2EE
@@ -389,13 +393,14 @@ internal fun SettingsHome(
                                 RoostPreferences.setExperiment(context, it)
                             })
                         })
-                    SettingsLine(stringResource(R.string.settings_rust_runtime), LodyIcons.Lock,
-                        subtitle = stringResource(R.string.settings_rust_runtime_hint), trailing = {
-                            LodySettingsSwitch(checked = rustExposure, onCheckedChange = {
-                                rustExposure = it
-                                app.lody.android.runtime.rust.RustRuntimePreferences.setRustExposureEnabled(context, it)
-                            })
-                        })
+                    RustRuntimeSettingsRow(
+                        nativeAvailable = rustNativeAvailable,
+                        checked = rustExposure,
+                        onCheckedChange = {
+                            rustExposure = it
+                            app.lody.android.runtime.rust.RustRuntimePreferences.setRustExposureEnabled(context, it)
+                        },
+                    )
                     SettingsLine(stringResource(R.string.settings_test_notification), LodyIcons.Bell,
                         subtitle = stringResource(R.string.settings_test_notification_hint), onClick = {
                             if (lodyNotificationsBlocked(context)) {

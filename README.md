@@ -55,7 +55,10 @@ Release uses the existing Gradle signing configuration. Without signing inputs,
 the APK and bundle are unsigned. Find them in `app/build/outputs/apk/release`
 and `app/build/outputs/bundle/release`. Neither command installs or publishes
 the app. The Rust client supports ordinary Code Collab v3 reads. WebView remains
-the default and switching to Rust still requires developer opt-in.
+the default and switching to Rust still requires developer opt-in. Startup checks
+that switch before touching the library, so `liblody_mobile_uniffi.so` is loaded only
+once it is on. On a device where the library cannot load, such as one that is not
+arm64-v8a, the developer switch is shown off and disabled with a note.
 
 Run `python3 verification/rust-sdk.py <archive>` to check both build types with
 a downloaded SDK. It inspects DEX and native libraries, then builds again without

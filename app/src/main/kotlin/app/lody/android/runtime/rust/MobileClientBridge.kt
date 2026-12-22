@@ -498,6 +498,11 @@ internal object UniFfiMobileClientFactory : NativeLodyClientFactory {
         return ReflectionUniFfiClient.create(config)
     }
 
+    /** True once `System.loadLibrary` has been attempted in this process, whatever its outcome. */
+    @VisibleForTesting
+    internal val nativeLibraryProbed: Boolean
+        get() = nativeLibLoaded != null
+
     @VisibleForTesting
     internal fun resetProbeForTests() {
         libraryLoadedOverride = null
