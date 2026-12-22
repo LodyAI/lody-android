@@ -2,7 +2,6 @@ package app.lody.android.chat
 
 import android.content.ContentResolver
 import android.content.Context
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
@@ -55,9 +54,11 @@ fun interface AttachmentUploader {
 /**
  * iOS `SessionAttachments.upload`, natively: bytes go straight to the fixed official API with the
  * account bearer; only the server's attachment blocks (`imageId` / `fileId` references) reach the
- * runtime and Streams. Images over 5 MiB or in other formats are re-encoded as JPEG (longest side
- * 2048); files up to 100 MiB upload whole, or in 16 MiB parts above that (aborted on failure).
- * Nothing is retried: a failed upload fails the send before any turn is written.
+ * runtime and Streams. Images pass through [SessionImagePreparation] (conservative lossless/passthru
+ * for screenshots, transparent, long, and animated images; moderate compression for ordinary photos;
+ * file fallback when an oversized image cannot stay lossless under 5 MiB); files up to 100 MiB
+ * upload whole, or in 16 MiB parts above that (aborted on failure). Nothing is retried: a failed
+ * upload fails the send before any turn is written.
  */
 internal class SessionAttachmentUploads(
     private val resolver: ContentResolver,
@@ -93,6 +94,33 @@ internal class SessionAttachmentUploads(
             throw AttachmentFailure("workspace_mode_unconfirmed")
     }
 
+    private fun validateAttachmentLimits(items: List<PendingAttachment>) {
+        if (items.size > 16 || items.count { it.image } > 8 || items.count { !it.image } > 8) {
+            throw AttachmentFailure("limit")
+        }
+    }
+
+    private suspend inline fun uploadItem(
+        item: PendingAttachment,
+        onImage: (SessionImagePreparation.PreparedImage) -> JSONObject,
+        onFile: (PendingAttachment) -> JSONObject,
+    ): JSONObject {
+        if (!item.image) return onFile(item)
+        return when (val outcome = SessionImagePreparation.prepare(resolver, item)) {
+            is SessionImagePreparation.Outcome.Image -> onImage(outcome.prepared)
+            is SessionImagePreparation.Outcome.FallbackToFile -> onFile(item)
+        }
+    }
+
+    private fun validateUploadedBlock(result: JSONObject, kind: String): JSONObject {
+        val block = result.optJSONObject(kind)
+        val id = block?.optString(if (kind == "image") "imageId" else "fileId").orEmpty()
+        if (block == null || block.optString("type") != kind || id.isEmpty() || block.opt("mimeType") !is String || block.optLong("sizeBytes") <= 0) {
+            throw AttachmentFailure("invalid_response")
+        }
+        return block
+    }
+
     private suspend fun uploadEncrypted(
         workspace: String,
         session: String,
@@ -100,57 +128,32 @@ internal class SessionAttachmentUploads(
         pins: app.lody.android.auth.WorkspaceModePins?,
         attachmentTokenProvider: suspend (forceRefresh: Boolean) -> String?,
     ): List<JSONObject> = withContext(Dispatchers.IO) {
-        if (items.size > 16 || items.count { it.image } > 8 || items.count { !it.image } > 8) {
-            throw AttachmentFailure("limit")
-        }
+        validateAttachmentLimits(items)
         items.map { item ->
             coroutineContext.ensureActive()
-            if (item.image) uploadEncryptedImage(workspace, session, item, pins, attachmentTokenProvider)
-            else uploadEncryptedFile(workspace, session, item, pins, attachmentTokenProvider)
+            uploadItem(
+                item = item,
+                onImage = { prepared -> uploadEncryptedImage(workspace, session, prepared, pins, attachmentTokenProvider) },
+                onFile = { fileItem -> uploadEncryptedFile(workspace, session, fileItem, pins, attachmentTokenProvider) },
+            )
         }
     }
 
     private suspend fun uploadEncryptedImage(
         workspace: String,
         session: String,
-        item: PendingAttachment,
+        prepared: SessionImagePreparation.PreparedImage,
         pins: app.lody.android.auth.WorkspaceModePins?,
         attachmentTokenProvider: suspend (forceRefresh: Boolean) -> String?,
     ): JSONObject {
-        var name = item.name
-        val type: String
-        var width: Int? = null
-        var height: Int? = null
-        val bytes: ByteArray
-        val directMime = directImageMime(item.mime, item.name)
-        if (directMime != null && item.size in 1..IMAGE_LIMIT) {
-            bytes = read(item.uri, IMAGE_LIMIT)
-            type = directMime
-        } else {
-            val bitmap = LocalAttachmentImages.decodeBitmap(resolver, item.uri, 2048)
-                ?: throw AttachmentFailure("image_read")
-            width = bitmap.width
-            height = bitmap.height
-            bytes = try {
-                ByteArrayOutputStream().use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
-                    out.toByteArray()
-                }
-            } finally {
-                bitmap.recycle()
-            }
-            type = "image/jpeg"
-            name = name.substringBeforeLast('.', name) + ".jpg"
-        }
-        if (bytes.isEmpty()) throw AttachmentFailure("empty")
-        if (bytes.size > IMAGE_LIMIT) throw AttachmentFailure("image_too_large")
+        val bytes = prepared.bytes
         val outcome = try {
             encryptedHttp.uploadEncryptedStream(
                 workspaceId = workspace,
                 sessionId = session,
                 kind = app.lody.android.e2ee.E2eeAttachmentManifest.Kind.IMAGE,
-                fileName = name,
-                mimeType = type,
+                fileName = prepared.fileName,
+                mimeType = prepared.mimeType,
                 sizeBytes = bytes.size.toLong(),
                 inputProvider = { bytes.inputStream() },
                 pins = pins,
@@ -163,14 +166,14 @@ internal class SessionAttachmentUploads(
         return JSONObject()
             .put("type", "image")
             .put("imageId", firstPartId)
-            .put("mimeType", type)
-            .put("fileName", name)
+            .put("mimeType", prepared.mimeType)
+            .put("fileName", prepared.fileName)
             .put("sizeBytes", outcome.manifest.sizeBytes)
             .put("transport", "r2")
             .put("encryption", outcome.manifest.toJson())
             .apply {
-                width?.let { put("width", it) }
-                height?.let { put("height", it) }
+                prepared.width?.let { put("width", it) }
+                prepared.height?.let { put("height", it) }
             }
     }
 
@@ -210,45 +213,38 @@ internal class SessionAttachmentUploads(
     }
 
     suspend fun upload(token: String, workspace: String, session: String, items: List<PendingAttachment>): List<JSONObject> = withContext(Dispatchers.IO) {
-        if (items.size > 16 || items.count { it.image } > 8 || items.count { !it.image } > 8) throw AttachmentFailure("limit")
+        validateAttachmentLimits(items)
+        val worker = app.lody.android.BackendEnvironment.worker
+        val wsSeg = segment(workspace)
         items.map { item ->
             coroutineContext.ensureActive()
-            val kind = if (item.image) "image" else "file"
-            val base = "${app.lody.android.BackendEnvironment.worker}/api/workspaces/${segment(workspace)}/session-${if (item.image) "images" else "files"}"
-            val result = if (item.image) uploadImage(token, base, session, item) else uploadFile(token, base, session, item)
-            val block = result.optJSONObject(kind)
-            val id = block?.optString(if (item.image) "imageId" else "fileId").orEmpty()
-            if (block == null || block.optString("type") != kind || id.isEmpty() || block.opt("mimeType") !is String || block.optLong("sizeBytes") <= 0) {
-                throw AttachmentFailure("invalid_response")
-            }
-            block
+            uploadItem(
+                item = item,
+                onImage = { prepared ->
+                    val result = uploadPreparedImage(token, "$worker/api/workspaces/$wsSeg/session-images", session, prepared)
+                    validateUploadedBlock(result, "image")
+                },
+                onFile = { fileItem ->
+                    val result = uploadFile(token, "$worker/api/workspaces/$wsSeg/session-files", session, fileItem)
+                    validateUploadedBlock(result, "file")
+                },
+            )
         }
     }
 
-    private suspend fun uploadImage(token: String, base: String, session: String, item: PendingAttachment): JSONObject {
-        var bytes: ByteArray
-        var name = item.name
-        var type: String
-        val directMime = directImageMime(item.mime, item.name)
-        if (directMime != null && item.size in 1..IMAGE_LIMIT) {
-            bytes = read(item.uri, IMAGE_LIMIT)
-            type = directMime
-        } else {
-            // Decode upright at most ~2048 px on the longest side, then JPEG 85 (iOS thumbnail path).
-            val bitmap = LocalAttachmentImages.decodeBitmap(resolver, item.uri, 2048) ?: throw AttachmentFailure("image_read")
-            bytes = try {
-                ByteArrayOutputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out); out.toByteArray() }
-            } finally {
-                bitmap.recycle()
-            }
-            type = "image/jpeg"
-            name = name.substringBeforeLast('.', name) + ".jpg"
-        }
-        if (bytes.isEmpty()) throw AttachmentFailure("empty")
-        if (bytes.size > IMAGE_LIMIT) throw AttachmentFailure("image_too_large")
+    private suspend fun uploadPreparedImage(
+        token: String,
+        base: String,
+        session: String,
+        prepared: SessionImagePreparation.PreparedImage,
+    ): JSONObject {
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("sessionId", session)
-            .addFormDataPart("file", name.replace(Regex("[\"\r\n]"), "_"), bytes.toRequestBody(type.toMediaType()))
+            .addFormDataPart(
+                "file",
+                prepared.fileName.replace(Regex("[\"\r\n]"), "_"),
+                prepared.bytes.toRequestBody(prepared.mimeType.toMediaType()),
+            )
             .build()
         return request(token, "POST", "$base/upload", body)
     }
@@ -348,24 +344,24 @@ internal class SessionAttachmentUploads(
         bytes
     }
 
-    /** Up to [limit] bytes (fewer only at the end of the stream); `readNBytes` needs API 33. */
-    private fun readUpTo(input: InputStream, limit: Int): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(1 shl 16)
-        while (out.size() < limit) {
-            val count = input.read(buffer, 0, minOf(buffer.size, limit - out.size()))
-            if (count < 0) break
-            out.write(buffer, 0, count)
-        }
-        return out.toByteArray()
-    }
-
     companion object {
         const val IMAGE_LIMIT = 5L * 1024 * 1024
         const val FILE_LIMIT = 100L * 1024 * 1024
         const val PART_SIZE = 16 * 1024 * 1024
         /** How long a picked picture's cache copy may wait for a send before startup pruning drops it. */
         const val IMPORT_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
+
+        /** Up to [limit] bytes (fewer only at the end of the stream); `readNBytes` needs API 33. */
+        internal fun readUpTo(input: InputStream, limit: Int): ByteArray {
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(1 shl 16)
+            while (out.size() < limit) {
+                val count = input.read(buffer, 0, minOf(buffer.size, limit - out.size()))
+                if (count < 0) break
+                out.write(buffer, 0, count)
+            }
+            return out.toByteArray()
+        }
 
         /** Web's composer limit: a file (or a video, which uploads as one) over 100 MB is refused when picked. */
         fun oversized(item: PendingAttachment): Boolean = !item.image && item.size > FILE_LIMIT

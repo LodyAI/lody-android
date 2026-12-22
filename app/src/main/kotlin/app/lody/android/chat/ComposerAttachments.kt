@@ -105,8 +105,8 @@ internal fun localAttachmentThumbKey(uri: Uri): String = "local-thumb:$uri"
 internal fun localAttachmentFullKey(uri: Uri): String = "local-full:$uri"
 
 /**
- * Cache-free helpers for local pending attachment images: upright EXIF decoding during upload
- * re-encoding (`SessionAttachmentUploads`) and raw byte reading for Copy/Share in
+ * Cache-free helpers for local pending attachment images: upright EXIF bounds & decoding during
+ * upload preparation (`SessionImagePreparation`) and raw byte reading for Copy/Share in
  * [PendingImageViewer]. UI thumbnails and full-screen display use Coil 3.
  */
 internal object LocalAttachmentImages {
@@ -170,10 +170,7 @@ internal object LocalAttachmentImages {
         } else {
             raw
         }
-        val orientation = resolver.openInputStream(uri)?.use {
-            runCatching { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
-                .getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-        } ?: ExifInterface.ORIENTATION_NORMAL
+        val orientation = readExifOrientation(resolver, uri)
         val degrees = exifRotationDegrees(orientation)
         val flip = exifFlipHorizontal(orientation)
         return if (degrees == 0f && !flip) {
@@ -186,6 +183,52 @@ internal object LocalAttachmentImages {
             Bitmap.createBitmap(scaled, 0, 0, scaled.width, scaled.height, matrix, true).also {
                 if (it !== scaled) scaled.recycle()
             }
+        }
+    }
+
+    @SuppressLint("ExifInterface")
+    internal fun readExifOrientation(resolver: ContentResolver, uri: Uri): Int =
+        resolver.openInputStream(uri)?.use {
+            runCatching {
+                ExifInterface(it).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        } ?: ExifInterface.ORIENTATION_NORMAL
+
+    internal fun exifSwapsAxes(orientation: Int): Boolean =
+        exifRotationDegrees(orientation).let { it == 90f || it == 270f }
+
+    /**
+     * Reads upright pixel dimensions after EXIF orientation without decoding full pixels.
+     * Falls back to `ImageDecoder` header inspection on API 28+ for formats `BitmapFactory`
+     * cannot decode (such as AVIF on API 31+).
+     */
+    internal fun measureUprightBounds(resolver: ContentResolver, uri: Uri): Pair<Int, Int>? {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching {
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        }
+        if (opts.outWidth > 0 && opts.outHeight > 0) {
+            val swapped = exifSwapsAxes(readExifOrientation(resolver, uri))
+            return if (swapped) opts.outHeight to opts.outWidth else opts.outWidth to opts.outHeight
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return try {
+            var measured: Pair<Int, Int>? = null
+            val source = ImageDecoder.createSource(resolver, uri)
+            val sample = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                if (info.size.width > 0 && info.size.height > 0) {
+                    measured = info.size.width to info.size.height
+                }
+                decoder.setTargetSize(1, 1)
+            }
+            sample.recycle()
+            measured
+        } catch (_: Throwable) {
+            null
         }
     }
 
