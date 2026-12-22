@@ -37,7 +37,7 @@ class RustRuntimeSettingsRowTest {
     fun `a device that can load the library gets a working switch with the usual hint`() {
         render(nativeAvailable = true, checked = false)
 
-        composeRule.onNodeWithText("Use the UniFFI Rust runtime", substring = true).assertExists()
+        composeRule.onNodeWithText("on the Rust engine", substring = true).assertExists()
         composeRule.onNode(isToggleable()).assertIsEnabled().assertIsOff().performClick()
         assertEquals(listOf(true), changes)
     }
@@ -48,7 +48,7 @@ class RustRuntimeSettingsRowTest {
         render(nativeAvailable = false, checked = true)
 
         composeRule.onNodeWithText("Not available on this device", substring = true).assertExists()
-        composeRule.onNodeWithText("Use the UniFFI Rust runtime", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("on the Rust engine", substring = true).assertDoesNotExist()
         composeRule.onNode(isToggleable()).assertIsNotEnabled().assertIsOff().performClick()
         assertEquals(emptyList<Boolean>(), changes)
     }

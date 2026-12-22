@@ -921,9 +921,9 @@
     <string name="settings_developer_mode">Режим разработчика</string>
     <string name="settings_roost_history">История Roost (бета)</string>
     <string name="settings_roost_history_hint">Новые диалоги используют Roost, если выбранный компьютер его поддерживает. Существующие диалоги сохраняют текущую историю.</string>
-    <string name="settings_rust_runtime">Нативная среда Rust (экспериментально)</string>
-    <string name="settings_rust_runtime_hint">Использовать среду UniFFI Rust для зашифрованных рабочих пространств после перезапуска.</string>
-    <string name="settings_rust_runtime_unavailable">Недоступно на этом устройстве: библиотеку Rust здесь нельзя загрузить.</string>
+    <string name="settings_rust_runtime">Использовать движок Rust (экспериментально)</string>
+    <string name="settings_rust_runtime_hint">Синхронизация, чаты и зашифрованные рабочие пространства работают на движке Rust. Вступает в силу после перезапуска приложения.</string>
+    <string name="settings_rust_runtime_unavailable">Недоступно на этом устройстве: движок Rust здесь нельзя загрузить.</string>
     <string name="settings_test_notification">Отправить тестовое уведомление</string>
     <string name="settings_test_notification_hint">Проверяет разрешение, канал, значок и действие при нажатии</string>
     <string name="settings_test_notification_blocked">Уведомления для Lody отключены. Включите их в системных настройках.</string>
