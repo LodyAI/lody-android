@@ -163,7 +163,7 @@ No service credentials persist in the app.
 Android 13+ asks notification permission once after verified sign-in. The `lody`
 channel handles direct FCM background alerts; foreground delivery uses the native
 service. The silent `lody_live_activity` channel (`IMPORTANCE_DEFAULT`, sound and
-vibration disabled) renders a custom dark `RemoteViews` Live Activity card matching
+vibration disabled) renders a custom light/dark `RemoteViews` Live Activity card matching
 iOS `LodyLiveActivityWidget` (Lody jellyfish header, glowing status dots, Agent
 badges, per-row conversation deep links, compact relative timestamps, inline Allow /
 Reject permission buttons, and swipeable completed summaries). Live Activities
@@ -172,7 +172,7 @@ accept direct FCM `data`-only messages (`type: "live_activity"`, `version: "1"`)
 foreground/background/killed states after verifying `recipientUserId` and
 `WorkspaceModePins` (E2EE workspaces fail closed), and post one-tap permission
 responses to `/api/live-activity/permission-response` with the BetterAuth Bearer
-session token. Settings › Preferences includes a Live updates toggle (enabled by
+session token. Settings › Preferences includes a Live Activities toggle (enabled by
 default). The backend FCM v1 alert payload contains both `notification: {title, body}` and
 `data` (including `route` and raw `recipientUserId`), plus Android
 priority `high`, TTL `300s`, channel ID `lody` and an event-derived notification
@@ -270,8 +270,8 @@ Sign in on `acp_auth_required` (the Settings provider sign-in sheet for the sess
 computer and Agent config, behind web's authentication gate); agent warnings and
 worktree scripts open their detail in place, a fork origin opens its source
 conversation, and unknown notices are hidden. See the [decision](../../../.agents/notes/implemented/feature/2026-11-11-mobile-proposal-cards.md). Files the Agent shares (`TurnItem.File`) show as
-never-folded `AgentFileCard`s with name, type and size; Android has no session-file
-download yet, so they do not open.
+never-folded `AgentFileCard`s with name, type and size, and open on tap
+(`chat/SessionFiles.kt`).
 The relation sheet groups each root and its contained Tabs on one horizontal row.
 Overflow scrolls horizontally without a scrollbar; edge fades appear only in
 directions with more content. Only opened-by conversations increase hierarchy
@@ -289,7 +289,7 @@ Chat links use Web Markdown’s subdued cyan palette. Live work status is text-o
 and an activity summary shimmers only when it is the final visible content of a
 working turn. Hidden thoughts/think tools and task/footer bookkeeping do not
 displace it; later visible prose does. Finished turn actions align with message
-text: Copy, Info and Fork, with 48 dp touch targets. The entire opened-chats family line toggles
+text: Copy, Info and Fork, with 48 dp touch targets. The opener's fold chevron toggles
 its children; the opener row opens the conversation.
 
 User messages collapse to six lines with Show more / Show less and offer Copy through a long-press menu, with Edit available only for
@@ -368,16 +368,16 @@ keeps the last bytes per account/workspace/session/path in process memory (never
 disk), so reopening the same path paints the cached picture immediately while a
 background re-read compares the bytes and swaps in a changed file; a swap shows a
 1.5 s "Updated" badge in the sheet header. Logout, account
-switch and workspace degradation clear it with the shared image caches. Other files
-are listed but not opened in this first version. Both commands are reads, routed
+switch and workspace degradation clear it with the shared image caches. The
+[transcript rules](docs/rules/transcript-markdown.md) list the other previews. Both commands are reads, routed
 through the existing contract bridge, and never retried automatically.
 `ProjectFilesTest` covers the path rules; `ProjectImageCacheTest` covers the cache
 and the Coil byte decode/memory key.
 
 ## Schedules
 
-The native Schedules tab shows flat rows grouped by Attention, Active, Paused and
-Ended, filtered by search. It restores the last successful list from an atomic
+The native Schedules tab shows flat rows grouped into Scheduled tasks and Scheduled
+messages, each ordered by state (attention, active, paused, ended) and filtered by search. It restores the last successful list from an atomic
 display cache scoped to the account and workspace before refreshing. Failed live
 reads retain that display. The cache retains at most eight 8 MiB snapshots, prunes
 removed workspace access and clears with account data at logout or account change.
@@ -397,9 +397,8 @@ write retry identity handling are unchanged. Open last chat uses Home navigation
 
 ## Settings
 
-Settings Home mirrors iOS flat groups with account/workspace controls, preferences,
-Agent settings, Agent Roles, prompt shortcuts, Git integrations, Projects, Members, AI Usage, About (with Open Source Licenses) and sign-out. There is no Machines, Published shares or
-Agent conversation sync destination, and archived chats live behind the Chats view menu's Archived switch.
+The [Settings rules](docs/rules/settings.md) list the sections and rows. There is no Published shares
+destination, and archived chats live behind the Chats view menu's Archived switch.
 
 ### Project groups
 
@@ -429,7 +428,7 @@ but does not create or edit them yet.
   Project group scope (`SessionInfoBarTest`).
 
 Preferences follows iOS: a General group whose language and notifications open the
-system pages for this app, then Chat Behavior with the queued-message behaviour
+system pages for this app, with the Live Activities and usage-sharing switches, then Chat Behavior with the queued-message behaviour
 (`AppPreferences`). Steer applies only when
 the conversation's agent advertises `steer`; otherwise a message sent while it works
 queues. Android has no alternate app icon, so there is no Appearance group.
@@ -482,15 +481,8 @@ phone does not edit, because the computer drops omitted ones. Tokens are write-o
 never stored, cleared when the editor closes; an empty field keeps the saved token. The
 computer's own refusal (`error`) is shown as written; runtime codes (`failure`) are translated.
 
-Agent settings select one machine above its provider list (online and own machines
-first); the top bar's "+" adds a provider to it, and the last list shows from process
-memory while refreshing. Deletions leave the list at once and return on failure. The
-editor is a list of tappable label/value rows (header, Basics, Command, Account,
-Conversation defaults, Environment variables, Delete) whose values are edited in bottom
-sheets and persisted by Save. It supports catalog entries and presets, names and prompts,
-custom commands, write-only environment changes, endpoints, Codex profiles and
-capability-derived title options. Descriptions, runtime paths and Pi extension
-selections are not shown but are sent back unchanged. Stored credential values are never returned to forms; omitting an
+The [Settings rules](docs/rules/settings.md) describe the AI Providers page and its
+editor. Deletions leave the list at once and return on failure. Stored credential values are never returned to forms; omitting an
 environment key preserves it, explicit removal sends null, and an empty replacement
 saves an empty string. Detail revisions fence advanced edits against concurrent changes.
 
@@ -516,8 +508,8 @@ quota sheet with every window, its reset time and Refresh usage. Absent usage st
 
 The native adapter uses canonical `agentProviders`, `agentProviderDetail`,
 `agentProviderProbe`, `agentProviderAuth` and `agentProviderOperation` with verified
-native identity. The reviewed runtime snapshot is fixed at
-`041760cfd7982cf3b7298b37cf0e668b180a216f` with matching provenance and hashes.
+native identity. The reviewed runtime snapshot is pinned in
+[PROVENANCE.json](runtime/vendor/PROVENANCE.json).
 Native compilation and synthetic acceptance do not establish cloud integration.
 
 `ANDROID_SERIAL=<disposable-emulator> python3 verification/agent-settings.py` runs
@@ -560,7 +552,7 @@ See [phase-2 architecture](docs/phase-2-architecture.md) for account, credential
 
 ### Catalog cache foundation
 
-The debug cloud probe now restores the saved workspace and catalog projection before online synchronization. Cached account context is explicitly unverified and cannot request grants. A failed cloud connection retains cached display. Network validation while foregrounded retries an unavailable read lease. See [cache architecture](docs/catalog-cache.md) and [scope](docs/phase-3-cache.md). Native conversations build on this cached catalog projection.
+The debug cloud probe now restores the saved workspace and catalog projection before online synchronization. Cached account context is explicitly unverified and cannot request grants. A failed cloud connection retains cached display. Network validation while foregrounded retries an unavailable read lease. See [cache architecture](docs/catalog-cache.md). Native conversations build on this cached catalog projection.
 
 Local screenshots, recordings and raw verification reports are excluded from Git. Checked-in verification summaries distinguish deterministic tests from real-cloud acceptance and remaining checks.
 

@@ -18,7 +18,7 @@ Read before any change under `apps/mobile/android`. These rules bind every calle
 
 - Verify scaffold changes with `./gradlew :app:assembleDebug :app:lintDebug`. Add behavioral tests when implementing behavior; do not report NO-SOURCE tasks as passing tests.
 
-- Keep one app module and manual construction while these boundaries remain small. JSON belongs in adapters; do not introduce a second Streams client in native code or a dependency-injection framework for this probe.
+- Keep one app module and manual construction while these boundaries remain small. JSON belongs in adapters; do not introduce a dependency-injection framework. The default runtime is the WebView one. `RustCloudRuntime` is the only native Streams client: it runs only with Developer mode, its explicit opt-in and the packaged native library. Do not add another.
 
 - UI uses the shared mobile design system in `app/src/main/kotlin/app/lody/android/designsystem` (sources and font resources are owned by the app): `LodyTheme`, semantic tokens, Inter, Lucide `LodyIcons`. Do not hard-code colors, sizes or fonts in screens.
 

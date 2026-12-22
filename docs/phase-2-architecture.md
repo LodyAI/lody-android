@@ -1,13 +1,13 @@
 # Phase 2 implementation
 
-The app stays in one Gradle module. Construction is explicit in LodyApplication. No database, Retrofit, serialization plugin, dependency-injection framework or second native Streams stack was introduced. Native HTTP uses pinned OkHttp 5.2.1; existing org.json stays inside wire adapters. Shared browser dependencies pin patched Zod 4.6.7.
+The app stays in one Gradle module. Construction is explicit in LodyApplication. No Retrofit, serialization plugin, dependency-injection framework or second native Streams stack was introduced. Native HTTP uses pinned OkHttp 5.2.1; existing org.json stays inside wire adapters. Shared browser dependencies pin patched Zod 4.6.7.
 
 ```text
 CloudProbeActivity → AccountController → CloudAuthApi → fixed-origin native HTTP
                          ↓
                   CredentialStore → Android Keystore key + private ciphertext
 
-CloudProbeActivity → CloudProbeController → RuntimeOwner(account/workspace)
+CloudProbeActivity → CatalogRepository → RuntimeOwner(account/workspace)
                          ↓                       ↓
                   account-bound grant     ReadOnlyCloudRuntime
                                                  ↓
@@ -22,9 +22,9 @@ Credentials are AES-GCM encrypted with a non-exportable Android Keystore key and
 
 Native auth uses the build-configured CONVEX_SITE_URL (backend.lody.ai by default), standard Better Auth email/Google endpoints and a one-shot PKCE handoff for browser providers, no redirects/cookies/cache/logging, a one-MiB response limit and cancellation of the underlying HTTP call. Custom Tabs start only at the build-configured backend provider route. See [native auth](native-auth.md). Workspace grants are native-owned, short-lived values; only those enter WebView.
 
-The cloud document is bundled locally at the existing secure origin. Its CSP contains the validated grant's exact gateway origin. Native interception and the fetch adapter both restrict requests to the chosen workspace's meta/machine catalog paths. Writes, RPC paths, other workspaces, remote scripts, external navigation and redirects are refused. CORS preflight is allowed only for the same admitted stream paths. Fetch omits cookies, limits response bodies, and aborts owned reads on background; queued reads wait for foreground.
+The cloud document is bundled locally at the existing secure origin. Its CSP contains the validated grant's exact gateway origin. Native interception and the fetch adapter both restrict requests to the chosen workspace ([permitted requests](rules/auth-network.md)). Other workspaces, remote scripts, external navigation and redirects are refused. CORS preflight is allowed only for the same admitted stream paths. Fetch omits cookies, limits response bodies, and aborts owned reads on background; queued reads wait for foreground.
 
-The unchanged shared runtime starts with no user identity and presence disabled, which suppresses its otherwise implicit git-state Machine RPC. The adapter exposes connect/grant and the existing control methods; it does not expose sends. A renewed official grant with a different validated origin causes owner replacement and a new exact permission, rather than broadening the old view's access.
+A renewed official grant with a different validated origin causes owner replacement and a new exact permission, rather than broadening the old view's access.
 
 Grant acquisition is coalesced and fenced by WebView generation. Native cancellable retry with capped backoff handles failures even before JS starts its read loop. Lifecycle suspension, replacement, logout and account changes cancel pending grant work. Live status comes only from shared-runtime synced events; heartbeat readiness alone is not cloud synchronization. The probe keeps counts, not a second catalog replica or durable cache.
 
@@ -34,6 +34,4 @@ Deterministic JS/JVM/device tests cover protocol boundaries, account cancellatio
 
 ## Deferred review notes
 
-- Preserve the initial grant's receipt deadline before first delivery; currently an aged token is recovered through the shared read loop's server-rejection/regrant path.
 - Refine AuthFailure-to-RuntimeFault category mapping; currently provider errors use AUTH even for network failures. Error codes remain distinct and retry behavior uses those codes.
-- Full catalog persistence, product navigation and sends remain later stages.

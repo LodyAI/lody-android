@@ -16,7 +16,7 @@ Compose screens → RuntimeOwner (Application, account/workspace lease)
                  Android bridge protocol 2 → bundled cloud-runtime → WASM
 ```
 
-- `runtime/vendor/cloud-runtime`: source snapshot with documented patches. See the origin commit and license in `runtime/vendor/PROVENANCE.json`. There is no import or build dependency on the iOS checkout.
+- `runtime/vendor/cloud-runtime`: unchanged source snapshot. See the origin commit and license in `runtime/vendor/PROVENANCE.json`. There is no import or build dependency on the iOS checkout.
 - `runtime/src/dispatch.mjs`: adapter around existing command names, with request/reply correlation and an explicit allowlist. Unknown names, including inherited properties and writes, are refused.
 - `runtime/src/main.mjs`: core compatibility entry. Preserves the upstream `webkit.messageHandlers.dataRuntime` message shape through a thin Android shim.
 - `runtime/src/network.mjs`: authenticated runtime entry with workspace commands, subscriptions and incremental catalog delivery.
@@ -31,7 +31,7 @@ The network runtime feeds typed catalog updates and synchronization confirmation
 ## Native ownership and failure semantics
 
 - Exact local document served through WebViewAssetLoader at `https://lody.ai/android-runtime/…`; no remote document load. This preserves the official origin for a later CORS investigation, but does not prove cloud CORS works.
-- Network access denied by request interception and CSP (`connect-src 'none'`); no INTERNET permission in this offline app. Missing local resources fail closed.
+- The offline diagnostics runtime denies network access by request interception and CSP (`connect-src 'none'`). Missing local resources fail closed.
 - Origin-scoped `addWebMessageListener`, main-frame check, owning WebView identity and generation fencing. Unsupported WebView bridge capability fails explicitly.
 - Main-thread WebView calls; a native Handler uses monotonic time. Startup deadline 20s; heartbeat deadline 8s; three automatic restarts per rolling 60s, matching Swift RuntimeHealth.
 - Background suspends the watchdog, cancels pending requests and retains the WebView. Foreground resets the deadline and resumes. No background service or keepalive.
@@ -49,8 +49,4 @@ The device suite exercises bundled production initialization, real WASM snapshot
 
 These checks do **not** validate server CORS, device login, Streams HTTP transport, reconnect cursor behavior, persistence, real catalog/session data, write ordering across durable Android storage, OEM WebViews, or Android 8 minimum-device behavior. Those need separate integration stages and a wider device matrix.
 
-## Dependency audit follow-up
-
-`npm audit` reported GHSA-mrhx-c7xc-m3w5 against the upstream pinned `zod@3.25.76` (high severity; oversized constrained collections can exhaust memory). The published fix is a major version upgrade. This snapshot retains iOS compatibility for the network-disabled probe. Audit/migrate the shared runtime before enabling untrusted cloud payloads; do not blindly run `npm audit fix --force`.
-
-Snapshot update and audit procedures: [runtime-snapshot.md](runtime-snapshot.md). Phase-1 acceptance scope: [phase-1-runtime.md](phase-1-runtime.md).
+Snapshot update and audit procedures: [runtime-snapshot.md](runtime-snapshot.md).

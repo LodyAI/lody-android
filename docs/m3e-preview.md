@@ -16,7 +16,7 @@ interaction entry points. Do not redesign screens during component replacement.
   sheets, creation, conversation, message actions, task navigation and dialogs.
 - Custom sign-in, send/stop, new-chat and PR action buttons use the native controls
   in their original containers. `LodyLoadingIndicator` renders the custom size-adaptive
-  jellyfish indicator in the old bounds. Worktree selection uses a native Checkbox with one toggle target.
+  jellyfish indicator in the old bounds.
 - Run configuration still has label/value rows with options expanding in place.
   The floating home bar, transcript, context capsules, custom disclosure rows and
   composer keep their existing layout. Foundation text editing, long-press actions,

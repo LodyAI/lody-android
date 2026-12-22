@@ -1,6 +1,6 @@
 # Catalog cache and recovery
 
-The first phase-3 slice keeps one app module and adds no library dependencies. Product navigation and message history are a later slice. The current debug cloud screen demonstrates cached state and recovery.
+The catalog cache keeps one app module and adds no library dependencies.
 
 ```text
 AccountController ── AccountContextStore

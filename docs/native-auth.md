@@ -19,7 +19,7 @@ completion endpoint. This auxiliary HTTPS reset page is intentional and distinct
 from the prohibited Web login flow. OAuth callbacks remain safe to redeem only
 with the locally held PKCE verifier; that contract is unchanged.
 
-Errors are mapped to English/Simplified Chinese resources; raw server messages
+Errors are mapped to localized resources; raw server messages
 are never displayed or logged.
 
 ## Sign-in page
