@@ -39,7 +39,7 @@ class AboutLicensesTest {
     fun groupsFirstPartyThenAlphabeticalWithScopedPackagesAndHashLast() {
         val entries = listOf(
             LicenseEntry("1", "Lody Cloud Runtime", null, "AGPL-3.0-only", null, "a", firstParty = true),
-            LicenseEntry("2", "@loro-dev/roost", "0.4.0", "MIT", null, "b"),
+            LicenseEntry("2", "@loro-dev/roost", "0.5.0", "MIT", null, "b"),
             LicenseEntry("3", "99-util", "1.0.0", "ISC", null, "c"),
             LicenseEntry("4", "Inter", null, "OFL-1.1", null, "d"),
         )

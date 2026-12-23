@@ -79,10 +79,10 @@ internal object AboutLicenses {
         LicenseEntry(
             id = "vendor:@loro-dev/roost",
             name = "@loro-dev/roost",
-            version = "0.4.0",
+            version = "0.5.0",
             license = "MIT",
             url = "https://github.com/loro-dev/roost",
-            assetPath = "runtime/licenses/loro-dev-roost-0.4.0-LICENSE.txt",
+            assetPath = "runtime/licenses/loro-dev-roost-0.5.0-LICENSE.txt",
         ),
         LicenseEntry(
             id = "vendor:@noble/curves",

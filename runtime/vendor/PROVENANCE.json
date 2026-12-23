@@ -1388,5 +1388,17 @@
       "src/runtime/upstream-e2ee.js"
     ],
     "note": "Mirrors companion lody-ios cloud-runtime changes verbatim: machine/git-host-control v3 actions (list-github-prs E2EE owner-only, list-gitlab-mrs, list-repos), GitLab MR URL parsing and project remoteRepo projection, and regenerated upstream-e2ee.js from LodyAI/Lody main. Dependencies and licenses are unchanged."
+  },
+  "roost050UnsignedOwners": {
+    "source": "LodyAI/lody-ios@9e3c38cfdbf8663d88127f9695050c784212114e",
+    "files": [
+      "README.md",
+      "licenses/loro-dev-roost-0.5.0-LICENSE.txt",
+      "package.json",
+      "src/runtime/upstream-roost-history.ts",
+      "src/runtime/upstream-roost.d.ts",
+      "src/runtime/upstream-roost.js"
+    ],
+    "note": "Upgrades the bundled @loro-dev/roost to 0.5.0, which reads wire v1 and v2 and writes v2 (LodyAI/Lody#5069). The Roost browser module, its types and its license are verbatim; the other files change only the version they name. The module also accepts an optional webSocketFactory, which Android leaves unset because its network document already routes WebSocket. Progress saved by 0.4.0 is ignored, so each Roost history is downloaded once more."
   }
 }

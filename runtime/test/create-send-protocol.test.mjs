@@ -664,7 +664,7 @@ test('Android Roost waits for control-stream recovery even after :sh: history ca
   assert.equal(latest.controlReady, true);
 });
 
-test('Android Roost 0.4.0 writes user turns directly to :sh:, marks dispatch, and refuses v4 daemons', async () => {
+test('Android Roost 0.5.0 writes user turns directly to :sh:, marks dispatch, and refuses v4 daemons', async () => {
   const roostServer = createMockRoostStreamsServer();
   roostServer.markExists();
   const f = await fixture({
@@ -710,7 +710,7 @@ test('Android Roost 0.4.0 writes user turns directly to :sh:, marks dispatch, an
   }
 });
 
-test('Android Roost 0.4.0 RetryPendingInput repairs missing dispatch pointer without overwriting newer turns', async () => {
+test('Android Roost 0.5.0 RetryPendingInput repairs missing dispatch pointer without overwriting newer turns', async () => {
   const roostServer = createMockRoostStreamsServer();
   roostServer.markExists();
   const f = await fixture({
@@ -786,7 +786,7 @@ test('Android Roost 0.4.0 RetryPendingInput repairs missing dispatch pointer wit
   }
 });
 
-test('Android Roost 0.4.0 surfaces 403 space_read_only as workspace_read_only and latches writeBlocked', async () => {
+test('Android Roost 0.5.0 surfaces 403 space_read_only as workspace_read_only and latches writeBlocked', async () => {
   const roostServer = createMockRoostStreamsServer();
   roostServer.markExists();
   roostServer.setReadOnlyPosts(true);

@@ -82,7 +82,7 @@ internal class StreamAccess(val workspaceId: String, gateway: String, rawShardHo
             // Today daily notes: one Loro doc per member per day (`{workspace}:td:{encodedUserId}:{YYYY-MM-DD}`).
             stream.matches(Regex("$workspace:td:[^:/]{1,512}:\\d{4}-\\d{2}-\\d{2}")) -> read || method in setOf("PUT", "POST")
             stream.matches(Regex("$workspace:s:$id")) -> read || method in setOf("PUT", "POST")
-            // Roost 0.4.0 bidirectional session history stream (`{workspaceId}:sh:{sessionId}`, no /bootstrap).
+            // Roost 0.5.0 bidirectional session history stream (`{workspaceId}:sh:{sessionId}`, no /bootstrap).
             isRoostHistory -> read || method in setOf("PUT", "POST")
             stream.matches(Regex("$workspace:rpc:req:$id")) -> method in setOf("POST", "OPTIONS")
             stream.matches(Regex("$workspace:rpc:res:$id:$id")) -> read || method == "PUT"

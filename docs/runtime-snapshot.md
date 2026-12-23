@@ -33,7 +33,7 @@ For an intentional update:
 3. Replace the snapshot only after reviewing the diff; update PROVENANCE and SHA256 together. Generate hashes with the exported `hashes()` function in `runtime/snapshot.mjs`, directed at the reviewed source directory. No build regenerates the manifest automatically.
 4. Run snapshot verification, `npm ci`, JS tests, asset build, JVM and Android bridge tests. Update `runtime/contract/fixtures.json` only for an intentional contract change. Capture actual WebView/WASM results and verify release assets contain no diagnostics.
 
-Roost 0.4.0 sessions sync bidirectionally over Loro Streams on
+Roost 0.5.0 sessions sync bidirectionally over Loro Streams on
 `{workspaceId}:sh:{sessionId}` in bucket `lody`, reusing the workspace Streams
 grant and pooled workspace WebSocket connection (`workspaceSocketPoolKey`) with
 no `historyToken` broker or `lody-rh` bucket. The session envelope carries
@@ -100,6 +100,10 @@ The production lockfile remains pinned. Phase 1 reported Zod advisory **GHSA-mrh
 
 The Roost 0.4.0 update in `PROVENANCE.json` records the upstream bidirectional
 replica packaged in `src/runtime/upstream-roost.js` (`@loro-dev/roost@0.4.0`).
+The `roost050UnsignedOwners` entry upgrades that module to `@loro-dev/roost@0.5.0`,
+which reads wire v1 and v2 and writes v2. The stored device seed only derives the
+public owner ID. Each Roost history is downloaded once more after the upgrade,
+because 0.4.0 skipped v2 frames while advancing its cursor.
 With Developer Mode and the Roost History beta preference enabled, new
 conversations and Tabs use Roost on compatible owners (`sessionHistory >= 5`)
 and Loro on other owners. Session metadata stores the choice.

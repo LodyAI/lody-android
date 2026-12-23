@@ -77,7 +77,7 @@ test('workspace session reads are allowed while other workspaces and deletes are
  await assert.rejects(access.fetch('https://streams.example.org/ds/lody/workspace%3As%3Asession-1',{method:'DELETE',body:'write'}),/network_denied/);
 });
 
-test('Roost 0.4.0 :sh: streams allow bidirectional CRUD without /bootstrap, DELETE, lody-rh, or lody-ec',async()=>{
+test('Roost 0.5.0 :sh: streams allow bidirectional CRUD without /bootstrap, DELETE, lody-rh, or lody-ec',async()=>{
  const access=createReadAccess(async()=>new Response('roost history'));
  access.configure({gatewayBaseUrl:'https://api.streams.example.org',workspaceId:'workspace',shardHostSuffix:'streams.example.org'});
  const streamUrl=(origin,stream,suffix='')=>`${origin}/ds/lody/${encodeURIComponent(stream)}${suffix}`;
@@ -228,7 +228,7 @@ test('the Streams socket carries exactly the reads and appends the HTTP gate all
   {type:'join',alias:2,stream:'lody/workspace:s:session-1',offsetMode:'tail',noEcho:false},
   // Session streams may be created over HTTP (PUT), so a creating JOIN is the same permission.
   {type:'join',alias:3,stream:'lody/workspace:s:session-2',offsetMode:'tail',noEcho:false,createIfNotFound:true,contentType:octet},
-  // Roost 0.4.0 `:sh:` streams allow JOIN (including createIfNotFound) and APPEND.
+  // Roost 0.5.0 `:sh:` streams allow JOIN (including createIfNotFound) and APPEND.
   {type:'join',alias:6,stream:'lody/workspace:sh:session-1',offsetMode:'tail',noEcho:false,createIfNotFound:true,contentType:octet},
   {type:'append',reqId:5,alias:6,contentType:octet,payload:new Uint8Array([1])},
   {type:'append',reqId:2,stream:'lody/workspace:meta',contentType:octet,payload:new Uint8Array([1])},
