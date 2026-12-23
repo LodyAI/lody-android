@@ -90,7 +90,6 @@ import app.lody.android.today.TodayExternalTarget
 import app.lody.android.today.appendSessionToLocalToday
 import app.lody.android.prs.LivePullRequestsOverviewBackend
 import app.lody.android.prs.PrCreateTarget
-import app.lody.android.prs.PullRequestsOverviewModel
 import app.lody.android.prs.PullRequestsOverviewScreen
 import app.lody.android.prs.rememberPullRequestsOverviewState
 
@@ -812,15 +811,6 @@ class HomeActivity : ComponentActivity() {
                     val presence by app.runtimeOwner.presence.collectAsState()
                     val prBackend = remember(app) { LivePullRequestsOverviewBackend(app.account, app.runtimeOwner) }
                     val prOverviewState = rememberPullRequestsOverviewState(activeScope, prBackend)
-                    val prAttentionCount = remember(effectiveSnapshot, activeE2eeState) {
-                        val locked = workspace?.contentMode == WorkspaceContentMode.E2EE &&
-                            activeE2eeState?.kind != E2eeWorkspaceStateKind.READY
-                        if (locked || effectiveSnapshot == null) 0
-                        else PullRequestsOverviewModel.buildSessionPullRequestIndex(
-                            effectiveSnapshot,
-                            System.currentTimeMillis(),
-                        ).count { it.needsAttention }
-                    }
                     val memberMap = members + listOfNotNull(user.let { it.id to (members[it.id] ?: WorkspaceMember(it.id, it.name, it.image)) }).toMap()
                     val homeUiState = uiState(account, effectiveCatalog).copy(
                         members = memberMap,
@@ -1175,7 +1165,6 @@ class HomeActivity : ComponentActivity() {
                                 onE2eePairDevice = onE2eePairDevice,
                                 onE2eeReplaceCheckpoint = onE2eeReplaceCheckpoint,
                                 onE2eeRetry = onE2eeRetry,
-                                pullRequestsAttentionCount = prAttentionCount,
                                 pullRequestsContent = { bottomPadding ->
                                     PullRequestsOverviewScreen(
                                         state = prOverviewState,

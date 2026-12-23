@@ -336,7 +336,6 @@ fun ChatListScreen(
     onE2eePairDevice: (app.lody.android.e2ee.pairing.E2eePairingRole) -> Unit = {},
     onE2eeReplaceCheckpoint: () -> Unit = {},
     onE2eeRetry: () -> Unit = {},
-    pullRequestsAttentionCount: Int = 0,
     pullRequestsContent: (@Composable (PaddingValues) -> Unit)? = null,
 ) {
     val colors = LodyTheme.colors
@@ -959,7 +958,6 @@ fun ChatListScreen(
                         onSelect = sidebarHost.onSelectDestination,
                         onOpenSettings = sidebarHost.onOpenSettings,
                         addsSchedule = addsSchedule,
-                        pullRequestsAttentionCount = pullRequestsAttentionCount,
                         onCreate = {
                             val activeWs = state.workspaces.firstOrNull { it.id == state.workspaceId }
                             val allowsCreate = activeWs?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT ||
@@ -993,7 +991,6 @@ fun ChatListScreen(
                             } else setTab(next)
                         },
                         adds = adds,
-                        pullRequestsAttentionCount = pullRequestsAttentionCount,
                         onCreate = {
                             val activeWs = state.workspaces.firstOrNull { it.id == state.workspaceId }
                             val allowsCreate = activeWs?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT ||
@@ -1856,7 +1853,6 @@ internal fun HomeBottomBar(
     collapsed: Boolean,
     onSelect: (HomeTab) -> Unit,
     adds: Boolean = false,
-    pullRequestsAttentionCount: Int = 0,
     onCreate: () -> Unit,
 ) {
     val colors = LodyTheme.colors
@@ -1972,15 +1968,7 @@ internal fun HomeBottomBar(
                             val iconAlphaMod = if (!isSelected && !settledExpanded) {
                                 Modifier.graphicsLayer { alpha = 1f - (progressState.value * 2f).coerceAtMost(1f) }
                             } else Modifier
-                            Box(iconAlphaMod, contentAlignment = Alignment.Center) {
-                                Glyph(tab.icon, tint)
-                                if (tab == HomeTab.PullRequests && pullRequestsAttentionCount > 0) {
-                                    TabAttentionBadge(
-                                        count = pullRequestsAttentionCount,
-                                        modifier = Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-5).dp),
-                                    )
-                                }
-                            }
+                            Glyph(tab.icon, tint, modifier = iconAlphaMod)
                         }
                     }
                 },
@@ -2131,27 +2119,6 @@ internal fun HomeBottomBar(
     }
 }
 
-@Composable
-private fun TabAttentionBadge(count: Int, modifier: Modifier = Modifier) {
-    val colors = LodyTheme.colors
-    Box(
-        modifier = modifier
-            .heightIn(min = 15.dp)
-            .widthIn(min = 15.dp)
-            .clip(CircleShape)
-            .background(colors.dangerSolid)
-            .padding(horizontal = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = if (count > 99) "99+" else count.toString(),
-            style = LodyTheme.typography.micro,
-            color = colors.textOnDanger,
-            maxLines = 1,
-        )
-    }
-}
-
 /**
  * Floating bottom navigation bar inside the regular-width Chats sidebar (matching iOS `InboxPadBar`):
  * a single translucent pill holding Chats, Today, Pull Requests, Schedules, and Settings (modal)
@@ -2163,7 +2130,6 @@ private fun InboxPadBar(
     onSelect: (RegularDetailDestination) -> Unit,
     onOpenSettings: () -> Unit,
     addsSchedule: Boolean,
-    pullRequestsAttentionCount: Int = 0,
     onCreate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2206,15 +2172,7 @@ private fun InboxPadBar(
                         .semantics { contentDescription = label },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Glyph(tab.icon, if (selected) colors.accentFg else colors.iconSecondary)
-                        if (dest == RegularDetailDestination.PullRequests && pullRequestsAttentionCount > 0) {
-                            TabAttentionBadge(
-                                count = pullRequestsAttentionCount,
-                                modifier = Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-5).dp),
-                            )
-                        }
-                    }
+                    Glyph(tab.icon, if (selected) colors.accentFg else colors.iconSecondary)
                 }
             }
             val settingsLabel = stringResource(HomeTab.Settings.label)
