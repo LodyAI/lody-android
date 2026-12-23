@@ -39,6 +39,9 @@ sealed interface MobileWorkspaceSecurityMode {
 }
 
 sealed interface MobileE2eeState {
+    data class Plaintext(val workspaceId: String) : MobileE2eeState
+    data class Revoked(val workspaceId: String, val reason: String, val pendingWipe: Boolean) : MobileE2eeState
+    data class WaitingForKeys(val workspaceId: String, val epoch: Int?, val sealingHeld: Boolean) : MobileE2eeState
     data class Locked(val workspaceId: String) : MobileE2eeState
     data class Unlocked(val workspaceId: String, val genesisHash: String) : MobileE2eeState
     data class Pairing(val workspaceId: String, val lookupId: String?) : MobileE2eeState
@@ -960,9 +963,19 @@ internal class ReflectionUniFfiClient private constructor(
             else -> MobileWorkspaceSecurityMode.Unknown
         }
 
-        private fun convertE2eeState(raw: Any): MobileE2eeState {
+        internal fun convertE2eeState(raw: Any): MobileE2eeState {
             val wsId = prop(raw, "workspaceId") as String
-            return when (raw::class.java.simpleName) {
+            return when (val variant = raw::class.java.simpleName) {
+                "Plaintext" -> MobileE2eeState.Plaintext(wsId)
+                "PendingWipe", "Wiped" -> MobileE2eeState.Revoked(
+                    wsId, propReq(raw, "wipedReason") as String, pendingWipe = variant == "PendingWipe",
+                )
+                "AwaitingApproval" -> MobileE2eeState.Pairing(wsId, propReq(raw, "channelId") as String)
+                "AwaitingKeys", "SealingHeld" -> MobileE2eeState.WaitingForKeys(
+                    wsId, prop(raw, "epoch").asIntOrNull(), sealingHeld = variant == "SealingHeld",
+                )
+                "UpgradeRequired" -> MobileE2eeState.UpgradeBlocked(wsId, null, propReq(raw, "upgradeRequired") as String)
+                "LocalDataIncompatible" -> MobileE2eeState.UpgradeBlocked(wsId, null, propReq(raw, "reason") as String)
                 "Locked" -> MobileE2eeState.Locked(wsId)
                 "Unlocked" -> MobileE2eeState.Unlocked(wsId, prop(raw, "genesisHash") as String)
                 "Pairing" -> MobileE2eeState.Pairing(wsId, prop(raw, "lookupId") as? String)

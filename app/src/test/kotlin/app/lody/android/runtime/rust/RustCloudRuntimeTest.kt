@@ -112,6 +112,20 @@ class RustCloudRuntimeTest {
         }
     }
 
+    // Default builds omit the optional SDK. Linked builds exercise the shipped Kotlin variants.
+    data class PendingWipe(val workspaceId: String, val wipedReason: String)
+    data class Wiped(val workspaceId: String, val wipedReason: String)
+
+    private fun revocation(pending: Boolean): MobileE2eeState {
+        val sdk = try { Class.forName("uniffi.lody_mobile_uniffi.MobileE2eeState") }
+        catch (_: ClassNotFoundException) { null }
+        val raw = if (sdk != null) {
+            sdk.declaredClasses.single { it.simpleName == if (pending) "PendingWipe" else "Wiped" }
+                .getConstructor(String::class.java, String::class.java).newInstance("ws-enc", "device_revoked")
+        } else if (pending) PendingWipe("ws-enc", "device_revoked") else Wiped("ws-enc", "device_revoked")
+        return ReflectionUniFfiClient.convertE2eeState(raw)
+    }
+
     @Test
     fun lifecycleCustodyAuthAndRevocationEventsWireThroughBridge() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -238,16 +252,21 @@ class RustCloudRuntimeTest {
         val blocked = runCatching { runtime.execute(RuntimeCommand.WatchSession("s1")) }.exceptionOrNull()
         assertEquals("workspace_locked", (blocked as LodyRuntimeException).fault.code)
 
-        // REVOKED event removes sealed notification keys using the pinned genesis hash.
-        fakeNative.listener?.onClientEvent(
-            MobileClientEvent(
-                seq = 22L,
-                timestampMs = 200L,
-                kind = MobileClientEventKind.E2ee(MobileE2eeState.PinRejected("ws-enc", "revoked:device_revoked")),
-            ),
-        )
-        assertEquals(E2eeWorkspaceStateKind.REVOKED, e2eeStore.state("ws-enc")?.kind)
+        runtime.unlockWorkspace("ws-enc")
+        assertTrue(e2eeStore.state("ws-enc")?.isReady == true)
+        fakeNative.listener!!.onClientEvent(MobileClientEvent(22L, 200L, MobileClientEventKind.E2ee(revocation(true))))
+        assertTrue(e2eeStore.state("ws-enc")?.pendingWipe == true)
         assertEquals(listOf("genesis-1"), removedNotificationGenesis)
+        testScheduler.advanceUntilIdle()
+        assertTrue(fakeNative.wiped)
+        assertEquals(E2eeWorkspaceStateKind.REVOKED, e2eeStore.state("ws-enc")?.kind)
+        assertFalse(e2eeStore.state("ws-enc")!!.pendingWipe)
+        val revoked = runCatching { runtime.execute(RuntimeCommand.WatchSession("s1")) }.exceptionOrNull()
+        assertEquals("workspace_locked", (revoked as LodyRuntimeException).fault.code)
+        fakeNative.listener!!.onClientEvent(MobileClientEvent(23L, 201L, MobileClientEventKind.E2ee(revocation(false))))
+        testScheduler.advanceUntilIdle()
+        assertEquals(E2eeWorkspaceStateKind.REVOKED, e2eeStore.state("ws-enc")?.kind)
+        assertEquals("device_revoked", e2eeStore.state("ws-enc")?.reason)
 
         runtime.stop()
         assertEquals(RuntimePhase.STOPPED, runtime.state.value.phase)
@@ -366,6 +385,7 @@ class RustCloudRuntimeTest {
         }
         override fun trimMemory() { trimCalls++ }
         override fun stop() { activeFlag = false; currentStatus = MobileClientStatus.Stopped }
+        var wiped = false
         override fun executeJson(commandJson: String): String {
             lastCommandJson = commandJson
             val cmd = org.json.JSONObject(commandJson).getJSONObject("command")
@@ -377,6 +397,10 @@ class RustCloudRuntimeTest {
                 if (action == "unlock" || action == "sync_ledger") {
                     val workspace = if (action == "sync_ledger") ledgerWorkspace else wsId
                     return """{"schemaVersion":1,"reply":{"kind":"json","data":{"workspaceId":"$workspace","genesisHash":"genesis-1","state":{"workspaceId":"$wsId","phase":"unlocked","genesisHash":"genesis-1"}}}}"""
+                }
+                if (action == "complete_pending_wipe") {
+                    wiped = true
+                    return """{"schemaVersion":1,"reply":{"data":{"state":{"workspaceId":"$wsId","phase":"revoked","wipeReason":"device_revoked"}}}}"""
                 }
                 if (action == "lock") {
                     return """{"schemaVersion":1,"reply":{"data":{"workspaceId":"$wsId","locked":true,"state":{"workspaceId":"$wsId","phase":"locked"}}}}"""

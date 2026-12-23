@@ -1747,6 +1747,7 @@ internal class RustCloudRuntime internal constructor(
     private inner class HostEventListener(
         private val eventGeneration: Long,
     ) : MobileEventListener {
+        private val pendingWipes = ConcurrentHashMap.newKeySet<String>()
         private var catalog = CatalogDelta()
         private var catalogEpoch: Long? = null
         @Volatile private var refreshing = false
@@ -1831,11 +1832,18 @@ internal class RustCloudRuntime internal constructor(
                         if (genesis != null) {
                             runCatching { sealedNotificationKeys?.remove(genesis.lowercase()) }
                         }
-                        // D3=3A: confirmed revocation triggers immediate E2eeRuntime::lock() + wipe finalization.
-                        asyncScope?.launch {
-                            runCatching { lockWorkspace(mapped.workspaceId, mapped.reason ?: "device_revoked") }
-                            if (mapped.pendingWipe) {
-                                runCatching { completePendingWipe(mapped.workspaceId) }
+                        // Both lock and completion emit state again. A Wiped event is terminal.
+                        val ws = mapped.workspaceId
+                        val tasks = asyncScope ?: return
+                        if (mapped.pendingWipe && pendingWipes.add(ws)) {
+                            tasks.launch {
+                                try {
+                                    if (generation != eventGeneration || e2eeStore.state(ws)?.pendingWipe != true) return@launch
+                                    runCatching { lockWorkspace(ws, mapped.reason ?: "device_revoked") }
+                                    if (generation == eventGeneration) runCatching { completePendingWipe(ws) }
+                                } finally {
+                                    pendingWipes.remove(ws)
+                                }
                             }
                         }
                     }
@@ -1934,6 +1942,19 @@ internal class RustCloudRuntime internal constructor(
     }
 
     private fun mapE2eeState(state: MobileE2eeState): E2eeWorkspaceState = when (state) {
+        is MobileE2eeState.Plaintext -> E2eeWorkspaceState(
+            workspaceId = state.workspaceId,
+            kind = if (workspaceModePins.allowsPlaintextOnlyFeature(state.workspaceId))
+                E2eeWorkspaceStateKind.PLAINTEXT else E2eeWorkspaceStateKind.LOCKED,
+        )
+        is MobileE2eeState.Revoked -> E2eeWorkspaceState(
+            workspaceId = state.workspaceId, kind = E2eeWorkspaceStateKind.REVOKED,
+            reason = state.reason, pendingWipe = state.pendingWipe,
+        )
+        is MobileE2eeState.WaitingForKeys -> E2eeWorkspaceState(
+            workspaceId = state.workspaceId, kind = E2eeWorkspaceStateKind.AWAITING_KEYS,
+            epoch = state.epoch, sealingHeld = state.sealingHeld,
+        )
         is MobileE2eeState.Locked -> E2eeWorkspaceState(
             workspaceId = state.workspaceId,
             kind = E2eeWorkspaceStateKind.LOCKED,
