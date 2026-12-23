@@ -1371,5 +1371,22 @@
       "src/protocol/lody-shared/status-view/vectors/layout.json",
       "src/protocol/lody-shared/status-view/vectors/commands.json"
     ]
+  },
+  "pullRequestsOverviewV3": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "f1e6a4daa1600be767b224993222d732f1b20024",
+    "source": "LodyAI/lody-ios packages/cloud-runtime (PR Overview v3 + GitLab MR parsing + upstream-e2ee sync to LodyAI/Lody@400bbecb9914329f24fcf75489cab35689e43df1)",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/git-hosts.ts",
+      "src/models/catalog.ts",
+      "src/models/pull-request.ts",
+      "src/protocol/catalog.ts",
+      "src/protocol/pull-request.ts",
+      "src/runtime/git-hosts.ts",
+      "src/runtime/handlers/settings.ts",
+      "src/runtime/upstream-e2ee.js"
+    ],
+    "note": "Mirrors companion lody-ios cloud-runtime changes verbatim: machine/git-host-control v3 actions (list-github-prs E2EE owner-only, list-gitlab-mrs, list-repos), GitLab MR URL parsing and project remoteRepo projection, and regenerated upstream-e2ee.js from LodyAI/Lody main. Dependencies and licenses are unchanged."
   }
 }

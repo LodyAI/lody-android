@@ -18,14 +18,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import app.lody.android.designsystem.LodyInlinePillRange
+import app.lody.android.designsystem.LodyInlinePillStyles
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.designsystem.drawInlinePillRanges
 import kotlin.math.roundToInt
 
 /** Compose inline-content annotation tag used by `appendInlineContent` (e.g. file-link glyphs). */
@@ -221,45 +223,23 @@ internal fun DrawScope.drawFindHighlights(
     if (matches.isEmpty()) return
     val textLen = layout.layoutInput.text.length
     if (textLen <= 0 || layout.lineCount <= 0) return
-    val corner = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-    val inactiveFill = accentColor.copy(alpha = 0.13f)
-    val activeFill = accentColor.copy(alpha = 0.28f)
-    val activeStroke = Stroke(width = 1.dp.toPx())
-
+    val inactiveStyle = LodyInlinePillStyles.searchHighlight(fill = accentColor.copy(alpha = 0.13f))
+    val activeStyle = LodyInlinePillStyles.searchHighlight(
+        fill = accentColor.copy(alpha = 0.28f),
+        strokeColor = accentColor,
+        strokeWidth = 1.dp,
+    )
+    val ranges = ArrayList<LodyInlinePillRange>(matches.size)
     matches.forEachIndexed { matchIdx, segments ->
-        val selected = matchIdx == activeIndex
-        val fill = if (selected) activeFill else inactiveFill
+        val style = if (matchIdx == activeIndex) activeStyle else inactiveStyle
         for (segment in segments) {
-            val segStart = segment.start.coerceIn(0, textLen)
-            val segEnd = segment.end.coerceIn(segStart, textLen)
-            if (segEnd <= segStart) continue
-            val firstLine = layout.getLineForOffset(segStart).coerceIn(0, layout.lineCount - 1)
-            val lastLine = layout.getLineForOffset(segEnd - 1).coerceIn(firstLine, layout.lineCount - 1)
-            for (line in firstLine..lastLine) {
-                val lineStart = maxOf(segStart, layout.getLineStart(line))
-                val lineEnd = minOf(segEnd, layout.getLineEnd(line, visibleEnd = true))
-                if (lineEnd <= lineStart) continue
-                val startBox = layout.getBoundingBox(lineStart)
-                val endBox = layout.getBoundingBox(lineEnd - 1)
-                val left = minOf(startBox.left, endBox.left)
-                val right = maxOf(startBox.right, endBox.right)
-                val top = layout.getLineTop(line)
-                val bottom = layout.getLineBottom(line)
-                if (right <= left || bottom <= top) continue
-                val topLeft = Offset(left, top)
-                val size = Size(right - left, bottom - top)
-                drawRoundRect(color = fill, topLeft = topLeft, size = size, cornerRadius = corner)
-                if (selected) {
-                    drawRoundRect(
-                        color = accentColor,
-                        topLeft = topLeft,
-                        size = size,
-                        cornerRadius = corner,
-                        style = activeStroke,
-                    )
-                }
+            if (segment.end > segment.start) {
+                ranges.add(LodyInlinePillRange(segment.start, segment.end, style))
             }
         }
+    }
+    if (ranges.isNotEmpty()) {
+        drawInlinePillRanges(layout, ranges)
     }
 }
 

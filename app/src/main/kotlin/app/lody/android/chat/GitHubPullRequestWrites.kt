@@ -127,6 +127,310 @@ internal class GitHubPullRequestWrites(private val http: GitHubHttp = GitHubHttp
     }
 
     /**
+     * Fetches pull requests for a workspace-connected GitHub repository via GraphQL using a
+     * short-lived read grant from the workspace's GitHub integration. Plaintext workspaces only.
+     */
+    suspend fun fetchRepoPullRequests(
+        credential: Credential,
+        workspace: String,
+        repo: String,
+        states: app.lody.android.prs.PrOverviewStateFilter,
+        limit: Int = 50,
+    ): List<app.lody.android.prs.RemotePrSummary> {
+        val parts = repo.split('/')
+        if (parts.size != 2 || !isValidRepoFullName(repo)) throw GitHubWriteFailure("invalid_request")
+        val token = grant(credential, workspace, repo, number = 1, operation = "read")
+        val clamped = limit.coerceIn(1, 50)
+        val gqlStates = when (states) {
+            app.lody.android.prs.PrOverviewStateFilter.Open -> JSONArray().put("OPEN")
+            app.lody.android.prs.PrOverviewStateFilter.Merged -> JSONArray().put("MERGED")
+            app.lody.android.prs.PrOverviewStateFilter.Closed -> JSONArray().put("CLOSED")
+            app.lody.android.prs.PrOverviewStateFilter.All -> JSONArray().put("OPEN").put("MERGED").put("CLOSED")
+        }
+        val variables = JSONObject()
+            .put("owner", parts[0])
+            .put("name", parts[1])
+            .put("states", gqlStates)
+            .put("first", clamped)
+        val payload = JSONObject()
+            .put("query", REPO_PRS_OVERVIEW_QUERY)
+            .put("variables", variables)
+        val response = try {
+            http.request("POST", "https://api.github.com/graphql", token, payload)
+        } catch (_: java.io.IOException) {
+            throw GitHubWriteFailure("unavailable")
+        }
+        val body = expect(response, null)
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            parseGraphQlPullRequests(body, repo)
+        }
+    }
+
+    /**
+     * Anonymous public GitHub REST fallback for plaintext workspaces (strictly after hosted repo
+     * discovery has settled). Never sends credentials or cookies and refuses redirects.
+     */
+    suspend fun fetchPublicRepoPullRequests(
+        repo: String,
+        states: app.lody.android.prs.PrOverviewStateFilter,
+        limit: Int = 30,
+    ): List<app.lody.android.prs.RemotePrSummary> {
+        if (!isValidRepoFullName(repo)) throw GitHubWriteFailure("invalid_request")
+        val clamped = limit.coerceIn(1, 50)
+        val restState = when (states) {
+            app.lody.android.prs.PrOverviewStateFilter.Open -> "open"
+            app.lody.android.prs.PrOverviewStateFilter.Merged,
+            app.lody.android.prs.PrOverviewStateFilter.Closed,
+            -> "closed"
+            app.lody.android.prs.PrOverviewStateFilter.All -> "all"
+        }
+        val url = "https://api.github.com/repos/$repo/pulls?state=$restState&sort=updated&direction=desc&per_page=$clamped"
+        val (status, body) = try {
+            anonymousGet(url)
+        } catch (_: java.io.IOException) {
+            throw GitHubWriteFailure("unavailable")
+        }
+        val okBody = expect(status to body, null)
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            parsePublicRestPullRequests(okBody, repo, states)
+        }
+    }
+
+    private suspend fun anonymousGet(url: String): Pair<Int, String> = suspendCancellableCoroutine { continuation ->
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .get()
+            .build()
+        val call = anonymousPublicClient.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: java.io.IOException) { continuation.resumeWithException(e) }
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val result = response.use {
+                        val source = it.body.source()
+                        source.request(1024 * 1024 + 1L)
+                        if (source.buffer.size > 1024 * 1024) throw GitHubWriteFailure("response_limit")
+                        it.code to source.buffer.readUtf8()
+                    }
+                    continuation.resume(result)
+                } catch (error: Exception) {
+                    continuation.resumeWithException(error)
+                }
+            }
+        })
+    }
+
+    private fun isValidRepoFullName(repo: String): Boolean =
+        repo.matches(Regex("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")) &&
+            repo.substringAfter('/') !in listOf(".", "..")
+
+    private fun parseIsoMs(raw: String?): Long =
+        raw?.trim()?.takeIf { it.isNotEmpty() }?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
+
+    private fun parseGraphQlPullRequests(body: String, repo: String): List<app.lody.android.prs.RemotePrSummary> {
+        val root = JSONObject(body)
+        val errors = root.optJSONArray("errors")
+        if (errors != null && errors.length() > 0 && root.optJSONObject("data") == null) {
+            throw GitHubWriteFailure("request_failed")
+        }
+        val repoObj = root.optJSONObject("data")?.optJSONObject("repository")
+        val nodes = repoObj?.optJSONObject("pullRequests")?.optJSONArray("nodes") ?: return emptyList()
+        val canonicalRepo = (repoObj.opt("nameWithOwner") as? String)?.trim()?.takeIf { isValidRepoFullName(it) } ?: repo
+        val out = mutableListOf<app.lody.android.prs.RemotePrSummary>()
+        for (i in 0 until nodes.length()) {
+            val node = nodes.optJSONObject(i) ?: continue
+            val number = node.optInt("number", 0)
+            if (number <= 0) continue
+            val rawState = node.optString("state").uppercase()
+            val isDraft = node.optBoolean("isDraft", false)
+            val status = when (rawState) {
+                "MERGED" -> app.lody.android.prs.PrOverviewStatus.Merged
+                "CLOSED" -> app.lody.android.prs.PrOverviewStatus.Closed
+                else -> if (isDraft) app.lody.android.prs.PrOverviewStatus.Draft else app.lody.android.prs.PrOverviewStatus.Open
+            }
+            val inQueue = !status.isTerminal && (node.optBoolean("isInMergeQueue", false) || node.optJSONObject("mergeQueueEntry") != null)
+            val mergeable = node.optString("mergeable").uppercase()
+            val mergeState = if (status.isTerminal) null else when {
+                inQueue -> "q"
+                mergeable == "CONFLICTING" -> "d"
+                else -> when (node.optString("mergeStateStatus").uppercase()) {
+                    "CLEAN" -> "c"
+                    "BLOCKED" -> "b"
+                    "DIRTY" -> "d"
+                    "BEHIND" -> "h"
+                    "UNSTABLE" -> "u"
+                    else -> null
+                }
+            }
+            val rollupState = node.optJSONObject("commits")
+                ?.optJSONArray("nodes")
+                ?.optJSONObject(0)
+                ?.optJSONObject("commit")
+                ?.optJSONObject("statusCheckRollup")
+                ?.optString("state")
+                ?.uppercase()
+            val ci = when (rollupState) {
+                "SUCCESS" -> "s"
+                "FAILURE" -> "f"
+                "ERROR" -> "e"
+                "PENDING" -> "p"
+                "EXPECTED" -> "x"
+                else -> null
+            }
+            val reviewDecision = app.lody.android.prs.PrOverviewReviewDecision.of(
+                (node.opt("reviewDecision") as? String)?.uppercase(),
+            )
+            val canonicalUrl = app.lody.android.prs.PullRequestsOverviewModel.canonicalPullRequestUrl(
+                app.lody.android.prs.PrOverviewProvider.GitHub,
+                app.lody.android.prs.PullRequestsOverviewModel.DEFAULT_GITHUB_BASE_URL,
+                canonicalRepo,
+                number,
+            )
+            val safeUrl = app.lody.android.prs.PullRequestsOverviewModel.safeHttpUrl(canonicalUrl) ?: continue
+            val author = node.optJSONObject("author")
+            val avatarUrl = app.lody.android.prs.PullRequestsOverviewModel.safeHttpUrl(author?.opt("avatarUrl") as? String)
+            val display = app.lody.android.prs.PullRequestsOverviewModel.displayStatus(status, mergeState)
+            out += app.lody.android.prs.RemotePrSummary(
+                key = safeUrl.lowercase(),
+                provider = app.lody.android.prs.PrOverviewProvider.GitHub,
+                baseUrl = app.lody.android.prs.PullRequestsOverviewModel.DEFAULT_GITHUB_BASE_URL,
+                repoFullName = canonicalRepo,
+                repoKey = app.lody.android.prs.PullRequestsOverviewModel.remoteRepoKey(
+                    app.lody.android.prs.PrOverviewProvider.GitHub,
+                    app.lody.android.prs.PullRequestsOverviewModel.DEFAULT_GITHUB_BASE_URL,
+                    canonicalRepo,
+                ),
+                number = number,
+                url = safeUrl,
+                title = (node.opt("title") as? String).orEmpty().trim(),
+                status = status,
+                displayStatus = display,
+                authorLogin = (author?.opt("login") as? String)?.takeIf { it.isNotBlank() },
+                authorAvatarUrl = avatarUrl,
+                headRefName = (node.opt("headRefName") as? String)?.takeIf { it.isNotBlank() },
+                baseRefName = (node.opt("baseRefName") as? String)?.takeIf { it.isNotBlank() },
+                updatedAtMs = parseIsoMs(node.opt("updatedAt") as? String),
+                createdAtMs = parseIsoMs(node.opt("createdAt") as? String).takeIf { it > 0L },
+                ci = ci,
+                merge = mergeState,
+                reviewDecision = reviewDecision,
+                commentCount = node.optJSONObject("comments")?.optInt("totalCount", 0)?.coerceAtLeast(0),
+                additions = if (node.has("additions") && !node.isNull("additions")) node.optInt("additions").coerceAtLeast(0) else null,
+                deletions = if (node.has("deletions") && !node.isNull("deletions")) node.optInt("deletions").coerceAtLeast(0) else null,
+            )
+        }
+        return out
+    }
+
+    private fun parsePublicRestPullRequests(
+        body: String,
+        repo: String,
+        requestedState: app.lody.android.prs.PrOverviewStateFilter,
+    ): List<app.lody.android.prs.RemotePrSummary> {
+        val rows = JSONArray(body)
+        val out = mutableListOf<app.lody.android.prs.RemotePrSummary>()
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            val number = row.optInt("number", 0)
+            if (number <= 0) continue
+            val mergedAt = (row.opt("merged_at") as? String)?.takeIf { it.isNotBlank() }
+            val stateStr = row.optString("state").lowercase()
+            val isDraft = row.optBoolean("draft", false)
+            val status = when {
+                mergedAt != null -> app.lody.android.prs.PrOverviewStatus.Merged
+                stateStr == "closed" -> app.lody.android.prs.PrOverviewStatus.Closed
+                isDraft -> app.lody.android.prs.PrOverviewStatus.Draft
+                else -> app.lody.android.prs.PrOverviewStatus.Open
+            }
+            if (requestedState == app.lody.android.prs.PrOverviewStateFilter.Merged && status != app.lody.android.prs.PrOverviewStatus.Merged) continue
+            if (requestedState == app.lody.android.prs.PrOverviewStateFilter.Closed && status != app.lody.android.prs.PrOverviewStatus.Closed) continue
+            val canonicalUrl = app.lody.android.prs.PullRequestsOverviewModel.canonicalPullRequestUrl(
+                app.lody.android.prs.PrOverviewProvider.GitHub,
+                app.lody.android.prs.PullRequestsOverviewModel.DEFAULT_GITHUB_BASE_URL,
+                repo,
+                number,
+            )
+            val safeUrl = app.lody.android.prs.PullRequestsOverviewModel.safeHttpUrl(canonicalUrl) ?: continue
+            val user = row.optJSONObject("user")
+            val avatarUrl = app.lody.android.prs.PullRequestsOverviewModel.safeHttpUrl(user?.opt("avatar_url") as? String)
+            val display = app.lody.android.prs.PullRequestsOverviewModel.displayStatus(status, null)
+            out += app.lody.android.prs.RemotePrSummary(
+                key = safeUrl.lowercase(),
+                provider = app.lody.android.prs.PrOverviewProvider.GitHub,
+                baseUrl = app.lody.android.prs.PullRequestsOverviewModel.DEFAULT_GITHUB_BASE_URL,
+                repoFullName = repo,
+                repoKey = app.lody.android.prs.PullRequestsOverviewModel.remoteRepoKey(
+                    app.lody.android.prs.PrOverviewProvider.GitHub,
+                    app.lody.android.prs.PullRequestsOverviewModel.DEFAULT_GITHUB_BASE_URL,
+                    repo,
+                ),
+                number = number,
+                url = safeUrl,
+                title = (row.opt("title") as? String).orEmpty().trim(),
+                status = status,
+                displayStatus = display,
+                authorLogin = (user?.opt("login") as? String)?.takeIf { it.isNotBlank() },
+                authorAvatarUrl = avatarUrl,
+                headRefName = row.optJSONObject("head")?.optString("ref")?.takeIf { it.isNotBlank() },
+                baseRefName = row.optJSONObject("base")?.optString("ref")?.takeIf { it.isNotBlank() },
+                updatedAtMs = parseIsoMs(row.opt("updated_at") as? String),
+                createdAtMs = parseIsoMs(row.opt("created_at") as? String).takeIf { it > 0L },
+            )
+        }
+        return out
+    }
+
+    companion object {
+        private val anonymousPublicClient: OkHttpClient = OkHttpClient.Builder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
+            .build()
+
+        private val REPO_PRS_OVERVIEW_QUERY = """
+            query RepoPullRequestsOverview(${'$'}owner: String!, ${'$'}name: String!, ${'$'}states: [PullRequestState!], ${'$'}first: Int!) {
+              repository(owner: ${'$'}owner, name: ${'$'}name) {
+                nameWithOwner
+                pullRequests(first: ${'$'}first, states: ${'$'}states, orderBy: { field: UPDATED_AT, direction: DESC }) {
+                  nodes {
+                    number
+                    title
+                    url
+                    state
+                    isDraft
+                    isInMergeQueue
+                    mergeable
+                    updatedAt
+                    createdAt
+                    headRefName
+                    baseRefName
+                    mergeStateStatus
+                    reviewDecision
+                    additions
+                    deletions
+                    comments { totalCount }
+                    mergeQueueEntry { id }
+                    author { login avatarUrl }
+                    commits(last: 1) {
+                      nodes {
+                        commit {
+                          statusCheckRollup { state }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+    }
+
+    /**
      * Web `githubBranchExists`: whether a merged PR's own head branch still exists, so Delete
      * branch shows only while it lives. Null when it does not apply (open, a fork's head, the base
      * branch itself). A read grant.

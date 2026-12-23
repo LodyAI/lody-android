@@ -20,7 +20,15 @@ object CatalogJson {
         repositories = json.optJSONArray("repositories")?.let { array ->
             (0 until array.length()).mapNotNull { (array.opt(it) as? String)?.takeIf(String::isNotBlank) }.distinct()
         }.orEmpty(),
+        remoteRepo = json.optJSONObject("remoteRepo")?.let(::remoteRepo),
     )
+
+    private fun remoteRepo(json: JSONObject): CatalogRemoteRepo? {
+        val provider = json.optText("provider")?.takeIf { it == "github" || it == "gitlab" } ?: return null
+        val baseUrl = json.optText("baseUrl")?.takeIf(::isSafeHttpUrl) ?: return null
+        val repoPath = json.optText("repoPath") ?: return null
+        return CatalogRemoteRepo(provider, baseUrl.trimEnd('/'), repoPath.trim('/'))
+    }
 
     fun session(json: JSONObject) = session(
         CatalogSession(json.get("id") as String, json.get("machineId") as String, json.get("projectId") as String,
@@ -68,6 +76,7 @@ object CatalogJson {
         projectRun = json.optJSONObject("projectRun")?.let(::projectRun),
         iosSimulatorPreviewRequestId = json.optText("iosSimulatorPreviewRequestId"),
         androidEmulatorPreviewRequestId = json.optText("androidEmulatorPreviewRequestId"),
+        lastRunningSeen = json.optMillis("lastRunningSeen"),
     )
 
     /**
@@ -176,6 +185,15 @@ object CatalogJson {
         put("rootPath", project.rootPath)
         project.repoFullName?.let { put("repoFullName", it) }
         if (project.repositories.isNotEmpty()) put("repositories", JSONArray(project.repositories))
+        project.remoteRepo?.let {
+            put(
+                "remoteRepo",
+                JSONObject()
+                    .put("provider", it.provider)
+                    .put("baseUrl", it.baseUrl)
+                    .put("repoPath", it.repoPath),
+            )
+        }
     }
 
     fun putSession(session: CatalogSession) = JSONObject().apply {
@@ -226,6 +244,7 @@ object CatalogJson {
         if (session.workspaceDirty) put("workspaceDirty", true)
         if (session.workspaceUnpushed) put("workspaceUnpushed", true)
         session.autoDelivery?.let { put("autoDelivery", putAutoDelivery(it)) }
+        session.lastRunningSeen?.let { put("lastRunningSeen", it) }
     }
 
     private fun autoDelivery(json: JSONObject): CatalogAutoDelivery? {
@@ -257,6 +276,8 @@ object CatalogJson {
             pr.ci?.let { put("ci", it) }
             pr.url?.let { put("url", it) }
             pr.merge?.let { put("merge", it) }
+            pr.provider?.let { put("provider", it) }
+            pr.baseUrl?.let { put("baseUrl", it) }
         }
 
     private fun putPullRequestLink(link: CatalogPullRequestLink): JSONObject =
@@ -275,8 +296,21 @@ object CatalogJson {
         val repository = json.optText("repository") ?: return null
         val status = json.optText("status") ?: return null
         val number = (json.opt("number") as? Number)?.toInt() ?: return null
-        val url = json.optText("url")?.takeIf { it.startsWith("https://github.com/") }
-        return CatalogPullRequest(repository, number, status, json.optText("ci"), url, json.optText("merge"))
+        val url = json.optText("url")?.takeIf(::isSafeHttpUrl)
+        val provider = json.optText("provider")?.takeIf { it == "github" || it == "gitlab" }
+        val baseUrl = json.optText("baseUrl")?.takeIf(::isSafeHttpUrl)?.trimEnd('/')
+        return CatalogPullRequest(repository, number, status, json.optText("ci"), url, json.optText("merge"), provider, baseUrl)
+    }
+
+    private fun isSafeHttpUrl(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("//") || trimmed.length > 1024) return false
+        val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return false
+        if (uri.host.isNullOrBlank()) return false
+        if (!uri.rawUserInfo.isNullOrEmpty()) return false
+        return true
     }
 
     private fun JSONObject.optText(key: String): String? = (opt(key) as? String)?.takeIf { it.isNotEmpty() }

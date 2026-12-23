@@ -69,6 +69,7 @@ import app.lody.android.chat.genui.GenuiMountResult
 import app.lody.android.chat.genui.GenuiSurfaceContent
 import app.lody.android.chat.genui.genuiFenceSource
 import app.lody.android.designsystem.LodyColors
+import app.lody.android.designsystem.drawInlinePillRanges
 import app.lody.android.designsystem.LodyMonoFontFamily
 import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySansFontFamily
@@ -605,6 +606,10 @@ private fun ShareReferenceText(
 ) {
     val colors = LodyTheme.colors
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    val pillRanges = remember(references, colors.accentSubtle) {
+        val style = app.lody.android.designsystem.LodyInlinePillStyles.reference(colors.accentSubtle)
+        references.map { app.lody.android.designsystem.LodyInlinePillRange(it.start, it.end, style) }
+    }
     Text(
         text = buildAnnotatedString {
             append(text)
@@ -625,32 +630,7 @@ private fun ShareReferenceText(
             .fillMaxWidth()
             .drawBehind {
                 val measured = layout ?: return@drawBehind
-                val len = measured.layoutInput.text.length
-                val pad = 3.dp.toPx()
-                val inset = 1.dp.toPx()
-                references.forEach { ref ->
-                    if (ref.start < 0 || ref.end > len || ref.end <= ref.start) return@forEach
-                    val first = measured.getLineForOffset(ref.start)
-                    val last = measured.getLineForOffset(ref.end - 1)
-                    for (line in first..last) {
-                        if (line >= measured.lineCount) break
-                        val start = maxOf(ref.start, measured.getLineStart(line))
-                        val end = minOf(ref.end, measured.getLineEnd(line, visibleEnd = true))
-                        if (end <= start) continue
-                        val left = measured.getBoundingBox(start).left
-                        val right = measured.getBoundingBox(end - 1).right
-                        val top = measured.getLineTop(line) + inset
-                        val bottom = measured.getLineBottom(line) - inset
-                        if (right <= left || bottom <= top) continue
-                        val radius = minOf(6.dp.toPx(), (bottom - top) / 2f)
-                        drawRoundRect(
-                            color = colors.accentSubtle,
-                            topLeft = Offset(left - pad, top),
-                            size = Size(right - left + pad * 2f, bottom - top),
-                            cornerRadius = CornerRadius(radius, radius),
-                        )
-                    }
-                }
+                drawInlinePillRanges(measured, pillRanges)
             },
     )
 }

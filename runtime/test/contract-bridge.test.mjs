@@ -522,6 +522,12 @@ test('GitLab settings requests carry the native identity and keep runtime codes 
   );
   assert.deepEqual(requests[0], {action:'upsert', machineId:'m1', input, ...scope});
   assert.deepEqual(await commands.gitHosts({action:'test', machineId:'m1', instanceId:'gitlab:x'}), {failure:'machine_unavailable'});
+  await commands.gitHosts({action:'list-repos', machineId:'m1', perPage:30});
+  await commands.gitHosts({action:'list-github-prs', machineId:'m1', repoFullName:'LodyAI/Lody', states:'open', limit:50});
+  await commands.gitHosts({action:'list-gitlab-mrs', machineId:'m1', repoPath:'group/app', baseUrl:'https://gitlab.example.com', states:'open', limit:50});
+  assert.equal(requests.at(-3).action, 'list-repos');
+  assert.equal(requests.at(-2).action, 'list-github-prs');
+  assert.equal(requests.at(-1).action, 'list-gitlab-mrs');
   assert.deepEqual(await commands.gitHosts({action:'drop'}), {failure:'git_hosts_invalid'});
   assert.deepEqual(await gitHostCommands(bridge, () => undefined).gitHosts({action:'machines'}), {failure:'not_connected'});
  } finally {

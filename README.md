@@ -38,11 +38,9 @@ Only debug runtimes for the `offline-fixture` account bypass account/workspace a
 
 ### Build with the pinned Rust SDK
 
-The Rust runtime needs an SDK containing both Android TLS initialization
-methods and Android-compatible Roost writer storage. The existing
-`mobile-uniffi-432b9951393c` lock predates those changes. Until the lock is
-updated, use a matching source build for the emulator test below. A library
-without the initialization methods leaves the Rust switch unavailable.
+The pinned SDK initializes both Android TLS verifiers and supports Roost
+writer storage in app-private directories. If either initialization fails,
+the Rust switch remains unavailable.
 
 After installing the runtime dependencies, choose the build type in this directory.
 
@@ -87,8 +85,8 @@ events. Outbox creates the session and sends its first turn as separate operatio
 
 Use a disposable emulator, adb, Python 3, Node 24, a matching Lody checkout
 with CLI dependencies installed and an unpacked Android SDK with the two
-`AndroidTls` JNI entry points. Build the Android library with Rust 1.98 or
-later. Set `LODY_ROOT` to the Lody checkout and `SDK` to the directory
+`AndroidTls` JNI entry points. When building the library from source, use
+Rust 1.98 or later. Set `LODY_ROOT` to the Lody checkout and `SDK` to the directory
 containing `jniLibs` and `uniffi`.
 
 Start a fresh local backend from the Lody checkout for each run. Keep its

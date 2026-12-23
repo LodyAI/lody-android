@@ -2323,6 +2323,9 @@ internal fun encodeRustRuntimeCommand(scope: RuntimeScope, command: RuntimeComma
         is RuntimeCommand.MarkUnread -> "markSessionUnread" to JSONObject()
             .put("workspaceId", scope.workspaceId)
             .put("sessionId", command.id)
+        is RuntimeCommand.GitHosts -> "gitHosts" to app.lody.android.runtime.GitHostsJson.request(command.action)
+            .put("workspaceId", scope.workspaceId)
+            .put("userId", scope.accountId)
         else -> sessionCall(scope, command, preferRoost)
     }
     val (action, payload) = extendedRuntime ?: throw LodyRuntimeException(
@@ -2349,6 +2352,7 @@ internal fun decodeRustRuntimeResult(command: RuntimeCommand, rawReply: String):
         is RuntimeCommand.FileDiff, is RuntimeCommand.TurnDiff -> RuntimeResult.Diff(RuntimeProtocol.diff(data))
         is RuntimeCommand.ReadFile -> RuntimeResult.File(RuntimeProtocol.file(data, command.path))
         is RuntimeCommand.ReadFileChunk -> RuntimeResult.FileChunkResult(RuntimeProtocol.fileChunk(data, command.path))
+        is RuntimeCommand.GitHosts -> RuntimeResult.GitHosts(app.lody.android.runtime.GitHostsJson.outcome(data))
         else -> RuntimeResult.Accepted
     }
 }

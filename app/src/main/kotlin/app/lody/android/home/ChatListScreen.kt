@@ -263,6 +263,7 @@ internal fun rememberListSnapshot(snapshot: CatalogSnapshot): CatalogSnapshot {
 enum class HomeTab(@StringRes val label: Int) {
     Chats(R.string.home_tab_chats),
     Today(R.string.today_title),
+    PullRequests(R.string.prs_title),
     Schedules(R.string.home_tab_schedules),
     Settings(R.string.home_tab_settings);
 
@@ -270,6 +271,7 @@ enum class HomeTab(@StringRes val label: Int) {
         get() = when (this) {
             Chats -> LodyIcons.Sessions
             Today -> LodyIcons.CalendarDays
+            PullRequests -> LodyIcons.PullRequest
             Schedules -> LodyIcons.Clock
             Settings -> LodyIcons.Settings
         }
@@ -334,6 +336,7 @@ fun ChatListScreen(
     onE2eePairDevice: (app.lody.android.e2ee.pairing.E2eePairingRole) -> Unit = {},
     onE2eeReplaceCheckpoint: () -> Unit = {},
     onE2eeRetry: () -> Unit = {},
+    pullRequestsContent: (@Composable (PaddingValues) -> Unit)? = null,
 ) {
     val colors = LodyTheme.colors
     val sidebarHost = hostMode as? HomeListHostMode.RegularSidebar
@@ -867,7 +870,7 @@ fun ChatListScreen(
             .only((if (sidebarMode) WindowInsetsSides.Start else WindowInsetsSides.Horizontal) + WindowInsetsSides.Bottom),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            if (!todayActive) {
+            if (!todayActive && tab != HomeTab.PullRequests) {
                 // The top bar is opaque page colour: its capsules are glass over that, not over the list.
                 CompositionLocalProvider(LocalLodyBackdrop provides null) {
                 val topBarHorizontalSides = if (sidebarMode) WindowInsetsSides.Start else WindowInsetsSides.Horizontal
@@ -1095,6 +1098,9 @@ fun ChatListScreen(
                         onChromeOccupancyChanged = { hideBottomBarForToday = it },
                     )
                 }
+            }
+            tab == HomeTab.PullRequests && pullRequestsContent != null -> Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+                pullRequestsContent(padding)
             }
             tab == HomeTab.Schedules -> Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
                 app.lody.android.schedules.SchedulesList(
@@ -1842,7 +1848,13 @@ internal fun SearchTopBar(
 
 /** Icon-only tabs in a floating capsule plus a separate new-chat button. */
 @Composable
-internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (HomeTab) -> Unit, adds: Boolean = false, onCreate: () -> Unit) {
+internal fun HomeBottomBar(
+    selected: HomeTab,
+    collapsed: Boolean,
+    onSelect: (HomeTab) -> Unit,
+    adds: Boolean = false,
+    onCreate: () -> Unit,
+) {
     val colors = LodyTheme.colors
     // On Schedules the button adds a schedule ("+"); elsewhere it starts a chat.
     val create = stringResource(if (adds) R.string.schedules_new else R.string.home_new_chat)
@@ -1953,13 +1965,10 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Glyph(
-                                tab.icon,
-                                tint,
-                                modifier = if (!isSelected && !settledExpanded) {
-                                    Modifier.graphicsLayer { alpha = 1f - (progressState.value * 2f).coerceAtMost(1f) }
-                                } else Modifier,
-                            )
+                            val iconAlphaMod = if (!isSelected && !settledExpanded) {
+                                Modifier.graphicsLayer { alpha = 1f - (progressState.value * 2f).coerceAtMost(1f) }
+                            } else Modifier
+                            Glyph(tab.icon, tint, modifier = iconAlphaMod)
                         }
                     }
                 },
@@ -2112,8 +2121,8 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
 
 /**
  * Floating bottom navigation bar inside the regular-width Chats sidebar (matching iOS `InboxPadBar`):
- * a single translucent pill holding Chats, Today, Schedules, and Settings (modal) beside a circular
- * Compose / New-schedule glass button.
+ * a single translucent pill holding Chats, Today, Pull Requests, Schedules, and Settings (modal)
+ * beside a circular Compose / New-schedule glass button.
  */
 @Composable
 private fun InboxPadBar(

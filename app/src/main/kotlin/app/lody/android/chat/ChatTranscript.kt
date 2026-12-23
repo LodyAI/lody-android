@@ -1,6 +1,7 @@
 package app.lody.android.chat
 
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
+import app.lody.android.designsystem.drawInlinePillRanges
 import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -1753,6 +1754,10 @@ private fun ReferenceText(
     val colors = LodyTheme.colors
     var layout by remember(text) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     val annotated = remember(text, references, colors.accentOnSubtle) { referencedText(text, references, colors.accentOnSubtle) }
+    val pillRanges = remember(references, colors.accentSubtle) {
+        val style = app.lody.android.designsystem.LodyInlinePillStyles.reference(colors.accentSubtle)
+        references.map { app.lody.android.designsystem.LodyInlinePillRange(it.start, it.end, style) }
+    }
     val findHighlight = if (findLeafKey != null && LocalBlockFindContext.current != null) {
         rememberLeafFindHighlight(annotated, findLeafKey, layout)
     } else {
@@ -1769,47 +1774,13 @@ private fun ReferenceText(
             .then(findHighlight.trackModifier)
             .drawBehind {
                 layout?.let { currentLayout ->
-                    drawReferenceChips(currentLayout, references, colors.accentSubtle)
+                    drawInlinePillRanges(currentLayout, pillRanges)
                     if (findHighlight.active) {
                         drawFindHighlights(currentLayout, findHighlight.matches, findHighlight.activeLocalIndex, findHighlight.accentColor)
                     }
                 }
             },
     )
-}
-
-/** A rounded chip behind each line's run of every reference, as the composer shows them. */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawReferenceChips(
-    layout: androidx.compose.ui.text.TextLayoutResult,
-    references: List<app.lody.android.runtime.MessageReference>,
-    fill: androidx.compose.ui.graphics.Color,
-) {
-    val length = layout.layoutInput.text.length
-    val pad = 3.dp.toPx()
-    val inset = 1.dp.toPx()
-    references.forEach { reference ->
-        if (reference.start < 0 || reference.end > length || reference.end <= reference.start) return@forEach
-        val first = layout.getLineForOffset(reference.start)
-        val last = layout.getLineForOffset(reference.end - 1)
-        for (line in first..last) {
-            if (line >= layout.lineCount) break
-            val start = maxOf(reference.start, layout.getLineStart(line))
-            val end = minOf(reference.end, layout.getLineEnd(line, visibleEnd = true))
-            if (end <= start) continue
-            val left = layout.getBoundingBox(start).left
-            val right = layout.getBoundingBox(end - 1).right
-            val top = layout.getLineTop(line) + inset
-            val bottom = layout.getLineBottom(line) - inset
-            if (right <= left || bottom <= top) continue
-            val radius = minOf(6.dp.toPx(), (bottom - top) / 2)
-            drawRoundRect(
-                fill,
-                topLeft = androidx.compose.ui.geometry.Offset(left - pad, top),
-                size = androidx.compose.ui.geometry.Size(right - left + pad * 2, bottom - top),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
-            )
-        }
-    }
 }
 
 /** One attachment as a compact capsule: image or file glyph and the name (middle-truncated). */

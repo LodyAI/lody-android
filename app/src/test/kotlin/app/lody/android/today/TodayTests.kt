@@ -664,4 +664,54 @@ class TodayTests {
         store.dispose()
         advanceUntilIdle()
     }
+
+    @Test
+    fun todayEditorVisualTransformationEmitsUnifiedPillsWithoutExtraSpacesAndMapsOffsets() {
+        val raw = "See ${TodayRichTextCodec.MENTION_CHAR} now"
+        val mentions = listOf(TodayMentionRef(start = 4, kind = "session", id = "s1"))
+        val vt = TodayEditorVisualTransformation(
+            mentions = mentions,
+            selectedMentionOffset = null,
+            resolveLabel = { "Fix Bug" to false },
+            colors = TodayColors(
+                background = androidx.compose.ui.graphics.Color.White,
+                elevatedSurface = androidx.compose.ui.graphics.Color.White,
+                label = androidx.compose.ui.graphics.Color.Black,
+                secondaryLabel = androidx.compose.ui.graphics.Color.Gray,
+                tertiaryLabel = androidx.compose.ui.graphics.Color.LightGray,
+                separator = androidx.compose.ui.graphics.Color.LightGray,
+                accent = androidx.compose.ui.graphics.Color.Blue,
+                onAccent = androidx.compose.ui.graphics.Color.White,
+                mentionFill = androidx.compose.ui.graphics.Color.Cyan,
+                mentionSelectedFill = androidx.compose.ui.graphics.Color.Magenta,
+                mentionSelectedStroke = androidx.compose.ui.graphics.Color.Blue,
+                mentionDoneFill = androidx.compose.ui.graphics.Color.LightGray,
+                checkboxDoneFill = androidx.compose.ui.graphics.Color.LightGray,
+                toolbarChipFill = androidx.compose.ui.graphics.Color.Cyan,
+                cardFill = androidx.compose.ui.graphics.Color.White,
+                memberBannerFill = androidx.compose.ui.graphics.Color.Cyan,
+                blockSelectionFill = androidx.compose.ui.graphics.Color.Cyan,
+                memberAvatarFill = androidx.compose.ui.graphics.Color.Cyan,
+                danger = androidx.compose.ui.graphics.Color.Red,
+                dangerFill = androidx.compose.ui.graphics.Color.Red,
+            ),
+            isDone = false,
+        )
+        val transformed = vt.filter(androidx.compose.ui.text.AnnotatedString(raw))
+
+        // No hard-coded spaces around the mention label.
+        assertEquals("See Fix Bug now", transformed.text.text)
+        assertTrue(transformed.text.spanStyles.none { it.item.background != androidx.compose.ui.graphics.Color.Unspecified })
+        val pills = app.lody.android.designsystem.extractInlinePillRanges(transformed.text)
+        assertEquals(1, pills.size)
+        assertEquals("Fix Bug", transformed.text.text.substring(pills[0].start, pills[0].end))
+
+        // Bidirectional OffsetMapping remains monotonic and bounded.
+        val forward = (0..raw.length).map(transformed.offsetMapping::originalToTransformed)
+        val reverse = (0..transformed.text.length).map(transformed.offsetMapping::transformedToOriginal)
+        assertEquals(forward.sorted(), forward)
+        assertEquals(reverse.sorted(), reverse)
+        assertEquals(transformed.text.length, forward.last())
+        assertEquals(raw.length, reverse.last())
+    }
 }

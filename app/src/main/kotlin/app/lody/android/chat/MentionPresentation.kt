@@ -1,12 +1,15 @@
 package app.lody.android.chat
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import app.lody.android.designsystem.LodyInlinePillStyles
+import app.lody.android.designsystem.addInlinePill
 import app.lody.android.runtime.MentionCandidate
 
 /**
@@ -21,7 +24,8 @@ internal class MentionPresentation(
     private val roleLabels: Collection<String> = emptyList(),
 ) : VisualTransformation {
     private val labels = items.associate { Mentions.token(it) to Mentions.shown(it) }
-    private val chip = SpanStyle(color = color, background = background, fontWeight = FontWeight.Medium)
+    private val chip = SpanStyle(color = color, fontWeight = FontWeight.Medium)
+    private val pillStyle = if (background.isSpecified) LodyInlinePillStyles.reference(fill = background) else null
     override fun filter(text: AnnotatedString): TransformedText {
         val code = Regex("```[\\s\\S]*?(?:```|$)|`+[^`\\n]*`+").findAll(text.text).map { it.range }.toList()
         fun literal(range: IntRange) = code.none { range.first <= it.last && range.last >= it.first }
@@ -49,7 +53,9 @@ internal class MentionPresentation(
             output.append(text.subSequence(cursor, start))
             val shownStart = output.length
             output.pushStyle(chip); output.append(label); output.pop()
-            ranges += intArrayOf(start, end, shownStart, output.length)
+            val shownEnd = output.length
+            pillStyle?.let { output.addInlinePill(shownStart, shownEnd, it) }
+            ranges += intArrayOf(start, end, shownStart, shownEnd)
             cursor = end
         }
         output.append(text.subSequence(cursor, text.length))

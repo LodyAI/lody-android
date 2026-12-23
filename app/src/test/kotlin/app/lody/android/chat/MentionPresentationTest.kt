@@ -3,6 +3,8 @@ package app.lody.android.chat
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import app.lody.android.designsystem.LodyInlinePillStyles
+import app.lody.android.designsystem.extractInlinePillRanges
 import app.lody.android.runtime.MentionCandidate
 import app.lody.android.runtime.MentionCatalogPage
 import kotlinx.coroutines.test.runTest
@@ -43,8 +45,13 @@ class MentionPresentationTest {
         val input = "Ask 🧪 Reviewer about @src/a.ts and \$lint"
         val result = MentionPresentation(emptyList(), Color.Blue, Color.Cyan, listOf("🧪 Reviewer")).filter(AnnotatedString(input))
         assertEquals(input, result.text.text)
-        val chips = result.text.spanStyles.filter { it.item.background == Color.Cyan }.map { input.substring(it.start, it.end) }
-        assertEquals(listOf("🧪 Reviewer", "@src/a.ts", "\$lint"), chips)
+        assertTrue(result.text.spanStyles.none { it.item.background != Color.Unspecified })
+        val spanChips = result.text.spanStyles.map { input.substring(it.start, it.end) }
+        val pillChips = extractInlinePillRanges(result.text)
+            .filter { it.style == LodyInlinePillStyles.reference(Color.Cyan) }
+            .map { input.substring(it.start, it.end) }
+        assertEquals(listOf("🧪 Reviewer", "@src/a.ts", "\$lint"), spanChips)
+        assertEquals(listOf("🧪 Reviewer", "@src/a.ts", "\$lint"), pillChips)
         assertEquals(input.length, result.offsetMapping.originalToTransformed(input.length))
     }
     @Test fun insertionKeepsDistinctTokensForDuplicateNames() {

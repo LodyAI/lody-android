@@ -88,6 +88,10 @@ import app.lody.android.today.TodayDateHelper
 import app.lody.android.today.TodayDeepLink
 import app.lody.android.today.TodayExternalTarget
 import app.lody.android.today.appendSessionToLocalToday
+import app.lody.android.prs.LivePullRequestsOverviewBackend
+import app.lody.android.prs.PrCreateTarget
+import app.lody.android.prs.PullRequestsOverviewScreen
+import app.lody.android.prs.rememberPullRequestsOverviewState
 
 /** Launcher: sign-in when there is no account, otherwise the Home chat list. Reads app-owned state only. */
 class HomeActivity : ComponentActivity() {
@@ -306,6 +310,7 @@ class HomeActivity : ComponentActivity() {
                 var selectedId by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf<String?>(null) }
                 var selectedTitle by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf("") }
                 var homeTab by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf(HomeTab.Chats) }
+                var prCreateSeed by remember(user?.id, catalog.workspace?.id) { mutableStateOf<Pair<PrCreateTarget, String>?>(null) }
                 var compactSettingsPage by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf(SettingsPage.Root) }
                 var activeModal by rememberSaveable(user?.id, catalog.workspace?.id, stateSaver = RegularModal.NullableSaver) {
                     mutableStateOf<RegularModal?>(null)
@@ -419,12 +424,14 @@ class HomeActivity : ComponentActivity() {
                 LaunchedEffect(activeScope) {
                     inspectorController.closeAll()
                     overlaySidebarOpen = false
+                    prCreateSeed = null
                 }
                 fun openConversation(id: String, title: String = "") {
                     if (selectedId != id) inspectorController.closeAll()
                     selectedId = id
                     selectedTitle = title
                     sharedDraft = null
+                    prCreateSeed = null
                     activeModal = null
                     overlaySidebarOpen = false
                     if (layout.isRegular) homeTab = HomeTab.Chats
@@ -450,6 +457,7 @@ class HomeActivity : ComponentActivity() {
                 var draftTab by remember(user?.id, catalog.workspace?.id) { mutableStateOf<CatalogSession?>(null) }
                 fun openToday(target: TodayExternalTarget?, closingConversationId: String? = null) {
                     sharedDraft = null
+                    prCreateSeed = null
                     activeModal = null
                     overlaySidebarOpen = false
                     val keepMainForPinnedToday = wouldShowPinnedTodayAfterClosingInspector()
@@ -801,6 +809,8 @@ class HomeActivity : ComponentActivity() {
                         }
                     }
                     val presence by app.runtimeOwner.presence.collectAsState()
+                    val prBackend = remember(app) { LivePullRequestsOverviewBackend(app.account, app.runtimeOwner) }
+                    val prOverviewState = rememberPullRequestsOverviewState(activeScope, prBackend)
                     val memberMap = members + listOfNotNull(user.let { it.id to (members[it.id] ?: WorkspaceMember(it.id, it.name, it.image)) }).toMap()
                     val homeUiState = uiState(account, effectiveCatalog).copy(
                         members = memberMap,
@@ -1060,23 +1070,27 @@ class HomeActivity : ComponentActivity() {
 
                     val renderCreateSession: @Composable (app.lody.android.auth.Workspace) -> Unit = { selectedWorkspace ->
                         val share = sharedDraft
+                        val prSeed = prCreateSeed
                         val plaintext = selectedWorkspace.contentMode == WorkspaceContentMode.PLAINTEXT
-                        key(share?.requestId) {
+                        key(share?.requestId, prSeed?.second) {
                             CreateSessionScreen(
                                 catalog.snapshot,
                                 creator,
                                 RuntimeScope(user.id, selectedWorkspace.id),
                                 onSubmit = { request ->
                                     sharedDraft = null
+                                    prCreateSeed = null
                                     app.sessionOutbox.submitCreation(RuntimeScope(user.id, selectedWorkspace.id), request)
                                     openConversation(request.sessionId, request.optimisticTitle.take(200))
                                 },
                                 onBack = {
                                     sharedDraft = null
+                                    prCreateSeed = null
                                     activeModal = null
                                 },
-                                persistDraft = plaintext && share == null,
-                                initialPrompt = share?.prompt,
+                                persistDraft = plaintext && share == null && prSeed == null,
+                                initialPrompt = share?.prompt ?: prSeed?.second,
+                                initialProjectId = prSeed?.first?.projectId?.takeUnless { !plaintext && it.startsWith("github:") },
                                 initialShareUris = share?.uris.orEmpty(),
                                 initialShareMimeType = share?.mimeType,
                                 initialShareHasUnsafeUris = share?.droppedUnsafeUris == true,
@@ -1097,7 +1111,7 @@ class HomeActivity : ComponentActivity() {
                                 onSelectWorkspace = onSelectWorkspaceAction,
                                 onSignOut = { app.account.logout() },
                                 onOpenChat = onOpenChatRow,
-                                onNewChat = { overlaySidebarOpen = false; sharedDraft = null; activeModal = RegularModal.CreateSession },
+                                onNewChat = { overlaySidebarOpen = false; sharedDraft = null; prCreateSeed = null; activeModal = RegularModal.CreateSession },
                                 schedules = app.schedules,
                                 scheduleList = scheduleList,
                                 settingsDeps = settingsDeps,
@@ -1151,6 +1165,32 @@ class HomeActivity : ComponentActivity() {
                                 onE2eePairDevice = onE2eePairDevice,
                                 onE2eeReplaceCheckpoint = onE2eeReplaceCheckpoint,
                                 onE2eeRetry = onE2eeRetry,
+                                pullRequestsContent = { bottomPadding ->
+                                    PullRequestsOverviewScreen(
+                                        state = prOverviewState,
+                                        workspace = workspace,
+                                        snapshot = effectiveSnapshot,
+                                        onlineMachineIds = presence.onlineMachineIds.takeIf { presence.live }.orEmpty(),
+                                        e2eeState = activeE2eeState,
+                                        resumed = resumed,
+                                        onBack = null,
+                                        sidebarToggle = null,
+                                        horizontalInsetsSides = WindowInsetsSides.Horizontal,
+                                        onOpenSession = { sid -> openConversation(sid) },
+                                        onStartConversation = { item, target ->
+                                            sharedDraft = null
+                                            prCreateSeed = target to item.url
+                                            activeModal = RegularModal.CreateSession
+                                        },
+                                        onNotice = { msg -> activityScope.launch { routeSnackbar.showSnackbar(msg) } },
+                                        onE2eeUnlockRecovery = onE2eeUnlockRecovery,
+                                        onE2eePairDevice = onE2eePairDevice,
+                                        onE2eeReplaceCheckpoint = onE2eeReplaceCheckpoint,
+                                        onE2eeRetry = onE2eeRetry,
+                                        bottomBarPadding = bottomPadding,
+                                        embedInTab = true,
+                                    )
+                                },
                             )
                         }
                     }
@@ -1232,6 +1272,7 @@ class HomeActivity : ComponentActivity() {
                         val sidebarDestination = when {
                             selectedId != null -> RegularDetailDestination.Chats
                             homeTab == HomeTab.Today && !todayShowingPinnedColumn -> RegularDetailDestination.Today
+                            homeTab == HomeTab.PullRequests -> RegularDetailDestination.PullRequests
                             homeTab == HomeTab.Schedules -> RegularDetailDestination.Schedules
                             else -> RegularDetailDestination.Chats
                         }
@@ -1250,6 +1291,12 @@ class HomeActivity : ComponentActivity() {
                                             anchorDate = TodayDateHelper.localToday(),
                                         ).takeIf { wouldShowPinnedTodayAfterClosingInspector() },
                                     )
+                                    RegularDetailDestination.PullRequests -> {
+                                        inspectorController.closeAll()
+                                        selectedId = null
+                                        selectedTitle = ""
+                                        homeTab = HomeTab.PullRequests
+                                    }
                                     RegularDetailDestination.Schedules -> {
                                         inspectorController.closeAll()
                                         selectedId = null
@@ -1300,6 +1347,28 @@ class HomeActivity : ComponentActivity() {
                                                     leadingAction = mainSidebarToggle?.let { ChatLeadingAction.SidebarToggle(it) } ?: ChatLeadingAction.None,
                                                     horizontalSides = mainHorizontalSides,
                                                 ),
+                                            )
+                                            homeTab == HomeTab.PullRequests -> PullRequestsOverviewScreen(
+                                                state = prOverviewState,
+                                                workspace = workspace,
+                                                snapshot = effectiveSnapshot,
+                                                onlineMachineIds = presence.onlineMachineIds.takeIf { presence.live }.orEmpty(),
+                                                e2eeState = activeE2eeState,
+                                                resumed = resumed,
+                                                onBack = null,
+                                                sidebarToggle = mainSidebarToggle,
+                                                horizontalInsetsSides = mainHorizontalSides,
+                                                onOpenSession = { sid -> openConversation(sid) },
+                                                onStartConversation = { item, target ->
+                                                    sharedDraft = null
+                                                    prCreateSeed = target to item.url
+                                                    activeModal = RegularModal.CreateSession
+                                                },
+                                                onNotice = { msg -> activityScope.launch { routeSnackbar.showSnackbar(msg) } },
+                                                onE2eeUnlockRecovery = onE2eeUnlockRecovery,
+                                                onE2eePairDevice = onE2eePairDevice,
+                                                onE2eeReplaceCheckpoint = onE2eeReplaceCheckpoint,
+                                                onE2eeRetry = onE2eeRetry,
                                             )
                                             homeTab == HomeTab.Today && !todayShowingPinnedColumn && workspace != null -> regularTodayPane(
                                                 TodaySlotArgs(
@@ -1404,6 +1473,7 @@ class HomeActivity : ComponentActivity() {
                                     selectedId = null
                                 } else {
                                     sharedDraft = null
+                                    prCreateSeed = null
                                     activeModal = null
                                 }
                             },
@@ -1413,7 +1483,12 @@ class HomeActivity : ComponentActivity() {
                             transitionSpec = { pushTransition(popping = CompactSessionRoute.isPop(initialState, targetState)) },
                             label = "session-navigation",
                         ) { destination ->
-                            val id = destination.takeUnless { it == "create" || it == "create-workspace" || it == "e2ee-flow" || it == "home" }
+                            val id = destination.takeUnless {
+                                it == CompactSessionRoute.CREATE ||
+                                    it == CompactSessionRoute.CREATE_WORKSPACE ||
+                                    it == CompactSessionRoute.E2EE_FLOW ||
+                                    it == CompactSessionRoute.HOME
+                            }
                             if (id != null && workspace != null) {
                                 conversationPane(
                                     ConversationSlotArgs(
@@ -1422,12 +1497,12 @@ class HomeActivity : ComponentActivity() {
                                         horizontalSides = WindowInsetsSides.Horizontal,
                                     ),
                                 )
-                            } else if (destination == "e2ee-flow") {
+                            } else if (destination == CompactSessionRoute.E2EE_FLOW) {
                                 activeE2eeFlow?.let { renderE2eeFlow(it) { busy -> e2eeFlowBusy = busy } }
-                            } else if (destination == "create" && workspace != null) {
+                            } else if (destination == CompactSessionRoute.CREATE && workspace != null) {
                                 // Like web, new session is its own full screen over Home; back returns.
                                 renderCreateSession(workspace)
-                            } else if (destination == "create-workspace") {
+                            } else if (destination == CompactSessionRoute.CREATE_WORKSPACE) {
                                 CreateWorkspaceScreen(
                                     userId = user.id,
                                     service = settingsDeps.workspace,

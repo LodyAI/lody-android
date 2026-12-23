@@ -447,12 +447,24 @@ class RuntimeException(val fault: RuntimeFault, cause: Throwable? = null) : Exce
     override val readRetryable: Boolean get() = fault.readRetryable
 }
 
+/** Normalized remote repository coordinates from catalog project metadata (GitHub or GitLab). */
+data class CatalogRemoteRepo(val provider: String, val baseUrl: String, val repoPath: String)
+
 /** [repositories]: a multi-repository project's GitHub members (`projectRun`), in member order. */
-data class CatalogProject(val id: String, val machineId: String, val name: String, val rootPath: String, val repoFullName: String? = null, val repositories: List<String> = emptyList())
+data class CatalogProject(
+    val id: String,
+    val machineId: String,
+    val name: String,
+    val rootPath: String,
+    val repoFullName: String? = null,
+    val repositories: List<String> = emptyList(),
+    val remoteRepo: CatalogRemoteRepo? = null,
+)
 /** [ci] is the web CI verdict code, [merge] GitHub's merge state (`c` clean, `d` conflicts, …); [url] opens it. */
 data class CatalogPullRequest(
     val repository: String, val number: Int, val status: String, val ci: String? = null,
     val url: String? = null, val merge: String? = null,
+    val provider: String? = null, val baseUrl: String? = null,
 ) {
     /**
      * Web `resolveSessionPullRequestDisplayStatus`: `queued` while an open PR waits in GitHub's
@@ -460,6 +472,20 @@ data class CatalogPullRequest(
      * other merge state leaves [status] as it is.
      */
     val displayStatus: String get() = if (status == "open" && merge == "q") "queued" else status
+
+    val isGitLab: Boolean
+        get() = provider == "gitlab" || (url?.contains("/-/merge_requests/") == true)
+
+    val resolvedUrl: String
+        get() {
+            val explicit = url?.trim().orEmpty()
+            if (explicit.isNotEmpty()) return explicit
+            if (isGitLab) {
+                val base = baseUrl?.trim()?.trimEnd('/').takeUnless { it.isNullOrEmpty() } ?: "https://gitlab.com"
+                return "$base/$repository/-/merge_requests/$number"
+            }
+            return "https://github.com/$repository/pull/$number"
+        }
 }
 /**
  * A PR link the computer has not associated yet (web `SessionPullRequestLinkListItem` pending):
@@ -615,6 +641,8 @@ data class CatalogSession(
     val androidEmulatorPreviewRequestId: String? = null,
     /** Complete changed-path count, including zero-line changes; null from older daemons. */
     val diffFiles: Int? = null,
+    /** Heartbeat timestamp for running/initializing sessions (epoch ms). */
+    val lastRunningSeen: Long? = null,
 ) {
     // Derived once per immutable row, including copies. Not part of the wire format or equality.
     val activityAt: Long? = lastMessageAt ?: runCatching { java.time.Instant.parse(createdAt).toEpochMilli() }.getOrNull()

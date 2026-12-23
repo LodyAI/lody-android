@@ -1,6 +1,8 @@
 package app.lody.android.chat
 
 import android.widget.Toast
+import app.lody.android.designsystem.addInlinePill
+import app.lody.android.designsystem.drawInlineTextPills
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -232,63 +234,19 @@ internal fun rememberLodyMarkdownAnnotator(): Pair<MarkdownAnnotator, MarkdownIn
     )
 }
 
-private const val INLINE_CODE_BG_TAG = "lody_inline_code_bg"
-
 /**
- * Draws per-line rounded pill backgrounds for spans annotated with [INLINE_CODE_BG_TAG].
+ * Draws per-line rounded pill backgrounds for spans annotated via `LodyInlineTextPills`.
  * Shared between [LodyInlineCodeSpanPainter] (used by lists/blockquotes) and [LodyCachedMarkdownText]
  * (used by cached paragraphs, headings, and table cells).
  */
-private fun DrawScope.drawInlineCodePills(layoutResult: TextLayoutResult, path: Path) {
-    val text = layoutResult.layoutInput.text
-    val annotations = text.getStringAnnotations(INLINE_CODE_BG_TAG, start = 0, end = text.length)
-    if (annotations.isEmpty()) return
-
-    val horizontalPad = 2.dp.toPx()
-    val maxVerticalInset = 2.dp.toPx()
-    val radius = CornerRadius(4.dp.toPx())
-    val textLength = text.length
-
-    for (annotation in annotations) {
-        if (annotation.start < 0 || annotation.end <= annotation.start || annotation.end > textLength) continue
-        val background = annotation.item.toULongOrNull()?.let { Color(it) } ?: continue
-        val firstLine = layoutResult.getLineForOffset(annotation.start)
-        val lastLine = layoutResult.getLineForOffset(annotation.end - 1)
-        for (line in firstLine..lastLine) {
-            if (line >= layoutResult.lineCount) break
-            val start = maxOf(annotation.start, layoutResult.getLineStart(line))
-            val end = minOf(annotation.end, layoutResult.getLineEnd(line, visibleEnd = true))
-            if (end <= start) continue
-            val startBox = layoutResult.getBoundingBox(start)
-            val lastOffset = if (end - 1 > start && text[end - 1].isLowSurrogate()) end - 2 else end - 1
-            val endBox = layoutResult.getBoundingBox(lastOffset)
-            val left = minOf(startBox.left, endBox.left) - horizontalPad
-            val right = maxOf(startBox.right, endBox.right) + horizontalPad
-            val lineTop = layoutResult.getLineTop(line)
-            val lineBottom = layoutResult.getLineBottom(line)
-            val inset = minOf(maxVerticalInset, (lineBottom - lineTop) * 0.15f)
-            val top = lineTop + inset
-            val bottom = lineBottom - inset
-            if (right <= left || bottom - top < 1f) continue
-            path.rewind()
-            path.addRoundRect(
-                RoundRect(
-                    left = left,
-                    top = top,
-                    right = right,
-                    bottom = bottom,
-                    cornerRadius = radius,
-                ),
-            )
-            drawPath(path = path, color = background, style = Fill)
-        }
-    }
+private fun DrawScope.drawInlineCodePills(layoutResult: TextLayoutResult) {
+    drawInlineTextPills(layoutResult)
 }
 
 /**
- * Strips `SpanStyle.background` into [INLINE_CODE_BG_TAG] annotations once during build so
+ * Strips `SpanStyle.background` into unified `LodyInlineTextPills` annotations once during build so
  * [AnnotatedBlockCache] stores the final display-ready [AnnotatedString] and blocks without
- * inline code skip pill drawing and `onTextLayout` altogether.
+ * inline code or badges skip pill drawing and `onTextLayout` altogether.
  */
 private fun prepareInlineText(raw: AnnotatedString): PreparedInlineText {
     val spanStyles = raw.spanStyles
@@ -299,16 +257,21 @@ private fun prepareInlineText(raw: AnnotatedString): PreparedInlineText {
             break
         }
     }
+    val hasPills = hasBg || app.lody.android.designsystem.hasInlinePillAnnotations(raw)
     val hasLinks = raw.carriesLinkAnnotations()
     if (!hasBg) {
-        return PreparedInlineText(displayText = raw, hasInlineCodePill = false, hasLinks = hasLinks)
+        return PreparedInlineText(displayText = raw, hasInlineCodePill = hasPills, hasLinks = hasLinks)
     }
     val decorated = buildAnnotatedString {
         append(raw.text)
         for (range in spanStyles) {
             val style = range.item
             if (!style.background.isUnspecified) {
-                addStringAnnotation(INLINE_CODE_BG_TAG, style.background.value.toString(), range.start, range.end)
+                addInlinePill(
+                    range.start,
+                    range.end,
+                    app.lody.android.designsystem.LodyInlinePillStyles.inlineCode(fill = style.background),
+                )
                 addStyle(style.copy(background = Color.Unspecified), range.start, range.end)
             } else {
                 addStyle(style, range.start, range.end)
@@ -334,13 +297,12 @@ private fun prepareInlineText(raw: AnnotatedString): PreparedInlineText {
 }
 
 /**
- * Draws per-line rounded pill backgrounds behind spans that carry `SpanStyle(background = …)`.
+ * Draws per-line rounded pill backgrounds behind spans that carry `SpanStyle(background = …)`
+ * or unified inline pill annotations.
  * Uses per-line glyph bounding boxes (`flattenForFullParagraphs = false`) so multi-line inline code
  * in narrow table cells keeps tight per-line pills rather than expanding into one full-width box.
  */
 private class LodyInlineCodeSpanPainter : ExtendedSpanPainter() {
-    private val path = Path()
-
     override fun decorate(
         span: SpanStyle,
         start: Int,
@@ -349,7 +311,11 @@ private class LodyInlineCodeSpanPainter : ExtendedSpanPainter() {
         builder: AnnotatedString.Builder,
     ): SpanStyle {
         if (span.background.isUnspecified) return span
-        builder.addStringAnnotation(INLINE_CODE_BG_TAG, annotation = span.background.value.toString(), start = start, end = end)
+        builder.addInlinePill(
+            start = start,
+            end = end,
+            style = app.lody.android.designsystem.LodyInlinePillStyles.inlineCode(fill = span.background),
+        )
         return span.copy(background = Color.Unspecified)
     }
 
@@ -363,11 +329,11 @@ private class LodyInlineCodeSpanPainter : ExtendedSpanPainter() {
 
     override fun drawInstructionsFor(layoutResult: TextLayoutResult, color: Color?): SpanDrawInstructions {
         val text = layoutResult.layoutInput.text
-        if (text.getStringAnnotations(INLINE_CODE_BG_TAG, start = 0, end = text.length).isEmpty()) {
+        if (!app.lody.android.designsystem.hasInlinePillAnnotations(text)) {
             return SpanDrawInstructions {}
         }
         return SpanDrawInstructions {
-            drawInlineCodePills(layoutResult, path)
+            drawInlineCodePills(layoutResult)
         }
     }
 }
@@ -768,7 +734,6 @@ private fun LodyCachedMarkdownText(
     val findActive = LocalBlockFindContext.current != null
     if (prepared.hasInlineCodePill || findActive) {
         var layoutResult by remember(prepared) { mutableStateOf<TextLayoutResult?>(null) }
-        val pillPath = remember { Path() }
         val findHighlight = rememberLeafFindHighlight(
             text = prepared.displayText,
             leafKey = MarkdownPlainText.packOffsets(node.startOffset, node.endOffset),
@@ -780,7 +745,7 @@ private fun LodyCachedMarkdownText(
                 .then(findHighlight.trackModifier)
                 .drawBehind {
                     layoutResult?.let { layout ->
-                        if (prepared.hasInlineCodePill) drawInlineCodePills(layout, pillPath)
+                        if (prepared.hasInlineCodePill) drawInlineCodePills(layout)
                         if (findHighlight.active) {
                             drawFindHighlights(layout, findHighlight.matches, findHighlight.activeLocalIndex, findHighlight.accentColor)
                         }
@@ -1529,7 +1494,6 @@ private fun MarkdownTableCell(
                 val findActive = LocalBlockFindContext.current != null
                 if (prepared.hasInlineCodePill || findActive) {
                     var layoutResult by remember(prepared) { mutableStateOf<TextLayoutResult?>(null) }
-                    val pillPath = remember { Path() }
                     val findHighlight = rememberLeafFindHighlight(
                         text = prepared.displayText,
                         leafKey = MarkdownPlainText.packOffsets(cell.startOffset, cell.endOffset),
@@ -1543,7 +1507,7 @@ private fun MarkdownTableCell(
                             .then(findHighlight.trackModifier)
                             .drawBehind {
                                 layoutResult?.let { layout ->
-                                    if (prepared.hasInlineCodePill) drawInlineCodePills(layout, pillPath)
+                                    if (prepared.hasInlineCodePill) drawInlineCodePills(layout)
                                     if (findHighlight.active) {
                                         drawFindHighlights(layout, findHighlight.matches, findHighlight.activeLocalIndex, findHighlight.accentColor)
                                     }

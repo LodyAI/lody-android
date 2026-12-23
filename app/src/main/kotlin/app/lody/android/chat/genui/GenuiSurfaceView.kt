@@ -94,6 +94,9 @@ import app.lody.android.designsystem.LodyMonoFontFamily
 import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.designsystem.LodyInlinePillStyles
+import app.lody.android.designsystem.drawInlineTextPills
+import app.lody.android.designsystem.withInlinePill
 import app.lody.android.designsystem.lodyTactilePress
 import kotlin.math.ceil
 import kotlin.math.max
@@ -982,15 +985,15 @@ private fun GenuiTextView(
             when (child) {
                 is GenuiRenderedNode.Text -> append(child.text)
                 is GenuiRenderedNode.Element -> when (child.tag) {
-                    "Code" -> withStyle(
-                        SpanStyle(
+                    "Code" -> withInlinePill(
+                        spanStyle = SpanStyle(
                             fontFamily = LodyMonoFontFamily,
                             fontSize = 0.9.em,
-                            background = codeBg,
                             color = colors.textPrimary,
                         ),
+                        pillStyle = LodyInlinePillStyles.inlineCode(fill = codeBg),
                     ) {
-                        append(" ${child.plainText} ")
+                        append(child.plainText)
                     }
                     "Icon" -> {
                         val iconName = child.props.genuiString("name")
@@ -1012,8 +1015,11 @@ private fun GenuiTextView(
                         if (label.isNotEmpty()) {
                             val tone = GenuiBadgeTone.parse(child.props.genuiOptionalString("tone"))
                             val (bg, fg) = genuiBadgeColors(tone, colors)
-                            withStyle(SpanStyle(color = fg, background = bg, fontWeight = FontWeight.Medium, fontSize = 0.85.em)) {
-                                append(" $label ")
+                            withInlinePill(
+                                spanStyle = SpanStyle(color = fg, fontWeight = FontWeight.Medium, fontSize = 0.85.em),
+                                pillStyle = LodyInlinePillStyles.inlineBadge(fill = bg),
+                            ) {
+                                append(label)
                             }
                         }
                     }
@@ -1025,13 +1031,15 @@ private fun GenuiTextView(
         }
         for (child in node.children) appendNode(child)
     }
+    var layout by remember(annotated) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     Text(
         text = annotated,
         inlineContent = inlineMap,
         style = style,
         color = textColor,
         textAlign = textAlign,
-        modifier = modifier,
+        onTextLayout = { layout = it },
+        modifier = modifier.drawInlineTextPills { layout },
     )
 }
 

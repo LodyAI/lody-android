@@ -1,5 +1,8 @@
 package app.lody.android.today
 
+import app.lody.android.designsystem.LodyInlinePillStyles
+import app.lody.android.designsystem.drawInlineTextPills
+import app.lody.android.designsystem.withInlinePill
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -264,7 +267,10 @@ fun TodayBrowseRichText(
                                 else -> colors.mentionFill
                             }
                             val deco = if (resolved.status == TodaySessionStatus.SettledOrArchived) TextDecoration.LineThrough else TextDecoration.None
-                            withStyle(SpanStyle(color = titleColor, background = fill, textDecoration = deco)) {
+                            withInlinePill(
+                                spanStyle = SpanStyle(color = titleColor, textDecoration = deco),
+                                pillStyle = LodyInlinePillStyles.reference(fill = fill),
+                            ) {
                                 appendInlineContent(key, "\uFFFC")
                                 append(TodayRichTextCodec.WORD_JOINER)
                                 append(resolved.title)
@@ -294,7 +300,10 @@ fun TodayBrowseRichText(
                                     Spacer(Modifier.width(3.dp))
                                 }
                             }
-                            withStyle(SpanStyle(color = colors.accent, background = colors.mentionFill)) {
+                            withInlinePill(
+                                spanStyle = SpanStyle(color = colors.accent),
+                                pillStyle = LodyInlinePillStyles.reference(fill = colors.mentionFill),
+                            ) {
                                 appendInlineContent(key, "\uFFFC")
                                 append(TodayRichTextCodec.WORD_JOINER)
                                 append("@")
@@ -305,7 +314,10 @@ fun TodayBrowseRichText(
                             repeat(end - start) { modelOffsetByDisplayIndex.add(i) }
                         }
                         else -> {
-                            withStyle(SpanStyle(color = colors.secondaryLabel, background = colors.mentionDoneFill)) {
+                            withInlinePill(
+                                spanStyle = SpanStyle(color = colors.secondaryLabel),
+                                pillStyle = LodyInlinePillStyles.reference(fill = colors.mentionDoneFill),
+                            ) {
                                 append(unsupportedTitle)
                             }
                             val end = length
@@ -331,7 +343,9 @@ fun TodayBrowseRichText(
         inlineContent = inlineContent,
         style = textStyle.copy(color = baseColor),
         onTextLayout = { layoutResult = it },
-        modifier = modifier.pointerInput(annotated, displaySpans.size, onLongPress) {
+        modifier = modifier
+            .drawInlineTextPills { layoutResult }
+            .pointerInput(annotated, displaySpans.size, onLongPress) {
             detectTapGestures(
                 onTap = { pos ->
                     val layout = layoutResult
@@ -395,13 +409,13 @@ internal class TodayEditorVisualTransformation(
                         else -> colors.mentionFill
                     }
                     val fg = if (muted) colors.tertiaryLabel else colors.accent
-                    val token = " $label "
-                    withStyle(
-                        SpanStyle(
+                    val token = label
+                    withInlinePill(
+                        spanStyle = SpanStyle(
                             color = fg,
-                            background = bg,
                             textDecoration = if (muted && mention?.kind == "session") TextDecoration.LineThrough else TextDecoration.None,
                         ),
+                        pillStyle = LodyInlinePillStyles.reference(fill = bg),
                     ) {
                         append(token)
                     }
@@ -605,6 +619,8 @@ fun TodayActiveEditor(
 
     val doneColor = if (row.todo == TodayTodo.Done) colors.tertiaryLabel else colors.label
 
+    var fieldLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+
     BasicTextField(
         value = fieldValue,
         onValueChange = { next ->
@@ -659,6 +675,12 @@ fun TodayActiveEditor(
         textStyle = if (codeMode) LodyTheme.typography.code.copy(color = colors.label) else textStyle.copy(color = doneColor),
         cursorBrush = SolidColor(colors.accent),
         visualTransformation = visualTransformation,
+        onTextLayout = { fieldLayout = it },
+        decorationBox = { inner ->
+            Box(modifier = Modifier.drawInlineTextPills { fieldLayout }) {
+                inner()
+            }
+        },
         keyboardOptions = if (codeMode) {
             KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false)
         } else {

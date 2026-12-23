@@ -12,6 +12,7 @@ import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import app.lody.android.designsystem.LodyIconButton as IconButton
 import app.lody.android.designsystem.LodyTextButton as TextButton
 import app.lody.android.designsystem.LodyButton as Button
+import app.lody.android.designsystem.drawInlineTextPills
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -73,8 +74,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag as semanticsTestTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -2192,12 +2196,23 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         else -> null
     }
     val reference = catalogView?.pr ?: link?.reference(context.session?.pullRequests.orEmpty())
-    if (reference != null) key(scope, reference.repository, reference.number) {
-        PullRequestSheet(
-            reference, catalogView, repository, scope, panelFor,
-            onCopied = { coroutines.launch { snackbar.showSnackbar(it) } },
-            onDismiss = { linkedPullRequest = null; actionBarPullRequest = null },
-        )
+    if (reference != null) {
+        if (reference.isGitLab) {
+            LaunchedEffect(reference.resolvedUrl) {
+                val target = app.lody.android.prs.PullRequestsOverviewModel.safeHttpUrl(reference.resolvedUrl)
+                if (target != null) runCatching { browser.openUri(target) }
+                linkedPullRequest = null
+                actionBarPullRequest = null
+            }
+        } else {
+            key(scope, reference.repository, reference.number) {
+                PullRequestSheet(
+                    reference, catalogView, repository, scope, panelFor,
+                    onCopied = { coroutines.launch { snackbar.showSnackbar(it) } },
+                    onDismiss = { linkedPullRequest = null; actionBarPullRequest = null },
+                )
+            }
+        }
     }
     // Remote previews. Device sessions and managed browser WebViews live in `application.previewCache`
     // so switching conversations keeps them alive until explicit Stop, eviction, or logout.
@@ -4621,23 +4636,55 @@ internal fun ChatComposer(
                 val visibleSuggestion = promptSuggestion?.takeIf {
                     active && !isQueueEditing && prompt.text.isEmpty() && prompt.composition == null
                 }
-                BasicTextField(
-                    value = prompt,
-                    visualTransformation = referencePresentation,
-                    onValueChange = onPromptChange,
-                    enabled = active,
-                    textStyle = type.body.copy(color = colors.textPrimary),
-                    cursorBrush = SolidColor(colors.accentDefault),
-                    minLines = if (editing) 3 else 1,
-                    maxLines = if (expanded) 10 else 1,
+                val showCollapsedPreview = !expanded && prompt.text.isNotEmpty()
+                val fieldScrollState = rememberScrollState()
+                LaunchedEffect(expanded) {
+                    if (!expanded && fieldScrollState.value != 0) {
+                        fieldScrollState.scrollTo(0)
+                    }
+                }
+                var fieldLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+                var previewLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+                val bodyLineHeight = with(density) {
+                    if (type.body.lineHeight.isSp) type.body.lineHeight.toDp() else 22.dp
+                }
+                val collapsedLineHeight = with(density) {
+                    val activeLayout = if (showCollapsedPreview) previewLayout ?: fieldLayout else fieldLayout
+                    val measuredPx = activeLayout
+                        ?.takeIf { it.lineCount > 0 }
+                        ?.let { maxOf(it.getLineBottom(0), if (it.lineCount == 1) it.size.height.toFloat() else 0f) }
+                    if (measuredPx != null && measuredPx > 0f) {
+                        maxOf(bodyLineHeight, kotlin.math.ceil(measuredPx).toInt().toDp())
+                    } else {
+                        bodyLineHeight
+                    }
+                }
+                val maxFieldHeight = if (expanded) bodyLineHeight * 10 else collapsedLineHeight
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .focusRequester(focusRequester)
-                        .onFocusChanged { focused = it.isFocused; onFocusChange(it.isFocused) }
-                        .padding(horizontal = LodySpacing.sm, vertical = LodySpacing.sm)
-                        .semantics { contentDescription = placeholder },
-                    decorationBox = { inner ->
-                        Box {
+                        .padding(vertical = LodySpacing.sm)
+                        .heightIn(max = maxFieldHeight)
+                        .verticalScroll(fieldScrollState, enabled = expanded),
+                ) {
+                    BasicTextField(
+                        value = prompt,
+                        visualTransformation = referencePresentation,
+                        onValueChange = onPromptChange,
+                        onTextLayout = { fieldLayout = it },
+                        enabled = active,
+                        textStyle = type.body.copy(color = colors.textPrimary),
+                        cursorBrush = SolidColor(colors.accentDefault),
+                        minLines = if (editing) 3 else 1,
+                        maxLines = Int.MAX_VALUE,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                            .onFocusChanged { focused = it.isFocused; onFocusChange(it.isFocused) }
+                            .padding(horizontal = LodySpacing.sm)
+                            .semantics { contentDescription = placeholder },
+                        decorationBox = { inner ->
+                            Box {
                             if (visibleSuggestion != null) {
                                 inner()
                                 val applyLabel = stringResource(R.string.chat_composer_prompt_suggestion_apply)
@@ -4681,11 +4728,35 @@ internal fun ChatComposer(
                                 }
                             } else {
                                 if (prompt.text.isEmpty()) Text(placeholder, style = type.body, color = colors.textPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                inner()
+                                Box(
+                                    Modifier
+                                        .alpha(if (showCollapsedPreview) 0f else 1f)
+                                        .then(if (showCollapsedPreview) Modifier else Modifier.drawInlineTextPills { fieldLayout }),
+                                ) {
+                                    inner()
+                                }
+                                if (showCollapsedPreview) {
+                                    val preview = remember(prompt.text, referencePresentation) {
+                                        collapsedComposerPreview(referencePresentation.filter(AnnotatedString(prompt.text)).text)
+                                    }
+                                    Text(
+                                        text = preview,
+                                        style = type.body,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        onTextLayout = { previewLayout = it },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .drawInlineTextPills { previewLayout }
+                                            .clearAndSetSemantics { semanticsTestTag = "composer-collapsed-preview" },
+                                    )
+                                }
                             }
                         }
                     },
                 )
+                }
                 androidx.compose.animation.AnimatedVisibility(
                     !expanded,
                     enter = androidx.compose.animation.fadeIn(),
@@ -4792,6 +4863,57 @@ internal fun ChatComposer(
                     ScopedSessionUsageButton(usage, usageProvider)
                     Send()
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Folds line breaks (`\r\n`, `\r`, `\n`) into single spaces for the collapsed single-line
+ * [ChatComposer] preview while remapping [AnnotatedString.spanStyles] so mention/role highlights
+ * stay aligned with the collapsed text.
+ */
+internal fun collapsedComposerPreview(transformed: AnnotatedString): AnnotatedString {
+    val source = transformed.text
+    if (source.isEmpty() || (!source.contains('\n') && !source.contains('\r'))) return transformed
+    val n = source.length
+    val out = StringBuilder(n)
+    val offsetMap = IntArray(n + 1)
+    var i = 0
+    while (i < n) {
+        val c = source[i]
+        if (c == '\r' || c == '\n') {
+            val spaceStart = out.length
+            out.append(' ')
+            while (i < n && (source[i] == '\r' || source[i] == '\n')) {
+                offsetMap[i] = spaceStart
+                i++
+            }
+        } else {
+            offsetMap[i] = out.length
+            out.append(c)
+            i++
+        }
+    }
+    offsetMap[n] = out.length
+    return buildAnnotatedString {
+        append(out.toString())
+        transformed.spanStyles.forEach { span ->
+            val start = offsetMap[span.start.coerceIn(0, n)]
+            val end = offsetMap[span.end.coerceIn(0, n)]
+            if (start < end) {
+                addStyle(span.item, start, end)
+            }
+        }
+        transformed.getStringAnnotations(
+            app.lody.android.designsystem.LODY_INLINE_PILL_ANNOTATION_TAG,
+            0,
+            n,
+        ).forEach { annotation ->
+            val start = offsetMap[annotation.start.coerceIn(0, n)]
+            val end = offsetMap[annotation.end.coerceIn(0, n)]
+            if (start < end) {
+                addStringAnnotation(annotation.tag, annotation.item, start, end)
             }
         }
     }

@@ -11,7 +11,12 @@ internal object CompactSessionRoute {
     const val CREATE = "create"
     const val CREATE_WORKSPACE = "create-workspace"
 
-    fun route(selectedId: String?, e2eeFlowOpen: Boolean, creatingSession: Boolean, creatingWorkspace: Boolean): String = when {
+    fun route(
+        selectedId: String?,
+        e2eeFlowOpen: Boolean,
+        creatingSession: Boolean,
+        creatingWorkspace: Boolean,
+    ): String = when {
         e2eeFlowOpen -> E2EE_FLOW
         selectedId != null -> selectedId
         creatingSession -> CREATE
@@ -19,7 +24,7 @@ internal object CompactSessionRoute {
         else -> HOME
     }
 
-    /** The page a back gesture reveals: an E2EE flow goes back to the open chat, everything else to Home. */
+    /** The page a back gesture reveals: an E2EE flow goes back to the open chat (or Home), everything else to Home. */
     fun backTarget(route: String, selectedId: String?): String? = when (route) {
         HOME -> null
         E2EE_FLOW -> selectedId ?: HOME

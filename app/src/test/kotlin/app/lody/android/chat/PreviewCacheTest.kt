@@ -153,7 +153,7 @@ class PreviewCacheTest {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(application = android.app.Application::class, sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class BrowserPreviewPanelTest {
     private val scopeA = RuntimeScope(accountId = "u1", workspaceId = "w1")

@@ -15,6 +15,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.lody.android.designsystem.LodyColors
+import app.lody.android.designsystem.LodyInlinePillStyles
+import app.lody.android.designsystem.withInlinePill
 
 /**
  * Pure-Kotlin strict parser for inline leaf GenUI tags (`<Icon ... />` and `<Badge ...>text</Badge>`)
@@ -183,15 +185,15 @@ internal object GenuiInlineMarkdown {
                 is Segment.InlineBadge -> {
                     if (segment.text.isNotEmpty()) {
                         val (bg, fg) = genuiBadgeColors(segment.tone, colors)
-                        builder.withStyle(
-                            SpanStyle(
+                        builder.withInlinePill(
+                            spanStyle = SpanStyle(
                                 color = fg,
-                                background = bg,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 0.85.em,
                             ),
+                            pillStyle = LodyInlinePillStyles.inlineBadge(fill = bg),
                         ) {
-                            append(" ${segment.text} ")
+                            append(segment.text)
                         }
                     }
                 }
