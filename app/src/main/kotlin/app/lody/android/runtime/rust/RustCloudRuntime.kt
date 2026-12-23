@@ -621,22 +621,58 @@ internal class RustCloudRuntime internal constructor(
         return data
     }
 
-    override suspend fun startPairing(workspaceId: String): E2eePairingCodeResult {
-        val payload = JSONObject().apply {
-            e2eeStore.state(workspaceId)?.genesisHash?.let { put("genesisHash", it) }
-            put("deviceName", "Android")
+    private suspend fun pairingCall(method: String, params: JSONObject): JSONObject {
+        val client = nativeClient ?: throw E2eeCommandFailure("e2ee_runtime_unavailable")
+        val expected = generation
+        // The requester emits awaiting_approval and awaiting_keys, which close
+        // content access without replacing the client. Fence calls by client
+        // identity and generation. Only acceptUnlock may attach, using its epoch.
+        val raw = withContext(ioDispatcher) {
+            try {
+                client.runtimeCall(method, params.toString())
+            } catch (error: MobileClientException) {
+                throw E2eeCommandFailure(error.code, cause = error)
+            }
         }
-        val data = executeE2eeAction("pair_initiate", workspaceId, payload)
-        data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
+        if (expected != generation || client !== nativeClient) {
+            throw E2eeCommandFailure("connection_switched")
+        }
+        return JSONObject(raw)
+    }
+
+    override suspend fun startPairing(workspaceId: String): E2eePairingCodeResult {
+        // A locked installation has no local member ID. The requester contract resolves
+        // membership and genesis from the signed-in account before creating a request.
+        val result = pairingCall(
+            "e2eePairStart",
+            JSONObject().put("mode", "requester").put("workspaceId", workspaceId).put("deviceLabel", "Android"),
+        )
+        val code = result.optString("pairingCode")
+        val id = result.optString("pairingSessionId")
+        if (result.optString("status") != "pending" || code.isBlank() || id.isBlank()) {
+            throw E2eeCommandFailure("e2ee_pairing_unavailable")
+        }
         recordSecurityEvent(workspaceId, "pair_initiated", "Device pairing started")
-        val code = data.optString("pairingCode")
-            .ifBlank { data.optString("formattedCode") }
-            .ifBlank { data.optString("code") }
-        val lookupId = data.optString("channelId")
-            .ifBlank { data.optString("lookupId") }
-            .ifBlank { null }
-        val expiresAtMs = (data.opt("expiresAtMs") as? Number)?.toLong()
-        return E2eePairingCodeResult(code = code, lookupId = lookupId, expiresAtMs = expiresAtMs)
+        return E2eePairingCodeResult(code = code, lookupId = id, expiresAtMs = null)
+    }
+
+    override suspend fun pollPairing(workspaceId: String, sessionId: String): Boolean {
+        val epoch = accessEpoch.get()
+        val result = pairingCall(
+            "e2eePairPoll",
+            JSONObject().put("workspaceId", workspaceId).put("pairingSessionId", sessionId),
+        )
+        if (result.optString("pairingSessionId") != sessionId) throw E2eeCommandFailure("invalid_reply")
+        return when (result.optString("status")) {
+            "pending" -> false
+            "completed" -> {
+                if (result.optString("completedWorkspaceId") != workspaceId) throw E2eeCommandFailure("invalid_reply")
+                acceptUnlock(workspaceId, executeE2eeAction("get_state", workspaceId), epoch).isReady
+            }
+            "expired" -> throw E2eeCommandFailure("e2ee_pairing_expired")
+            "declined" -> throw E2eeCommandFailure("e2ee_pairing_declined")
+            else -> throw E2eeCommandFailure("e2ee_pairing_unavailable")
+        }
     }
 
     override suspend fun submitPairingCode(code: String): E2eePairingSubmitResult {

@@ -283,6 +283,14 @@ private fun RequesterPairingContent(
         }
     }
 
+    LaunchedEffect(workspaceId, pairingState) {
+        if (pairingState is E2eePairingState.ShowingCode) {
+            do {
+                delay(1_500L)
+            } while (store.pollPairing(workspaceId, pairingState))
+        }
+    }
+
     LaunchedEffect(pairingState, workspaceState?.kind) {
         if (pairingState is E2eePairingState.Completed) {
             onCompleted(pairingState.workspaceId)
