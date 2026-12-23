@@ -229,6 +229,11 @@ dependencies {
     implementation(libs.lifecycle.runtime)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.json.test)
+    for (variant in listOf("debug", "release")) {
+        if (providers.gradleProperty("lody.${variant}RustSdk").isPresent || file("src/main/jniLibs").isDirectory) {
+            add("${variant}Implementation", libs.rustls.verifier)
+        }
+    }
     androidTestImplementation(libs.test.core)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.runtime)

@@ -20,3 +20,7 @@
 -keepclassmembers class * implements com.sun.jna.Structure$ByValue { *; }
 -keepclassmembers class * implements com.sun.jna.Structure$ByReference { *; }
 -keepclassmembers class * implements com.sun.jna.Callback { *; }
+
+# Both Rust HTTPS clients resolve the platform verifier by JNI name.
+-keep,includedescriptorclasses class org.rustls.platformverifier.** { *; }
+-keep class app.lody.android.runtime.rust.AndroidTls { *; }

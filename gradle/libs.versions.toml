@@ -19,6 +19,7 @@ camerax = "1.4.2"
 zxingCore = "3.5.3"
 
 [libraries]
+rustls-verifier = { module = "org.rustls:rustls-platform-verifier", version = "0.2.0" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 credentials = { module = "androidx.credentials:credentials", version = "1.5.0" }
 credentials-play = { module = "androidx.credentials:credentials-play-services-auth", version = "1.5.0" }

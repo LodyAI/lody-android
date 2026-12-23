@@ -232,6 +232,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        app.lody.android.runtime.rust.AndroidTls.attach(this)
         val backendName = if (useRustRuntime()) "rust" else "webview"
         Diagnostics.install(
             context = this,

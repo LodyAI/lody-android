@@ -524,7 +524,7 @@ internal object UniFfiMobileClientFactory : NativeLodyClientFactory {
         nativeLibLoaded?.let { return it }
         val loaded = try {
             System.loadLibrary(NATIVE_LIB_NAME)
-            true
+            AndroidTls.initializeClients()
         } catch (_: Throwable) {
             false
         }

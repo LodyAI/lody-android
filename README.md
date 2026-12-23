@@ -38,6 +38,12 @@ Only debug runtimes for the `offline-fixture` account bypass account/workspace a
 
 ### Build with the pinned Rust SDK
 
+The Rust runtime needs an SDK containing both Android TLS initialization
+methods and Android-compatible Roost writer storage. The existing
+`mobile-uniffi-432b9951393c` lock predates those changes. Until the lock is
+updated, use a matching source build for the emulator test below. A library
+without the initialization methods leaves the Rust switch unavailable.
+
 After installing the runtime dependencies, choose the build type in this directory.
 
 ```sh
@@ -76,6 +82,48 @@ The Rust client uses the configured backend tuple and a per-account directory un
 `noBackupFilesDir`. The workspace security pin, local unlock and matching ledger
 precede encrypted session access. Catalog and session updates arrive as runtime
 events. Outbox creates the session and sends its first turn as separate operations.
+
+### Test encrypted Roost against the Rust daemon
+
+Use a disposable emulator, adb, Python 3, Node 24, a matching Lody checkout
+with CLI dependencies installed and an unpacked Android SDK with the two
+`AndroidTls` JNI entry points. Build the Android library with Rust 1.98 or
+later. Set `LODY_ROOT` to the Lody checkout and `SDK` to the directory
+containing `jniLibs` and `uniffi`.
+
+Start a fresh local backend from the Lody checkout for each run. Keep its
+temporary directory private. It contains a test account and a local CA.
+
+```sh
+umask 077
+cd "$LODY_ROOT"
+(cd apps/cli-rs && cargo build --locked -p lody --features connected,dev-custody -p lody-scripted-acp)
+RUN=$(mktemp -d)
+echo "$RUN"
+node --no-use-env-proxy --import ./apps/electron/scripts/node-test-ts-resolve.mjs \
+  apps/cli-rs/parity-e2e/mobile-selfhost-server.mts --split-origins --no-seed-e2ee \
+  --port 0 --cert-dir "$RUN/certs" --ready-file "$RUN/ready.json"
+```
+
+Install only `$RUN/certs/ca-cert.pem` as a user CA on the disposable emulator
+using Android Settings. The Rust verifier reads Android's certificate store.
+Use an optimized SDK build like the release archive. Unoptimized Rust futures
+can exhaust the instrumentation thread's stack.
+
+In this repository, point `RUN` at the printed directory and `SERIAL` at
+the test emulator. Use the same `CARGO_TARGET_DIR` in both terminals if set.
+
+```sh
+python3 scripts/roost-selfhost.py --serial "$SERIAL" --ready "$RUN/ready.json" \
+  --lody-root "$LODY_ROOT" --sdk "$SDK"
+```
+
+The driver installs a debug APK pointing at loopback, pairs the
+production UniFFI client with the signed-in Rust daemon and checks a real
+scripted ACP turn. It verifies the projected reply, Roost session metadata,
+encrypted history, absence of plaintext workspace streams and server canary
+results. Stop the test server after the run. The test exercises Android Keystore
+and the native session commands without driving the Compose UI.
 
 ## System bars and keyboard
 

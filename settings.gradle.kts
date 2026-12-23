@@ -17,6 +17,11 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // Upstream Android support archive for the verifier embedded in the Rust SDK.
+        maven {
+            url = uri("https://raw.githubusercontent.com/rustls/rustls-platform-verifier/1aa691352a5e0c215210dfc9a3c2f2078639dc91/android-release-support/maven/")
+            content { includeModule("org.rustls", "rustls-platform-verifier") }
+        }
     }
 }
 
