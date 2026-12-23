@@ -376,11 +376,13 @@ sealed interface ChatLeadingAction {
 enum class RegularDetailDestination {
     Chats,
     Today,
+    PullRequests,
     Schedules;
 
     fun toHomeTab(): HomeTab = when (this) {
         Chats -> HomeTab.Chats
         Today -> HomeTab.Today
+        PullRequests -> HomeTab.PullRequests
         Schedules -> HomeTab.Schedules
     }
 }

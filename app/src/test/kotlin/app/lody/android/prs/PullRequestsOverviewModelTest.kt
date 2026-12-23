@@ -1,7 +1,8 @@
 package app.lody.android.prs
 
 import app.lody.android.auth.WorkspaceContentMode
-import app.lody.android.home.CompactSessionRoute
+import app.lody.android.home.HomeTab
+import app.lody.android.home.RegularDetailDestination
 import app.lody.android.runtime.CatalogProject
 import app.lody.android.runtime.CatalogPullRequest
 import app.lody.android.runtime.CatalogSession
@@ -325,13 +326,12 @@ class PullRequestsOverviewModelTest {
     }
 
     @Test
-    fun `CompactSessionRoute preserves Pull Requests backstack across chat and create`() {
-        assertEquals(CompactSessionRoute.PULL_REQUESTS, CompactSessionRoute.route(null, false, false, false, pullRequestsOpen = true))
-        assertEquals("chat-1", CompactSessionRoute.route("chat-1", false, false, false, pullRequestsOpen = true))
-        assertEquals(CompactSessionRoute.PULL_REQUESTS, CompactSessionRoute.backTarget("chat-1", "chat-1", pullRequestsOpen = true))
-        assertEquals(CompactSessionRoute.HOME, CompactSessionRoute.backTarget(CompactSessionRoute.PULL_REQUESTS, null, pullRequestsOpen = true))
-        assertTrue(CompactSessionRoute.isPop("chat-1", CompactSessionRoute.PULL_REQUESTS))
-        assertFalse(CompactSessionRoute.isPop(CompactSessionRoute.HOME, CompactSessionRoute.PULL_REQUESTS))
+    fun `PullRequests is a first-class HomeTab and RegularDetailDestination`() {
+        assertEquals(
+            listOf(HomeTab.Chats, HomeTab.Today, HomeTab.PullRequests, HomeTab.Schedules, HomeTab.Settings),
+            HomeTab.entries,
+        )
+        assertEquals(HomeTab.PullRequests, RegularDetailDestination.PullRequests.toHomeTab())
     }
 
     @Test

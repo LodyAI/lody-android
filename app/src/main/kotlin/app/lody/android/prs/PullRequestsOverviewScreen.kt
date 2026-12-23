@@ -113,11 +113,14 @@ internal fun PullRequestsOverviewScreen(
     onE2eePairDevice: (E2eePairingRole) -> Unit,
     onE2eeReplaceCheckpoint: () -> Unit,
     onE2eeRetry: () -> Unit,
+    bottomBarPadding: PaddingValues = PaddingValues(0.dp),
+    embedInTab: Boolean = false,
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
     val pageColor = colors.bgBase
-    val backdrop = rememberLodyBackdrop(pageColor)
+    val ownBackdrop = if (embedInTab) null else rememberLodyBackdrop(pageColor)
+    val effectiveBackdrop = ownBackdrop ?: LocalLodyBackdrop.current
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val clipboard = LocalClipboardManager.current
@@ -214,7 +217,7 @@ internal fun PullRequestsOverviewScreen(
         }
     }
 
-    CompositionLocalProvider(LocalLodyBackdrop provides backdrop, LocalLodyGlassPage provides pageColor) {
+    CompositionLocalProvider(LocalLodyBackdrop provides effectiveBackdrop, LocalLodyGlassPage provides pageColor) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -416,7 +419,7 @@ internal fun PullRequestsOverviewScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .lodyBackdropSource(backdrop),
+                    .then(if (ownBackdrop != null) Modifier.lodyBackdropSource(ownBackdrop) else Modifier),
             ) {
                 if (filteredItems.isEmpty()) {
                     PrEmptyState(
@@ -438,8 +441,10 @@ internal fun PullRequestsOverviewScreen(
                 } else {
                     val flatMode = (state?.groupMode ?: PrOverviewGroupMode.Repo) == PrOverviewGroupMode.Flat
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-                        contentPadding = PaddingValues(bottom = LodySpacing.xxl),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (embedInTab) Modifier else Modifier.navigationBarsPadding()),
+                        contentPadding = PaddingValues(bottom = LodySpacing.xxl + bottomBarPadding.calculateBottomPadding()),
                     ) {
                         for (group in groups) {
                             if (!flatMode) {

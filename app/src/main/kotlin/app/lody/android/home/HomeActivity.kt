@@ -311,7 +311,6 @@ class HomeActivity : ComponentActivity() {
                 var selectedId by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf<String?>(null) }
                 var selectedTitle by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf("") }
                 var homeTab by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf(HomeTab.Chats) }
-                var pullRequestsOpen by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf(false) }
                 var prCreateSeed by remember(user?.id, catalog.workspace?.id) { mutableStateOf<Pair<PrCreateTarget, String>?>(null) }
                 var compactSettingsPage by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf(SettingsPage.Root) }
                 var activeModal by rememberSaveable(user?.id, catalog.workspace?.id, stateSaver = RegularModal.NullableSaver) {
@@ -426,7 +425,6 @@ class HomeActivity : ComponentActivity() {
                 LaunchedEffect(activeScope) {
                     inspectorController.closeAll()
                     overlaySidebarOpen = false
-                    pullRequestsOpen = false
                     prCreateSeed = null
                 }
                 fun openConversation(id: String, title: String = "") {
@@ -437,10 +435,7 @@ class HomeActivity : ComponentActivity() {
                     prCreateSeed = null
                     activeModal = null
                     overlaySidebarOpen = false
-                    if (layout.isRegular) {
-                        homeTab = HomeTab.Chats
-                        pullRequestsOpen = false
-                    }
+                    if (layout.isRegular) homeTab = HomeTab.Chats
                 }
                 fun toggleTodayPin() {
                     val next = !todayPinned
@@ -474,7 +469,6 @@ class HomeActivity : ComponentActivity() {
                         }
                         selectedId = null
                         selectedTitle = ""
-                        pullRequestsOpen = false
                         homeTab = HomeTab.Today
                     }
                     if (target != null) {
@@ -826,17 +820,6 @@ class HomeActivity : ComponentActivity() {
                             effectiveSnapshot,
                             System.currentTimeMillis(),
                         ).count { it.needsAttention }
-                    }
-                    val openPullRequestsAction: () -> Unit = {
-                        overlaySidebarOpen = false
-                        inspectorController.closeAll()
-                        selectedId = null
-                        selectedTitle = ""
-                        sharedDraft = null
-                        prCreateSeed = null
-                        activeModal = null
-                        homeTab = HomeTab.Chats
-                        pullRequestsOpen = true
                     }
                     val memberMap = members + listOfNotNull(user.let { it.id to (members[it.id] ?: WorkspaceMember(it.id, it.name, it.image)) }).toMap()
                     val homeUiState = uiState(account, effectiveCatalog).copy(
@@ -1193,7 +1176,32 @@ class HomeActivity : ComponentActivity() {
                                 onE2eeReplaceCheckpoint = onE2eeReplaceCheckpoint,
                                 onE2eeRetry = onE2eeRetry,
                                 pullRequestsAttentionCount = prAttentionCount,
-                                onOpenPullRequests = openPullRequestsAction,
+                                pullRequestsContent = { bottomPadding ->
+                                    PullRequestsOverviewScreen(
+                                        state = prOverviewState,
+                                        workspace = workspace,
+                                        snapshot = effectiveSnapshot,
+                                        onlineMachineIds = presence.onlineMachineIds.takeIf { presence.live }.orEmpty(),
+                                        e2eeState = activeE2eeState,
+                                        resumed = resumed,
+                                        onBack = null,
+                                        sidebarToggle = null,
+                                        horizontalInsetsSides = WindowInsetsSides.Horizontal,
+                                        onOpenSession = { sid -> openConversation(sid) },
+                                        onStartConversation = { item, target ->
+                                            sharedDraft = null
+                                            prCreateSeed = target to item.url
+                                            activeModal = RegularModal.CreateSession
+                                        },
+                                        onNotice = { msg -> activityScope.launch { routeSnackbar.showSnackbar(msg) } },
+                                        onE2eeUnlockRecovery = onE2eeUnlockRecovery,
+                                        onE2eePairDevice = onE2eePairDevice,
+                                        onE2eeReplaceCheckpoint = onE2eeReplaceCheckpoint,
+                                        onE2eeRetry = onE2eeRetry,
+                                        bottomBarPadding = bottomPadding,
+                                        embedInTab = true,
+                                    )
+                                },
                             )
                         }
                     }
@@ -1275,6 +1283,7 @@ class HomeActivity : ComponentActivity() {
                         val sidebarDestination = when {
                             selectedId != null -> RegularDetailDestination.Chats
                             homeTab == HomeTab.Today && !todayShowingPinnedColumn -> RegularDetailDestination.Today
+                            homeTab == HomeTab.PullRequests -> RegularDetailDestination.PullRequests
                             homeTab == HomeTab.Schedules -> RegularDetailDestination.Schedules
                             else -> RegularDetailDestination.Chats
                         }
@@ -1285,7 +1294,6 @@ class HomeActivity : ComponentActivity() {
                                 overlaySidebarOpen = false
                                 when (dest) {
                                     RegularDetailDestination.Chats -> {
-                                        pullRequestsOpen = false
                                         if (selectedId == null && homeTab != HomeTab.Chats) homeTab = HomeTab.Chats
                                     }
                                     RegularDetailDestination.Today -> openToday(
@@ -1294,11 +1302,16 @@ class HomeActivity : ComponentActivity() {
                                             anchorDate = TodayDateHelper.localToday(),
                                         ).takeIf { wouldShowPinnedTodayAfterClosingInspector() },
                                     )
+                                    RegularDetailDestination.PullRequests -> {
+                                        inspectorController.closeAll()
+                                        selectedId = null
+                                        selectedTitle = ""
+                                        homeTab = HomeTab.PullRequests
+                                    }
                                     RegularDetailDestination.Schedules -> {
                                         inspectorController.closeAll()
                                         selectedId = null
                                         selectedTitle = ""
-                                        pullRequestsOpen = false
                                         homeTab = HomeTab.Schedules
                                     }
                                 }
@@ -1346,7 +1359,7 @@ class HomeActivity : ComponentActivity() {
                                                     horizontalSides = mainHorizontalSides,
                                                 ),
                                             )
-                                            pullRequestsOpen -> PullRequestsOverviewScreen(
+                                            homeTab == HomeTab.PullRequests -> PullRequestsOverviewScreen(
                                                 state = prOverviewState,
                                                 workspace = workspace,
                                                 snapshot = effectiveSnapshot,
@@ -1456,13 +1469,12 @@ class HomeActivity : ComponentActivity() {
                             e2eeFlowOpen = activeE2eeFlow != null,
                             creatingSession = activeModal is RegularModal.CreateSession,
                             creatingWorkspace = activeModal is RegularModal.CreateWorkspace,
-                            pullRequestsOpen = pullRequestsOpen,
                         )
                         // Telegram's back: the system gesture shrinks the page into a card, a swipe anywhere on
                         // the page drags it; Home stays composed underneath until the page is off screen.
                         val back = rememberBackGesture(
                             enabled = route != "home" && !(route == "e2ee-flow" && e2eeFlowBusy),
-                            pages = { CompactSessionRoute.backTarget(route, selectedId, pullRequestsOpen)?.let { route to it } },
+                            pages = { CompactSessionRoute.backTarget(route, selectedId)?.let { route to it } },
                             onBack = {
                                 val open = selectedId
                                 if (activeE2eeFlow != null) {
@@ -1470,12 +1482,10 @@ class HomeActivity : ComponentActivity() {
                                 } else if (open != null) {
                                     if (draftTab?.id == open) draftTab = null
                                     selectedId = null
-                                } else if (activeModal != null) {
+                                } else {
                                     sharedDraft = null
                                     prCreateSeed = null
                                     activeModal = null
-                                } else if (pullRequestsOpen) {
-                                    pullRequestsOpen = false
                                 }
                             },
                         )
@@ -1488,7 +1498,6 @@ class HomeActivity : ComponentActivity() {
                                 it == CompactSessionRoute.CREATE ||
                                     it == CompactSessionRoute.CREATE_WORKSPACE ||
                                     it == CompactSessionRoute.E2EE_FLOW ||
-                                    it == CompactSessionRoute.PULL_REQUESTS ||
                                     it == CompactSessionRoute.HOME
                             }
                             if (id != null && workspace != null) {
@@ -1509,29 +1518,6 @@ class HomeActivity : ComponentActivity() {
                                     userId = user.id,
                                     service = settingsDeps.workspace,
                                     onBack = { activeModal = null },
-                                )
-                            } else if (destination == CompactSessionRoute.PULL_REQUESTS) {
-                                PullRequestsOverviewScreen(
-                                    state = prOverviewState,
-                                    workspace = workspace,
-                                    snapshot = effectiveSnapshot,
-                                    onlineMachineIds = presence.onlineMachineIds.takeIf { presence.live }.orEmpty(),
-                                    e2eeState = activeE2eeState,
-                                    resumed = resumed,
-                                    onBack = { pullRequestsOpen = false },
-                                    sidebarToggle = null,
-                                    horizontalInsetsSides = WindowInsetsSides.Horizontal,
-                                    onOpenSession = { sid -> openConversation(sid) },
-                                    onStartConversation = { item, target ->
-                                        sharedDraft = null
-                                        prCreateSeed = target to item.url
-                                        activeModal = RegularModal.CreateSession
-                                    },
-                                    onNotice = { msg -> activityScope.launch { routeSnackbar.showSnackbar(msg) } },
-                                    onE2eeUnlockRecovery = onE2eeUnlockRecovery,
-                                    onE2eePairDevice = onE2eePairDevice,
-                                    onE2eeReplaceCheckpoint = onE2eeReplaceCheckpoint,
-                                    onE2eeRetry = onE2eeRetry,
                                 )
                             } else {
                                 renderChatList(

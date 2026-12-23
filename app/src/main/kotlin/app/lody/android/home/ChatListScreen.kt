@@ -263,6 +263,7 @@ internal fun rememberListSnapshot(snapshot: CatalogSnapshot): CatalogSnapshot {
 enum class HomeTab(@StringRes val label: Int) {
     Chats(R.string.home_tab_chats),
     Today(R.string.today_title),
+    PullRequests(R.string.prs_title),
     Schedules(R.string.home_tab_schedules),
     Settings(R.string.home_tab_settings);
 
@@ -270,6 +271,7 @@ enum class HomeTab(@StringRes val label: Int) {
         get() = when (this) {
             Chats -> LodyIcons.Sessions
             Today -> LodyIcons.CalendarDays
+            PullRequests -> LodyIcons.PullRequest
             Schedules -> LodyIcons.Clock
             Settings -> LodyIcons.Settings
         }
@@ -335,7 +337,7 @@ fun ChatListScreen(
     onE2eeReplaceCheckpoint: () -> Unit = {},
     onE2eeRetry: () -> Unit = {},
     pullRequestsAttentionCount: Int = 0,
-    onOpenPullRequests: (() -> Unit)? = null,
+    pullRequestsContent: (@Composable (PaddingValues) -> Unit)? = null,
 ) {
     val colors = LodyTheme.colors
     val sidebarHost = hostMode as? HomeListHostMode.RegularSidebar
@@ -869,7 +871,7 @@ fun ChatListScreen(
             .only((if (sidebarMode) WindowInsetsSides.Start else WindowInsetsSides.Horizontal) + WindowInsetsSides.Bottom),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            if (!todayActive) {
+            if (!todayActive && tab != HomeTab.PullRequests) {
                 // The top bar is opaque page colour: its capsules are glass over that, not over the list.
                 CompositionLocalProvider(LocalLodyBackdrop provides null) {
                 val topBarHorizontalSides = if (sidebarMode) WindowInsetsSides.Start else WindowInsetsSides.Horizontal
@@ -917,8 +919,6 @@ fun ChatListScreen(
                                     onOpenMachines = { onDismiss(); machineFilterSheetOpen = true },
                                     onOpenOwners = { onDismiss(); ownerFilterSheetOpen = true },
                                     onClearFilters = clearAllFilters,
-                                    pullRequestsAttentionCount = pullRequestsAttentionCount,
-                                    onOpenPullRequests = onOpenPullRequests,
                                 )
                             } else {
                                 ScheduleViewMenu(expanded, onDismiss, showFinished) { showFinished = it }
@@ -959,6 +959,7 @@ fun ChatListScreen(
                         onSelect = sidebarHost.onSelectDestination,
                         onOpenSettings = sidebarHost.onOpenSettings,
                         addsSchedule = addsSchedule,
+                        pullRequestsAttentionCount = pullRequestsAttentionCount,
                         onCreate = {
                             val activeWs = state.workspaces.firstOrNull { it.id == state.workspaceId }
                             val allowsCreate = activeWs?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT ||
@@ -992,6 +993,7 @@ fun ChatListScreen(
                             } else setTab(next)
                         },
                         adds = adds,
+                        pullRequestsAttentionCount = pullRequestsAttentionCount,
                         onCreate = {
                             val activeWs = state.workspaces.firstOrNull { it.id == state.workspaceId }
                             val allowsCreate = activeWs?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT ||
@@ -1099,6 +1101,9 @@ fun ChatListScreen(
                         onChromeOccupancyChanged = { hideBottomBarForToday = it },
                     )
                 }
+            }
+            tab == HomeTab.PullRequests && pullRequestsContent != null -> Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+                pullRequestsContent(padding)
             }
             tab == HomeTab.Schedules -> Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
                 app.lody.android.schedules.SchedulesList(
@@ -1479,8 +1484,6 @@ internal fun ViewMenu(
     onOpenMachines: () -> Unit = {},
     onOpenOwners: () -> Unit = {},
     onClearFilters: () -> Unit = {},
-    pullRequestsAttentionCount: Int = 0,
-    onOpenPullRequests: (() -> Unit)? = null,
 ) {
     val showMachines = machineCandidates.size > 1
     val showOwners = ownerCandidates.size > 1
@@ -1499,16 +1502,6 @@ internal fun ViewMenu(
     }
 
     ViewMenuDropdown(expanded, onDismiss) {
-        if (onOpenPullRequests != null) {
-            MenuActionRow(
-                icon = LodyIcons.PullRequest,
-                label = stringResource(R.string.prs_title),
-                enabled = true,
-                badgeCount = pullRequestsAttentionCount,
-                onClick = { onDismiss(); onOpenPullRequests() },
-            )
-            MenuDivider()
-        }
         MenuHeading(stringResource(R.string.home_view_scope))
         ChoiceTiles(HomeScope.entries, if (selectedOwners.isNotEmpty()) HomeScope.Team else scope, { it.icon }, { stringResource(it.label) }, onSelectScope)
         if (showMachines || showOwners) {
@@ -1644,7 +1637,6 @@ private fun MenuActionRow(
     icon: ImageVector,
     label: String,
     enabled: Boolean,
-    badgeCount: Int = 0,
     onClick: () -> Unit,
 ) {
     val colors = LodyTheme.colors
@@ -1669,18 +1661,6 @@ private fun MenuActionRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (badgeCount > 0) {
-            Spacer(Modifier.width(LodySpacing.sm))
-            Text(
-                text = badgeCount.toString(),
-                style = LodyTheme.typography.caption,
-                color = colors.warningOnSubtle,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(colors.warningSubtle)
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
-            )
-        }
     }
 }
 
@@ -1871,7 +1851,14 @@ internal fun SearchTopBar(
 
 /** Icon-only tabs in a floating capsule plus a separate new-chat button. */
 @Composable
-internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (HomeTab) -> Unit, adds: Boolean = false, onCreate: () -> Unit) {
+internal fun HomeBottomBar(
+    selected: HomeTab,
+    collapsed: Boolean,
+    onSelect: (HomeTab) -> Unit,
+    adds: Boolean = false,
+    pullRequestsAttentionCount: Int = 0,
+    onCreate: () -> Unit,
+) {
     val colors = LodyTheme.colors
     // On Schedules the button adds a schedule ("+"); elsewhere it starts a chat.
     val create = stringResource(if (adds) R.string.schedules_new else R.string.home_new_chat)
@@ -1982,13 +1969,18 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Glyph(
-                                tab.icon,
-                                tint,
-                                modifier = if (!isSelected && !settledExpanded) {
-                                    Modifier.graphicsLayer { alpha = 1f - (progressState.value * 2f).coerceAtMost(1f) }
-                                } else Modifier,
-                            )
+                            val iconAlphaMod = if (!isSelected && !settledExpanded) {
+                                Modifier.graphicsLayer { alpha = 1f - (progressState.value * 2f).coerceAtMost(1f) }
+                            } else Modifier
+                            Box(iconAlphaMod, contentAlignment = Alignment.Center) {
+                                Glyph(tab.icon, tint)
+                                if (tab == HomeTab.PullRequests && pullRequestsAttentionCount > 0) {
+                                    TabAttentionBadge(
+                                        count = pullRequestsAttentionCount,
+                                        modifier = Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-5).dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 },
@@ -2139,10 +2131,31 @@ internal fun HomeBottomBar(selected: HomeTab, collapsed: Boolean, onSelect: (Hom
     }
 }
 
+@Composable
+private fun TabAttentionBadge(count: Int, modifier: Modifier = Modifier) {
+    val colors = LodyTheme.colors
+    Box(
+        modifier = modifier
+            .heightIn(min = 15.dp)
+            .widthIn(min = 15.dp)
+            .clip(CircleShape)
+            .background(colors.dangerSolid)
+            .padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (count > 99) "99+" else count.toString(),
+            style = LodyTheme.typography.micro,
+            color = colors.textOnDanger,
+            maxLines = 1,
+        )
+    }
+}
+
 /**
  * Floating bottom navigation bar inside the regular-width Chats sidebar (matching iOS `InboxPadBar`):
- * a single translucent pill holding Chats, Today, Schedules, and Settings (modal) beside a circular
- * Compose / New-schedule glass button.
+ * a single translucent pill holding Chats, Today, Pull Requests, Schedules, and Settings (modal)
+ * beside a circular Compose / New-schedule glass button.
  */
 @Composable
 private fun InboxPadBar(
@@ -2150,6 +2163,7 @@ private fun InboxPadBar(
     onSelect: (RegularDetailDestination) -> Unit,
     onOpenSettings: () -> Unit,
     addsSchedule: Boolean,
+    pullRequestsAttentionCount: Int = 0,
     onCreate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2192,7 +2206,15 @@ private fun InboxPadBar(
                         .semantics { contentDescription = label },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Glyph(tab.icon, if (selected) colors.accentFg else colors.iconSecondary)
+                    Box(contentAlignment = Alignment.Center) {
+                        Glyph(tab.icon, if (selected) colors.accentFg else colors.iconSecondary)
+                        if (dest == RegularDetailDestination.PullRequests && pullRequestsAttentionCount > 0) {
+                            TabAttentionBadge(
+                                count = pullRequestsAttentionCount,
+                                modifier = Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-5).dp),
+                            )
+                        }
+                    }
                 }
             }
             val settingsLabel = stringResource(HomeTab.Settings.label)
