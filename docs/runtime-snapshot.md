@@ -319,7 +319,7 @@ WSS origin, and any validated `shardHostSuffix` traffic-class shard origins
 (`control-{a,b,c}`, `write-{a,b,c,d}`, `api-{a,b}`, `presence`) for `/ds/lody/` requests.
 When the grant offers the `tokyo` or `gcp` route, it also permits that route's fixed origin
 (`tokyo-streams.lody.ai`, `streams-api.loro.dev`; `ROUTE_ORIGINS` in `StreamAccess.kt`).
-Routes apply only when the grant origin is exactly `https://api.streams-api-x.loro.dev`.
+Routes apply only when the grant origin matches the official Streams gateway (`StreamAccess.offeredRoutes`).
 While one applies, native interception also admits a credential-free `GET /readyz` on the
 grant and route origins (`allowsHealth`).
 The offline runtime keeps `connect-src none`. The mirrored iOS DataRuntime template

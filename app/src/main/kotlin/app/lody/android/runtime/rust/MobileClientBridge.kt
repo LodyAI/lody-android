@@ -1,6 +1,7 @@
 package app.lody.android.runtime.rust
 
 import androidx.annotation.VisibleForTesting
+import app.lody.android.BackendEnvironment
 import java.lang.reflect.Constructor
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
@@ -19,6 +20,8 @@ data class MobileClientConfig(
     val baseDataDir: String,
     val initialWorkspaceId: String? = null,
     val readOnlyOffline: Boolean = false,
+    val instanceId: String = "",
+    val userId: String? = null,
 )
 
 sealed interface MobileClientStatus {
@@ -36,6 +39,9 @@ sealed interface MobileWorkspaceSecurityMode {
 }
 
 sealed interface MobileE2eeState {
+    data class Plaintext(val workspaceId: String) : MobileE2eeState
+    data class Revoked(val workspaceId: String, val reason: String, val pendingWipe: Boolean) : MobileE2eeState
+    data class WaitingForKeys(val workspaceId: String, val epoch: Int?, val sealingHeld: Boolean) : MobileE2eeState
     data class Locked(val workspaceId: String) : MobileE2eeState
     data class Unlocked(val workspaceId: String, val genesisHash: String) : MobileE2eeState
     data class Pairing(val workspaceId: String, val lookupId: String?) : MobileE2eeState
@@ -56,6 +62,7 @@ sealed interface MobileSessionEvent {
 }
 
 sealed interface MobileClientEventKind {
+    data class Runtime(val eventJson: String) : MobileClientEventKind
     data class Catalog(val event: MobileCatalogEvent) : MobileClientEventKind
     data class Session(val event: MobileSessionEvent) : MobileClientEventKind
     data class E2ee(val state: MobileE2eeState) : MobileClientEventKind
@@ -391,6 +398,9 @@ interface NativeLodyClient {
     fun status(): MobileClientStatus
     fun isActive(): Boolean
     fun verifyPlaintextWorkspace(workspaceId: String)
+    fun setWorkspaceReadOnlyFor(workspaceId: String, readOnly: Boolean) {
+        if (readOnly) throw MobileClientException("capability_unavailable", "Read-only workspace policy unavailable")
+    }
 
     fun serverId(): String = ""
     fun officialCloudServerId(): String = ""
@@ -635,6 +645,10 @@ internal class ReflectionUniFfiClient private constructor(
     override fun isActive(): Boolean =
         invokeOrThrow { findMethod(cls, "isActive", 0).invoke(raw) as Boolean }
 
+    override fun setWorkspaceReadOnlyFor(workspaceId: String, readOnly: Boolean) {
+        invokeOrThrow { findMethod(cls, "setWorkspaceReadOnlyFor", 2).invoke(raw, workspaceId, readOnly) }
+    }
+
     override fun verifyPlaintextWorkspace(workspaceId: String) {
         invokeOrThrow { findMethod(cls, "verifyPlaintextWorkspace", 1).invoke(raw, workspaceId) }
     }
@@ -804,30 +818,24 @@ internal class ReflectionUniFfiClient private constructor(
 
         fun create(config: MobileClientConfig): ReflectionUniFfiClient {
             val clientCls = Class.forName("$UNIFFI_PKG.MobileLodyClient")
-            val cfgCls = Class.forName("$UNIFFI_PKG.MobileClientConfig")
+            // The bare client has no production port. Start detached so a persisted mode
+            // cannot select a workspace before the host verifies this account's pin.
+            val cfgCls = Class.forName("$UNIFFI_PKG.MobileProductionConfig")
             val cfg = construct(
                 cfgCls,
-                listOf(config.serverId, config.baseDataDir, config.initialWorkspaceId, config.readOnlyOffline),
+                listOf(
+                    config.serverId, config.baseDataDir, null, config.readOnlyOffline,
+                    config.instanceId, BackendEnvironment.convex, BackendEnvironment.site,
+                    BackendEnvironment.worker.ifBlank { null }, requireNotNull(config.userId),
+                ),
             )
-            val factoryMethod = runCatching {
-                Class.forName("$UNIFFI_PKG.Lody_mobile_uniffiKt")
-                    .getMethod("createMobileLodyClient", cfgCls)
-            }.getOrNull()
-            val rawClient = if (factoryMethod != null) {
-                try {
-                    factoryMethod.invoke(null, cfg)!!
-                } catch (e: InvocationTargetException) {
-                    val target = e.targetException ?: e
-                    val code = runCatching { prop(target, "code") as? String }.getOrNull()
-                    val detail = runCatching { prop(target, "detail") as? String }.getOrNull()
-                    if (code != null) throw MobileClientException(code, detail ?: target.message.orEmpty(), target)
-                    throw target
-                }
-            } else {
-                val ctor = clientCls.constructors.firstOrNull {
-                    it.parameterCount == 1 && it.parameterTypes[0].isAssignableFrom(cfgCls)
-                } ?: error("Neither Lody_mobile_uniffiKt.createMobileLodyClient nor single-arg ctor found on $clientCls")
-                ctor.newInstance(cfg)
+            val rawClient = try {
+                topLevel("openMobileLodyClientProduction", 1).invoke(null, cfg)!!
+            } catch (e: InvocationTargetException) {
+                val target = e.targetException ?: e
+                val code = runCatching { prop(target, "code") as? String }.getOrNull()
+                if (code != null) throw MobileClientException(code, target.message.orEmpty(), target)
+                throw target
             }
             return ReflectionUniFfiClient(rawClient, clientCls)
         }
@@ -915,6 +923,7 @@ internal class ReflectionUniFfiClient private constructor(
             val timestampMs = prop(raw, "timestampMs").asLongOrNull() ?: 0L
             val kindRaw = prop(raw, "kind")!!
             val kind = when (kindRaw::class.java.simpleName) {
+                "Runtime" -> MobileClientEventKind.Runtime(propReq(kindRaw, "eventJson") as String)
                 "Catalog" -> MobileClientEventKind.Catalog(convertCatalogEvent(prop(kindRaw, "event")!!))
                 "Session" -> MobileClientEventKind.Session(convertSessionEvent(prop(kindRaw, "event")!!))
                 "E2ee" -> MobileClientEventKind.E2ee(convertE2eeState(prop(kindRaw, "state")!!))
@@ -954,9 +963,19 @@ internal class ReflectionUniFfiClient private constructor(
             else -> MobileWorkspaceSecurityMode.Unknown
         }
 
-        private fun convertE2eeState(raw: Any): MobileE2eeState {
+        internal fun convertE2eeState(raw: Any): MobileE2eeState {
             val wsId = prop(raw, "workspaceId") as String
-            return when (raw::class.java.simpleName) {
+            return when (val variant = raw::class.java.simpleName) {
+                "Plaintext" -> MobileE2eeState.Plaintext(wsId)
+                "PendingWipe", "Wiped" -> MobileE2eeState.Revoked(
+                    wsId, propReq(raw, "wipedReason") as String, pendingWipe = variant == "PendingWipe",
+                )
+                "AwaitingApproval" -> MobileE2eeState.Pairing(wsId, propReq(raw, "channelId") as String)
+                "AwaitingKeys", "SealingHeld" -> MobileE2eeState.WaitingForKeys(
+                    wsId, prop(raw, "epoch").asIntOrNull(), sealingHeld = variant == "SealingHeld",
+                )
+                "UpgradeRequired" -> MobileE2eeState.UpgradeBlocked(wsId, null, propReq(raw, "upgradeRequired") as String)
+                "LocalDataIncompatible" -> MobileE2eeState.UpgradeBlocked(wsId, null, propReq(raw, "reason") as String)
                 "Locked" -> MobileE2eeState.Locked(wsId)
                 "Unlocked" -> MobileE2eeState.Unlocked(wsId, prop(raw, "genesisHash") as String)
                 "Pairing" -> MobileE2eeState.Pairing(wsId, prop(raw, "lookupId") as? String)

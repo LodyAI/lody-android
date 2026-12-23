@@ -41,6 +41,7 @@ import app.lody.android.e2ee.settings.MachineSharingRule
 import app.lody.android.notifications.SealedNotificationKeys
 import app.lody.android.runtime.BillingProvider
 import app.lody.android.runtime.CloudRuntime
+import app.lody.android.runtime.EntitlementCache
 import app.lody.android.runtime.RuntimeCommand
 import app.lody.android.runtime.RuntimeEmission
 import app.lody.android.runtime.RuntimeErrorCategory
@@ -53,6 +54,8 @@ import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
 import app.lody.android.runtime.RuntimeStatus
 import app.lody.android.runtime.SuspendableCloudRuntime
+import app.lody.android.runtime.CatalogDelta
+import app.lody.android.runtime.RoostPreferences
 import app.lody.android.today.TodayAppendResult
 import app.lody.android.today.TodayBreadcrumbItem
 import app.lody.android.today.TodayCommandInput
@@ -86,6 +89,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -101,7 +105,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Isolates all native persistence inside `noBackupFilesDir/rust-repo<suffix>/`, wires host
  * authentication, [AndroidKeystoreKekCustody], [AndroidPasskeyBridge], [E2eeSessionStore],
- * zero-WebView native Today (`MobileLodyClient.today_*`), and all 22 `LoroE2eeRuntimeEngine`
+ * zero-WebView native Today (`MobileLodyClient.today_*`), and `LoroE2eeRuntimeEngine`
  * actions behind [CloudRuntime] / [E2eeCommandGateway] / [E2eeExtendedGateway].
  */
 internal class RustCloudRuntime internal constructor(
@@ -118,6 +122,9 @@ internal class RustCloudRuntime internal constructor(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val serverId: String = "",
     private val sealedNotificationKeys: SealedNotificationKeys? = null,
+    private val workspaceReadOnly: suspend (RuntimeScope) -> Boolean = { false },
+    private val preferRoost: () -> Boolean = { false },
+    private val instanceId: String = java.util.UUID.randomUUID().toString(),
 ) : CloudRuntime, SuspendableCloudRuntime, E2eeCommandGateway, E2eeExtendedGateway {
 
     constructor(
@@ -131,9 +138,13 @@ internal class RustCloudRuntime internal constructor(
         authTokenProvider: () -> String?,
         billing: BillingProvider? = null,
         sealedNotificationKeys: SealedNotificationKeys? = null,
+        workspaceReadOnly: suspend (RuntimeScope) -> Boolean = { false },
     ) : this(
         scope = scope,
-        rustDataDir = rustRepoDirectory(context),
+        rustDataDir = File(rustRepoDirectory(context), accountDirectory(scope.accountId)),
+        preferRoost = { RoostPreferences.enabled(context.applicationContext) },
+        instanceId = installationId(context),
+        workspaceReadOnly = workspaceReadOnly,
         workspaceModePins = workspaceModePins,
         e2eeStore = e2eeStore,
         kekCustody = kekCustody,
@@ -145,9 +156,14 @@ internal class RustCloudRuntime internal constructor(
     )
 
     private val lifecycleMutex = Mutex()
-    private var nativeClient: NativeLodyClient? = null
+    private val activationMutex = Mutex()
+    private val accessEpoch = java.util.concurrent.atomic.AtomicLong()
+    @Volatile private var nativeClient: NativeLodyClient? = null
+    @Volatile private var attachedEpoch: Long? = null
+    private val attached: Boolean get() = attachedEpoch == accessEpoch.get()
+    @Volatile private var foreground = true
     private var asyncScope: CoroutineScope? = null
-    private var generation = 0L
+    @Volatile private var generation = 0L
     private var lastEventSeq = 0L
 
     private val vaultIdsByWorkspace = ConcurrentHashMap<String, String>()
@@ -201,7 +217,8 @@ internal class RustCloudRuntime internal constructor(
                         MobileClientConfig(
                             serverId = serverId,
                             baseDataDir = rustDataDir.absolutePath,
-                            initialWorkspaceId = scope.workspaceId,
+                            instanceId = instanceId,
+                            userId = scope.accountId,
                             readOnlyOffline = false,
                         ),
                     )
@@ -248,8 +265,17 @@ internal class RustCloudRuntime internal constructor(
                         eventListener = HostEventListener(nextGeneration),
                     )
                     created.setTodayEventListener(HostTodayEventListener(nextGeneration, callbackScope))
-                    if (workspaceModePins.mode(scope.workspaceId) == WorkspaceContentMode.PLAINTEXT) {
-                        created.verifyPlaintextWorkspace(scope.workspaceId)
+                    created.setActive(foreground)
+                    val ws = scope.workspaceId
+                    created.setWorkspaceReadOnlyFor(ws, workspaceReadOnly(scope))
+                    when (workspaceModePins.mode(ws)) {
+                        WorkspaceContentMode.PLAINTEXT -> created.verifyPlaintextWorkspace(ws)
+                        WorkspaceContentMode.E2EE -> {
+                            val genesis = requireNotNull(workspaceModePins.genesisHash(ws))
+                            created.workspaceCommand(ws, "pin_security_mode",
+                                JSONObject().put("mode", "encrypted").put("genesis_hash", genesis))
+                        }
+                        else -> throw MobileClientException("workspace_mode_unconfirmed", "Workspace mode is unknown")
                     }
                     created
                 } catch (error: Throwable) {
@@ -263,16 +289,80 @@ internal class RustCloudRuntime internal constructor(
             asyncScope = callbackScope
             nativeClient = client
             e2eeStore.commandGateway = this
-            val ready = mapClientStatus(client.status(), nextGeneration)
-            publishState(ready)
+            val ws = scope.workspaceId
+            val encrypted = workspaceModePins.mode(ws) == WorkspaceContentMode.E2EE
+            if (encrypted) {
+                // A new installation may need pairing. Keep the gateway available
+                // while locked without admitting any session traffic.
+                try {
+                    unlockWorkspace(ws)
+                } catch (failure: E2eeCommandFailure) {
+                    if (failure.code !in setOf("not_found", "locked", "e2ee_locked")) throw failure
+                    syncWorkspaceState(ws)
+                }
+            } else {
+                attach(client, nextGeneration)
+            }
+            publishState(mapClientStatus(client.status(), nextGeneration))
+        }
+    }
 
-            if (workspaceModePins.mode(scope.workspaceId) == WorkspaceContentMode.E2EE) {
-                runCatching { syncWorkspaceState(scope.workspaceId) }
+    private fun blockSessions() {
+        accessEpoch.incrementAndGet()
+    }
+
+    private suspend fun attach(client: NativeLodyClient, expected: Long) = activationMutex.withLock {
+        val epoch = accessEpoch.get()
+        if (nativeClient !== client || expected != generation || attached) return
+        val ws = scope.workspaceId
+        if (workspaceModePins.mode(ws) == WorkspaceContentMode.E2EE) {
+            val genesis = requireNotNull(workspaceModePins.genesisHash(ws))
+            val ledger = executeE2eeAction("sync_ledger", ws, JSONObject().put("genesisHash", genesis))
+            if (epoch != accessEpoch.get()) throw E2eeCommandFailure("workspace_locked")
+            if (ledger.optString("workspaceId") != ws || ledger.optString("genesisHash") != genesis ||
+                ledger.optJSONObject("state")?.optString("workspaceId") != ws ||
+                ledger.optJSONObject("state")?.optString("genesisHash", genesis) != genesis ||
+                !projectStateResponse(ws, ledger.getJSONObject("state")).isReady) {
+                blockSessions()
+                e2eeStore.applyState(E2eeWorkspaceState(workspaceId = ws, kind = E2eeWorkspaceStateKind.LOCKED, genesisHash = genesis))
+                throw E2eeCommandFailure("workspace_ledger_unverified")
+            }
+        } else {
+            workspaceModePins.requirePlaintext(ws)
+        }
+        withContext(ioDispatcher) {
+            fun current() = nativeClient === client && expected == generation && epoch == accessEpoch.get()
+            if (!current()) return@withContext
+            client.workspaceCommand(ws, "set_active")
+            if (!current()) return@withContext
+            attachedEpoch = epoch
+            if (!current()) return@withContext
+            publishState(mapClientStatus(client.status(), expected))
+            try {
+                client.requestCatalog(ws)
+            } catch (_: MobileClientException) {
+                if (current()) mutableEvents.tryEmit(RuntimeEmission(expected, RuntimeEvent.SyncFailed("catalog_unavailable")))
             }
         }
     }
 
+    private suspend fun acceptUnlock(workspaceId: String, data: JSONObject, epoch: Long): E2eeWorkspaceState {
+        if (epoch != accessEpoch.get()) throw E2eeCommandFailure("workspace_locked")
+        val raw = data.optJSONObject("state") ?: data
+        val pinned = workspaceModePins.genesisHash(workspaceId)
+        if (raw.optString("workspaceId", workspaceId) != workspaceId ||
+            (pinned != null && raw.has("genesisHash") && raw.optString("genesisHash") != pinned)) {
+            throw E2eeCommandFailure("workspace_ledger_unverified")
+        }
+        val result = projectStateResponse(workspaceId, raw)
+        if (result.isReady && workspaceId == scope.workspaceId) {
+            nativeClient?.let { attach(it, generation) }
+        }
+        return result
+    }
+
     override suspend fun setActive(active: Boolean) {
+        foreground = active
         val client = nativeClient ?: return
         withContext(ioDispatcher) {
             runCatching { client.setActive(active) }
@@ -330,8 +420,11 @@ internal class RustCloudRuntime internal constructor(
                 return
             }
             nativeClient = null
+            blockSessions()
+            generation++
             asyncScope?.cancel()
             asyncScope = null
+            entitlementCache?.clear()
             if (e2eeStore.commandGateway === this) {
                 e2eeStore.commandGateway = null
             }
@@ -341,6 +434,29 @@ internal class RustCloudRuntime internal constructor(
                 runCatching { client.stop() }
             }
             publishState(RuntimeStatus(phase = RuntimePhase.STOPPED, generation = generation))
+        }
+    }
+
+    private val entitlementCache = billing?.let { provider ->
+        EntitlementCache(fetch = {
+            withTimeoutOrNull(15_000) {
+                try { provider.entitlement(scope) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+            }
+        })
+    }
+
+    private suspend fun withBilling(command: RuntimeCommand): RuntimeCommand {
+        val cache = entitlementCache ?: return command
+        return when (command) {
+            is RuntimeCommand.CreateSession -> command.copy(billing = cache.get(asyncScope))
+            is RuntimeCommand.CreateTab -> command.copy(billing = cache.get(asyncScope))
+            is RuntimeCommand.SendText -> command.copy(billing = cache.get(asyncScope))
+            is RuntimeCommand.TurnQuota -> command.copy(billing = cache.get(asyncScope))
+            is RuntimeCommand.MessageAction -> if (command.kind == "edit" && command.payload.optString("action") == "send")
+                command.copy(billing = cache.get(asyncScope)) else command
+            else -> command
         }
     }
 
@@ -354,7 +470,7 @@ internal class RustCloudRuntime internal constructor(
                 return RuntimeResult.Pong(status is MobileClientStatus.Ready)
             }
             is RuntimeCommand.WorkspacePlan -> {
-                val ent = runCatching { billing?.entitlement(scope) }.getOrNull()
+                val ent = entitlementCache?.get(asyncScope)
                 return RuntimeResult.Plan(ent?.optString("effectivePlanTier")?.ifBlank { null })
             }
             is RuntimeCommand.TodayListDates -> {
@@ -436,13 +552,22 @@ internal class RustCloudRuntime internal constructor(
             else -> Unit
         }
 
-        val commandJson = encodeRuntimeCommand(command)
+        val epoch = accessEpoch.get()
+        if (!attached) throw LodyRuntimeException(RuntimeFault("workspace_locked", RuntimeErrorCategory.AUTH))
+        val expected = generation
+        val commandJson = encodeRuntimeCommand(withBilling(command))
+        if (expected != generation || client !== nativeClient || !attached || epoch != accessEpoch.get()) {
+            throw LodyRuntimeException(RuntimeFault("connection_switched", RuntimeErrorCategory.CANCELLED))
+        }
         val rawReply = withContext(ioDispatcher) {
             try {
                 client.executeJson(commandJson)
             } catch (error: Throwable) {
                 throw mapRustException(error)
             }
+        }
+        if (expected != generation || client !== nativeClient || !attached || epoch != accessEpoch.get()) {
+            throw LodyRuntimeException(RuntimeFault("connection_switched", RuntimeErrorCategory.CANCELLED))
         }
         return decodeRuntimeResult(command, rawReply)
     }
@@ -473,7 +598,7 @@ internal class RustCloudRuntime internal constructor(
     }
 
     // ---------------------------------------------------------------------------------------------
-    // 22 LoroE2eeRuntimeEngine actions via E2eeCommandGateway & E2eeExtendedGateway
+    // LoroE2eeRuntimeEngine actions via E2eeCommandGateway & E2eeExtendedGateway
     // ---------------------------------------------------------------------------------------------
 
     override suspend fun syncWorkspaceState(workspaceId: String): E2eeWorkspaceState {
@@ -517,10 +642,8 @@ internal class RustCloudRuntime internal constructor(
     override suspend fun submitPairingCode(code: String): E2eePairingSubmitResult {
         // Preview only: never call `pair_approve` here, and never fall back to the workspace
         // ledger checksum (`securityCode.payload`) or an unrelated pending request.
-        // Note: the locked Rust SDK (`mobile-uniffi-70d99b12e03b-1`) only exposes `executeJson`
-        // with the 22 core actions and does not provide a pairing-preview RPC or `pendingApprovals`
-        // on `get_state`. Surface an explicit error instead of returning a blank preview that
-        // leaves the Review screen permanently unapprovable.
+        // A missing preview in `get_state` must produce an explicit error. A blank
+        // preview would leave the Review screen permanently unapprovable.
         val targetWs = scope.workspaceId
         val data = executeE2eeAction("get_state", targetWs)
         projectStateResponse(targetWs, data)
@@ -558,9 +681,9 @@ internal class RustCloudRuntime internal constructor(
     }
 
     override suspend fun completePairing(workspaceId: String): E2eeWorkspaceState {
+        val epoch = accessEpoch.get()
         val data = executeE2eeAction("pair_complete", workspaceId)
-        val stateObj = data.optJSONObject("state") ?: data
-        return projectStateResponse(workspaceId, stateObj)
+        return acceptUnlock(workspaceId, data, epoch)
     }
 
     override suspend fun cancelPairing(workspaceId: String) {
@@ -693,7 +816,7 @@ internal class RustCloudRuntime internal constructor(
     }
 
     override suspend fun listPendingApprovals(workspaceId: String): List<E2eePendingJoinRequest> {
-        // Locked Rust SDK `70d99b12e03b`: `pair_list_pending` -> `{ pending: [AccountPairingSummary], state }`.
+        // `pair_list_pending` -> `{ pending: [AccountPairingSummary], state }`.
         val data = executeE2eeAction("pair_list_pending", workspaceId)
         data.optJSONObject("state")?.let { projectStateResponse(workspaceId, it) }
         val arr = data.optJSONArray("pending") ?: JSONArray()
@@ -909,7 +1032,7 @@ internal class RustCloudRuntime internal constructor(
 
     override suspend fun decideMachineOffer(workspaceId: String, machineId: String, approve: Boolean) {
         if (approve) {
-            // The locked Rust SDK (`mobile-uniffi-70d99b12e03b-1`) has no machine-offer approve action.
+            // The pinned Rust SDK has no machine-offer approve action.
             // Never pass `machineId` into `pair_approve` as a `pairingCode`.
             throw E2eeCommandFailure(
                 "e2ee_machine_offer_unavailable",
@@ -944,6 +1067,7 @@ internal class RustCloudRuntime internal constructor(
     }
 
     override suspend fun lockWorkspace(workspaceId: String, reason: String) {
+        if (workspaceId == scope.workspaceId) blockSessions()
         val data = executeE2eeAction("lock", workspaceId)
         val stateObj = data.optJSONObject("state")
         if (stateObj != null) {
@@ -962,6 +1086,7 @@ internal class RustCloudRuntime internal constructor(
     }
 
     override suspend fun lockAll(reason: String) {
+        blockSessions()
         val candidateIds = LinkedHashSet<String>()
         e2eeStore.states.value.keys.forEach { candidateIds += it }
         candidateIds += scope.workspaceId
@@ -990,9 +1115,9 @@ internal class RustCloudRuntime internal constructor(
         val payload = JSONObject().apply {
             e2eeStore.state(workspaceId)?.genesisHash?.let { put("genesisHash", it) }
         }
+        val epoch = accessEpoch.get()
         val data = executeE2eeAction("unlock", workspaceId, payload)
-        val stateObj = data.optJSONObject("state") ?: data
-        return projectStateResponse(workspaceId, stateObj)
+        return acceptUnlock(workspaceId, data, epoch)
     }
 
     override suspend fun completePendingWipe(workspaceId: String) {
@@ -1268,7 +1393,7 @@ internal class RustCloudRuntime internal constructor(
         // Preview only: never call `pair_approve` before the user compares a real request-bound
         // fingerprint and confirms, and never fabricate a fingerprint from the input code or
         // `securityCode.payload`.
-        // Note: the locked Rust SDK (`mobile-uniffi-70d99b12e03b-1`) does not expose a machine-offer
+        // Note: the pinned Rust SDK does not expose a machine-offer
         // preview RPC or `pendingApprovals`/`offers` on `get_state`. Fail explicitly instead of
         // opening a permanently disabled authorize sheet.
         val cleanCode = offerCode.substringAfter("code=").substringBefore('&').trim().ifBlank { offerCode.trim() }
@@ -1499,6 +1624,7 @@ internal class RustCloudRuntime internal constructor(
                     .put("workspace_id", workspaceId)
                     .put("payload", payload),
             )
+        val expected = generation
         val rawReply = withContext(ioDispatcher) {
             try {
                 client.executeJson(envelope.toString())
@@ -1508,8 +1634,9 @@ internal class RustCloudRuntime internal constructor(
                 throw E2eeCommandFailure("e2ee_command_failed", error.message, error)
             }
         }
+        if (expected != generation || client !== nativeClient) throw E2eeCommandFailure("connection_switched")
         val replyJson = JSONObject(rawReply)
-        val reply = replyJson.optJSONObject("reply") ?: return JSONObject()
+        val reply = replyJson.optJSONObject("reply") ?: throw E2eeCommandFailure("invalid_reply")
         return reply.optJSONObject("data") ?: reply
     }
 
@@ -1620,17 +1747,75 @@ internal class RustCloudRuntime internal constructor(
     private inner class HostEventListener(
         private val eventGeneration: Long,
     ) : MobileEventListener {
+        private val pendingWipes = ConcurrentHashMap.newKeySet<String>()
+        private var catalog = CatalogDelta()
+        private var catalogEpoch: Long? = null
+        @Volatile private var refreshing = false
+
+        private fun emit(event: RuntimeEvent) {
+            if (generation == eventGeneration && attached) mutableEvents.tryEmit(RuntimeEmission(eventGeneration, event))
+        }
+
+        private fun runtimeEvent(json: String) {
+            if (!attached) return
+            if (catalogEpoch != attachedEpoch) {
+                catalogEpoch = attachedEpoch
+                catalog = CatalogDelta()
+                refreshing = false
+            }
+            val frame = JSONObject(json)
+            if (frame.optInt("v") != 1 || frame.optString("kind") != "event" ||
+                frame.optString("workspaceId") != scope.workspaceId) return
+            val method = frame.getString("method")
+            val payload = frame.getJSONObject("payload").put("type", method)
+            when (method) {
+                "session", "sessionCache", "syncError", "creationOptionsChanged" ->
+                    RuntimeProtocol.event(payload)?.let(::emit)
+                "machinePresence" -> emit(RuntimeEvent.PresenceUpdated(RuntimeProtocol.parseMachinePresence(payload.toString())))
+                "catalogDelta", "synced" -> when (val result = catalog.receive(payload, json.length)) {
+                    is CatalogDelta.Result.Committed -> {
+                        if (refreshing && result.snapshot == null) return
+                        refreshing = false
+                        result.snapshot?.let { emit(RuntimeEvent.CatalogUpdated(it)) }
+                        emit(result.synced)
+                    }
+                    CatalogDelta.Result.Limit -> emit(RuntimeEvent.SyncFailed("catalog_limit"))
+                    CatalogDelta.Result.Gap -> if (!refreshing) {
+                        refreshing = true
+                        val client = nativeClient ?: return
+                        asyncScope?.launch {
+                            if (generation == eventGeneration && attached) {
+                                runCatching { client.requestCatalog(scope.workspaceId) }.onFailure {
+                                    refreshing = false
+                                    emit(RuntimeEvent.SyncFailed("catalog_gap"))
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
+        @Synchronized
         override fun onClientEvent(event: MobileClientEvent) {
             if (eventGeneration != generation) return
             if (event.seq <= lastEventSeq) return
             lastEventSeq = event.seq
 
             when (val kind = event.kind) {
+                is MobileClientEventKind.Runtime -> try {
+                    runtimeEvent(kind.eventJson)
+                } catch (_: Exception) {
+                    emit(RuntimeEvent.SyncFailed("invalid_runtime_event"))
+                }
                 is MobileClientEventKind.Status -> {
                     publishState(mapClientStatus(kind.status, eventGeneration))
                 }
                 is MobileClientEventKind.E2ee -> {
                     val mapped = mapE2eeState(kind.state)
+                    if (mapped.workspaceId == scope.workspaceId && !mapped.isReady &&
+                        workspaceModePins.mode(scope.workspaceId) == WorkspaceContentMode.E2EE) blockSessions()
                     Diagnostics.record(
                         category = "e2ee",
                         event = "state_changed",
@@ -1647,11 +1832,18 @@ internal class RustCloudRuntime internal constructor(
                         if (genesis != null) {
                             runCatching { sealedNotificationKeys?.remove(genesis.lowercase()) }
                         }
-                        // D3=3A: confirmed revocation triggers immediate E2eeRuntime::lock() + wipe finalization.
-                        asyncScope?.launch {
-                            runCatching { lockWorkspace(mapped.workspaceId, mapped.reason ?: "device_revoked") }
-                            if (mapped.pendingWipe) {
-                                runCatching { completePendingWipe(mapped.workspaceId) }
+                        // Both lock and completion emit state again. A Wiped event is terminal.
+                        val ws = mapped.workspaceId
+                        val tasks = asyncScope ?: return
+                        if (mapped.pendingWipe && pendingWipes.add(ws)) {
+                            tasks.launch {
+                                try {
+                                    if (generation != eventGeneration || e2eeStore.state(ws)?.pendingWipe != true) return@launch
+                                    runCatching { lockWorkspace(ws, mapped.reason ?: "device_revoked") }
+                                    if (generation == eventGeneration) runCatching { completePendingWipe(ws) }
+                                } finally {
+                                    pendingWipes.remove(ws)
+                                }
                             }
                         }
                     }
@@ -1659,17 +1851,18 @@ internal class RustCloudRuntime internal constructor(
                 is MobileClientEventKind.Catalog -> {
                     when (val cat = kind.event) {
                         is MobileCatalogEvent.WorkspaceAttached -> {
-                            val modeName = when (val mode = cat.securityMode) {
-                                is MobileWorkspaceSecurityMode.Plaintext -> {
-                                    workspaceModePins.observe(cat.workspaceId, WorkspaceContentMode.PLAINTEXT)
-                                    "plaintext"
-                                }
-                                is MobileWorkspaceSecurityMode.Encrypted -> {
-                                    workspaceModePins.observe(cat.workspaceId, WorkspaceContentMode.E2EE, mode.genesisHash)
-                                    "e2ee"
-                                }
-                                MobileWorkspaceSecurityMode.Unknown -> "unknown"
+                            if (cat.workspaceId != scope.workspaceId) return
+                            val matches = when (val mode = cat.securityMode) {
+                                MobileWorkspaceSecurityMode.Plaintext -> workspaceModePins.allowsPlaintextOnlyFeature(cat.workspaceId)
+                                is MobileWorkspaceSecurityMode.Encrypted -> workspaceModePins.genesisHash(cat.workspaceId) == mode.genesisHash
+                                MobileWorkspaceSecurityMode.Unknown -> false
                             }
+                            if (!matches) {
+                                blockSessions()
+                                publishState(RuntimeStatus(RuntimePhase.FAILED, eventGeneration, failure = "security_mode_mismatch"))
+                                return
+                            }
+                            val modeName = if (cat.securityMode == MobileWorkspaceSecurityMode.Plaintext) "plaintext" else "e2ee"
                             Diagnostics.record(
                                 category = "catalog",
                                 event = "rust_workspace_attached",
@@ -1680,29 +1873,18 @@ internal class RustCloudRuntime internal constructor(
                             )
                         }
                         is MobileCatalogEvent.WorkspaceDetached -> {
+                            if (cat.workspaceId == scope.workspaceId) blockSessions()
                             Diagnostics.record(
                                 category = "catalog",
                                 event = "rust_workspace_detached",
                                 fields = mapOf("workspace" to DiagnosticsStore.correlation(cat.workspaceId)),
                             )
                         }
-                        is MobileCatalogEvent.SessionListUpdated -> {
-                            if (cat.workspaceId == scope.workspaceId) {
-                                mutableEvents.tryEmit(RuntimeEmission(eventGeneration, RuntimeEvent.Synced(event.seq, 0)))
-                            }
-                        }
+                        is MobileCatalogEvent.SessionListUpdated -> Unit
                     }
                 }
-                is MobileClientEventKind.Session -> {
-                    when (val ses = kind.event) {
-                        is MobileSessionEvent.ActivityChanged -> {
-                            mutableEvents.tryEmit(RuntimeEmission(eventGeneration, RuntimeEvent.Synced(event.seq, 0)))
-                        }
-                        is MobileSessionEvent.HistoryAppended -> {
-                            mutableEvents.tryEmit(RuntimeEmission(eventGeneration, RuntimeEvent.Synced(event.seq, 0)))
-                        }
-                    }
-                }
+                // Only a matching runtime "synced" frame commits catalog rows.
+                is MobileClientEventKind.Session -> Unit
             }
         }
 
@@ -1750,12 +1932,29 @@ internal class RustCloudRuntime internal constructor(
     private fun mapClientStatus(status: MobileClientStatus, gen: Long): RuntimeStatus = when (status) {
         MobileClientStatus.Stopped -> RuntimeStatus(phase = RuntimePhase.STOPPED, generation = gen)
         MobileClientStatus.Starting -> RuntimeStatus(phase = RuntimePhase.STARTING, generation = gen)
-        is MobileClientStatus.Ready -> RuntimeStatus(phase = RuntimePhase.READY, generation = gen)
+        is MobileClientStatus.Ready -> RuntimeStatus(
+            phase = if (attached && (status.activeWorkspace == null || status.activeWorkspace == scope.workspaceId))
+                RuntimePhase.READY else RuntimePhase.STARTING,
+            generation = gen,
+        )
         MobileClientStatus.Suspended -> RuntimeStatus(phase = RuntimePhase.SUSPENDED, generation = gen)
         is MobileClientStatus.Degraded -> RuntimeStatus(phase = RuntimePhase.FAILED, generation = gen, failure = status.reason)
     }
 
     private fun mapE2eeState(state: MobileE2eeState): E2eeWorkspaceState = when (state) {
+        is MobileE2eeState.Plaintext -> E2eeWorkspaceState(
+            workspaceId = state.workspaceId,
+            kind = if (workspaceModePins.allowsPlaintextOnlyFeature(state.workspaceId))
+                E2eeWorkspaceStateKind.PLAINTEXT else E2eeWorkspaceStateKind.LOCKED,
+        )
+        is MobileE2eeState.Revoked -> E2eeWorkspaceState(
+            workspaceId = state.workspaceId, kind = E2eeWorkspaceStateKind.REVOKED,
+            reason = state.reason, pendingWipe = state.pendingWipe,
+        )
+        is MobileE2eeState.WaitingForKeys -> E2eeWorkspaceState(
+            workspaceId = state.workspaceId, kind = E2eeWorkspaceStateKind.AWAITING_KEYS,
+            epoch = state.epoch, sealingHeld = state.sealingHeld,
+        )
         is MobileE2eeState.Locked -> E2eeWorkspaceState(
             workspaceId = state.workspaceId,
             kind = E2eeWorkspaceStateKind.LOCKED,
@@ -2027,17 +2226,10 @@ internal class RustCloudRuntime internal constructor(
     // ---------------------------------------------------------------------------------------------
 
     internal fun encodeRuntimeCommand(command: RuntimeCommand): String =
-        encodeRustRuntimeCommand(scope, command)
+        encodeRustRuntimeCommand(scope, command, preferRoost())
 
     internal fun decodeRuntimeResult(command: RuntimeCommand, rawReply: String): RuntimeResult =
-        decodeRustRuntimeResult(command, rawReply) { snapshot ->
-            val event = RuntimeProtocol.event(
-                JSONObject().put("type", "session").put("session", snapshot),
-            )
-            if (event != null) {
-                mutableEvents.tryEmit(RuntimeEmission(generation, event))
-            }
-        }
+        decodeRustRuntimeResult(command, rawReply)
 
     private fun mapRustException(error: Throwable): LodyRuntimeException =
         mapRustClientException(error)
@@ -2058,12 +2250,23 @@ internal class RustCloudRuntime internal constructor(
         private const val REASON_AWAITING_APPROVAL = "awaiting_approval:"
         private const val REASON_AWAITING_KEYS = "awaiting_keys:"
 
+        private fun accountDirectory(id: String): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString("") { "%02x".format(it) }
+
+        @Synchronized
+        private fun installationId(context: Context): String {
+            val prefs = context.getSharedPreferences("lody.rust", Context.MODE_PRIVATE)
+            return prefs.getString("instanceId", null) ?: java.util.UUID.randomUUID().toString().also {
+                check(prefs.edit().putString("instanceId", it).commit())
+            }
+        }
+
         fun rustRepoDirectory(context: Context): File =
             File(context.noBackupFilesDir, "rust-repo${BackendEnvironment.storageSuffix}")
     }
 }
 
-internal fun encodeRustRuntimeCommand(scope: RuntimeScope, command: RuntimeCommand): String {
+internal fun encodeRustRuntimeCommand(scope: RuntimeScope, command: RuntimeCommand, preferRoost: Boolean = false): String {
     val extendedRuntime: Pair<String, JSONObject>? = when (command) {
         is RuntimeCommand.ListDir -> "listDir" to JSONObject()
             .put("workspaceId", scope.workspaceId)
@@ -2123,138 +2326,27 @@ internal fun encodeRustRuntimeCommand(scope: RuntimeScope, command: RuntimeComma
         is RuntimeCommand.GitHosts -> "gitHosts" to app.lody.android.runtime.GitHostsJson.request(command.action)
             .put("workspaceId", scope.workspaceId)
             .put("userId", scope.accountId)
-        else -> null
+        else -> sessionCall(scope, command, preferRoost)
     }
-    if (extendedRuntime != null) {
-        val (action, payload) = extendedRuntime
-        val cmdObj = JSONObject()
-            .put("domain", "extended")
-            .put("namespace", "runtime")
-            .put("schema_version", RustCloudRuntime.MOBILE_JSON_SCHEMA_VERSION)
-            .put("action", action)
-            .put("payload", payload)
-        return JSONObject()
-            .put("schemaVersion", RustCloudRuntime.MOBILE_JSON_SCHEMA_VERSION)
-            .put("command", cmdObj)
-            .toString()
-    }
-
-    val domain: String
-    val action: String
-    val workspaceScoped: Boolean
-    val payload: JSONObject
-    when (command) {
-        is RuntimeCommand.SendText -> {
-            domain = "session"
-            action = "send_turn"
-            workspaceScoped = true
-            payload = JSONObject()
-                .put("sessionId", command.request.sessionId)
-                .put("turnId", command.request.turnId)
-                .put("text", command.request.text)
-                .put("machineId", command.request.machineId)
-                .put("cliType", command.request.cliType)
-                .put("agentType", command.request.agentType)
-                .put("queue", command.request.queue)
-                .put("guide", command.request.guide)
-        }
-        is RuntimeCommand.CreateSession -> {
-            domain = "session"
-            action = "create"
-            workspaceScoped = true
-            payload = JSONObject()
-                .put("sessionId", command.request.sessionId)
-                .put("turnId", command.request.turnId)
-                .put("machineId", command.request.machineId)
-                .put("projectId", command.request.projectId)
-                .put("agentConfigId", command.request.agentConfigId)
-                .put("text", command.request.text)
-        }
-        is RuntimeCommand.WatchSession -> {
-            domain = "session"
-            action = "watch"
-            workspaceScoped = true
-            payload = JSONObject()
-                .put("sessionId", command.id)
-                .apply {
-                    command.historyStart?.let { put("historyStart", it) }
-                    command.historyAnchorId?.let { put("historyAnchorId", it) }
-                }
-        }
-        is RuntimeCommand.CloseSession -> {
-            domain = "session"
-            action = "close"
-            workspaceScoped = true
-            payload = JSONObject().put("sessionId", command.id)
-        }
-        is RuntimeCommand.StopTurn -> {
-            domain = "session"
-            action = "control_turn"
-            workspaceScoped = true
-            payload = JSONObject()
-                .put("sessionId", command.sessionId)
-                .put("machineId", command.machineId)
-                .put("turnId", command.turnId)
-                .put("action", "stop")
-        }
-        is RuntimeCommand.RespondPermission -> {
-            domain = "session"
-            action = "respond_permission"
-            workspaceScoped = true
-            payload = JSONObject()
-                .put("sessionId", command.sessionId)
-                .put("entryId", command.entryId)
-                .put("itemId", command.itemId)
-                .put("requestId", command.requestId)
-                .put("optionId", command.optionId)
-        }
-        else -> {
-            domain = "extended"
-            action = command.javaClass.simpleName
-            workspaceScoped = true
-            payload = JSONObject().put("commandType", command.javaClass.simpleName)
-        }
-    }
-    val cmdObj = JSONObject()
-        .put("domain", domain)
-        .put("action", action)
-        .put("payload", payload)
-    if (workspaceScoped) {
-        cmdObj.put("workspace_id", scope.workspaceId)
-    }
-    return JSONObject()
-        .put("schemaVersion", RustCloudRuntime.MOBILE_JSON_SCHEMA_VERSION)
-        .put("command", cmdObj)
-        .toString()
+    val (action, payload) = extendedRuntime ?: throw LodyRuntimeException(
+        RuntimeFault("unsupported_command", RuntimeErrorCategory.UNSUPPORTED),
+    )
+    return runtimeEnvelope(action, payload)
 }
 
-internal fun decodeRustRuntimeResult(
-    command: RuntimeCommand,
-    rawReply: String,
-    onWatchSnapshot: (JSONObject) -> Unit = {},
-): RuntimeResult {
+internal fun runtimeEnvelope(action: String, payload: JSONObject): String =
+    JSONObject().put("schemaVersion", RustCloudRuntime.MOBILE_JSON_SCHEMA_VERSION)
+        .put("command", JSONObject()
+            .put("domain", "extended").put("namespace", "runtime")
+            .put("schema_version", RustCloudRuntime.MOBILE_JSON_SCHEMA_VERSION)
+            .put("action", action).put("payload", payload))
+        .toString()
+
+internal fun decodeRustRuntimeResult(command: RuntimeCommand, rawReply: String): RuntimeResult {
     val envelope = JSONObject(rawReply)
-    val reply = envelope.optJSONObject("reply") ?: JSONObject()
+    val reply = envelope.getJSONObject("reply")
     val data = reply.optJSONObject("data") ?: reply
-    return when (command) {
-        is RuntimeCommand.SendText -> RuntimeResult.Sent(
-            state = data.optString("state", "sent"),
-            reason = (data.opt("reason") as? String)?.ifBlank { null },
-            rpcAccepted = data.opt("rpcAccepted") as? Boolean,
-        )
-        is RuntimeCommand.StopTurn, is RuntimeCommand.SteerTurn -> RuntimeResult.TurnControlled(
-            state = data.optString("state", "accepted"),
-            reason = (data.opt("reason") as? String)?.ifBlank { null },
-        )
-        is RuntimeCommand.RespondPermission -> RuntimeResult.PermissionAnswered(
-            state = data.optString("state", "accepted"),
-        )
-        is RuntimeCommand.WatchSession -> {
-            if (data.has("snapshot")) {
-                onWatchSnapshot(data.getJSONObject("snapshot"))
-            }
-            RuntimeResult.Accepted
-        }
+    return sessionResult(command, data) ?: when (command) {
         is RuntimeCommand.ListDir -> RuntimeResult.Directory(RuntimeProtocol.directory(data))
         is RuntimeCommand.WorkspaceChanges -> RuntimeResult.WorkspaceChanges(RuntimeProtocol.workspaceChanges(data))
         is RuntimeCommand.FileDiff, is RuntimeCommand.TurnDiff -> RuntimeResult.Diff(RuntimeProtocol.diff(data))

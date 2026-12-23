@@ -310,7 +310,7 @@ class RustTodayAndE2eeCutoverTest {
     fun `Today commands fail closed on E2EE workspaces preserving TodayE2eeLockScreen invariant`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val pins = WorkspaceModePins(File(tmp.root, "pins-e2ee-block.json"))
-        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "gen-1")
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "aa".repeat(32))
         val e2eeStore = E2eeSessionStore(pins)
         val custody = AndroidKeystoreKekCustody(
             storageDir = tmp.newFolder(),
@@ -701,6 +701,8 @@ class RustTodayAndE2eeCutoverTest {
                 "resume_pending_rotations" -> JSONObject().put("completedEpochs", JSONArray().put(3))
                 "vault_create" -> JSONObject().put("vaultId", "vault-1").put("recoveryFileB64", "AQIDBA==")
                 "security_code" -> JSONObject().put("comparison", JSONObject().put("matches", true))
+                "sync_ledger" -> JSONObject().put("workspaceId", "ws-enc").put("genesisHash", "aa".repeat(32))
+                    .put("state", JSONObject().put("workspaceId", "ws-enc").put("phase", "unlocked"))
                 "get_state", "pair_complete", "unlock" -> JSONObject()
                     .put("workspaceId", "ws-enc")
                     .put("phase", "unlocked")

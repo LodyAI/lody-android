@@ -212,6 +212,9 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
                 workspaceBilling.entitlement(credential, key.workspaceId)
             }
         },
+        workspaceReadOnly = { key ->
+            memberCache.readMembers(key)?.firstOrNull { it.id == key.accountId }?.readOnly == true
+        },
         sealedNotificationKeys = sealedNotificationKeys,
     )
 
