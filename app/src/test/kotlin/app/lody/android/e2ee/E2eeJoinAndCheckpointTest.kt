@@ -226,7 +226,7 @@ class E2eeJoinAndCheckpointTest {
     }
 
     @Test
-    fun checkpointReplaceUiTransitionsToPairingAndRecoveryActions() {
+    fun checkpointReplaceUiTransitionsToPairingWithoutRecoveryWhileBackupIsUnavailable() {
         val store = E2eeSessionStore(WorkspaceModePins())
         store.commandGateway = FakeJoinGateway(store)
         store.applyState(
@@ -258,6 +258,8 @@ class E2eeJoinAndCheckpointTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("e2ee-checkpoint-replaced-title").assertIsDisplayed()
+        composeRule.onNodeWithTag("e2ee-checkpoint-recovery-action").assertDoesNotExist()
+        composeRule.onNodeWithText("recover", substring = true, ignoreCase = true).assertDoesNotExist()
         composeRule.onNodeWithTag("e2ee-checkpoint-pair-action").performScrollTo().performClick()
         assertTrue(pairingOpened)
     }

@@ -26,6 +26,8 @@ import app.lody.android.e2ee.PasskeyError
 import app.lody.android.e2ee.PasskeyException
 import app.lody.android.e2ee.PasskeyRegistrationResult
 import app.lody.android.e2ee.recovery.RecoveryPasskeyClient
+import app.lody.android.runtime.rust.RecoveryBackupRule
+import app.lody.android.runtime.rust.RecoveryBackupSupport
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -44,6 +46,9 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class CreateEncryptedWorkspaceStateHolderTest {
+    @get:Rule
+    val recoveryBackup = RecoveryBackupRule()
+
     @get:Rule
     val tempFolder = TemporaryFolder()
 
@@ -180,6 +185,51 @@ class CreateEncryptedWorkspaceStateHolderTest {
         assertNotNull(adopted)
         assertEquals("ws-e2ee-created", adopted!!.id)
         assertEquals(1, selected.size)
+    }
+
+    @Test
+    fun unavailableBackupRefusesCreationBeforeAnyWorkspaceOrPasskeyExists() = runTest {
+        recoveryBackup.useShippedDefault()
+        val store = E2eeSessionStore(WorkspaceModePins())
+        val gateway = FakeCreateGateway()
+        store.commandGateway = gateway
+        val selected = mutableListOf<Workspace>()
+        var passkeyPrompts = 0
+        val passkeyClient = object : RecoveryPasskeyClient {
+            override suspend fun createPasskey(
+                userHandle: ByteArray,
+                userName: String,
+                excludeCredentialIds: List<String>,
+            ): PasskeyRegistrationResult {
+                passkeyPrompts++
+                throw PasskeyException(PasskeyError.PrfUnsupported)
+            }
+            override suspend fun getPasskeyAssertion(allowCredentialIds: List<String>): PasskeyAssertionResult =
+                error("unused")
+        }
+        val holder = CreateEncryptedWorkspaceStateHolder(
+            store = store,
+            userId = "u-1",
+            userDisplayName = "Alice",
+            passkeyClient = passkeyClient,
+            onSelectWorkspace = { selected += it },
+        )
+
+        for (mode in InitialVaultSetupMode.entries) {
+            holder.vaultMode = mode
+            holder.createWorkspaceAndVault("Secret Team", "very-strong-passphrase-123")
+            assertEquals(mode.name, RecoveryBackupSupport.UNAVAILABLE_CODE, holder.errorCode)
+            assertEquals(CreateEncryptedStep.CONFIGURE_WORKSPACE, holder.step)
+            assertNull(holder.createdWorkspaceId)
+            assertFalse(holder.busy)
+        }
+        holder.backupConfirmed = true
+        assertNull(holder.finishWizard())
+        assertNull(holder.adoptCreatedWorkspaceForEarlyExit())
+        assertEquals(0, passkeyPrompts)
+        assertEquals(0, gateway.createWorkspaceCalls)
+        assertEquals(0, gateway.createVaultCalls)
+        assertTrue(selected.isEmpty())
     }
 
     private class FakeCreateGateway : E2eeCommandGateway {

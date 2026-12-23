@@ -2,6 +2,7 @@ package app.lody.android.e2ee.gate
 
 import app.lody.android.e2ee.E2eeWorkspaceState
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
+import app.lody.android.runtime.rust.RecoveryBackupSupport
 import java.text.DateFormat
 import java.util.Date
 
@@ -121,6 +122,8 @@ object E2eeGateMapper {
         state: E2eeWorkspaceState,
         todayContext: Boolean = false,
     ): E2eeGateUiModel {
+        // Hidden while recovery cannot restore keys; Retry still reopens with keys this device holds.
+        val recovery = E2eeGateAction.UnlockWithRecovery.takeIf { RecoveryBackupSupport.isAvailable }
         val reasonCode = E2eeGateReason.fromCode(state.reason)
         // Never surface raw/unknown native error text to the UI; only keep known mapped codes.
         val sanitizedReason = if (reasonCode != null && reasonCode != E2eeGateReason.UNKNOWN) {
@@ -144,8 +147,8 @@ object E2eeGateMapper {
                 reasonCode = reasonCode,
                 sanitizedReason = sanitizedReason,
                 requiredAtFormatted = null,
-                primaryAction = E2eeGateAction.UnlockWithRecovery,
-                secondaryActions = listOf(E2eeGateAction.PairDevice),
+                primaryAction = recovery ?: E2eeGateAction.PairDevice,
+                secondaryActions = listOf(if (recovery != null) E2eeGateAction.PairDevice else E2eeGateAction.Retry),
             )
 
             E2eeWorkspaceStateKind.AWAITING_APPROVAL -> E2eeGateUiModel(
@@ -173,7 +176,7 @@ object E2eeGateMapper {
                 sanitizedReason = sanitizedReason,
                 requiredAtFormatted = null,
                 primaryAction = E2eeGateAction.Retry,
-                secondaryActions = listOf(E2eeGateAction.UnlockWithRecovery, E2eeGateAction.PairDevice),
+                secondaryActions = listOfNotNull(recovery, E2eeGateAction.PairDevice),
             )
 
             E2eeWorkspaceStateKind.REVOKED -> E2eeGateUiModel(
@@ -187,7 +190,7 @@ object E2eeGateMapper {
                 sanitizedReason = sanitizedReason,
                 requiredAtFormatted = null,
                 primaryAction = E2eeGateAction.ReplaceCheckpoint,
-                secondaryActions = listOf(E2eeGateAction.UnlockWithRecovery),
+                secondaryActions = listOfNotNull(recovery),
             )
 
             E2eeWorkspaceStateKind.UPGRADE_REQUIRED -> E2eeGateUiModel(
@@ -215,7 +218,7 @@ object E2eeGateMapper {
                 sanitizedReason = sanitizedReason,
                 requiredAtFormatted = null,
                 primaryAction = E2eeGateAction.Retry,
-                secondaryActions = listOf(E2eeGateAction.UnlockWithRecovery, E2eeGateAction.PairDevice),
+                secondaryActions = listOfNotNull(recovery, E2eeGateAction.PairDevice),
             )
 
             E2eeWorkspaceStateKind.READY -> E2eeGateUiModel(

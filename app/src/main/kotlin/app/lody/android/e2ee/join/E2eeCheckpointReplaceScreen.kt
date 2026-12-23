@@ -56,6 +56,7 @@ import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.E2eeWorkspaceState
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
 import app.lody.android.e2ee.gate.E2eeRedaction
+import app.lody.android.runtime.rust.RecoveryBackupSupport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -319,13 +320,15 @@ internal fun E2eeCheckpointReplaceScreen(
                                     .fillMaxWidth()
                                     .testTag("e2ee-checkpoint-pair-action"),
                             )
-                            LodyGlassCapsuleButton(
-                                text = stringResource(R.string.e2ee_gate_action_unlock_recovery),
-                                onClick = onOpenRecovery,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("e2ee-checkpoint-recovery-action"),
-                            )
+                            if (RecoveryBackupSupport.isAvailable) {
+                                LodyGlassCapsuleButton(
+                                    text = stringResource(R.string.e2ee_gate_action_unlock_recovery),
+                                    onClick = onOpenRecovery,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("e2ee-checkpoint-recovery-action"),
+                                )
+                            }
                         }
                     }
 

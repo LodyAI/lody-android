@@ -66,6 +66,7 @@ import app.lody.android.e2ee.E2eePendingJoinRequest
 import app.lody.android.e2ee.E2eeRotationState
 import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.recovery.RecoverySegmentedStrip
+import app.lody.android.runtime.rust.RecoveryBackupSupport
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -78,7 +79,7 @@ import java.util.Date
  * - Pending join request explicit approve/reject
  * - `#s=` invite link generation & revocation (ephemeral in-memory buffer, never persisted/logged)
  * - Workspace members list & removal
- * - Navigation entries for Recovery Vault and Machine Offers & Sharing
+ * - Navigation entries for Machine Offers & Sharing and, while [RecoveryBackupSupport] is on, Recovery Vault
  */
 @Composable
 internal fun SecuritySettingsScreen(
@@ -107,6 +108,7 @@ internal fun SecuritySettingsScreen(
         return
     }
 
+    val backupAvailable = RecoveryBackupSupport.isAvailable
     if (!isEncryptedWorkspace) {
         E2eeGlassPage(title = stringResource(R.string.e2ee_security_title), onBack = onBack) { padding ->
             Column(
@@ -114,23 +116,33 @@ internal fun SecuritySettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(LodyLayout.sectionGap),
             ) {
                 LodyFormNotice(
-                    lines = listOf(stringResource(R.string.e2ee_security_plaintext_workspace_hint)),
+                    lines = listOf(
+                        stringResource(
+                            if (backupAvailable) {
+                                R.string.e2ee_security_plaintext_workspace_hint
+                            } else {
+                                R.string.e2ee_gate_plaintext_message
+                            },
+                        ),
+                    ),
                     tone = LodyNoticeTone.Warning,
                 )
-                LodyFormSection {
-                    LodyFormActionRow(
-                        title = stringResource(R.string.e2ee_recovery_vault_title),
-                        icon = LodyIcons.Key,
-                        chevron = true,
-                        onClick = onOpenRecoveryVault,
-                    )
-                    LodyFormDivider()
-                    LodyFormActionRow(
-                        title = stringResource(R.string.e2ee_create_workspace_title),
-                        icon = LodyIcons.Lock,
-                        chevron = true,
-                        onClick = onOpenCreateEncrypted,
-                    )
+                if (backupAvailable) {
+                    LodyFormSection {
+                        LodyFormActionRow(
+                            title = stringResource(R.string.e2ee_recovery_vault_title),
+                            icon = LodyIcons.Key,
+                            chevron = true,
+                            onClick = onOpenRecoveryVault,
+                        )
+                        LodyFormDivider()
+                        LodyFormActionRow(
+                            title = stringResource(R.string.e2ee_create_workspace_title),
+                            icon = LodyIcons.Lock,
+                            chevron = true,
+                            onClick = onOpenCreateEncrypted,
+                        )
+                    }
                 }
             }
         }
@@ -245,7 +257,11 @@ internal fun SecuritySettingsScreen(
 
             item(key = "overview") {
                 Column(Modifier.padding(horizontal = LodyLayout.screenPaddingX)) {
-                    LodyFormSection(header = workspaceName) {
+                    LodyFormSection(
+                        header = workspaceName,
+                        // Also corrects anyone who made a vault here before: it is not a backup.
+                        footer = if (backupAvailable) null else stringResource(R.string.e2ee_recovery_unavailable_message),
+                    ) {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
                             verticalAlignment = Alignment.CenterVertically,
@@ -274,13 +290,15 @@ internal fun SecuritySettingsScreen(
                                 modifier = Modifier.testTag("security-rotate-epoch"),
                             )
                         }
-                        LodyFormDivider()
-                        LodyFormActionRow(
-                            title = stringResource(R.string.e2ee_recovery_vault_title),
-                            icon = LodyIcons.Key,
-                            chevron = true,
-                            onClick = onOpenRecoveryVault,
-                        )
+                        if (backupAvailable) {
+                            LodyFormDivider()
+                            LodyFormActionRow(
+                                title = stringResource(R.string.e2ee_recovery_vault_title),
+                                icon = LodyIcons.Key,
+                                chevron = true,
+                                onClick = onOpenRecoveryVault,
+                            )
+                        }
                         LodyFormDivider()
                         LodyFormActionRow(
                             title = stringResource(R.string.e2ee_machines_title),

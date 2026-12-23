@@ -2,8 +2,9 @@ package app.lody.android.e2ee
 
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
+import app.lody.android.runtime.rust.RecoveryBackupRule
+import app.lody.android.runtime.rust.RecoveryBackupSupport
 import kotlinx.coroutines.test.runTest
-import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -12,8 +13,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 
 class E2eeSessionStoreTest {
+    @get:Rule
+    val recoveryBackup = RecoveryBackupRule()
+
     @get:Rule
     val tempFolder = TemporaryFolder()
 
@@ -158,6 +163,37 @@ class E2eeSessionStoreTest {
         val pairing = E2eePendingPairing("pairing-secret-code")
         assertFalse(pairing.toString().contains("pairing-secret-code"))
         assertNotNull(invite.secret)
+    }
+
+    @Test
+    fun unavailableRecoveryBackupNeverReportsAVaultOrAnUnlockAndClearsSecrets() = runTest {
+        recoveryBackup.useShippedDefault()
+        val store = E2eeSessionStore(WorkspaceModePins())
+        store.commandGateway = FakeGateway()
+        val refused = E2eeRecoveryState.Failed(RecoveryBackupSupport.UNAVAILABLE_CODE)
+
+        store.checkRecoveryVault("ws-1")
+        assertEquals(refused, store.recoveryState.value)
+
+        val password = "secret".toCharArray()
+        store.createRecoveryVault(E2eeCreateVaultRequest("ws-1", password = password))
+        assertEquals(refused, store.recoveryState.value)
+        assertTrue(password.all { it == '\u0000' })
+
+        val unlockPassword = "secret".toCharArray()
+        store.unlockWithPassword("ws-1", unlockPassword)
+        assertEquals(refused, store.recoveryState.value)
+        assertTrue(unlockPassword.all { it == '\u0000' })
+
+        val file = byteArrayOf(9, 8, 7)
+        store.unlockWithRecoveryFile("ws-1", file)
+        assertEquals(refused, store.recoveryState.value)
+        assertTrue(file.all { it == 0.toByte() })
+
+        val prf = byteArrayOf(1, 2, 3)
+        store.unlockWithPasskey("ws-1", "cred-1", userHandle = null, prfFirst = prf)
+        assertEquals(refused, store.recoveryState.value)
+        assertTrue(prf.all { it == 0.toByte() })
     }
 
     private class FakeGateway : E2eeCommandGateway {

@@ -5,6 +5,7 @@ import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.AndroidKeystoreKekCustody
 import app.lody.android.e2ee.E2eeCommandFailure
+import app.lody.android.e2ee.E2eeCreateVaultRequest
 import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
@@ -39,7 +40,66 @@ import javax.crypto.spec.SecretKeySpec
 @Config(application = Application::class, sdk = [34])
 class RustCloudRuntimeExtendedTest {
     @get:Rule
+    val recoveryBackup = RecoveryBackupRule()
+
+    @get:Rule
     val tempFolder = TemporaryFolder()
+
+    @Test
+    fun unavailableRecoveryBackupSendsNoVaultOrCreateCommandButStillOpensTheWorkspace() = runTest {
+        recoveryBackup.useShippedDefault()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val pins = WorkspaceModePins(File(tempFolder.root, "pins-no-backup.json"))
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "aa".repeat(32))
+        val e2eeStore = E2eeSessionStore(pins)
+        val custody = AndroidKeystoreKekCustody(
+            storageDir = tempFolder.newFolder("custody-no-backup"),
+            storageSuffix = "",
+            isUserUnlocked = { true },
+            keyBackend = InMemoryKeyBackend(),
+        )
+        val fakeNative = FakeExtendedNativeClient()
+        val runtime = RustCloudRuntime(
+            scope = RuntimeScope("acct-1", "ws-enc"),
+            rustDataDir = tempFolder.newFolder("rust-no-backup"),
+            workspaceModePins = pins,
+            e2eeStore = e2eeStore,
+            kekCustody = custody,
+            passkeyBridge = null,
+            activityTracker = null,
+            authTokenProvider = { "tok" },
+            clientFactory = NativeLodyClientFactory { fakeNative },
+            ioDispatcher = dispatcher,
+        )
+
+        // The workspace this device already belongs to still opens.
+        runtime.start()
+        assertTrue(e2eeStore.isReady("ws-enc"))
+
+        val password = "very-strong-passphrase".toCharArray()
+        val prf = ByteArray(32) { 0x33 }
+        val actions = listOf<Pair<String, suspend () -> Unit>>(
+            "create vault with password" to { runtime.createRecoveryVault(E2eeCreateVaultRequest("ws-enc", password = password)) },
+            "create vault with file" to { runtime.createRecoveryVault(E2eeCreateVaultRequest("ws-enc")) },
+            "export file" to { runtime.exportRecoveryFile("ws-enc") },
+            "add passkey" to { runtime.addRecoveryPasskey("ws-enc", "Work Key", "cred-2", prf) },
+            "remove passkey" to { runtime.removeRecoveryPasskey("ws-enc", "cred-1") },
+            "unlock with file" to { runtime.unlockWithRecoveryFile("ws-enc", byteArrayOf(1)) },
+            "unlock with password" to { runtime.unlockWithPassword("ws-enc", "secret".toCharArray()) },
+            "unlock with passkey" to { runtime.unlockWithPasskey("ws-enc", "cred-1", null, ByteArray(32)) },
+            "create encrypted workspace" to { runtime.createEncryptedWorkspace("Secret Team") },
+        )
+        for ((name, action) in actions) {
+            val error = runCatching { action() }.exceptionOrNull()
+            assertEquals(name, RecoveryBackupSupport.UNAVAILABLE_CODE, (error as? E2eeCommandFailure)?.code)
+        }
+        assertTrue(password.all { it == '\u0000' })
+        assertTrue(prf.all { it == 0.toByte() })
+        val sent = fakeNative.seenPayloads.map { it.first }
+        assertTrue("Unexpected commands: $sent", sent.none { it.startsWith("vault_") || it == "create_group" })
+        assertTrue(runtime.listSecurityEvents("ws-enc").none { it.kind == "vault_unlocked" || it.kind == "group_created" })
+        runtime.stop()
+    }
 
     @Test
     fun extendedE2eeGatewayActionsEncodeDecodeAndZeroSecrets() = runTest {

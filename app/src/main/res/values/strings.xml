@@ -2004,6 +2004,7 @@
     <string name="e2ee_error_generic">Operation failed. Please try again.</string>
     <string name="e2ee_error_runtime_unavailable">Encryption service is temporarily unavailable. Check your connection and try again.</string>
     <string name="e2ee_recovery_vault_title">Recovery Vault</string>
+    <string name="e2ee_recovery_unavailable_message">Recovery backup isn’t available on Android yet. A recovery vault or file created in this app can’t restore your encrypted workspaces. Set up recovery in Lody Desktop or Lody Web.</string>
     <string name="e2ee_recovery_file_default_name">lody-recovery.lodyrecovery</string>
     <string name="e2ee_recovery_setup_subtitle">Set up an unlock method to recover access if you lose all trusted devices.</string>
     <string name="e2ee_recovery_method_passkey">Passkey</string>
@@ -2112,6 +2113,7 @@
     <string name="e2ee_security_notice_member_removed">Member removed.</string>
     <string name="e2ee_security_notice_epoch_rotated">Workspace encryption keys rotated.</string>
     <string name="e2ee_create_workspace_title">New Encrypted Workspace</string>
+    <string name="e2ee_create_unavailable_message">Creating encrypted workspaces isn’t available on Android yet. Create one in Lody Desktop, then pair this device.</string>
     <string name="e2ee_create_workspace_intro">End-to-end encrypted workspaces protect all conversations and files on your devices. You must export a recovery backup before completing setup.</string>
     <string name="e2ee_create_workspace_name_header">Workspace Name</string>
     <string name="e2ee_create_vault_mode_header">Initial Recovery Method</string>
@@ -2150,18 +2152,18 @@
 
     <!-- E2EE Gate, Pairing, Invite Join & Checkpoint Replacement -->
     <string name="e2ee_gate_locked_title">Workspace locked</string>
-    <string name="e2ee_gate_locked_message">Unlock this encrypted workspace with your recovery method or pair from another signed-in device.</string>
+    <string name="e2ee_gate_locked_message">Pair this device from another signed-in device to unlock this encrypted workspace. If you have already used it here, choose Retry.</string>
     <string name="e2ee_gate_awaiting_approval_title">Waiting for device approval</string>
     <string name="e2ee_gate_awaiting_approval_message">Approve this device from an already-signed-in device and confirm that the safety number matches.</string>
     <string name="e2ee_gate_awaiting_keys_title">Waiting for encryption keys</string>
-    <string name="e2ee_gate_awaiting_keys_message">Your device is approved. Keep another signed-in device online or use recovery to sync workspace keys.</string>
+    <string name="e2ee_gate_awaiting_keys_message">Your device is approved. Keep another signed-in device online to sync workspace keys.</string>
     <string name="e2ee_gate_revoked_title">Device access revoked</string>
     <string name="e2ee_gate_revoked_message">This device’s access was revoked for this encrypted workspace. Reset this device to pair again.</string>
     <string name="e2ee_gate_upgrade_title">App update required</string>
     <string name="e2ee_gate_upgrade_message">This encrypted workspace requires a newer version of Lody to decrypt.</string>
     <string name="e2ee_gate_upgrade_message_with_date">This encrypted workspace requires a newer version of Lody since %1$s.</string>
     <string name="e2ee_gate_error_title">Encryption unavailable</string>
-    <string name="e2ee_gate_error_message">Could not verify encryption state for this workspace. Try again or recover access.</string>
+    <string name="e2ee_gate_error_message">Could not verify encryption state for this workspace. Try again or pair this device from another signed-in device.</string>
     <string name="e2ee_gate_ready_title">Workspace unlocked</string>
     <string name="e2ee_gate_ready_message">End-to-end encryption is active and workspace keys are unlocked on this device.</string>
     <string name="e2ee_gate_plaintext_title">Standard workspace</string>
@@ -2244,11 +2246,11 @@
     <string name="e2ee_checkpoint_details_header">Revocation details</string>
     <string name="e2ee_checkpoint_revoked_device_label">Revoked device</string>
     <string name="e2ee_checkpoint_reason_label">Reason</string>
-    <string name="e2ee_checkpoint_warning_notice">Resetting removes this device’s revoked keys while keeping workspace encryption active. You’ll need to pair again or unlock with your recovery method.</string>
+    <string name="e2ee_checkpoint_warning_notice">Resetting removes this device’s revoked keys while keeping workspace encryption active. You’ll need to pair again afterwards.</string>
     <string name="e2ee_checkpoint_replace_button">Reset device</string>
     <string name="e2ee_checkpoint_replacing">Resetting device…</string>
     <string name="e2ee_checkpoint_replaced_title">Device reset</string>
-    <string name="e2ee_checkpoint_replaced_message">This device’s revoked access has been cleared. Pair with another device or unlock using your recovery method.</string>
+    <string name="e2ee_checkpoint_replaced_message">This device’s revoked access has been cleared. Pair with another device to continue.</string>
     <string name="e2ee_checkpoint_failed_message">Could not reset this device. Try again.</string>
     <string name="share_read_only_workspace">This workspace is read-only, so new conversations can\'t be created here.</string>
     <string name="create_add_project">Add a folder</string>

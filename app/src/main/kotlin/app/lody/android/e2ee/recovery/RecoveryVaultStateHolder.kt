@@ -21,6 +21,7 @@ import app.lody.android.e2ee.settings.E2eePasskeyVaultItem
 import app.lody.android.e2ee.settings.E2eeSecurityEventItem
 import app.lody.android.e2ee.settings.NfcPasswordValidator
 import app.lody.android.e2ee.settings.SensitiveByteBuffer
+import app.lody.android.runtime.rust.RecoveryBackupSupport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -110,7 +111,8 @@ internal object RecoveryVaultPolicy {
 /**
  * Coordinates Recovery Vault setup, unlock, SAF recovery file export/import (no temporary files),
  * NFC >= 12-char password validation, Passkey PRF ceremonies with fallback, passkey CRUD with
- * `LastMethod` protection, and security audit log loading.
+ * `LastMethod` protection, and security audit log loading. Refuses every action while
+ * [RecoveryBackupSupport] is off.
  */
 internal class RecoveryVaultStateHolder(
     private val store: E2eeSessionStore,
@@ -156,6 +158,7 @@ internal class RecoveryVaultStateHolder(
     val recoveryState get() = store.recoveryState
 
     suspend fun refresh() {
+        if (refuseWhileUnavailable()) return
         errorCode = null
         lastMethodBlocked = false
         store.checkRecoveryVault(workspaceId)
@@ -187,6 +190,7 @@ internal class RecoveryVaultStateHolder(
     }
 
     suspend fun createVaultWithPassword(rawPassword: String) {
+        if (refuseWhileUnavailable()) return
         val validation = NfcPasswordValidator.validate(rawPassword)
         if (validation !is app.lody.android.e2ee.settings.PasswordValidationResult.Valid) {
             errorCode = "invalid_password"
@@ -201,6 +205,7 @@ internal class RecoveryVaultStateHolder(
     }
 
     suspend fun createVaultWithPasskey(label: String? = null) {
+        if (refuseWhileUnavailable()) return
         val client = passkeyClient
         if (client == null) {
             prfFallbackSuggested = true
@@ -249,6 +254,7 @@ internal class RecoveryVaultStateHolder(
     }
 
     suspend fun createVaultWithRecoveryFileOnly() {
+        if (refuseWhileUnavailable()) return
         runCreateVault(E2eeCreateVaultRequest(workspaceId = workspaceId))
     }
 
@@ -278,6 +284,7 @@ internal class RecoveryVaultStateHolder(
     }
 
     suspend fun prepareRecoveryFileExport(): Boolean {
+        if (refuseWhileUnavailable()) return false
         val ext = extendedGatewayProvider()
         if (ext == null) {
             errorCode = "e2ee_runtime_unavailable"
@@ -337,6 +344,7 @@ internal class RecoveryVaultStateHolder(
     }
 
     suspend fun unlockWithRecoveryFileUri(contentResolver: ContentResolver, uri: Uri) {
+        if (refuseWhileUnavailable()) return
         actionBusy = true
         errorCode = null
         var fileBytes: ByteArray? = null
@@ -371,6 +379,7 @@ internal class RecoveryVaultStateHolder(
     }
 
     suspend fun unlockWithPassword(rawPassword: String) {
+        if (refuseWhileUnavailable()) return
         if (rawPassword.isEmpty()) {
             errorCode = "invalid_password"
             return
@@ -396,6 +405,7 @@ internal class RecoveryVaultStateHolder(
     }
 
     suspend fun unlockWithPasskey() {
+        if (refuseWhileUnavailable()) return
         val client = passkeyClient
         if (client == null) {
             prfFallbackSuggested = true
@@ -448,6 +458,7 @@ internal class RecoveryVaultStateHolder(
     }
 
     suspend fun addPasskey(label: String) {
+        if (refuseWhileUnavailable()) return
         val ext = extendedGatewayProvider()
         if (ext == null) {
             errorCode = "e2ee_runtime_unavailable"
@@ -512,6 +523,7 @@ internal class RecoveryVaultStateHolder(
     }
 
     suspend fun removePasskey(credentialId: String) {
+        if (refuseWhileUnavailable()) return
         if (!canRemovePasskey(credentialId)) {
             lastMethodBlocked = true
             errorCode = "last_method"
@@ -542,6 +554,13 @@ internal class RecoveryVaultStateHolder(
         } finally {
             actionBusy = false
         }
+    }
+
+    /** Runs before any passkey prompt or file read, so nothing is created that cannot restore keys. */
+    private fun refuseWhileUnavailable(): Boolean {
+        if (RecoveryBackupSupport.isAvailable) return false
+        errorCode = RecoveryBackupSupport.UNAVAILABLE_CODE
+        return true
     }
 
     fun clearSensitiveBuffers() {

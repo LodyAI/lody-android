@@ -1944,6 +1944,7 @@
     <string name="e2ee_error_generic">操作に失敗しました。もう一度お試しください。</string>
     <string name="e2ee_error_runtime_unavailable">暗号化サービスを一時的に利用できません。接続を確認してもう一度お試しください。</string>
     <string name="e2ee_recovery_vault_title">リカバリボールト</string>
+    <string name="e2ee_recovery_unavailable_message">リカバリーのバックアップは Android ではまだ利用できません。このアプリで作成したリカバリボールトやリカバリーファイルでは、暗号化ワークスペースを復元できません。Lody Desktop または Lody Web でリカバリーを設定してください。</string>
     <string name="e2ee_recovery_file_default_name">lody-recovery.lodyrecovery</string>
     <string name="e2ee_recovery_setup_subtitle">すべての信頼済みデバイスを紛失した場合に備えて、ロック解除方法を設定してください。</string>
     <string name="e2ee_recovery_method_passkey">パスキー</string>
@@ -2052,6 +2053,7 @@
     <string name="e2ee_security_notice_member_removed">メンバーを削除しました。</string>
     <string name="e2ee_security_notice_epoch_rotated">ワークスペース暗号鍵をローテーションしました。</string>
     <string name="e2ee_create_workspace_title">新しい暗号化ワークスペース</string>
+    <string name="e2ee_create_unavailable_message">暗号化ワークスペースの作成は Android ではまだ利用できません。Lody Desktop で作成してから、このデバイスをペアリングしてください。</string>
     <string name="e2ee_create_workspace_intro">エンドツーエンド暗号化ワークスペースはすべての会話とファイルを保護します。完了前にリカバリバックアップのエクスポートが必要です。</string>
     <string name="e2ee_create_workspace_name_header">ワークスペース名</string>
     <string name="e2ee_create_vault_mode_header">初期リカバリ方法</string>
@@ -2090,18 +2092,18 @@
 
     <!-- E2EE Gate, Pairing, Invite Join & Checkpoint Replacement -->
     <string name="e2ee_gate_locked_title">ワークスペースがロックされています</string>
-    <string name="e2ee_gate_locked_message">リカバリー方法でロックを解除するか、ログイン済みの別デバイスとペアリングしてください。</string>
+    <string name="e2ee_gate_locked_message">この暗号化ワークスペースのロックを解除するには、ログイン済みの別デバイスからこのデバイスをペアリングしてください。このデバイスですでに使用したことがある場合は「再試行」を選択してください。</string>
     <string name="e2ee_gate_awaiting_approval_title">デバイスの承認待ち</string>
     <string name="e2ee_gate_awaiting_approval_message">ログイン済みの別デバイスで安全番号が一致することを確認し、このデバイスを承認してください。</string>
     <string name="e2ee_gate_awaiting_keys_title">暗号化キーを待機中</string>
-    <string name="e2ee_gate_awaiting_keys_message">このデバイスは承認されました。他のログイン済みデバイスをオンラインにするか、リカバリーでキーを同期してください。</string>
+    <string name="e2ee_gate_awaiting_keys_message">このデバイスは承認されました。ワークスペースのキーを同期するため、他のログイン済みデバイスをオンラインにしておいてください。</string>
     <string name="e2ee_gate_revoked_title">デバイスのアクセスが取り消されました</string>
     <string name="e2ee_gate_revoked_message">この暗号化ワークスペースに対するこのデバイスのアクセスは取り消されました。再度ペアリングするにはこのデバイスをリセットしてください。</string>
     <string name="e2ee_gate_upgrade_title">アプリのアップデートが必要です</string>
     <string name="e2ee_gate_upgrade_message">この暗号化ワークスペースを復号するには、より新しいバージョンの Lody が必要です。</string>
     <string name="e2ee_gate_upgrade_message_with_date">この暗号化ワークスペースは %1$s 以降、より新しいバージョンの Lody が必要です。</string>
     <string name="e2ee_gate_error_title">暗号化を利用できません</string>
-    <string name="e2ee_gate_error_message">このワークスペースの暗号化状態を確認できませんでした。再試行するかアクセスを回復してください。</string>
+    <string name="e2ee_gate_error_message">このワークスペースの暗号化状態を確認できませんでした。再試行するか、ログイン済みの別デバイスからこのデバイスをペアリングしてください。</string>
     <string name="e2ee_gate_ready_title">ワークスペースのロック解除済み</string>
     <string name="e2ee_gate_ready_message">エンドツーエンド暗号化が有効で、このデバイスでキーが利用可能です。</string>
     <string name="e2ee_gate_plaintext_title">標準ワークスペース</string>
@@ -2184,11 +2186,11 @@
     <string name="e2ee_checkpoint_details_header">取り消しの詳細</string>
     <string name="e2ee_checkpoint_revoked_device_label">無効化されたデバイス</string>
     <string name="e2ee_checkpoint_reason_label">理由</string>
-    <string name="e2ee_checkpoint_warning_notice">リセットすると、ワークスペースの暗号化を有効にしたままこのデバイスの取り消されたキーが削除されます。再度ペアリングするか、リカバリ方法でロックを解除する必要があります。</string>
+    <string name="e2ee_checkpoint_warning_notice">リセットすると、ワークスペースの暗号化を有効にしたままこのデバイスの取り消されたキーが削除されます。その後、再度ペアリングする必要があります。</string>
     <string name="e2ee_checkpoint_replace_button">デバイスをリセット</string>
     <string name="e2ee_checkpoint_replacing">デバイスをリセット中…</string>
     <string name="e2ee_checkpoint_replaced_title">デバイスをリセットしました</string>
-    <string name="e2ee_checkpoint_replaced_message">このデバイスの取り消されたアクセス状態を消去しました。別のデバイスとペアリングするか、リカバリ方法でロックを解除してください。</string>
+    <string name="e2ee_checkpoint_replaced_message">このデバイスの取り消されたアクセス状態を消去しました。続行するには別のデバイスとペアリングしてください。</string>
     <string name="e2ee_checkpoint_failed_message">このデバイスをリセットできませんでした。もう一度お試しください。</string>
     <string name="share_read_only_workspace">このワークスペースは読み取り専用のため、新しい会話を作成できません。</string>
     <string name="create_add_project">フォルダを追加</string>

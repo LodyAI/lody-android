@@ -1604,6 +1604,9 @@ internal class RustCloudRuntime internal constructor(
         workspaceId: String,
         payload: JSONObject = JSONObject(),
     ): JSONObject {
+        if (action in RecoveryBackupActions && !RecoveryBackupSupport.isAvailable) {
+            throw E2eeCommandFailure(RecoveryBackupSupport.UNAVAILABLE_CODE)
+        }
         val client = nativeClient ?: if (clientFactory === UniFfiMobileClientFactory &&
             !UniFfiMobileClientFactory.isNativeLibraryAvailable()
         ) {
@@ -2357,6 +2360,14 @@ internal fun decodeRustRuntimeResult(command: RuntimeCommand, rawReply: String):
     }
 }
 
+/** Commands that need a vault holding workspace keys; see [RecoveryBackupSupport]. */
+private val RecoveryBackupActions = setOf(
+    "vault_create",
+    "vault_unlock",
+    "vault_add_slot",
+    "vault_remove_slot",
+    "create_group",
+)
 private val RUST_PERMISSION_DETAIL_CODES = setOf("permission_denied", "forbidden", "unauthorized")
 private val RUST_STALE_DETAIL_CODES = setOf("stale", "context_mismatch", "handle_expired", "invalid_cursor", "cursor_expired")
 private val RUST_TRAILING_TOKEN_REGEX = Regex("""([A-Za-z0-9_]+)\s*$""")

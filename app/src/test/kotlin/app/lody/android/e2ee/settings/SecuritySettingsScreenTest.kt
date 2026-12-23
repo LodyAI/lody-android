@@ -43,14 +43,14 @@ class SecuritySettingsScreenTest {
         "No pending join or device requests.",
     )
 
-    private fun render(store: E2eeSessionStore) {
+    private fun render(store: E2eeSessionStore, encrypted: Boolean = true) {
         composeRule.setContent {
             LodyTheme {
                 SecuritySettingsScreen(
                     e2eeStore = store,
                     workspaceId = "ws-1",
                     workspaceName = "Acme",
-                    isEncryptedWorkspace = true,
+                    isEncryptedWorkspace = encrypted,
                     onOpenRecoveryVault = {},
                     onOpenMachineOffers = {},
                     onOpenCreateEncrypted = {},
@@ -93,6 +93,26 @@ class SecuritySettingsScreenTest {
         composeRule.waitForIdle()
         for (text in emptyCopy) composeRule.onNodeWithText(text).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("security-section-retry").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun unavailableRecoveryBackupHidesVaultAndCreationRowsAndSaysThereIsNoBackup() {
+        val store = E2eeSessionStore(WorkspaceModePins())
+        store.commandGateway = FailingGateway().apply { fail = false }
+        render(store)
+
+        composeRule.onNodeWithText("Recovery Vault").assertDoesNotExist()
+        composeRule.onNodeWithText("Recovery backup isn’t available on Android yet.", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Machine Offers", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun unavailableRecoveryBackupHidesEntriesForStandardWorkspace() {
+        render(E2eeSessionStore(WorkspaceModePins()), encrypted = false)
+
+        composeRule.onNodeWithText("Recovery Vault", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("New Encrypted Workspace").assertDoesNotExist()
+        composeRule.onNodeWithText("This workspace is not end-to-end encrypted.").assertIsDisplayed()
     }
 
     private class FailingGateway : E2eeCommandGateway {

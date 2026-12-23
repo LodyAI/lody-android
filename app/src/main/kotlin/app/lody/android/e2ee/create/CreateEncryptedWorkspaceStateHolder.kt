@@ -22,6 +22,7 @@ import app.lody.android.e2ee.recovery.RecoveryPasskeyClient
 import app.lody.android.e2ee.settings.NfcPasswordValidator
 import app.lody.android.e2ee.settings.PasswordValidationResult
 import app.lody.android.e2ee.settings.SensitiveByteBuffer
+import app.lody.android.runtime.rust.RecoveryBackupSupport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -41,6 +42,7 @@ internal enum class CreateEncryptedStep {
 
 /**
  * State coordinator for the Create Encrypted Workspace wizard:
+ * 0. Refuses while [RecoveryBackupSupport] is off: the wizard never finishes without a real backup
  * 1. Enforces free workspace creation availability (if billing/account provided)
  * 2. Creates the E2EE workspace + initial Recovery Vault
  * 3. Strictly gates completion until the user exports their first recovery file via SAF
@@ -112,6 +114,10 @@ internal class CreateEncryptedWorkspaceStateHolder(
         workspaceName: String,
         rawPassword: String = "",
     ) {
+        if (!RecoveryBackupSupport.isAvailable) {
+            errorCode = RecoveryBackupSupport.UNAVAILABLE_CODE
+            return
+        }
         val trimmedName = workspaceName.trim()
         if (trimmedName.isEmpty()) {
             errorCode = "workspace_name_required"

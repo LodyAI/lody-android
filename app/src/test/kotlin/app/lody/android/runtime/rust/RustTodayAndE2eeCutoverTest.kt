@@ -53,6 +53,9 @@ import javax.crypto.SecretKey
 @Config(application = Application::class, sdk = [34])
 class RustTodayAndE2eeCutoverTest {
     @get:Rule
+    val recoveryBackup = RecoveryBackupRule()
+
+    @get:Rule
     val tmp = TemporaryFolder()
 
     @After

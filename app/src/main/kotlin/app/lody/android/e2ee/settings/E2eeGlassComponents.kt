@@ -52,6 +52,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import app.lody.android.R
+import app.lody.android.runtime.rust.RecoveryBackupSupport
 import app.lody.android.runtime.rust.UniFfiMobileClientFactory
 import app.lody.android.designsystem.LocalLodyBackdrop
 import app.lody.android.designsystem.LocalLodyGlassPage
@@ -268,6 +269,7 @@ internal fun e2eeErrorMessage(code: String?): String {
                 R.string.e2ee_error_runtime_unavailable
             },
         )
+        RecoveryBackupSupport.UNAVAILABLE_CODE -> stringResource(R.string.e2ee_recovery_unavailable_message)
         "e2ee_recovery_prf_unavailable" -> stringResource(R.string.e2ee_recovery_prf_unavailable_message)
         "last_method", "e2ee_recovery_last_method" -> stringResource(R.string.e2ee_recovery_last_method_blocked)
         "invalid_password", "e2ee_invalid_password" -> stringResource(R.string.e2ee_recovery_password_invalid)

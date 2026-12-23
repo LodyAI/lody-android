@@ -81,6 +81,11 @@ The Rust client uses the configured backend tuple and a per-account directory un
 precede encrypted session access. Catalog and session updates arrive as runtime
 events. Outbox creates the session and sends its first turn as separate operations.
 
+Recovery backup and creating an encrypted workspace are not available on Android yet.
+A vault created by this client holds no workspace keys, so the app hides and refuses
+both. Set up recovery in Lody Desktop or Lody Web, and create encrypted workspaces in
+Lody Desktop. The rule is in [Settings](docs/rules/settings.md).
+
 ### Test encrypted Roost against the Rust daemon
 
 Use a disposable emulator, adb, Python 3, Node 24, a matching Lody checkout

@@ -2021,6 +2021,7 @@
     <string name="e2ee_error_generic">Échec de l’opération. Veuillez réessayer.</string>
     <string name="e2ee_error_runtime_unavailable">Le service de chiffrement est temporairement indisponible. Vérifiez votre connexion et réessayez.</string>
     <string name="e2ee_recovery_vault_title">Coffre de récupération</string>
+    <string name="e2ee_recovery_unavailable_message">La sauvegarde de récupération n’est pas encore disponible sur Android. Un coffre ou un fichier de récupération créé dans cette app ne peut pas restaurer vos espaces chiffrés. Configurez la récupération dans Lody Desktop ou Lody Web.</string>
     <string name="e2ee_recovery_file_default_name">lody-recovery.lodyrecovery</string>
     <string name="e2ee_recovery_setup_subtitle">Configurez une méthode de déverrouillage pour récupérer l’accès si vous perdez tous vos appareils de confiance.</string>
     <string name="e2ee_recovery_method_passkey">Clé d’accès</string>
@@ -2129,6 +2130,7 @@
     <string name="e2ee_security_notice_member_removed">Membre supprimé.</string>
     <string name="e2ee_security_notice_epoch_rotated">Clés de l’espace renouvelées.</string>
     <string name="e2ee_create_workspace_title">Nouvel espace chiffré</string>
+    <string name="e2ee_create_unavailable_message">La création d’espaces chiffrés n’est pas encore disponible sur Android. Créez-en un dans Lody Desktop, puis jumelez cet appareil.</string>
     <string name="e2ee_create_workspace_intro">Les espaces chiffrés protègent vos conversations et fichiers. Exportez une sauvegarde de récupération avant de terminer.</string>
     <string name="e2ee_create_workspace_name_header">Nom de l’espace</string>
     <string name="e2ee_create_vault_mode_header">Méthode de récupération initiale</string>
@@ -2167,18 +2169,18 @@
 
     <!-- E2EE Gate, Pairing, Invite Join & Checkpoint Replacement -->
     <string name="e2ee_gate_locked_title">Espace de travail verrouillé</string>
-    <string name="e2ee_gate_locked_message">Déverrouillez cet espace chiffré via votre méthode de récupération ou jumelez-le depuis un autre appareil connecté.</string>
+    <string name="e2ee_gate_locked_message">Jumelez cet appareil depuis un autre appareil connecté pour déverrouiller cet espace chiffré. Si vous l’avez déjà utilisé ici, choisissez Réessayer.</string>
     <string name="e2ee_gate_awaiting_approval_title">En attente d’approbation</string>
     <string name="e2ee_gate_awaiting_approval_message">Approuvez cet appareil depuis un appareil déjà connecté et vérifiez que le numéro de sécurité correspond.</string>
     <string name="e2ee_gate_awaiting_keys_title">En attente des clés de chiffrement</string>
-    <string name="e2ee_gate_awaiting_keys_message">Votre appareil est approuvé. Gardez un autre appareil connecté en ligne ou utilisez la récupération pour synchroniser les clés.</string>
+    <string name="e2ee_gate_awaiting_keys_message">Votre appareil est approuvé. Gardez un autre appareil connecté en ligne pour synchroniser les clés de l’espace.</string>
     <string name="e2ee_gate_revoked_title">Accès de l’appareil révoqué</string>
     <string name="e2ee_gate_revoked_message">L’accès de cet appareil à cet espace chiffré a été révoqué. Réinitialisez cet appareil pour l’appairer à nouveau.</string>
     <string name="e2ee_gate_upgrade_title">Mise à jour requise</string>
     <string name="e2ee_gate_upgrade_message">Cet espace chiffré nécessite une version plus récente de Lody pour être déchiffré.</string>
     <string name="e2ee_gate_upgrade_message_with_date">Cet espace chiffré nécessite une version plus récente de Lody depuis le %1$s.</string>
     <string name="e2ee_gate_error_title">Chiffrement indisponible</string>
-    <string name="e2ee_gate_error_message">Impossible de vérifier l’état de chiffrement de cet espace. Réessayez ou restaurez l’accès.</string>
+    <string name="e2ee_gate_error_message">Impossible de vérifier l’état de chiffrement de cet espace. Réessayez ou jumelez cet appareil depuis un autre appareil connecté.</string>
     <string name="e2ee_gate_ready_title">Espace déverrouillé</string>
     <string name="e2ee_gate_ready_message">Le chiffrement de bout en bout est actif et les clés sont déverrouillées sur cet appareil.</string>
     <string name="e2ee_gate_plaintext_title">Espace standard</string>
@@ -2261,11 +2263,11 @@
     <string name="e2ee_checkpoint_details_header">Détails de révocation</string>
     <string name="e2ee_checkpoint_revoked_device_label">Appareil révoqué</string>
     <string name="e2ee_checkpoint_reason_label">Motif</string>
-    <string name="e2ee_checkpoint_warning_notice">La réinitialisation supprime les clés révoquées de cet appareil tout en maintenant le chiffrement de l’espace actif. Vous devrez l’appairer à nouveau ou déverrouiller avec votre méthode de récupération.</string>
+    <string name="e2ee_checkpoint_warning_notice">La réinitialisation supprime les clés révoquées de cet appareil tout en maintenant le chiffrement de l’espace actif. Vous devrez ensuite le jumeler à nouveau.</string>
     <string name="e2ee_checkpoint_replace_button">Réinitialiser l’appareil</string>
     <string name="e2ee_checkpoint_replacing">Réinitialisation…</string>
     <string name="e2ee_checkpoint_replaced_title">Appareil réinitialisé</string>
-    <string name="e2ee_checkpoint_replaced_message">L’accès révoqué de cet appareil a été effacé. Appairez-le avec un autre appareil ou déverrouillez avec votre méthode de récupération.</string>
+    <string name="e2ee_checkpoint_replaced_message">L’accès révoqué de cet appareil a été effacé. Jumelez-le avec un autre appareil pour continuer.</string>
     <string name="e2ee_checkpoint_failed_message">Impossible de réinitialiser cet appareil. Réessayez.</string>
     <string name="share_read_only_workspace">Cet espace de travail est en lecture seule, vous ne pouvez donc pas créer de nouvelles conversations ici.</string>
     <string name="create_add_project">Ajouter un dossier</string>

@@ -38,6 +38,8 @@ import app.lody.android.e2ee.settings.E2eeSecurityEventItem
 import app.lody.android.e2ee.settings.MachineSharingAccessMode
 import app.lody.android.e2ee.settings.NfcPasswordValidator
 import app.lody.android.e2ee.settings.PasswordValidationResult
+import app.lody.android.runtime.rust.RecoveryBackupRule
+import app.lody.android.runtime.rust.RecoveryBackupSupport
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -58,6 +60,9 @@ import java.io.FileOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class RecoveryVaultStateHolderTest {
+    @get:Rule
+    val recoveryBackup = RecoveryBackupRule()
+
     @get:Rule
     val tempFolder = TemporaryFolder()
 
@@ -262,6 +267,70 @@ class RecoveryVaultStateHolderTest {
         assertTrue(lastAssert!!.userHandle!!.all { it == 0.toByte() })
     }
 
+    @Test
+    fun unavailableBackupRefusesEveryVaultActionBeforeAnyPasskeyPromptOrCommand() = runTest {
+        recoveryBackup.useShippedDefault()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val store = E2eeSessionStore(WorkspaceModePins())
+        val gateway = FakeVaultGateway().apply {
+            summary = E2eeRecoveryVaultSummary(exists = true, hasPasskey = true, hasRecoveryFile = true, hasPassword = true, vaultId = "v1")
+            passkeys = mutableListOf(E2eePasskeyVaultItem("cred-1", "Pixel"), E2eePasskeyVaultItem("cred-2", "Work"))
+        }
+        store.commandGateway = gateway
+        var passkeyPrompts = 0
+        val passkeyClient = object : RecoveryPasskeyClient {
+            override suspend fun createPasskey(
+                userHandle: ByteArray,
+                userName: String,
+                excludeCredentialIds: List<String>,
+            ): PasskeyRegistrationResult {
+                passkeyPrompts++
+                throw PasskeyException(PasskeyError.PrfUnsupported)
+            }
+
+            override suspend fun getPasskeyAssertion(allowCredentialIds: List<String>): PasskeyAssertionResult {
+                passkeyPrompts++
+                throw PasskeyException(PasskeyError.PrfUnsupported)
+            }
+        }
+        val holder = RecoveryVaultStateHolder(
+            store = store,
+            workspaceId = "ws-1",
+            userId = "u-1",
+            userDisplayName = "Alice",
+            extendedGatewayProvider = { gateway },
+            passkeyClient = passkeyClient,
+        )
+        val recoveryFile = File(tempFolder.root, "existing.lodyrecovery").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+
+        val actions = listOf<Pair<String, suspend () -> Unit>>(
+            "refresh" to { holder.refresh() },
+            "create with password" to { holder.createVaultWithPassword("very-strong-passphrase-123") },
+            "create with passkey" to { holder.createVaultWithPasskey() },
+            "create with file" to { holder.createVaultWithRecoveryFileOnly() },
+            "export" to { assertFalse(holder.prepareRecoveryFileExport()) },
+            "unlock with file" to { holder.unlockWithRecoveryFileUri(app.contentResolver, Uri.fromFile(recoveryFile)) },
+            "unlock with password" to { holder.unlockWithPassword("very-strong-passphrase-123") },
+            "unlock with passkey" to { holder.unlockWithPasskey() },
+            "add passkey" to { holder.addPasskey("Pixel 9") },
+            "remove passkey" to { holder.removePasskey("cred-1") },
+        )
+        for ((name, action) in actions) {
+            holder.dismissNotices()
+            action()
+            assertEquals(name, RecoveryBackupSupport.UNAVAILABLE_CODE, holder.errorCode)
+            assertNull(name, holder.statusNotice)
+            assertFalse(name, holder.hasPendingExportFile)
+            assertFalse("$name must not report an existing vault as a backup", store.recoveryState.value is E2eeRecoveryState.Available)
+        }
+        assertEquals(0, passkeyPrompts)
+        assertEquals(0, gateway.createVaultCalls)
+        assertEquals(0, gateway.exportCalls)
+        assertEquals(0, gateway.unlockCalls)
+        assertTrue(gateway.addedPasskeys.isEmpty())
+        assertTrue(gateway.removedPasskeys.isEmpty())
+    }
+
     private class FakeVaultGateway : E2eeCommandGateway, E2eeExtendedGateway {
         var summary = E2eeRecoveryVaultSummary(exists = false, hasPasskey = false, hasRecoveryFile = false, hasPassword = false)
         var passkeys = mutableListOf<E2eePasskeyVaultItem>()
@@ -271,9 +340,13 @@ class RecoveryVaultStateHolderTest {
         val addedPasskeys = mutableListOf<Pair<String, String?>>()
         val unlockedPasskeyIds = mutableListOf<String>()
         val unlockedWithFiles = mutableListOf<ByteArray>()
+        var createVaultCalls = 0
+        var exportCalls = 0
+        var unlockCalls = 0
 
         override suspend fun checkRecoveryVault(workspaceId: String?) = summary
         override suspend fun createRecoveryVault(request: E2eeCreateVaultRequest): E2eeCreateVaultResult {
+            createVaultCalls++
             summary = E2eeRecoveryVaultSummary(
                 exists = true,
                 hasPasskey = request.passkeyCredentialId != null,
@@ -284,12 +357,16 @@ class RecoveryVaultStateHolderTest {
             return E2eeCreateVaultResult("v1", recoveryFileToReturn.copyOf())
         }
         override suspend fun unlockWithPasskey(workspaceId: String?, credentialId: String, userHandle: ByteArray?, prfFirst: ByteArray) {
+            unlockCalls++
             unlockedPasskeyIds.add(credentialId)
         }
         override suspend fun unlockWithRecoveryFile(workspaceId: String?, fileBytes: ByteArray) {
+            unlockCalls++
             unlockedWithFiles.add(fileBytes.copyOf())
         }
-        override suspend fun unlockWithPassword(workspaceId: String?, password: CharArray) = Unit
+        override suspend fun unlockWithPassword(workspaceId: String?, password: CharArray) {
+            unlockCalls++
+        }
         override suspend fun listRecoveryPasskeys(workspaceId: String?) = passkeys.toList()
         override suspend fun addRecoveryPasskey(workspaceId: String?, label: String?, credentialId: String, prfFirst: ByteArray) {
             addedPasskeys.add(credentialId to label)
@@ -303,7 +380,10 @@ class RecoveryVaultStateHolderTest {
             removedPasskeys.add(credentialId)
             passkeys.removeAll { it.credentialId == credentialId }
         }
-        override suspend fun exportRecoveryFile(workspaceId: String?) = recoveryFileToReturn.copyOf()
+        override suspend fun exportRecoveryFile(workspaceId: String?): ByteArray {
+            exportCalls++
+            return recoveryFileToReturn.copyOf()
+        }
         override suspend fun listSecurityEvents(workspaceId: String?) = events
 
         override suspend fun startPairing(workspaceId: String) = error("unused")

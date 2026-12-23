@@ -1966,6 +1966,7 @@
     <string name="e2ee_error_generic">操作失败，请重试。</string>
     <string name="e2ee_error_runtime_unavailable">加密服务暂时不可用，请检查网络连接后重试。</string>
     <string name="e2ee_recovery_vault_title">恢复保险库</string>
+    <string name="e2ee_recovery_unavailable_message">Android 暂不支持恢复备份。在此应用中创建的恢复保险库或恢复文件无法恢复你的加密工作区。请在 Lody 桌面版或网页版中设置恢复方式。</string>
     <string name="e2ee_recovery_file_default_name">lody-recovery.lodyrecovery</string>
     <string name="e2ee_recovery_setup_subtitle">设置解锁方式，以便在丢失所有受信任设备时恢复访问权限。</string>
     <string name="e2ee_recovery_method_passkey">通行密钥</string>
@@ -2074,6 +2075,7 @@
     <string name="e2ee_security_notice_member_removed">成员已移除。</string>
     <string name="e2ee_security_notice_epoch_rotated">工作区密钥纪元已轮换。</string>
     <string name="e2ee_create_workspace_title">新建加密工作区</string>
+    <string name="e2ee_create_unavailable_message">Android 暂不支持创建加密工作区。请在 Lody 桌面版中创建，然后与此设备配对。</string>
     <string name="e2ee_create_workspace_intro">端到端加密工作区会加密所有会话与文件。完成创建前，必须先导出首份恢复文件或配置保险库解锁方式并确认保存。</string>
     <string name="e2ee_create_workspace_name_header">工作区名称</string>
     <string name="e2ee_create_vault_mode_header">初始恢复方式</string>
@@ -2112,18 +2114,18 @@
 
     <!-- E2EE Gate, Pairing, Invite Join & Checkpoint Replacement -->
     <string name="e2ee_gate_locked_title">工作区已锁定</string>
-    <string name="e2ee_gate_locked_message">请使用恢复方式解锁此加密工作区，或从其他已登录设备进行配对。</string>
+    <string name="e2ee_gate_locked_message">请从其他已登录设备与此设备配对，以解锁此加密工作区。如果你曾在此设备上使用过它，请选择“重试”。</string>
     <string name="e2ee_gate_awaiting_approval_title">等待设备审批</string>
     <string name="e2ee_gate_awaiting_approval_message">请在已登录设备上批准此设备，并确认两侧安全码一致。</string>
     <string name="e2ee_gate_awaiting_keys_title">正在等待加密密钥</string>
-    <string name="e2ee_gate_awaiting_keys_message">设备已获批准。请保持另一台已登录设备在线，或使用恢复方式同步工作区密钥。</string>
+    <string name="e2ee_gate_awaiting_keys_message">设备已获批准。请保持另一台已登录设备在线，以同步工作区密钥。</string>
     <string name="e2ee_gate_revoked_title">设备访问已被撤销</string>
     <string name="e2ee_gate_revoked_message">此设备对该加密工作区的访问权限已被撤销。请重置此设备以重新配对。</string>
     <string name="e2ee_gate_upgrade_title">需要更新应用</string>
     <string name="e2ee_gate_upgrade_message">此加密工作区需要更新版本的 Lody 才能解密。</string>
     <string name="e2ee_gate_upgrade_message_with_date">此加密工作区自 %1$s 起需要更新版本的 Lody。</string>
     <string name="e2ee_gate_error_title">加密状态不可用</string>
-    <string name="e2ee_gate_error_message">无法确认此工作区的加密状态，请重试或恢复访问权限。</string>
+    <string name="e2ee_gate_error_message">无法确认此工作区的加密状态。请重试，或从其他已登录设备与此设备配对。</string>
     <string name="e2ee_gate_ready_title">工作区已解锁</string>
     <string name="e2ee_gate_ready_message">端到端加密已启用，此设备已持有工作区密钥。</string>
     <string name="e2ee_gate_plaintext_title">标准工作区</string>
@@ -2206,11 +2208,11 @@
     <string name="e2ee_checkpoint_details_header">撤销详情</string>
     <string name="e2ee_checkpoint_revoked_device_label">已撤销设备</string>
     <string name="e2ee_checkpoint_reason_label">原因</string>
-    <string name="e2ee_checkpoint_warning_notice">重置会移除此设备已撤销的密钥，同时保持工作区加密开启。之后你需要重新配对或使用恢复方式解锁。</string>
+    <string name="e2ee_checkpoint_warning_notice">重置会移除此设备已撤销的密钥，同时保持工作区加密开启。之后你需要重新配对。</string>
     <string name="e2ee_checkpoint_replace_button">重置设备</string>
     <string name="e2ee_checkpoint_replacing">正在重置设备…</string>
     <string name="e2ee_checkpoint_replaced_title">设备已重置</string>
-    <string name="e2ee_checkpoint_replaced_message">此设备已撤销的访问状态已清除。请与其他设备配对，或使用恢复方式解锁。</string>
+    <string name="e2ee_checkpoint_replaced_message">此设备已撤销的访问状态已清除。请与其他设备配对以继续。</string>
     <string name="e2ee_checkpoint_failed_message">无法重置此设备，请重试。</string>
     <string name="share_read_only_workspace">当前工作区为只读，无法在此创建新对话。</string>
     <string name="create_add_project">添加文件夹</string>

@@ -2021,6 +2021,7 @@
     <string name="e2ee_error_generic">Error en la operación. Inténtalo de nuevo.</string>
     <string name="e2ee_error_runtime_unavailable">El servicio de cifrado no está disponible temporalmente. Revisa tu conexión e inténtalo de nuevo.</string>
     <string name="e2ee_recovery_vault_title">Bóveda de recuperación</string>
+    <string name="e2ee_recovery_unavailable_message">La copia de recuperación aún no está disponible en Android. Una bóveda o un archivo de recuperación creados en esta app no pueden restaurar tus espacios cifrados. Configura la recuperación en Lody Desktop o Lody Web.</string>
     <string name="e2ee_recovery_file_default_name">lody-recovery.lodyrecovery</string>
     <string name="e2ee_recovery_setup_subtitle">Configura un método de desbloqueo para recuperar el acceso si pierdes todos tus dispositivos de confianza.</string>
     <string name="e2ee_recovery_method_passkey">Llave de acceso</string>
@@ -2129,6 +2130,7 @@
     <string name="e2ee_security_notice_member_removed">Miembro eliminado.</string>
     <string name="e2ee_security_notice_epoch_rotated">Claves del espacio rotadas.</string>
     <string name="e2ee_create_workspace_title">Nuevo espacio cifrado</string>
+    <string name="e2ee_create_unavailable_message">Crear espacios cifrados aún no está disponible en Android. Crea uno en Lody Desktop y luego empareja este dispositivo.</string>
     <string name="e2ee_create_workspace_intro">Los espacios cifrados protegen todas las conversaciones y archivos. Debes exportar una copia de recuperación antes de finalizar.</string>
     <string name="e2ee_create_workspace_name_header">Nombre del espacio</string>
     <string name="e2ee_create_vault_mode_header">Método inicial de recuperación</string>
@@ -2167,18 +2169,18 @@
 
     <!-- E2EE Gate, Pairing, Invite Join & Checkpoint Replacement -->
     <string name="e2ee_gate_locked_title">Espacio de trabajo bloqueado</string>
-    <string name="e2ee_gate_locked_message">Desbloquea este espacio cifrado con tu método de recuperación o emparéjalo desde otro dispositivo conectado.</string>
+    <string name="e2ee_gate_locked_message">Empareja este dispositivo desde otro dispositivo conectado para desbloquear este espacio cifrado. Si ya lo has usado aquí, elige Reintentar.</string>
     <string name="e2ee_gate_awaiting_approval_title">Esperando aprobación del dispositivo</string>
     <string name="e2ee_gate_awaiting_approval_message">Aprueba este dispositivo desde otro ya conectado y confirma que el número de seguridad coincide.</string>
     <string name="e2ee_gate_awaiting_keys_title">Esperando claves de cifrado</string>
-    <string name="e2ee_gate_awaiting_keys_message">Tu dispositivo está aprobado. Mantén otro dispositivo conectado en línea o usa la recuperación para sincronizar las claves.</string>
+    <string name="e2ee_gate_awaiting_keys_message">Tu dispositivo está aprobado. Mantén otro dispositivo conectado en línea para sincronizar las claves del espacio.</string>
     <string name="e2ee_gate_revoked_title">Acceso del dispositivo revocado</string>
     <string name="e2ee_gate_revoked_message">Se revocó el acceso de este dispositivo a este espacio cifrado. Restablécelo para volver a emparejarlo.</string>
     <string name="e2ee_gate_upgrade_title">Actualización necesaria</string>
     <string name="e2ee_gate_upgrade_message">Este espacio cifrado requiere una versión más reciente de Lody para descifrar.</string>
     <string name="e2ee_gate_upgrade_message_with_date">Este espacio cifrado requiere una versión más reciente de Lody desde %1$s.</string>
     <string name="e2ee_gate_error_title">Cifrado no disponible</string>
-    <string name="e2ee_gate_error_message">No se pudo verificar el estado de cifrado de este espacio. Inténtalo de nuevo o recupera el acceso.</string>
+    <string name="e2ee_gate_error_message">No se pudo verificar el estado de cifrado de este espacio. Inténtalo de nuevo o empareja este dispositivo desde otro dispositivo conectado.</string>
     <string name="e2ee_gate_ready_title">Espacio desbloqueado</string>
     <string name="e2ee_gate_ready_message">El cifrado de extremo a extremo está activo y las claves están desbloqueadas en este dispositivo.</string>
     <string name="e2ee_gate_plaintext_title">Espacio estándar</string>
@@ -2261,11 +2263,11 @@
     <string name="e2ee_checkpoint_details_header">Detalles de revocación</string>
     <string name="e2ee_checkpoint_revoked_device_label">Dispositivo revocado</string>
     <string name="e2ee_checkpoint_reason_label">Motivo</string>
-    <string name="e2ee_checkpoint_warning_notice">Restablecer elimina las claves revocadas de este dispositivo y mantiene activo el cifrado del espacio. Tendrás que volver a emparejarlo o desbloquear con tu método de recuperación.</string>
+    <string name="e2ee_checkpoint_warning_notice">Restablecer elimina las claves revocadas de este dispositivo y mantiene activo el cifrado del espacio. Después tendrás que volver a emparejarlo.</string>
     <string name="e2ee_checkpoint_replace_button">Restablecer dispositivo</string>
     <string name="e2ee_checkpoint_replacing">Restableciendo dispositivo…</string>
     <string name="e2ee_checkpoint_replaced_title">Dispositivo restablecido</string>
-    <string name="e2ee_checkpoint_replaced_message">Se borró el acceso revocado de este dispositivo. Emparéjalo con otro dispositivo o desbloquéalo con tu método de recuperación.</string>
+    <string name="e2ee_checkpoint_replaced_message">Se borró el acceso revocado de este dispositivo. Emparéjalo con otro dispositivo para continuar.</string>
     <string name="e2ee_checkpoint_failed_message">No se pudo restablecer este dispositivo. Inténtalo de nuevo.</string>
     <string name="share_read_only_workspace">Este espacio de trabajo es de solo lectura, por lo que no se pueden crear nuevas conversaciones aquí.</string>
     <string name="create_add_project">Añadir carpeta</string>

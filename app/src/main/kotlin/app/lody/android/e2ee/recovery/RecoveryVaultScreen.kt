@@ -88,6 +88,7 @@ import app.lody.android.e2ee.settings.NfcPasswordValidator
 import app.lody.android.e2ee.settings.PasswordValidationResult
 import app.lody.android.e2ee.settings.e2eeErrorMessage
 import app.lody.android.e2ee.settings.localizedSummary
+import app.lody.android.runtime.rust.RecoveryBackupSupport
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -105,6 +106,8 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
  * - SAF recovery file export/import (`CreateDocument` / `OpenDocument`) with zero unencrypted temp files
  * - Passkey credential list with add/remove and `LastMethod` protection
  * - Security audit event log
+ *
+ * Shows only a notice while [RecoveryBackupSupport] is off.
  */
 @Composable
 internal fun RecoveryVaultScreen(
@@ -124,10 +127,22 @@ internal fun RecoveryVaultScreen(
 
     E2eeSecureWindowEffect()
 
-    if (e2eeStore == null) {
+    val backupAvailable = RecoveryBackupSupport.isAvailable
+    if (e2eeStore == null || !backupAvailable) {
         E2eeGlassPage(title = stringResource(R.string.e2ee_recovery_vault_title), onBack = onBack) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = LodyLayout.screenPaddingX)) {
-                LodyFormNotice(listOf(stringResource(R.string.e2ee_error_runtime_unavailable)), LodyNoticeTone.Warning)
+                LodyFormNotice(
+                    lines = listOf(
+                        stringResource(
+                            if (backupAvailable) {
+                                R.string.e2ee_error_runtime_unavailable
+                            } else {
+                                R.string.e2ee_recovery_unavailable_message
+                            },
+                        ),
+                    ),
+                    tone = LodyNoticeTone.Warning,
+                )
             }
         }
         return

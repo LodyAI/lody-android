@@ -9,6 +9,7 @@ import app.lody.android.e2ee.settings.E2eeMachineSharingPolicy
 import app.lody.android.e2ee.settings.E2eeMachineSharingPolicyUpdate
 import app.lody.android.e2ee.settings.E2eePasskeyVaultItem
 import app.lody.android.e2ee.settings.E2eeSecurityEventItem
+import app.lody.android.runtime.rust.RecoveryBackupSupport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -561,7 +562,7 @@ internal class E2eeSessionStore(
     // --- Recovery commands ---
 
     suspend fun checkRecoveryVault(workspaceId: String?) {
-        val gateway = requireGateway<E2eeRecoveryState> { mutableRecoveryState.value = it } ?: return
+        val gateway = requireRecoveryGateway() ?: return
         mutableRecoveryState.value = E2eeRecoveryState.CheckingVault
         try {
             val summary = gateway.checkRecoveryVault(workspaceId)
@@ -578,7 +579,10 @@ internal class E2eeSessionStore(
     }
 
     suspend fun unlockWithRecoveryFile(workspaceId: String?, fileBytes: ByteArray) {
-        val gateway = requireGateway<E2eeRecoveryState> { mutableRecoveryState.value = it } ?: return
+        val gateway = requireRecoveryGateway() ?: run {
+            fileBytes.fill(0)
+            return
+        }
         mutableRecoveryState.value = E2eeRecoveryState.Unlocking
         try {
             gateway.unlockWithRecoveryFile(workspaceId, fileBytes)
@@ -593,7 +597,10 @@ internal class E2eeSessionStore(
     }
 
     suspend fun unlockWithPassword(workspaceId: String?, password: CharArray) {
-        val gateway = requireGateway<E2eeRecoveryState> { mutableRecoveryState.value = it } ?: return
+        val gateway = requireRecoveryGateway() ?: run {
+            password.fill('\u0000')
+            return
+        }
         mutableRecoveryState.value = E2eeRecoveryState.Unlocking
         try {
             gateway.unlockWithPassword(workspaceId, password)
@@ -613,7 +620,11 @@ internal class E2eeSessionStore(
         userHandle: ByteArray?,
         prfFirst: ByteArray,
     ) {
-        val gateway = requireGateway<E2eeRecoveryState> { mutableRecoveryState.value = it } ?: return
+        val gateway = requireRecoveryGateway() ?: run {
+            prfFirst.fill(0)
+            userHandle?.fill(0)
+            return
+        }
         mutableRecoveryState.value = E2eeRecoveryState.Unlocking
         try {
             gateway.unlockWithPasskey(workspaceId, credentialId, userHandle, prfFirst)
@@ -629,7 +640,7 @@ internal class E2eeSessionStore(
     }
 
     suspend fun createRecoveryVault(request: E2eeCreateVaultRequest) {
-        val gateway = requireGateway<E2eeRecoveryState> { mutableRecoveryState.value = it } ?: run {
+        val gateway = requireRecoveryGateway() ?: run {
             request.clearSecrets()
             return
         }
@@ -888,6 +899,15 @@ internal class E2eeSessionStore(
         mutableMembersState.value = E2eeMembersSecurityState.Idle
         mutableRotationState.value = E2eeRotationState.Idle
         mutableMachineOfferState.value = E2eeMachineOfferState.Idle
+    }
+
+    /** Refuses every Recovery Vault command, including the status check, while backup is unavailable. */
+    private fun requireRecoveryGateway(): E2eeCommandGateway? {
+        if (!RecoveryBackupSupport.isAvailable) {
+            mutableRecoveryState.value = E2eeRecoveryState.Failed(RecoveryBackupSupport.UNAVAILABLE_CODE)
+            return null
+        }
+        return requireGateway<E2eeRecoveryState> { mutableRecoveryState.value = it }
     }
 
     private inline fun <reified T> requireGateway(onMissing: (T) -> Unit): E2eeCommandGateway? {

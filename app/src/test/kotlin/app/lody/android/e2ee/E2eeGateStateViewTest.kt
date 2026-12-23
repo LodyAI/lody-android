@@ -12,6 +12,7 @@ import app.lody.android.e2ee.gate.E2eeGateMapper
 import app.lody.android.e2ee.gate.E2eeGateReason
 import app.lody.android.e2ee.gate.E2eeGateStateView
 import app.lody.android.e2ee.gate.E2eeGateTone
+import app.lody.android.runtime.rust.RecoveryBackupRule
 import app.lody.android.today.TodayE2eeLockScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +26,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class E2eeGateStateViewTest {
+    @get:Rule
+    val recoveryBackup = RecoveryBackupRule()
+
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -181,6 +185,37 @@ class E2eeGateStateViewTest {
         stateHolder.value = E2eeWorkspaceState("ws-1", E2eeWorkspaceStateKind.PLAINTEXT)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("e2ee-gate-plaintext").assertIsDisplayed()
+    }
+
+    @Test
+    fun unavailableRecoveryBackupHidesRecoveryButKeepsReopeningAndPairing() {
+        recoveryBackup.useShippedDefault()
+        for (kind in E2eeWorkspaceStateKind.entries) {
+            val model = E2eeGateMapper.map(E2eeWorkspaceState("ws-1", kind))
+            assertFalse(kind.name, E2eeGateAction.UnlockWithRecovery in model.secondaryActions + listOfNotNull(model.primaryAction))
+        }
+        val keys = E2eeGateMapper.map(E2eeWorkspaceState("ws-1", E2eeWorkspaceStateKind.AWAITING_KEYS))
+        assertEquals(E2eeGateAction.Retry, keys.primaryAction)
+        assertEquals(listOf(E2eeGateAction.PairDevice), keys.secondaryActions)
+
+        var pairClicks = 0
+        var retryClicks = 0
+        composeRule.setContent {
+            LodyTheme {
+                E2eeGateStateView(
+                    state = E2eeWorkspaceState("ws-1", E2eeWorkspaceStateKind.LOCKED),
+                    onPairDevice = { pairClicks++ },
+                    onRetry = { retryClicks++ },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("e2ee-gate-action-UnlockWithRecovery").assertDoesNotExist()
+        composeRule.onNodeWithText("recover", substring = true, ignoreCase = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("e2ee-gate-action-PairDevice").performClick()
+        // Retry reconnects the workspace, which opens it with the keys this device already holds.
+        composeRule.onNodeWithTag("e2ee-gate-action-Retry").performClick()
+        assertEquals(1, pairClicks)
+        assertEquals(1, retryClicks)
     }
 
     @Test

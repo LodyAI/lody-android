@@ -2061,6 +2061,7 @@
     <string name="e2ee_error_generic">Не удалось выполнить операцию. Повторите попытку.</string>
     <string name="e2ee_error_runtime_unavailable">Служба шифрования временно недоступна. Проверьте подключение и повторите попытку.</string>
     <string name="e2ee_recovery_vault_title">Хранилище восстановления</string>
+    <string name="e2ee_recovery_unavailable_message">Резервное восстановление пока недоступно на Android. Хранилище или файл восстановления, созданные в этом приложении, не смогут восстановить ваши зашифрованные пространства. Настройте восстановление в Lody Desktop или Lody Web.</string>
     <string name="e2ee_recovery_file_default_name">lody-recovery.lodyrecovery</string>
     <string name="e2ee_recovery_setup_subtitle">Настройте способ разблокировки, чтобы восстановить доступ при потере всех доверенных устройств.</string>
     <string name="e2ee_recovery_method_passkey">Ключ доступа</string>
@@ -2169,6 +2170,7 @@
     <string name="e2ee_security_notice_member_removed">Участник удалён.</string>
     <string name="e2ee_security_notice_epoch_rotated">Ключи пространства обновлены.</string>
     <string name="e2ee_create_workspace_title">Новое зашифрованное пространство</string>
+    <string name="e2ee_create_unavailable_message">Создание зашифрованных пространств пока недоступно на Android. Создайте пространство в Lody Desktop, затем выполните сопряжение с этим устройством.</string>
     <string name="e2ee_create_workspace_intro">Сквозное шифрование защищает все чаты и файлы. Перед завершением необходимо экспортировать резервную копию.</string>
     <string name="e2ee_create_workspace_name_header">Название пространства</string>
     <string name="e2ee_create_vault_mode_header">Начальный способ восстановления</string>
@@ -2207,18 +2209,18 @@
 
     <!-- E2EE Gate, Pairing, Invite Join & Checkpoint Replacement -->
     <string name="e2ee_gate_locked_title">Рабочее пространство заблокировано</string>
-    <string name="e2ee_gate_locked_message">Разблокируйте это зашифрованное пространство способом восстановления или выполните сопряжение с другим устройством.</string>
+    <string name="e2ee_gate_locked_message">Выполните сопряжение с другого устройства, где вы вошли в аккаунт, чтобы разблокировать это зашифрованное пространство. Если вы уже открывали его здесь, нажмите «Повторить».</string>
     <string name="e2ee_gate_awaiting_approval_title">Ожидание подтверждения устройства</string>
     <string name="e2ee_gate_awaiting_approval_message">Подтвердите это устройство на другом авторизованном устройстве и убедитесь, что коды безопасности совпадают.</string>
     <string name="e2ee_gate_awaiting_keys_title">Ожидание ключей шифрования</string>
-    <string name="e2ee_gate_awaiting_keys_message">Устройство подтверждено. Держите другое устройство в сети или используйте восстановление для синхронизации ключей.</string>
+    <string name="e2ee_gate_awaiting_keys_message">Устройство подтверждено. Держите другое устройство в сети, чтобы синхронизировать ключи пространства.</string>
     <string name="e2ee_gate_revoked_title">Доступ устройства отозван</string>
     <string name="e2ee_gate_revoked_message">Доступ этого устройства к зашифрованному пространству был отозван. Сбросьте устройство, чтобы снова выполнить сопряжение.</string>
     <string name="e2ee_gate_upgrade_title">Требуется обновление приложения</string>
     <string name="e2ee_gate_upgrade_message">Для расшифровки этого пространства требуется более новая версия Lody.</string>
     <string name="e2ee_gate_upgrade_message_with_date">Для этого пространства с %1$s требуется более новая версия Lody.</string>
     <string name="e2ee_gate_error_title">Шифрование недоступно</string>
-    <string name="e2ee_gate_error_message">Не удалось проверить состояние шифрования. Повторите попытку или восстановите доступ.</string>
+    <string name="e2ee_gate_error_message">Не удалось проверить состояние шифрования. Повторите попытку или выполните сопряжение с другого устройства.</string>
     <string name="e2ee_gate_ready_title">Пространство разблокировано</string>
     <string name="e2ee_gate_ready_message">Сквозное шифрование активно, ключи на этом устройстве разблокированы.</string>
     <string name="e2ee_gate_plaintext_title">Обычное пространство</string>
@@ -2301,11 +2303,11 @@
     <string name="e2ee_checkpoint_details_header">Сведения об отзыве</string>
     <string name="e2ee_checkpoint_revoked_device_label">Отозванное устройство</string>
     <string name="e2ee_checkpoint_reason_label">Причина</string>
-    <string name="e2ee_checkpoint_warning_notice">Сброс удаляет отозванные ключи этого устройства, сохраняя шифрование пространства активным. Потребуется повторное сопряжение или восстановление.</string>
+    <string name="e2ee_checkpoint_warning_notice">Сброс удаляет отозванные ключи этого устройства, сохраняя шифрование пространства активным. После этого потребуется повторное сопряжение.</string>
     <string name="e2ee_checkpoint_replace_button">Сбросить устройство</string>
     <string name="e2ee_checkpoint_replacing">Сброс устройства…</string>
     <string name="e2ee_checkpoint_replaced_title">Устройство сброшено</string>
-    <string name="e2ee_checkpoint_replaced_message">Отозванный доступ этого устройства очищен. Выполните сопряжение с другим устройством или разблокируйте восстановлением.</string>
+    <string name="e2ee_checkpoint_replaced_message">Отозванный доступ этого устройства очищен. Чтобы продолжить, выполните сопряжение с другим устройством.</string>
     <string name="e2ee_checkpoint_failed_message">Не удалось сбросить устройство. Повторите попытку.</string>
     <string name="share_read_only_workspace">Это рабочее пространство доступно только для чтения, поэтому здесь нельзя создавать новые диалоги.</string>
     <string name="create_add_project">Добавить папку</string>

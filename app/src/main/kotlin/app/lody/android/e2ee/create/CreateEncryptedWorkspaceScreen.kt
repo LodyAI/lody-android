@@ -69,6 +69,7 @@ import app.lody.android.e2ee.settings.E2eeSecureWindowEffect
 import app.lody.android.e2ee.settings.NfcPasswordValidator
 import app.lody.android.e2ee.settings.PasswordValidationResult
 import app.lody.android.e2ee.settings.e2eeErrorMessage
+import app.lody.android.runtime.rust.RecoveryBackupSupport
 import kotlinx.coroutines.launch
 
 private tailrec fun Context.findHostActivity(): Activity? = when (this) {
@@ -80,7 +81,8 @@ private tailrec fun Context.findHostActivity(): Activity? = when (this) {
 /**
  * Multi-step wizard for creating an end-to-end encrypted workspace on Android.
  * Enforces exporting the first recovery file (via SAF without temp files) or setting up
- * a Recovery Vault unlock method + explicit confirmation before completion.
+ * a Recovery Vault unlock method + explicit confirmation before completion. Shows only a notice
+ * while [RecoveryBackupSupport] is off.
  */
 @Composable
 internal fun CreateEncryptedWorkspaceScreen(
@@ -101,10 +103,22 @@ internal fun CreateEncryptedWorkspaceScreen(
 
     E2eeSecureWindowEffect()
 
-    if (e2eeStore == null || userId.isNullOrBlank()) {
+    val backupAvailable = RecoveryBackupSupport.isAvailable
+    if (e2eeStore == null || userId.isNullOrBlank() || !backupAvailable) {
         E2eeGlassPage(title = stringResource(R.string.e2ee_create_workspace_title), onBack = onBack) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = LodyLayout.screenPaddingX)) {
-                LodyFormNotice(listOf(stringResource(R.string.e2ee_error_runtime_unavailable)), LodyNoticeTone.Warning)
+                LodyFormNotice(
+                    lines = listOf(
+                        stringResource(
+                            if (backupAvailable) {
+                                R.string.e2ee_error_runtime_unavailable
+                            } else {
+                                R.string.e2ee_create_unavailable_message
+                            },
+                        ),
+                    ),
+                    tone = LodyNoticeTone.Warning,
+                )
             }
         }
         return
