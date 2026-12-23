@@ -12,6 +12,7 @@ import app.lody.android.runtime.GitHostsJson
 import app.lody.android.runtime.GitHostsOutcome
 import app.lody.android.runtime.ReadBackoffPolicy
 import app.lody.android.runtime.RuntimeScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
@@ -356,7 +357,7 @@ class PullRequestsOverviewModelTest {
                 if (shouldFail) throw RuntimeException("network_down")
                 return listOf(samplePr)
             }
-            override suspend fun fetchPublicPrs(repo: String, states: PrOverviewStateFilter): List<RemotePrSummary> = emptyList()
+            override suspend fun fetchPublicPrs(scope: RuntimeScope, repo: String, states: PrOverviewStateFilter): List<RemotePrSummary> = emptyList()
             override suspend fun gitHosts(scope: RuntimeScope, action: GitHostsAction): GitHostsOutcome = GitHostsOutcome(machines = emptyList())
             override suspend fun archiveSession(scope: RuntimeScope, sessionId: String) = Unit
         }
@@ -398,7 +399,108 @@ class PullRequestsOverviewModelTest {
             emptyList(),
             listOf("m-off", "m-on"),
         )
-        assertEquals(PrCreateTarget("p-on", "local"), PullRequestsOverviewModel.resolveCreateTarget(item, snapshot, setOf("m-on")))
-        assertEquals(PrCreateTarget("github:LodyAI/Lody", "github"), PullRequestsOverviewModel.resolveCreateTarget(item, null, emptySet()))
+        assertEquals(
+            PrCreateTarget("p-on", "local"),
+            PullRequestsOverviewModel.resolveCreateTarget(item, snapshot, setOf("m-on"), allowHostedGitHub = false),
+        )
+        assertEquals(
+            PrCreateTarget("github:LodyAI/Lody", "github"),
+            PullRequestsOverviewModel.resolveCreateTarget(item, null, emptySet(), allowHostedGitHub = true),
+        )
+        // E2EE / unknown workspaces must NEVER fall back to hosted `github:` targets.
+        assertEquals(
+            PrCreateTarget(null, null),
+            PullRequestsOverviewModel.resolveCreateTarget(item, null, emptySet(), allowHostedGitHub = false),
+        )
+    }
+
+    @Test
+    fun `PullRequestsOverviewState cancels in-flight fetch and wipes plaintext caches on mode degradation`() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var hostedCalls = 0
+        var cancelledDuringFetch = false
+        val samplePr = RemotePrSummary(
+            key = "https://github.com/lodyai/lody/pull/42",
+            provider = PrOverviewProvider.GitHub,
+            baseUrl = "https://github.com",
+            repoFullName = "LodyAI/Lody",
+            repoKey = "github|https://github.com|lodyai/lody",
+            number = 42,
+            url = "https://github.com/LodyAI/Lody/pull/42",
+            title = "Plaintext PR",
+            status = PrOverviewStatus.Open,
+            displayStatus = PrOverviewDisplayStatus.Open,
+            updatedAtMs = 5_000L,
+        )
+        val backend = object : PullRequestsOverviewBackend {
+            override suspend fun listHostedRepos(scope: RuntimeScope): List<String> = listOf("LodyAI/Lody")
+            override suspend fun fetchHostedPrs(scope: RuntimeScope, repo: String, states: PrOverviewStateFilter): List<RemotePrSummary> {
+                hostedCalls++
+                if (hostedCalls == 2) {
+                    try {
+                        gate.await()
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        cancelledDuringFetch = true
+                        throw cancelled
+                    }
+                }
+                return listOf(samplePr)
+            }
+            override suspend fun fetchPublicPrs(scope: RuntimeScope, repo: String, states: PrOverviewStateFilter): List<RemotePrSummary> = emptyList()
+            override suspend fun gitHosts(scope: RuntimeScope, action: GitHostsAction): GitHostsOutcome = GitHostsOutcome(machines = emptyList())
+            override suspend fun archiveSession(scope: RuntimeScope, sessionId: String) = Unit
+        }
+        val state = PullRequestsOverviewState(RuntimeScope("u1", "ws1"), backend, backoffPolicy = ReadBackoffPolicy.None)
+        state.refreshRemote(WorkspaceContentMode.PLAINTEXT, false, null, emptySet(), emptyList(), force = true)
+        assertEquals(setOf("github|https://github.com|lodyai/lody"), state.hostedRepoKeys)
+        assertEquals(1, state.remotePrs.size)
+
+        val inflight = launch {
+            state.refreshRemote(WorkspaceContentMode.PLAINTEXT, false, null, emptySet(), emptyList(), force = true)
+        }
+        testScheduler.runCurrent()
+        assertEquals(2, hostedCalls)
+
+        // Degrading the same workspace to locked E2EE cancels the in-flight refresh and wipes caches.
+        state.clearRemoteForRestrictedMode()
+        gate.complete(Unit)
+        inflight.join()
+
+        assertTrue(cancelledDuringFetch)
+        assertTrue(state.hostedRepos.isEmpty())
+        assertTrue(state.hostedRepoKeys.isEmpty())
+        assertTrue(state.remotePrs.isEmpty())
+        assertFalse(state.loadingRemote)
+    }
+
+    @Test
+    fun `PullRequestsOverviewState aborts public REST loop immediately when workspace plaintext pin blocks`() = runTest {
+        val publicProbed = mutableListOf<String>()
+        val backend = object : PullRequestsOverviewBackend {
+            override suspend fun listHostedRepos(scope: RuntimeScope): List<String> = emptyList()
+            override suspend fun fetchHostedPrs(scope: RuntimeScope, repo: String, states: PrOverviewStateFilter): List<RemotePrSummary> = emptyList()
+            override suspend fun fetchPublicPrs(scope: RuntimeScope, repo: String, states: PrOverviewStateFilter): List<RemotePrSummary> {
+                publicProbed += repo
+                throw app.lody.android.auth.AuthFailure("workspace_e2ee_unsupported")
+            }
+            override suspend fun gitHosts(scope: RuntimeScope, action: GitHostsAction): GitHostsOutcome = GitHostsOutcome(machines = emptyList())
+            override suspend fun archiveSession(scope: RuntimeScope, sessionId: String) = Unit
+        }
+        val snapshot = CatalogSnapshot(
+            1L,
+            listOf(
+                CatalogProject("p1", "m1", "A", "/a", repoFullName = "LodyAI/SecretA"),
+                CatalogProject("p2", "m1", "B", "/b", repoFullName = "LodyAI/SecretB"),
+            ),
+            emptyList(),
+            listOf("m1"),
+        )
+        val state = PullRequestsOverviewState(RuntimeScope("u1", "ws1"), backend, backoffPolicy = ReadBackoffPolicy.None)
+        state.refreshRemote(WorkspaceContentMode.PLAINTEXT, false, snapshot, emptySet(), emptyList(), force = true)
+
+        // Must stop on the first AuthFailure and never probe the second repo.
+        assertEquals(listOf("LodyAI/SecretA"), publicProbed)
+        assertTrue(state.remotePrs.isEmpty())
+        assertNull(state.remoteError)
     }
 }

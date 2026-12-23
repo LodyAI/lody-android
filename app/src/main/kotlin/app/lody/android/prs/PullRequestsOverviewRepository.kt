@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import app.lody.android.auth.AccountController
+import app.lody.android.auth.AuthFailure
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.chat.GitHubPullRequestWrites
 import app.lody.android.chat.GitHubWriteFailure
@@ -24,11 +25,16 @@ import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
 import app.lody.android.runtime.retryRead
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 
 internal interface PullRequestsOverviewBackend {
     suspend fun listHostedRepos(scope: RuntimeScope): List<String>
     suspend fun fetchHostedPrs(scope: RuntimeScope, repo: String, states: PrOverviewStateFilter): List<RemotePrSummary>
-    suspend fun fetchPublicPrs(repo: String, states: PrOverviewStateFilter): List<RemotePrSummary>
+    suspend fun fetchPublicPrs(scope: RuntimeScope, repo: String, states: PrOverviewStateFilter): List<RemotePrSummary>
     suspend fun gitHosts(scope: RuntimeScope, action: GitHostsAction): GitHostsOutcome
     suspend fun archiveSession(scope: RuntimeScope, sessionId: String)
 }
@@ -53,9 +59,12 @@ internal class LivePullRequestsOverviewBackend(
     }
 
     override suspend fun fetchPublicPrs(
+        scope: RuntimeScope,
         repo: String,
         states: PrOverviewStateFilter,
-    ): List<RemotePrSummary> = writes.fetchPublicRepoPullRequests(repo, states, limit = 30)
+    ): List<RemotePrSummary> = account.withVerifiedAccount(scope) {
+        writes.fetchPublicRepoPullRequests(repo, states, limit = 30)
+    }
 
     override suspend fun gitHosts(scope: RuntimeScope, action: GitHostsAction): GitHostsOutcome =
         runtimeOwner.use(scope) { runtime ->
@@ -96,6 +105,21 @@ internal class PullRequestsOverviewState(
 
     private var generation = 0L
     private var lastFetchedSignature: String? = null
+    private var activeRefreshJob: Job? = null
+
+    /** Cancels any in-flight refresh and wipes plaintext-derived caches when mode degrades or locks. */
+    fun clearRemoteForRestrictedMode() {
+        generation++
+        activeRefreshJob?.cancel()
+        activeRefreshJob = null
+        hostedRepos = emptyList()
+        hostedRepoKeys = emptySet()
+        discoveredGitLabRepos = emptyList()
+        remotePrs = emptyList()
+        loadingRemote = false
+        remoteError = null
+        lastFetchedSignature = null
+    }
 
     suspend fun refreshRemote(
         mode: WorkspaceContentMode,
@@ -106,9 +130,12 @@ internal class PullRequestsOverviewState(
         force: Boolean = false,
     ) {
         if (mode == WorkspaceContentMode.UNKNOWN || (mode == WorkspaceContentMode.E2EE && !e2eeUnlocked)) {
-            loadingRemote = false
-            remoteError = null
+            clearRemoteForRestrictedMode()
             return
+        }
+        if (mode != WorkspaceContentMode.PLAINTEXT && (hostedRepos.isNotEmpty() || hostedRepoKeys.isNotEmpty())) {
+            hostedRepos = emptyList()
+            hostedRepoKeys = emptySet()
         }
         val knownRepoKeys = (PullRequestsOverviewModel.knownRepos(snapshot).map { it.repoKey } + sessionItems.map { it.repoKey })
             .toSortedSet()
@@ -117,19 +144,32 @@ internal class PullRequestsOverviewState(
         if (!force && signature == lastFetchedSignature && !loadingRemote) return
 
         val ticket = ++generation
+        val previousJob = activeRefreshJob
+        activeRefreshJob = null
+        previousJob?.cancel()
         loadingRemote = true
         remoteError = null
         try {
-            val batch = retryRead(policy = backoffPolicy) {
-                executeFetchBatch(
-                    mode = mode,
-                    e2eeUnlocked = e2eeUnlocked,
-                    snapshot = snapshot,
-                    onlineMachineIds = onlineMachineIds,
-                    sessionItems = sessionItems,
-                    selectedRepoKey = filter.repoKey,
-                    requestedState = filter.state,
-                )
+            val batch = coroutineScope {
+                val job = async {
+                    retryRead(policy = backoffPolicy) {
+                        executeFetchBatch(
+                            mode = mode,
+                            e2eeUnlocked = e2eeUnlocked,
+                            snapshot = snapshot,
+                            onlineMachineIds = onlineMachineIds,
+                            sessionItems = sessionItems,
+                            selectedRepoKey = filter.repoKey,
+                            requestedState = filter.state,
+                        )
+                    }
+                }
+                activeRefreshJob = job
+                try {
+                    job.await()
+                } finally {
+                    if (activeRefreshJob === job) activeRefreshJob = null
+                }
             }
             if (ticket != generation) return
             hostedRepos = batch.hostedRepos
@@ -147,7 +187,9 @@ internal class PullRequestsOverviewState(
             remoteError = batch.softError
             lastFetchedSignature = signature
         } catch (cancelled: CancellationException) {
-            throw cancelled
+            if (!currentCoroutineContext().isActive) throw cancelled
+        } catch (_: AuthFailure) {
+            if (ticket == generation) clearRemoteForRestrictedMode()
         } catch (error: Exception) {
             if (ticket != generation) return
             // Preserve previously loaded remotePrs on transient failure.
@@ -207,6 +249,8 @@ internal class PullRequestsOverviewState(
                 hostedSettled = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (auth: AuthFailure) {
+                throw auth
             } catch (_: Exception) {
                 // Keep hostedSettled = false so private repos are never probed anonymously.
                 hostedSettled = false
@@ -307,6 +351,8 @@ internal class PullRequestsOverviewState(
                 if (counted) hadAnySuccess = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (auth: AuthFailure) {
+                throw auth
             } catch (error: Exception) {
                 val unsupported = (error as? RuntimeException)?.fault?.category == RuntimeErrorCategory.UNSUPPORTED
                 val code = error.message.orEmpty().lowercase()
@@ -341,9 +387,11 @@ internal class PullRequestsOverviewState(
     ): Pair<List<RemotePrSummary>, Boolean> = when (plan) {
         is PrRemoteFetchPlan.Hosted -> backend.fetchHostedPrs(scope, plan.repoFullName, requestedState) to true
         is PrRemoteFetchPlan.PublicGitHub -> try {
-            backend.fetchPublicPrs(plan.repoFullName, requestedState) to true
+            backend.fetchPublicPrs(scope, plan.repoFullName, requestedState) to true
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (auth: AuthFailure) {
+            throw auth
         } catch (_: Exception) {
             emptyList<RemotePrSummary>() to false
         }

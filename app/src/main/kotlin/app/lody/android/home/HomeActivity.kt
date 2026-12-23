@@ -1090,7 +1090,7 @@ class HomeActivity : ComponentActivity() {
                                 },
                                 persistDraft = plaintext && share == null && prSeed == null,
                                 initialPrompt = share?.prompt ?: prSeed?.second,
-                                initialProjectId = prSeed?.first?.projectId,
+                                initialProjectId = prSeed?.first?.projectId?.takeUnless { !plaintext && it.startsWith("github:") },
                                 initialShareUris = share?.uris.orEmpty(),
                                 initialShareMimeType = share?.mimeType,
                                 initialShareHasUnsafeUris = share?.droppedUnsafeUris == true,

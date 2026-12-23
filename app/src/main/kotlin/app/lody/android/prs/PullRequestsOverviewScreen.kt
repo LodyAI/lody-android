@@ -189,6 +189,12 @@ internal fun PullRequestsOverviewScreen(
             .joinToString(",")
     }
 
+    LaunchedEffect(state, mode, e2eeUnlocked) {
+        if (state != null && (mode == WorkspaceContentMode.UNKNOWN || (mode == WorkspaceContentMode.E2EE && !e2eeUnlocked))) {
+            state.clearRemoteForRestrictedMode()
+        }
+    }
+
     LaunchedEffect(state, mode, e2eeUnlocked, effectiveFilter.state, effectiveFilter.repoKey, onlineMachineIds, knownRepoSignature, resumed) {
         if (!resumed || state == null || showE2eeGate) return@LaunchedEffect
         state.refreshRemote(
@@ -462,7 +468,12 @@ internal fun PullRequestsOverviewScreen(
                                     onOpenSession = onOpenSession,
                                     onShowAllSessions = { allSessionsSheetItem = item },
                                     onStartConversation = {
-                                        val target = PullRequestsOverviewModel.resolveCreateTarget(item, snapshot, onlineMachineIds)
+                                        val target = PullRequestsOverviewModel.resolveCreateTarget(
+                                            item = item,
+                                            snapshot = snapshot,
+                                            onlineMachineIds = onlineMachineIds,
+                                            allowHostedGitHub = mode == WorkspaceContentMode.PLAINTEXT,
+                                        )
                                         onStartConversation(item, target)
                                     },
                                     onArchiveSessions = { triggerArchive(item) },

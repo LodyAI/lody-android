@@ -1008,6 +1008,7 @@ object PullRequestsOverviewModel {
         item: PrOverviewItem,
         snapshot: CatalogSnapshot?,
         onlineMachineIds: Set<String>,
+        allowHostedGitHub: Boolean,
     ): PrCreateTarget {
         val targetKey = item.repoKey
         val localCandidates = snapshot?.projects.orEmpty().filter { project ->
@@ -1030,7 +1031,7 @@ object PullRequestsOverviewModel {
         localCandidates.firstOrNull()?.let {
             return PrCreateTarget(it.id, "local")
         }
-        if (item.provider == PrOverviewProvider.GitHub) {
+        if (allowHostedGitHub && item.provider == PrOverviewProvider.GitHub) {
             return PrCreateTarget("github:${item.repoFullName}", "github")
         }
         return PrCreateTarget(null, null)
