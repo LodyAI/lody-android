@@ -102,8 +102,8 @@ The Roost 0.4.0 update in `PROVENANCE.json` records the upstream bidirectional
 replica packaged in `src/runtime/upstream-roost.js` (`@loro-dev/roost@0.4.0`).
 The `roost050UnsignedOwners` entry upgrades that module to `@loro-dev/roost@0.5.0`,
 which reads wire v1 and v2 and writes v2. The stored device seed only derives the
-public owner ID. Each Roost history is downloaded once more after the upgrade,
-because 0.4.0 skipped v2 frames while advancing its cursor.
+public owner ID. Roost 0.4.0 skipped v2 frames while advancing its cursor, so a
+stream with older progress is read once more from its start.
 With Developer Mode and the Roost History beta preference enabled, new
 conversations and Tabs use Roost on compatible owners (`sessionHistory >= 5`)
 and Loro on other owners. Session metadata stores the choice.

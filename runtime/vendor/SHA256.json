@@ -206,7 +206,7 @@
   "src/runtime/upstream-e2ee.js": "cf563d02f32597a355f09240c949e006721171520e6d67cffddea4455afa10fa",
   "src/runtime/upstream-roost-history.ts": "f3531e37485eeb77416d5352f675c422a9947f3c0fe688532a5ffaaf6748f123",
   "src/runtime/upstream-roost.d.ts": "8ec918a56d18f1979987059bf5904dd08483ac07f7f74db08f5815f7612bbcd3",
-  "src/runtime/upstream-roost.js": "14dc66c31667f50caef8082c2d8dfa964f1398567fec75650195425a951c0106",
+  "src/runtime/upstream-roost.js": "b789f91dc7d48a57ae49560fe8ecf10ea6c8779e3eef62da1d3b55e7e0199aae",
   "src/runtime/url-can-parse.ts": "1279dcaed2adc8812caae5359ad77995bbb98e1856a3c43ada6be95b55a6d1f1",
   "src/runtime/workspace-repo-errors.ts": "f2930b607af7de351601b6433fa9282f49945879af64ec5053a2aba8feb90ed7",
   "src/runtime/workspace-repo.ts": "715852f754573f2256a3a519d9c446c7a22e8ffbee8de22174679bc9a0624a93",
