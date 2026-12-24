@@ -135,6 +135,8 @@ data class ChatContext(
     val parents: Map<String, String> = emptyMap(),
     /** Where each pinned row sits, so an Undo after settling a pinned conversation pins it back. */
     val pinPlaces: Map<String, app.lody.android.home.ChatListModel.PinPlace> = emptyMap(),
+    /** The conversations their parent places (`ChatListModel.following`). */
+    val follows: Set<String> = emptySet(),
     /** The member cannot write the workspace (a viewer, from the live member list): no status actions. */
     val readOnly: Boolean = false,
 )
@@ -891,17 +893,14 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val statusRow = context.statusRow
     val statusMenu = statusRow?.takeIf { statusActions != null && it.canManage }?.let { row ->
         val tree = app.lody.android.home.ChatListModel.openedTree(context.relatedSessions, context.parents, row.id)
-        val visibleIds = row.children.map { it.id }
-        val byId = context.relatedSessions.associateBy { it.id }
-        val visibleWorking = visibleIds.count { byId[it]?.status in RunningStatuses }
         val target = app.lody.android.home.StatusTarget(
-            row.id, row.tier, tree.map { it.id }, tree.count { it.status in RunningStatuses }, context.pinPlaces,
-            visibleOpened = visibleIds,
-            visibleWorking = visibleWorking,
+            row.id, row.tier, tree.map { it.id }, tree.filter { it.status in RunningStatuses }.mapTo(mutableSetOf()) { it.id }, context.pinPlaces,
+            visibleOpened = row.children.map { it.id },
+            follows = context.follows,
         )
         val defaultPin = row.tier == app.lody.android.runtime.StatusTier.Pinned && !target.inNamedSection
         StatusMenu(
-            later = !defaultPin,
+            later = row.canSnooze && !defaultPin,
             settle = row.tier != app.lody.android.runtime.StatusTier.Settled,
             focus = target.canMoveToFocus,
             { statusActions!!.later(target) }, { statusActions!!.settle(target) }, { statusActions!!.focus(target) },

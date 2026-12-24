@@ -38,30 +38,36 @@ interface StatusViewService {
 
 /**
  * The conversation a status action applies to: its tier now, its opened sub-conversations at
- * any depth and tier ([opened], [working] of them running — used for Move to Focus), and its
- * visible same-partition sub-conversations ([visibleOpened], [visibleWorking] — used for Later
- * and Settle so children in other tiers or hidden scopes are never prompted or modified).
+ * any depth and tier ([opened] — used for Move to Focus), and its visible same-partition
+ * sub-conversations ([visibleOpened] — used for Later and Settle so children in other tiers or
+ * hidden scopes are never prompted or modified). [working] names the running ones; [follows] the
+ * conversations their parent places, which go along with Later and Focus without a question.
  * [pins] holds where pinned rows sat, so an Undo after settling (which unpins) pins them back.
  */
 data class StatusTarget(
     val id: String,
     val tier: StatusTier?,
     val opened: List<String> = emptyList(),
-    val working: Int = 0,
+    val working: Set<String> = emptySet(),
     val pins: Map<String, ChatListModel.PinPlace> = emptyMap(),
     val visibleOpened: List<String> = opened,
-    val visibleWorking: Int = working,
+    val follows: Set<String> = emptySet(),
 ) {
     val children: Int get() = opened.size
     val inNamedSection: Boolean get() = tier == StatusTier.Pinned && pins[id]?.sectionId != null
-    val canMoveToFocus: Boolean get() = inNamedSection || tier == StatusTier.Later || tier == StatusTier.Settled
+    val canMoveToFocus: Boolean get() = id !in follows && (inNamedSection || tier == StatusTier.Later || tier == StatusTier.Settled)
+
+    /** The sub-conversations [kind] has to ask about. */
+    internal fun asked(kind: StatusActions.Kind): List<String> = when (kind) {
+        StatusActions.Kind.Focus -> opened - follows
+        StatusActions.Kind.Later -> visibleOpened - follows
+        StatusActions.Kind.Settle -> visibleOpened
+    }
 }
 
-private fun StatusActions.Pending.followOpened(): List<String> =
-    if (kind == StatusActions.Kind.Focus) target.opened else target.visibleOpened
+private fun StatusActions.Pending.followOpened(): List<String> = target.asked(kind)
 
-private fun StatusActions.Pending.followWorking(): Int =
-    if (kind == StatusActions.Kind.Focus) target.working else target.visibleWorking
+private fun StatusActions.Pending.followWorking(): Int = followOpened().count { it in target.working }
 
 /** Runs status actions with their sheet, question and Undo notice; see [StatusActionHost]. */
 @Stable
@@ -124,7 +130,7 @@ internal fun rememberStatusActions(
         }
         // Undo puts every affected session back as it was, each on its own, read before the write.
         val restore = if (pending.kind == StatusActions.Kind.Focus) emptyList() else ChatListModel.restore(
-            latestSessions(), listOf(target.id) + if (includeOpened) follow else emptyList(), target.tier, app.lody.android.runtime.StatusClock.now(), target.pins,
+            latestSessions(), listOf(target.id) + if (includeOpened) follow else emptyList(), target.tier, app.lody.android.runtime.StatusClock.now(), target.pins, target.follows,
         )
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             // Zero writes is a refusal (or nothing to change): the row stays where it was.

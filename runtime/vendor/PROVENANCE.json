@@ -1400,5 +1400,23 @@
       "src/runtime/upstream-roost.js"
     ],
     "note": "Upgrades the bundled @loro-dev/roost to 0.5.0, which reads wire v1 and v2 and writes v2 (LodyAI/Lody#5069), and recovers turns 0.4.0 skipped (LodyAI/Lody#5089). The Roost browser module, its types and its license are verbatim; the other files change only the version they name. The module also accepts an optional webSocketFactory, which Android leaves unset because its network document already routes WebSocket. A stream with progress saved by 0.4.0 is read once more from its start."
+  },
+  "statusViewFollowsParent": {
+    "source": "LodyAI/lody-ios@ce6339efb85be56bc18e45558d7fd9aed8cf39b0",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/499",
+    "files": [
+      "README.md",
+      "contract/fixtures/catalog-status-view.json",
+      "contract/runtime-contract.json",
+      "src/contract/status-view.ts",
+      "src/protocol/lody-shared/pinned-sections.ts",
+      "src/protocol/lody-shared/provenance.json",
+      "src/protocol/lody-shared/status-view/command.ts",
+      "src/protocol/lody-shared/status-view/layout.ts",
+      "src/protocol/lody-shared/status-view/vectors/commands.json",
+      "src/protocol/lody-shared/status-view/vectors/layout.json",
+      "src/runtime/status-view.ts"
+    ],
+    "note": "Sub-conversations are placed by their parent unless either is settled (LodyAI/Lody#5164). Rows gain followsParent and placeholderParentId. README.md carries only this hunk; the other files are byte-identical to the iOS commit. Dependencies and licenses are unchanged."
   }
 }

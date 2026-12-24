@@ -276,6 +276,42 @@ class StatusViewTest {
         assertFalse(app.lody.android.cloud.ServerTimeAccess.allows("http://api.example.org/api/time", "GET", "http://api.example.org"))
     }
 
+    @Test fun aRowItsParentPlacesHasNoPlaceOfItsOwn() {
+        fun kid(id: String, tier: StatusTier) = app.lody.android.runtime.StatusViewRow(id, tier, canManage = true, canPrefer = true, followsParent = true)
+        val parent = app.lody.android.runtime.StatusViewRow("old", StatusTier.Pinned, listOf(kid("kid", StatusTier.Pinned)), canManage = true, canPrefer = true)
+        val layout = app.lody.android.runtime.StatusViewLayout(
+            pinned = listOf(app.lody.android.runtime.StatusViewPinGroup(null, null, listOf(parent))),
+            settled = listOf(kid("done", StatusTier.Settled).copy(placeholderParentId = "old")),
+        )
+        // Both fields survive the catalog cache.
+        assertEquals(layout, StatusViewJson.layout(StatusViewJson.putLayout(layout)))
+
+        val sessions = listOf(session("old", 3), session("kid", 2).copy(pinned = true, snoozedUntil = 50_000), session("done", 1).copy(settledAt = 4))
+        val snapshot = snapshot(StatusView(layout, layout, nowMs = 1_000, parents = mapOf("kid" to "old", "done" to "old"))).copy(sessions = sessions)
+        for (grouping in HomeGrouping.entries) {
+            val chat = ChatListModel.home(snapshot, grouping, today = java.time.LocalDate.of(2026, 11, 2), zone = java.time.ZoneOffset.UTC).flatMap { it.chats }.single { it.id == "kid" }
+            assertEquals("old", chat.nestedUnder)
+            // Its own stored pin and pin placement are not offered or shown.
+            assertFalse(chat.pinned || chat.canPrefer)
+            assertFalse(StatusMoves.allowed(chat, StatusViewTarget.Focus) || StatusMoves.allowed(chat, StatusViewTarget.Pinned(null)))
+            assertTrue(chat.canManage)
+        }
+
+        val follows = ChatListModel.following(layout)
+        assertEquals(setOf("kid"), follows)
+        // Later and Move to Focus ask only about what does not come along anyway; Settle asks about the visible child.
+        val target = StatusTarget("old", StatusTier.Pinned, listOf("kid", "done"), visibleOpened = listOf("kid"), follows = follows)
+        assertEquals(emptyList<String>(), target.asked(StatusActions.Kind.Later))
+        assertEquals(listOf("done"), target.asked(StatusActions.Kind.Focus))
+        assertEquals(listOf("kid"), target.asked(StatusActions.Kind.Settle))
+        // It leaves Settled for its parent, and has no Move to Focus elsewhere.
+        assertFalse(StatusTarget("kid", StatusTier.Later, follows = follows).canMoveToFocus)
+        assertTrue(StatusTarget("done", StatusTier.Settled, follows = follows).canMoveToFocus)
+        // Undo of its Settle takes it out of Settled only, whatever its own stored snooze or pin says.
+        assertEquals(listOf(StatusViewCommand.MoveToFocus("kid", false)),
+            ChatListModel.restore(sessions, listOf("kid"), StatusTier.Pinned, now = 10_000, pins = ChatListModel.pinPlaces(layout), follows = follows))
+    }
+
     @Test fun runtimeFixtureRendersInLayoutOrderForBothScopes() {
         val fixtures = JSONObject(java.io.File(System.getProperty("runtime.fixtures")).readText())
         val event = app.lody.android.runtime.RuntimeProtocol.event(fixtures.getJSONObject("catalogStatusView")) as app.lody.android.runtime.RuntimeEvent.CatalogUpdated

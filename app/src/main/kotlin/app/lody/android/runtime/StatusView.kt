@@ -27,7 +27,16 @@ data class StatusViewRow(
     val canManage: Boolean = false,
     /** Pin, unpin and pin placement. */
     val canPrefer: Boolean = false,
-)
+    /** The parent places this row: it has no Later, pin, section or order of its own. */
+    val followsParent: Boolean = false,
+    /** On a top-level Settled row whose parent is not settled: the row that parent is listed under. */
+    val placeholderParentId: String? = null,
+) {
+    /** Later, Move to Focus from an active tier, a place in Focus. */
+    val canSnooze: Boolean get() = canManage && !followsParent
+    /** Pin, unpin, a place in a pin section. */
+    val canPin: Boolean get() = canPrefer && !followsParent
+}
 
 /** One pin section's rows; [sectionId] null is the default section. */
 data class StatusViewPinGroup(
@@ -169,6 +178,8 @@ object StatusViewJson {
             json.opt("idle") == true,
             json.opt("canManage") == true,
             json.opt("canPrefer") == true,
+            json.opt("followsParent") == true,
+            json.text("placeholderParentId"),
         )
     }
 
@@ -200,6 +211,7 @@ object StatusViewJson {
         .put("id", row.id).put("tier", row.tier.key).put("children", JSONArray(row.children.map(::putRow)))
         .put("activityAt", row.activityAt).put("unread", row.unread).put("snoozedUntil", row.snoozedUntil ?: JSONObject.NULL)
         .put("woken", row.woken).put("idle", row.idle).put("canManage", row.canManage).put("canPrefer", row.canPrefer)
+        .put("followsParent", row.followsParent).put("placeholderParentId", row.placeholderParentId ?: JSONObject.NULL)
 
     fun putPinSections(sections: List<PinSection>): JSONArray = JSONArray(sections.map { section ->
         JSONObject().put("id", section.id).put("name", section.name).apply { section.orderKey?.let { put("orderKey", it) } }

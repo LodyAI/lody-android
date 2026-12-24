@@ -1108,29 +1108,20 @@ fun TodayTabHost(
 
     sessionPopoverId?.let { sid ->
         val resolved = TodaySessionStatusResolver.resolve(sid, snapshot, toastMissing)
+        val tree = snapshot?.let { ChatListModel.openedTree(it, sid) }.orEmpty()
+        val target = StatusTarget(
+            sid, resolved.statusRow?.tier, tree.map { it.id },
+            tree.filter { ChatListModel.attention(it) == app.lody.android.home.ChatAttention.Running }.mapTo(mutableSetOf()) { it.id },
+            visibleOpened = resolved.statusRow?.children?.map { it.id }.orEmpty(),
+            follows = ChatListModel.following(snapshot?.statusView?.team),
+        )
         TodaySessionSheet(
             resolved = resolved,
             canManageStatus = statusActions != null,
             colors = colors,
             onToggleRead = { onToggleSessionRead(sid, resolved.isUnread) },
-            onLater = {
-                val tier = resolved.statusRow?.tier
-                val tree = snapshot?.let { ChatListModel.openedTree(it, sid) }.orEmpty()
-                val visibleIds = resolved.statusRow?.children?.map { it.id }.orEmpty()
-                val byId = tree.associateBy { it.id }
-                val visibleWorking = visibleIds.count { id -> byId[id]?.let { ChatListModel.attention(it) == app.lody.android.home.ChatAttention.Running } == true }
-                statusActions?.later(StatusTarget(sid, tier, tree.map { it.id }, visibleOpened = visibleIds, visibleWorking = visibleWorking))
-            },
-            onSettleOrFocus = {
-                val tier = resolved.statusRow?.tier
-                val tree = snapshot?.let { ChatListModel.openedTree(it, sid) }.orEmpty()
-                val visibleIds = resolved.statusRow?.children?.map { it.id }.orEmpty()
-                val byId = tree.associateBy { it.id }
-                val visibleWorking = visibleIds.count { id -> byId[id]?.let { ChatListModel.attention(it) == app.lody.android.home.ChatAttention.Running } == true }
-                val target = StatusTarget(sid, tier, tree.map { it.id }, visibleOpened = visibleIds, visibleWorking = visibleWorking)
-                if (tier == StatusTier.Settled) statusActions?.focus(target)
-                else statusActions?.settle(target)
-            },
+            onLater = { statusActions?.later(target) },
+            onSettleOrFocus = { if (target.tier == StatusTier.Settled) statusActions?.focus(target) else statusActions?.settle(target) },
             onOpenConversation = { openConversationChecked(sid) },
             onCopyLink = {
                 copyToClipboard("session-link", TodayDateHelper.buildSessionLink(scope.workspaceId, sid), toastLinkCopied)

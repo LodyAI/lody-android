@@ -56,7 +56,9 @@ as `statusView.parents` for native families and sub-conversation counts, marks
 seven-day-quiet rows `idle` without settling them, and adds `setParentConversation`
 (bridged as `setParentConversation(sessionId, parentConversationId)`; Kotlin
 `StatusViewCommand.SetParent`), validated like desktop `validateSetParentConversation`.
-Since that refresh the snapshot also presents `message_quote` spans in history and accepts
+The `statusViewFollowsParent` refresh (lody-ios#499) places a sub-conversation where its parent is, unless
+either is settled: rows carry `followsParent` and `placeholderParentId`, absent from older runtimes and caches.
+Since the desktop-parity refresh the snapshot also presents `message_quote` spans in history and accepts
 `quotes` on sends; Android keeps its own quote adapter in `runtime/src` and strips `quotes`
 before the shared send, so quotes are written once. Android's send hook (`runtime/src/network.mjs`) also does what the shared `sendTurn` handler adds
 around `sendTurn`: `/shortcut:<slug>` tokens expand before references, and a conversation's first

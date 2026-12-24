@@ -527,10 +527,12 @@ private fun SessionContextMenuCard(
             }
         } else {
             if (row.status && actions != null) {
-                add(QuickMenuTile(stringResource(R.string.status_later), LodyMenuIcons.Clock) {
-                    close()
-                    actions.later(row.target)
-                })
+                if (row.later) {
+                    add(QuickMenuTile(stringResource(R.string.status_later), LodyMenuIcons.Clock) {
+                        close()
+                        actions.later(row.target)
+                    })
+                }
                 if (row.settle) {
                     add(QuickMenuTile(stringResource(R.string.status_swipe_settle), LodyMenuIcons.CheckCircle) {
                         close()
