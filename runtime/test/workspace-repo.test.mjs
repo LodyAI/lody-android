@@ -603,3 +603,52 @@ test('LoroRepo watcher races initial waitFor(caught-up) against terminal disconn
   assert.equal(delayCalledAfterFirstUnsub, true, 'old room subscription torn down BEFORE retry backoff delay');
   assert.deepEqual(catalogs.get('meta')?.sessions.map((s) => s.id), ['ok']);
 });
+
+test('session-limit, non-retryable bootstrap internal_error, snapshot cap, and prefetch crash guard stay isolated', async () => {
+  const errMod = await importBundled('vendor/cloud-runtime/src/runtime/workspace-repo-errors.ts');
+  const repoMod = await importBundled('vendor/cloud-runtime/src/runtime/workspace-repo.ts');
+  const prefetchMod = await importBundled('vendor/cloud-runtime/src/runtime/session-prefetch.ts');
+
+  const limitErr = new errMod.SessionLimitError('session_limit');
+  assert.equal(errMod.isSessionLimitError(limitErr), true);
+  assert.equal(errMod.isWorkspaceRepoStorageError(limitErr), false);
+
+  const nonRetryableInternal = Object.assign(new Error('Streams sync failed: internal_error'), {
+    streamsCode: 'internal_error',
+    retryable: false,
+  });
+  const retryableInternal = Object.assign(new Error('transient'), {
+    streamsCode: 'internal_error',
+    retryable: true,
+  });
+  assert.equal(errMod.isNonRetryableRepoInternalError(nonRetryableInternal), true);
+  assert.equal(errMod.isNonRetryableRepoInternalError(retryableInternal), false);
+
+  await assert.rejects(
+    () => repoMod.mobileSnapshotCodec.decompress(new Uint8Array(repoMod.MAX_MOBILE_SNAPSHOT_BYTES + 1)),
+    (error) => errMod.isSessionLimitError(error) && !errMod.isWorkspaceRepoStorageError(error),
+  );
+
+  // Crash guard persists inFlight and quarantines a crashed session on reboot until self-healed.
+  const store = new Map();
+  const storage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value),
+  };
+  let now = 1_000_000;
+  const guard1 = prefetchMod.createLocalStoragePrefetchCrashGuard('acc', 'ws', {
+    storage,
+    clock: { now: () => now },
+  });
+  guard1.markInFlight('s-crash');
+  // Simulate WebView death without clearInFlight -> fresh guard quarantines s-crash.
+  now += 5_000;
+  const guard2 = prefetchMod.createLocalStoragePrefetchCrashGuard('acc', 'ws', {
+    storage,
+    clock: { now: () => now },
+  });
+  assert.equal(guard2.isQuarantined('s-crash', now), true);
+  assert.equal(guard2.isQuarantined('s-other', now), false);
+  guard2.clearQuarantined('s-crash');
+  assert.equal(guard2.isQuarantined('s-crash', now), false);
+});

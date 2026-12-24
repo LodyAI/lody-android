@@ -81,6 +81,8 @@ internal fun AgentSettingsScreen(
     val tasks = rememberCoroutineScope()
     // Refresh results show as LodyGlass toasts over every page of this stack.
     val snackbar = remember { SnackbarHostState() }
+    val confirmed = app.lody.android.rememberConfirmedActions(snackbar)
+    val editLabel = stringResource(R.string.settings_agent_edit)
     fun toast(text: String) { tasks.launch { snackbar.showSnackbar(text) } }
     var machineId by rememberSaveable(scope) { mutableStateOf<String?>(null) }
     val data = state?.snapshot
@@ -161,7 +163,8 @@ internal fun AgentSettingsScreen(
     // Load provider detail with bounded auto-retry whenever editing an existing provider.
     LaunchedEffect(activeDraft?.providerId, activeDraft?.isNew, service, scope) {
         val draft = activeDraft ?: return@LaunchedEffect
-        if (draft.isNew || service == null || scope == null) return@LaunchedEffect
+        // A refused save opens again with what was entered; reading the Agent anew would replace it.
+        if (draft.detail != null || draft.isNew || service == null || scope == null) return@LaunchedEffect
         val delays = listOf(1000L, 2000L, 4000L)
         var attempt = 0
         draft.detailLoading = true
@@ -221,8 +224,8 @@ internal fun AgentSettingsScreen(
         routeStack = next
     }
 
-    fun popToList() {
-        activeDraft?.clearSecrets()
+    fun popToList(keepDraft: Boolean = false) {
+        if (!keepDraft) activeDraft?.clearSecrets()
         activeDraft = null
         showAuthSheet = false
         routeStack = listOf(AgentRoute.List)
@@ -362,11 +365,22 @@ internal fun AgentSettingsScreen(
                         onBack = { pop() },
                         onSave = {
                             if (scope != null) cloudRepo?.ensureAwakeForExplicitAction(scope, draft.machine.id)
-                            tasks.launch {
-                                val fields = draft.buildFields()
-                                if (state.perform(ProviderAction.Save(draft.machine.id, draft.providerId, draft.base, fields))) {
-                                    popToList()
-                                }
+                            val save = ProviderAction.Save(draft.machine.id, draft.providerId, draft.base, draft.buildFields())
+                            popToList(keepDraft = true)
+                            confirmed.run(
+                                failure = { resources.getString(providerErrorRes(state.error)) },
+                                action = editLabel,
+                                onAction = {
+                                    if (routeStack.size == 1) {
+                                        activeDraft = draft
+                                        push(AgentRoute.Editor)
+                                        // A refused write closes editing until the list is read again.
+                                        tasks.launch { state.refresh() }
+                                    }
+                                },
+                            ) {
+                                if (!state.perform(save)) throw IllegalStateException("provider_write_failed")
+                                draft.clearSecrets()
                             }
                         },
                         onDelete = {
@@ -986,20 +1000,7 @@ private fun AgentSettingsToastHost(snackbar: SnackbarHostState, modifier: Modifi
     val pageColor = LodyTheme.colors.bgBase
     CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides pageColor) {
         SnackbarHost(hostState = snackbar, modifier = modifier.navigationBarsPadding().padding(bottom = LodySpacing.lg)) { data ->
-            Box(
-                Modifier
-                    .padding(horizontal = LodyLayout.screenPaddingX)
-                    .lodyFloatingCapsule(elevation = LodyElevations.md, fillAlpha = LodyOpacity.glassControlFill)
-                    .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
-            ) {
-                Text(
-                    data.visuals.message,
-                    style = LodyTheme.typography.footnote,
-                    color = LodyTheme.colors.textPrimary,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            LodyGlassNotice(data)
         }
     }
 }

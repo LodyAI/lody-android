@@ -434,14 +434,12 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         liveActivities = app.lody.android.notifications.ConversationLiveActivities(
             storage = app.lody.android.notifications.SharedPrefsLiveActivityStorage(this),
             presenter = app.lody.android.notifications.SystemLiveActivityPresenter(this),
-            permissionResponder = app.lody.android.notifications.LiveActivityPermissionClient(),
             isPreferenceEnabled = { app.lody.android.home.AppPreferences.liveActivitiesEnabled(this) },
             isDirectPushActive = { notifications.canDisplayDirect() },
             workspaceModePin = { id -> workspaceModePins.mode(id) },
             readStoredAccountContext = { cache.readContext() },
             readStoredCredential = { credentialStore.read() },
             authState = account.state,
-            authSnapshot = { account.authSnapshot() },
             catalogState = cloud.state,
             scope = applicationScope,
         )

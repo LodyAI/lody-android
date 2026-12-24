@@ -2,7 +2,6 @@ package app.lody.android.notifications
 
 import app.lody.android.auth.Account
 import app.lody.android.auth.AccountContext
-import app.lody.android.auth.AuthSnapshot
 import app.lody.android.auth.AuthState
 import app.lody.android.auth.Credential
 import app.lody.android.auth.Workspace
@@ -18,8 +17,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -49,24 +46,6 @@ class ConversationLiveActivitiesTest {
             shown.add(state to userId)
         }
         override fun cancel() { cancelCount += 1 }
-    }
-
-    private class FakePermissionResponder(
-        var nextOutcome: ConversationActivityPolicy.PermissionResponseState = ConversationActivityPolicy.PermissionResponseState.ALLOWED,
-    ) : LiveActivityPermissionResponder {
-        data class Call(val token: String, val activityId: String, val workspaceId: String, val sessionId: String, val requestId: String, val action: String)
-        val calls = mutableListOf<Call>()
-        override suspend fun respond(
-            token: String,
-            activityId: String,
-            workspaceId: String,
-            sessionId: String,
-            requestId: String,
-            action: String,
-        ): ConversationActivityPolicy.PermissionResponseState {
-            calls.add(Call(token, activityId, workspaceId, sessionId, requestId, action))
-            return nextOutcome
-        }
     }
 
     private fun workspace(id: String = "ws-1", mode: WorkspaceContentMode = WorkspaceContentMode.PLAINTEXT) =
@@ -148,12 +127,14 @@ class ConversationLiveActivitiesTest {
     )
 
     @Test
-    fun `wire parser validates exact backend contract and rejects malformed or mismatched activityId`() {
+    fun `wire parser validates exact backend contract, ignores legacy permission fields, and rejects malformed or mismatched activityId`() {
         val valid = LiveActivityWireParser.parse(remotePayload(permission = 1, running = 0))
         assertNotNull(valid)
         assertEquals(RemoteLiveActivityMessage.Event.UPDATE, valid!!.event)
-        assertEquals("req-1", valid.items.single().permissionRequestId)
-        assertEquals("git status", valid.items.single().permissionCommand)
+        assertEquals(1, valid.statusCounts.permission)
+        assertEquals(ConversationActivityPolicy.ActivityStatus.PERMISSION, valid.items.single().status)
+        assertEquals("sess-1", valid.items.single().id)
+        assertEquals("Fix login", valid.items.single().title)
 
         assertNull(LiveActivityWireParser.parse(remotePayload() + ("type" to "other")))
         assertNull(LiveActivityWireParser.parse(remotePayload() + ("version" to "2")))
@@ -162,7 +143,7 @@ class ConversationLiveActivitiesTest {
     }
 
     @Test
-    fun `storage JSON round-trip preserves permission metadata and lifecycle`() {
+    fun `storage JSON round-trip preserves lifecycle and decodes legacy persisted permission fields cleanly`() {
         val state = ConversationActivityPolicy.LiveActivityState(
             activityId = ConversationActivityPolicy.expectedActivityId("ws-1", "user-1"),
             workspaceId = "ws-1",
@@ -179,16 +160,21 @@ class ConversationLiveActivitiesTest {
                     agentLogoKind = "claude",
                     agentLogoText = "CC",
                     updatedAt = 123_456L,
-                    permissionRequestId = "req-9",
-                    permissionCommand = "pnpm db:migrate",
-                    permissionResponseState = ConversationActivityPolicy.PermissionResponseState.SENDING,
                 ),
             ),
             updatedAt = 123_456L,
             staleAtMs = 999_999L,
         )
-        val decoded = SharedPrefsLiveActivityStorage.decode(SharedPrefsLiveActivityStorage.encode(state))
-        assertEquals(state, decoded)
+        val encoded = SharedPrefsLiveActivityStorage.encode(state)
+        assertEquals(state, SharedPrefsLiveActivityStorage.decode(encoded))
+
+        // Simulate state persisted by a previous app version carrying removed lock-screen approval fields.
+        val legacyItem = encoded.getJSONArray("items").getJSONObject(0)
+            .put("permissionRequestId", "req-9")
+            .put("permissionCommand", "pnpm db:migrate")
+            .put("permissionResponseState", "sending")
+        assertNotNull(legacyItem)
+        assertEquals(state, SharedPrefsLiveActivityStorage.decode(encoded))
     }
 
     @Test
@@ -223,14 +209,12 @@ class ConversationLiveActivitiesTest {
         val coordinator = ConversationLiveActivities(
             storage = storage,
             presenter = presenter,
-            permissionResponder = FakePermissionResponder(),
             isPreferenceEnabled = { true },
             isDirectPushActive = { false },
             workspaceModePin = { id -> pinModes[id] ?: WorkspaceContentMode.UNKNOWN },
             readStoredAccountContext = { AccountContext(savedAccount, "ws-1") },
             readStoredCredential = { savedCredential },
             authState = authFlow,
-            authSnapshot = { null },
             catalogState = catalogFlow,
             scope = this,
             now = { clock },
@@ -296,14 +280,12 @@ class ConversationLiveActivitiesTest {
         val coordinator = ConversationLiveActivities(
             storage = storage,
             presenter = presenter,
-            permissionResponder = FakePermissionResponder(),
             isPreferenceEnabled = { true },
             isDirectPushActive = { true },
             workspaceModePin = { id -> if (id == "ws-1") WorkspaceContentMode.PLAINTEXT else WorkspaceContentMode.E2EE },
             readStoredAccountContext = { null },
             readStoredCredential = { null },
             authState = authFlow,
-            authSnapshot = { null },
             catalogState = catalogFlow,
             scope = testScope,
             now = { clock },
@@ -356,88 +338,5 @@ class ConversationLiveActivitiesTest {
         coordinator.reconcileFromCatalog(flushingForBackground = false)
         assertNull(storage.state)
         assertEquals(1, presenter.cancelCount)
-    }
-
-    @Test
-    fun `permission action updates state through SENDING to ALLOWED and rejects mismatched request`() = runTest {
-        val storage = MemoryStorage().apply { provider = SharedPrefsLiveActivityStorage.PROVIDER_SELF_HOSTED }
-        val presenter = FakePresenter()
-        val responder = FakePermissionResponder(ConversationActivityPolicy.PermissionResponseState.ALLOWED)
-        val ws = workspace("ws-1", WorkspaceContentMode.PLAINTEXT)
-        val authFlow = MutableStateFlow(AuthState(account = account("user-1", listOf(ws)), verified = true))
-        val catalogFlow = MutableStateFlow(CatalogState(workspace = ws, phase = ConnectionPhase.LIVE))
-        var clock = 50_000L
-
-        val coordinator = ConversationLiveActivities(
-            storage = storage,
-            presenter = presenter,
-            permissionResponder = responder,
-            isPreferenceEnabled = { true },
-            isDirectPushActive = { true },
-            workspaceModePin = { WorkspaceContentMode.PLAINTEXT },
-            readStoredAccountContext = { null },
-            readStoredCredential = { null },
-            authState = authFlow,
-            authSnapshot = { AuthSnapshot(1L, "user-1", "live-bearer", setOf("ws-1")) },
-            catalogState = catalogFlow,
-            scope = this,
-            now = { clock },
-        )
-
-        assertTrue(coordinator.onRemotePush(remotePayload(permission = 1, running = 0, updatedAt = 50_000L)))
-        val activityId = ConversationActivityPolicy.expectedActivityId("ws-1", "user-1")
-
-        // Wrong requestId is ignored
-        assertNull(coordinator.handlePermissionAction(activityId, "ws-1", "sess-1", "wrong-req", "allow", "user-1"))
-        assertTrue(responder.calls.isEmpty())
-
-        // Exact requestId transitions SENDING -> ALLOWED
-        clock = 51_000L
-        val outcome = coordinator.handlePermissionAction(activityId, "ws-1", "sess-1", "req-1", "allow", "user-1")
-        assertEquals(ConversationActivityPolicy.PermissionResponseState.ALLOWED, outcome)
-        assertEquals(1, responder.calls.size)
-        assertEquals("live-bearer", responder.calls.single().token)
-        assertEquals("allow", responder.calls.single().action)
-        // Shown: 1 remote push + 1 SENDING + 1 ALLOWED
-        assertEquals(3, presenter.shown.size)
-        assertEquals(ConversationActivityPolicy.PermissionResponseState.SENDING, presenter.shown[1].first.items.single().permissionResponseState)
-        assertEquals(ConversationActivityPolicy.PermissionResponseState.ALLOWED, presenter.shown[2].first.items.single().permissionResponseState)
-    }
-
-    @Test
-    fun `permission HTTP client posts exact JSON contract with Bearer auth and never retries`() = runTest {
-        val server = MockWebServer()
-        server.enqueue(MockResponse().setResponseCode(202).setBody("""{"success":true,"updated":true}"""))
-        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden"}"""))
-        server.start()
-        try {
-            val client = LiveActivityPermissionClient(siteOrigin = server.url("").toString().trimEnd('/'))
-            val ok = client.respond(
-                token = "session-token",
-                activityId = "lody-conversations:v5:ws-1:user-1",
-                workspaceId = "ws-1",
-                sessionId = "sess-1",
-                requestId = "req-1",
-                action = "allow",
-            )
-            assertEquals(ConversationActivityPolicy.PermissionResponseState.ALLOWED, ok)
-
-            val recorded = server.takeRequest()
-            assertEquals("POST", recorded.method)
-            assertEquals("/api/live-activity/permission-response", recorded.path)
-            assertEquals("Bearer session-token", recorded.getHeader("Authorization"))
-            val body = JSONObject(recorded.body.readUtf8())
-            assertEquals("lody-conversations:v5:ws-1:user-1", body.getString("activityId"))
-            assertEquals("ws-1", body.getString("workspaceId"))
-            assertEquals("sess-1", body.getString("sessionId"))
-            assertEquals("req-1", body.getString("requestId"))
-            assertEquals("allow", body.getString("action"))
-
-            val denied = client.respond("session-token", "lody-conversations:v5:ws-1:user-1", "ws-1", "sess-1", "req-2", "reject")
-            assertEquals(ConversationActivityPolicy.PermissionResponseState.FAILED, denied)
-            assertEquals(2, server.requestCount)
-        } finally {
-            server.shutdown()
-        }
     }
 }

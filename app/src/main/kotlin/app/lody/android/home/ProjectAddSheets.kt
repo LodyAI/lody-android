@@ -150,14 +150,11 @@ fun LocalFolderSheet(
     LaunchedEffect(browserState) { browserState.start() }
     DisposableEffect(browserState) { onDispose { browserState.dispose() } }
 
-    val canDismiss by rememberUpdatedState(!browserState.isBusy)
-    val sheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
-        confirmValueChange = { it != SheetValue.Hidden || canDismiss },
-    )
+    // The new chat needs the added project, so the sheet waits for it; closing cancels and is always possible.
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
-        onDismissRequest = { if (canDismiss) onDismiss() },
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = page,
     ) {
@@ -168,7 +165,7 @@ fun LocalFolderSheet(
                     step = step,
                     busy = browserState.isBusy,
                     onBack = browserState::backToMachines,
-                    onClose = { if (canDismiss) onDismiss() },
+                    onClose = onDismiss,
                     onToggleNewFolder = browserState::toggleNewFolder,
                 )
                 Spacer(Modifier.height(LodySpacing.md))
@@ -251,7 +248,6 @@ private fun LocalFolderHeader(
                 onClick = onClose,
                 modifier = Modifier.align(Alignment.CenterStart),
                 fillAlpha = LodyOpacity.glassControlFill,
-                enabled = !busy,
             )
         }
         Text(
@@ -283,7 +279,6 @@ private fun LocalFolderHeader(
                     stringResource(R.string.settings_agent_cancel),
                     onClick = onClose,
                     fillAlpha = LodyOpacity.glassControlFill,
-                    enabled = !busy,
                 )
             }
         }

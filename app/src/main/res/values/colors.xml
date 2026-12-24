@@ -5,18 +5,8 @@
     <color name="live_activity_text_primary">#E6111113</color>
     <color name="live_activity_text_secondary">#99111113</color>
     <color name="live_activity_text_muted">#99111113</color>
-    <color name="live_activity_text_command">#CC111113</color>
     <color name="live_activity_status_running">#FF004B8D</color>
     <color name="live_activity_status_permission">#FF8F4500</color>
     <color name="live_activity_status_question">#FF1D4EB8</color>
     <color name="live_activity_status_unread">#FF0C6132</color>
-    <color name="live_activity_status_failed">#FFA82018</color>
-    <color name="live_activity_status_rejected">#B3111113</color>
-    <color name="live_activity_btn_reject_bg">#14111113</color>
-    <color name="live_activity_btn_reject_stroke">#29111113</color>
-    <color name="live_activity_btn_reject_text">#E6111113</color>
-    <color name="live_activity_feedback_rejected_bg">#14111113</color>
-    <color name="live_activity_feedback_rejected_stroke">#2E111113</color>
-    <color name="live_activity_terminal_badge_bg">#1FFFA321</color>
-    <color name="live_activity_terminal_badge_stroke">#4DFFA321</color>
 </resources>

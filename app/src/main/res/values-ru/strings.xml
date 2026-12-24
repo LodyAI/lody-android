@@ -211,6 +211,7 @@
     <string name="chat_composer_prompt_suggestion_apply_desc">Применить предложенный промпт</string>
     <string name="chat_composer_unavailable">Ожидание подключения к диалогу…</string>
     <string name="chat_connection_connecting">Подключение</string>
+    <string name="chat_notice_sync_stopped">Синхронизация остановлена · Данные могут быть устаревшими</string>
     <string name="chat_delivery_waiting_connection">Ожидание подключения…</string>
     <string name="chat_stop">Стоп</string>
     <string name="chat_stop_failed">Не удалось остановить выполнение. Попробуйте ещё раз.</string>
@@ -2031,14 +2032,6 @@
     <string name="live_activity_summary_question">Вопросов: %1$d</string>
     <string name="live_activity_summary_running">Активных: %1$d</string>
     <string name="live_activity_summary_unread">Непрочитанных: %1$d</string>
-    <string name="live_activity_permission_title">Разрешение · %1$s</string>
-    <string name="live_activity_permission_sending">Отправка…</string>
-    <string name="live_activity_permission_allowed">Разрешено</string>
-    <string name="live_activity_permission_rejected">Отклонено</string>
-    <string name="live_activity_permission_failed">Ошибка запроса</string>
-    <string name="live_activity_permission_timed_out">Время ожидания истекло</string>
-    <string name="live_activity_action_allow">Разрешить</string>
-    <string name="live_activity_action_reject">Отклонить</string>
     <string name="live_activity_completed_title">Завершено · непрочитанных: %1$d</string>
     <string name="live_activity_more_count">Ещё %1$d</string>
     <string name="e2ee_continue">Продолжить</string>

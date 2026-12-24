@@ -210,6 +210,7 @@
     <string name="chat_composer_prompt_suggestion_apply_desc">Appliquer la suggestion de prompt</string>
     <string name="chat_composer_unavailable">En attente de connexion à la conversation…</string>
     <string name="chat_connection_connecting">Connexion</string>
+    <string name="chat_notice_sync_stopped">Synchronisation arrêtée · Peut ne plus être à jour</string>
     <string name="chat_delivery_waiting_connection">En attente de connexion…</string>
     <string name="chat_stop">Arrêter</string>
     <string name="chat_stop_failed">Impossible d’arrêter le tour. Réessayez.</string>
@@ -1992,14 +1993,6 @@
     <string name="live_activity_summary_question">%1$d question</string>
     <string name="live_activity_summary_running">%1$d en cours</string>
     <string name="live_activity_summary_unread">%1$d non lu</string>
-    <string name="live_activity_permission_title">Autorisation · %1$s</string>
-    <string name="live_activity_permission_sending">Envoi…</string>
-    <string name="live_activity_permission_allowed">Autorisé</string>
-    <string name="live_activity_permission_rejected">Refusé</string>
-    <string name="live_activity_permission_failed">Échec de la demande</string>
-    <string name="live_activity_permission_timed_out">Délai dépassé</string>
-    <string name="live_activity_action_allow">Autoriser</string>
-    <string name="live_activity_action_reject">Refuser</string>
     <string name="live_activity_completed_title">Terminées · %1$d non lu</string>
     <string name="live_activity_more_count">+%1$d de plus</string>
     <string name="e2ee_continue">Continuer</string>

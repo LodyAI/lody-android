@@ -229,6 +229,7 @@
     <string name="chat_composer_prompt_suggestion_apply_desc">Apply prompt suggestion</string>
     <string name="chat_composer_unavailable">Waiting for the conversation to connect…</string>
     <string name="chat_connection_connecting">Connecting</string>
+    <string name="chat_notice_sync_stopped">Sync stopped · This may be out of date</string>
     <string name="chat_delivery_waiting_connection">Waiting for connection…</string>
     <string name="chat_stop">Stop</string>
     <string name="chat_stop_failed">Couldn’t stop the turn. Try again.</string>
@@ -1976,14 +1977,6 @@
     <string name="live_activity_summary_question">%1$d question</string>
     <string name="live_activity_summary_running">%1$d running</string>
     <string name="live_activity_summary_unread">%1$d unread</string>
-    <string name="live_activity_permission_title">Permission · %1$s</string>
-    <string name="live_activity_permission_sending">Sending…</string>
-    <string name="live_activity_permission_allowed">Allowed</string>
-    <string name="live_activity_permission_rejected">Rejected</string>
-    <string name="live_activity_permission_failed">Request failed</string>
-    <string name="live_activity_permission_timed_out">Timed out</string>
-    <string name="live_activity_action_allow">Allow</string>
-    <string name="live_activity_action_reject">Reject</string>
     <string name="live_activity_completed_title">Completed · %1$d unread</string>
     <string name="live_activity_more_count">+%1$d more</string>
     <string name="e2ee_continue">Continue</string>

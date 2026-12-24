@@ -41,6 +41,10 @@ class WebViewCloudRuntime internal constructor(
     private var ready = false
     private var pingPending = false
     private var requestId = 0L
+    private var activeSessionId: String? = null
+    private var sessionLiveInGeneration = false
+    private val sessionTerminationCounts = linkedMapOf<String, Int>()
+    private val quarantinedSessions = linkedSetOf<String>()
     private val listeners = linkedSetOf<(RuntimeStatus) -> Unit>()
     private data class Pending(val deadline: Long, val control: Boolean, val complete: (Result<Any?>) -> Unit)
     private sealed interface DecodedMessage {
@@ -348,6 +352,10 @@ class WebViewCloudRuntime internal constructor(
         if (event == RuntimeEvent.SyncFailed("catalog_limit")) catalogWait = null
         if (event is RuntimeEvent.Synced) ConnectionTrace.mark("synced")
         if (event is RuntimeEvent.Synced || event is RuntimeEvent.SyncFailed) health.endBootstrap("meta")
+        if (event is RuntimeEvent.SessionUpdated && event.snapshot.id == activeSessionId && event.snapshot.status == "live" && !event.snapshot.overflow) {
+            sessionLiveInGeneration = true
+            sessionTerminationCounts.remove(event.snapshot.id)
+        }
         if (!ready) return
         // Already posted catalog pairs survive suspension. Other events require an active consumer.
         if (!active && event !is RuntimeEvent.CatalogUpdated && event !is RuntimeEvent.Synced && event !is RuntimeEvent.SyncFailed) return
@@ -426,6 +434,36 @@ class WebViewCloudRuntime internal constructor(
         Diagnostics.record("session-sync", eventName, fields)
     }
 
+    internal fun isSessionQuarantined(id: String): Boolean {
+        assertOwner()
+        return id in quarantinedSessions
+    }
+
+    internal fun noteWatchSession(id: String): Boolean {
+        assertOwner()
+        if (id in quarantinedSessions) {
+            if (activeSessionId == id) {
+                activeSessionId = null
+                sessionLiveInGeneration = false
+            }
+            deliverEvent(RuntimeEvent.SessionUpdated(overflowSessionSnapshot(id)))
+            return false
+        }
+        if (activeSessionId != id) {
+            activeSessionId = id
+            sessionLiveInGeneration = false
+        }
+        return true
+    }
+
+    internal fun noteCloseSession(id: String) {
+        assertOwner()
+        if (activeSessionId == id) {
+            activeSessionId = null
+            sessionLiveInGeneration = false
+        }
+    }
+
     internal fun observeEvents(listener: (RuntimeEmission) -> Unit): AutoCloseable {
         assertOwner(); eventListeners.add(listener)
         return AutoCloseable { assertOwner(); eventListeners.remove(listener) }
@@ -491,6 +529,30 @@ class WebViewCloudRuntime internal constructor(
         if (!started) return
         ConnectionTrace.diagnostic(stage = "runtime_recover", code = reason)
         if (!active) { dispose("runtime_replaced"); return }
+        if (reason == "renderer_gone" || reason == "bridge_message_too_large") {
+            val suspectId = activeSessionId
+            if (suspectId != null && !sessionLiveInGeneration) {
+                val count = (sessionTerminationCounts[suspectId] ?: 0) + 1
+                if (count >= MAX_CONSECUTIVE_SESSION_TERMINATIONS) {
+                    sessionTerminationCounts.remove(suspectId)
+                    quarantinedSessions.add(suspectId)
+                    activeSessionId = null
+                    health.resetRestarts()
+                    Diagnostics.record(
+                        category = "session-sync",
+                        event = "session_quarantined",
+                        fields = mapOf(
+                            "session" to DiagnosticsStore.correlation(suspectId),
+                            "syncCode" to reason,
+                            "count" to count.toString(),
+                        ),
+                    )
+                    deliverEvent(RuntimeEvent.SessionUpdated(overflowSessionSnapshot(suspectId)))
+                } else {
+                    sessionTerminationCounts[suspectId] = count
+                }
+            }
+        }
         if (!health.allowRestart(SystemClock.elapsedRealtime())) { fail("restart_limit_$reason"); return }
         publish(status.copy(automaticRestarts = status.automaticRestarts + 1, recoveryReason = reason))
         create()
@@ -511,6 +573,7 @@ class WebViewCloudRuntime internal constructor(
     private fun dispose(reason: String) {
         handler.removeCallbacks(tick)
         ready = false
+        sessionLiveInGeneration = false
         health.clearBootstrap()
         catalog = CatalogDelta()
         catalogWait = null
@@ -529,7 +592,24 @@ class WebViewCloudRuntime internal constructor(
     }
     override fun stop() {
         assertOwner(); started = false
+        activeSessionId = null
+        sessionLiveInGeneration = false
+        sessionTerminationCounts.clear()
+        quarantinedSessions.clear()
         dispose("runtime_stopped")
         publish(status.copy(phase = RuntimePhase.STOPPED))
+    }
+
+    private companion object {
+        const val MAX_CONSECUTIVE_SESSION_TERMINATIONS = 2
+
+        fun overflowSessionSnapshot(id: String) = SessionSnapshot(
+            id = id,
+            status = "offline",
+            messages = emptyList(),
+            sendReady = false,
+            controlReady = false,
+            overflow = true,
+        )
     }
 }

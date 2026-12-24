@@ -4,7 +4,6 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import app.lody.android.auth.Account
 import app.lody.android.auth.AccountContext
-import app.lody.android.auth.AuthSnapshot
 import app.lody.android.auth.AuthState
 import app.lody.android.auth.Credential
 import app.lody.android.auth.Workspace
@@ -30,20 +29,18 @@ import kotlinx.coroutines.sync.withLock
  * Application-owned coordinator for Android 16 Live Updates (Promoted Ongoing Notifications,
  * gracefully falling back to silent ongoing notifications on Android 15 and below).
  *
- * Mirrors iOS `ConversationActivities`: reconciles live foreground catalog state, accepts
- * background FCM data-only updates, and executes one-tap permission responses.
+ * Mirrors iOS `ConversationActivities`: reconciles live foreground catalog state and accepts
+ * background FCM data-only updates.
  */
 internal class ConversationLiveActivities(
     private val storage: LiveActivityStorage,
     private val presenter: LiveActivityPresenter,
-    private val permissionResponder: LiveActivityPermissionResponder,
     private val isPreferenceEnabled: () -> Boolean,
     private val isDirectPushActive: () -> Boolean,
     private val workspaceModePin: (String) -> WorkspaceContentMode,
     private val readStoredAccountContext: suspend () -> AccountContext?,
     private val readStoredCredential: suspend () -> Credential?,
     private val authState: StateFlow<AuthState>,
-    private val authSnapshot: () -> AuthSnapshot?,
     private val catalogState: StateFlow<CatalogState>,
     private val scope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
@@ -200,82 +197,11 @@ internal class ConversationLiveActivities(
                 return@withLock true
             }
 
-            val next = if (existing != null &&
-                existing.activityId == nextRaw.activityId &&
-                nextRaw.lifecycle == ConversationActivityPolicy.ActivityLifecycle.ACTIVE
-            ) {
-                preserveMatchingResponseState(nextRaw, existing.items)
-            } else {
-                nextRaw
-            }
-            storage.writeState(next)
-            presenter.show(next, message.recipientUserId)
+            storage.writeState(nextRaw)
+            presenter.show(nextRaw, message.recipientUserId)
             lastUpdateAtMs = nowMs
             true
         }
-    }
-
-    suspend fun handlePermissionAction(
-        activityId: String,
-        workspaceId: String,
-        sessionId: String,
-        requestId: String,
-        action: String,
-        recipientUserId: String,
-    ): ConversationActivityPolicy.PermissionResponseState? {
-        if (action != "allow" && action != "reject") return null
-        if (activityId.isBlank() || workspaceId.isBlank() || sessionId.isBlank() || requestId.isBlank() || recipientUserId.isBlank()) {
-            return null
-        }
-
-        val token: String = mutex.withLock {
-            val existing = storage.readState() ?: return null
-            if (existing.activityId != activityId || existing.workspaceId != workspaceId) return null
-            if (!existing.belongsTo(recipientUserId)) return null
-            val targetIndex = existing.items.indexOfFirst { it.id == sessionId && it.permissionRequestId == requestId }
-            if (targetIndex < 0) return null
-
-            if (workspaceModePin(workspaceId) == WorkspaceContentMode.E2EE) {
-                storage.writeState(null)
-                presenter.cancel()
-                return null
-            }
-
-            val resolvedToken = resolvePermissionToken(recipientUserId, workspaceId)
-            if (resolvedToken == null) {
-                val failed = withPermissionResponseState(existing, sessionId, requestId, ConversationActivityPolicy.PermissionResponseState.FAILED, now())
-                if (failed != null) {
-                    storage.writeState(failed)
-                    presenter.show(failed, recipientUserId)
-                }
-                return ConversationActivityPolicy.PermissionResponseState.FAILED
-            }
-
-            val sending = withPermissionResponseState(existing, sessionId, requestId, ConversationActivityPolicy.PermissionResponseState.SENDING, now())
-            if (sending != null) {
-                storage.writeState(sending)
-                presenter.show(sending, recipientUserId)
-            }
-            resolvedToken
-        }
-
-        val outcome = try {
-            permissionResponder.respond(token, activityId, workspaceId, sessionId, requestId, action)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            ConversationActivityPolicy.PermissionResponseState.FAILED
-        }
-
-        mutex.withLock {
-            val current = storage.readState() ?: return outcome
-            if (current.activityId != activityId || current.workspaceId != workspaceId) return outcome
-            val updated = withPermissionResponseState(current, sessionId, requestId, outcome, now()) ?: return outcome
-            storage.writeState(updated)
-            presenter.show(updated, recipientUserId)
-            lastUpdateAtMs = updated.updatedAt
-        }
-        return outcome
     }
 
     internal suspend fun reconcileFromCatalog(flushingForBackground: Boolean) {
@@ -457,23 +383,6 @@ internal class ConversationLiveActivities(
         return workspace.takeIf { confirmedPlaintext }
     }
 
-    private suspend fun resolvePermissionToken(recipientUserId: String, workspaceId: String): String? {
-        if (workspaceModePin(workspaceId) == WorkspaceContentMode.E2EE) return null
-        authSnapshot()?.let { snap ->
-            if (snap.accountId == recipientUserId && workspaceId in snap.plaintextWorkspaceIds) {
-                return snap.token
-            }
-            return null
-        }
-        val saved = try { readStoredAccountContext() } catch (c: CancellationException) { throw c } catch (_: Exception) { null } ?: return null
-        if (saved.account.id != recipientUserId) return null
-        val ws = saved.account.workspaces.firstOrNull { it.id == workspaceId } ?: return null
-        if (ws.contentMode == WorkspaceContentMode.E2EE) return null
-        val confirmedPlaintext = ws.contentMode == WorkspaceContentMode.PLAINTEXT || workspaceModePin(workspaceId) == WorkspaceContentMode.PLAINTEXT
-        if (!confirmedPlaintext) return null
-        return try { readStoredCredential()?.token } catch (c: CancellationException) { throw c } catch (_: Exception) { null }
-    }
-
     private fun resolveWorkspaceMode(workspace: Workspace?): WorkspaceContentMode {
         if (workspace == null) return WorkspaceContentMode.UNKNOWN
         val pin = workspaceModePin(workspace.id)
@@ -534,7 +443,7 @@ internal class ConversationLiveActivities(
         }
 
         val ordered = ConversationActivityPolicy.stabilizeOrder(candidates, existingItems, ConversationActivityPolicy.MAX_VISIBLE_ITEMS)
-        val rawItems = ordered.mapNotNull { row ->
+        val items = ordered.mapNotNull { row ->
             val (session, status) = byId[row.id] ?: return@mapNotNull null
             val kind = ConversationActivityPolicy.normalizeAgentLogoKind(session.agentType ?: session.cliType ?: "agent")
             ConversationActivityPolicy.ActivityItem(
@@ -546,7 +455,6 @@ internal class ConversationLiveActivities(
                 updatedAt = row.activityAt,
             )
         }
-        val mergedItems = ConversationActivityPolicy.preservingPermissionMetadata(rawItems, existingItems)
         val updatedAt = syncedAtMs ?: nowMs
         return ConversationActivityPolicy.LiveActivityState(
             activityId = ConversationActivityPolicy.expectedActivityId(workspace.id, userId),
@@ -556,49 +464,10 @@ internal class ConversationLiveActivities(
             lifecycle = ConversationActivityPolicy.ActivityLifecycle.ACTIVE,
             totalCount = candidates.size,
             statusCounts = ConversationActivityPolicy.StatusCounts(permission, question, running, unread),
-            items = mergedItems,
+            items = items,
             updatedAt = updatedAt,
             staleAtMs = nowMs + ConversationActivityPolicy.DEFAULT_STALE_INTERVAL_MS,
         )
-    }
-
-    private fun preserveMatchingResponseState(
-        next: ConversationActivityPolicy.LiveActivityState,
-        existingItems: List<ConversationActivityPolicy.ActivityItem>,
-    ): ConversationActivityPolicy.LiveActivityState {
-        val byKey = existingItems
-            .filter { it.permissionRequestId != null && it.permissionResponseState != null }
-            .associateBy { it.id to it.permissionRequestId }
-        if (byKey.isEmpty()) return next
-        val items = next.items.map { item ->
-            val existing = item.permissionRequestId?.let { byKey[item.id to it] }
-            if (existing != null && item.permissionResponseState == null) {
-                item.copy(permissionResponseState = existing.permissionResponseState)
-            } else {
-                item
-            }
-        }
-        return next.copy(items = items)
-    }
-
-    private fun withPermissionResponseState(
-        state: ConversationActivityPolicy.LiveActivityState,
-        sessionId: String,
-        requestId: String,
-        responseState: ConversationActivityPolicy.PermissionResponseState,
-        nowMs: Long,
-    ): ConversationActivityPolicy.LiveActivityState? {
-        var matched = false
-        val updatedItems = state.items.map { item ->
-            if (item.id == sessionId && item.permissionRequestId == requestId) {
-                matched = true
-                item.copy(permissionResponseState = responseState, updatedAt = nowMs)
-            } else {
-                item
-            }
-        }
-        if (!matched) return null
-        return state.copy(items = updatedItems, updatedAt = nowMs)
     }
 
     private fun scheduleDeferredFlush(delayMs: Long) {

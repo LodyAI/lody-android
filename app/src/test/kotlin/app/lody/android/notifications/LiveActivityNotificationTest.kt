@@ -51,8 +51,6 @@ class LiveActivityNotificationTest {
                 agentLogoKind = "antigravity",
                 agentLogoText = "AN",
                 updatedAt = 100_000L,
-                permissionRequestId = if (permission) "req-1" else null,
-                permissionCommand = if (permission) "pnpm release" else null,
             ),
             ConversationActivityPolicy.ActivityItem(
                 id = "s-2",
@@ -103,26 +101,18 @@ class LiveActivityNotificationTest {
 
         val expanded = notification.bigContentView!!.apply(context, FrameLayout(context))
         assertEquals("1 permission · 1 running", expanded.findViewById<TextView>(R.id.live_activity_expanded_summary).text.toString())
-        assertEquals(View.VISIBLE, expanded.findViewById<View>(R.id.live_activity_permission_card).visibility)
-        assertEquals("Deploy build", expanded.findViewById<TextView>(R.id.live_activity_permission_title).text.toString())
-        assertEquals("pnpm release", expanded.findViewById<TextView>(R.id.live_activity_permission_cmd).text.toString())
-        assertEquals(View.VISIBLE, expanded.findViewById<View>(R.id.live_activity_permission_actions).visibility)
-        assertTrue(expanded.findViewById<TextView>(R.id.live_activity_btn_allow).text.toString().contains("Allow"))
-        assertTrue(expanded.findViewById<TextView>(R.id.live_activity_btn_reject).text.toString().contains("Reject"))
-        assertEquals(1, expanded.findViewById<LinearLayout>(R.id.live_activity_rows).childCount)
+        val rows = expanded.findViewById<LinearLayout>(R.id.live_activity_rows)
+        assertEquals(2, rows.childCount)
+        assertEquals("Permission", rows.getChildAt(0).findViewById<TextView>(R.id.live_activity_row_status).text.toString())
+        assertEquals("Deploy build", rows.getChildAt(0).findViewById<TextView>(R.id.live_activity_row_title).text.toString())
+        assertEquals("Running", rows.getChildAt(1).findViewById<TextView>(R.id.live_activity_row_status).text.toString())
+        assertEquals("Run tests", rows.getChildAt(1).findViewById<TextView>(R.id.live_activity_row_title).text.toString())
 
-        // While SENDING, inline action buttons hide and feedback capsule appears
-        val sendingState = state.copy(
-            items = listOf(
-                state.items[0].copy(permissionResponseState = ConversationActivityPolicy.PermissionResponseState.SENDING),
-                state.items[1],
-            ),
-        )
-        val sendingExpanded = buildLiveActivityNotification(context, sendingState, "user-1", nowMs = 115_000L)
-            .bigContentView!!.apply(context, FrameLayout(context))
-        assertEquals(View.GONE, sendingExpanded.findViewById<View>(R.id.live_activity_permission_actions).visibility)
-        assertEquals(View.VISIBLE, sendingExpanded.findViewById<View>(R.id.live_activity_permission_feedback).visibility)
-        assertEquals("Sending…", sendingExpanded.findViewById<TextView>(R.id.live_activity_permission_feedback).text.toString())
+        // Tapping the notification opens the pending-approval conversation in-app (no lock-screen actions).
+        assertNull(notification.actions)
+        val contentIntent = shadowOf(notification.contentIntent).savedIntent
+        assertEquals("/team/sessions/s-1", contentIntent.getStringExtra("route"))
+        assertEquals("user-1", contentIntent.getStringExtra("recipientUserId"))
     }
 
     @Test
@@ -171,13 +161,7 @@ class LiveActivityNotificationTest {
 
     @Test
     fun `collapsed and expanded layouts adapt text colors across light and night UI modes`() {
-        val base = sampleActiveState(permission = true)
-        val state = base.copy(
-            items = listOf(
-                base.items[0].copy(permissionResponseState = ConversationActivityPolicy.PermissionResponseState.SENDING),
-                base.items[1],
-            ),
-        )
+        val state = sampleActiveState(permission = true)
         val notification = buildLiveActivityNotification(context, state, "user-1", nowMs = 110_000L)
 
         val lightConfig = Configuration(context.resources.configuration).apply {
@@ -207,14 +191,16 @@ class LiveActivityNotificationTest {
         val lightExpanded = notification.bigContentView!!.apply(lightContext, FrameLayout(lightContext))
         val nightExpanded = notification.bigContentView!!.apply(nightContext, FrameLayout(nightContext))
 
-        val lightFeedbackColor = lightExpanded.findViewById<TextView>(R.id.live_activity_permission_feedback).currentTextColor
-        val nightFeedbackColor = nightExpanded.findViewById<TextView>(R.id.live_activity_permission_feedback).currentTextColor
-        assertEquals(lightContext.getColor(R.color.live_activity_status_permission), lightFeedbackColor)
-        assertEquals(nightContext.getColor(R.color.live_activity_status_permission), nightFeedbackColor)
-        assertNotEquals(lightFeedbackColor, nightFeedbackColor)
+        val lightPermRow = lightExpanded.findViewById<LinearLayout>(R.id.live_activity_rows).getChildAt(0)
+        val nightPermRow = nightExpanded.findViewById<LinearLayout>(R.id.live_activity_rows).getChildAt(0)
+        val lightPermStatus = lightPermRow.findViewById<TextView>(R.id.live_activity_row_status).currentTextColor
+        val nightPermStatus = nightPermRow.findViewById<TextView>(R.id.live_activity_row_status).currentTextColor
+        assertEquals(lightContext.getColor(R.color.live_activity_status_permission), lightPermStatus)
+        assertEquals(nightContext.getColor(R.color.live_activity_status_permission), nightPermStatus)
+        assertNotEquals(lightPermStatus, nightPermStatus)
 
-        val lightRow = lightExpanded.findViewById<LinearLayout>(R.id.live_activity_rows).getChildAt(0)
-        val nightRow = nightExpanded.findViewById<LinearLayout>(R.id.live_activity_rows).getChildAt(0)
+        val lightRow = lightExpanded.findViewById<LinearLayout>(R.id.live_activity_rows).getChildAt(1)
+        val nightRow = nightExpanded.findViewById<LinearLayout>(R.id.live_activity_rows).getChildAt(1)
         val lightRowStatus = lightRow.findViewById<TextView>(R.id.live_activity_row_status).currentTextColor
         val nightRowStatus = nightRow.findViewById<TextView>(R.id.live_activity_row_status).currentTextColor
         assertEquals(lightContext.getColor(R.color.live_activity_status_running), lightRowStatus)
@@ -247,7 +233,6 @@ class LiveActivityNotificationTest {
         assertNotNull(notification.deleteIntent)
 
         val expanded = notification.bigContentView!!.apply(context, FrameLayout(context))
-        assertEquals(View.GONE, expanded.findViewById<View>(R.id.live_activity_permission_card).visibility)
         val rows = expanded.findViewById<LinearLayout>(R.id.live_activity_rows)
         assertEquals(2, rows.childCount)
         assertEquals("now", rows.getChildAt(0).findViewById<TextView>(R.id.live_activity_row_time).text.toString())

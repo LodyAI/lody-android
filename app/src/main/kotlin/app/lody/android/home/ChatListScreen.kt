@@ -384,6 +384,7 @@ fun ChatListScreen(
     val snackbar = remember { SnackbarHostState() }
     val notices = androidx.compose.runtime.rememberCoroutineScope()
     val notice = { text: String -> notices.launch { snackbar.showSnackbar(text) }; Unit }
+    val editLabel = stringResource(R.string.settings_agent_edit)
     val activeScheduleList = scheduleList ?: app.lody.android.schedules.rememberSchedulesState(schedules, scope)
     // The screen owns the pill's shown state so the workspace capsule can collapse with it.
     val syncShown = rememberHomeSyncShown(state.sync)
@@ -695,6 +696,12 @@ fun ChatListScreen(
         app.lody.android.schedules.ScheduleEditorScreen(
             activeScheduleList, editing.scheduleIdOrNull, effectiveSnapshot, creation,
             onClose = { scheduleEditor = null }, onNotice = notice,
+            onSaveFailed = { message ->
+                notices.launch {
+                    val answer = snackbar.showSnackbar(message, editLabel, duration = androidx.compose.material3.SnackbarDuration.Long)
+                    if (answer == androidx.compose.material3.SnackbarResult.ActionPerformed) scheduleEditor = editing
+                }
+            },
             onOpenSession = { scheduleEditor = null; onOpenSession(it) },
         )
         return@SettingsNavigator

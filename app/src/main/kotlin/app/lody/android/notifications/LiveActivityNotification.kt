@@ -20,8 +20,6 @@ internal const val LIVE_ACTIVITY_NOTIFICATION_GROUP = "lody_live_activity_group"
 internal const val LIVE_ACTIVITY_NOTIFICATION_ID = 0x4C4F4459
 
 private const val REQUEST_CODE_OPEN_BASE = 0x4C10
-private const val REQUEST_CODE_ALLOW = 0x4C02
-private const val REQUEST_CODE_REJECT = 0x4C03
 private const val REQUEST_CODE_DISMISS = 0x4C04
 
 internal interface LiveActivityPresenter {
@@ -118,14 +116,9 @@ internal fun buildLiveActivityNotification(
         state.lifecycle == ConversationActivityPolicy.ActivityLifecycle.STALE
     val visibleItems = state.items.take(ConversationActivityPolicy.MAX_VISIBLE_ITEMS)
     val featured = visibleItems.firstOrNull()
-    val permissionItem = if (isActive) {
-        visibleItems.firstOrNull { it.status == ConversationActivityPolicy.ActivityStatus.PERMISSION && !it.permissionRequestId.isNullOrBlank() }
-    } else {
-        null
-    }
 
     val collapsed = buildCollapsedRemoteViews(context, state, visibleItems, userId, nowMs)
-    val expanded = buildExpandedRemoteViews(context, state, visibleItems, permissionItem, userId, nowMs)
+    val expanded = buildExpandedRemoteViews(context, state, visibleItems, userId, nowMs)
 
     val fallbackTitle = if (isActive) {
         formatCountsSummary(context, state)
@@ -185,10 +178,8 @@ private fun buildCollapsedRemoteViews(
         views.setViewVisibility(R.id.live_activity_collapsed_status, View.VISIBLE)
         views.setViewVisibility(R.id.live_activity_collapsed_row, View.VISIBLE)
         views.setImageViewResource(R.id.live_activity_collapsed_dot, statusDotDrawable(featured.status))
-        val statusLabel = featured.permissionResponseState?.let { formatPermissionState(context, it) }
-            ?: formatStatusLabel(context, featured.status)
-        views.setTextViewText(R.id.live_activity_collapsed_status, statusLabel)
-        setRemoteTextColor(context, views, R.id.live_activity_collapsed_status, statusTextColorRes(featured))
+        views.setTextViewText(R.id.live_activity_collapsed_status, formatStatusLabel(context, featured.status))
+        setRemoteTextColor(context, views, R.id.live_activity_collapsed_status, statusTextColorRes(featured.status))
         views.setImageViewBitmap(
             R.id.live_activity_collapsed_agent,
             renderAgentBadgeBitmap(context, featured.agentLogoKind, featured.agentLogoText),
@@ -217,7 +208,6 @@ private fun buildExpandedRemoteViews(
     context: Context,
     state: ConversationActivityPolicy.LiveActivityState,
     visibleItems: List<ConversationActivityPolicy.ActivityItem>,
-    permissionItem: ConversationActivityPolicy.ActivityItem?,
     userId: String,
     nowMs: Long,
 ): RemoteViews {
@@ -225,107 +215,15 @@ private fun buildExpandedRemoteViews(
     views.setTextViewText(R.id.live_activity_expanded_summary, formatCountsSummary(context, state))
     views.removeAllViews(R.id.live_activity_rows)
 
-    if (permissionItem != null && !permissionItem.permissionRequestId.isNullOrBlank()) {
-        views.setViewVisibility(R.id.live_activity_permission_card, View.VISIBLE)
-        views.setImageViewBitmap(
-            R.id.live_activity_permission_agent,
-            renderAgentBadgeBitmap(context, permissionItem.agentLogoKind, permissionItem.agentLogoText),
-        )
-        views.setTextViewText(
-            R.id.live_activity_permission_title,
-            permissionItem.title.ifBlank { context.getString(R.string.live_activity_status_permission) },
-        )
-
-        val command = permissionItem.permissionCommand?.trim().orEmpty()
-        if (command.isNotEmpty()) {
-            views.setViewVisibility(R.id.live_activity_permission_cmd_row, View.VISIBLE)
-            views.setTextViewText(R.id.live_activity_permission_cmd, command)
-        } else {
-            views.setViewVisibility(R.id.live_activity_permission_cmd_row, View.GONE)
-        }
-
-        val responseState = permissionItem.permissionResponseState
-        val canAct = responseState == null ||
-            responseState == ConversationActivityPolicy.PermissionResponseState.FAILED ||
-            responseState == ConversationActivityPolicy.PermissionResponseState.TIMED_OUT
-        if (canAct) {
-            views.setViewVisibility(R.id.live_activity_permission_actions, View.VISIBLE)
-            views.setTextViewText(
-                R.id.live_activity_btn_reject,
-                "✕  ${context.getString(R.string.live_activity_action_reject)}",
-            )
-            views.setTextViewText(
-                R.id.live_activity_btn_allow,
-                "✓  ${context.getString(R.string.live_activity_action_allow)}",
-            )
-            views.setOnClickPendingIntent(
-                R.id.live_activity_btn_reject,
-                buildPermissionPendingIntent(
-                    context = context,
-                    requestCode = REQUEST_CODE_REJECT,
-                    activityId = state.activityId,
-                    workspaceId = state.workspaceId,
-                    sessionId = permissionItem.id,
-                    requestId = permissionItem.permissionRequestId,
-                    action = "reject",
-                    recipientUserId = userId,
-                ),
-            )
-            views.setOnClickPendingIntent(
-                R.id.live_activity_btn_allow,
-                buildPermissionPendingIntent(
-                    context = context,
-                    requestCode = REQUEST_CODE_ALLOW,
-                    activityId = state.activityId,
-                    workspaceId = state.workspaceId,
-                    sessionId = permissionItem.id,
-                    requestId = permissionItem.permissionRequestId,
-                    action = "allow",
-                    recipientUserId = userId,
-                ),
-            )
-        } else {
-            views.setViewVisibility(R.id.live_activity_permission_actions, View.GONE)
-        }
-
-        if (responseState != null) {
-            views.setViewVisibility(R.id.live_activity_permission_feedback, View.VISIBLE)
-            views.setTextViewText(R.id.live_activity_permission_feedback, formatPermissionState(context, responseState))
-            setRemoteTextColor(
-                context,
-                views,
-                R.id.live_activity_permission_feedback,
-                permissionFeedbackColorRes(responseState),
-            )
-            views.setInt(
-                R.id.live_activity_permission_feedback,
-                "setBackgroundResource",
-                permissionFeedbackBackground(responseState),
-            )
-        } else {
-            views.setViewVisibility(R.id.live_activity_permission_feedback, View.GONE)
-        }
-    } else {
-        views.setViewVisibility(R.id.live_activity_permission_card, View.GONE)
-    }
-
-    val rowItems = if (permissionItem != null) {
-        visibleItems.filter { it.id != permissionItem.id }.take(2)
-    } else {
-        visibleItems
-    }
-
-    if (rowItems.isEmpty()) {
+    if (visibleItems.isEmpty()) {
         views.setViewVisibility(R.id.live_activity_rows, View.GONE)
     } else {
         views.setViewVisibility(R.id.live_activity_rows, View.VISIBLE)
-        rowItems.forEachIndexed { index, item ->
+        visibleItems.forEachIndexed { index, item ->
             val row = RemoteViews(context.packageName, R.layout.notification_live_activity_row)
             row.setImageViewResource(R.id.live_activity_row_dot, statusDotDrawable(item.status))
-            val statusLabel = item.permissionResponseState?.let { formatPermissionState(context, it) }
-                ?: formatStatusLabel(context, item.status)
-            row.setTextViewText(R.id.live_activity_row_status, statusLabel)
-            setRemoteTextColor(context, row, R.id.live_activity_row_status, statusTextColorRes(item))
+            row.setTextViewText(R.id.live_activity_row_status, formatStatusLabel(context, item.status))
+            setRemoteTextColor(context, row, R.id.live_activity_row_status, statusTextColorRes(item.status))
             row.setImageViewBitmap(
                 R.id.live_activity_row_agent,
                 renderAgentBadgeBitmap(context, item.agentLogoKind, item.agentLogoText),
@@ -346,8 +244,7 @@ private fun buildExpandedRemoteViews(
         }
     }
 
-    val displayedCount = rowItems.size + if (permissionItem != null) 1 else 0
-    val extraCount = (state.totalCount - displayedCount).coerceAtLeast(0)
+    val extraCount = (state.totalCount - visibleItems.size).coerceAtLeast(0)
     if (extraCount > 0) {
         views.setViewVisibility(R.id.live_activity_more, View.VISIBLE)
         views.setTextViewText(R.id.live_activity_more, context.getString(R.string.live_activity_more_count, extraCount))
@@ -379,33 +276,11 @@ private fun setRemoteTextColor(
 }
 
 @ColorRes
-private fun statusTextColorRes(item: ConversationActivityPolicy.ActivityItem): Int {
-    item.permissionResponseState?.let { return permissionFeedbackColorRes(it) }
-    return when (item.status) {
-        ConversationActivityPolicy.ActivityStatus.PERMISSION -> R.color.live_activity_status_permission
-        ConversationActivityPolicy.ActivityStatus.QUESTION -> R.color.live_activity_status_question
-        ConversationActivityPolicy.ActivityStatus.RUNNING -> R.color.live_activity_status_running
-        ConversationActivityPolicy.ActivityStatus.UNREAD -> R.color.live_activity_status_unread
-    }
-}
-
-@ColorRes
-private fun permissionFeedbackColorRes(state: ConversationActivityPolicy.PermissionResponseState): Int = when (state) {
-    ConversationActivityPolicy.PermissionResponseState.SENDING -> R.color.live_activity_status_permission
-    ConversationActivityPolicy.PermissionResponseState.ALLOWED -> R.color.live_activity_status_unread
-    ConversationActivityPolicy.PermissionResponseState.REJECTED -> R.color.live_activity_status_rejected
-    ConversationActivityPolicy.PermissionResponseState.FAILED,
-    ConversationActivityPolicy.PermissionResponseState.TIMED_OUT,
-    -> R.color.live_activity_status_failed
-}
-
-private fun permissionFeedbackBackground(state: ConversationActivityPolicy.PermissionResponseState): Int = when (state) {
-    ConversationActivityPolicy.PermissionResponseState.SENDING -> R.drawable.bg_live_activity_feedback_sending
-    ConversationActivityPolicy.PermissionResponseState.ALLOWED -> R.drawable.bg_live_activity_feedback_allowed
-    ConversationActivityPolicy.PermissionResponseState.REJECTED -> R.drawable.bg_live_activity_feedback_rejected
-    ConversationActivityPolicy.PermissionResponseState.FAILED,
-    ConversationActivityPolicy.PermissionResponseState.TIMED_OUT,
-    -> R.drawable.bg_live_activity_feedback_failed
+private fun statusTextColorRes(status: ConversationActivityPolicy.ActivityStatus): Int = when (status) {
+    ConversationActivityPolicy.ActivityStatus.PERMISSION -> R.color.live_activity_status_permission
+    ConversationActivityPolicy.ActivityStatus.QUESTION -> R.color.live_activity_status_question
+    ConversationActivityPolicy.ActivityStatus.RUNNING -> R.color.live_activity_status_running
+    ConversationActivityPolicy.ActivityStatus.UNREAD -> R.color.live_activity_status_unread
 }
 
 private fun buildOpenIntent(
@@ -441,47 +316,12 @@ private fun buildOpenIntent(
     )
 }
 
-private fun buildPermissionPendingIntent(
-    context: Context,
-    requestCode: Int,
-    activityId: String,
-    workspaceId: String,
-    sessionId: String,
-    requestId: String,
-    action: String,
-    recipientUserId: String,
-): PendingIntent {
-    val intent = Intent(context, LiveActivityPermissionReceiver::class.java)
-        .setAction(ACTION_LIVE_ACTIVITY_PERMISSION)
-        .putExtra(EXTRA_ACTIVITY_ID, activityId)
-        .putExtra(EXTRA_WORKSPACE_ID, workspaceId)
-        .putExtra(EXTRA_SESSION_ID, sessionId)
-        .putExtra(EXTRA_REQUEST_ID, requestId)
-        .putExtra(EXTRA_ACTION, action)
-        .putExtra(EXTRA_RECIPIENT_USER_ID, recipientUserId)
-    return PendingIntent.getBroadcast(
-        context,
-        requestCode,
-        intent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
-}
-
 private fun formatStatusLabel(context: Context, status: ConversationActivityPolicy.ActivityStatus): String =
     when (status) {
         ConversationActivityPolicy.ActivityStatus.PERMISSION -> context.getString(R.string.live_activity_status_permission)
         ConversationActivityPolicy.ActivityStatus.QUESTION -> context.getString(R.string.live_activity_status_question)
         ConversationActivityPolicy.ActivityStatus.RUNNING -> context.getString(R.string.live_activity_status_running)
         ConversationActivityPolicy.ActivityStatus.UNREAD -> context.getString(R.string.live_activity_status_unread)
-    }
-
-private fun formatPermissionState(context: Context, state: ConversationActivityPolicy.PermissionResponseState): String =
-    when (state) {
-        ConversationActivityPolicy.PermissionResponseState.SENDING -> context.getString(R.string.live_activity_permission_sending)
-        ConversationActivityPolicy.PermissionResponseState.ALLOWED -> context.getString(R.string.live_activity_permission_allowed)
-        ConversationActivityPolicy.PermissionResponseState.REJECTED -> context.getString(R.string.live_activity_permission_rejected)
-        ConversationActivityPolicy.PermissionResponseState.FAILED -> context.getString(R.string.live_activity_permission_failed)
-        ConversationActivityPolicy.PermissionResponseState.TIMED_OUT -> context.getString(R.string.live_activity_permission_timed_out)
     }
 
 private fun formatCountsSummary(

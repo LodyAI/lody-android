@@ -20,7 +20,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -269,7 +268,8 @@ private fun OptionButton(option: PermissionOption, primary: Boolean, pending: Bo
 private fun QuestionForm(requestId: String, meta: QuestionMeta, busy: String?, submitting: Boolean, onSubmit: (Map<String, Any>) -> Unit) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    val drafts = remember(requestId) { mutableStateListOf<QuestionDraft>().apply { repeat(meta.questions.size) { add(QuestionDraft()) } } }
+    val restored = LocalFailedPermissionAnswer.current?.takeIf { it.requestId == requestId }?.drafts
+    val drafts = remember(requestId, restored) { questionDrafts(meta, restored) }
     var editing by remember(requestId) { mutableStateOf<Int?>(null) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(LodySpacing.lg)) {
         meta.questions.forEachIndexed { index, question ->
@@ -354,12 +354,13 @@ private fun QuestionAnswers(meta: QuestionMeta, answers: Map<String, List<String
 }
 
 @Composable
-internal fun permissionFailure(code: String): String = stringResource(
+internal fun permissionFailure(code: String): String = stringResource(permissionFailureRes(code))
+
+internal fun permissionFailureRes(code: String): Int =
     when (code) {
         "stale" -> R.string.chat_permission_error_stale
         "conflict" -> R.string.chat_permission_error_answered
         "invalid_option" -> R.string.chat_permission_error_option
         "invalid_answers" -> R.string.chat_permission_error_answers
         else -> R.string.chat_permission_error_send
-    },
-)
+    }

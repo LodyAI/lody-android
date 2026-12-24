@@ -228,6 +228,7 @@
     <string name="chat_composer_prompt_suggestion_apply_desc">应用建议</string>
     <string name="chat_composer_unavailable">正在连接对话…</string>
     <string name="chat_connection_connecting">正在连接</string>
+    <string name="chat_notice_sync_stopped">同步已停止 · 内容可能不是最新</string>
     <string name="chat_delivery_waiting_connection">等待连接…</string>
     <string name="chat_stop">停止</string>
     <string name="chat_stop_failed">未能停止本轮，请重试。</string>
@@ -1939,14 +1940,6 @@
     <string name="live_activity_summary_question">%1$d 个问题</string>
     <string name="live_activity_summary_running">%1$d 个运行中</string>
     <string name="live_activity_summary_unread">%1$d 条未读</string>
-    <string name="live_activity_permission_title">权限请求 · %1$s</string>
-    <string name="live_activity_permission_sending">发送中…</string>
-    <string name="live_activity_permission_allowed">已允许</string>
-    <string name="live_activity_permission_rejected">已拒绝</string>
-    <string name="live_activity_permission_failed">发送失败</string>
-    <string name="live_activity_permission_timed_out">请求超时</string>
-    <string name="live_activity_action_allow">允许</string>
-    <string name="live_activity_action_reject">拒绝</string>
     <string name="live_activity_completed_title">已完成 · %1$d 条未读</string>
     <string name="live_activity_more_count">还有 %1$d 项</string>
     <string name="e2ee_continue">继续</string>
