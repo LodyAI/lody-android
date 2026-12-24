@@ -735,4 +735,10 @@ class SessionOutboxTest {
         storage.entries[key] = """{"accountId":"account","workspaceId":"workspace","sessionId":"s1","turnId":"legacy-turn","text":"hi","at":"2026-01-01T00:00:00Z","machineId":"m1","cliType":"builtin","agentType":"claude","modelId":"stale","effort":"low","explicitChoice":false,"phase":"waiting"}"""
         assertEquals(app.lody.android.runtime.TurnRunConfig(), outbox().record(testScope, "s1")?.runConfig)
     }
+
+    @Test fun quotaFailureMapsOnlyWorkspaceLimitsAndCheckoutPending() {
+        assertNull(quotaFailure("free_session_turn_limit_reached"))
+        assertNotNull(quotaFailure("free_session_limit_reached"))
+        assertNotNull(quotaFailure("workspace_payment_required"))
+    }
 }

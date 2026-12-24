@@ -273,8 +273,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     var historyHasMore by remember(id, scope) { mutableStateOf(false) }
     var historyLoading by remember(id, scope) { mutableStateOf(false) }
-    // User turns plus queued inputs, as the free-plan quota counts them (runtime `billableTurnCount`).
-    var billableTurns by remember(id, scope) { mutableStateOf<Int?>(null) }
     // Keep raw message and entry lists out of top-level ChatScreen reads so streaming text ticks
     // only recompose the isolated transcript slot, never the 2,700-line screen, header, or glass chrome.
     val latestMessages = remember(id, scope) { java.util.concurrent.atomic.AtomicReference<List<SessionMessage>>(emptyList()) }
@@ -533,7 +531,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 usageState.value = snapshot.usage
                 historyHasMore = snapshot.historyHasMore
                 historyLoading = snapshot.historyLoading
-                billableTurns = snapshot.billableTurnCount
                 status = snapshot.status
                 liveStatus = snapshot.liveStatus
                 sendReady = snapshot.sendReady
@@ -654,27 +651,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         stringResource(quotaFailure(it.reason) ?: creationFailure(it.reason) ?: if (it.phase == "failed") R.string.create_result_rejected else R.string.create_result_unknown)
     }
     val session = context.session
-    // Web's free-plan turn quota: from turn 25 the composer says how many remain, and at 30 it
-    // closes. The plan is read once the count nears the limit (iOS `watchTier`); an unknown plan
-    // shows nothing and the runtime still refuses an over-limit send.
-    val quotaTurns = billableTurns.takeIf { sendReady }
-    val nearQuota = (quotaTurns ?: 0) >= FREE_SESSION_TURN_LIMIT - FREE_SESSION_TURN_WARNING_REMAINING
-    var planTier by remember(id, scope) { mutableStateOf<String?>(null) }
-    LaunchedEffect(scope, id, nearQuota) {
-        if (!nearQuota) return@LaunchedEffect
-        planTier = try { repository.planTier(scope) }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { null }
-    }
-    val freeQuota = planTier == "free" && nearQuota
-    val quotaLocked = freeQuota && (quotaTurns ?: 0) >= FREE_SESSION_TURN_LIMIT
-    val quotaNotice = when {
-        !freeQuota -> null
-        quotaLocked -> stringResource(R.string.chat_free_turn_limit, FREE_SESSION_TURN_LIMIT)
-        else -> (FREE_SESSION_TURN_LIMIT - (quotaTurns ?: 0)).let { pluralStringResource(R.plurals.chat_free_turns_remaining, it, it) }
-    }
     var submittingDraft by remember(id, scope) { mutableStateOf(false) }
-    val canEdit = context.session?.isTabClosed != true && context.session?.archived != true && !creationUnconfirmed && session?.cliType != null && session.agentType != null && !quotaLocked && (!isDraftTab || !context.readOnly)
+    val canEdit = context.session?.isTabClosed != true && context.session?.archived != true && !creationUnconfirmed && session?.cliType != null && session.agentType != null && (!isDraftTab || !context.readOnly)
     val outboxSending = outboxRecord?.blocksInput == true
     // The composer's run config (web's mobile run-config chip): the session's provider choices,
     // read once the conversation is live (or immediately for a local draft Tab).
@@ -2424,19 +2402,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         if (context.machineSimulator == "available" && (previewOwner?.iosSimulatorPreviewRequestId != null || iosPreview.running)) add(DevicePlatform.IOS)
         if (context.machineEmulator && (previewOwner?.androidEmulatorPreviewRequestId != null || androidPreview.running)) add(DevicePlatform.ANDROID)
     }
-    // iOS `announceQuota`: once per visit, a Free session found already at its limit explains why
-    // the composer is closed; reaching the limit while here is told by the notice alone.
-    var quotaEntry by remember(id, scope) { mutableStateOf<Boolean?>(null) }
-    var quotaAlert by remember(id, scope) { mutableStateOf(false) }
-    LaunchedEffect(freeQuota, quotaLocked) {
-        if (quotaEntry == null && freeQuota) { quotaEntry = quotaLocked; quotaAlert = quotaLocked }
-    }
-    if (quotaAlert) AlertDialog(
-        onDismissRequest = { quotaAlert = false },
-        title = { Text(stringResource(R.string.chat_free_turn_limit_title)) },
-        text = { Text(stringResource(R.string.chat_free_turn_limit_body, FREE_SESSION_TURN_LIMIT)) },
-        confirmButton = { TextButton(onClick = { quotaAlert = false }) { Text(stringResource(R.string.preview_ok)) } },
-    )
     if (simulatorUpgrade) AlertDialog(
         onDismissRequest = { simulatorUpgrade = false },
         text = { Text(stringResource(R.string.preview_ios_upgrade, context.machineName)) },
@@ -2925,12 +2890,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 val displayEffort = resolvedConfig.chipEffortLabel
                                 val displayModeId = resolvedConfig.mode.valueOrNull
                                 val displayModeLabel = resolvedConfig.mode.labelOrNull
-                                if (quotaNotice != null) Text(
-                                    quotaNotice,
-                                    style = LodyTheme.typography.footnote,
-                                    color = LodyTheme.colors.textSecondary,
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.xs).testTag("session-free-turn-notice"),
-                                )
                                 if (queueRows.isNotEmpty()) {
                                     ChatQueueSheet(
                                         items = queueRows,
@@ -2964,7 +2923,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     referencePresentation = mentions.presentation(LodyTheme.colors.accentOnSubtle, LodyTheme.colors.accentSubtle),
                                     enabled = canEdit,
                                     sending = outboxSending,
-                                    quotaLocked = quotaLocked,
                                     agentCliType = turnSession?.cliType,
                                     agentType = turnSession?.agentType,
                                     onRevertSwitch = if (staged == null) null else ({ composerConfig = composerConfig.onAgentSwitched() }),
@@ -3424,13 +3382,8 @@ internal fun sessionAgentPickerOptions(
     ) + onlineOptions
 }
 
-/** Web's free-plan limits (`@lody/shared` billing): 30 user turns per session, noticed from 5 left. */
-internal const val FREE_SESSION_TURN_LIMIT = 30
-internal const val FREE_SESSION_TURN_WARNING_REMAINING = 5
-
 /** Copy for the runtime's billing refusals; nothing was written for any of them. */
 internal fun quotaFailure(reason: String?): Int? = when (reason) {
-    "free_session_turn_limit_reached" -> R.string.chat_free_turn_limit_reached
     "free_session_limit_reached" -> R.string.create_free_session_limit_reached
     "workspace_payment_required" -> R.string.chat_workspace_payment_required
     else -> null
@@ -4418,8 +4371,6 @@ internal fun ChatComposer(
     onRemoveQuote: (String) -> Unit = {},
     usage: app.lody.android.runtime.SessionUsage? = null,
     usageProvider: (() -> app.lody.android.runtime.SessionUsage?)? = null,
-    /** The Free session reached its turn limit, so the closed composer says so instead of "connecting". */
-    quotaLocked: Boolean = false,
     sending: Boolean = false,
     queueEdit: QueueEditState? = null,
     queueDeleteEnabled: Boolean = false,
@@ -4437,7 +4388,6 @@ internal fun ChatComposer(
     // Web: "Work with <assistant>" — the Agent Role when one is, else the conversation's agent.
     val workWith = roleName ?: agentName
     val placeholder = when {
-        quotaLocked -> stringResource(R.string.chat_composer_quota_closed)
         !enabled -> stringResource(R.string.chat_composer_unavailable)
         workWith.isNullOrEmpty() -> stringResource(R.string.chat_composer_placeholder)
         else -> stringResource(R.string.create_composer_placeholder_agent, workWith)

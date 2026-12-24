@@ -221,16 +221,8 @@
     <string name="chat_attach_failed">附件上傳失敗，訊息未傳送。</string>
     <string name="chat_attach_unreadable">部分附件無法讀取。</string>
     <string name="chat_attach_too_large">檔案大小不得超過 %1$d MB：%2$s</string>
-    <plurals name="chat_free_turns_remaining">
-        <item quantity="other">免費工作階段 · 還可傳送 %d 則訊息。</item>
-    </plurals>
-    <string name="chat_free_turn_limit">免費工作階段 · 已達 %d 則訊息上限。</string>
-    <string name="chat_free_turn_limit_reached">此免費工作階段已達 30 輪使用者對話上限。訊息未傳送，草稿已儲存。</string>
     <string name="create_free_session_limit_reached">此免費工作區已達 200 個工作階段上限，未建立新工作階段。</string>
     <string name="chat_workspace_payment_required">請先完成此工作區設定，再建立工作階段或傳送訊息。</string>
-    <string name="chat_free_turn_limit_title">免費工作階段已達上限</string>
-    <string name="chat_free_turn_limit_body">此免費工作階段已達 %d 則訊息上限，輸入欄已關閉。</string>
-    <string name="chat_composer_quota_closed">已達訊息上限</string>
     <string name="create_search_branches">搜尋分支</string>
     <string name="create_more_branches">更多分支…</string>
     <string name="create_branch_local">本機</string>

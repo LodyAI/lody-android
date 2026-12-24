@@ -221,16 +221,8 @@
     <string name="chat_attach_failed">첨부파일을 업로드하지 못했습니다. 메시지가 전송되지 않았습니다.</string>
     <string name="chat_attach_unreadable">일부 첨부 파일을 읽을 수 없습니다.</string>
     <string name="chat_attach_too_large">파일 크기는 %1$d MB 이하여야 합니다: %2$s</string>
-    <plurals name="chat_free_turns_remaining">
-        <item quantity="other">무료 세션 · 메시지 %d개 남음</item>
-    </plurals>
-    <string name="chat_free_turn_limit">무료 세션 · 메시지 %d개 한도에 도달했습니다.</string>
-    <string name="chat_free_turn_limit_reached">이 무료 세션이 사용자 턴 30회 한도에 도달했습니다. 메시지는 전송되지 않았으며 초안은 저장되었습니다.</string>
     <string name="create_free_session_limit_reached">이 무료 워크스페이스가 세션 200개 한도에 도달했습니다. 새 세션이 생성되지 않았습니다.</string>
     <string name="chat_workspace_payment_required">세션을 생성하거나 전송하기 전에 이 워크스페이스 설정을 완료하세요.</string>
-    <string name="chat_free_turn_limit_title">무료 세션 한도</string>
-    <string name="chat_free_turn_limit_body">이 무료 세션이 메시지 %d개 한도에 도달하여 메시지 입력란이 닫혔습니다.</string>
-    <string name="chat_composer_quota_closed">메시지 한도 도달</string>
     <string name="create_search_branches">브랜치 검색</string>
     <string name="create_more_branches">브랜치 더 보기…</string>
     <string name="create_branch_local">로컬</string>

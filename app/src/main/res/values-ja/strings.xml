@@ -221,16 +221,8 @@
     <string name="chat_attach_failed">添付ファイルをアップロードできませんでした。メッセージは送信されませんでした。</string>
     <string name="chat_attach_unreadable">一部の添付ファイルを読み取れませんでした。</string>
     <string name="chat_attach_too_large">ファイルサイズは %1$d MB 以下にしてください: %2$s</string>
-    <plurals name="chat_free_turns_remaining">
-        <item quantity="other">フリーセッション · 残り %d 件のメッセージ</item>
-    </plurals>
-    <string name="chat_free_turn_limit">フリーセッション · メッセージ上限（%d件）に達しました。</string>
-    <string name="chat_free_turn_limit_reached">このフリーセッションは30ターンの上限に達しました。メッセージは送信されませんでしたが、下書きは保存されています。</string>
     <string name="create_free_session_limit_reached">このフリーワークスペースは200セッションの上限に達しました。新しいセッションは作成されませんでした。</string>
     <string name="chat_workspace_payment_required">セッションを作成または送信する前に、このワークスペースの設定を完了してください。</string>
-    <string name="chat_free_turn_limit_title">フリーセッションの上限</string>
-    <string name="chat_free_turn_limit_body">このフリーセッションは %d 件のメッセージ上限に達したため、入力欄は閉じられました。</string>
-    <string name="chat_composer_quota_closed">メッセージ上限に達しました</string>
     <string name="create_search_branches">ブランチを検索</string>
     <string name="create_more_branches">他のブランチ…</string>
     <string name="create_branch_local">ローカル</string>

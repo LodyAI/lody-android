@@ -377,3 +377,16 @@ test('projectRows excludes deleted and non-standalone local projects',async()=>{
  ],'meta');
  assert.deepEqual(legacyMeta.projects.map(p=>p.id),['m4:local:keep']);
 });
+test('vendored billing allows Free sessions at 30 and >30 turns while preserving 200-session and checkout_pending gates',async()=>{
+ const {build}=await import('esbuild');
+ const bundle=await build({entryPoints:[new URL('../vendor/cloud-runtime/src/runtime/billing.ts',import.meta.url).pathname],bundle:true,format:'esm',platform:'node',write:false});
+ const billing=await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+ const free={effectivePlanTier:'free',checkoutPending:false};
+ assert.equal(billing.quotaReason('turn',free,29),undefined);
+ assert.equal(billing.quotaReason('turn',free,30),undefined);
+ assert.equal(billing.quotaReason('turn',free,31),undefined);
+ assert.equal(billing.quotaReason('turn',free,50),undefined);
+ assert.equal(billing.quotaReason('turn',{effectivePlanTier:'free',checkoutPending:true},0),'workspace_payment_required');
+ assert.equal(billing.quotaReason('session',free,199),undefined);
+ assert.equal(billing.quotaReason('session',free,200),'free_session_limit_reached');
+});

@@ -161,8 +161,8 @@ export function createCommands(runtime, sendTurn, identity, machineRpc) {
    }
    return runtime.mentionCatalog({workspaceId:scope.workspaceId,userId:scope.userId,category,...fields});
   },
-  // iOS `turnQuota`: whether the free-plan turn quota still admits a turn, checked before native
-  // uploads attachments that a refused send would waste. A read; the send checks again.
+  // iOS `turnQuota`: whether billing admission (e.g. checkout_pending) allows a turn, checked
+  // before native uploads attachments that a refused send would waste. A read; the send checks again.
   async turnQuota(sessionId,entitlement) {
    if(typeof sessionId!=='string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(sessionId))throw Error('invalid_request');
    const result=await runtime.checkTurnQuota({sessionId,billingEntitlement:billingEntitlement(entitlement)});

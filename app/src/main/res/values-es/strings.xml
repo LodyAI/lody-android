@@ -223,18 +223,8 @@
     <string name="chat_attach_failed">No se pudieron subir los archivos adjuntos. No se envió el mensaje.</string>
     <string name="chat_attach_unreadable">No se pudieron leer algunos archivos adjuntos.</string>
     <string name="chat_attach_too_large">Los archivos deben ser de %1$d MB o menos: %2$s</string>
-    <plurals name="chat_free_turns_remaining">
-        <item quantity="one">Sesión gratuita · Queda %d mensaje.</item>
-        <item quantity="many">Sesión gratuita · Quedan %d mensajes.</item>
-        <item quantity="other">Sesión gratuita · Quedan %d mensajes.</item>
-    </plurals>
-    <string name="chat_free_turn_limit">Sesión gratuita · Límite de %d mensajes alcanzado.</string>
-    <string name="chat_free_turn_limit_reached">Esta sesión gratuita alcanzó los 30 turnos de usuario. No se envió el mensaje; tu borrador está guardado.</string>
     <string name="create_free_session_limit_reached">Este espacio de trabajo gratuito alcanzó las 200 sesiones. No se creó la nueva sesión.</string>
     <string name="chat_workspace_payment_required">Termina de configurar este espacio de trabajo antes de crear o enviar sesiones.</string>
-    <string name="chat_free_turn_limit_title">Límite de sesión gratuita</string>
-    <string name="chat_free_turn_limit_body">Esta sesión gratuita alcanzó los %d mensajes, por lo que el campo de mensaje está cerrado.</string>
-    <string name="chat_composer_quota_closed">Límite de mensajes alcanzado</string>
     <string name="create_search_branches">Buscar ramas</string>
     <string name="create_more_branches">Más ramas…</string>
     <string name="create_branch_local">local</string>

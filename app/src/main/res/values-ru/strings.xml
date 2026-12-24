@@ -224,19 +224,8 @@
     <string name="chat_attach_failed">Не удалось загрузить вложения. Сообщение не отправлено.</string>
     <string name="chat_attach_unreadable">Не удалось прочитать некоторые вложения.</string>
     <string name="chat_attach_too_large">Размер файлов не должен превышать %1$d МБ: %2$s</string>
-    <plurals name="chat_free_turns_remaining">
-        <item quantity="few">Бесплатная сессия · осталось %d сообщения.</item>
-        <item quantity="many">Бесплатная сессия · осталось %d сообщений.</item>
-        <item quantity="one">Бесплатная сессия · осталось %d сообщение.</item>
-        <item quantity="other">Бесплатная сессия · осталось %d сообщения.</item>
-    </plurals>
-    <string name="chat_free_turn_limit">Бесплатная сессия · достигнут лимит сообщений (%d).</string>
-    <string name="chat_free_turn_limit_reached">В этой бесплатной сессии достигнут лимит в 30 запросов. Сообщение не отправлено; черновик сохранён.</string>
     <string name="create_free_session_limit_reached">В этом бесплатном рабочем пространстве достигнут лимит в 200 сессий. Новая сессия не создана.</string>
     <string name="chat_workspace_payment_required">Завершите настройку этого рабочего пространства перед созданием сессий и отправкой сообщений.</string>
-    <string name="chat_free_turn_limit_title">Лимит бесплатной сессии</string>
-    <string name="chat_free_turn_limit_body">В этой бесплатной сессии достигнут лимит сообщений (%d), поэтому поле ввода закрыто.</string>
-    <string name="chat_composer_quota_closed">Достигнут лимит сообщений</string>
     <string name="create_search_branches">Поиск веток</string>
     <string name="create_more_branches">Ещё ветки…</string>
     <string name="create_branch_local">локальная</string>

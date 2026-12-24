@@ -223,18 +223,8 @@
     <string name="chat_attach_failed">Impossible d’envoyer les pièces jointes. Le message n’a pas été envoyé.</string>
     <string name="chat_attach_unreadable">Impossible de lire certaines pièces jointes.</string>
     <string name="chat_attach_too_large">Les fichiers doivent faire %1$d Mo ou moins : %2$s</string>
-    <plurals name="chat_free_turns_remaining">
-        <item quantity="one">Session gratuite · %d message restant.</item>
-        <item quantity="many">Session gratuite · %d messages restants.</item>
-        <item quantity="other">Session gratuite · %d messages restants.</item>
-    </plurals>
-    <string name="chat_free_turn_limit">Session gratuite · Limite de %d messages atteinte.</string>
-    <string name="chat_free_turn_limit_reached">Cette session gratuite a atteint 30 tours utilisateur. Le message n’a pas été envoyé ; votre brouillon est enregistré.</string>
     <string name="create_free_session_limit_reached">Cet espace de travail gratuit a atteint 200 sessions. La nouvelle session n’a pas été créée.</string>
     <string name="chat_workspace_payment_required">Terminez la configuration de cet espace de travail avant de créer ou d’envoyer des sessions.</string>
-    <string name="chat_free_turn_limit_title">Limite de la session gratuite</string>
-    <string name="chat_free_turn_limit_body">Cette session gratuite a atteint %d messages, le champ de saisie est donc fermé.</string>
-    <string name="chat_composer_quota_closed">Limite de messages atteinte</string>
     <string name="create_search_branches">Rechercher des branches</string>
     <string name="create_more_branches">Plus de branches…</string>
     <string name="create_branch_local">locale</string>

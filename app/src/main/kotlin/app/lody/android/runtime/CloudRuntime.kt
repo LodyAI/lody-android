@@ -118,9 +118,9 @@ sealed interface RuntimeCommand {
     /** A session alone, whose first turn the outbox sends as an ordinary [SendText] (iOS `createSession`). */
     data class CreateSession(val request: CreateRequest, val billing: org.json.JSONObject? = null) : RuntimeCommand
     data class SendText(val request: SendTextRequest, val billing: org.json.JSONObject? = null) : RuntimeCommand
-    /** The workspace's plan tier (`free` / `plus` / `enterprise`) for the free-turn notice; null when unknown. Read only. */
+    /** The workspace's plan tier (`free` / `plus` / `enterprise`); null when unknown. Read only. */
     data object WorkspacePlan : RuntimeCommand
-    /** The free-plan turn quota alone (upstream `checkTurnQuota`), before attachments upload; answers [RuntimeResult.Sent]. Read only. */
+    /** Turn-send billing admission (upstream `checkTurnQuota`), before attachments upload; answers [RuntimeResult.Sent]. Read only. */
     data class TurnQuota(val sessionId: String, val billing: org.json.JSONObject? = null) : RuntimeCommand
     data class WatchSession(val id: String, val historyStart: Int? = null, val historyAnchorId: String? = null) : RuntimeCommand
     data class EnsureSession(val id: String) : RuntimeCommand
