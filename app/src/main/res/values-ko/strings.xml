@@ -1917,14 +1917,6 @@
     <string name="live_activity_summary_question">질문 %1$d건</string>
     <string name="live_activity_summary_running">실행 중 %1$d건</string>
     <string name="live_activity_summary_unread">안 읽음 %1$d건</string>
-    <string name="live_activity_permission_title">권한 요청 · %1$s</string>
-    <string name="live_activity_permission_sending">전송 중…</string>
-    <string name="live_activity_permission_allowed">허용됨</string>
-    <string name="live_activity_permission_rejected">거부됨</string>
-    <string name="live_activity_permission_failed">요청 실패</string>
-    <string name="live_activity_permission_timed_out">시간 초과</string>
-    <string name="live_activity_action_allow">허용</string>
-    <string name="live_activity_action_reject">거부</string>
     <string name="live_activity_completed_title">완료 · 안 읽음 %1$d건</string>
     <string name="live_activity_more_count">외 %1$d개</string>
     <string name="e2ee_continue">계속</string>

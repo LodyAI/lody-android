@@ -2031,14 +2031,6 @@
     <string name="live_activity_summary_question">Вопросов: %1$d</string>
     <string name="live_activity_summary_running">Активных: %1$d</string>
     <string name="live_activity_summary_unread">Непрочитанных: %1$d</string>
-    <string name="live_activity_permission_title">Разрешение · %1$s</string>
-    <string name="live_activity_permission_sending">Отправка…</string>
-    <string name="live_activity_permission_allowed">Разрешено</string>
-    <string name="live_activity_permission_rejected">Отклонено</string>
-    <string name="live_activity_permission_failed">Ошибка запроса</string>
-    <string name="live_activity_permission_timed_out">Время ожидания истекло</string>
-    <string name="live_activity_action_allow">Разрешить</string>
-    <string name="live_activity_action_reject">Отклонить</string>
     <string name="live_activity_completed_title">Завершено · непрочитанных: %1$d</string>
     <string name="live_activity_more_count">Ещё %1$d</string>
     <string name="e2ee_continue">Продолжить</string>

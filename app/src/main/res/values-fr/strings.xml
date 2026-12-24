@@ -1992,14 +1992,6 @@
     <string name="live_activity_summary_question">%1$d question</string>
     <string name="live_activity_summary_running">%1$d en cours</string>
     <string name="live_activity_summary_unread">%1$d non lu</string>
-    <string name="live_activity_permission_title">Autorisation · %1$s</string>
-    <string name="live_activity_permission_sending">Envoi…</string>
-    <string name="live_activity_permission_allowed">Autorisé</string>
-    <string name="live_activity_permission_rejected">Refusé</string>
-    <string name="live_activity_permission_failed">Échec de la demande</string>
-    <string name="live_activity_permission_timed_out">Délai dépassé</string>
-    <string name="live_activity_action_allow">Autoriser</string>
-    <string name="live_activity_action_reject">Refuser</string>
     <string name="live_activity_completed_title">Terminées · %1$d non lu</string>
     <string name="live_activity_more_count">+%1$d de plus</string>
     <string name="e2ee_continue">Continuer</string>

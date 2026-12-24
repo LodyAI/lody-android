@@ -229,14 +229,12 @@ channel handles direct FCM background alerts; foreground delivery uses the nativ
 service. The silent `lody_live_activity` channel (`IMPORTANCE_DEFAULT`, sound and
 vibration disabled) renders a custom light/dark `RemoteViews` Live Activity card matching
 iOS `LodyLiveActivityWidget` (Lody jellyfish header, glowing status dots, Agent
-badges, per-row conversation deep links, compact relative timestamps, inline Allow /
-Reject permission buttons, and swipeable completed summaries). Live Activities
-reconcile from the active plaintext workspace catalog while the app is foregrounded,
-accept direct FCM `data`-only messages (`type: "live_activity"`, `version: "1"`) in
-foreground/background/killed states after verifying `recipientUserId` and
-`WorkspaceModePins` (E2EE workspaces fail closed), and post one-tap permission
-responses to `/api/live-activity/permission-response` with the BetterAuth Bearer
-session token. Settings › Preferences includes a Live Activities toggle (enabled by
+badges, per-row conversation deep links, compact relative timestamps, and swipeable
+completed summaries). Live Activities reconcile from the active plaintext workspace
+catalog while the app is foregrounded, and accept direct FCM `data`-only messages
+(`type: "live_activity"`, `version: "1"`) in foreground/background/killed states after
+verifying `recipientUserId` and `WorkspaceModePins` (E2EE workspaces fail closed).
+Settings › Preferences includes a Live Activities toggle (enabled by
 default). The backend FCM v1 alert payload contains both `notification: {title, body}` and
 `data` (including `route` and raw `recipientUserId`), plus Android
 priority `high`, TTL `300s`, channel ID `lody` and an event-derived notification
