@@ -1400,5 +1400,21 @@
       "src/runtime/upstream-roost.js"
     ],
     "note": "Upgrades the bundled @loro-dev/roost to 0.5.0, which reads wire v1 and v2 and writes v2 (LodyAI/Lody#5069), and recovers turns 0.4.0 skipped (LodyAI/Lody#5089). The Roost browser module, its types and its license are verbatim; the other files change only the version they name. The module also accepts an optional webSocketFactory, which Android leaves unset because its network document already routes WebSocket. A stream with progress saved by 0.4.0 is read once more from its start."
+  },
+  "sessionBootstrapLimitIsolation": {
+    "repository": "LodyAI/lody-ios",
+    "commits": [
+      "748213c5e5809c15ac41a45ad0e3094dca79c404",
+      "d80bd94b861ad960b2c5687852f4ea0769902b86"
+    ],
+    "files": [
+      "src/runtime/workspace-repo-errors.ts",
+      "src/runtime/native-sqlite-repo-store.ts",
+      "src/runtime/workspace-repo.ts",
+      "src/runtime/session.ts",
+      "src/runtime/session-prefetch.ts",
+      "src/runtime/index.ts"
+    ],
+    "note": "Mirrors LodyAI/lody-ios#496 and LodyAI/lody-ios#500: isolates oversized or non-retryable Loro session bootstrap failures to single-session overflow without retrying or falling back to HTTP, preserves SessionLimitError across StreamsTransportAdapter codec throws, and adds the localStorage sessionPrefetch crash guard and foreground resume debounce. workspace-repo-errors.ts, native-sqlite-repo-store.ts, session.ts, and session-prefetch.ts match verbatim; workspace-repo.ts and index.ts mirror only the session-limit and prefetch changes while preserving Android's existing routing. Dependencies and licenses are unchanged."
   }
 }

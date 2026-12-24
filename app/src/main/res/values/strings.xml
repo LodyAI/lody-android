@@ -229,6 +229,7 @@
     <string name="chat_composer_prompt_suggestion_apply_desc">Apply prompt suggestion</string>
     <string name="chat_composer_unavailable">Waiting for the conversation to connect…</string>
     <string name="chat_connection_connecting">Connecting</string>
+    <string name="chat_notice_sync_stopped">Sync stopped · This may be out of date</string>
     <string name="chat_delivery_waiting_connection">Waiting for connection…</string>
     <string name="chat_stop">Stop</string>
     <string name="chat_stop_failed">Couldn’t stop the turn. Try again.</string>

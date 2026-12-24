@@ -32,6 +32,7 @@ import {
 } from './upstream-roost.js';
 import {
   createLocalStorageHighWaterStore,
+  createLocalStoragePrefetchCrashGuard,
   createSessionPrefetchCoordinator,
   MOBILE_SESSION_PREFETCH_POLICY,
   type SessionPrefetchCoordinator,
@@ -52,6 +53,10 @@ import {
   WorkspaceRepoStorageError,
   type WorkspaceRepoSession,
 } from './workspace-repo.ts';
+import {
+  isNonRetryableRepoInternalError,
+  isSessionLimitError,
+} from './workspace-repo-errors.ts';
 import {
   bindMetaClient,
   bumpFlockGeneration,
@@ -2352,6 +2357,12 @@ async function prefetchSessionOnce(
     });
     if (signal.aborted || !isCurrent()) return 'skipped';
     if (result.ok) return 'synced';
+    if (
+      isSessionLimitError(result.error) ||
+      isNonRetryableRepoInternalError(result.error)
+    ) {
+      return 'skipped';
+    }
     if (isStreamNotFoundError(result.error)) return 'not_found';
     if (isWorkspaceRepoStorageError(result.error)) {
       enterWorkspaceRepoCooldown();
@@ -2359,6 +2370,12 @@ async function prefetchSessionOnce(
     return 'failed';
   } catch (error) {
     if (signal.aborted || !isCurrent()) return 'skipped';
+    if (
+      isSessionLimitError(error) ||
+      isNonRetryableRepoInternalError(error)
+    ) {
+      return 'skipped';
+    }
     if (isStreamNotFoundError(error)) return 'not_found';
     if (isWorkspaceRepoStorageError(error)) {
       enterWorkspaceRepoCooldown();
@@ -2386,6 +2403,7 @@ function ensureSessionPrefetch(): SessionPrefetchCoordinator | undefined {
     prefetch: (sessionId, _lastMessageAt, signal) =>
       prefetchSessionOnce(accountId, workspaceId, sessionId, signal),
     highWaterStore: createLocalStorageHighWaterStore(accountId, workspaceId),
+    crashGuard: createLocalStoragePrefetchCrashGuard(accountId, workspaceId),
     onOutcome: (_sessionId, outcome) => {
       if (outcome === 'skipped') return;
       channel.emit('diagnostic', {

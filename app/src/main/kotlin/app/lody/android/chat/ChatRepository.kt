@@ -73,7 +73,7 @@ class ChatRepository(
     }
 
     internal fun recordPreview(scope: RuntimeScope, snapshot: SessionSnapshot) {
-        if (!snapshot.readable && snapshot.messages.isEmpty()) return
+        if (snapshot.overflow || (!snapshot.readable && snapshot.messages.isEmpty())) return
         synchronized(previewCacheLock) {
             previewCache.entries.removeIf { it.key.first != scope }
             previewCache[scope to snapshot.id] = snapshot
@@ -110,10 +110,12 @@ class ChatRepository(
                 reserved = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                val faultCode = (error as? RuntimeException)?.fault?.code
+                val limit = faultCode == "session_limit" || faultCode == "runtime_command_failed:session_limit"
                 // Fall back to any cached snapshot or empty state when offline/unavailable.
                 if (cachedPreview(scope, id) == null) {
-                    send(SessionSnapshot(id, "offline", emptyList()))
+                    send(SessionSnapshot(id, "offline", emptyList(), sendReady = false, controlReady = false, overflow = limit))
                 }
             }
             awaitCancellation()
@@ -504,6 +506,12 @@ class ChatRepository(
             send(latest)
         }
 
+        suspend fun stopWithOverflow() {
+            latest = latest.copy(status = "offline", overflow = true, sendReady = false, controlReady = false, historySync = null)
+            recordStatusChange("offline")
+            send(latest)
+        }
+
         suspend fun watchWithBackoff() {
             var startupRetries = 0
             while (currentCoroutineContext().isActive) {
@@ -515,6 +523,10 @@ class ChatRepository(
                     throw cancelled
                 } catch (error: Exception) {
                     val faultCode = (error as? RuntimeException)?.fault?.code
+                    if (faultCode == "session_limit" || faultCode == "runtime_command_failed:session_limit") {
+                        stopWithOverflow()
+                        return
+                    }
                     val transientStartup = faultCode in setOf(
                         "runtime_not_ready",
                         "runtime_command_failed:not_connected",
@@ -556,7 +568,7 @@ class ChatRepository(
                     if (event.snapshot.status == "live") {
                         reconnectAttempt = 0
                         immediateReconnectOnForeground = false
-                    } else if (autoReconnect && event.snapshot.status in ChatDisconnectedStatuses) {
+                    } else if (autoReconnect && !event.snapshot.overflow && event.snapshot.status in ChatDisconnectedStatuses) {
                         rewatchRequests.trySend(Unit)
                     }
                     send(latest)
@@ -605,10 +617,10 @@ class ChatRepository(
                     watchWithBackoff()
                     if (!autoReconnect) awaitCancellation()
                     for (request in rewatchRequests) {
-                        if (latest.status !in ChatDisconnectedStatuses) continue
+                        if (latest.overflow || latest.status !in ChatDisconnectedStatuses) continue
                         val wait = ReadBackoffPolicy.Connection.delayMs(reconnectAttempt) ?: 30_000L
                         sleep(wait)
-                        if (latest.status !in ChatDisconnectedStatuses) continue
+                        if (latest.overflow || latest.status !in ChatDisconnectedStatuses) continue
                         reconnectAttempt++
                         watchWithBackoff()
                     }
@@ -628,8 +640,8 @@ class ChatRepository(
     }
 }
 
-val SessionSnapshot.readable: Boolean get() = status == "live" || controlReady
+val SessionSnapshot.readable: Boolean get() = !overflow && (status == "live" || controlReady)
 
 fun SessionSnapshot.shown(readable: SessionSnapshot?): SessionSnapshot =
     if (this.readable || readable == null || readable.id != id) this
-    else readable.copy(status = status, sendReady = false, controlReady = false, liveStatus = liveStatus)
+    else readable.copy(status = status, overflow = overflow, sendReady = false, controlReady = false, liveStatus = liveStatus)

@@ -211,6 +211,7 @@
     <string name="chat_composer_prompt_suggestion_apply_desc">Применить предложенный промпт</string>
     <string name="chat_composer_unavailable">Ожидание подключения к диалогу…</string>
     <string name="chat_connection_connecting">Подключение</string>
+    <string name="chat_notice_sync_stopped">Синхронизация остановлена · Данные могут быть устаревшими</string>
     <string name="chat_delivery_waiting_connection">Ожидание подключения…</string>
     <string name="chat_stop">Стоп</string>
     <string name="chat_stop_failed">Не удалось остановить выполнение. Попробуйте ещё раз.</string>

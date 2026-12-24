@@ -210,6 +210,7 @@
     <string name="chat_composer_prompt_suggestion_apply_desc">Aplicar sugerencia de prompt</string>
     <string name="chat_composer_unavailable">Esperando a que la conversación se conecte…</string>
     <string name="chat_connection_connecting">Conectando</string>
+    <string name="chat_notice_sync_stopped">Sincronización detenida · Esto podría estar desactualizado</string>
     <string name="chat_delivery_waiting_connection">Esperando conexión…</string>
     <string name="chat_stop">Detener</string>
     <string name="chat_stop_failed">No se pudo detener el turno. Inténtalo de nuevo.</string>

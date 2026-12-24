@@ -33,6 +33,8 @@ class RuntimeHealthTest {
         assertFalse(health.allowRestart(3))
         assertTrue(health.allowRestart(60_000))
         assertFalse(health.allowRestart(60_000))
+        health.resetRestarts()
+        assertTrue(health.allowRestart(60_001))
     }
 
     @Test fun needsPingSkipsRecentTrafficAndResumesAfterInterval() {

@@ -208,6 +208,7 @@
     <string name="chat_composer_prompt_suggestion_apply_desc">プロンプトの提案を適用</string>
     <string name="chat_composer_unavailable">会話の接続を待機中…</string>
     <string name="chat_connection_connecting">接続中</string>
+    <string name="chat_notice_sync_stopped">同期が停止しました・内容が最新でない可能性があります</string>
     <string name="chat_delivery_waiting_connection">接続を待機中…</string>
     <string name="chat_stop">停止</string>
     <string name="chat_stop_failed">ターンを停止できませんでした。もう一度お試しください。</string>

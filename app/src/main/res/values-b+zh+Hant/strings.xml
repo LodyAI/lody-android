@@ -208,6 +208,7 @@
     <string name="chat_composer_prompt_suggestion_apply_desc">套用提示詞建議</string>
     <string name="chat_composer_unavailable">正在等待對話連線…</string>
     <string name="chat_connection_connecting">連線中</string>
+    <string name="chat_notice_sync_stopped">同步已停止 · 內容可能不是最新</string>
     <string name="chat_delivery_waiting_connection">等待連線…</string>
     <string name="chat_stop">停止</string>
     <string name="chat_stop_failed">無法停止這一輪，請再試一次。</string>

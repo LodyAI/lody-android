@@ -256,12 +256,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     initialFindQuery: String = "",
 ) {
     var status by remember(id, scope) { mutableStateOf("syncing") }
+    var syncOverflow by remember(id, scope) { mutableStateOf(false) }
     var liveStatus by remember(id, scope) { mutableStateOf<app.lody.android.runtime.LiveSessionStatus?>(null) }
     var sendReady by remember(id, scope) { mutableStateOf(false) }
     var controlReady by remember(id, scope) { mutableStateOf(false) }
     var connectingShown by remember(id, scope) { mutableStateOf(false) }
-    LaunchedEffect(scope, id, status) {
-        if (status == "live") {
+    LaunchedEffect(scope, id, status, syncOverflow) {
+        if (syncOverflow || status == "live") {
             connectingShown = false
         } else if (status in ChatDisconnectedStatuses) {
             connectingShown = true
@@ -532,6 +533,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 historyHasMore = snapshot.historyHasMore
                 historyLoading = snapshot.historyLoading
                 status = snapshot.status
+                syncOverflow = snapshot.overflow
                 liveStatus = snapshot.liveStatus
                 sendReady = snapshot.sendReady
                 controlReady = snapshot.controlReady
@@ -652,7 +654,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     val session = context.session
     var submittingDraft by remember(id, scope) { mutableStateOf(false) }
-    val canEdit = context.session?.isTabClosed != true && context.session?.archived != true && !creationUnconfirmed && session?.cliType != null && session.agentType != null && (!isDraftTab || !context.readOnly)
+    val canEdit = context.session?.isTabClosed != true && context.session?.archived != true && !syncOverflow && !creationUnconfirmed && session?.cliType != null && session.agentType != null && (!isDraftTab || !context.readOnly)
     val outboxSending = outboxRecord?.blocksInput == true
     // The composer's run config (web's mobile run-config chip): the session's provider choices,
     // read once the conversation is live (or immediately for a local draft Tab).
@@ -2786,7 +2788,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     }
                 }
             }
-            val connectionSlot = chatConnectionOverlaySlot(closedOrDraft, status, connectingShown)
+            val connectionSlot = chatConnectionOverlaySlot(closedOrDraft, status, connectingShown, overflow = syncOverflow)
             val canShowScrollToLatest = context.session?.isTabClosed != true && (loadedShareEntryIds.isNotEmpty() || pendingEntries.isNotEmpty())
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                 ScopedTranscriptBottomOverlay(
@@ -2895,6 +2897,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 val displayEffort = resolvedConfig.chipEffortLabel
                                 val displayModeId = resolvedConfig.mode.valueOrNull
                                 val displayModeLabel = resolvedConfig.mode.labelOrNull
+                                if (syncOverflow) Text(
+                                    stringResource(R.string.chat_notice_sync_stopped),
+                                    style = LodyTheme.typography.footnote,
+                                    color = LodyTheme.colors.textSecondary,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.xs).testTag("session-sync-stopped-notice"),
+                                )
                                 if (queueRows.isNotEmpty()) {
                                     ChatQueueSheet(
                                         items = queueRows,
@@ -2940,7 +2948,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     plan = resolvedConfig.planOn == true,
                                     fast = resolvedConfig.fastOn == true,
                                     onRunConfig = if (session != null) ({ runConfig = true }) else null,
-                                    stoppable = runningTurn != null && controlReady,
+                                    stoppable = runningTurn != null && controlReady && !syncOverflow,
                                     stopping = stopping,
                                     attachments = attachments,
                                     onPickPhotos = {
@@ -3444,8 +3452,9 @@ internal fun chatConnectionOverlaySlot(
     closedOrDraft: Boolean,
     status: String,
     connectingShown: Boolean,
+    overflow: Boolean = false,
 ): String? = when {
-    closedOrDraft -> null
+    closedOrDraft || overflow -> null
     status == "live" -> null
     status in ChatDisconnectedStatuses -> "connecting"
     connectingShown -> "connecting"

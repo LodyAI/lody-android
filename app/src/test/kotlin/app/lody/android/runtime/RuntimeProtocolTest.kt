@@ -164,6 +164,21 @@ class RuntimeProtocolTest {
   assertEquals("connecting", app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = false, status = "failed", connectingShown = true))
   assertEquals("connecting", app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = false, status = "stopped", connectingShown = false))
   assertNull(app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = true, status = "offline", connectingShown = true))
+  assertNull(app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = false, status = "offline", connectingShown = true, overflow = true))
+  assertNull(app.lody.android.chat.chatConnectionOverlaySlot(closedOrDraft = false, status = "syncing", connectingShown = true, overflow = true))
+ }
+ @Test fun overflowSessionEnvelopeDecodesWithoutEntriesAndMarksSnapshotTerminal() {
+  val frame = JSONObject().put("type", "session").put("sessionId", "s-huge").put("session", """{"v":1,"overflow":true}""")
+  val event = RuntimeProtocol.event(frame) as RuntimeEvent.SessionUpdated
+  assertEquals("s-huge", event.snapshot.id)
+  assertEquals("offline", event.snapshot.status)
+  assertTrue(event.snapshot.overflow)
+  assertTrue(event.snapshot.messages.isEmpty())
+  assertFalse(event.snapshot.sendReady)
+  assertFalse(event.snapshot.controlReady)
+  val cachedFrame = JSONObject().put("type", "sessionCache").put("sessionId", "s-huge").put("session", """{"v":1,"overflow":true}""")
+  val cached = RuntimeProtocol.event(cachedFrame) as RuntimeEvent.SessionCached
+  assertTrue(cached.snapshot.overflow)
  }
  @Test fun usageProjectionPrefersContextThenFiveHours() {
   fun usage(json: String): SessionUsage? = (RuntimeProtocol.event(JSONObject().put("type", "session").put("sessionId", "s")
