@@ -299,6 +299,7 @@ interface E2eeCommandGateway {
     suspend fun createEncryptedWorkspace(name: String): String
     suspend fun refreshAttachmentToken(workspaceId: String): E2eeAttachmentToken?
 
+    suspend fun pollPairing(workspaceId: String, sessionId: String): Boolean = false
     suspend fun completePairing(workspaceId: String): E2eeWorkspaceState? = null
     suspend fun syncWorkspaceState(workspaceId: String): E2eeWorkspaceState? = null
     suspend fun unlockWorkspace(workspaceId: String): E2eeWorkspaceState? = null
@@ -531,6 +532,22 @@ internal class E2eeSessionStore(
         } catch (error: Throwable) {
             mutablePairingState.value = E2eePairingState.Failed(errorCode(error), error.message)
         }
+    }
+
+    suspend fun pollPairing(workspaceId: String, request: E2eePairingState.ShowingCode): Boolean {
+        val gateway = commandGateway ?: return false
+        val id = request.lookupId ?: return false
+        if (mutablePairingState.value !== request) return false
+        val next = try {
+            if (gateway.pollPairing(workspaceId, id)) E2eePairingState.Completed(workspaceId) else request
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            E2eePairingState.Failed(errorCode(error), null)
+        }
+        if (gateway !== commandGateway || mutablePairingState.value !== request) return false
+        mutablePairingState.value = next
+        return next === request
     }
 
     suspend fun submitPairingCode(code: String) {

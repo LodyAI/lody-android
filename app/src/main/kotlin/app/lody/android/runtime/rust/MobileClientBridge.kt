@@ -392,6 +392,8 @@ interface NativeLodyClient {
     fun trimMemory()
     fun stop()
     fun executeJson(commandJson: String): String
+    fun runtimeCall(method: String, paramsJson: String): String =
+        throw UnsupportedOperationException("Runtime call unavailable")
     fun openExternalDoc(workspaceId: String, docId: String): MobileOpenedDoc
     fun applyExternalDocUpdate(handleId: String, updateBytes: ByteArray)
     fun closeExternalDoc(handleId: String)
@@ -619,6 +621,9 @@ internal class ReflectionUniFfiClient private constructor(
     override fun stop() {
         invokeOrThrow { findMethod(cls, "stop", 0).invoke(raw) }
     }
+
+    override fun runtimeCall(method: String, paramsJson: String): String =
+        invokeOrThrow { findMethod(cls, "runtimeCall", 2).invoke(raw, method, paramsJson) as String }
 
     override fun executeJson(commandJson: String): String =
         invokeOrThrow { findMethod(cls, "executeJson", 1).invoke(raw, commandJson) as String }

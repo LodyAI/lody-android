@@ -383,6 +383,7 @@ class RustTodayAndE2eeCutoverTest {
         // Pairing initiate -> locked SDK preview fails explicitly (no pair_approve, no fake data)
         val pairStart = runtime.startPairing("ws-enc")
         assertEquals("PAIR-1234", pairStart.code)
+        assertTrue(runtime.pollPairing("ws-enc", requireNotNull(pairStart.lookupId)))
         var previewUnavailable = false
         try {
             runtime.submitPairingCode("PAIR-1234")
@@ -498,7 +499,6 @@ class RustTodayAndE2eeCutoverTest {
             "create_group",
             "sync_ledger",
             "sync_envelopes",
-            "pair_initiate",
             "pair_approve",
             "pair_complete",
             "invite_member",
@@ -685,6 +685,22 @@ class RustTodayAndE2eeCutoverTest {
             cachedSnapshotBase64: String?,
         ) = MobileTodayAppendSessionResult("n-appended", "c25hcDI=")
 
+        override fun runtimeCall(method: String, paramsJson: String): String {
+            val params = JSONObject(paramsJson)
+            check(params.getString("workspaceId") == "ws-enc")
+            return when (method) {
+                "e2eePairStart" -> {
+                    check(params.getString("mode") == "requester")
+                    """{"pairingCode":"PAIR-1234","pairingSessionId":"chan-1","status":"pending"}"""
+                }
+                "e2eePairPoll" -> {
+                    check(params.getString("pairingSessionId") == "chan-1")
+                    """{"pairingSessionId":"chan-1","status":"completed","completedWorkspaceId":"ws-enc"}"""
+                }
+                else -> error(method)
+            }
+        }
+
         override fun executeJson(commandJson: String): String {
             val cmd = JSONObject(commandJson).getJSONObject("command")
             val action = cmd.getString("action")
@@ -692,7 +708,6 @@ class RustTodayAndE2eeCutoverTest {
             seenE2eePayloads.add(action to (cmd.optJSONObject("payload") ?: JSONObject()))
             val data = when (action) {
                 "create_group" -> JSONObject().put("genesisHash", "aa".repeat(32)).put("epoch", 0)
-                "pair_initiate" -> JSONObject().put("pairingCode", "PAIR-1234").put("channelId", "chan-1")
                 "pair_approve" -> JSONObject().put("approvedDeviceId", "dev-2")
                 "pair_list_pending" -> JSONObject().put("pending", pairListPendingJson ?: JSONArray())
                 "pair_decline" -> JSONObject().put("requestId", cmd.getJSONObject("payload").optString("requestId")).put("status", "declined")
