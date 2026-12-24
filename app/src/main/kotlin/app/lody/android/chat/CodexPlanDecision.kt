@@ -181,6 +181,7 @@ internal fun answeredTurnIds(messages: List<SessionMessage>): Set<String> = buil
 internal class ChatDecisionHolders(scope: RuntimeScope) {
     var pendingPermissionTarget by mutableStateOf<PendingPermissionTarget?>(null)
     var permissionGate by mutableStateOf(SessionPermissionGate(scopeKey = scope))
+    var failedAnswer by mutableStateOf<FailedPermissionAnswer?>(null)
     var codexPlanTarget by mutableStateOf<CodexPlanTarget?>(null)
     var codexPlanState by mutableStateOf(CodexPlanDecisionState())
     var answeredTurnIds by mutableStateOf<Set<String>>(emptySet())

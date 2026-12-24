@@ -81,6 +81,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import app.lody.android.ConfirmedActions
+import app.lody.android.rememberConfirmedActions
 import app.lody.android.R
 import app.lody.android.LodyApplication
 import app.lody.android.auth.Workspace
@@ -154,6 +156,8 @@ internal fun MachinesScreen(
     val allowCloud = workspace?.contentMode == WorkspaceContentMode.PLAINTEXT
     val tasks = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    // Owned here, not by a pushed page: a write confirmed on a machine's page finishes after it is left.
+    val confirmed = rememberConfirmedActions(snackbar)
 
     var snapshot by remember(scope, encrypted) { mutableStateOf<MachinesSnapshot?>(null) }
     var live by remember(scope, encrypted) { mutableStateOf(false) }
@@ -162,6 +166,10 @@ internal fun MachinesScreen(
     var pulling by remember(scope, encrypted) { mutableStateOf(false) }
     var query by remember(scope, encrypted) { mutableStateOf("") }
     var route by remember(scope, encrypted) { mutableStateOf<MachineRoute>(MachineRoute.List) }
+    // A name whose write failed after the page closed; the editor opens with it again.
+    var unsentRename by remember(scope, encrypted) { mutableStateOf<Pair<String, String>?>(null) }
+    val renameErrors = machineErrorMessages()
+    val editLabel = stringResource(R.string.gitlab_edit)
     var renameDirty by remember(scope, encrypted) { mutableStateOf(false) }
     var requestVersion by remember(scope, encrypted) { mutableIntStateOf(0) }
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -305,6 +313,7 @@ internal fun MachinesScreen(
                     scope = scope!!,
                     cloudRepo = cloudRepo,
                     snackbar = snackbar,
+                    confirmed = confirmed,
                     onBack = { route = MachineRoute.List },
                     onRename = { route = MachineRoute.Rename(target.id) },
                     onOpenFolders = { route = MachineRoute.Folders(target.id) },
@@ -319,23 +328,30 @@ internal fun MachinesScreen(
                     },
                     onRemoved = {
                         patch { s -> s.copy(machines = s.machines.filterNot { it.id == target.id }) }
-                        route = MachineRoute.List
+                        if (route == current) route = MachineRoute.List
                         refresh()
                     },
                 )
 
                 is MachineRoute.Rename -> MachineRenamePage(
                     machine = target!!,
-                    service = service!!,
-                    scope = scope!!,
-                    snackbar = snackbar,
+                    unsent = unsentRename?.takeIf { it.first == target.id }?.second,
                     onDirtyChange = { renameDirty = it },
-                    onClose = { route = MachineRoute.Detail(target.id) },
-                    onSaved = { name ->
-                        patch { s -> s.copy(machines = s.machines.map { if (it.id == target.id) it.copy(name = name) else it }) }
+                    onClose = { unsentRename = null; route = MachineRoute.Detail(target.id) },
+                    onSave = { name ->
+                        val previous = target.item.name
+                        fun show(value: String) = patch { s -> s.copy(machines = s.machines.map { if (it.id == target.id) it.copy(name = value) else it }) }
+                        show(name)
+                        unsentRename = null
                         renameDirty = false
                         route = MachineRoute.Detail(target.id)
-                        refresh()
+                        confirmed.run(
+                            failure = renameErrors,
+                            action = editLabel,
+                            onAction = { route = MachineRoute.Rename(target.id) },
+                            onFailure = { show(previous); unsentRename = target.id to name },
+                            onSuccess = { refresh() },
+                        ) { service!!.rename(scope!!, target.id, previous, name) }
                     },
                 )
 
@@ -347,22 +363,7 @@ internal fun MachinesScreen(
             SnackbarHost(
                 hostState = snackbar,
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = LodySpacing.lg),
-            ) { data ->
-                Box(
-                    Modifier
-                        .padding(horizontal = LodyLayout.screenPaddingX)
-                        .lodyFloatingCapsule(elevation = LodyElevations.md, fillAlpha = LodyOpacity.glassControlFill)
-                        .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
-                ) {
-                    Text(
-                        data.visuals.message,
-                        style = LodyTheme.typography.footnote,
-                        color = LodyTheme.colors.textPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            ) { data -> app.lody.android.designsystem.LodyGlassNotice(data) }
         }
     }
 }
@@ -410,7 +411,6 @@ private fun MachinesGlassTopBar(
     backIcon: ImageVector = LodyIcons.Back,
     backDescription: String = stringResource(R.string.settings_agent_back),
     backTag: String = "machines-back",
-    backEnabled: Boolean = true,
     fadeBackground: Boolean = !title.isNullOrEmpty(),
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -427,7 +427,6 @@ private fun MachinesGlassTopBar(
             icon = backIcon,
             contentDescription = backDescription,
             onClick = onBack,
-            enabled = backEnabled,
             visualSize = LodySize.controlMd,
             fillAlpha = LodyOpacity.glassControlFill,
             modifier = Modifier.testTag(backTag),
@@ -755,6 +754,7 @@ private fun MachineDetailPage(
     scope: RuntimeScope,
     cloudRepo: CloudMachinesRepository?,
     snackbar: SnackbarHostState,
+    confirmed: ConfirmedActions,
     onBack: () -> Unit,
     onRename: () -> Unit,
     onOpenFolders: () -> Unit,
@@ -1093,16 +1093,11 @@ private fun MachineDetailPage(
             onConfirm = {
                 confirmRevoke = false
                 busy = true
-                tasks.launch {
-                    try {
-                        service.revokeCredentials(scope, machine.id)
-                        revocable = 0
-                    } catch (error: Exception) {
-                        snackbar.showSnackbar(errors(error))
-                    } finally {
-                        busy = false
-                    }
-                }
+                confirmed.run(
+                    failure = errors,
+                    onFailure = { busy = false },
+                    onSuccess = { busy = false; revocable = 0 },
+                ) { service.revokeCredentials(scope, machine.id) }
             },
         )
     }
@@ -1118,16 +1113,12 @@ private fun MachineDetailPage(
             onConfirm = {
                 confirmRemove = false
                 busy = true
-                tasks.launch {
-                    try {
-                        service.removeOffline(scope, machine.id, allowAdmin = !machine.isOwn && snapshot.overlay.isWorkspaceAdmin)
-                        busy = false
-                        onRemoved()
-                    } catch (error: Exception) {
-                        busy = false
-                        snackbar.showSnackbar(errors(error))
-                    }
-                }
+                val allowAdmin = !machine.isOwn && snapshot.overlay.isWorkspaceAdmin
+                confirmed.run(
+                    failure = errors,
+                    onFailure = { busy = false },
+                    onSuccess = { busy = false; onRemoved() },
+                ) { service.removeOffline(scope, machine.id, allowAdmin = allowAdmin) }
             },
         )
     }
@@ -1286,52 +1277,36 @@ private fun GlassConfirmDialog(
 @Composable
 private fun MachineRenamePage(
     machine: ResolvedMachine,
-    service: MachinesService,
-    scope: RuntimeScope,
-    snackbar: SnackbarHostState,
+    /** A name that failed to save earlier. */
+    unsent: String?,
     onDirtyChange: (Boolean) -> Unit,
     onClose: () -> Unit,
-    onSaved: (String) -> Unit,
+    onSave: (String) -> Unit,
 ) {
     val colors = LodyTheme.colors
-    val tasks = rememberCoroutineScope()
     val original = machine.displayName
-    var draft by remember(machine.id) { mutableStateOf(TextFieldValue(original, TextRange(original.length))) }
-    var saving by remember { mutableStateOf(false) }
+    var draft by remember(machine.id) { mutableStateOf((unsent ?: original).let { TextFieldValue(it, TextRange(it.length)) }) }
     var discardConfirm by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    val errors = machineErrorMessages()
 
     val trimmed = draft.text.trim()
     val dirty = draft.text != original
-    val canSave = !saving && trimmed.isNotEmpty() && trimmed != original.trim()
+    val canSave = trimmed.isNotEmpty() && trimmed != original.trim()
 
     LaunchedEffect(dirty) { onDirtyChange(dirty) }
     DisposableEffect(Unit) { onDispose { onDirtyChange(false) } }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
     fun attemptClose() {
-        if (saving) return
         if (dirty) discardConfirm = true else onClose()
     }
 
     fun save() {
-        if (!canSave) return
-        saving = true
-        tasks.launch {
-            try {
-                service.rename(scope, machine.id, machine.item.name, trimmed)
-                onSaved(trimmed)
-            } catch (error: Exception) {
-                snackbar.showSnackbar(errors(error))
-            } finally {
-                saving = false
-            }
-        }
+        if (canSave) onSave(trimmed)
     }
 
-    // Only open edits (or an in-flight save) hold the page; otherwise the back gesture pops it.
-    BackHandler(enabled = dirty || saving) { attemptClose() }
+    // Only open edits hold the page; otherwise the back gesture pops it.
+    BackHandler(enabled = dirty) { attemptClose() }
 
     MachineGlassPage(
         header = {
@@ -1341,29 +1316,17 @@ private fun MachineRenamePage(
                 backIcon = LodyIcons.Close,
                 backDescription = stringResource(R.string.settings_agent_cancel),
                 backTag = "machine-rename-cancel",
-                backEnabled = !saving,
                 trailing = {
-                    if (saving) {
-                        Box(Modifier.size(LodySize.controlLg), contentAlignment = Alignment.Center) {
-                            Box(
-                                Modifier
-                                    .size(LodySize.controlMd)
-                                    .lodyFloatingCapsule(fillAlpha = LodyOpacity.glassControlFill),
-                                contentAlignment = Alignment.Center,
-                            ) { SmallSpinner() }
-                        }
-                    } else {
-                        LodyRoundGlassButton(
-                            icon = LodyIcons.Check,
-                            contentDescription = stringResource(R.string.settings_agent_save),
-                            onClick = ::save,
-                            enabled = canSave,
-                            visualSize = LodySize.controlMd,
-                            iconTint = colors.accentDefault,
-                            fillAlpha = LodyOpacity.glassControlFill,
-                            modifier = Modifier.testTag("machine-rename-save"),
-                        )
-                    }
+                    LodyRoundGlassButton(
+                        icon = LodyIcons.Check,
+                        contentDescription = stringResource(R.string.settings_agent_save),
+                        onClick = ::save,
+                        enabled = canSave,
+                        visualSize = LodySize.controlMd,
+                        iconTint = colors.accentDefault,
+                        fillAlpha = LodyOpacity.glassControlFill,
+                        modifier = Modifier.testTag("machine-rename-save"),
+                    )
                 },
             )
         },
@@ -1377,7 +1340,6 @@ private fun MachineRenamePage(
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it.copy(text = it.text.replace("\n", " ").take(200)) },
-                enabled = !saving,
                 singleLine = true,
                 textStyle = LodyTheme.typography.body,
                 shape = RoundedCornerShape(LodyRadius.md),

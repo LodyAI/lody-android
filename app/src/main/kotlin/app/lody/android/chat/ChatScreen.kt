@@ -1055,6 +1055,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             false
         }
     }
+    val confirmed = app.lody.android.rememberConfirmedActions(snackbar)
     val messageActions = rememberMessageActions(
         repository = repository,
         scope = scope,
@@ -1066,6 +1067,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         onOpen = onSelectTab,
         onCopyContextMarkdown = { turnId -> copyConversationMarkdown(throughMessageId = turnId) },
         onExplicitSend = { cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId) },
+        confirmed = confirmed,
     )
     val running = liveStatus != null || pending.any { it.delivery == Delivery.Sending || it.delivery == Delivery.Waiting }
     val queuedBehavior = AppPreferences.queuedMessageBehavior(appContext)
@@ -1931,7 +1933,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             scope = coroutines,
             call = repository::sessionAutomation,
             resumeCollaborationCall = { s, sid -> repository.setCollaborationStopped(s, sid, false) },
-            onError = { resId -> coroutines.launch { snackbar.showSnackbar(resources.getString(resId)) } },
+            onError = { resId -> confirmed.report(resources.getString(resId)) },
+            writes = (appContext as? app.lody.android.LodyApplication)?.applicationScope ?: coroutines,
         )
     }
     val automationLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -2482,6 +2485,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         selectingForShare = selectingForShare,
         controlReady = controlReady,
         holders = decisionHolders,
+        confirmed = confirmed,
         awaitingUserSince = session?.awaitingUserSince,
         loadDetail = { entryId, itemId -> repository.detail(scope, id, entryId, itemId) },
         respond = { entryId, itemId, requestId, optionId, answers ->
@@ -2688,6 +2692,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             ),
                             LocalTranscriptSelection provides transcriptSelection,
                             LocalAnsweredPermissionIds provides decisionHolders.permissionGate.answeredRequestIds,
+                            LocalFailedPermissionAnswer provides decisionHolders.failedAnswer,
                             LocalOnPermissionAnswered provides { reqId ->
                                 val gate = decisionHolders.permissionGate
                                 decisionHolders.permissionGate = if (gate.open && decisionHolders.pendingPermissionTarget?.requestId == reqId) {
@@ -3495,16 +3500,16 @@ private fun ChatAutomationAndDeleteDialogs(
                 if (parsed != null) onOpenPullRequest(parsed) else runCatching { browser.openUri(url) }
             },
             onUpdateAutoDeliver = { options ->
-                automationController.setAutoDeliver(
-                    options = options,
-                    onSuccess = if (options == null) ({ onSelectedAutomationNoteIdChange(null) }) else null,
-                )
+                if (options == null) onSelectedAutomationNoteIdChange(null)
+                automationController.setAutoDeliver(options)
             },
             onCancelWait = { waitId ->
-                automationController.cancelWait(waitId) { onSelectedAutomationNoteIdChange(null) }
+                onSelectedAutomationNoteIdChange(null)
+                automationController.cancelWait(waitId)
             },
             onResume = if (automationSupported && !context.readOnly) ({
-                automationController.resumeCollaboration { onSelectedAutomationNoteIdChange(null) }
+                onSelectedAutomationNoteIdChange(null)
+                automationController.resumeCollaboration()
             }) else null,
             onOpenSettings = if (automationSupported) ({
                 onAutomationSettingsOpenChange(true)
@@ -3530,7 +3535,8 @@ private fun ChatAutomationAndDeleteDialogs(
             busy = automationState.busy,
             onDismiss = { onAutoDeliveryStartOpenChange(false) },
             onStart = { options ->
-                automationController.setAutoDeliver(options) { onAutoDeliveryStartOpenChange(false) }
+                onAutoDeliveryStartOpenChange(false)
+                automationController.setAutoDeliver(options)
             },
         )
     }

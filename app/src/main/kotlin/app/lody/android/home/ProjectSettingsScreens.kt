@@ -59,7 +59,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import app.lody.android.ConfirmedActions
+import app.lody.android.rememberConfirmedActions
 import app.lody.android.R
 import app.lody.android.create.CreationService
 import app.lody.android.designsystem.LocalLodyBackdrop
@@ -218,6 +219,8 @@ internal fun ProjectsSettingsHost(
 ) {
     val tasks = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val confirmed = rememberConfirmedActions(snackbar)
+    val deletedMsg = stringResource(R.string.project_settings_delete_requested)
     var groups by remember(scope) { mutableStateOf<List<ProjectGroup>?>(null) }
     var groupsFailed by remember(scope) { mutableStateOf(false) }
     var groupsLoading by remember(scope) { mutableStateOf(false) }
@@ -407,6 +410,7 @@ internal fun ProjectsSettingsHost(
                             historyProviders = historyByKey[current.key],
                             localWorktreeCount = localWorktreeCountByKey[current.key],
                             snackbar = snackbar,
+                            confirmed = confirmed,
                             onMcpLoaded = { mcpStateByKey = mcpStateByKey + (current.key to it) },
                             onHistoryLoaded = { historyByKey = historyByKey + (current.key to it) },
                             onOpenWorktree = { route = ProjectRoute.Worktree(current.key) },
@@ -417,7 +421,8 @@ internal fun ProjectsSettingsHost(
                                 }
                             },
                             onDeleted = {
-                                route = ProjectRoute.List
+                                if (route == current) route = ProjectRoute.List
+                                tasks.launch { snackbar.showSnackbar(deletedMsg) }
                                 tasks.launch { visibility?.refresh() }
                             },
                             onBack = { route = ProjectRoute.List },
@@ -825,6 +830,8 @@ private fun ProjectDetailPage(
     historyProviders: List<ProjectHistoryProviderState>?,
     localWorktreeCount: Int?,
     snackbar: SnackbarHostState,
+    /** Owned by the projects root, so a deletion settles there when this page is left first. */
+    confirmed: ConfirmedActions,
     onMcpLoaded: (ProjectDefaultMcpState) -> Unit,
     onHistoryLoaded: (List<ProjectHistoryProviderState>) -> Unit,
     onOpenWorktree: () -> Unit,
@@ -840,7 +847,6 @@ private fun ProjectDetailPage(
     val clipboard = LocalClipboardManager.current
     val copiedMsg = stringResource(R.string.message_copied)
     val shareFailMsg = stringResource(R.string.project_settings_share_failed)
-    val deleteReqMsg = stringResource(R.string.project_settings_delete_requested)
     val deleteFailMsg = stringResource(R.string.project_settings_delete_failed)
 
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -1125,30 +1131,25 @@ private fun ProjectDetailPage(
             body = stringResource(R.string.project_settings_delete_confirm_body),
             confirmLabel = stringResource(R.string.project_settings_delete),
             destructive = true,
-            busy = deleting,
-            onDismiss = { if (!deleting) showDeleteConfirm = false },
+            onDismiss = { showDeleteConfirm = false },
             onConfirm = {
                 if (service == null || scope == null) return@GlassConfirmDialog
-                tasks.launch {
-                    deleting = true
-                    try {
-                        service.perform(
-                            scope,
-                            ProjectSettingsAction.DeleteLocalProject(
-                                machineId = target.machineId,
-                                localProjectId = target.localProjectId,
-                                projectName = target.name.ifEmpty { null },
-                                originalRootPath = target.rootPath.ifEmpty { null },
-                            ),
-                        )
-                        showDeleteConfirm = false
-                        snackbar.showSnackbar(deleteReqMsg)
-                        onDeleted()
-                    } catch (_: Exception) {
-                        deleting = false
-                        showDeleteConfirm = false
-                        snackbar.showSnackbar(deleteFailMsg)
-                    }
+                showDeleteConfirm = false
+                deleting = true
+                confirmed.run(
+                    failure = { deleteFailMsg },
+                    onFailure = { deleting = false },
+                    onSuccess = onDeleted,
+                ) {
+                    service.perform(
+                        scope,
+                        ProjectSettingsAction.DeleteLocalProject(
+                            machineId = target.machineId,
+                            localProjectId = target.localProjectId,
+                            projectName = target.name.ifEmpty { null },
+                            originalRootPath = target.rootPath.ifEmpty { null },
+                        ),
+                    )
                 }
             },
         )
@@ -2136,7 +2137,6 @@ private fun ProjectHistorySyncPage(
             body = stringResource(R.string.project_settings_reimport_confirm, active.label),
             confirmLabel = stringResource(R.string.project_settings_reimport),
             destructive = true,
-            busy = pendingConflict.acpSessionId in resolvingIds,
             onDismiss = { conflictTarget = null },
             onConfirm = {
                 if (service == null || scope == null) return@GlassConfirmDialog
@@ -2445,14 +2445,12 @@ private fun GlassConfirmDialog(
     body: String,
     confirmLabel: String,
     destructive: Boolean,
-    busy: Boolean,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     val colors = LodyTheme.colors
     Dialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        properties = DialogProperties(dismissOnBackPress = !busy, dismissOnClickOutside = !busy),
+        onDismissRequest = onDismiss,
     ) {
         CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides colors.bgBase) {
             Column(
@@ -2470,13 +2468,11 @@ private fun GlassConfirmDialog(
                 ) {
                     LodyGlassCapsuleButton(
                         text = stringResource(R.string.settings_agent_cancel),
-                        enabled = !busy,
                         onClick = onDismiss,
                     )
                     LodyGlassCapsuleButton(
                         text = confirmLabel,
                         role = if (destructive) LodyGlassButtonRole.Destructive else LodyGlassButtonRole.Primary,
-                        loading = busy,
                         onClick = onConfirm,
                     )
                 }

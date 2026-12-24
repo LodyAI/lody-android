@@ -1,5 +1,6 @@
 package app.lody.android.chat
 
+import app.lody.android.ConfirmedActions
 import app.lody.android.designsystem.LodyButton as Button
 import app.lody.android.designsystem.LodyIconButton as IconButton
 import app.lody.android.designsystem.LodyTextButton as TextButton
@@ -228,6 +229,8 @@ internal fun MessageCopyButton(text: String) {
     }
 }
 
+private class EditNotSent : Exception()
+
 /** Reads eligibility from the current replica; mutations are never replayed after uncertain delivery. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -242,6 +245,7 @@ internal fun rememberMessageActions(
     onOpen: (String) -> Unit,
     onCopyContextMarkdown: suspend (String) -> Boolean = { false },
     onExplicitSend: (() -> Unit)? = null,
+    confirmed: ConfirmedActions,
 ): MessageActionState {
     val tasks = rememberCoroutineScope()
     var editable by remember(sessionId) { mutableStateOf<String?>(null) }
@@ -265,6 +269,9 @@ internal fun rememberMessageActions(
     var editOutcome by remember(sessionId) { mutableStateOf("") }
     val failed = stringResource(R.string.message_unavailable)
     val unknown = stringResource(R.string.message_unknown)
+    val editAgain = stringResource(R.string.message_edit)
+    // Text of an edit that did not go through; opening that message's editor again restores it.
+    var unsentEdit by remember(sessionId) { mutableStateOf<Pair<String, String>?>(null) }
 
     fun loadEdit(id: String) {
         if (editBusy) return
@@ -273,7 +280,7 @@ internal fun rememberMessageActions(
             try {
                 val result = repository.messageAction(scope, "edit", editPayload(id))
                 editReady = result.optString("state") == "ready"
-                if (editReady) { draft = result.optString("text"); originals = result.optJSONArray("attachments") ?: JSONArray() }
+                if (editReady) { draft = unsentEdit?.takeIf { it.first == id }?.second ?: result.optString("text"); originals = result.optJSONArray("attachments") ?: JSONArray() }
                 else editOutcome = failed
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { editOutcome = failed }
@@ -281,6 +288,7 @@ internal fun rememberMessageActions(
         }
     }
 
+    val resources = androidx.compose.ui.platform.LocalResources.current
     // Fork state
     var forkSheet by remember(sessionId) { mutableStateOf<ForkSheetState?>(null) }
 
@@ -346,7 +354,17 @@ internal fun rememberMessageActions(
             } catch (_: Exception) {
                 ForkSessionResult.Unknown
             }
-            if (forkSheet != sending) return@launch
+            if (forkSheet != sending) {
+                // The sheet was closed meanwhile: the new conversation is in the list, a failure still has to be said.
+                val message = when (outcome) {
+                    ForkSessionResult.Created -> return@launch
+                    is ForkSessionResult.ConfirmationRequired -> R.string.message_fork_worktree_failed
+                    is ForkSessionResult.Rejected -> forkUnavailableMessageRes(outcome.reason)
+                    is ForkSessionResult.Ready, ForkSessionResult.Unknown -> R.string.message_unknown
+                }
+                confirmed.report(resources.getString(message))
+                return@launch
+            }
             when (outcome) {
                 ForkSessionResult.Created -> {
                     forkSheet = null
@@ -390,42 +408,42 @@ internal fun rememberMessageActions(
 
     editing?.let { active ->
         AlertDialog(
-            onDismissRequest = { if (!editBusy) editing = null },
+            onDismissRequest = { editing = null },
             title = { Text(stringResource(R.string.message_edit)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(LodySpacing.md)) {
                     if (editBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (editReady) {
-                        OutlinedTextField(draft, { if (it.length <= 32000) draft = it }, enabled = !editBusy && editOutcome != unknown, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(draft, { if (it.length <= 32000) draft = it }, enabled = !editBusy, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth())
                         if (originals.length() > 0) Text(stringResource(R.string.message_keep_attachments, originals.length()), style = LodyTheme.typography.footnote)
                     }
                     if (editOutcome.isNotEmpty()) Text(editOutcome, color = LodyTheme.colors.textSecondary)
                 }
             },
-            dismissButton = { TextButton(onClick = { editing = null }, enabled = !editBusy) { Text(stringResource(R.string.message_close)) } },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text(stringResource(R.string.message_close)) } },
             confirmButton = {
                 TextButton(
-                    enabled = editReady && !editBusy && editOutcome != unknown && (draft.isNotBlank() || originals.length() > 0),
+                    enabled = editReady && !editBusy && (draft.isNotBlank() || originals.length() > 0),
                     onClick = {
-                        editBusy = true
                         onExplicitSend?.invoke()
+                        val text = draft
                         val request = editPayload(active)
                             .put("action", "send")
                             .put("id", UUID.randomUUID().toString())
-                            .put("text", draft)
+                            .put("text", text)
                             .put("retainedIds", JSONArray((0 until originals.length()).map { originals.getJSONObject(it).getString("editId") }))
-                        tasks.launch {
-                            try {
-                                val result = repository.messageAction(scope, "edit", request).optString("state")
-                                if (result == "accepted") {
-                                    editing = null
-                                } else {
-                                    editOutcome = if (result in setOf("not_sent", "rejected")) failed else unknown
-                                    editReady = false
-                                }
-                            } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { editOutcome = unknown; editReady = false }
-                            finally { editBusy = false }
+                        editing = null
+                        unsentEdit = null
+                        confirmed.run(
+                            failure = { if (it is EditNotSent) failed else unknown },
+                            // Reads the message again before anything can be sent, so a send that did land is never repeated.
+                            action = editAgain,
+                            onAction = { loadEdit(active) },
+                            onFailure = { unsentEdit = active to text },
+                        ) {
+                            val result = repository.messageAction(scope, "edit", request).optString("state")
+                            if (result in setOf("not_sent", "rejected")) throw EditNotSent()
+                            if (result != "accepted") error("edit outcome unknown")
                         }
                     },
                 ) { Text(stringResource(R.string.message_save_resend)) }
@@ -436,7 +454,7 @@ internal fun rememberMessageActions(
     forkSheet?.let { current ->
         ForkMessageSheet(
             state = current,
-            onDismiss = { if (forkSheet !is ForkSheetState.Forking) forkSheet = null },
+            onDismiss = { forkSheet = null },
             onForkToNewTab = { sendFork(ForkDestination.Shared, acknowledgeDirtySource = false) },
             onForkToNewWorktree = { sendFork(ForkDestination.NewWorktree, acknowledgeDirtySource = false) },
             onConfirmDirtyWorktree = { sendFork(ForkDestination.NewWorktree, acknowledgeDirtySource = true) },
@@ -480,11 +498,7 @@ private fun ForkMessageSheet(
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    val isForking by rememberUpdatedState(state is ForkSheetState.Forking)
-    val sheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
-        confirmValueChange = { target -> !isForking || target != SheetValue.Hidden },
-    )
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,

@@ -1,6 +1,9 @@
 package app.lody.android.home
 
 import android.text.format.DateUtils
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -29,6 +32,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import app.lody.android.ConfirmedActions
+import app.lody.android.rememberConfirmedActions
 import app.lody.android.LodyApplication
 import app.lody.android.R
 import app.lody.android.designsystem.*
@@ -83,6 +88,9 @@ internal fun GitIntegrationsScreen(github: GitHubSettingsService?, scope: Runtim
 @Composable
 internal fun GitIntegrationsHost(github: GitHubSettingsService?, gitHosts: GitHostsService?, scope: RuntimeScope?, onBack: () -> Unit) {
     var route by remember(scope) { mutableStateOf<GitRoute>(GitRoute.Root) }
+    val snackbar = remember { SnackbarHostState() }
+    // Owned here, not by a pushed page: leaving an instance's page never cancels its write.
+    val confirmed = rememberConfirmedActions(snackbar)
     val githubState = remember(github, scope) { if (github != null && scope != null) GitHubSettingsState(github, scope) else null }
     val gitlab = remember(gitHosts, scope) { if (gitHosts != null && scope != null) GitLabState(gitHosts, scope) else null }
     LaunchedEffect(githubState) { githubState?.refresh() }
@@ -116,18 +124,25 @@ internal fun GitIntegrationsHost(github: GitHubSettingsService?, gitHosts: GitHo
                 is GitRoute.Host -> GitLabHostPage(
                     gitlab, current.machine, current.hostId,
                     onEdit = { route = GitRoute.Editor(current.machine, current.hostId) },
-                    onRemoved = { route = GitRoute.Computer(current.machine) },
+                    confirmed = confirmed,
+                    onRemoved = { if (route == current) route = GitRoute.Computer(current.machine) },
                     onBack = { route = GitRoute.Computer(current.machine) },
                 )
                 is GitRoute.Editor -> GitLabEditorPage(
                     gitlab, current.machine, current.hostId,
                     onDirtyChange = { editorDirty = it },
+                    confirmed = confirmed,
                     onSaved = { saved ->
-                        editorDirty = false
-                        route = if (saved != null) GitRoute.Host(current.machine, saved) else GitRoute.Computer(current.machine)
+                        if (route == current) editorDirty = false
+                        if (route == current) route = if (saved != null) GitRoute.Host(current.machine, saved) else GitRoute.Computer(current.machine)
                     },
                     onBack = { editorDirty = false; route = current.parent() ?: GitRoute.Root },
                 )
+            }
+        }
+        CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides pageColor) {
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = LodySpacing.lg)) { data ->
+                app.lody.android.designsystem.LodyGlassNotice(data)
             }
         }
     }
@@ -334,6 +349,7 @@ private fun GitLabHostPage(
     machine: GitHostMachine,
     hostId: String,
     onEdit: () -> Unit,
+    confirmed: ConfirmedActions,
     onRemoved: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -341,6 +357,7 @@ private fun GitLabHostPage(
     val host = state?.host(machine.id, hostId)
     var testing by remember { mutableStateOf(false) }
     var tested by remember(hostId) { mutableStateOf<GitHostTestResult?>(null) }
+    val failureMessage = gitFailureMessage()
     var confirmRemove by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<GitLabFailure?>(null) }
@@ -357,18 +374,12 @@ private fun GitLabHostPage(
             confirmLabel = stringResource(R.string.gitlab_remove),
             dismissLabel = stringResource(R.string.settings_agent_cancel),
             destructive = true,
-            busy = removing,
             onDismiss = { confirmRemove = false },
             onConfirm = {
+                confirmRemove = false
                 removing = true
-                tasks.launch {
-                    try {
-                        val result = state.write(machine.id, GitHostsAction.Remove(machine.id, hostId))
-                        confirmRemove = false
-                        if (result.error != null) failure = GitLabFailure.Message(result.error) else onRemoved()
-                    } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (error: Exception) { confirmRemove = false; failure = GitLabFailure.of(error) }
-                    finally { removing = false }
+                confirmed.run(failure = failureMessage, onFailure = { removing = false }, onSuccess = { removing = false; onRemoved() }) {
+                    state.write(machine.id, GitHostsAction.Remove(machine.id, hostId)).error?.let { throw GitHostWriteFailure(it) }
                 }
             },
         )
@@ -435,10 +446,10 @@ private fun GitLabEditorPage(
     machine: GitHostMachine,
     hostId: String?,
     onDirtyChange: (Boolean) -> Unit,
+    confirmed: ConfirmedActions,
     onSaved: (String?) -> Unit,
     onBack: () -> Unit,
 ) {
-    val tasks = rememberCoroutineScope()
     val existing = hostId?.let { state?.host(machine.id, it) }
     var baseUrl by remember(hostId) { mutableStateOf(existing?.baseUrl.orEmpty()) }
     var displayName by remember(hostId) { mutableStateOf(existing?.displayName.orEmpty()) }
@@ -448,15 +459,14 @@ private fun GitLabEditorPage(
     var token by remember(hostId) { mutableStateOf("") }
     var clearToken by remember(hostId) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    var failure by remember { mutableStateOf<GitLabFailure?>(null) }
+    val failureMessage = gitFailureMessage()
     var confirmDiscard by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { token = ""; onDirtyChange(false) } }
     val dirty = baseUrl != existing?.baseUrl.orEmpty() || displayName != existing?.displayName.orEmpty() ||
         authMode != (existing?.authMode ?: GitHostAuthMode.Auto) || envVar != existing?.envVar.orEmpty() || token.isNotEmpty() || clearToken
     LaunchedEffect(dirty) { onDirtyChange(dirty) }
-    val leave = { if (dirty && !saving) confirmDiscard = true else if (!saving) onBack() }
+    val leave = { if (dirty && !saving) confirmDiscard = true else onBack() }
     androidx.activity.compose.BackHandler(enabled = dirty || saving) { leave() }
-    failure?.let { GitFailureDialog(it) { failure = null } }
     if (confirmDiscard) {
         GitGlassDialog(
             title = stringResource(R.string.gitlab_discard_title),
@@ -474,14 +484,15 @@ private fun GitLabEditorPage(
         if (current != null && canSave) {
             saving = true
             val input = GitLabModel.editInput(existing, baseUrl, displayName, authMode, token, clearToken, envVar)
-            tasks.launch {
-                try {
-                    val result = current.write(machine.id, GitHostsAction.Upsert(machine.id, input))
-                    if (result.error != null) failure = GitLabFailure.Message(result.error)
-                    else { token = ""; onSaved(result.host?.id ?: hostId) }
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) { failure = GitLabFailure.of(error) }
-                finally { saving = false }
+            var saved: String? = null
+            confirmed.run(
+                failure = failureMessage,
+                onFailure = { saving = false },
+                onSuccess = { saving = false; token = ""; onSaved(saved ?: hostId) },
+            ) {
+                val result = current.write(machine.id, GitHostsAction.Upsert(machine.id, input))
+                result.error?.let { throw GitHostWriteFailure(it) }
+                saved = result.host?.id
             }
         }
     }
@@ -618,6 +629,28 @@ private fun failureText(failure: GitLabFailure): String = when (failure) {
     })
 }
 
+private class GitHostWriteFailure(val text: String) : Exception(text)
+
+/** The same words as [GitFailureDialog], for a write whose dialog has closed. */
+@Composable
+private fun gitFailureMessage(): (Exception) -> String {
+    val offline = stringResource(R.string.gitlab_failure_offline)
+    val outdated = stringResource(R.string.gitlab_failure_outdated)
+    val encrypted = stringResource(R.string.gitlab_failure_encrypted)
+    val generic = stringResource(R.string.gitlab_failure_generic)
+    return { error ->
+        when (val failure = (error as? GitHostWriteFailure)?.let { GitLabFailure.Message(it.text) } ?: GitLabFailure.of(error)) {
+            is GitLabFailure.Message -> failure.text
+            is GitLabFailure.Code -> when (failure.code) {
+                "machine_unavailable" -> offline
+                "machine_outdated" -> outdated
+                "e2ee_feature_unavailable" -> encrypted
+                else -> generic
+            }
+        }
+    }
+}
+
 @Composable
 private fun GitFailureDialog(failure: GitLabFailure, onDismiss: () -> Unit) {
     GitGlassDialog(
@@ -684,16 +717,15 @@ internal fun GitGlassDialog(
     confirmLabel: String,
     dismissLabel: String? = null,
     destructive: Boolean = false,
-    busy: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     val colors = LodyTheme.colors
-    Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides colors.bgBase) {
             Box(
                 Modifier.fillMaxSize()
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { if (!busy) onDismiss() }
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() }
                     .padding(horizontal = LodySpacing.xxl),
                 contentAlignment = Alignment.Center,
             ) {
@@ -707,9 +739,9 @@ internal fun GitGlassDialog(
                     Text(title, style = LodyTheme.typography.headline, color = colors.textPrimary)
                     if (message != null) Text(message, style = LodyTheme.typography.footnote, color = colors.textSecondary)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm, Alignment.End)) {
-                        if (dismissLabel != null) LodyGlassCapsuleButton(dismissLabel, onDismiss, enabled = !busy)
+                        if (dismissLabel != null) LodyGlassCapsuleButton(dismissLabel, onDismiss)
                         LodyGlassCapsuleButton(
-                            confirmLabel, onConfirm, loading = busy,
+                            confirmLabel, onConfirm,
                             role = if (destructive) LodyGlassButtonRole.Destructive else LodyGlassButtonRole.Primary,
                         )
                     }

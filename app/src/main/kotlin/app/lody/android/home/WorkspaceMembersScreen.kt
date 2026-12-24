@@ -1,5 +1,6 @@
 package app.lody.android.home
 
+import app.lody.android.rememberConfirmedActions
 import app.lody.android.designsystem.LodyDropdownMenu as DropdownMenu
 import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import androidx.compose.foundation.layout.*
@@ -57,11 +58,14 @@ internal fun WorkspaceMembersScreen(
     val clipboard = LocalClipboardManager.current
     val tasks = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val confirmed = rememberConfirmedActions(snackbar)
     var pulling by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<WorkspaceTeamMember?>(null) }
     var leaving by remember { mutableStateOf(false) }
     var inviting by remember { mutableStateOf(false) }
+    // An invitation that failed after its sheet closed; opening the sheet again restores it.
+    var unsentInvite by remember(state) { mutableStateOf<UnsentInvite?>(null) }
     val encrypted = workspace?.contentMode == WorkspaceContentMode.E2EE
     val userId = scope?.accountId.orEmpty()
     val team = state?.team
@@ -74,12 +78,13 @@ internal fun WorkspaceMembersScreen(
     val copied = stringResource(R.string.workspace_members_link_copied)
     val invited = stringResource(R.string.workspace_members_invited)
     val left = stringResource(R.string.workspace_members_left)
+    val inviteFailed = stringResource(R.string.workspace_members_invite_failed)
+    val editInvite = stringResource(R.string.gitlab_edit)
     LaunchedEffect(state) { state?.refresh() }
     fun write(failure: Int, reread: Boolean = true, done: () -> Unit = {}, block: suspend (WorkspaceOrganizationService) -> Unit) {
         val current = state ?: return
-        tasks.launch {
-            if (current.write(reread) { block(it) } == null) done()
-            else snackbar.showSnackbar(failures.getValue(failure))
+        confirmed.run(failure = { failures.getValue(failure) }, onSuccess = done) {
+            current.write(reread) { block(it) }?.let { throw WorkspaceMembersFailure(it) }
         }
     }
     Scaffold(containerColor = colors.bgBase, snackbarHost = { SnackbarHost(snackbar) }, topBar = {
@@ -203,36 +208,40 @@ internal fun WorkspaceMembersScreen(
             onBack()
         }) { it.leave(state!!.scope) }
     }
-    if (inviting && state != null) InviteDialog(workspace?.name.orEmpty(), state, onDismiss = { inviting = false }) {
+    if (inviting && state != null) InviteDialog(workspace?.name.orEmpty(), unsentInvite, onDismiss = { inviting = false; unsentInvite = null }) { address, role ->
         inviting = false
-        tasks.launch { snackbar.showSnackbar(invited) }
+        unsentInvite = null
+        confirmed.run(
+            failure = { inviteFailed },
+            action = editInvite,
+            onAction = { inviting = true },
+            onFailure = { unsentInvite = UnsentInvite(address, role, (it as? WorkspaceMembersFailure)?.code ?: "request_failed") },
+            onSuccess = { tasks.launch { snackbar.showSnackbar(invited) } },
+        ) {
+            state.write { it.invite(state.scope, address, role) }?.let { throw WorkspaceMembersFailure(it) }
+        }
     }
 }
 
+private data class UnsentInvite(val email: String, val role: WorkspaceTeamRole, val failure: String)
+
 @Composable
-private fun InviteDialog(workspaceName: String, state: WorkspaceMembersState, onDismiss: () -> Unit, onInvited: () -> Unit) {
+private fun InviteDialog(workspaceName: String, unsent: UnsentInvite?, onDismiss: () -> Unit, onInvite: (String, WorkspaceTeamRole) -> Unit) {
     val colors = LodyTheme.colors
-    val tasks = rememberCoroutineScope()
-    var email by remember { mutableStateOf("") }
-    var role by remember { mutableStateOf(WorkspaceTeamRole.MEMBER) }
-    var failure by remember { mutableStateOf<String?>(null) }
+    var email by remember { mutableStateOf(unsent?.email.orEmpty()) }
+    var role by remember { mutableStateOf(unsent?.role ?: WorkspaceTeamRole.MEMBER) }
+    var failure by remember { mutableStateOf(unsent?.failure) }
     val valid = EMAIL.matches(email.trim())
     val limitReached = failure == "free_workspace_member_limit_reached"
 
     fun submit() {
-        if (!valid || state.busy) return
-        tasks.launch {
-            val address = email.trim()
-            val result = state.write { it.invite(state.scope, address, role) }
-            if (result == null) onInvited() else failure = result
-        }
+        if (valid) onInvite(email.trim(), role)
     }
 
     LodyGlassFormSheet(
         title = stringResource(if (limitReached) R.string.workspace_members_limit_title else R.string.workspace_members_invite_title, workspaceName),
         closeLabel = stringResource(R.string.settings_agent_cancel),
         onDismiss = { if (limitReached) failure = null else onDismiss() },
-        dismissEnabled = !state.busy,
     ) {
         if (limitReached) {
             LodyFormNotice(listOf(stringResource(R.string.workspace_members_limit_message)), LodyNoticeTone.Warning)
@@ -244,7 +253,6 @@ private fun InviteDialog(workspaceName: String, state: WorkspaceMembersState, on
                 value = email,
                 onValueChange = { email = it.take(320); failure = null },
                 placeholder = stringResource(R.string.workspace_members_email_placeholder),
-                enabled = !state.busy,
                 autoFocus = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
@@ -267,7 +275,7 @@ private fun InviteDialog(workspaceName: String, state: WorkspaceMembersState, on
                         .fillMaxHeight()
                         .then(if (selected) Modifier.lodyFloatingSelection() else Modifier)
                         .clip(CircleShape)
-                        .selectable(selected = selected, enabled = !state.busy, role = Role.RadioButton) { role = option },
+                        .selectable(selected = selected, role = Role.RadioButton) { role = option },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -292,7 +300,6 @@ private fun InviteDialog(workspaceName: String, state: WorkspaceMembersState, on
             onClick = ::submit,
             modifier = Modifier.fillMaxWidth(),
             enabled = valid,
-            loading = state.busy,
         )
     }
 }
