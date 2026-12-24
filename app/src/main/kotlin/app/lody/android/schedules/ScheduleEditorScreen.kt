@@ -104,6 +104,8 @@ fun ScheduleEditorScreen(
     creation: CreationService?,
     onClose: () -> Unit,
     onNotice: (String) -> Unit,
+    /** A save failed after the page closed; opening the same schedule again shows what was entered. */
+    onSaveFailed: (String) -> Unit,
     onOpenSession: (String) -> Unit,
 ) {
     BackHandler(onBack = onClose)
@@ -116,20 +118,21 @@ fun ScheduleEditorScreen(
     }.collectAsState(initial = emptyMap())
     val failures = FailureTexts.current()
     // A new schedule's id is chosen once, so retrying its creation reuses it.
-    val id = rememberSaveable { scheduleId ?: ScheduleForms.newId() }
+    val failed = remember(state, scheduleId) { FailedScheduleSaves.take(state.scope, scheduleId) }
+    val id = rememberSaveable { failed?.id ?: scheduleId ?: ScheduleForms.newId() }
     val creating = scheduleId == null
     val item = state.list?.items?.firstOrNull { it.scheduleId == id }
     var detail by remember { mutableStateOf<ScheduleDetail?>(null) }
     var loadFailure by remember { mutableStateOf<String?>(null) }
     var options by remember { mutableStateOf<CreationOptions?>(null) }
-    var form by remember { mutableStateOf<ScheduleForm?>(null) }
+    var form by remember { mutableStateOf(failed?.form) }
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf(failed?.message) }
     // The last write whose outcome is unknown: retrying the same change reuses its request id.
-    var unknown by remember { mutableStateOf<ScheduleCommandRequest?>(null) }
+    var unknown by remember { mutableStateOf(failed?.unknown) }
     var deleting by remember { mutableStateOf(false) }
     var confirmRun by remember { mutableStateOf<ManualRunCheck?>(null) }
-    var dirty by remember { mutableStateOf(false) }
+    var dirty by remember { mutableStateOf(failed != null) }
     val zoneId = state.list?.timeZone(form?.machineId) ?: java.time.ZoneId.systemDefault().id
     val zone = zoneOf(zoneId)
 
@@ -187,6 +190,30 @@ fun ScheduleEditorScreen(
         }
     }
 
+    /** Saves or deletes after the page has closed; the write belongs to the application, not the page. */
+    fun closeAndWrite(action: String, draft: app.lody.android.runtime.ScheduleDraft? = null) {
+        if (busy) return
+        busy = true
+        val request = ScheduleForms.request(action, id, draft, unknown)
+        val entered = form
+        val owner = (appContext as? LodyApplication)?.applicationScope ?: scope
+        onClose()
+        owner.launch {
+            try {
+                state.command(request)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: ScheduleFailure) {
+                val message = failures(failure.code)
+                if (draft == null || entered == null) onNotice(message)
+                else {
+                    val held = request.takeIf { failure.code == ScheduleCodes.WRITE_UNKNOWN }
+                    FailedScheduleSaves.keep(state.scope, scheduleId, FailedScheduleSave(id, entered, held, message))
+                    onSaveFailed(message)
+                }
+            }
+        }
+    }
+
     Scaffold(
         containerColor = colors.bgGrouped,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -204,9 +231,9 @@ fun ScheduleEditorScreen(
                 },
                 actions = {
                     if (editable) LodyTextButton(
-                        onClick = { draft?.let { write(if (creating) "create" else "edit", it) { onClose() } } },
+                        onClick = { draft?.let { closeAndWrite(if (creating) "create" else "edit", it) } },
                         enabled = draft != null && supported && !busy,
-                    ) { Text(stringResource(if (busy) R.string.schedules_saving else R.string.schedules_save)) }
+                    ) { Text(stringResource(R.string.schedules_save)) }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.bgGrouped, scrolledContainerColor = colors.bgGrouped),
             )
@@ -284,7 +311,7 @@ fun ScheduleEditorScreen(
     }
     if (deleting && current != null) DeleteDialog(current, onDismiss = { deleting = false }) {
         deleting = false
-        write("delete") { onClose() }
+        closeAndWrite("delete")
     }
     confirmRun?.let { decision ->
         if (current != null) {
@@ -682,7 +709,7 @@ fun ScheduleEditorOverlay(
     val state = rememberSchedulesState(service, scope) ?: return
     LaunchedEffect(state) { state.refresh() }
     val context = androidx.compose.ui.platform.LocalContext.current
-    ScheduleEditorScreen(state, scheduleId, snapshot, creation, onClose = onClose,
-        onNotice = { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() },
+    val toast = { text: String -> android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show() }
+    ScheduleEditorScreen(state, scheduleId, snapshot, creation, onClose = onClose, onNotice = toast, onSaveFailed = toast,
         onOpenSession = onOpenSession)
 }

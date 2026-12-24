@@ -279,7 +279,6 @@ private fun LocalFolderHeader(
                     stringResource(R.string.settings_agent_cancel),
                     onClick = onClose,
                     fillAlpha = LodyOpacity.glassControlFill,
-                    enabled = !busy,
                 )
             }
         }

@@ -95,6 +95,10 @@ internal fun GitIntegrationsHost(github: GitHubSettingsService?, gitHosts: GitHo
     val gitlab = remember(gitHosts, scope) { if (gitHosts != null && scope != null) GitLabState(gitHosts, scope) else null }
     LaunchedEffect(githubState) { githubState?.refresh() }
     var editorDirty by remember(scope) { mutableStateOf(false) }
+    // A refused save, token included, held in memory only until its editor opens again.
+    var refused by remember(scope) { mutableStateOf<GitLabEntry?>(null) }
+    val editLabel = stringResource(R.string.gitlab_edit)
+    val failureMessage = gitFailureMessage()
     val back = rememberBackGesture(
         enabled = route != GitRoute.Root && !(route is GitRoute.Editor && editorDirty),
         pages = { route.parent()?.let { route to it } },
@@ -130,13 +134,24 @@ internal fun GitIntegrationsHost(github: GitHubSettingsService?, gitHosts: GitHo
                 )
                 is GitRoute.Editor -> GitLabEditorPage(
                     gitlab, current.machine, current.hostId,
+                    entered = refused,
                     onDirtyChange = { editorDirty = it },
-                    confirmed = confirmed,
-                    onSaved = { saved ->
-                        if (route == current) editorDirty = false
-                        if (route == current) route = if (saved != null) GitRoute.Host(current.machine, saved) else GitRoute.Computer(current.machine)
+                    onSave = { action, entry ->
+                        editorDirty = false
+                        refused = null
+                        route = current.parent() ?: GitRoute.Root
+                        confirmed.run(
+                            failure = failureMessage,
+                            action = editLabel,
+                            onAction = {
+                                if (route !is GitRoute.Editor) {
+                                    refused = entry
+                                    route = current
+                                }
+                            },
+                        ) { gitlab?.write(current.machine.id, action)?.error?.let { throw GitHostWriteFailure(it) } }
                     },
-                    onBack = { editorDirty = false; route = current.parent() ?: GitRoute.Root },
+                    onBack = { editorDirty = false; refused = null; route = current.parent() ?: GitRoute.Root },
                 )
             }
         }
@@ -162,6 +177,8 @@ internal class GitLabState(private val service: GitHostsService, val scope: Runt
     val discovered = mutableStateMapOf<String, List<GitHostCandidate>>()
     val loading = mutableStateMapOf<String, Boolean>()
     val failures = mutableStateMapOf<String, GitLabFailure>()
+    /** Computers with a save or removal still running; its editor has already closed. */
+    val writing = mutableStateMapOf<String, Boolean>()
     private var machinesVersion = 0
     private val versions = mutableMapOf<String, Int>()
 
@@ -194,9 +211,12 @@ internal class GitLabState(private val service: GitHostsService, val scope: Runt
     suspend fun write(machineId: String, action: GitHostsAction): GitHostsOutcome {
         versions[machineId] = (versions[machineId] ?: 0) + 1
         loading[machineId] = false
-        val next = service.run(scope, action)
-        if (next.error == null) accept(machineId, next)
-        return next
+        writing[machineId] = true
+        try {
+            val next = service.run(scope, action)
+            if (next.error == null) accept(machineId, next)
+            return next
+        } finally { writing[machineId] = false }
     }
 
     private fun accept(machineId: String, next: GitHostsOutcome) {
@@ -290,7 +310,7 @@ private fun GitLabComputerPage(state: GitLabState?, machine: GitHostMachine, onO
             val hosts = state?.hosts?.get(machine.id)
             val offered = GitLabModel.offered(state?.discovered?.get(machine.id))
             LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-                if (state == null || (state.loading[machine.id] == true && hosts == null && !pulling)) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                if (state == null || state.writing[machine.id] == true || (state.loading[machine.id] == true && hosts == null && !pulling)) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 state?.failures?.get(machine.id)?.let { current -> item(key = "failure") { GitNotice(failureText(current)) { tasks.launch { state.refresh(machine.id) } } } }
                 if (hosts != null) item(key = "hosts") {
                     SettingsGroup(stringResource(R.string.gitlab_instances)) {
@@ -440,33 +460,36 @@ private fun GitLabHostPage(
     }
 }
 
+/** What the editor held when it was saved. */
+private class GitLabEntry(
+    val baseUrl: String, val displayName: String, val authMode: GitHostAuthMode, val envVar: String, val token: String, val clearToken: Boolean,
+)
+
 @Composable
 private fun GitLabEditorPage(
     state: GitLabState?,
     machine: GitHostMachine,
     hostId: String?,
+    entered: GitLabEntry?,
     onDirtyChange: (Boolean) -> Unit,
-    confirmed: ConfirmedActions,
-    onSaved: (String?) -> Unit,
+    onSave: (GitHostsAction, GitLabEntry) -> Unit,
     onBack: () -> Unit,
 ) {
     val existing = hostId?.let { state?.host(machine.id, it) }
-    var baseUrl by remember(hostId) { mutableStateOf(existing?.baseUrl.orEmpty()) }
-    var displayName by remember(hostId) { mutableStateOf(existing?.displayName.orEmpty()) }
-    var authMode by remember(hostId) { mutableStateOf(existing?.authMode ?: GitHostAuthMode.Auto) }
-    var envVar by remember(hostId) { mutableStateOf(existing?.envVar.orEmpty()) }
-    // Write-only: never prefilled, never saved, cleared when the page leaves.
-    var token by remember(hostId) { mutableStateOf("") }
-    var clearToken by remember(hostId) { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    val failureMessage = gitFailureMessage()
+    var baseUrl by remember(hostId) { mutableStateOf(entered?.baseUrl ?: existing?.baseUrl.orEmpty()) }
+    var displayName by remember(hostId) { mutableStateOf(entered?.displayName ?: existing?.displayName.orEmpty()) }
+    var authMode by remember(hostId) { mutableStateOf(entered?.authMode ?: existing?.authMode ?: GitHostAuthMode.Auto) }
+    var envVar by remember(hostId) { mutableStateOf(entered?.envVar ?: existing?.envVar.orEmpty()) }
+    // Write-only: never prefilled from the computer, never saved, cleared when the page leaves.
+    var token by remember(hostId) { mutableStateOf(entered?.token.orEmpty()) }
+    var clearToken by remember(hostId) { mutableStateOf(entered?.clearToken == true) }
     var confirmDiscard by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { token = ""; onDirtyChange(false) } }
     val dirty = baseUrl != existing?.baseUrl.orEmpty() || displayName != existing?.displayName.orEmpty() ||
         authMode != (existing?.authMode ?: GitHostAuthMode.Auto) || envVar != existing?.envVar.orEmpty() || token.isNotEmpty() || clearToken
     LaunchedEffect(dirty) { onDirtyChange(dirty) }
-    val leave = { if (dirty && !saving) confirmDiscard = true else onBack() }
-    androidx.activity.compose.BackHandler(enabled = dirty || saving) { leave() }
+    val leave = { if (dirty) confirmDiscard = true else onBack() }
+    androidx.activity.compose.BackHandler(enabled = dirty) { leave() }
     if (confirmDiscard) {
         GitGlassDialog(
             title = stringResource(R.string.gitlab_discard_title),
@@ -478,22 +501,11 @@ private fun GitLabEditorPage(
             onConfirm = { confirmDiscard = false; token = ""; onBack() },
         )
     }
-    val canSave = state != null && !saving && GitLabModel.canSave(existing, baseUrl, authMode, envVar) && (existing == null || dirty)
+    val canSave = state != null && GitLabModel.canSave(existing, baseUrl, authMode, envVar) && (existing == null || dirty)
     val save = {
-        val current = state
-        if (current != null && canSave) {
-            saving = true
+        if (canSave) {
             val input = GitLabModel.editInput(existing, baseUrl, displayName, authMode, token, clearToken, envVar)
-            var saved: String? = null
-            confirmed.run(
-                failure = failureMessage,
-                onFailure = { saving = false },
-                onSuccess = { saving = false; token = ""; onSaved(saved ?: hostId) },
-            ) {
-                val result = current.write(machine.id, GitHostsAction.Upsert(machine.id, input))
-                result.error?.let { throw GitHostWriteFailure(it) }
-                saved = result.host?.id
-            }
+            onSave(GitHostsAction.Upsert(machine.id, input), GitLabEntry(baseUrl, displayName, authMode, envVar, token, clearToken))
         }
     }
     GitGlassPage(
@@ -510,18 +522,18 @@ private fun GitLabEditorPage(
             LodyFormSection(header = stringResource(R.string.gitlab_url)) {
                 LodyFormTextField(
                     baseUrl, { baseUrl = it }, stringResource(R.string.gitlab_url_placeholder),
-                    enabled = existing == null && !saving, autoFocus = existing == null,
+                    enabled = existing == null, autoFocus = existing == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
                 )
             }
             LodyFormSection(header = stringResource(R.string.gitlab_display_name)) {
-                LodyFormTextField(displayName, { displayName = it }, stringResource(R.string.gitlab_display_name_placeholder), enabled = !saving)
+                LodyFormTextField(displayName, { displayName = it }, stringResource(R.string.gitlab_display_name_placeholder))
             }
             LodyFormSection(header = stringResource(R.string.gitlab_auth)) {
                 GitHostAuthMode.entries.forEachIndexed { index, mode ->
                     if (index > 0) LodyFormDivider()
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = LodySize.controlLg).clickable(enabled = !saving) { authMode = mode }
+                        Modifier.fillMaxWidth().heightIn(min = LodySize.controlLg).clickable { authMode = mode }
                             .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -534,22 +546,21 @@ private fun GitLabEditorPage(
                 LodyFormTextField(
                     token, { token = it; if (it.isNotEmpty()) clearToken = false },
                     stringResource(if (existing?.hasToken == true) R.string.gitlab_token_saved_placeholder else R.string.gitlab_token_placeholder),
-                    enabled = !saving && !clearToken,
+                    enabled = !clearToken,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                     visualTransformation = PasswordVisualTransformation(),
                 )
                 if (existing?.hasToken == true) {
                     LodyFormDivider()
-                    GitSwitchLine(stringResource(R.string.gitlab_token_clear), null, clearToken, enabled = !saving && token.isEmpty(), leading = {}) { clearToken = it }
+                    GitSwitchLine(stringResource(R.string.gitlab_token_clear), null, clearToken, enabled = token.isEmpty(), leading = {}) { clearToken = it }
                 }
             }
             if (authMode == GitHostAuthMode.Env) LodyFormSection(header = stringResource(R.string.gitlab_env_var)) {
                 LodyFormTextField(
-                    envVar, { envVar = it }, stringResource(R.string.gitlab_env_var_placeholder), enabled = !saving,
+                    envVar, { envVar = it }, stringResource(R.string.gitlab_env_var_placeholder),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
                 )
             }
-            if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
 }

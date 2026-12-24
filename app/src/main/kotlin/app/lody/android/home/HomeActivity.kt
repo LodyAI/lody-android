@@ -228,6 +228,7 @@ class HomeActivity : ComponentActivity() {
                 val pendingIncomingShare by app.pendingIncomingShare.collectAsState()
                 val activityScope = rememberCoroutineScope()
                 val routeSnackbar = remember { SnackbarHostState() }
+                val editLabel = stringResource(R.string.settings_agent_edit)
                 var pendingTodayDeepLink by remember { mutableStateOf<TodayDeepLink?>(null) }
                 var externalTodayTarget by remember { mutableStateOf<TodayExternalTarget?>(null) }
                 // Held strictly in-memory (`remember`, never `rememberSaveable`) so `#s=` and pairing codes never touch SavedStateHandle.
@@ -1083,6 +1084,9 @@ class HomeActivity : ComponentActivity() {
                                     app.sessionOutbox.submitCreation(RuntimeScope(user.id, selectedWorkspace.id), request)
                                     openConversation(request.sessionId, request.optimisticTitle.take(200))
                                 },
+                                onSubmitAfterLeaving = { request ->
+                                    app.sessionOutbox.submitCreation(RuntimeScope(user.id, selectedWorkspace.id), request)
+                                },
                                 onBack = {
                                     sharedDraft = null
                                     prCreateSeed = null
@@ -1435,6 +1439,12 @@ class HomeActivity : ComponentActivity() {
                                         creation = creator,
                                         onClose = { activeModal = null },
                                         onNotice = { msg -> activityScope.launch { routeSnackbar.showSnackbar(msg) } },
+                                        onSaveFailed = { msg ->
+                                            activityScope.launch {
+                                                val answer = routeSnackbar.showSnackbar(msg, editLabel, duration = SnackbarDuration.Long)
+                                                if (answer == SnackbarResult.ActionPerformed) activeModal = modal
+                                            }
+                                        },
                                         onOpenSession = { sid -> activeModal = null; openConversation(sid) },
                                     )
                                 }

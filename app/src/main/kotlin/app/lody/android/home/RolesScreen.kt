@@ -10,6 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -183,7 +185,10 @@ internal fun RolesScreen(
     onBack: () -> Unit,
 ) {
     val state = remember(service, scope, store) { if (service != null && scope != null) RolesState(service, scope, store) else null }
-    val tasks = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val confirmed = app.lody.android.rememberConfirmedActions(snackbar)
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    val editLabel = stringResource(R.string.settings_agent_edit)
     var routeStack by remember(scope) { mutableStateOf<List<RoleRoute>>(listOf(RoleRoute.List)) }
     var activeDraft by remember(scope) { mutableStateOf<RoleEditorDraft?>(null) }
     val currentHome by rememberUpdatedState(home)
@@ -208,7 +213,6 @@ internal fun RolesScreen(
     }
 
     fun pop() {
-        if (state?.mutating == true && routeStack.lastOrNull() == RoleRoute.Editor) return
         if (routeStack.size <= 1) {
             onBack()
             return
@@ -233,11 +237,30 @@ internal fun RolesScreen(
         push(RoleRoute.Editor)
     }
 
+    /** The editor closes on the tap; a refused save offers it back with everything entered. */
+    fun closeAndWrite(draft: RoleEditorDraft, action: RoleSettingsAction, preview: RoleSetting?) {
+        val owner = state ?: return
+        popToList()
+        confirmed.run(
+            failure = { resources.getString(roleErrorRes(owner.writeError)) },
+            // A deletion is confirmed again rather than retried.
+            action = editLabel.takeIf { preview != null },
+            onAction = {
+                if (routeStack.size == 1) {
+                    activeDraft = draft
+                    push(RoleRoute.Editor)
+                }
+            },
+        ) {
+            if (!owner.perform(action, draft.id, preview)) throw IllegalStateException("role_write_failed")
+        }
+    }
+
     val currentRoute = routeStack.last()
     val previousRoute = routeStack.dropLast(1).lastOrNull()
     val canPopInternal = routeStack.size > 1
     val back = rememberBackGesture(
-        enabled = canPopInternal && !(state?.mutating == true && currentRoute == RoleRoute.Editor),
+        enabled = canPopInternal,
         pages = { previousRoute?.let { currentRoute to it } },
         onBack = { pop() },
     )
@@ -245,6 +268,7 @@ internal fun RolesScreen(
     val popping = routeStack.size < lastDepth
     SideEffect { lastDepth = routeStack.size }
 
+    Box(Modifier.fillMaxSize()) {
     BackGestureContent(
         route = currentRoute,
         gesture = back,
@@ -278,17 +302,9 @@ internal fun RolesScreen(
                         onBack = { pop() },
                         onSave = {
                             val (action, preview) = draft.buildSaveAction(userId)
-                            tasks.launch {
-                                if (state.perform(action, draft.id, preview)) popToList()
-                            }
+                            closeAndWrite(draft, action, preview)
                         },
-                        onDelete = { base ->
-                            tasks.launch {
-                                if (state.perform(RoleSettingsAction.Delete(base), base.id, null)) {
-                                    popToList()
-                                }
-                            }
-                        },
+                        onDelete = { base -> closeAndWrite(draft, RoleSettingsAction.Delete(base), null) },
                         onOpenPrompt = { push(RoleRoute.Prompt) },
                     )
                 }
@@ -311,6 +327,11 @@ internal fun RolesScreen(
                 }
             }
         }
+    }
+    val pageColor = LodyTheme.colors.bgBase
+    CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides pageColor) {
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = LodySpacing.lg)) { data -> LodyGlassNotice(data) }
+    }
     }
 }
 
@@ -686,15 +707,15 @@ internal fun roleStateText(state: RoleTargetState): String = stringResource(
 )
 
 @Composable
-internal fun roleErrorText(code: String?): String = stringResource(
-    when (code) {
-        "role_load_failed" -> R.string.roles_load_failed
-        "role_read_only" -> R.string.roles_read_only
-        "role_conflict" -> R.string.settings_agent_conflict
-        "role_duplicate" -> R.string.roles_duplicate
-        "role_forbidden" -> R.string.roles_access_denied
-        "role_target_unavailable" -> R.string.roles_target_unavailable
-        "role_invalid" -> R.string.roles_invalid
-        else -> R.string.roles_unknown
-    },
-)
+internal fun roleErrorText(code: String?): String = stringResource(roleErrorRes(code))
+
+private fun roleErrorRes(code: String?): Int = when (code) {
+    "role_load_failed" -> R.string.roles_load_failed
+    "role_read_only" -> R.string.roles_read_only
+    "role_conflict" -> R.string.settings_agent_conflict
+    "role_duplicate" -> R.string.roles_duplicate
+    "role_forbidden" -> R.string.roles_access_denied
+    "role_target_unavailable" -> R.string.roles_target_unavailable
+    "role_invalid" -> R.string.roles_invalid
+    else -> R.string.roles_unknown
+}

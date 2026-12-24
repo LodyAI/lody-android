@@ -714,6 +714,30 @@ fun TodayTabHost(
     // If Convert to Task overlay is open, render full-screen on top.
     val activeConvert = convertTask
     if (activeConvert != null && creation != null) {
+        val submitConverted = { req: CreateRequest ->
+            onSubmitConvertedTask(req)
+            coroutineScope.launch {
+                store.runCommand(
+                    activeConvert.date,
+                    TodayCommandInput.ConvertToMention(
+                        nodeId = activeConvert.row.id,
+                        kind = "session",
+                        id = req.sessionId,
+                        expectedText = activeConvert.row.text,
+                        expectedMentions = activeConvert.row.mentions,
+                    ),
+                )
+                val res = snackbar.showSnackbar(
+                    message = toastConverted,
+                    actionLabel = toastOpen,
+                    duration = SnackbarDuration.Short,
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    openConversationChecked(req.sessionId)
+                }
+            }
+            Unit
+        }
         TodayConvertToTaskOverlay(
             breadcrumb = activeConvert.breadcrumb,
             plainPrompt = activeConvert.plainPrompt,
@@ -724,28 +748,9 @@ fun TodayTabHost(
             colors = colors,
             onSubmit = { req ->
                 convertTask = null
-                onSubmitConvertedTask(req)
-                coroutineScope.launch {
-                    store.runCommand(
-                        activeConvert.date,
-                        TodayCommandInput.ConvertToMention(
-                            nodeId = activeConvert.row.id,
-                            kind = "session",
-                            id = req.sessionId,
-                            expectedText = activeConvert.row.text,
-                            expectedMentions = activeConvert.row.mentions,
-                        ),
-                    )
-                    val res = snackbar.showSnackbar(
-                        message = toastConverted,
-                        actionLabel = toastOpen,
-                        duration = SnackbarDuration.Short,
-                    )
-                    if (res == SnackbarResult.ActionPerformed) {
-                        openConversationChecked(req.sessionId)
-                    }
-                }
+                submitConverted(req)
             },
+            onSubmitAfterLeaving = submitConverted,
             onDismiss = { convertTask = null },
         )
         return

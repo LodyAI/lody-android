@@ -167,6 +167,8 @@ fun CreateSessionScreen(
     runtimeScope: RuntimeScope,
     onSubmit: (CreateRequest) -> Unit,
     onBack: () -> Unit,
+    /** The page was closed while its attachments were uploading: send, but do not navigate. */
+    onSubmitAfterLeaving: (CreateRequest) -> Unit = onSubmit,
     persistDraft: Boolean = false,
     initialPrompt: String? = null,
     initialProjectId: String? = null,
@@ -247,9 +249,11 @@ fun CreateSessionScreen(
     }
     val draftContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var userEditedPrompt by remember { mutableStateOf(false) }
+    val held = remember(runtimeScope) { if (initialPrompt == null && shareSeedKey == null) HeldCreations.take(runtimeScope) else null }
     var prompt by rememberSaveable {
         mutableStateOf(
             initialPrompt
+                ?: held?.prompt
                 ?: if (persistDraft) app.lody.android.chat.ComposerDrafts.read(draftContext, runtimeScope, app.lody.android.chat.ComposerDrafts.CREATE) else "",
         )
     }
@@ -281,7 +285,7 @@ fun CreateSessionScreen(
     val coverComposer = searchFocused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var attachments by remember(runtimeScope) { mutableStateOf<List<PendingAttachment>>(emptyList()) }
+    var attachments by remember(runtimeScope) { mutableStateOf(held?.attachments.orEmpty()) }
     var importingShare by remember(shareSeedKey) { mutableStateOf(initialShareUris.isNotEmpty()) }
     val uploadFailed = stringResource(R.string.chat_attach_failed)
     val attachUnreadable = stringResource(R.string.chat_attach_unreadable)
@@ -295,8 +299,19 @@ fun CreateSessionScreen(
     }
     val latestAttachments = androidx.compose.runtime.rememberUpdatedState(attachments)
     val latestSubmitted = androidx.compose.runtime.rememberUpdatedState(draftSubmitted)
+    // An upload in flight belongs to the application and outlives this page.
+    val sending = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val left = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            left.set(true)
+            // The next new chat must not show the text this one is still sending.
+            if (sending.get() && persistDraft) app.lody.android.chat.ComposerDrafts.write(draftContext, runtimeScope, app.lody.android.chat.ComposerDrafts.CREATE, "")
+        }
+    }
     androidx.compose.runtime.DisposableEffect(attachmentImports) {
         onDispose {
+            if (sending.get()) return@onDispose
             val dir = attachmentImports ?: return@onDispose
             if (!latestSubmitted.value && latestAttachments.value.isNotEmpty()) {
                 val leftovers = latestAttachments.value
@@ -710,7 +725,6 @@ fun CreateSessionScreen(
     LaunchedEffect(github, localWorktree) {
         if (!github && !localWorktree && openContext == "branch") openContext = null
     }
-    BackHandler(enabled = busy) { }
     val send = {
         val chosen = agent
         if (canSend && !attempted && !busy && (prompt.isNotBlank() || attachments.isNotEmpty())) {
@@ -749,19 +763,37 @@ fun CreateSessionScreen(
             updatePrefs { prefs ->
                 CreateSessionModel.started(prefs, chosen.machineId, startedSelection, activeRole?.role?.id, startedAt, target = startedTarget)
             }
-            scope.launch {
+            val sentText = prompt
+            sending.set(true)
+            application.applicationScope.launch {
                 val blocks = try {
                     if (picked.isEmpty()) emptyList() else application.attachments.upload(runtimeScope, sessionId, picked)
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) {
+                    sending.set(false)
+                    if (left.get()) {
+                        if (application.account.state.value.account?.id == runtimeScope.accountId) {
+                            HeldCreations.keep(runtimeScope, HeldCreations.Held(sentText, picked))
+                            android.widget.Toast.makeText(application, uploadFailed, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                        return@launch
+                    }
                     attempted = false; busy = false
                     snackbar.showSnackbar(uploadFailed)
+                    return@launch
+                }
+                val ready = request.copy(attachments = blocks, previews = picked.map { it.preview() })
+                if (left.get()) {
+                    // Signed out meanwhile: nothing may be queued for the old account.
+                    if (application.account.state.value.account?.id != runtimeScope.accountId) return@launch
+                    cloudRepo?.ensureAwakeForExplicitAction(runtimeScope, chosen.machineId)
+                    onSubmitAfterLeaving(ready)
                     return@launch
                 }
                 draftSubmitted = true
                 if (persistDraft) app.lody.android.chat.ComposerDrafts.write(draftContext, runtimeScope, app.lody.android.chat.ComposerDrafts.CREATE, "")
                 cloudRepo?.ensureAwakeForExplicitAction(runtimeScope, chosen.machineId)
-                onSubmit(request.copy(attachments = blocks, previews = picked.map { it.preview() }))
+                onSubmit(ready)
             }
         }
         Unit
@@ -803,7 +835,7 @@ fun CreateSessionScreen(
                 title = { Text(titleOverride ?: stringResource(R.string.create_title), style = LodyTheme.typography.headline, color = colors.textPrimary) },
                 navigationIcon = {
                     val back = stringResource(R.string.chat_back)
-                    IconButton(onClick = onBack, enabled = !busy, modifier = Modifier.semantics { contentDescription = back }) {
+                    IconButton(onClick = onBack, modifier = Modifier.semantics { contentDescription = back }) {
                         Icon(LodyIcons.Back, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.md))
                     }
                 },
