@@ -3441,21 +3441,17 @@ private val GroupLabelSize = 16.sp
 private val GroupLabelLineHeight = 22.sp
 
 /**
- * Children curve from the family trunk into their title. Intermediate rows continue the trunk;
- * the final child ends at its branch. Geometry follows the measured title height.
+ * The family trunk runs straight past intermediate children; only the final child curves
+ * into its title and ends it. Geometry follows the measured title height.
  */
 private fun DrawScope.drawRail(color: Color, last: Boolean, turn: Float) {
     val trunk = RailX.toPx()
     val fork = maxOf(0f, turn - LodySpacing.md.toPx())
     val path = Path().apply {
         moveTo(trunk, 0f)
-        lineTo(trunk, fork)
-        cubicTo(trunk, turn - LodyRadius.sm.toPx(), trunk + LodySpacing.xs.toPx(), turn,
+        lineTo(trunk, if (last) fork else size.height)
+        if (last) cubicTo(trunk, turn - LodyRadius.sm.toPx(), trunk + LodySpacing.xs.toPx(), turn,
             (LodyLayout.childIndent - LodySpacing.sm).toPx(), turn)
-        if (!last) {
-            moveTo(trunk, fork)
-            lineTo(trunk, size.height)
-        }
     }
     drawPath(path, color, style = Stroke(width = RailWidth.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
