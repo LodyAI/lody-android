@@ -1390,7 +1390,7 @@
     "note": "Mirrors companion lody-ios cloud-runtime changes verbatim: machine/git-host-control v3 actions (list-github-prs E2EE owner-only, list-gitlab-mrs, list-repos), GitLab MR URL parsing and project remoteRepo projection, and regenerated upstream-e2ee.js from LodyAI/Lody main. Dependencies and licenses are unchanged."
   },
   "roost050UnsignedOwners": {
-    "source": "LodyAI/lody-ios@e05d657cb0afe755778edcff69ff294a7d24f4ba",
+    "source": "LodyAI/lody-ios@68e9db28f75a8c809c80d0c4db6d6f825e794d9a",
     "files": [
       "README.md",
       "licenses/loro-dev-roost-0.5.0-LICENSE.txt",
