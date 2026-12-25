@@ -54,6 +54,7 @@ import {
   type WorkspaceRepoSession,
 } from './workspace-repo.ts';
 import {
+  extractDiagnosticErrorFields,
   isNonRetryableRepoInternalError,
   isSessionLimitError,
 } from './workspace-repo-errors.ts';
@@ -559,10 +560,12 @@ async function ensureWorkspaceRepo(
         });
       } catch (error) {
         if (isWorkspaceRepoStorageError(error)) {
+          const code = workspaceRepoErrorCode(error);
           channel.emit('diagnostic', {
             stage: 'repo_open_failed',
             stream: 'repo',
-            code: workspaceRepoErrorCode(error),
+            code,
+            ...extractDiagnosticErrorFields(error, { code }),
           });
         }
         throw error;
@@ -1668,6 +1671,7 @@ function watch(mode: string) {
                   stage: 'repo_room_disconnected',
                   stream: mode,
                   ...(failure ? { code: failure.code } : {}),
+                  ...(failure?.details ?? {}),
                 });
                 const err =
                   failure?.kind === 'storage'
@@ -1696,6 +1700,7 @@ function watch(mode: string) {
                     : 'repo_room_error',
                 stream: mode,
                 ...(initialFailure ? { code: initialFailure.code } : {}),
+                ...(initialFailure?.details ?? {}),
               });
               if (errorGraceTimer === undefined) {
                 errorGraceTimer = setTimeout(() => {
@@ -1780,10 +1785,12 @@ function watch(mode: string) {
           if (isWorkspaceRepoStorageError(error)) {
             enterWorkspaceRepoCooldown();
             degradedToHttp = true;
+            const code = workspaceRepoErrorCode(error);
             channel.emit('diagnostic', {
               stage: 'repo_storage_fallback',
               stream: mode,
-              code: workspaceRepoErrorCode(error),
+              code,
+              ...extractDiagnosticErrorFields(error, { code }),
             });
             break;
           }

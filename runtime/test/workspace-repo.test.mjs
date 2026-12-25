@@ -339,6 +339,7 @@ test('LoroRepo room persistence error degrades cleanly to StreamsClient without 
     raceSignal: (p) => p,
     isWorkspaceRepoStorageError: errorsMod.isWorkspaceRepoStorageError,
     workspaceRepoErrorCode: errorsMod.workspaceRepoErrorCode,
+    extractDiagnosticErrorFields: errorsMod.extractDiagnosticErrorFields,
     WorkspaceRepoStorageError: errorsMod.WorkspaceRepoStorageError,
     readCatalogRefresh,
     importCatalogUpdates,
@@ -536,6 +537,7 @@ test('LoroRepo watcher races initial waitFor(caught-up) against terminal disconn
     raceSignal: (p) => p,
     isWorkspaceRepoStorageError: errorsMod.isWorkspaceRepoStorageError,
     workspaceRepoErrorCode: errorsMod.workspaceRepoErrorCode,
+    extractDiagnosticErrorFields: errorsMod.extractDiagnosticErrorFields,
     WorkspaceRepoStorageError: errorsMod.WorkspaceRepoStorageError,
     readCatalogRefresh: async () => ({ mode: 'bootstrap', result: { updates: [], nextOffset: '0', upToDate: true } }),
     importCatalogUpdates: async () => ({ bytes: 0, frames: 0, sliceStart: 0 }),
@@ -651,4 +653,33 @@ test('session-limit, non-retryable bootstrap internal_error, snapshot cap, and p
   assert.equal(guard2.isQuarantined('s-other', now), false);
   guard2.clearQuarantined('s-crash');
   assert.equal(guard2.isQuarantined('s-crash', now), false);
+
+  // Diagnostic error extraction preserves structured Streams provenance and redacts sensitive detail.
+  const extracted = errMod.extractDiagnosticErrorFields(
+    Object.assign(new Error('Failed to join doc room: internal_error'), {
+      streamsCode: 'internal_error',
+      retryable: false,
+      failureKind: 'local-crdt',
+      streamsContext: {
+        source: 'crdt',
+        stage: 'crdt_apply',
+        operation: 'join',
+        status: 502,
+        retryable: false,
+      },
+    }),
+    {
+      fallbackDetail: 'join first sync failed: memory access out of bounds at https://streams.lody.ai/ds/lody/ws123456:s:abc Bearer secret',
+      code: 'internal_error',
+    },
+  );
+  assert.equal(extracted.failureKind, 'local_crdt');
+  assert.equal(extracted.errorSource, 'crdt');
+  assert.equal(extracted.errorStage, 'crdt_apply');
+  assert.equal(extracted.errorOp, 'join');
+  assert.equal(extracted.httpStatus, 502);
+  assert.equal(extracted.retryable, false);
+  assert.ok(extracted.errorDetail?.includes('memory access out of bounds'));
+  assert.equal(extracted.errorDetail?.includes('streams.lody.ai'), false);
+  assert.equal(extracted.errorDetail?.includes('secret'), false);
 });
