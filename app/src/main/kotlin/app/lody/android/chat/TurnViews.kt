@@ -461,6 +461,46 @@ internal fun Disclosure(label: String, expanded: Boolean, modifier: Modifier = M
     }
 }
 
+internal data class LiveStatusDisplay(
+    val primaryText: String,
+    val primaryTabularNumbers: Boolean,
+    val primaryShimmer: Boolean,
+    val secondaryText: String? = null,
+    val secondaryShimmer: Boolean = false,
+)
+
+internal fun resolveLiveStatusDisplay(
+    durationText: String?,
+    statusLabel: String?,
+    fallbackText: String,
+): LiveStatusDisplay {
+    val stage = statusLabel?.takeIf { it.isNotBlank() }
+    return when {
+        durationText != null && stage != null -> LiveStatusDisplay(
+            primaryText = durationText,
+            primaryTabularNumbers = true,
+            primaryShimmer = false,
+            secondaryText = stage,
+            secondaryShimmer = true,
+        )
+        durationText != null -> LiveStatusDisplay(
+            primaryText = durationText,
+            primaryTabularNumbers = true,
+            primaryShimmer = false,
+        )
+        stage != null -> LiveStatusDisplay(
+            primaryText = stage,
+            primaryTabularNumbers = false,
+            primaryShimmer = true,
+        )
+        else -> LiveStatusDisplay(
+            primaryText = fallbackText,
+            primaryTabularNumbers = false,
+            primaryShimmer = true,
+        )
+    }
+}
+
 /** Text-only live status at the end of a running turn. */
 @Composable
 internal fun LiveStatus(
@@ -473,8 +513,8 @@ internal fun LiveStatus(
     val colors = LodyTheme.colors
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowMs by remember(startedAtMs) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(startedAtMs, statusLabel, lifecycleOwner) {
-        if (statusLabel != null || startedAtMs == null) return@LaunchedEffect
+    LaunchedEffect(startedAtMs, lifecycleOwner) {
+        if (startedAtMs == null) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 nowMs = System.currentTimeMillis()
@@ -482,33 +522,45 @@ internal fun LiveStatus(
             }
         }
     }
-    val elapsedSeconds = if (statusLabel == null) liveWorkSeconds(startedAtMs, permissionWaitMs, nowMs) else null
-    val label = when {
-        statusLabel != null -> statusLabel
-        elapsedSeconds != null -> {
-            val span = formatWorkDuration(
-                seconds = elapsedSeconds,
-                secondsFormat = stringResource(R.string.message_seconds),
-                minutesFormat = stringResource(R.string.message_minutes_seconds),
-                hoursFormat = stringResource(R.string.message_hours_minutes_seconds),
-            )
-            stringResource(R.string.chat_working_for, span)
-        }
-        else -> stringResource(if (thinking) R.string.chat_activity_thinking else R.string.chat_working)
+    val elapsedSeconds = liveWorkSeconds(startedAtMs, permissionWaitMs, nowMs)
+    val durationText = elapsedSeconds?.let { seconds ->
+        val span = formatWorkDuration(
+            seconds = seconds,
+            secondsFormat = stringResource(R.string.message_seconds),
+            minutesFormat = stringResource(R.string.message_minutes_seconds),
+            hoursFormat = stringResource(R.string.message_hours_minutes_seconds),
+        )
+        stringResource(R.string.chat_working_for, span)
     }
+    val fallbackText = stringResource(if (thinking) R.string.chat_activity_thinking else R.string.chat_working)
+    val display = resolveLiveStatusDisplay(durationText, statusLabel, fallbackText)
     val baseStyle = LodyTheme.typography.footnote
-    val style = if (elapsedSeconds != null) baseStyle.copy(fontFeatureSettings = "tnum") else baseStyle
+    val primaryStyle = if (display.primaryTabularNumbers) baseStyle.copy(fontFeatureSettings = "tnum") else baseStyle
     Row(
         modifier.fillMaxWidth().padding(horizontal = TranscriptMargin, vertical = LodySpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
     ) {
         Text(
-            label,
-            style = style,
+            display.primaryText,
+            style = primaryStyle,
             color = colors.textTertiary,
-            modifier = if (elapsedSeconds == null) Modifier.shimmer() else Modifier,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = if (display.primaryShimmer) Modifier.shimmer() else Modifier,
         )
+        display.secondaryText?.let { stage ->
+            Text(
+                stage,
+                style = baseStyle,
+                color = colors.textTertiary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .then(if (display.secondaryShimmer) Modifier.shimmer() else Modifier),
+            )
+        }
     }
 }
 

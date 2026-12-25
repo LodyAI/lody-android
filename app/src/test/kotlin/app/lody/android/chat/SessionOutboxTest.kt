@@ -730,10 +730,36 @@ class SessionOutboxTest {
         outbox().submit(record("waiting", "rc-turn").copy(runConfig = expected))
         assertEquals(expected, outbox().record(testScope, "s1")?.runConfig)
 
-        // Legacy persisted record with explicitChoice=false must decode as pure inherit (no overrides).
+        // Legacy persisted record with explicitChoice=false must decode as pure inherit (no overrides)
+        // and null acceptedAtMs for backward compatibility.
         val key = outbox().key(testScope, "s1")
         storage.entries[key] = """{"accountId":"account","workspaceId":"workspace","sessionId":"s1","turnId":"legacy-turn","text":"hi","at":"2026-01-01T00:00:00Z","machineId":"m1","cliType":"builtin","agentType":"claude","modelId":"stale","effort":"low","explicitChoice":false,"phase":"waiting"}"""
-        assertEquals(app.lody.android.runtime.TurnRunConfig(), outbox().record(testScope, "s1")?.runConfig)
+        val legacyRecord = outbox().record(testScope, "s1")
+        assertEquals(app.lody.android.runtime.TurnRunConfig(), legacyRecord?.runConfig)
+        assertNull(legacyRecord?.acceptedAtMs)
+    }
+
+    @Test fun rpcAcceptedSendPersistsAcceptedAtMsAndClearsOnRetry() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val storage = MemoryStorage()
+        val catalog = MutableStateFlow(CatalogState(workspace = Workspace("workspace", "Workspace"), phase = ConnectionPhase.LIVE))
+        fun outbox() = SessionOutbox(
+            storage = storage,
+            tasks = CoroutineScope(dispatcher),
+            catalog = catalog,
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> RuntimeResult.Sent("accepted", rpcAccepted = true) },
+            sleep = { },
+        )
+        val instance = outbox()
+        instance.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+        instance.submit(record("waiting", "accepted-turn"))
+        val saved = instance.record(testScope, "s1")!!
+        assertEquals("sent", saved.phase)
+        assertEquals(true, saved.rpcAccepted)
+        assertNotNull(saved.acceptedAtMs)
+        assertEquals(saved.acceptedAtMs, outbox().record(testScope, "s1")?.acceptedAtMs)
     }
 
     @Test fun quotaFailureMapsOnlyWorkspaceLimitsAndCheckoutPending() {

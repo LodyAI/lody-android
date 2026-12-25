@@ -460,7 +460,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     files = message.files,
                                     agentCliType = context.session?.cliType,
                                     agentType = context.session?.agentType,
-                                    startedAtMs = if (working) pairedStart else null,
+                                    startedAtMs = if (message.streaming) pairedStart else null,
                                     permissionWaitMs = message.permissionWaitMs,
                                 )
                             }
@@ -506,7 +506,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                         text = "", references = emptyList(), quotes = emptyList(),
                         metadata = emptyMap(), model = null,
                         items = emptyList(), files = emptyList(), attachments = emptyList(),
-                        operations = emptyList(), proposals = emptyList(), notices = emptyList(),
+                        operations = emptyList(), proposals = emptyList(),
+                        notices = m.notices.filterIsInstance<SystemNotice.Failure>(),
                     )
                 }
                 if (nextTimingMessages != timingMessages) timingMessages = nextTimingMessages
@@ -567,6 +568,22 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val landedTurnIds = remember(nonQueuedMessageIds, queuedTurnIds) { nonQueuedMessageIds + queuedTurnIds }
     LaunchedEffect(scope, id, landedTurnIds, settledMessages, transcriptLoaded) {
         if (landedTurnIds.isNotEmpty() || transcriptLoaded) {
+            val currentOutbox = application.sessionOutbox.record(scope, id)
+            if (currentOutbox != null &&
+                currentOutbox.creation == null &&
+                currentOutbox.phase == "sent" &&
+                currentOutbox.rpcAccepted == true &&
+                !currentOutbox.guide &&
+                acceptedPendingReply?.turnId != currentOutbox.turnId
+            ) {
+                val startMs = parseIsoEpochMs(currentOutbox.at) ?: 0L
+                acceptedPendingReply = AcceptedPendingReply(
+                    turnId = currentOutbox.turnId,
+                    startedAtMs = startMs,
+                    acceptedAtMs = currentOutbox.acceptedAtMs ?: startMs.takeIf { it > 0L },
+                    sawBusy = liveStatus != null,
+                )
+            }
             application.sessionOutbox.acknowledge(scope, id, landedTurnIds, settledMessages, transcriptLoaded)
         }
     }
@@ -1084,7 +1101,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         application.sessionOutbox.setForeground(scope, id, foreground)
     }
     DisposableEffect(scope, id) { onDispose { application.sessionOutbox.leaveForeground(scope, id) } }
-    LaunchedEffect(outboxRecord, timingMessages, hasStreamingAssistant, liveStatus, retryFailure) {
+    LaunchedEffect(outboxRecord, timingMessages, runningTurn, liveStatus) {
         val activeSent = outboxRecord?.takeIf {
             it.creation == null && it.phase == "sent" && it.rpcAccepted == true && !it.guide
         }
@@ -1092,35 +1109,67 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         var next = acceptedPendingReply
         if (activeSent != null && next?.turnId != activeSent.turnId) {
             val startMs = parseIsoEpochMs(activeSent.at) ?: 0L
-            next = AcceptedPendingReply(activeSent.turnId, startMs, sawBusy = busyNow)
+            next = AcceptedPendingReply(
+                turnId = activeSent.turnId,
+                startedAtMs = startMs,
+                acceptedAtMs = activeSent.acceptedAtMs ?: startMs.takeIf { it > 0L },
+                sawBusy = busyNow,
+            )
         }
         val current = next ?: return@LaunchedEffect
+        val retainForPendingOrStreaming =
+            pendingReplyTiming(timingMessages, outboxRecord, current) != null ||
+                optimisticLiveAssistantTurnId(
+                    messages = timingMessages,
+                    runningTurnId = runningTurn,
+                    hasLiveStatus = busyNow,
+                    outbox = outboxRecord,
+                    accepted = current,
+                    replyExpired = false,
+                ) != null
         if (busyNow && !current.sawBusy) {
             acceptedPendingReply = current.copy(sawBusy = true)
         } else if ((current.sawBusy && !busyNow && outboxRecord?.turnId != current.turnId) ||
-            pendingReplyStartEpochMs(timingMessages, outboxRecord, current, hasFailure = retryFailure != null) == null
+            !retainForPendingOrStreaming
         ) {
             acceptedPendingReply = null
         } else if (next !== acceptedPendingReply) {
             acceptedPendingReply = next
         }
     }
-    val replyStart = remember(timingMessages, outboxRecord, acceptedPendingReply, retryFailure, isDraftTab) {
+    val replyTiming = remember(timingMessages, outboxRecord, acceptedPendingReply, isDraftTab) {
         if (isDraftTab) null
-        else pendingReplyStartEpochMs(timingMessages, outboxRecord, acceptedPendingReply, hasFailure = retryFailure != null)
+        else pendingReplyTiming(timingMessages, outboxRecord, acceptedPendingReply)
+    }
+    val windowAnchorMs = remember(timingMessages, runningTurn, outboxRecord, acceptedPendingReply, isDraftTab, connectionClosedOrDraft) {
+        if (isDraftTab || connectionClosedOrDraft) null
+        else pendingReplyWindowAnchorMs(timingMessages, runningTurn, outboxRecord, acceptedPendingReply)
     }
     // Expire even if neither the outbox nor the history emits again. Reopening
     // the conversation uses the same persisted timestamp, never a fresh window.
-    var replyExpired by remember(id, scope, replyStart) {
-        mutableStateOf(pendingReplyRemainingMs(replyStart, System.currentTimeMillis()) == 0L)
+    var replyExpired by remember(id, scope, windowAnchorMs) {
+        mutableStateOf(pendingReplyRemainingMs(windowAnchorMs, System.currentTimeMillis()) == 0L)
     }
-    LaunchedEffect(id, scope, replyStart) {
+    LaunchedEffect(id, scope, windowAnchorMs) {
         if (!replyExpired) {
-            delay(pendingReplyRemainingMs(replyStart, System.currentTimeMillis()))
+            delay(pendingReplyRemainingMs(windowAnchorMs, System.currentTimeMillis()))
             replyExpired = true
         }
     }
-    val pendingReplyStartMs = replyStart.takeUnless { replyExpired }
+    val pendingReplyStartMs = replyTiming?.startedAtMs.takeUnless { replyExpired }
+    val optimisticLiveTurnId = remember(
+        timingMessages, runningTurn, liveStatus, outboxRecord, acceptedPendingReply, replyExpired, isDraftTab, connectionClosedOrDraft,
+    ) {
+        if (isDraftTab || connectionClosedOrDraft || liveStatus != null) null
+        else optimisticLiveAssistantTurnId(
+            messages = timingMessages,
+            runningTurnId = runningTurn,
+            hasLiveStatus = false,
+            outbox = outboxRecord,
+            accepted = acceptedPendingReply,
+            replyExpired = replyExpired,
+        )
+    }
     LaunchedEffect(scope, id) {
         var lastScrolledTurnId: String? = null
         application.sessionOutbox.dispatches.collect { dispatched ->
@@ -2658,6 +2707,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     pendingEntries = pendingEntries,
                     forgotten = forgotten,
                     unconfirmedTurnIds = unconfirmedTurnIds,
+                    optimisticLiveTurnId = optimisticLiveTurnId,
                 ) { all ->
                     if (context.session?.isTabClosed == true || all.isEmpty()) {
                         Box(Modifier.fillMaxSize().dismissesKeyboardOnTap(dismissKeyboardOnTap).padding(top = top, bottom = bottomInset), contentAlignment = Alignment.Center) {
@@ -3672,10 +3722,11 @@ private fun ScopedTranscriptSlot(
     pendingEntries: List<ChatEntry.User>,
     forgotten: Set<String>,
     unconfirmedTurnIds: Set<String>,
+    optimisticLiveTurnId: String?,
     content: @Composable (List<ChatEntry>) -> Unit,
 ) {
     val entries = entriesProvider()
-    val all = remember(entries, authorsByMessage, members, me, memberLabel, pendingEntries, forgotten, unconfirmedTurnIds) {
+    val all = remember(entries, authorsByMessage, members, me, memberLabel, pendingEntries, forgotten, unconfirmedTurnIds, optimisticLiveTurnId) {
         val base = ArrayList<ChatEntry>(entries.size + pendingEntries.size)
         for (entry in entries) {
             if (entry is ChatEntry.User) {
@@ -3688,6 +3739,9 @@ private fun ScopedTranscriptSlot(
                     senderIdentity(userId, me, members[userId ?: me?.id], memberLabel, entry.who.time)
                 }
                 base += if (who == entry.who && delivery == entry.delivery) entry else entry.copy(who = who, delivery = delivery)
+            } else if (entry is ChatEntry.Assistant) {
+                val effectiveWorking = entry.working || (optimisticLiveTurnId != null && entry.id == optimisticLiveTurnId)
+                base += if (effectiveWorking == entry.working) entry else entry.copy(working = effectiveWorking)
             } else {
                 base += entry
             }

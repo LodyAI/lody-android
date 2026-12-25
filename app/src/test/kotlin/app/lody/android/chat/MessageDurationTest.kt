@@ -3,8 +3,11 @@ package app.lody.android.chat
 import app.lody.android.runtime.RoleSend
 import app.lody.android.runtime.RuntimeScope
 import app.lody.android.runtime.SessionMessage
+import app.lody.android.runtime.SystemNotice
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MessageDurationTest {
@@ -164,5 +167,149 @@ class MessageDurationTest {
                 accepted = accepted,
             ),
         )
+    }
+
+    @Test fun optimisticLiveAssistantStaysWorkingWithoutPresenceUntil30sExpiry() {
+        val user = SessionMessage("u1", "user", "hello", false, timestamp = "2026-01-01T00:00:00Z", status = "seen")
+        val assistant = SessionMessage("a1", "assistant", "", true, userTurnId = "u1")
+        val accepted = AcceptedPendingReply("u1", startedAtMs = 1767225600000L, acceptedAtMs = 1767225605000L)
+
+        // 1. Streaming assistant matching accepted local send stays working while liveStatus == null.
+        assertEquals(
+            "a1",
+            optimisticLiveAssistantTurnId(
+                messages = listOf(user, assistant),
+                runningTurnId = "a1",
+                hasLiveStatus = false,
+                outbox = null,
+                accepted = accepted,
+                replyExpired = false,
+            ),
+        )
+        // Implicit pairing (no explicit userTurnId) also matches preceding user turn.
+        assertEquals(
+            "a1",
+            optimisticLiveAssistantTurnId(
+                messages = listOf(user, assistant.copy(userTurnId = null)),
+                runningTurnId = "a1",
+                hasLiveStatus = false,
+                outbox = null,
+                accepted = accepted,
+                replyExpired = false,
+            ),
+        )
+        // 30s timeout expires optimistic working state when liveStatus is still null.
+        assertNull(
+            optimisticLiveAssistantTurnId(
+                messages = listOf(user, assistant),
+                runningTurnId = "a1",
+                hasLiveStatus = false,
+                outbox = null,
+                accepted = accepted,
+                replyExpired = true,
+            ),
+        )
+
+        // 2. Historical crashed streaming assistant without local receipt stays working = false (#310).
+        assertNull(
+            optimisticLiveAssistantTurnId(
+                messages = listOf(user, assistant),
+                runningTurnId = "a1",
+                hasLiveStatus = false,
+                outbox = null,
+                accepted = null,
+                replyExpired = false,
+            ),
+        )
+        // Unrelated historical streaming assistant does not match newer accepted turn.
+        val newerUser = SessionMessage("u2", "user", "next", false, timestamp = "2026-01-01T00:01:00Z", status = "seen")
+        assertNull(
+            optimisticLiveAssistantTurnId(
+                messages = listOf(user, assistant, newerUser),
+                runningTurnId = "a1",
+                hasLiveStatus = false,
+                outbox = null,
+                accepted = AcceptedPendingReply("u2", startedAtMs = 1767225660000L),
+                replyExpired = false,
+            ),
+        )
+    }
+
+    @Test fun previousTurnFailureDoesNotCancelNewTurnOptimisticTiming() {
+        val prevUser = SessionMessage("u0", "user", "old", false, timestamp = "2026-01-01T00:00:00Z", status = "seen")
+        val prevFailure = SessionMessage(
+            "sys0", "system", "", false,
+            notices = listOf(SystemNotice.Failure("f0", "acp_provider_overloaded", null, "overloaded")),
+        )
+        val newUser = SessionMessage("u1", "user", "continue", false, timestamp = "2026-01-01T00:01:00Z", status = "seen")
+        val accepted = AcceptedPendingReply("u1", startedAtMs = 1767225660000L, acceptedAtMs = 1767225662000L)
+
+        // Earlier turn's failure must not suppress the new turn's timer.
+        assertEquals(
+            1767225660000L,
+            pendingReplyStartEpochMs(listOf(prevUser, prevFailure, newUser), outbox = null, accepted = accepted),
+        )
+        // Failure belonging to or after the current turn stops it.
+        val currentFailure = SessionMessage(
+            "sys1", "system", "", false,
+            notices = listOf(SystemNotice.Failure("f1", "acp_internal_error", null, "err")),
+        )
+        assertNull(
+            pendingReplyStartEpochMs(listOf(prevUser, prevFailure, newUser, currentFailure), outbox = null, accepted = accepted),
+        )
+    }
+
+    @Test fun windowAnchorPrefersAcceptedAtMsAndPreservesStartedAtMsForDisplay() {
+        val user = SessionMessage("u1", "user", "hello", false, timestamp = "2026-01-01T00:00:00Z", status = "seen")
+        val accepted = AcceptedPendingReply("u1", startedAtMs = 1767225600000L, acceptedAtMs = 1767225615000L)
+
+        val timing = pendingReplyTiming(listOf(user), outbox = null, accepted = accepted)!!
+        assertEquals(1767225600000L, timing.startedAtMs)
+        assertEquals(1767225615000L, timing.windowAnchorMs)
+
+        // Streaming assistant arrival preserves the same windowAnchorMs so the 30s timer does not reset.
+        val streamingAssistant = SessionMessage("a1", "assistant", "", true, userTurnId = "u1")
+        assertEquals(
+            1767225615000L,
+            pendingReplyWindowAnchorMs(listOf(user, streamingAssistant), runningTurnId = "a1", outbox = null, accepted = accepted),
+        )
+
+        // Backward compatibility: legacy record without acceptedAtMs falls back to startedAtMs.
+        val legacyAccepted = AcceptedPendingReply("u1", startedAtMs = 1767225600000L, acceptedAtMs = null)
+        val legacyTiming = pendingReplyTiming(listOf(user), outbox = null, accepted = legacyAccepted)!!
+        assertEquals(1767225600000L, legacyTiming.windowAnchorMs)
+    }
+
+    @Test fun liveStatusDisplayShowsDurationAlongsideStageLabelWithoutShimmeringDuration() {
+        val both = resolveLiveStatusDisplay(
+            durationText = "Processing for 4s",
+            statusLabel = "Resuming…",
+            fallbackText = "Working…",
+        )
+        assertEquals("Processing for 4s", both.primaryText)
+        assertTrue(both.primaryTabularNumbers)
+        assertFalse(both.primaryShimmer)
+        assertEquals("Resuming…", both.secondaryText)
+        assertTrue(both.secondaryShimmer)
+
+        val stageOnly = resolveLiveStatusDisplay(
+            durationText = null,
+            statusLabel = "Resuming…",
+            fallbackText = "Working…",
+        )
+        assertEquals("Resuming…", stageOnly.primaryText)
+        assertFalse(stageOnly.primaryTabularNumbers)
+        assertTrue(stageOnly.primaryShimmer)
+        assertNull(stageOnly.secondaryText)
+
+        val durationOnly = resolveLiveStatusDisplay(
+            durationText = "Processing for 4s",
+            statusLabel = null,
+            fallbackText = "Working…",
+        )
+        assertEquals("Processing for 4s", durationOnly.primaryText)
+        assertTrue(durationOnly.primaryTabularNumbers)
+        assertFalse(durationOnly.primaryShimmer)
+        assertNull(durationOnly.secondaryText)
     }
 }
