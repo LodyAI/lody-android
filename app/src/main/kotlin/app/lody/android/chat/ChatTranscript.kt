@@ -1302,11 +1302,11 @@ internal fun guideDeliveryStatus(delivery: String?): GuideDeliveryStatus? = when
  * rounded bubble, with the sender's avatar beside the bubble's top.
  */
 @Composable
-private fun UserTurn(
+internal fun UserTurn(
     entry: ChatEntry.User,
-    actions: MessageActionState,
-    onForgetPending: ((String) -> Unit)?,
-    onRetryPending: ((String) -> Unit)?,
+    actions: MessageActionState = MessageActionState(),
+    onForgetPending: ((String) -> Unit)? = null,
+    onRetryPending: ((String) -> Unit)? = null,
     isRecovering: Boolean = false,
     currentSessionId: String = "",
     relatedSessions: List<app.lody.android.runtime.CatalogSession> = emptyList(),
@@ -1357,6 +1357,33 @@ private fun UserTurn(
     var localViewer by rememberSaveable(entry.id) { mutableStateOf<Int?>(null) }
     val segments = remember(entry.text, entry.references, entry.quotes) { MessageQuotes.segments(entry.text, entry.references, entry.quotes) }
     val clipboard = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
+    val hasBubble = entry.text.isNotBlank() || entry.quotes.isNotEmpty()
+    val openMenu = {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        menu = true
+    }
+    val userMessageMenu: @Composable () -> Unit = {
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.message_copy)) },
+                leadingIcon = { Icon(LodyIcons.Copy, contentDescription = null) },
+                enabled = entry.text.isNotBlank(),
+                onClick = { clipboard.setText(AnnotatedString(entry.text)); menu = false },
+            )
+            // Editing resends text alone, so a turn with quotes is not offered for it.
+            if (entry.id == actions.editable && entry.quotes.isEmpty()) DropdownMenuItem(
+                text = { Text(stringResource(R.string.message_edit)) },
+                leadingIcon = { Icon(LodyIcons.Edit, contentDescription = null) },
+                onClick = { menu = false; actions.edit(entry.id) },
+            )
+            if (entry.delivery == Delivery.Unknown && onForgetPending != null && !isRecovering) DropdownMenuItem(
+                text = { Text(stringResource(R.string.chat_forget_action), color = colors.dangerDefault) },
+                leadingIcon = { LodyMenuIcon(LodyIcons.Trash, tint = colors.dangerDefault) },
+                onClick = { menu = false; onForgetPending(entry.id) },
+            )
+        }
+    }
     val userBody: @Composable () -> Unit = {
     BoxWithConstraints {
         // iOS measures the whole user label at the width the bubble actually gets; the row's
@@ -1376,7 +1403,7 @@ private fun UserTurn(
             horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm, Alignment.End),
             verticalAlignment = Alignment.Top,
         ) {
-            Column(Modifier.weight(1f, fill = false).combinedClickable(onClick = { onPlainTap?.invoke() }, onLongClick = { menu = true }), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+            Column(Modifier.weight(1f, fill = false), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
                 Row(
                     Modifier.height(UserHeaderHeight).padding(end = LodySpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1417,51 +1444,98 @@ private fun UserTurn(
                 // Attachments sit above the bubble, trailing-aligned: a picture tile when its bytes
                 // are addressable — or still held locally from the picker — otherwise a name + kind chip.
                 if (entry.attachments.isNotEmpty()) {
-                    @OptIn(ExperimentalLayoutApi::class)
-                    FlowRow(
-                        Modifier.widthIn(max = LodyLayout.readableMaxWidth),
-                        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs, Alignment.End),
-                        verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
-                    ) {
-                        val files = LocalSessionFiles.current
-                        val onEditMessage = if (entry.id == actions.editable && entry.quotes.isEmpty()) {
-                            { actions.edit(entry.id) }
-                        } else {
-                            null
-                        }
-                        var picture = 0
-                        var localTile = 0
-                        entry.attachments.forEach { attachment ->
-                            val image = attachment.turnImage
-                            val local = attachment.localUri
-                            if (image != null) {
-                                // Open by position: structurally equal images must not all page to the first.
-                                val index = picture++
-                                AttachmentImageTile(image, onClick = { imageViewer = index }, onEditMessage = onEditMessage)
-                            } else if (local != null && attachment.image) {
-                                val index = localTile++
-                                LocalAttachmentImageTile(
-                                    local, attachment.name,
-                                    fallback = { AttachmentChip(attachment.name, attachment.image) },
-                                    onClick = { localViewer = index },
-                                    onEditMessage = onEditMessage,
-                                )
+                    val attachmentRow: @Composable () -> Unit = {
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            Modifier.widthIn(max = LodyLayout.readableMaxWidth),
+                            horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs, Alignment.End),
+                            verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+                        ) {
+                            val files = LocalSessionFiles.current
+                            val onEditMessage = if (entry.id == actions.editable && entry.quotes.isEmpty()) {
+                                { actions.edit(entry.id) }
                             } else {
-                                val file = attachment.file
-                                val opens = files != null && file != null
-                                AttachmentChip(
-                                    attachment.name, attachment.image,
-                                    if (opens) Modifier.clip(RoundedCornerShape(LodyRadius.md)).clickable(role = Role.Button) { files!!.open(file!!) } else Modifier,
-                                    trailing = if (opens && file!!.id in files!!.busy) ({ app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodyIconSize.sm)) }) else null,
-                                )
+                                null
+                            }
+                            val fallbackChipModifier = if (!hasBubble) {
+                                Modifier
+                                    .clip(RoundedCornerShape(LodyRadius.md))
+                                    .combinedClickable(
+                                        onClick = { onPlainTap?.invoke() },
+                                        onLongClick = openMenu,
+                                    )
+                            } else {
+                                Modifier
+                            }
+                            var picture = 0
+                            var localTile = 0
+                            entry.attachments.forEach { attachment ->
+                                val image = attachment.turnImage
+                                val local = attachment.localUri
+                                if (image != null) {
+                                    // Open by position: structurally equal images must not all page to the first.
+                                    val index = picture++
+                                    AttachmentImageTile(image, onClick = { imageViewer = index }, onEditMessage = onEditMessage)
+                                } else if (local != null && attachment.image) {
+                                    val index = localTile++
+                                    LocalAttachmentImageTile(
+                                        local, attachment.name,
+                                        fallback = { AttachmentChip(attachment.name, attachment.image, fallbackChipModifier) },
+                                        onClick = { localViewer = index },
+                                        onEditMessage = onEditMessage,
+                                    )
+                                } else {
+                                    val file = attachment.file
+                                    val opens = files != null && file != null
+                                    val chipModifier = when {
+                                        files != null && file != null && !hasBubble -> Modifier
+                                            .clip(RoundedCornerShape(LodyRadius.md))
+                                            .combinedClickable(
+                                                role = Role.Button,
+                                                onClick = { files.open(file) },
+                                                onLongClick = openMenu,
+                                            )
+                                        files != null && file != null -> Modifier
+                                            .clip(RoundedCornerShape(LodyRadius.md))
+                                            .clickable(role = Role.Button) { files.open(file) }
+                                        else -> fallbackChipModifier
+                                    }
+                                    AttachmentChip(
+                                        attachment.name, attachment.image,
+                                        chipModifier,
+                                        trailing = if (files != null && file != null && file.id in files.busy) ({ app.lody.android.designsystem.LodyLoadingIndicator(Modifier.size(LodyIconSize.sm)) }) else null,
+                                    )
+                                }
                             }
                         }
                     }
+                    if (hasBubble) {
+                        attachmentRow()
+                    } else {
+                        // Attachment-only turns have no text bubble, so anchor the message menu and
+                        // rounded long-press target on the attachments block without capturing the header.
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(LodyRadius.md))
+                                .combinedClickable(
+                                    onClick = { onPlainTap?.invoke() },
+                                    onLongClick = openMenu,
+                                ),
+                        ) {
+                            attachmentRow()
+                            userMessageMenu()
+                        }
+                    }
                 }
+                val bubbleShape = RoundedCornerShape(UserBubbleRadius)
                 val bubble = Modifier
                     .widthIn(max = LodyLayout.readableMaxWidth)
-                    .clip(RoundedCornerShape(UserBubbleRadius))
-                    .background(colors.bgUserBubble, RoundedCornerShape(UserBubbleRadius))
+                    .clip(bubbleShape)
+                    .background(colors.bgUserBubble, bubbleShape)
+                    .combinedClickable(
+                        onClick = { onPlainTap?.invoke() },
+                        onLongClick = openMenu,
+                    )
                 val lines = if (expanded) Int.MAX_VALUE else 6
                 // A quoted turn is measured as one label, as iOS clips the whole user label: the quote
                 // preview, the text and each comment share one six-line budget, so a long quote cannot
@@ -1500,35 +1574,47 @@ private fun UserTurn(
                     if (disclosureShown) UserMessageDisclosure(expanded) { expanded = !expanded }
                 }
                 if (entry.quotes.isEmpty()) {
-                    if (entry.text.isNotBlank()) Column(bubble) {
-                        ReferenceText(entry.text, entry.references, lines, { if (!expanded) overflowing = it }, body, findLeafKey = 0L)
-                        disclosure()
-                    }
-                } else Column(bubble) {
-                    // Quote blocks read as their snapshot (bar, secondary ink, iOS's preview), and a
-                    // tap opens the whole snapshot in a sheet.
-                    Column(body) {
-                        segments.forEachIndexed { index, segment ->
-                            val cap = if (expanded) Int.MAX_VALUE else caps.getOrNull(index) ?: return@forEachIndexed
-                            val gap = Modifier.padding(top = when {
-                                index == 0 -> 0.dp
-                                segment is MessageQuotes.Segment.Plain && segment.comment -> LodySpacing.xs
-                                else -> LodySpacing.md
-                            })
-                            when (segment) {
-                                is MessageQuotes.Segment.Plain -> ReferenceText(segment.text, segment.references, cap, { if (!expanded && it) overflowing = true }, gap, findLeafKey = index.toLong())
-                                is MessageQuotes.Segment.Quote -> QuoteSnapshot(
-                                    MessageQuotes.preview(segment.snapshot),
-                                    gap.clip(RoundedCornerShape(LodyRadius.sm)).combinedClickable(onClick = { onQuoteClick(entry.id, segment.snapshot) }, onLongClick = { menu = true }),
-                                    maxLines = cap,
-                                    linked = true,
-                                    onOverflow = { if (!expanded && it) overflowing = true },
-                                    findLeafKey = index.toLong(),
-                                )
+                    if (entry.text.isNotBlank()) {
+                        Box {
+                            Column(bubble) {
+                                ReferenceText(entry.text, entry.references, lines, { if (!expanded) overflowing = it }, body, findLeafKey = 0L)
+                                disclosure()
                             }
+                            userMessageMenu()
                         }
+                    } else if (entry.attachments.isEmpty()) {
+                        userMessageMenu()
                     }
-                    disclosure()
+                } else {
+                    Box {
+                        Column(bubble) {
+                            // Quote blocks read as their snapshot (bar, secondary ink, iOS's preview), and a
+                            // tap opens the whole snapshot in a sheet.
+                            Column(body) {
+                                segments.forEachIndexed { index, segment ->
+                                    val cap = if (expanded) Int.MAX_VALUE else caps.getOrNull(index) ?: return@forEachIndexed
+                                    val gap = Modifier.padding(top = when {
+                                        index == 0 -> 0.dp
+                                        segment is MessageQuotes.Segment.Plain && segment.comment -> LodySpacing.xs
+                                        else -> LodySpacing.md
+                                    })
+                                    when (segment) {
+                                        is MessageQuotes.Segment.Plain -> ReferenceText(segment.text, segment.references, cap, { if (!expanded && it) overflowing = true }, gap, findLeafKey = index.toLong())
+                                        is MessageQuotes.Segment.Quote -> QuoteSnapshot(
+                                            MessageQuotes.preview(segment.snapshot),
+                                            gap.clip(RoundedCornerShape(LodyRadius.sm)).combinedClickable(onClick = { onQuoteClick(entry.id, segment.snapshot) }, onLongClick = openMenu),
+                                            maxLines = cap,
+                                            linked = true,
+                                            onOverflow = { if (!expanded && it) overflowing = true },
+                                            findLeafKey = index.toLong(),
+                                        )
+                                    }
+                                }
+                            }
+                            disclosure()
+                        }
+                        userMessageMenu()
+                    }
                 }
                 resolveUserDeliveryBanner(
                     delivery = entry.delivery,
@@ -1549,25 +1635,6 @@ private fun UserTurn(
                         style = LodyTheme.typography.footnote,
                         color = if (status.attention) colors.textSecondary else colors.textTertiary,
                         modifier = Modifier.padding(end = LodySpacing.xs),
-                    )
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.message_copy)) },
-                        leadingIcon = { Icon(LodyIcons.Copy, contentDescription = null) },
-                        enabled = entry.text.isNotBlank(),
-                        onClick = { clipboard.setText(AnnotatedString(entry.text)); menu = false },
-                    )
-                    // Editing resends text alone, so a turn with quotes is not offered for it.
-                    if (entry.id == actions.editable && entry.quotes.isEmpty()) DropdownMenuItem(
-                        text = { Text(stringResource(R.string.message_edit)) },
-                        leadingIcon = { Icon(LodyIcons.Edit, contentDescription = null) },
-                        onClick = { menu = false; actions.edit(entry.id) },
-                    )
-                    if (entry.delivery == Delivery.Unknown && onForgetPending != null && !isRecovering) DropdownMenuItem(
-                        text = { Text(stringResource(R.string.chat_forget_action), color = colors.dangerDefault) },
-                        leadingIcon = { LodyMenuIcon(LodyIcons.Trash, tint = colors.dangerDefault) },
-                        onClick = { menu = false; onForgetPending(entry.id) },
                     )
                 }
             }
