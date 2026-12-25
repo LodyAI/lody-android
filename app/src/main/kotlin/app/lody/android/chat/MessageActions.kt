@@ -79,19 +79,20 @@ private fun hasFailureAtOrAfterIndex(messages: List<SessionMessage>, userIndex: 
 private fun SessionOutbox.Record?.activeAccepted(): SessionOutbox.Record? =
     this?.takeIf { it.creation == null && it.phase == "sent" && it.rpcAccepted == true && !it.guide }
 
-/**
- * Start clock and expiration anchor for a non-guide send already accepted by the daemon
- * (`rpcAccepted == true`) before the server's first unfinished assistant entry arrives
- * (iOS `ChatTranscript`). Returns `null` once a matching reply, failure for this turn,
- * guide delivery notice, or newer turn supersedes it.
- */
-internal fun pendingReplyTiming(
+private data class ActiveAcceptedTurn(
+    val turnId: String,
+    val startMs: Long?,
+    val windowAnchorMs: Long?,
+    val hasAnyMatchingAssistant: Boolean,
+    val matchingStreamingAssistantId: String?,
+)
+
+private fun resolveActiveAcceptedTurn(
     messages: List<SessionMessage>,
     outbox: SessionOutbox.Record?,
     accepted: AcceptedPendingReply?,
-    hasFailure: Boolean = false,
-): PendingReplyTiming? {
-    if (hasFailure) return null
+    runningTurnId: String? = null,
+): ActiveAcceptedTurn? {
     val activeOutbox = outbox.activeAccepted()
     val turnId: String
     val fallbackStartMs: Long?
@@ -111,31 +112,64 @@ internal fun pendingReplyTiming(
         }
         else -> return null
     }
+    val userIndex = messages.indexOfFirst { it.role == "user" && it.id == turnId }
+    val user = if (userIndex >= 0) {
+        messages[userIndex].also { u ->
+            if (u.status in PendingReplyTerminalUserStatuses || u.guideDelivery != null) return null
+            if (((userIndex + 1) until messages.size).any { messages[it].role == "user" && messages[it].status != "queued" }) {
+                return null
+            }
+            if (hasFailureAtOrAfterIndex(messages, userIndex)) return null
+        }
+    } else {
+        null
+    }
     var precedingUserId: String? = null
+    var hasAnyMatchingAssistant = false
+    var matchingStreamingAssistantId: String? = null
     for (message in messages) {
         when (message.role) {
             "user" -> precedingUserId = message.id
             "assistant" -> {
                 val target = message.userTurnId?.takeIf { it.isNotBlank() } ?: precedingUserId
-                if (target == turnId) return null
+                if (target == turnId) {
+                    hasAnyMatchingAssistant = true
+                    if (runningTurnId != null && message.id == runningTurnId && message.streaming) {
+                        matchingStreamingAssistantId = runningTurnId
+                    }
+                }
             }
         }
     }
-    val userIndex = messages.indexOfFirst { it.role == "user" && it.id == turnId }
-    if (userIndex >= 0) {
-        val user = messages[userIndex]
-        if (user.status in PendingReplyTerminalUserStatuses || user.guideDelivery != null) return null
-        if (((userIndex + 1) until messages.size).any { messages[it].role == "user" && messages[it].status != "queued" }) {
-            return null
-        }
-        if (hasFailureAtOrAfterIndex(messages, userIndex)) return null
-        val startMs = messageStartEpochMs(user) ?: fallbackStartMs ?: return null
-        val anchorMs = optimisticWorkingAnchorMs(resolvedAcceptedAtMs, startMs) ?: startMs
-        return PendingReplyTiming(turnId = turnId, startedAtMs = startMs, windowAnchorMs = anchorMs)
-    }
-    val startMs = fallbackStartMs ?: return null
+    val startMs = user?.let(::messageStartEpochMs) ?: fallbackStartMs
     val anchorMs = optimisticWorkingAnchorMs(resolvedAcceptedAtMs, startMs) ?: startMs
-    return PendingReplyTiming(turnId = turnId, startedAtMs = startMs, windowAnchorMs = anchorMs)
+    return ActiveAcceptedTurn(
+        turnId = turnId,
+        startMs = startMs,
+        windowAnchorMs = anchorMs,
+        hasAnyMatchingAssistant = hasAnyMatchingAssistant,
+        matchingStreamingAssistantId = matchingStreamingAssistantId,
+    )
+}
+
+/**
+ * Start clock and expiration anchor for a non-guide send already accepted by the daemon
+ * (`rpcAccepted == true`) before the server's first unfinished assistant entry arrives
+ * (iOS `ChatTranscript`). Returns `null` once a matching reply, failure for this turn,
+ * guide delivery notice, or newer turn supersedes it.
+ */
+internal fun pendingReplyTiming(
+    messages: List<SessionMessage>,
+    outbox: SessionOutbox.Record?,
+    accepted: AcceptedPendingReply?,
+    hasFailure: Boolean = false,
+): PendingReplyTiming? {
+    if (hasFailure) return null
+    val active = resolveActiveAcceptedTurn(messages, outbox, accepted) ?: return null
+    if (active.hasAnyMatchingAssistant) return null
+    val startMs = active.startMs ?: return null
+    val anchorMs = active.windowAnchorMs ?: startMs
+    return PendingReplyTiming(turnId = active.turnId, startedAtMs = startMs, windowAnchorMs = anchorMs)
 }
 
 internal fun pendingReplyStartEpochMs(
@@ -162,30 +196,7 @@ internal fun optimisticLiveAssistantTurnId(
     if (runningTurnId == null) return null
     if (hasLiveStatus) return runningTurnId
     if (replyExpired) return null
-    val activeOutbox = outbox.activeAccepted()
-    val turnId = activeOutbox?.turnId ?: accepted?.turnId ?: return null
-    val userIndex = messages.indexOfFirst { it.role == "user" && it.id == turnId }
-    if (userIndex >= 0) {
-        val user = messages[userIndex]
-        if (user.status in PendingReplyTerminalUserStatuses || user.guideDelivery != null) return null
-        if (((userIndex + 1) until messages.size).any { messages[it].role == "user" && messages[it].status != "queued" }) {
-            return null
-        }
-        if (hasFailureAtOrAfterIndex(messages, userIndex)) return null
-    }
-    var precedingUserId: String? = null
-    for (message in messages) {
-        when (message.role) {
-            "user" -> precedingUserId = message.id
-            "assistant" -> {
-                val target = message.userTurnId?.takeIf { it.isNotBlank() } ?: precedingUserId
-                if (message.id == runningTurnId && message.streaming && target == turnId) {
-                    return runningTurnId
-                }
-            }
-        }
-    }
-    return null
+    return resolveActiveAcceptedTurn(messages, outbox, accepted, runningTurnId)?.matchingStreamingAssistantId
 }
 
 /**
@@ -199,27 +210,9 @@ internal fun pendingReplyWindowAnchorMs(
     outbox: SessionOutbox.Record?,
     accepted: AcceptedPendingReply?,
 ): Long? {
-    pendingReplyTiming(messages, outbox, accepted)?.let { return it.windowAnchorMs }
-    if (optimisticLiveAssistantTurnId(
-            messages = messages,
-            runningTurnId = runningTurnId,
-            hasLiveStatus = false,
-            outbox = outbox,
-            accepted = accepted,
-            replyExpired = false,
-        ) == null
-    ) {
-        return null
-    }
-    val activeOutbox = outbox.activeAccepted()
-    return when {
-        activeOutbox != null -> optimisticWorkingAnchorMs(
-            activeOutbox.acceptedAtMs ?: accepted?.takeIf { it.turnId == activeOutbox.turnId }?.acceptedAtMs,
-            parseIsoEpochMs(activeOutbox.at) ?: accepted?.startedAtMs,
-        )
-        accepted != null -> optimisticWorkingAnchorMs(accepted.acceptedAtMs, accepted.startedAtMs)
-        else -> null
-    }
+    val active = resolveActiveAcceptedTurn(messages, outbox, accepted, runningTurnId) ?: return null
+    if (active.hasAnyMatchingAssistant && active.matchingStreamingAssistantId == null) return null
+    return active.windowAnchorMs
 }
 
 internal fun pairedTurnStartEpochMs(messages: List<SessionMessage>, index: Int): Long? {

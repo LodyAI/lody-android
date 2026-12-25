@@ -481,7 +481,7 @@ internal fun resolveLiveStatusDisplay(
             primaryTabularNumbers = true,
             primaryShimmer = false,
             secondaryText = stage,
-            secondaryShimmer = true,
+            secondaryShimmer = false,
         )
         durationText != null -> LiveStatusDisplay(
             primaryText = durationText,
@@ -536,10 +536,9 @@ internal fun LiveStatus(
     val display = resolveLiveStatusDisplay(durationText, statusLabel, fallbackText)
     val baseStyle = LodyTheme.typography.footnote
     val primaryStyle = if (display.primaryTabularNumbers) baseStyle.copy(fontFeatureSettings = "tnum") else baseStyle
-    Row(
+    Column(
         modifier.fillMaxWidth().padding(horizontal = TranscriptMargin, vertical = LodySpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
             display.primaryText,
@@ -556,9 +555,7 @@ internal fun LiveStatus(
                 color = colors.textTertiary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .then(if (display.secondaryShimmer) Modifier.shimmer() else Modifier),
+                modifier = if (display.secondaryShimmer) Modifier.shimmer() else Modifier,
             )
         }
     }

@@ -290,7 +290,7 @@ class MessageDurationTest {
         assertTrue(both.primaryTabularNumbers)
         assertFalse(both.primaryShimmer)
         assertEquals("Resuming…", both.secondaryText)
-        assertTrue(both.secondaryShimmer)
+        assertFalse(both.secondaryShimmer)
 
         val stageOnly = resolveLiveStatusDisplay(
             durationText = null,
