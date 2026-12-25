@@ -689,15 +689,16 @@
     <string name="session_share_title">Compartir</string>
     <string name="session_share_conversation">Compartir conversación</string>
     <string name="session_delete_title">¿Eliminar conversación?</string>
-    <string name="session_delete_message">¿Eliminar «%1$s» y quitarla de tu lista de conversaciones? La conversación ya no estará disponible en Lody. Esto no se puede deshacer en la app.</string>
+    <string name="session_delete_message">¿Eliminar «%1$s» y quitarla de tu lista de conversaciones? Esta conversación desaparecerá de todos los dispositivos y no podrá restaurarse. Las imágenes que contiene no se eliminan.</string>
     <plurals name="session_delete_with_tabs">
-        <item quantity="one">¿Eliminar «%1$s» y su %2$d pestaña secundaria? Sus conversaciones ya no estarán disponibles en Lody. Las sesiones abiertas por separado se conservan. Esto no se puede deshacer en la app.</item>
-        <item quantity="many">¿Eliminar «%1$s» y sus %2$d pestañas secundarias? Sus conversaciones ya no estarán disponibles en Lody. Las sesiones abiertas por separado se conservan. Esto no se puede deshacer en la app.</item>
-        <item quantity="other">¿Eliminar «%1$s» y sus %2$d pestañas secundarias? Sus conversaciones ya no estarán disponibles en Lody. Las sesiones abiertas por separado se conservan. Esto no se puede deshacer en la app.</item>
+        <item quantity="one">¿Eliminar «%1$s» y su %2$d pestaña secundaria? Estas conversaciones desaparecerán de todos los dispositivos y no podrán restaurarse. Las imágenes que contienen no se eliminan. Las sesiones abiertas por separado se conservan.</item>
+        <item quantity="many">¿Eliminar «%1$s» y sus %2$d pestañas secundarias? Estas conversaciones desaparecerán de todos los dispositivos y no podrán restaurarse. Las imágenes que contienen no se eliminan. Las sesiones abiertas por separado se conservan.</item>
+        <item quantity="other">¿Eliminar «%1$s» y sus %2$d pestañas secundarias? Estas conversaciones desaparecerán de todos los dispositivos y no podrán restaurarse. Las imágenes que contienen no se eliminan. Las sesiones abiertas por separado se conservan.</item>
     </plurals>
     <string name="session_delete_action">Eliminar conversación</string>
     <string name="session_delete_busy">Detén esta conversación y sus pestañas secundarias en ejecución antes de eliminarlas.</string>
     <string name="session_delete_failed">No se pudo eliminar. Comprueba la conexión y que la conversación se haya detenido, y vuelve a intentarlo.</string>
+    <string name="session_delete_denied">Solo el propietario de la conversación o un administrador del espacio de trabajo puede eliminar permanentemente esta conversación.</string>
     <string name="home_group_pinned">Fijados</string>
     <string name="bar_view_pr">Ver PR</string>
     <string name="home_ci_expected">Comprobaciones esperadas</string>
@@ -2279,7 +2280,8 @@
     <string name="home_batch_none">Desmarcar todo</string>
     <string name="home_batch_count">Selección: %1$d</string>
     <string name="home_batch_delete">Eliminar</string>
-    <string name="home_batch_confirm">¿Eliminar las conversaciones seleccionadas (%1$d) y sus pestañas? No se puede deshacer.</string>
+    <string name="home_batch_confirm">¿Eliminar las conversaciones seleccionadas (%1$d) y sus pestañas? Estas conversaciones desaparecerán de todos los dispositivos y no podrán restaurarse. Las imágenes que contienen no se eliminan.</string>
+    <string name="home_batch_denied">Algunas conversaciones seleccionadas solo pueden ser eliminadas permanentemente por su propietario o un administrador del espacio de trabajo.</string>
     <string name="home_batch_failed">No se pudo confirmar la eliminación de %1$d. Revisa la lista antes de volver a intentarlo.</string>
     <string name="home_batch_worktree">Si esta sesión usa un worktree separado, su directorio también se eliminará de la máquina. Guarda primero cualquier cambio que necesites.</string>
     <string name="session_switch_title">Cambiar a %1$s en el próximo envío</string>

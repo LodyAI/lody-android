@@ -501,6 +501,9 @@ fun ChatListScreen(
     // A role discovered after the runtime started can revoke an already-open action sheet.
     val readOnly = state.userId?.let { state.members[it] }?.readOnly == true
     val readOnlyNow by androidx.compose.runtime.rememberUpdatedState(readOnly)
+    val roleNow by androidx.compose.runtime.rememberUpdatedState(
+        app.lody.android.auth.WorkspaceRole.parse(state.userId?.let { state.members[it] }?.role),
+    )
     val statusActions = rememberStatusActions(statusView.takeUnless { readOnly }, snackbar, statusList, holds = activeHolds) { snapshotNow?.sessions.orEmpty() }
     val statusFailed = stringResource(R.string.status_write_failed)
     val dropRefused = stringResource(R.string.status_drop_refused)
@@ -856,7 +859,7 @@ fun ChatListScreen(
                 try {
                     val failed = deleteArchives(plan, {
                         if (currentSelection === archiveEditing && !readOnlyNow) confirmedSnapshotNow?.sessions.orEmpty() else emptyList()
-                    }) { id, ids -> checkNotNull(onDeleteArchive)(checkNotNull(scope), id, ids) }
+                    }, allowed = { canPermanentlyDelete(confirmedSnapshotNow?.sessions.orEmpty(), it, state.userId, roleNow) }) { id, ids -> checkNotNull(onDeleteArchive)(checkNotNull(scope), id, ids) }
                     if (currentSelection !== archiveEditing) return@launch
                     archiveEditing.selected = failed.intersect(archiveEditing.visible)
                     archiveEditing.active = archiveEditing.selected.isNotEmpty()
@@ -952,8 +955,12 @@ fun ChatListScreen(
                 ArchiveSelectionBar(archiveEditing) {
                     val sessions = confirmedSnapshotNow?.sessions.orEmpty()
                     val plan = archiveEditing.selected.associateWith { archiveTargets(sessions, it).orEmpty() }
-                    if (plan.values.any { it.isEmpty() }) notice(archiveResources.getString(R.string.session_delete_busy))
-                    else archiveEditing.confirmation = plan
+                    when {
+                        plan.values.any { it.isEmpty() } -> notice(archiveResources.getString(R.string.session_delete_busy))
+                        plan.keys.any { !canPermanentlyDelete(sessions, it, state.userId, roleNow) } ->
+                            notice(archiveResources.getString(if (roleNow == null) R.string.session_delete_failed else R.string.home_batch_denied))
+                        else -> archiveEditing.confirmation = plan
+                    }
                 }
             } else if (!searching && !(tab == HomeTab.Today && hideBottomBarForToday)) {
                 if (sidebarHost != null) {

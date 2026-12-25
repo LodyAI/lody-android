@@ -1,5 +1,6 @@
 package app.lody.android.home
 
+import app.lody.android.auth.WorkspaceRole
 import app.lody.android.runtime.CatalogJson
 import app.lody.android.runtime.CatalogProject
 import app.lody.android.runtime.CatalogPullRequest
@@ -32,11 +33,11 @@ class ChatListModelTest {
     @Test fun archiveDeletionRechecksEachConversationAndKeepsIndependentFailures() = kotlinx.coroutines.runBlocking {
         fun archived(id: String) = session(id, "p", archived = true, at = "2026-01-01")
         var rows = listOf(archived("a"), archived("tab").copy(parentSessionId = "a"),
-            archived("child").copy(openedBySessionId = "a"), archived("b"), archived("c"), archived("d"))
-        val plan = listOf("a", "b", "c", "d").associateWith { archiveTargets(rows, it)!! }
+            archived("child").copy(openedBySessionId = "a"), archived("b"), archived("c"), archived("d"), archived("e"))
+        val plan = listOf("a", "b", "c", "d", "e").associateWith { archiveTargets(rows, it)!! }
         assertEquals(setOf("a", "tab"), plan["a"])
         assertNull(archiveTargets(rows, "tab"))
-        val failed = deleteArchives(plan, { rows }) { id, targets ->
+        val failed = deleteArchives(plan, { rows }, allowed = { it != "e" }) { id, targets ->
             if (id == "a") {
                 rows = rows.map { if (it.id == "b") it.copy(archived = false) else it } +
                     archived("new").copy(parentSessionId = "c")
@@ -44,8 +45,23 @@ class ChatListModelTest {
             }
             rows = rows.filterNot { it.id in targets }
         }
-        assertEquals(setOf("a", "b", "c"), failed)
-        assertEquals(listOf("a", "tab", "child", "b", "c", "new"), rows.map { it.id })
+        assertEquals(setOf("a", "b", "c", "e"), failed)
+        assertEquals(listOf("a", "tab", "child", "b", "c", "e", "new"), rows.map { it.id })
+    }
+
+    @Test fun permanentDeletionNeedsTheConversationOwnerOrAWorkspaceAdmin() {
+        val rows = listOf(
+            session("mine", "p", at = "").copy(userId = "me"),
+            session("theirs", "p", at = "").copy(userId = "other"),
+            session("unowned", "p", at = ""),
+            session("my-tab", "p", at = "").copy(userId = "me", parentSessionId = "theirs"),
+            session("their-tab", "p", at = "").copy(userId = "other", parentSessionId = "mine"),
+            session("orphan-tab", "p", at = "").copy(userId = "me", parentSessionId = "gone"),
+        )
+        fun allowed(role: String?) = rows.map { it.id }.filterTo(mutableSetOf()) { canPermanentlyDelete(rows, it, "me", WorkspaceRole.parse(role)) }
+        for (role in listOf("owner", "member, admin")) assertEquals(rows.map { it.id }.toSet(), allowed(role))
+        for (role in listOf("member", null)) assertEquals(setOf("mine", "their-tab", "orphan-tab"), allowed(role))
+        assertFalse(canPermanentlyDelete(rows, "unowned", null, WorkspaceRole.MEMBER))
     }
 
     @Test fun archiveSelectionDropsHiddenItemsAndInvalidatesConfirmation() {

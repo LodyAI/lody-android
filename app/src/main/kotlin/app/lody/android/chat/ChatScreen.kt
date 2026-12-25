@@ -3172,8 +3172,18 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     }
                 }) else null,
                 onDelete = if (canManageMore) ({
-                    if (deleteBlocked) coroutines.launch { snackbar.showSnackbar(resources.getString(R.string.session_delete_busy)) }
-                    else deleteOpen = true
+                    coroutines.launch {
+                        val userId = context.me?.id
+                        fun role() = app.lody.android.auth.WorkspaceRole.parse(members[userId]?.role)
+                        fun allowed() = app.lody.android.home.canPermanentlyDelete(context.relatedSessions, id, userId, role())
+                        // A role not loaded yet, or changed since, must not refuse an admin: read it again first.
+                        if (!allowed()) application.members.observe(scope).collect { members = it }
+                        when {
+                            !allowed() -> snackbar.showSnackbar(resources.getString(if (role() == null) R.string.session_delete_failed else R.string.session_delete_denied))
+                            deleteBlocked -> snackbar.showSnackbar(resources.getString(R.string.session_delete_busy))
+                            else -> deleteOpen = true
+                        }
+                    }
                 }) else null,
             )
             // Drawn after the bottom dock so `ChatHeader` stays above `pageBottomFade()` on cramped viewports.

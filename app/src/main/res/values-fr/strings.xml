@@ -689,15 +689,16 @@
     <string name="session_share_title">Partager</string>
     <string name="session_share_conversation">Partager la conversation</string>
     <string name="session_delete_title">Supprimer la conversation ?</string>
-    <string name="session_delete_message">Supprimer « %1$s » et la retirer de votre liste de conversations ? La conversation ne sera plus disponible dans Lody. Cette action est irréversible dans l\'app.</string>
+    <string name="session_delete_message">Supprimer « %1$s » et la retirer de votre liste de conversations ? Cette conversation disparaîtra de tous les appareils et ne pourra pas être restaurée. Les images qu\'elle contient ne sont pas supprimées.</string>
     <plurals name="session_delete_with_tabs">
-        <item quantity="one">Supprimer « %1$s » et son %2$d onglet enfant ? Leurs conversations ne seront plus disponibles dans Lody. Les sessions ouvertes séparément sont conservées. Cette action est irréversible dans l\'app.</item>
-        <item quantity="many">Supprimer « %1$s » et ses %2$d onglets enfants ? Leurs conversations ne seront plus disponibles dans Lody. Les sessions ouvertes séparément sont conservées. Cette action est irréversible dans l\'app.</item>
-        <item quantity="other">Supprimer « %1$s » et ses %2$d onglets enfants ? Leurs conversations ne seront plus disponibles dans Lody. Les sessions ouvertes séparément sont conservées. Cette action est irréversible dans l\'app.</item>
+        <item quantity="one">Supprimer « %1$s » et son %2$d onglet enfant ? Ces conversations disparaîtront de tous les appareils et ne pourront pas être restaurées. Les images qu\'elles contiennent ne sont pas supprimées. Les sessions ouvertes séparément sont conservées.</item>
+        <item quantity="many">Supprimer « %1$s » et ses %2$d onglets enfants ? Ces conversations disparaîtront de tous les appareils et ne pourront pas être restaurées. Les images qu\'elles contiennent ne sont pas supprimées. Les sessions ouvertes séparément sont conservées.</item>
+        <item quantity="other">Supprimer « %1$s » et ses %2$d onglets enfants ? Ces conversations disparaîtront de tous les appareils et ne pourront pas être restaurées. Les images qu\'elles contiennent ne sont pas supprimées. Les sessions ouvertes séparément sont conservées.</item>
     </plurals>
     <string name="session_delete_action">Supprimer la conversation</string>
     <string name="session_delete_busy">Arrêtez cette conversation et ses onglets enfants en cours avant de les supprimer.</string>
     <string name="session_delete_failed">Impossible de supprimer. Vérifiez la connexion et que la conversation est arrêtée, puis réessayez.</string>
+    <string name="session_delete_denied">Seul le propriétaire de la conversation ou un administrateur de l\'espace de travail peut supprimer définitivement cette conversation.</string>
     <string name="home_group_pinned">Épinglés</string>
     <string name="bar_view_pr">Voir la PR</string>
     <string name="home_ci_expected">Vérifications attendues</string>
@@ -2279,7 +2280,8 @@
     <string name="home_batch_none">Tout désélectionner</string>
     <string name="home_batch_count">Sélection : %1$d</string>
     <string name="home_batch_delete">Supprimer</string>
-    <string name="home_batch_confirm">Supprimer les conversations sélectionnées (%1$d) et leurs onglets ? Cette action est irréversible.</string>
+    <string name="home_batch_confirm">Supprimer les conversations sélectionnées (%1$d) et leurs onglets ? Ces conversations disparaîtront de tous les appareils et ne pourront pas être restaurées. Les images qu\'elles contiennent ne sont pas supprimées.</string>
+    <string name="home_batch_denied">Certaines conversations sélectionnées ne peuvent être supprimées définitivement que par leur propriétaire ou un administrateur de l\'espace de travail.</string>
     <string name="home_batch_failed">Suppression non confirmée pour %1$d éléments. Vérifiez la liste avant de réessayer.</string>
     <string name="home_batch_worktree">Si cette session utilise un worktree séparé, son répertoire sera également supprimé de la machine. Enregistrez d’abord les modifications dont vous avez besoin.</string>
     <string name="session_switch_title">Passer à %1$s au prochain envoi</string>

@@ -646,13 +646,14 @@
     <string name="session_share_title">共有</string>
     <string name="session_share_conversation">会話を共有</string>
     <string name="session_delete_title">会話を削除しますか？</string>
-    <string name="session_delete_message">「%1$s」を削除して会話リストから外しますか？削除後は Lody でこの会話を表示できなくなり、アプリ内では元に戻せません。</string>
+    <string name="session_delete_message">「%1$s」を削除して会話リストから外しますか？この会話はすべてのデバイスから消え、復元できません。会話内の画像は削除されません。</string>
     <plurals name="session_delete_with_tabs">
-        <item quantity="other">「%1$s」とその %2$d 個の子タブを削除しますか？これらの会話は Lody で表示できなくなり、アプリ内では元に戻せません。別途開いた独立したセッションは保持されます。</item>
+        <item quantity="other">「%1$s」とその %2$d 個の子タブを削除しますか？これらの会話はすべてのデバイスから消え、復元できません。会話内の画像は削除されません。別途開いた独立したセッションは保持されます。</item>
     </plurals>
     <string name="session_delete_action">会話を削除</string>
     <string name="session_delete_busy">先にこの会話と実行中の子タブを停止してから削除してください。</string>
     <string name="session_delete_failed">削除できませんでした。接続を確認し、会話が停止していることを確かめてから再試行してください。</string>
+    <string name="session_delete_denied">この会話を完全に削除できるのは、会話の所有者またはワークスペース管理者のみです。</string>
     <string name="home_group_pinned">ピン留め</string>
     <string name="bar_view_pr">PRを表示</string>
     <string name="home_ci_expected">チェック待機中</string>
@@ -2204,7 +2205,8 @@
     <string name="home_batch_none">選択解除</string>
     <string name="home_batch_count">%1$d件を選択中</string>
     <string name="home_batch_delete">削除</string>
-    <string name="home_batch_confirm">選択した会話（%1$d件）とそのタブを削除しますか？取り消せません。</string>
+    <string name="home_batch_confirm">選択した会話（%1$d件）とそのタブを削除しますか？これらの会話はすべてのデバイスから消え、復元できません。会話内の画像は削除されません。</string>
+    <string name="home_batch_denied">選択した会話の中に、所有者またはワークスペース管理者のみが完全に削除できるものが含まれています。</string>
     <string name="home_batch_failed">%1$d件の削除を確認できませんでした。リストを確認してから再試行してください。</string>
     <string name="home_batch_worktree">このセッションが別のworktreeを使用している場合、そのディレクトリもマシンから削除されます。必要な変更は先に保存してください。</string>
     <string name="session_switch_title">次の送信時に %1$s に切り替え</string>

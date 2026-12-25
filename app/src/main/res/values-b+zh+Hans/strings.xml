@@ -664,13 +664,14 @@
     <string name="session_share_title">分享</string>
     <string name="session_share_conversation">分享对话</string>
     <string name="session_delete_title">删除会话？</string>
-    <string name="session_delete_message">删除「%1$s」并将其从会话列表中移除？删除后将无法在 Lody 中查看这段对话，且无法在应用内撤销。</string>
+    <string name="session_delete_message">删除「%1$s」并将其从会话列表中移除？该对话将从所有设备上消失且无法恢复，对话中的图片不会被删除。</string>
     <plurals name="session_delete_with_tabs">
-        <item quantity="other">删除「%1$s」及其 %2$d 个子标签页？删除后将无法在 Lody 中查看这些对话。另行开启的独立会话会保留。此操作无法在应用内撤销。</item>
+        <item quantity="other">删除「%1$s」及其 %2$d 个子标签页？这些对话将从所有设备上消失且无法恢复，其中的图片不会被删除。另行开启的独立会话会保留。</item>
     </plurals>
     <string name="session_delete_action">删除会话</string>
     <string name="session_delete_busy">请先停止此会话及正在运行的子标签页，再进行删除。</string>
     <string name="session_delete_failed">删除失败。请检查连接并确认会话已停止，然后重试。</string>
+    <string name="session_delete_denied">仅对话所有者或工作区管理员可以永久删除此对话。</string>
     <string name="home_group_pinned">置顶</string>
     <string name="bar_view_pr">查看 PR</string>
     <string name="home_ci_expected">等待检查</string>
@@ -2226,7 +2227,8 @@
     <string name="home_batch_none">取消全选</string>
     <string name="home_batch_count">已选 %1$d 项</string>
     <string name="home_batch_delete">删除</string>
-    <string name="home_batch_confirm">删除选中的 %1$d 个对话及其标签页？此操作无法撤销。</string>
+    <string name="home_batch_confirm">删除选中的 %1$d 个对话及其标签页？这些对话将从所有设备上消失且无法恢复，其中的图片不会被删除。</string>
+    <string name="home_batch_denied">所选内容中包含仅对话所有者或工作区管理员才能永久删除的对话。</string>
     <string name="home_batch_failed">有 %1$d 项未能确认删除，请检查列表后再试。</string>
     <string name="home_batch_worktree">如果此会话使用独立 worktree，对应目录也会从运行机器上移除。请先保存需要保留的改动。</string>
     <string name="session_switch_title">下次发送时切换到 %1$s</string>
