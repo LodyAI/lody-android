@@ -539,6 +539,7 @@ class ChatRepository(
                                 put("session", sessionHash)
                                 put("attempts", reconnectAttempt.toString())
                                 DiagnosticsStore.normalizeCode(faultCode ?: "watch_failed")?.let { put("syncCode", it) }
+                                DiagnosticsStore.errorName(error.javaClass.simpleName)?.let { put("errorName", it) }
                             },
                         )
                     }

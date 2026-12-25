@@ -53,7 +53,12 @@ class WebViewCloudRuntime internal constructor(
         data class Reply(val id: String, val error: String?, val value: Any?) : DecodedMessage
         data class BridgeError(val reason: String) : DecodedMessage
         data object Ready : DecodedMessage
-        data class Diagnostic(val stage: String, val stream: String?, val code: String?) : DecodedMessage
+        data class Diagnostic(
+            val stage: String,
+            val stream: String?,
+            val code: String?,
+            val errorFields: Map<String, String> = emptyMap(),
+        ) : DecodedMessage
         data class SessionTrace(
             val sessionId: String?,
             val event: String?,
@@ -62,6 +67,7 @@ class WebViewCloudRuntime internal constructor(
             val code: String?,
             val ageMs: Double?,
             val attempts: Double?,
+            val errorFields: Map<String, String> = emptyMap(),
         ) : DecodedMessage
         data class Event(val event: RuntimeEvent) : DecodedMessage
         data class Catalog(val result: CatalogDelta.Result) : DecodedMessage
@@ -301,6 +307,7 @@ class WebViewCloudRuntime internal constructor(
             stage = message.optString("stage"),
             stream = (message.opt("stream") as? String)?.ifBlank { null },
             code = (message.opt("code") as? String)?.ifBlank { null },
+            errorFields = extractErrorFields(message),
         )
         "sessionTrace" -> DecodedMessage.SessionTrace(
             sessionId = (message.opt("sessionId") as? String)?.ifBlank { null },
@@ -310,6 +317,7 @@ class WebViewCloudRuntime internal constructor(
             code = (message.opt("code") as? String)?.ifBlank { null },
             ageMs = (message.opt("ageMs") as? Number)?.toDouble(),
             attempts = (message.opt("attempts") as? Number)?.toDouble(),
+            errorFields = extractErrorFields(message),
         )
         else -> RuntimeProtocol.event(message)?.let { DecodedMessage.Event(it) }
     }
@@ -390,6 +398,7 @@ class WebViewCloudRuntime internal constructor(
                     stage = decoded.stage,
                     stream = decoded.stream,
                     code = decoded.code,
+                    extraFields = decoded.errorFields,
                 )
                 val streamKey = decoded.stream ?: "repo"
                 when (decoded.stage) {
@@ -413,6 +422,18 @@ class WebViewCloudRuntime internal constructor(
             DecodedMessage.Invalid -> Unit
         }
     }
+    private fun extractErrorFields(message: JSONObject): Map<String, String> = buildMap {
+        (message.opt("failureKind") as? String)?.ifBlank { null }?.let { put("failureKind", it) }
+        (message.opt("errorSource") as? String)?.ifBlank { null }?.let { put("errorSource", it) }
+        (message.opt("errorStage") as? String)?.ifBlank { null }?.let { put("errorStage", it) }
+        (message.opt("errorOp") as? String)?.ifBlank { null }?.let { put("errorOp", it) }
+        (message.opt("originalCode") as? String)?.ifBlank { null }?.let { put("originalCode", it) }
+        (message.opt("httpStatus") as? Number)?.toInt()?.takeIf { it in 100..599 }?.let { put("httpStatus", it.toString()) }
+        (message.opt("retryable") as? Boolean)?.let { put("retryable", it.toString()) }
+        (message.opt("errorName") as? String)?.ifBlank { null }?.let { put("errorName", it) }
+        (message.opt("errorDetail") as? String)?.ifBlank { null }?.let { put("errorDetail", it) }
+    }
+
     private fun recordSessionTrace(trace: DecodedMessage.SessionTrace) {
         val sessionId = trace.sessionId ?: return
         val eventName = when (trace.event) {
@@ -430,6 +451,7 @@ class WebViewCloudRuntime internal constructor(
             trace.code?.let { DiagnosticsStore.normalizeCode(it)?.let { safe -> put("syncCode", safe) } }
             trace.ageMs?.takeIf { it.isFinite() && kotlin.math.abs(it) < 1e12 }?.let { put("ageMs", it.toLong().toString()) }
             trace.attempts?.takeIf { it.isFinite() && kotlin.math.abs(it) < 1e12 }?.let { put("attempts", it.toLong().toString()) }
+            putAll(trace.errorFields)
         }
         Diagnostics.record("session-sync", eventName, fields)
     }

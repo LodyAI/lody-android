@@ -1434,5 +1434,21 @@
       "src/runtime/index.ts"
     ],
     "note": "Mirrors LodyAI/lody-ios#496 and LodyAI/lody-ios#500: isolates oversized or non-retryable Loro session bootstrap failures to single-session overflow without retrying or falling back to HTTP, preserves SessionLimitError across StreamsTransportAdapter codec throws, and adds the localStorage sessionPrefetch crash guard and foreground resume debounce. workspace-repo-errors.ts, native-sqlite-repo-store.ts, session.ts, and session-prefetch.ts match verbatim; workspace-repo.ts and index.ts mirror only the session-limit and prefetch changes while preserving Android's existing routing. Dependencies and licenses are unchanged."
+  },
+  "sessionSyncErrorDiagnostics": {
+    "repository": "LodyAI/lody-ios",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/510",
+    "commit": "aabac462bc932e9981c29500b427222a391391b1",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/session-events.ts",
+      "src/contract/sync.ts",
+      "src/runtime/workspace-repo-errors.ts",
+      "src/runtime/native-sqlite-repo-store.ts",
+      "src/runtime/workspace-repo.ts",
+      "src/runtime/session.ts",
+      "src/runtime/index.ts"
+    ],
+    "note": "Mirrors structured error provenance (failureKind, errorSource, errorStage, errorOp, originalCode, httpStatus, retryable, errorName) and redacted bounded errorDetail capture across SessionTraceEvent, DiagnosticEvent, snapshotCodec decompress failures, and streams-crdt room error logs. contract/runtime-contract.json, session-events.ts, sync.ts, workspace-repo-errors.ts, and native-sqlite-repo-store.ts match verbatim; workspace-repo.ts, session.ts, and index.ts mirror only the error-diagnostics hunks. Dependencies and licenses are unchanged."
   }
 }

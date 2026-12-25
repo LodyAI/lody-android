@@ -73,7 +73,12 @@ internal object ConnectionTrace {
         }
     }
 
-    fun diagnostic(stage: String, stream: String? = null, code: String? = null) {
+    fun diagnostic(
+        stage: String,
+        stream: String? = null,
+        code: String? = null,
+        extraFields: Map<String, String> = emptyMap(),
+    ) {
         val isRepoError = stage in REPO_ERROR_STAGES
         val isKnownStage = isRepoError || stage in DEBUG_STAGES
         if (!isKnownStage) return
@@ -84,6 +89,7 @@ internal object ConnectionTrace {
                 put("diagnosticStage", stage)
                 sanitizeStreamKind(stream)?.let { put("streamKind", it) }
                 sanitizeCode(code)?.let { put("syncCode", it) }
+                putAll(extraFields)
             },
         )
         if (!isRepoError && !BuildConfig.DEBUG) return
