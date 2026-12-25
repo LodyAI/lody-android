@@ -1486,7 +1486,6 @@ internal fun UserTurn(
                                     )
                                 } else {
                                     val file = attachment.file
-                                    val opens = files != null && file != null
                                     val chipModifier = when {
                                         files != null && file != null && !hasBubble -> Modifier
                                             .clip(RoundedCornerShape(LodyRadius.md))
@@ -1512,16 +1511,9 @@ internal fun UserTurn(
                     if (hasBubble) {
                         attachmentRow()
                     } else {
-                        // Attachment-only turns have no text bubble, so anchor the message menu and
-                        // rounded long-press target on the attachments block without capturing the header.
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(LodyRadius.md))
-                                .combinedClickable(
-                                    onClick = { onPlainTap?.invoke() },
-                                    onLongClick = openMenu,
-                                ),
-                        ) {
+                        // Attachment-only turns have no text bubble, so anchor the message menu on
+                        // the attachments block without capturing the header or overlapping chip/tile semantics.
+                        Box {
                             attachmentRow()
                             userMessageMenu()
                         }
@@ -1582,8 +1574,6 @@ internal fun UserTurn(
                             }
                             userMessageMenu()
                         }
-                    } else if (entry.attachments.isEmpty()) {
-                        userMessageMenu()
                     }
                 } else {
                     Box {

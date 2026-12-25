@@ -2,6 +2,7 @@ package app.lody.android.chat
 
 import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -10,12 +11,15 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.test.core.app.ApplicationProvider
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.runtime.MessageAttachment
 import app.lody.android.runtime.MessageQuoteBlock
+import app.lody.android.runtime.RuntimeScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -37,13 +41,13 @@ class UserTurnLongPressTest {
     }
 
     @Test
-    fun headerLongPressDoesNotOpenMenuOrTriggerHaptics() {
+    fun headerAvatarAndDeliveryBannerLongPressDoNotOpenMenuOrTriggerHaptics() {
         val haptics = RecordingHaptics()
         val entry = ChatEntry.User(
             id = "u1",
             text = "Hello world",
             who = TurnIdentity(name = "Alice", time = "12:34"),
-            delivery = Delivery.Sent,
+            delivery = Delivery.Unknown,
         )
         compose.setContent {
             LodyTheme {
@@ -51,16 +55,18 @@ class UserTurnLongPressTest {
                     UserTurn(
                         entry = entry,
                         actions = MessageActionState(editable = "u1"),
+                        onForgetPending = {},
                     )
                 }
             }
         }
 
+        compose.onNodeWithContentDescription("Delivery unconfirmed").performTouchInput { longClick() }
         compose.onNodeWithText("12:34").performTouchInput { longClick() }
-        compose.onNodeWithText("Copy message").assertDoesNotExist()
-        assertEquals(emptyList<HapticFeedbackType>(), haptics.performed)
-
         compose.onNodeWithText("Alice").performTouchInput { longClick() }
+        compose.onNodeWithText("A").performTouchInput { longClick() }
+        compose.onNodeWithText("Delivery unconfirmed").performTouchInput { longClick() }
+
         compose.onNodeWithText("Copy message").assertDoesNotExist()
         assertEquals(emptyList<HapticFeedbackType>(), haptics.performed)
     }
@@ -154,6 +160,52 @@ class UserTurnLongPressTest {
 
         compose.onNodeWithText("12:36").performTouchInput { longClick() }
         compose.onNodeWithText("Copy message").assertDoesNotExist()
+        assertEquals(emptyList<HapticFeedbackType>(), haptics.performed)
+
+        compose.onNodeWithText("notes.txt").performTouchInput { longClick() }
+        assertTrue(HapticFeedbackType.LongPress in haptics.performed)
+        compose.onNodeWithText("Copy message").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("Edit message").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Remove locally").assertIsDisplayed()
+    }
+
+    @Test
+    fun attachmentOnlyTurnOpenableChipOpensOnTapAndShowsMenuOnLongPress() {
+        val haptics = RecordingHaptics()
+        val fileRef = SessionFileRef(id = "file-1", fileName = "notes.txt")
+        val entry = ChatEntry.User(
+            id = "u4",
+            text = "",
+            who = TurnIdentity(name = "Alice", time = "12:37"),
+            delivery = Delivery.Unknown,
+            attachments = listOf(MessageAttachment(name = "notes.txt", image = false, file = fileRef)),
+        )
+        lateinit var opener: SessionFileOpener
+        compose.setContent {
+            val coroutines = rememberCoroutineScope()
+            opener = SessionFileOpener(
+                context = ApplicationProvider.getApplicationContext(),
+                coroutines = coroutines,
+                reader = SessionFileReader { _, _, _, _ -> error("Unexpected download") },
+                scope = RuntimeScope("acc", "ws"),
+                sessionId = "s1",
+            )
+            LodyTheme {
+                CompositionLocalProvider(
+                    LocalHapticFeedback provides haptics,
+                    LocalSessionFiles provides opener,
+                ) {
+                    UserTurn(
+                        entry = entry,
+                        actions = MessageActionState(editable = "u4"),
+                        onForgetPending = {},
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText("notes.txt").performClick()
+        assertEquals("file-1", opener.preview?.ref?.id)
         assertEquals(emptyList<HapticFeedbackType>(), haptics.performed)
 
         compose.onNodeWithText("notes.txt").performTouchInput { longClick() }
