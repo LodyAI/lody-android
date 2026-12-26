@@ -9,8 +9,14 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.*
 
+internal val membershipQueries = listOf("auth:getMyWorkspaceMembershipFingerprint", "e2eeMembers:workspaces")
+
 /** One authenticated socket per foreground account, independent of the selected workspace. */
-internal fun workspaceMembershipChanges(jwt: suspend () -> String): Flow<Unit> = callbackFlow {
+internal fun workspaceMembershipChanges(jwt: suspend () -> String): Flow<Unit> =
+    LoopbackMembershipSocket.changes(BackendEnvironment.convex, jwt)?.flowOn(Dispatchers.IO)
+        ?: sdkMembershipChanges(jwt)
+
+private fun sdkMembershipChanges(jwt: suspend () -> String): Flow<Unit> = callbackFlow {
     val client = MobileConvexClient(BackendEnvironment.convex, "lody-android-0.9.0", null)
     val handles = mutableListOf<SubscriptionHandle>()
     try {
@@ -27,7 +33,7 @@ internal fun workspaceMembershipChanges(jwt: suspend () -> String): Flow<Unit> =
         })
         // Each initial result also reconciles changes missed while backgrounded. Query data
         // is only an invalidation signal. The existing account reader handles admission.
-        for (path in listOf("auth:getMyWorkspaceMembershipFingerprint", "e2eeMembers:workspaces")) {
+        for (path in membershipQueries) {
             handles += client.subscribe(path, emptyMap(), object : QuerySubscriber {
                 override fun onUpdate(value: String) {
                     if (value != "null") trySend(Unit)
