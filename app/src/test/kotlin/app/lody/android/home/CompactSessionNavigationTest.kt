@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,12 +15,14 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import app.lody.android.auth.Workspace
+import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.chat.ChatEntry
 import app.lody.android.chat.SessionFileRef
 import app.lody.android.chat.TurnIdentity
 import app.lody.android.chat.UserTurn
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.runtime.MessageAttachment
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
@@ -32,8 +35,8 @@ import org.robolectric.annotation.Config
 class CompactSessionNavigationTest {
     @get:Rule val compose = createComposeRule()
 
-    private val first = Workspace("a", "A")
-    private val second = Workspace("b", "B")
+    private val first = Workspace("a", "A", contentMode = WorkspaceContentMode.E2EE)
+    private val second = Workspace("b", "B", contentMode = WorkspaceContentMode.PLAINTEXT)
     private var workspace by mutableStateOf<Workspace?>(first)
     private lateinit var open: (String) -> Unit
     private val rendered = mutableListOf<Pair<String?, String>>()
@@ -45,7 +48,7 @@ class CompactSessionNavigationTest {
     )
     private var updates by mutableStateOf(emptyList<ChatEntry.User>())
 
-    private fun mount(withFile: Boolean = false) {
+    private fun mount(withFile: Boolean = false, autoSelect: Workspace? = null) {
         val entries = buildList {
             add(ChatEntry.User("web", "From web", who))
             add(ChatEntry.User("mobile", "From phone", who))
@@ -56,6 +59,10 @@ class CompactSessionNavigationTest {
             val screens = rememberSaveableStateHolder()
             val current = workspace
             var selected by rememberSaveable(current?.id) { mutableStateOf<String?>(null) }
+            // HomeActivity selects the first remaining workspace after committing the null state.
+            LaunchedEffect(current) {
+                if (current == null && autoSelect != null) workspace = autoSelect
+            }
             SideEffect { open = { selected = it } }
             LodyTheme {
                 CompactSessionNavigation(
@@ -67,7 +74,10 @@ class CompactSessionNavigationTest {
                     onBack = { selected = null },
                     home = {
                         val list = "list/member/${current?.id}"
-                        screens.SaveableStateProvider(list) { Text(list) }
+                        screens.SaveableStateProvider(list) {
+                            SideEffect { rendered.add(current?.id to CompactSessionRoute.HOME) }
+                            Text(list)
+                        }
                     },
                     conversation = { id ->
                         SideEffect { rendered.add(current?.id to id) }
@@ -125,6 +135,20 @@ class CompactSessionNavigationTest {
         changeWorkspace(null)
         compose.onNodeWithText("Reply").assertDoesNotExist()
         changeWorkspace(second)
+        openFreshSession()
+    }
+
+    @Test fun removalImmediatelySelectingPlaintextWorkspaceOnlyMountsHome() {
+        mount(withFile = true, autoSelect = second)
+        compose.runOnIdle {
+            rendered.clear()
+            workspace = null
+        }
+        compose.onNodeWithText("list/member/b").assertIsDisplayed()
+        assertEquals(
+            listOf(null to CompactSessionRoute.HOME, second.id to CompactSessionRoute.HOME),
+            rendered.distinct(),
+        )
         openFreshSession()
     }
 
