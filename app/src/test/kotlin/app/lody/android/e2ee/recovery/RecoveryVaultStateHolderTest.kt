@@ -9,7 +9,6 @@ import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ApplicationProvider
 import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.AndroidPasskeyBridge
-import app.lody.android.e2ee.E2eeAttachmentToken
 import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eeCommandGateway
 import app.lody.android.e2ee.E2eeCreateVaultRequest
@@ -402,7 +401,7 @@ class RecoveryVaultStateHolderTest {
         override suspend fun lockAll(reason: String) = Unit
         override suspend fun acceptInvite(invite: E2eePendingInvite) = "ws-1"
         override suspend fun createEncryptedWorkspace(name: String) = "ws-new"
-        override suspend fun refreshAttachmentToken(workspaceId: String): E2eeAttachmentToken? = null
+        override suspend fun refreshAttachmentToken(workspaceId: String, forceRefresh: Boolean): String? = null
         override suspend fun listPendingInvites(workspaceId: String) = emptyList<E2eeInviteRecord>()
         override suspend fun createInviteLink(workspaceId: String, role: String) = E2eeCreatedInvite("i1", charArrayOf())
         override suspend fun revokeInvite(workspaceId: String, inviteId: String) = Unit

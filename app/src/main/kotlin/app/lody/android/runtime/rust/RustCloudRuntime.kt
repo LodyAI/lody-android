@@ -9,7 +9,6 @@ import app.lody.android.diagnostics.DiagnosticsStore
 import app.lody.android.e2ee.AndroidKeystoreKekCustody
 import app.lody.android.e2ee.AndroidPasskeyBridge
 import app.lody.android.e2ee.CustodyException
-import app.lody.android.e2ee.E2eeAttachmentToken
 import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eeCommandGateway
 import app.lody.android.e2ee.E2eeCreateVaultRequest
@@ -78,6 +77,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -157,6 +158,7 @@ internal class RustCloudRuntime internal constructor(
 
     private val lifecycleMutex = Mutex()
     private val activationMutex = Mutex()
+    private val attachmentTokenMutex = Mutex()
     private val accessEpoch = java.util.concurrent.atomic.AtomicLong()
     @Volatile private var nativeClient: NativeLodyClient? = null
     @Volatile private var attachedEpoch: Long? = null
@@ -1246,11 +1248,23 @@ internal class RustCloudRuntime internal constructor(
         return workspaceId
     }
 
-    override suspend fun refreshAttachmentToken(workspaceId: String): E2eeAttachmentToken? {
-        val data = runCatching { executeE2eeAction("get_state", workspaceId) }.getOrNull() ?: return null
-        val token = (data.opt("attachmentToken") as? String)?.ifBlank { null } ?: return null
-        val expiresAtMs = (data.opt("expiresAtMs") as? Number)?.toLong() ?: (System.currentTimeMillis() + 300_000L)
-        return E2eeAttachmentToken(token = token, expiresAtMs = expiresAtMs)
+    override suspend fun refreshAttachmentToken(workspaceId: String, forceRefresh: Boolean): String? {
+        if (workspaceId != scope.workspaceId || workspaceModePins.mode(workspaceId) != WorkspaceContentMode.E2EE) return null
+        val client = nativeClient ?: return null
+        val epoch = accessEpoch.get()
+        fun current() = client === nativeClient && attached && epoch == accessEpoch.get() &&
+            e2eeStore.commandGateway === this && e2eeStore.isReady(workspaceId)
+
+        // Serialize cache misses with forced eviction on this runtime. A lock or switch
+        // during the wait or the blocking UniFFI call invalidates the result.
+        return attachmentTokenMutex.withLock {
+            val token = withContext(ioDispatcher) {
+                if (!current()) return@withContext null
+                client.refreshE2eeAttachmentToken(workspaceId, forceRefresh)
+            }
+            currentCoroutineContext().ensureActive()
+            token?.takeIf { current() }
+        }
     }
 
     override suspend fun listRecoveryPasskeys(workspaceId: String?): List<E2eePasskeyVaultItem> {

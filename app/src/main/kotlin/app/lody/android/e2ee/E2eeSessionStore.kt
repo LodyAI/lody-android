@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Eight canonical E2EE workspace states shared across Rust runtime, `E2eeSessionStore`,
@@ -92,13 +91,6 @@ data class E2eePendingPairing(
     val code: String,
 ) {
     override fun toString(): String = "E2eePendingPairing(code=<redacted>)"
-}
-
-data class E2eeAttachmentToken(
-    val token: String,
-    val expiresAtMs: Long,
-) {
-    override fun toString(): String = "E2eeAttachmentToken(token=<redacted>, expiresAtMs=$expiresAtMs)"
 }
 
 // --- Command & UI State Contracts for T15-PR2 / T15-PR3 ---
@@ -298,7 +290,7 @@ interface E2eeCommandGateway {
     suspend fun lockAll(reason: String)
     suspend fun acceptInvite(invite: E2eePendingInvite): String
     suspend fun createEncryptedWorkspace(name: String): String
-    suspend fun refreshAttachmentToken(workspaceId: String): E2eeAttachmentToken?
+    suspend fun refreshAttachmentToken(workspaceId: String, forceRefresh: Boolean): String?
 
     suspend fun pollPairing(workspaceId: String, sessionId: String): Boolean = false
     suspend fun completePairing(workspaceId: String): E2eeWorkspaceState? = null
@@ -310,12 +302,11 @@ interface E2eeCommandGateway {
 }
 
 /**
- * Observable store for per-workspace E2EE runtime states, ephemeral attachment tokens,
+ * Observable store for per-workspace E2EE runtime states,
  * pending deep links, and typed UI operations consumed by `T15-PR2` / `T15-PR3`.
  */
 internal class E2eeSessionStore(
     private val pins: WorkspaceModePins,
-    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val mutableStates = MutableStateFlow<Map<String, E2eeWorkspaceState>>(emptyMap())
     val states: StateFlow<Map<String, E2eeWorkspaceState>> = mutableStates.asStateFlow()
@@ -349,8 +340,6 @@ internal class E2eeSessionStore(
 
     private val mutableMachineOfferState = MutableStateFlow<E2eeMachineOfferState>(E2eeMachineOfferState.Idle)
     val machineOfferState: StateFlow<E2eeMachineOfferState> = mutableMachineOfferState.asStateFlow()
-
-    private val attachmentTokens = ConcurrentHashMap<String, E2eeAttachmentToken>()
 
     @Volatile
     var commandGateway: E2eeCommandGateway? = null
@@ -438,9 +427,6 @@ internal class E2eeSessionStore(
         if (next.isReady && mutablePendingUnlockWorkspaceId.value == next.workspaceId) {
             mutablePendingUnlockWorkspaceId.value = null
         }
-        if (!next.isReady) {
-            attachmentTokens.remove(next.workspaceId)
-        }
     }
 
     fun receivePendingInvite(workspaceId: String?, inviteId: String, offerJson: String?, secret: String?) {
@@ -478,46 +464,18 @@ internal class E2eeSessionStore(
         return current
     }
 
-    fun setAttachmentToken(workspaceId: String, token: String, expiresAtMs: Long) {
-        if (workspaceId.isBlank() || token.isBlank()) return
-        if (!isReady(workspaceId)) return
-        attachmentTokens[workspaceId] = E2eeAttachmentToken(token, expiresAtMs)
-    }
-
-    fun invalidateAttachmentToken(workspaceId: String) {
-        attachmentTokens.remove(workspaceId)
-    }
-
-    fun attachmentToken(workspaceId: String): String? {
-        if (!isReady(workspaceId)) return null
-        val entry = attachmentTokens[workspaceId] ?: return null
-        if (entry.token.isBlank() || entry.expiresAtMs <= clock()) {
-            attachmentTokens.remove(workspaceId, entry)
-            return null
-        }
-        return entry.token
-    }
-
+    // Only the SDK knows the grant expiry and refresh window. Ask it for every part.
     suspend fun resolveAttachmentToken(workspaceId: String, forceRefresh: Boolean = false): String? {
-        if (forceRefresh) {
-            attachmentTokens.remove(workspaceId)
-        } else {
-            attachmentToken(workspaceId)?.let { return it }
-        }
         if (!isReady(workspaceId)) return null
         val gateway = commandGateway ?: return null
-        val refreshed = try {
-            gateway.refreshAttachmentToken(workspaceId)
+        val token = try {
+            gateway.refreshAttachmentToken(workspaceId, forceRefresh)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             null
-        } ?: return null
-        if (isReady(workspaceId) && refreshed.token.isNotBlank() && refreshed.expiresAtMs > clock()) {
-            attachmentTokens[workspaceId] = refreshed
-            return refreshed.token
         }
-        return null
+        return token?.takeIf { it.isNotBlank() && gateway === commandGateway && isReady(workspaceId) }
     }
 
     // --- Pairing commands ---
@@ -847,7 +805,6 @@ internal class E2eeSessionStore(
      * Never call on ordinary backgrounding / screen lock (`suspend()` is used there).
      */
     suspend fun lockWorkspace(workspaceId: String, reason: String = "user_locked") {
-        attachmentTokens.remove(workspaceId)
         val prev = state(workspaceId)
         val nextKind = if (reason == "device_revoked" || reason == "member_removed") {
             E2eeWorkspaceStateKind.REVOKED
@@ -874,7 +831,6 @@ internal class E2eeSessionStore(
      * Preserves `WorkspaceModePins` so `.e2ee` workspaces cannot downgrade across sessions.
      */
     suspend fun lockAll(reason: String = "account_changed") {
-        attachmentTokens.clear()
         val currentIds = mutableStates.value.keys.toList()
         for (wsId in currentIds) {
             val prev = mutableStates.value[wsId]
@@ -892,7 +848,6 @@ internal class E2eeSessionStore(
     }
 
     fun clearWorkspace(workspaceId: String) {
-        attachmentTokens.remove(workspaceId)
         mutableStates.update { it - workspaceId }
         if (mutablePendingUnlockWorkspaceId.value == workspaceId) {
             mutablePendingUnlockWorkspaceId.value = null
@@ -904,7 +859,6 @@ internal class E2eeSessionStore(
      * signed-out -> signed-in transition; leaving a signed-in account always drops it.
      */
     fun clearAll(preservePendingInvite: Boolean = false) {
-        attachmentTokens.clear()
         mutableStates.value = emptyMap()
         if (!preservePendingInvite) mutablePendingInvite.value = null
         mutablePendingPairing.value = null

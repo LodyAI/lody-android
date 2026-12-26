@@ -2,7 +2,6 @@ package app.lody.android.e2ee.machines
 
 import android.app.Application
 import app.lody.android.auth.WorkspaceModePins
-import app.lody.android.e2ee.E2eeAttachmentToken
 import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eeCommandGateway
 import app.lody.android.e2ee.E2eeCreateVaultRequest
@@ -206,7 +205,7 @@ class E2eeMachinesStateHolderTest {
         override suspend fun lockAll(reason: String) = Unit
         override suspend fun acceptInvite(invite: E2eePendingInvite) = "ws-1"
         override suspend fun createEncryptedWorkspace(name: String) = "ws-new"
-        override suspend fun refreshAttachmentToken(workspaceId: String): E2eeAttachmentToken? = null
+        override suspend fun refreshAttachmentToken(workspaceId: String, forceRefresh: Boolean): String? = null
         override suspend fun listRecoveryPasskeys(workspaceId: String?) = emptyList<E2eePasskeyVaultItem>()
         override suspend fun addRecoveryPasskey(workspaceId: String?, label: String?, credentialId: String, prfFirst: ByteArray) = Unit
         override suspend fun removeRecoveryPasskey(workspaceId: String?, credentialId: String) = Unit

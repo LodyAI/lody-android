@@ -303,6 +303,6 @@ class E2eeJoinAndCheckpointTest {
             return wsId
         }
         override suspend fun createEncryptedWorkspace(name: String) = "ws-new"
-        override suspend fun refreshAttachmentToken(workspaceId: String): E2eeAttachmentToken? = null
+        override suspend fun refreshAttachmentToken(workspaceId: String, forceRefresh: Boolean): String? = null
     }
 }
