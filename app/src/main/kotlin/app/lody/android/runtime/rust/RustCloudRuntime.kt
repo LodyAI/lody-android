@@ -1545,7 +1545,7 @@ internal class RustCloudRuntime internal constructor(
         } catch (err: E2eeCommandFailure) {
             val resolvedCode = E2eeLedgerHistory.extractAuditErrorCode(
                 err.code,
-                err.message ?: err.cause?.message,
+                (err.cause as? MobileClientException)?.message ?: err.cause?.message ?: err.message,
             )
             throw E2eeCommandFailure(resolvedCode, cause = err)
         }

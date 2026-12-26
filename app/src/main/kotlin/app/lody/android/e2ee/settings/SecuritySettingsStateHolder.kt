@@ -205,7 +205,11 @@ internal class SecuritySettingsStateHolder(
                 when (val res = E2eeLedgerHistory.mergeAudited(current, audited)) {
                     is E2eeLedgerHistoryMergeResult.Merged -> {
                         ledgerHistory = res.snapshot
-                        ledgerAuditState = E2eeLedgerAuditState.Verified(res.snapshot.totalLength)
+                        ledgerAuditState = if (audited.totalLength == res.snapshot.totalLength) {
+                            E2eeLedgerAuditState.Verified(res.snapshot.totalLength)
+                        } else {
+                            E2eeLedgerAuditState.Idle
+                        }
                     }
                     is E2eeLedgerHistoryMergeResult.Advanced -> {
                         ledgerHistory = res.snapshot
@@ -247,7 +251,11 @@ internal class SecuritySettingsStateHolder(
                 when (val res = E2eeLedgerHistory.mergeAudited(current, audited)) {
                     is E2eeLedgerHistoryMergeResult.Merged -> {
                         ledgerHistory = res.snapshot
-                        ledgerAuditState = E2eeLedgerAuditState.Verified(res.snapshot.totalLength)
+                        ledgerAuditState = if (audited.totalLength == res.snapshot.totalLength) {
+                            E2eeLedgerAuditState.Verified(res.snapshot.totalLength)
+                        } else {
+                            E2eeLedgerAuditState.Idle
+                        }
                     }
                     is E2eeLedgerHistoryMergeResult.Advanced -> {
                         ledgerHistory = res.snapshot

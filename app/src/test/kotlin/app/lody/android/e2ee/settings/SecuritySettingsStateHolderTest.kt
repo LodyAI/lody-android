@@ -330,13 +330,33 @@ class SecuritySettingsStateHolderTest {
         assertNull(holder.fullHistoryError)
 
         // Rotating keys refreshes ledger history and clears stale Verified state when head advances
-        gateway.localLedgerHistory = advancedAudited
+        gateway.localLedgerHistory = advancedAudited.copy(
+            records = listOf(sparse.records[0], sparse.records[2], advancedAudited.records[15]),
+            auditedFullHistory = false,
+        )
         holder.rotateEpochKeys()
         assertEquals(16, holder.ledgerHistory?.totalLength)
         assertEquals(E2eeLedgerAuditState.Idle, holder.ledgerAuditState)
 
-        // UniFFI error code extraction preserves allowlisted e2ee_audit_* codes from message
-        val extracted = E2eeLedgerHistory.extractAuditErrorCode("forbidden", "e2ee_audit_state_conflict")
+        // Stale audit (length 15) arriving when holder is already at length 16 merges prefix
+        // but keeps ledgerAuditState as Idle (never claims all 16 were verified).
+        gateway.auditedLedgerHistory = audited
+        holder.verifyEveryLedgerRecord()
+        assertEquals(16, holder.ledgerHistory?.totalLength)
+        assertEquals(16, holder.ledgerHistory?.records?.size)
+        assertEquals(E2eeLedgerAuditState.Idle, holder.ledgerAuditState)
+
+        // UniFFI error unwrapping: E2eeCommandFailure("forbidden", cause) defaults message to "forbidden",
+        // so cause.message must be inspected first to recover allowlisted e2ee_audit_* codes.
+        val wrapped = E2eeCommandFailure(
+            code = "forbidden",
+            cause = IllegalStateException("e2ee_audit_state_conflict"),
+        )
+        assertEquals("forbidden", wrapped.message)
+        val extracted = E2eeLedgerHistory.extractAuditErrorCode(
+            wrapped.code,
+            wrapped.cause?.message ?: wrapped.message,
+        )
         assertEquals("e2ee_audit_state_conflict", extracted)
         assertEquals(
             E2eeLedgerAuditState.Mismatch("e2ee_audit_state_conflict"),
