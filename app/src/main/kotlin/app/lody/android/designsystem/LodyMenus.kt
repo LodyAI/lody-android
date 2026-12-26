@@ -115,6 +115,8 @@ fun LodyDropdownMenu(
     minWidth: Dp = MenuMinWidth,
     /** Overlay fill laid over the panel's glass surface (0 keeps pure glass). */
     fillAlpha: Float = 0f,
+    /** Input-adjacent menus may leave focus with the host while the IME is open. */
+    focusable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     var mounted by remember { mutableStateOf(expanded) }
@@ -221,7 +223,7 @@ fun LodyDropdownMenu(
         }
     }
 
-    Popup(popupPositionProvider = position, onDismissRequest = onDismissRequest, properties = PopupProperties(focusable = true)) {
+    Popup(popupPositionProvider = position, onDismissRequest = onDismissRequest, properties = PopupProperties(focusable = focusable)) {
         val panelScroll = scrollState ?: rememberScrollState()
         val clipPath = remember { Path() }
         val blurCache = remember { MorphBlurCache() }
