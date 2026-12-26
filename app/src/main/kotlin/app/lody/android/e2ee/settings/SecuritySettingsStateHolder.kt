@@ -142,6 +142,14 @@ internal class SecuritySettingsStateHolder(
         private set
     var revokeDialogState by mutableStateOf<DeviceRevokeDialogState?>(null)
         private set
+    var ledgerHistory by mutableStateOf<E2eeLedgerHistorySnapshot?>(null)
+        private set
+    var fullHistoryLoading by mutableStateOf(false)
+        private set
+    var fullHistoryError by mutableStateOf<String?>(null)
+        private set
+    var ledgerAuditState by mutableStateOf<E2eeLedgerAuditState>(E2eeLedgerAuditState.Idle)
+        private set
 
     val workspaceStates get() = store.states
     val devicesState get() = store.devicesState
@@ -155,6 +163,70 @@ internal class SecuritySettingsStateHolder(
         store.refreshMembers(workspaceId)
         store.refreshPendingApprovals(workspaceId)
         refreshInvites()
+        refreshLedgerHistory()
+    }
+
+    suspend fun refreshLedgerHistory() {
+        val ext = extendedGatewayProvider() ?: return
+        val fetched = runCatching { ext.getLedgerHistory(workspaceId) }.getOrNull() ?: return
+        ledgerHistory = E2eeLedgerHistory.mergeAudited(fetched, ledgerHistory)
+    }
+
+    suspend fun loadFullLedgerHistory() {
+        if (fullHistoryLoading || ledgerAuditState is E2eeLedgerAuditState.Running) return
+        val ext = extendedGatewayProvider()
+        if (ext == null) {
+            fullHistoryError = "e2ee_runtime_unavailable"
+            return
+        }
+        fullHistoryLoading = true
+        fullHistoryError = null
+        try {
+            val audited = ext.auditLedgerHistory(workspaceId)
+            val current = ledgerHistory
+            ledgerHistory = if (current != null) {
+                E2eeLedgerHistory.mergeAudited(current, audited)
+            } else {
+                audited
+            }
+            ledgerAuditState = E2eeLedgerAuditState.Verified(audited.totalLength)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (ex: E2eeCommandFailure) {
+            fullHistoryError = ex.code
+        } catch (_: Throwable) {
+            fullHistoryError = "e2ee_ledger_audit_failed"
+        } finally {
+            fullHistoryLoading = false
+        }
+    }
+
+    suspend fun verifyEveryLedgerRecord() {
+        if (fullHistoryLoading || ledgerAuditState is E2eeLedgerAuditState.Running) return
+        val ext = extendedGatewayProvider()
+        if (ext == null) {
+            ledgerAuditState = E2eeLedgerAuditState.Failed("e2ee_runtime_unavailable")
+            return
+        }
+        ledgerAuditState = E2eeLedgerAuditState.Running
+        fullHistoryError = null
+        try {
+            val audited = ext.auditLedgerHistory(workspaceId)
+            val current = ledgerHistory
+            ledgerHistory = if (current != null) {
+                E2eeLedgerHistory.mergeAudited(current, audited)
+            } else {
+                audited
+            }
+            ledgerAuditState = E2eeLedgerAuditState.Verified(audited.totalLength)
+        } catch (cancelled: CancellationException) {
+            ledgerAuditState = E2eeLedgerAuditState.Idle
+            throw cancelled
+        } catch (ex: E2eeCommandFailure) {
+            ledgerAuditState = E2eeLedgerHistory.classifyAuditFailure(ex.code)
+        } catch (_: Throwable) {
+            ledgerAuditState = E2eeLedgerAuditState.Failed("e2ee_ledger_audit_failed")
+        }
     }
 
     suspend fun refreshInvites() {
