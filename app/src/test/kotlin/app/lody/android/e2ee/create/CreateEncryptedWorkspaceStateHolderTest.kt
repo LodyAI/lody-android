@@ -7,7 +7,6 @@ import app.lody.android.auth.Workspace
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.AndroidPasskeyBridge
-import app.lody.android.e2ee.E2eeAttachmentToken
 import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eeCommandGateway
 import app.lody.android.e2ee.E2eeCreateVaultRequest
@@ -284,6 +283,6 @@ class CreateEncryptedWorkspaceStateHolderTest {
         override suspend fun lockWorkspace(workspaceId: String, reason: String) = Unit
         override suspend fun lockAll(reason: String) = Unit
         override suspend fun acceptInvite(invite: E2eePendingInvite) = "ws-1"
-        override suspend fun refreshAttachmentToken(workspaceId: String): E2eeAttachmentToken? = null
+        override suspend fun refreshAttachmentToken(workspaceId: String, forceRefresh: Boolean): String? = null
     }
 }

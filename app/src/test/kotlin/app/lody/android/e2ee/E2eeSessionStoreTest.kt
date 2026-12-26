@@ -4,6 +4,7 @@ import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.runtime.rust.RecoveryBackupRule
 import app.lody.android.runtime.rust.RecoveryBackupSupport
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,34 +65,38 @@ class E2eeSessionStoreTest {
         assertTrue(store.allowsWorkspaceContent("ws-e2ee", WorkspaceContentMode.E2EE))
         assertEquals(setOf("ws-e2ee"), store.readyWorkspaceIds())
 
-        // Leaving READY immediately drops cached attachment token.
-        store.setAttachmentToken("ws-e2ee", "att-tok", Long.MAX_VALUE)
-        assertEquals("att-tok", store.attachmentToken("ws-e2ee"))
         store.applyState(E2eeWorkspaceState("ws-e2ee", E2eeWorkspaceStateKind.AWAITING_KEYS, genesisHash = "g1"))
-        assertNull(store.attachmentToken("ws-e2ee"))
+        assertFalse(store.isReady("ws-e2ee"))
     }
 
     @Test
-    fun attachmentTokensExpireAndRefreshOnlyWhileReady() = runTest {
-        var now = 1_000L
-        val pins = WorkspaceModePins()
-        val store = E2eeSessionStore(pins, clock = { now })
+    fun attachmentExpiryAndForcedRefreshStayWithTheCurrentGateway() = runTest {
+        val store = E2eeSessionStore(WorkspaceModePins())
         val gateway = FakeGateway()
         store.commandGateway = gateway
-
         store.applyState(E2eeWorkspaceState("ws-1", E2eeWorkspaceStateKind.READY, genesisHash = "g"))
-        store.setAttachmentToken("ws-1", "tok-1", expiresAtMs = 2_000L)
+        var current = "tok-1"
+        gateway.attachmentGrant = { force -> if (force) "renewed" else current }
         assertEquals("tok-1", store.resolveAttachmentToken("ws-1"))
-
-        now = 2_000L
-        gateway.nextAttachmentToken = E2eeAttachmentToken("tok-2", 10_000L)
+        current = "tok-2" // SDK expired the first grant.
         assertEquals("tok-2", store.resolveAttachmentToken("ws-1"))
+        assertEquals("renewed", store.resolveAttachmentToken("ws-1", forceRefresh = true))
 
-        gateway.nextAttachmentToken = E2eeAttachmentToken("tok-3", 20_000L)
-        assertEquals("tok-3", store.resolveAttachmentToken("ws-1", forceRefresh = true))
-
-        store.applyState(E2eeWorkspaceState("ws-1", E2eeWorkspaceStateKind.LOCKED))
+        gateway.attachmentGrant = { throw CancellationException() }
+        assertTrue(runCatching { store.resolveAttachmentToken("ws-1") }.exceptionOrNull() is CancellationException)
+        gateway.attachmentGrant = {
+            store.commandGateway = FakeGateway()
+            "previous-account"
+        }
         assertNull(store.resolveAttachmentToken("ws-1"))
+        store.commandGateway = gateway
+        gateway.attachmentGrant = {
+            store.applyState(E2eeWorkspaceState("ws-1", E2eeWorkspaceStateKind.LOCKED))
+            "stale"
+        }
+        assertNull(store.resolveAttachmentToken("ws-1"))
+        gateway.attachmentGrant = { throw AssertionError("Locked workspace requested a token") }
+        assertNull(store.resolveAttachmentToken("ws-1", forceRefresh = true))
     }
 
     @Test
@@ -196,8 +201,8 @@ class E2eeSessionStoreTest {
         assertTrue(prf.all { it == 0.toByte() })
     }
 
-    private class FakeGateway : E2eeCommandGateway {
-        var nextAttachmentToken: E2eeAttachmentToken? = null
+    internal class FakeGateway : E2eeCommandGateway {
+        var attachmentGrant: (Boolean) -> String? = { null }
         val decidedApprovals = mutableListOf<Pair<String, Boolean>>()
         val decidedMachines = mutableListOf<Pair<String, Boolean>>()
 
@@ -234,6 +239,6 @@ class E2eeSessionStoreTest {
         override suspend fun lockAll(reason: String) = Unit
         override suspend fun acceptInvite(invite: E2eePendingInvite) = invite.workspaceId ?: "ws-1"
         override suspend fun createEncryptedWorkspace(name: String) = "ws-new"
-        override suspend fun refreshAttachmentToken(workspaceId: String) = nextAttachmentToken
+        override suspend fun refreshAttachmentToken(workspaceId: String, forceRefresh: Boolean) = attachmentGrant(forceRefresh)
     }
 }

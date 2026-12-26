@@ -236,7 +236,7 @@ class E2eeMediaIsolationTest {
 
             // 2. Writing to disk cache is explicitly forbidden for encrypted images.
             store.applyState(E2eeWorkspaceState("ws-e2ee", E2eeWorkspaceStateKind.READY, genesisHash = "g1"))
-            store.setAttachmentToken("ws-e2ee", "att-tok", Long.MAX_VALUE)
+            store.commandGateway = E2eeSessionStoreTest.FakeGateway().apply { attachmentGrant = { "att-tok" } }
             val diskForbiddenResult = loader.execute(
                 ImageRequest.Builder(context)
                     .data(EncryptedSessionImageRequest("ws-e2ee", "s-1", turnImage))

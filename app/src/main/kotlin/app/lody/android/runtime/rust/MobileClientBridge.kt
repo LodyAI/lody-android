@@ -392,6 +392,8 @@ interface NativeLodyClient {
     fun trimMemory()
     fun stop()
     fun executeJson(commandJson: String): String
+    fun refreshE2eeAttachmentToken(workspaceId: String, forceRefresh: Boolean): String =
+        throw MobileClientException("capability_unavailable", "refreshE2eeAttachmentToken not available")
     fun runtimeCall(method: String, paramsJson: String): String =
         throw UnsupportedOperationException("Runtime call unavailable")
     fun openExternalDoc(workspaceId: String, docId: String): MobileOpenedDoc
@@ -627,6 +629,9 @@ internal class ReflectionUniFfiClient private constructor(
 
     override fun executeJson(commandJson: String): String =
         invokeOrThrow { findMethod(cls, "executeJson", 1).invoke(raw, commandJson) as String }
+
+    override fun refreshE2eeAttachmentToken(workspaceId: String, forceRefresh: Boolean): String =
+        invokeOrThrow { findMethod(cls, "refreshE2eeAttachmentToken", 2).invoke(raw, workspaceId, forceRefresh) as String }
 
     override fun openExternalDoc(workspaceId: String, docId: String): MobileOpenedDoc {
         val result = invokeOrThrow { findMethod(cls, "openExternalDoc", 2).invoke(raw, workspaceId, docId) }!!

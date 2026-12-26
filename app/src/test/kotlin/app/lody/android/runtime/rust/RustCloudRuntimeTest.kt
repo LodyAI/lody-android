@@ -1,18 +1,24 @@
 package app.lody.android.runtime.rust
 
 import android.app.Application
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import app.lody.android.BackendEnvironment
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
+import app.lody.android.chat.PendingAttachment
+import app.lody.android.chat.SessionAttachmentUploads
 import app.lody.android.e2ee.AndroidKeystoreKekCustody
 import app.lody.android.e2ee.CustodyError
 import app.lody.android.e2ee.CustodyException
 import app.lody.android.e2ee.CustodyStatus
+import app.lody.android.e2ee.E2eeAttachmentException
 import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.E2eeSessionStore
+import app.lody.android.e2ee.E2eeWorkspaceState
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
+import app.lody.android.e2ee.EncryptedAttachmentHttp
 import app.lody.android.notifications.SealedNotificationKeys
 import app.lody.android.runtime.CreateRequest
 import app.lody.android.runtime.RoostHistorySync
@@ -24,16 +30,21 @@ import app.lody.android.runtime.RuntimeException as LodyRuntimeException
 import app.lody.android.runtime.RuntimePhase
 import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -272,6 +283,114 @@ class RustCloudRuntimeTest {
         assertEquals(RuntimePhase.STOPPED, runtime.state.value.phase)
     }
 
+    private fun attachmentRuntime(
+        pins: WorkspaceModePins,
+        store: E2eeSessionStore,
+        native: FakeNativeClient,
+        dispatcher: CoroutineDispatcher,
+    ) = RustCloudRuntime(
+        scope = RuntimeScope("acct-1", "ws-enc"),
+        rustDataDir = tempFolder.newFolder("rust-repo"),
+        workspaceModePins = pins,
+        e2eeStore = store,
+        kekCustody = AndroidKeystoreKekCustody(
+            storageDir = tempFolder.newFolder("custody"), storageSuffix = "",
+            isUserUnlocked = { true }, keyBackend = InMemoryCustodyKeyBackend(),
+        ),
+        passkeyBridge = null, activityTracker = null, authTokenProvider = { "account-only" },
+        clientFactory = NativeLodyClientFactory { native },
+        ioDispatcher = dispatcher,
+    )
+
+    @Test
+    fun detachingDuringRefreshDiscardsBothTheResultAndQueuedLookup() = runTest {
+        val pins = WorkspaceModePins(File(tempFolder.root, "pins.json"))
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
+        val store = E2eeSessionStore(pins)
+        val native = FakeNativeClient()
+        val runtime = attachmentRuntime(pins, store, native, StandardTestDispatcher(testScheduler))
+        try {
+            runtime.start()
+            native.attachmentGrant = {
+                val detached = MobileClientEventKind.Catalog(MobileCatalogEvent.WorkspaceDetached("ws-enc"))
+                native.listener!!.onClientEvent(MobileClientEvent(1, 1, detached))
+                "stale"
+            }
+            val refreshing = async(start = CoroutineStart.UNDISPATCHED) {
+                store.resolveAttachmentToken("ws-enc", forceRefresh = true)
+            }
+            val queued = async(start = CoroutineStart.UNDISPATCHED) { store.resolveAttachmentToken("ws-enc") }
+            assertNull(refreshing.await())
+            assertNull(queued.await())
+            assertEquals(listOf("ws-enc" to true), native.grantRequests)
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    @Test
+    fun encryptedFileRetryUsesNativeAttachmentGrantAndRefreshesAfterRejection() = runTest {
+        val pins = WorkspaceModePins(File(tempFolder.root, "pins.json"))
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
+        val store = E2eeSessionStore(pins)
+        val native = FakeNativeClient()
+        val runtime = attachmentRuntime(pins, store, native, Dispatchers.IO)
+        val server = MockWebServer()
+        server.start()
+        try {
+            runtime.start()
+            store.applyState(E2eeWorkspaceState("other", E2eeWorkspaceStateKind.READY, "genesis-2"))
+            assertNull(store.resolveAttachmentToken("other"))
+            val context = ApplicationProvider.getApplicationContext<Application>()
+            val uploads = SessionAttachmentUploads(
+                context.contentResolver, EncryptedAttachmentHttp(workerBase = server.url("/").toString()),
+            )
+            val file = tempFolder.newFile("qa78-safe.txt").apply { writeText("test".repeat(16)) }
+            val item = PendingAttachment("a1", Uri.fromFile(file), file.name, "text/plain", file.length(), false)
+            suspend fun upload() = uploads.uploadForWorkspace(
+                WorkspaceContentMode.E2EE, "ws-enc", "s-1", listOf(item),
+                plaintextTokenProvider = { error("Account bearer requested") },
+                e2eeReady = { store.isReady("ws-enc") },
+                pins = pins,
+                attachmentTokenProvider = { force -> store.resolveAttachmentToken("ws-enc", force) },
+            )
+
+            // The state projection contains no token. A missing SDK grant must remain retryable.
+            native.attachmentGrant = { "" }
+            val failure = runCatching { upload() }.exceptionOrNull()
+            assertEquals("e2ee_attachment_unavailable", (failure as E2eeAttachmentException).code)
+            assertEquals(0, server.requestCount)
+
+            native.attachmentGrant = { force -> if (force) "renewed" else "initial" }
+            server.enqueue(MockResponse().setResponseCode(401))
+            server.enqueue(MockResponse().setBody("""{"fileId":"part-enc-1"}"""))
+            val block = upload().single()
+            assertEquals("part-enc-1", block.getString("fileId"))
+            assertNotNull(block.getJSONObject("encryption"))
+            assertEquals(listOf("ws-enc" to false, "ws-enc" to false, "ws-enc" to true), native.grantRequests)
+            assertEquals(2, server.requestCount)
+            val first = server.takeRequest()
+            val retry = server.takeRequest()
+            assertEquals("POST", first.method)
+            assertEquals("/api/workspaces/ws-enc/session-encrypted-files/upload", first.path)
+            assertEquals(first.path, retry.path)
+            assertEquals("Bearer initial", first.getHeader("Authorization"))
+            assertEquals("Bearer renewed", retry.getHeader("Authorization"))
+            assertEquals(80L, first.bodySize)
+            assertArrayEquals(first.body.readByteArray(), retry.body.readByteArray())
+
+            server.enqueue(MockResponse().setResponseCode(403))
+            server.enqueue(MockResponse().setResponseCode(403))
+            val rejected = runCatching { upload() }.exceptionOrNull()
+            assertEquals("e2ee_attachment_http_403", (rejected as E2eeAttachmentException).code)
+            assertEquals(4, server.requestCount)
+            assertEquals(listOf("ws-enc" to false, "ws-enc" to true), native.grantRequests.takeLast(2))
+        } finally {
+            runtime.stop()
+            server.shutdown()
+        }
+    }
+
     @Test
     fun aLedgerForADifferentWorkspaceCannotOpenSessionTraffic() = runTest {
         val pins = WorkspaceModePins(File(tempFolder.root, "pins.json"))
@@ -385,6 +504,13 @@ class RustCloudRuntimeTest {
         }
         override fun trimMemory() { trimCalls++ }
         override fun stop() { activeFlag = false; currentStatus = MobileClientStatus.Stopped }
+        val grantRequests = mutableListOf<Pair<String, Boolean>>()
+        var attachmentGrant: (Boolean) -> String = { error("Unexpected attachment request") }
+        override fun refreshE2eeAttachmentToken(workspaceId: String, forceRefresh: Boolean): String {
+            grantRequests.add(workspaceId to forceRefresh)
+            return attachmentGrant(forceRefresh)
+        }
+
         var wiped = false
         override fun executeJson(commandJson: String): String {
             lastCommandJson = commandJson
