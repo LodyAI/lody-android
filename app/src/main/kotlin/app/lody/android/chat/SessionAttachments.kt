@@ -209,6 +209,7 @@ internal class SessionAttachmentUploads(
             .put("sha256", outcome.sha256Hex)
             .put("textPreview", textPreview(prefix))
             .put("transport", "r2")
+            .put("uploadedAt", System.currentTimeMillis())
             .put("encryption", outcome.manifest.toJson())
     }
 
