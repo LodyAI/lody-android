@@ -3,6 +3,7 @@ import app.lody.android.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import kotlinx.coroutines.flow.*
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -14,6 +15,66 @@ class AccountControllerTest {
   val result=async { try { controller.withVerifiedAccount(RuntimeScope("user","workspace")) { late.await() } } catch(e:AuthFailure) { e.code } }
   runCurrent();controller.logout().join();late.complete("stale branches")
   assertEquals("account_changed",result.await())
+ }
+ @Test fun silentSubscriptionStillReconcilesEncryptedOnlyMembershipOnLoginAndResume()=runTest {
+  var joined=true
+  var unavailable=false
+  var reads=0
+  val api=CloudAuthHttp(WorkspaceModePins(), { "Fixture" }) { path,_,body ->
+   when(path) {
+    "/api/auth/sign-in/email" -> HttpReply(200,"""{"token":"fixture"}""")
+    "/api/auth/get-session" -> HttpReply(200,"""{"user":{"id":"user","name":"Fixture"}}""")
+    "/api/auth/organization/list" -> HttpReply(200,"""[{"id":"plain","name":"Plain"}]""")
+    "/api/auth/convex/token" -> HttpReply(200,"""{"token":"jwt"}""")
+    "/api/query" -> when(JSONObject(body!!).getString("path")) {
+     "e2eeWorkspaces:describe" -> HttpReply(200,"""{"status":"success","value":{"workspaceId":"plain","admission":"legacy-unclassified"}}""")
+     "e2eeMembers:workspaces" -> {
+      reads++
+      when {
+       unavailable -> HttpReply(503,"")
+       joined -> HttpReply(200,"""{"status":"success","value":[{"id":"secret","name":"Secret"}]}""")
+       else -> HttpReply(200,"""{"status":"success","value":[]}""")
+      }
+     }
+     else -> error("Unexpected query")
+    }
+    else -> error("Unexpected path: $path")
+   }
+  }
+  val visible=MutableStateFlow(true)
+  val cache=Context(null)
+  val controller=AccountController(api,Store(),backgroundScope,cache)
+  val missing=mutableListOf<String>()
+  controller.onEncryptedMembershipMissing={ missing.add(it) }
+  controller.watchWorkspaces(visible) { flow { awaitCancellation() } }
+  fun checkDirectory(vararg ids:String) {
+   val rows=controller.state.value.account!!.workspaces
+   assertEquals(ids.toList(),rows.map { it.id })
+   assertEquals(rows,cache.saved!!.account.workspaces)
+   assertEquals(setOf("plain"),controller.authSnapshot()!!.plaintextWorkspaceIds)
+  }
+  fun resume() {
+   visible.value=false;runCurrent()
+   visible.value=true;runCurrent()
+  }
+  controller.login("member@example.org","fixture").join();runCurrent()
+  checkDirectory("plain","secret")
+  assertEquals(WorkspaceContentMode.E2EE,controller.state.value.account!!.workspaces.last().contentMode)
+  advanceTimeBy(300000);runCurrent()
+  assertEquals(1,reads)
+  unavailable=true;resume()
+  checkDirectory("plain","secret")
+  assertTrue(missing.isEmpty())
+  unavailable=false;joined=false;resume()
+  checkDirectory("plain")
+  assertEquals(listOf("secret"),missing)
+  joined=true;resume()
+  checkDirectory("plain","secret")
+  joined=false
+  controller.forgetWorkspace(RuntimeScope("user","secret")) {}
+  resume()
+  checkDirectory("plain")
+  assertEquals(5,reads)
  }
  @Test fun foregroundMembershipRefreshReconcilesAndRetriesWithoutOverwritingLocalChanges()=runTest {
   var rows=listOf(Workspace("workspace","Renamed",contentMode=WorkspaceContentMode.PLAINTEXT),Workspace("new","Joined"))
@@ -58,6 +119,34 @@ class AccountControllerTest {
   controller.logout().join();advanceTimeBy(30000);runCurrent()
   assertEquals(5,reads)
  }
+ @Test fun changesDuringForegroundReadAreReconciledAndBackgroundCancelsTheNextRead()=runTest {
+  val initial=CompletableDeferred<Unit>()
+  var reads=0
+  var cancelled=false
+  val api=object:Api(){
+   override suspend fun joinedWorkspaces(credential:Credential,previous:List<Workspace>):List<Workspace>{
+    return when(++reads) {
+     1 -> { initial.await();previous }
+     2 -> previous + Workspace("secret","Secret",contentMode=WorkspaceContentMode.E2EE)
+     else -> try { awaitCancellation() } finally { cancelled=true }
+    }
+   }
+  }
+  val visible=MutableStateFlow(true)
+  val signals=MutableSharedFlow<Unit>()
+  val controller=AccountController(api,Store(Credential("saved")),backgroundScope)
+  controller.watchWorkspaces(visible) { signals }
+  controller.restore().join();runCurrent()
+  assertEquals(1,reads)
+  signals.emit(Unit);signals.emit(Unit);runCurrent()
+  initial.complete(Unit);runCurrent()
+  assertEquals(2,reads)
+  assertEquals("secret",controller.state.value.account!!.workspaces.last().id)
+  signals.emit(Unit);runCurrent()
+  visible.value=false;runCurrent()
+  assertTrue(cancelled)
+  assertEquals(0,signals.subscriptionCount.value)
+ }
  @Test fun missingNativeLibraryRefreshesOncePerForegroundSession()=runTest {
   var reads=0
   val api=object:Api(){
@@ -78,7 +167,14 @@ class AccountControllerTest {
  }
  @Test fun reconnectsAfterLongOutageAndResetsDelayOnSuccessfulUpdate()=runTest {
   var connections=0
-  val controller=AccountController(Api(),Store(Credential("saved")),backgroundScope)
+  var reads=0
+  val api=object:Api(){
+   override suspend fun joinedWorkspaces(credential:Credential,previous:List<Workspace>):List<Workspace>{
+    reads++
+    return previous
+   }
+  }
+  val controller=AccountController(api,Store(Credential("saved")),backgroundScope)
   controller.restore().join()
   val visible=MutableStateFlow(true)
   controller.watchWorkspaces(visible) {
@@ -89,10 +185,14 @@ class AccountControllerTest {
     throw AuthFailure("network_unavailable")
    }
   }
-  advanceTimeBy(123000);runCurrent()
+  advanceTimeBy(122999);runCurrent()
+  assertEquals(1,reads)
+  advanceTimeBy(1);runCurrent()
   assertEquals(8,connections)
+  assertEquals(2,reads)
   advanceTimeBy(1000);runCurrent()
   assertEquals(9,connections)
+  assertEquals(3,reads)
   visible.value=false;runCurrent()
   advanceTimeBy(120000);runCurrent()
   assertEquals(9,connections)
