@@ -17,8 +17,11 @@ import app.lody.android.chat.SessionFileRef
 import app.lody.android.images.EncryptedSessionImageFetcher
 import app.lody.android.images.EncryptedSessionImageRequest
 import app.lody.android.images.PermanentImageFetchException
+import app.lody.android.runtime.RuntimeCommand
 import app.lody.android.runtime.RuntimeScope
+import app.lody.android.runtime.SendTextRequest
 import app.lody.android.runtime.TurnImage
+import app.lody.android.runtime.rust.sessionCall
 import coil3.ImageLoader
 import coil3.annotation.ExperimentalCoilApi
 import coil3.disk.DiskCache
@@ -46,6 +49,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.security.MessageDigest
 import java.util.Base64
 import javax.crypto.spec.SecretKeySpec
 
@@ -97,7 +101,7 @@ class E2eeMediaIsolationTest {
                 workerBase = server.url("/").toString(),
             )
             val uploads = SessionAttachmentUploads(context.contentResolver, encryptedHttp)
-            val localFile = tempFolder.newFile("secret.txt").apply { writeText("top-secret-file") }
+            val localFile = tempFolder.newFile("secret.txt").apply { writeText("top-secret-file".padEnd(64, '.')) }
             val item = PendingAttachment(
                 id = "att-1",
                 uri = Uri.fromFile(localFile),
@@ -142,7 +146,8 @@ class E2eeMediaIsolationTest {
             }
 
             // E2EE ready encrypts and uploads to session-encrypted-files using scoped attachment token.
-            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"fileId":"part-enc-1"}"""))
+            server.enqueue(MockResponse().setResponseCode(201).setBody("""{"fileId":"part-enc-1"}"""))
+            val startedAt = System.currentTimeMillis()
             val blocks = uploads.uploadForWorkspace(
                 mode = WorkspaceContentMode.E2EE,
                 workspace = "ws-e2ee",
@@ -153,13 +158,40 @@ class E2eeMediaIsolationTest {
                 pins = pins,
                 attachmentTokenProvider = { "scoped-att-tok" },
             )
+            val finishedAt = System.currentTimeMillis()
             assertEquals(1, blocks.size)
             val req = server.takeRequest()
             assertEquals("/api/workspaces/ws-e2ee/session-encrypted-files/upload", req.path)
             assertEquals("Bearer scoped-att-tok", req.getHeader("Authorization"))
+            assertEquals("s-1", req.getHeader("x-session-id"))
+            assertEquals("false", req.getHeader("x-file-text-preview"))
             val bodyBytes = req.body.readByteArray()
             assertFalse(bodyBytes.decodeToString().contains("top-secret-file"))
-            assertNotNullOrBlank(blocks[0].optJSONObject("encryption"))
+
+            // Rust validates the file block before sending anything to Streams.
+            val send = SendTextRequest("s-1", "turn", "hello", "machine", "cli", "agent", attachments = blocks)
+            val (_, payload) = requireNotNull(
+                sessionCall(RuntimeScope("u1", "ws-e2ee"), RuntimeCommand.SendText(send), preferRoost = true),
+            )
+            val file = payload.getJSONArray("attachmentBlocks").getJSONObject(0)
+            val uploadedAt = file.opt("uploadedAt")
+            assertTrue("uploadedAt must be epoch milliseconds", uploadedAt is Long && uploadedAt in startedAt..finishedAt)
+            assertEquals("file", file.get("type"))
+            assertEquals("r2", file.get("transport"))
+            assertEquals("part-enc-1", file.get("fileId"))
+            assertEquals(item.name, file.get("fileName"))
+            assertEquals(item.mime, file.get("mimeType"))
+            assertEquals(item.size, file.getLong("sizeBytes"))
+            assertEquals(true, file.get("textPreview"))
+            val hash = MessageDigest.getInstance("SHA-256").digest(localFile.readBytes())
+            assertEquals(E2eeAttachmentCrypto.hexEncode(hash), file.get("sha256"))
+            val manifest = requireNotNull(E2eeAttachmentManifest.fromJson(file.getJSONObject("encryption")))
+            E2eeAttachmentCrypto.validateManifest(manifest)
+            assertEquals(E2eeAttachmentManifest.Kind.FILE, manifest.kind)
+            assertEquals(file.get("fileId"), manifest.parts.first())
+            assertEquals(item.name, manifest.fileName)
+            assertEquals(item.mime, manifest.mimeType)
+            assertEquals(item.size, manifest.sizeBytes)
         } finally {
             server.shutdown()
         }
@@ -306,9 +338,5 @@ class E2eeMediaIsolationTest {
         } finally {
             server.shutdown()
         }
-    }
-
-    private fun assertNotNullOrBlank(obj: Any?) {
-        assertTrue(obj != null)
     }
 }
