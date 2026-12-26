@@ -2535,7 +2535,8 @@
     <string name="prs_action_start_conversation">チャットを開始</string>
     <string name="prs_action_archive_chats">チャットをアーカイブ</string>
     <string name="prs_action_archiving">アーカイブ中…</string>
-    <string name="prs_badge_settled_unmerged">完了・未マージ</string>
+    <string name="prs_badge_archived_unmerged">アーカイブ済み・未マージ</string>
+    <string name="prs_badge_settled_unmerged">会話完了・未マージ</string>
     <string name="prs_badge_conflicts">コンフリクト</string>
     <string name="prs_badge_changes_requested">変更要求あり</string>
     <string name="prs_badge_approved">承認済み</string>
@@ -2555,7 +2556,7 @@
     <string name="prs_filter_all_repos">すべてのリポジトリ</string>
     <string name="prs_filter_linked_only">チャット紐付け</string>
     <string name="prs_filter_needs_attention">要対応</string>
-    <string name="prs_filter_settled_unmerged">完了・未マージ</string>
+    <string name="prs_filter_settled_unmerged">完了済み・未マージ</string>
     <string name="prs_group_flat">フラット表示</string>
     <string name="prs_group_repo">リポジトリ別にグループ化</string>
     <string name="prs_meta_comments">%1$d 件のコメント</string>

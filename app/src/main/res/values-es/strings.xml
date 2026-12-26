@@ -2611,7 +2611,8 @@
     <string name="prs_action_start_conversation">Iniciar chat</string>
     <string name="prs_action_archive_chats">Archivar chats</string>
     <string name="prs_action_archiving">Archivando…</string>
-    <string name="prs_badge_settled_unmerged">Cerrado · sin fusionar</string>
+    <string name="prs_badge_archived_unmerged">Archivada · sin fusionar</string>
+    <string name="prs_badge_settled_unmerged">Resuelta · sin fusionar</string>
     <string name="prs_badge_conflicts">Conflictos</string>
     <string name="prs_badge_changes_requested">Cambios solicitados</string>
     <string name="prs_badge_approved">Aprobado</string>
@@ -2631,7 +2632,7 @@
     <string name="prs_filter_all_repos">Todos los repos</string>
     <string name="prs_filter_linked_only">Vinculados</string>
     <string name="prs_filter_needs_attention">Requiere atención</string>
-    <string name="prs_filter_settled_unmerged">Cerrados sin fusionar</string>
+    <string name="prs_filter_settled_unmerged">Resueltas sin fusionar</string>
     <string name="prs_group_flat">Lista plana</string>
     <string name="prs_group_repo">Agrupar por repositorio</string>
     <string name="prs_meta_comments">%1$d comentarios</string>

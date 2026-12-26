@@ -2652,7 +2652,8 @@
     <string name="prs_action_start_conversation">Начать чат</string>
     <string name="prs_action_archive_chats">Архивировать чаты</string>
     <string name="prs_action_archiving">Архивирование…</string>
-    <string name="prs_badge_settled_unmerged">Завершён · не слит</string>
+    <string name="prs_badge_archived_unmerged">В архиве · не смержен</string>
+    <string name="prs_badge_settled_unmerged">Диалог завершён · не смержен</string>
     <string name="prs_badge_conflicts">Конфликты</string>
     <string name="prs_badge_changes_requested">Требуются правки</string>
     <string name="prs_badge_approved">Одобрено</string>
@@ -2672,7 +2673,7 @@
     <string name="prs_filter_all_repos">Все репозитории</string>
     <string name="prs_filter_linked_only">С чатами</string>
     <string name="prs_filter_needs_attention">Требует внимания</string>
-    <string name="prs_filter_settled_unmerged">Завершены без слияния</string>
+    <string name="prs_filter_settled_unmerged">Завершены, но не смержены</string>
     <string name="prs_group_flat">Плоский список</string>
     <string name="prs_group_repo">Группировать по репозиторию</string>
     <string name="prs_meta_comments">%1$d коммент.</string>
