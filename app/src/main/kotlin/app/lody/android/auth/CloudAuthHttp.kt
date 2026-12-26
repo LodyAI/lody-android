@@ -99,7 +99,14 @@ internal class CloudAuthHttp(
                 user.optString("email").takeUnless { it == "null" }.orEmpty(),
             )
         }
-        account.copy(workspaces = resolveWorkspaceModes(credential, account.workspaces, jwtCall))
+        // Saving an organization-only account would discard an invited workspace selection
+        // before the foreground subscription can reconcile it. Share the prefetched token
+        // and run both reads together, even when there are no organizations to describe.
+        val memberships = async { readEncryptedMemberships { jwtCall.await() } }
+        val rows = resolveWorkspaceModes(credential, account.workspaces, jwtCall)
+        val encrypted = memberships.await()?.map(::observeMode)
+        jwtCall.cancel()
+        account.copy(workspaces = mergeMemberships(rows, encrypted, previous = emptyList()))
     }
     private fun organizations(raw: String): List<Workspace> {
         val list = JSONArray(raw)
@@ -122,14 +129,33 @@ internal class CloudAuthHttp(
 
     override suspend fun joinedWorkspaces(credential: Credential, previous: List<Workspace>): List<Workspace> {
         val raw = request("/api/auth/organization/list", credential)
-        val listed = decode { organizations(raw) }.associateByTo(linkedMapOf()) { it.id }
-        // Encrypted-only members may have no Better Auth organization. An unavailable
-        // second list cannot confirm that those memberships have disappeared.
-        val encrypted = try {
-            withTimeoutOrNull(6000) { encryptedMemberships(credential) }
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { null }
-        currentCoroutineContext().ensureActive()
+        val organizations = decode { organizations(raw) }
+        val encrypted = readEncryptedMemberships { request("/api/auth/convex/token", credential) }
+        val listed = mergeMemberships(organizations, encrypted, previous)
+
+        // A metadata refresh must not issue a descriptor query for every known workspace.
+        val known = previous.associateBy { it.id }
+        val pending = listed.filter { row ->
+            val old = known[row.id]
+            old == null || old.contentMode == WorkspaceContentMode.UNKNOWN ||
+                old.contentMode != pins.mode(row.id) ||
+                (row.contentMode == WorkspaceContentMode.E2EE && old.contentMode != row.contentMode) ||
+                (row.genesisHash != null && row.genesisHash != old.genesisHash)
+        }
+        val resolved = workspaceModes(credential, pending).associateBy { it.id }
+        return listed.map { row ->
+            resolved[row.id] ?: known.getValue(row.id).copy(name = row.name, slug = row.slug, image = row.image)
+        }
+    }
+
+    private fun mergeMemberships(
+        organizations: List<Workspace>,
+        encrypted: List<Workspace>?,
+        previous: List<Workspace>,
+    ): List<Workspace> {
+        val listed = organizations.associateByTo(linkedMapOf()) { it.id }
+        // Only foreground refresh has previously verified rows. Never promote disk
+        // context to verified membership when the encrypted directory is unavailable.
         if (encrypted == null) {
             previous.filter { it.contentMode != WorkspaceContentMode.PLAINTEXT }
                 .forEach { listed.putIfAbsent(it.id, it) }
@@ -142,23 +168,22 @@ internal class CloudAuthHttp(
             ) ?: member
         }
 
-        // A metadata refresh must not issue a descriptor query for every known workspace.
-        val known = previous.associateBy { it.id }
-        val pending = listed.values.filter { row ->
-            val old = known[row.id]
-            old == null || old.contentMode == WorkspaceContentMode.UNKNOWN ||
-                old.contentMode != pins.mode(row.id) ||
-                (row.contentMode == WorkspaceContentMode.E2EE && old.contentMode != row.contentMode) ||
-                (row.genesisHash != null && row.genesisHash != old.genesisHash)
-        }
-        val resolved = workspaceModes(credential, pending).associateBy { it.id }
-        return listed.values.map { row ->
-            resolved[row.id] ?: known.getValue(row.id).copy(name = row.name, slug = row.slug, image = row.image)
-        }
+        return listed.values.toList()
     }
 
-    private suspend fun encryptedMemberships(credential: Credential): List<Workspace> {
-        val bearer = Credential(JSONObject(request("/api/auth/convex/token", credential)).text("token"))
+    private suspend fun readEncryptedMemberships(jwt: suspend () -> String?): List<Workspace>? {
+        val encrypted = try {
+            withTimeoutOrNull(6000) {
+                val raw = jwt() ?: return@withTimeoutOrNull null
+                encryptedMemberships(Credential(JSONObject(raw).text("token")))
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+        currentCoroutineContext().ensureActive()
+        return encrypted
+    }
+
+    private suspend fun encryptedMemberships(bearer: Credential): List<Workspace> {
         val raw = request("/api/query", bearer, JSONObject().put("path", "e2eeMembers:workspaces")
             .put("format", "convex_encoded_json").put("args", JSONArray().put(JSONObject())))
         val reply = JSONObject(raw)
@@ -175,6 +200,14 @@ internal class CloudAuthHttp(
         }
     }
 
+    private fun observeMode(row: Workspace): Workspace {
+        val encrypted = row.contentMode == WorkspaceContentMode.E2EE || row.genesisHash != null
+        val mode = try {
+            pins.observe(row.id, if (encrypted) WorkspaceContentMode.E2EE else WorkspaceContentMode.UNKNOWN, row.genesisHash)
+        } catch (_: Exception) { pins.mode(row.id) }
+        return row.copy(contentMode = mode)
+    }
+
     override suspend fun workspaceModes(credential: Credential, workspaces: List<Workspace>): List<Workspace> =
         resolveWorkspaceModes(credential, workspaces, prefetchedJwt = null)
     private suspend fun resolveWorkspaceModes(
@@ -182,15 +215,8 @@ internal class CloudAuthHttp(
         workspaces: List<Workspace>,
         prefetchedJwt: Deferred<String?>?,
     ): List<Workspace> {
-        val rows = workspaces.map { row ->
-            val mode = try { pins.observe(row.id, if (row.contentMode == WorkspaceContentMode.E2EE || row.genesisHash != null) WorkspaceContentMode.E2EE else WorkspaceContentMode.UNKNOWN, row.genesisHash) }
-                catch (_: Exception) { pins.mode(row.id) }
-            row.copy(contentMode = mode)
-        }
-        if (rows.all { it.contentMode == WorkspaceContentMode.E2EE }) {
-            prefetchedJwt?.cancel()
-            return rows
-        }
+        val rows = workspaces.map(::observeMode)
+        if (rows.all { it.contentMode == WorkspaceContentMode.E2EE }) return rows
         // One budget includes JWT acquisition, semaphore wait and each workspace query.
         return try { withTimeout(6000) {
             val rawJwt = prefetchedJwt?.await() ?: request("/api/auth/convex/token", credential)

@@ -61,7 +61,8 @@ class AccountControllerTest {
   checkDirectory("plain","secret")
   assertEquals(WorkspaceContentMode.E2EE,controller.state.value.account!!.workspaces.last().contentMode)
   advanceTimeBy(300000);runCurrent()
-  assertEquals(1,reads)
+  // One login read plus the foreground reconciliation, never a timer-driven poll.
+  assertEquals(2,reads)
   unavailable=true;resume()
   checkDirectory("plain","secret")
   assertTrue(missing.isEmpty())
@@ -74,7 +75,7 @@ class AccountControllerTest {
   controller.forgetWorkspace(RuntimeScope("user","secret")) {}
   resume()
   checkDirectory("plain")
-  assertEquals(5,reads)
+  assertEquals(6,reads)
  }
  @Test fun foregroundMembershipRefreshReconcilesAndRetriesWithoutOverwritingLocalChanges()=runTest {
   var rows=listOf(Workspace("workspace","Renamed",contentMode=WorkspaceContentMode.PLAINTEXT),Workspace("new","Joined"))

@@ -16,7 +16,10 @@ class CatalogRepositoryTest {
   var failWrite=false
   var blockedWrite:CompletableDeferred<Unit>?=null
   override suspend fun readContext()=context
-  override suspend fun saveAccount(account:Account){context=AccountContext(account,context?.workspaceId)}
+  override suspend fun saveAccount(account:Account){
+   val selected=context?.takeIf { it.account.id==account.id }?.workspaceId
+   context=AccountContext(account,selected?.takeIf { id -> account.workspaces.any { it.id==id } })
+  }
   override suspend fun select(scope:RuntimeScope){context=context?.copy(workspaceId=scope.workspaceId)}
   override suspend fun read(scope:RuntimeScope)=values[scope]
   override suspend fun write(scope:RuntimeScope,catalog:SavedCatalog){if(failWrite)error("disk full");blockedWrite?.await();values[scope]=catalog}
@@ -30,9 +33,9 @@ class CatalogRepositoryTest {
   override suspend fun setActive(active:Boolean)=Unit
   override suspend fun execute(command:RuntimeCommand)=RuntimeResult.Pong(true)
  }
- private fun account(tasks:CoroutineScope,store:Store,grant: suspend ()->ShortLivedGrant):AccountController {
+ private fun account(tasks:CoroutineScope,store:Store,verification:Deferred<Unit>?=null,grant: suspend ()->ShortLivedGrant):AccountController {
   val api=object:CloudAuthApi {
-   override suspend fun account(credential:Credential)=user
+   override suspend fun account(credential:Credential):Account { verification?.await();return user }
    override suspend fun grant(credential:Credential,workspaceId:String)=grant()
    override suspend fun signOut(credential:Credential)=Unit
   }
@@ -43,6 +46,41 @@ class CatalogRepositoryTest {
   }
   return AccountController(api,credentials,tasks,store)
  }
+ @Test fun restoredEncryptedSelectionStartsOnlyAfterVerificationAndExitsOnRemoval()=runTest {
+  val secret=Workspace("secret","Secret",contentMode=WorkspaceContentMode.E2EE)
+  user=user.copy(workspaces=user.workspaces+secret)
+  val store=Store(AccountContext(user,secret.id))
+  val verification=CompletableDeferred<Unit>()
+  val account=account(backgroundScope,store,verification){error("unexpected plaintext grant")}
+  val owner=RuntimeOwner({Runtime(it)},StandardTestDispatcher(testScheduler))
+  val repo=CatalogRepository(account,owner,backgroundScope,store,allowEncryptedRuntime={true}){_,_->}
+  val restore=account.restore();runCurrent()
+  assertEquals(secret,repo.state.value.workspace)
+  assertNull(owner.state.value.scope)
+  verification.complete(Unit);restore.join();runCurrent()
+  assertEquals(RuntimeScope(user.id,secret.id),owner.state.value.scope)
+  user=user.copy(workspaces=user.workspaces-secret)
+  account.watchWorkspaces(flowOf(true)){emptyFlow()};runCurrent()
+  assertNull(repo.state.value.workspace)
+  assertNull(owner.state.value.scope)
+  assertNull(store.context?.workspaceId)
+ }
+
+ @Test fun sharedWorkspaceSelectionDoesNotFollowCachedAccountIntoAnotherAccount()=runTest {
+  val store=Store(AccountContext(user,"x"))
+  val verification=CompletableDeferred<Unit>()
+  val account=account(backgroundScope,store,verification){ShortLivedGrant("short","https://streams.example.org",60)}
+  val owner=RuntimeOwner({Runtime(it)},StandardTestDispatcher(testScheduler))
+  val repo=CatalogRepository(account,owner,backgroundScope,store){_,_->}
+  val restore=account.restore();runCurrent()
+  assertEquals("x",repo.state.value.workspace?.id)
+  user=user.copy(id="other")
+  verification.complete(Unit);restore.join();runCurrent()
+  assertNull(repo.state.value.workspace)
+  assertNull(store.context?.workspaceId)
+  assertNull(owner.state.value.scope)
+ }
+
  @Test fun cachedSelectionAppearsBeforeGrantAndOnlySyncedSnapshotsReplaceIt()=runTest {
   val store=Store(AccountContext(user,"w"),mutableMapOf(key to SavedCatalog(snapshot,123)))
   val grant=CompletableDeferred<ShortLivedGrant>();val account=account(backgroundScope,store){grant.await()}

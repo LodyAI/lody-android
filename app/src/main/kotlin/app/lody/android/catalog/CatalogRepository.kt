@@ -27,15 +27,17 @@ class CatalogRepository(private val account: AccountController, private val owne
  private val mutable = MutableStateFlow(CatalogState())
  val state: StateFlow<CatalogState> = mutable.asStateFlow()
  private var selection: Job? = null
+ private var selectionAccountId: String? = null
  private var subscription: Job? = null
  private var epoch = 0L
  init {
   tasks.launch {
    var wasVerified = false
    account.state.map { it.account to it.verified }.distinctUntilChanged().collectLatest { (user, verified) ->
-    if (user == null) {
-     if (mutable.value.workspace != null) disconnect()
-    } else {
+    // A cached selection may already be visible when verification returns another
+    // account. Even a shared workspace ID must not transfer that selection.
+    if (mutable.value.workspace != null && (user == null || user.id != selectionAccountId)) disconnect()
+    if (user != null) {
      val context = cached { store.readContext() }
      val selected = mutable.value.workspace?.id ?: context?.takeIf { it.account.id == user.id }?.workspaceId
      val workspace = user.workspaces.firstOrNull { it.id == selected }
@@ -59,6 +61,8 @@ class CatalogRepository(private val account: AccountController, private val owne
   }
  }
  fun select(workspace: Workspace, allowCachedGrant: Boolean = true): Job {
+  val accountId = account.state.value.account?.id
+  selectionAccountId = accountId
   val previous = selection
   previous?.cancel()
   val identity = ++epoch
@@ -78,7 +82,7 @@ class CatalogRepository(private val account: AccountController, private val owne
    if (identity != epoch) return@launch
    owner.clear()
    val user = account.state.value.account ?: return@launch
-   if (user.workspaces.none { it.id == workspace.id }) return@launch
+   if (user.id != accountId || user.workspaces.none { it.id == workspace.id }) return@launch
    val scope = RuntimeScope(user.id, workspace.id)
    cached { store.select(scope) }
    val resolvedMode = try {
