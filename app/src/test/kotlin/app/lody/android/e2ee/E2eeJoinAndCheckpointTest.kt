@@ -205,21 +205,21 @@ class E2eeJoinAndCheckpointTest {
             ),
         )
 
-        var identityResetCount = 0
-        val controller = E2eeCheckpointReplaceController(
-            store = store,
-            workspaceId = "ws-rev",
-            onIdentityReset = { identityResetCount++ },
-        )
-
-        assertEquals(E2eeCheckpointReplaceStep.Confirm, controller.step.value)
+        val controller = E2eeCheckpointReplaceController(store, "ws-rev")
+        store.commandGateway = FakeJoinGateway(store, E2eeCommandFailure("keyring_clear_failed"))
         controller.replaceCheckpoint()
+        assertTrue(controller.step.value is E2eeCheckpointReplaceStep.Failed)
+        assertEquals("dev-old", store.state("ws-rev")?.deviceId)
+        assertEquals(E2eeWorkspaceStateKind.REVOKED, store.state("ws-rev")?.kind)
 
+        store.commandGateway = gateway
+        controller.resetToConfirm()
+        controller.replaceCheckpoint()
         assertEquals(E2eeCheckpointReplaceStep.Replaced, controller.step.value)
-        assertEquals(1, identityResetCount)
-        assertEquals(listOf("ws-rev" to "checkpoint_replace"), gateway.lockedWorkspaces)
         assertEquals(E2eeWorkspaceStateKind.LOCKED, store.state("ws-rev")?.kind)
-        assertEquals("checkpoint_replaced", store.state("ws-rev")?.reason)
+        assertEquals(null, store.state("ws-rev")?.deviceId)
+        controller.replaceCheckpoint()
+        assertTrue(controller.step.value is E2eeCheckpointReplaceStep.Failed)
         // Pin MUST remain E2EE with original genesisHash intact!
         assertEquals(WorkspaceContentMode.E2EE, WorkspaceModePins(pinFile).mode("ws-rev"))
         assertEquals("genesis-abc", WorkspaceModePins(pinFile).genesisHash("ws-rev"))
@@ -266,7 +266,10 @@ class E2eeJoinAndCheckpointTest {
 
     private class FakeJoinGateway(private val store: E2eeSessionStore, private val failWith: Throwable? = null) : E2eeCommandGateway {
         val acceptedInvites = mutableListOf<E2eePendingInvite>()
-        val lockedWorkspaces = mutableListOf<Pair<String, String>>()
+        override suspend fun resetRevokedIdentity(workspaceId: String): E2eeWorkspaceState {
+            failWith?.let { throw it }
+            return E2eeWorkspaceState(workspaceId, E2eeWorkspaceStateKind.LOCKED, "genesis-abc")
+        }
 
         override suspend fun startPairing(workspaceId: String) = E2eePairingCodeResult("0123456789ABCDEFGHJKMNPQRSTV", null, null)
         override suspend fun submitPairingCode(code: String) = E2eePairingSubmitResult("ws-1", "req-1", null)
@@ -285,9 +288,7 @@ class E2eeJoinAndCheckpointTest {
         override suspend fun rotateEpochKey(workspaceId: String) = 1
         override suspend fun listMachineOffers(workspaceId: String) = emptyList<E2eeMachineOffer>()
         override suspend fun decideMachineOffer(workspaceId: String, machineId: String, approve: Boolean) = Unit
-        override suspend fun lockWorkspace(workspaceId: String, reason: String) {
-            lockedWorkspaces += workspaceId to reason
-        }
+        override suspend fun lockWorkspace(workspaceId: String, reason: String) = Unit
         override suspend fun lockAll(reason: String) = Unit
         override suspend fun acceptInvite(invite: E2eePendingInvite): String {
             acceptedInvites += invite

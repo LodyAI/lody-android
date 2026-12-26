@@ -53,7 +53,6 @@ import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.e2ee.E2eeCommandFailure
 import app.lody.android.e2ee.E2eeSessionStore
-import app.lody.android.e2ee.E2eeWorkspaceState
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
 import app.lody.android.e2ee.gate.E2eeRedaction
 import app.lody.android.runtime.rust.RecoveryBackupSupport
@@ -67,7 +66,7 @@ sealed interface E2eeCheckpointReplaceStep {
     data object Confirm : E2eeCheckpointReplaceStep
     data object Replacing : E2eeCheckpointReplaceStep
     data object Replaced : E2eeCheckpointReplaceStep
-    data class Failed(val code: String, val sanitizedMessage: String? = null) : E2eeCheckpointReplaceStep {
+    data class Failed(val code: String) : E2eeCheckpointReplaceStep {
         override fun toString(): String = "Failed(code=$code)"
     }
 }
@@ -79,38 +78,32 @@ sealed interface E2eeCheckpointReplaceStep {
 internal class E2eeCheckpointReplaceController(
     private val store: E2eeSessionStore,
     private val workspaceId: String,
-    private val onIdentityReset: suspend (workspaceId: String) -> Unit = {},
 ) {
     private val mutableStep = MutableStateFlow<E2eeCheckpointReplaceStep>(E2eeCheckpointReplaceStep.Confirm)
     val step: StateFlow<E2eeCheckpointReplaceStep> = mutableStep.asStateFlow()
 
     suspend fun replaceCheckpoint() {
         if (mutableStep.value is E2eeCheckpointReplaceStep.Replacing) return
-        val prev = store.state(workspaceId)
         mutableStep.value = E2eeCheckpointReplaceStep.Replacing
         try {
-            runCatching { store.commandGateway?.lockWorkspace(workspaceId, "checkpoint_replace") }
-            onIdentityReset(workspaceId)
-            store.applyState(
-                E2eeWorkspaceState(
-                    workspaceId = workspaceId,
-                    kind = E2eeWorkspaceStateKind.LOCKED,
-                    genesisHash = prev?.genesisHash,
-                    epoch = prev?.epoch,
-                    deviceId = null,
-                    safetyNumber = null,
-                    reason = "checkpoint_replaced",
-                ),
-            )
+            val previous = store.state(workspaceId)
+            if (previous?.kind != E2eeWorkspaceStateKind.REVOKED || previous.pendingWipe) {
+                throw E2eeCommandFailure("reset_requires_completed_wipe")
+            }
+            val gateway = store.commandGateway ?: throw E2eeCommandFailure("e2ee_runtime_unavailable")
+            val state = gateway.resetRevokedIdentity(workspaceId)
+            if (gateway !== store.commandGateway || state.workspaceId != workspaceId ||
+                state.kind != E2eeWorkspaceStateKind.LOCKED || state.pendingWipe ||
+                state.deviceId != null || state.genesisHash.isNullOrBlank() ||
+                (previous.genesisHash != null && previous.genesisHash != state.genesisHash)
+            ) throw E2eeCommandFailure("invalid_reply")
+            store.applyState(state)
             mutableStep.value = E2eeCheckpointReplaceStep.Replaced
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
             val code = if (error is E2eeCommandFailure) error.code else "checkpoint_replace_failed"
-            mutableStep.value = E2eeCheckpointReplaceStep.Failed(
-                code = code,
-                sanitizedMessage = E2eeRedaction.sanitize(error.message),
-            )
+            mutableStep.value = E2eeCheckpointReplaceStep.Failed(code)
         }
     }
 
@@ -134,14 +127,13 @@ internal fun E2eeCheckpointReplaceScreen(
     onBack: () -> Unit,
     onStartPairing: () -> Unit,
     onOpenRecovery: () -> Unit,
-    onIdentityReset: suspend (workspaceId: String) -> Unit = {},
 ) {
     val colors = LodyTheme.colors
     val tasks = rememberCoroutineScope()
     val workspaceStates by store.states.collectAsState()
     val currentState = workspaceStates[workspaceId]
     val controller = remember(store, workspaceId) {
-        E2eeCheckpointReplaceController(store, workspaceId, onIdentityReset)
+        E2eeCheckpointReplaceController(store, workspaceId)
     }
     val step by controller.step.collectAsState()
     val replacing = step is E2eeCheckpointReplaceStep.Replacing
@@ -335,15 +327,20 @@ internal fun E2eeCheckpointReplaceScreen(
                     is E2eeCheckpointReplaceStep.Failed -> {
                         LodyFormNotice(
                             lines = listOf(
-                                current.sanitizedMessage ?: stringResource(R.string.e2ee_checkpoint_failed_message),
+                                stringResource(
+                                    if (current.code == "revoked_reset_unsupported") R.string.e2ee_gate_upgrade_title
+                                    else R.string.e2ee_checkpoint_failed_message,
+                                ),
                             ),
                             tone = LodyNoticeTone.Danger,
                         )
-                        LodyGlassCapsuleButton(
-                            text = stringResource(R.string.e2ee_gate_action_retry),
-                            onClick = { controller.resetToConfirm() },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        if (current.code != "revoked_reset_unsupported") {
+                            LodyGlassCapsuleButton(
+                                text = stringResource(R.string.e2ee_gate_action_retry),
+                                onClick = { controller.resetToConfirm() },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             }

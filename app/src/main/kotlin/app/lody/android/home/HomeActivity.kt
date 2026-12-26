@@ -1244,9 +1244,6 @@ class HomeActivity : ComponentActivity() {
                                     activeE2eeFlow = null
                                     onE2eeUnlockRecovery()
                                 },
-                                onIdentityReset = { resetWsId ->
-                                    app.runtimeOwner.lockE2ee(resetWsId, "checkpoint_replace")
-                                },
                             )
                         }
                     }

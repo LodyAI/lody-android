@@ -286,6 +286,9 @@ interface E2eeCommandGateway {
     suspend fun rotateEpochKey(workspaceId: String): Int
     suspend fun listMachineOffers(workspaceId: String): List<E2eeMachineOffer>
     suspend fun decideMachineOffer(workspaceId: String, machineId: String, approve: Boolean)
+    suspend fun resetRevokedIdentity(workspaceId: String): E2eeWorkspaceState {
+        throw E2eeCommandFailure("revoked_reset_unsupported")
+    }
     suspend fun lockWorkspace(workspaceId: String, reason: String)
     suspend fun lockAll(reason: String)
     suspend fun acceptInvite(invite: E2eePendingInvite): String
