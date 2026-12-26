@@ -2595,6 +2595,7 @@
     <string name="prs_action_start_conversation">Start chat</string>
     <string name="prs_action_archive_chats">Archive chats</string>
     <string name="prs_action_archiving">Archiving…</string>
+    <string name="prs_badge_archived_unmerged">Archived · unmerged</string>
     <string name="prs_badge_settled_unmerged">Settled · unmerged</string>
     <string name="prs_badge_conflicts">Conflicts</string>
     <string name="prs_badge_changes_requested">Changes requested</string>

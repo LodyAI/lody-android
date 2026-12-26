@@ -2535,7 +2535,8 @@
     <string name="prs_action_start_conversation">發起對話</string>
     <string name="prs_action_archive_chats">封存對話</string>
     <string name="prs_action_archiving">正在封存…</string>
-    <string name="prs_badge_settled_unmerged">已收尾 · 未合併</string>
+    <string name="prs_badge_archived_unmerged">對話已封存 · 未合併</string>
+    <string name="prs_badge_settled_unmerged">對話已結束 · 未合併</string>
     <string name="prs_badge_conflicts">存在衝突</string>
     <string name="prs_badge_changes_requested">需要修改</string>
     <string name="prs_badge_approved">已核准</string>
@@ -2555,7 +2556,7 @@
     <string name="prs_filter_all_repos">全部倉庫</string>
     <string name="prs_filter_linked_only">有關聯對話</string>
     <string name="prs_filter_needs_attention">待處理</string>
-    <string name="prs_filter_settled_unmerged">已收尾未合併</string>
+    <string name="prs_filter_settled_unmerged">已結束未合併</string>
     <string name="prs_group_flat">平鋪列表</string>
     <string name="prs_group_repo">按倉庫分組</string>
     <string name="prs_meta_comments">%1$d 則留言</string>

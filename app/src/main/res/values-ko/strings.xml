@@ -2535,7 +2535,8 @@
     <string name="prs_action_start_conversation">대화 시작</string>
     <string name="prs_action_archive_chats">대화 보관</string>
     <string name="prs_action_archiving">보관 중…</string>
-    <string name="prs_badge_settled_unmerged">정리됨 · 미병합</string>
+    <string name="prs_badge_archived_unmerged">보관됨 · 미병합</string>
+    <string name="prs_badge_settled_unmerged">대화 정리됨 · 미병합</string>
     <string name="prs_badge_conflicts">충돌 있음</string>
     <string name="prs_badge_changes_requested">변경 요청됨</string>
     <string name="prs_badge_approved">승인됨</string>
@@ -2555,7 +2556,7 @@
     <string name="prs_filter_all_repos">모든 저장소</string>
     <string name="prs_filter_linked_only">대화 연결됨</string>
     <string name="prs_filter_needs_attention">확인 필요</string>
-    <string name="prs_filter_settled_unmerged">정리됨·미병합</string>
+    <string name="prs_filter_settled_unmerged">정리됨 · 미병합</string>
     <string name="prs_group_flat">목록 보기</string>
     <string name="prs_group_repo">저장소별 그룹</string>
     <string name="prs_meta_comments">댓글 %1$d개</string>

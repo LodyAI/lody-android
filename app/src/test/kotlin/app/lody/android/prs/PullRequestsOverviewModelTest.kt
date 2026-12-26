@@ -1,5 +1,6 @@
 package app.lody.android.prs
 
+import app.lody.android.R
 import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.home.HomeTab
 import app.lody.android.home.RegularDetailDestination
@@ -72,6 +73,29 @@ class PullRequestsOverviewModelTest {
         assertTrue(item.needsAttention)
         assertEquals(1, item.attentionRank)
         assertEquals("Fix PR Overview", item.title)
+    }
+
+    @Test
+    fun `only wholly archived links change the unmerged badge without changing attention`() {
+        val pr = CatalogPullRequest(repository = "acme/widget", number = 19, status = "open")
+        val archived = CatalogSession(
+            id = "old", machineId = "m", projectId = "p", title = "Archived",
+            status = "idle", archived = true, pinned = false, createdAt = "2026-12-20T00:00:00Z",
+            lastMessageAt = 1_000L, pullRequests = listOf(pr),
+        )
+        val settled = archived.copy(id = "new", archived = false, settledAt = 2_000L)
+        fun item(vararg sessions: CatalogSession) = PullRequestsOverviewModel.buildSessionPullRequestIndex(
+            CatalogSnapshot(1L, emptyList(), sessions.toList(), listOf("m")), nowMs = 5_000L,
+        ).single()
+
+        val archivedOnly = item(archived)
+        val mixed = item(archived, settled)
+        assertEquals(R.string.prs_badge_archived_unmerged, archivedOnly.unmergedBadgeRes)
+        assertEquals(R.string.prs_badge_settled_unmerged, mixed.unmergedBadgeRes)
+        assertTrue(archivedOnly.needsAttention)
+        assertEquals(archivedOnly.attentionRank, mixed.attentionRank)
+        assertNull(item(archived, settled.copy(settledAt = null)).unmergedBadgeRes)
+        assertNull(item(archived.copy(pullRequests = listOf(pr.copy(status = "merged")))).unmergedBadgeRes)
     }
 
     @Test

@@ -2557,7 +2557,8 @@
     <string name="prs_action_start_conversation">发起对话</string>
     <string name="prs_action_archive_chats">归档对话</string>
     <string name="prs_action_archiving">正在归档…</string>
-    <string name="prs_badge_settled_unmerged">已收尾 · 未合入</string>
+    <string name="prs_badge_archived_unmerged">对话已归档 · 未合并</string>
+    <string name="prs_badge_settled_unmerged">对话已完成 · 未合并</string>
     <string name="prs_badge_conflicts">存在冲突</string>
     <string name="prs_badge_changes_requested">需要修改</string>
     <string name="prs_badge_approved">已批准</string>
@@ -2577,7 +2578,7 @@
     <string name="prs_filter_all_repos">全部仓库</string>
     <string name="prs_filter_linked_only">有关联对话</string>
     <string name="prs_filter_needs_attention">待处理</string>
-    <string name="prs_filter_settled_unmerged">已收尾未合入</string>
+    <string name="prs_filter_settled_unmerged">已完成 · 未合并</string>
     <string name="prs_group_flat">平铺列表</string>
     <string name="prs_group_repo">按仓库分组</string>
     <string name="prs_meta_comments">%1$d 条评论</string>
