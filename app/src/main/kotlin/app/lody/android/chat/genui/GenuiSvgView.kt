@@ -2,10 +2,13 @@ package app.lody.android.chat.genui
 
 import android.graphics.Canvas as NativeCanvas
 import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint as NativePaint
 import android.graphics.Path as NativePath
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.aspectRatio
@@ -84,8 +87,9 @@ internal fun GenuiSvgView(
                 canvas.scale(scale, scale)
                 canvas.translate(-spec.viewBoxX, -spec.viewBoxY)
                 val rootPaint = resolveSvgPaint(spec.rootProps, SvgPaint())
+                val defs = collectSvgDefs(node)
                 for (child in node.children) {
-                    drawSvgNode(child, rootPaint, currentColorArgb, canvas)
+                    drawSvgNode(child, rootPaint, currentColorArgb, canvas, defs)
                 }
             } finally {
                 canvas.restoreToCount(saved)
@@ -158,6 +162,98 @@ private sealed interface SvgPaintColor {
     data object Current : SvgPaintColor
     data object None : SvgPaintColor
     data class Fixed(val argb: Int) : SvgPaintColor
+    data class Ref(val id: String) : SvgPaintColor
+}
+
+private data class SvgGradientStop(val offset: Float, val colorArgb: Int)
+
+private sealed interface SvgGradientDef {
+    val stops: List<SvgGradientStop>
+    val userSpace: Boolean
+
+    data class Linear(
+        val x1: Float,
+        val y1: Float,
+        val x2: Float,
+        val y2: Float,
+        override val stops: List<SvgGradientStop>,
+        override val userSpace: Boolean,
+    ) : SvgGradientDef
+
+    data class Radial(
+        val cx: Float,
+        val cy: Float,
+        val r: Float,
+        override val stops: List<SvgGradientStop>,
+        override val userSpace: Boolean,
+    ) : SvgGradientDef
+}
+
+private data class SvgDefs(
+    val gradients: Map<String, SvgGradientDef> = emptyMap(),
+)
+
+private val SafeSvgUrlRef = Regex("^url\\(#([A-Za-z_][\\w-]{0,63})\\)$")
+
+private fun parseFractionOrNumber(raw: String?, default: Float): Float {
+    val trimmed = raw?.trim() ?: return default
+    if (trimmed.endsWith('%')) {
+        val n = parseLeadingNumber(trimmed.dropLast(1)) ?: return default
+        return (n / 100.0).toFloat()
+    }
+    val n = parseLeadingNumber(trimmed) ?: return default
+    return n.toFloat()
+}
+
+private fun collectSvgDefs(root: GenuiRenderedNode.Element): SvgDefs {
+    val gradients = LinkedHashMap<String, SvgGradientDef>()
+    fun walk(node: GenuiRenderedNode) {
+        if (node !is GenuiRenderedNode.Element) return
+        when (node.tag) {
+            "linearGradient", "radialGradient" -> {
+                val props = filterAllowedProps(node.tag, node.props)
+                val id = svgAttr(props, "id")?.trim().orEmpty()
+                if (id.isNotEmpty()) {
+                    val stops = node.children.mapNotNull { child ->
+                        if (child !is GenuiRenderedNode.Element || child.tag != "stop") return@mapNotNull null
+                        val sp = filterAllowedProps("stop", child.props)
+                        val offset = parseFractionOrNumber(svgAttr(sp, "offset"), 0f).coerceIn(0f, 1f)
+                        val rawColor = svgAttr(sp, "stop-color") ?: "#000000"
+                        val baseArgb = parseSvgColorArgb(rawColor) ?: 0xFF000000.toInt()
+                        val stopOpacity = clampUnit(svgNumber(sp, "stop-opacity", 1f))
+                        val alpha = (((baseArgb ushr 24) and 0xFF) * stopOpacity).toInt().coerceIn(0, 255)
+                        SvgGradientStop(offset, (alpha shl 24) or (baseArgb and 0x00FF_FFFF))
+                    }.sortedBy { it.offset }
+                    if (stops.isNotEmpty()) {
+                        val userSpace = svgAttr(props, "gradientUnits") == "userSpaceOnUse"
+                        if (node.tag == "linearGradient") {
+                            gradients[id] = SvgGradientDef.Linear(
+                                x1 = parseFractionOrNumber(svgAttr(props, "x1"), 0f),
+                                y1 = parseFractionOrNumber(svgAttr(props, "y1"), 0f),
+                                x2 = parseFractionOrNumber(svgAttr(props, "x2"), 1f),
+                                y2 = parseFractionOrNumber(svgAttr(props, "y2"), 0f),
+                                stops = stops,
+                                userSpace = userSpace,
+                            )
+                        } else {
+                            gradients[id] = SvgGradientDef.Radial(
+                                cx = parseFractionOrNumber(svgAttr(props, "cx"), 0.5f),
+                                cy = parseFractionOrNumber(svgAttr(props, "cy"), 0.5f),
+                                r = max(0.001f, parseFractionOrNumber(svgAttr(props, "r"), 0.5f)),
+                                stops = stops,
+                                userSpace = userSpace,
+                            )
+                        }
+                    }
+                }
+            }
+            "defs", "svg", "g" -> {
+                for (child in node.children) walk(child)
+            }
+        }
+    }
+    walk(root)
+    return SvgDefs(gradients = gradients)
 }
 
 private data class SvgPaint(
@@ -252,7 +348,11 @@ internal fun parseSvgColorArgb(raw: String): Int? = when (val parsed = parseSvgC
 }
 
 private fun parseSvgColor(raw: String): SvgPaintColor {
-    val value = raw.trim().lowercase()
+    val trimmed = raw.trim()
+    SafeSvgUrlRef.matchEntire(trimmed)?.let { match ->
+        return SvgPaintColor.Ref(match.groupValues[1])
+    }
+    val value = trimmed.lowercase()
     if (value == "none" || value == "transparent") return SvgPaintColor.None
     if (value.isEmpty() || value == "currentcolor") return SvgPaintColor.Current
     NamedSvgColors[value]?.let { return SvgPaintColor.Fixed(it) }
@@ -425,10 +525,44 @@ private fun resolveColorArgb(color: SvgPaintColor, paint: SvgPaint, currentColor
             else -> currentColorArgb
         }
         is SvgPaintColor.Fixed -> color.argb
+        is SvgPaintColor.Ref -> return null
     }
     val baseAlpha = (base ushr 24) and 0xFF
     val alpha = (baseAlpha * clampUnit(opacity)).toInt().coerceIn(0, 255)
     return (alpha shl 24) or (base and 0x00FF_FFFF)
+}
+
+private fun buildGradientShader(
+    refId: String,
+    defs: SvgDefs,
+    bounds: RectF,
+    opacity: Float,
+): Shader? {
+    val grad = defs.gradients[refId] ?: return null
+    val stops = grad.stops
+    val colors = IntArray(stops.size) { i ->
+        val c = stops[i].colorArgb
+        val a = (((c ushr 24) and 0xFF) * clampUnit(opacity)).toInt().coerceIn(0, 255)
+        (a shl 24) or (c and 0x00FF_FFFF)
+    }
+    val positions = FloatArray(stops.size) { stops[it].offset }
+    val w = max(1f, bounds.width())
+    val h = max(1f, bounds.height())
+    return when (grad) {
+        is SvgGradientDef.Linear -> {
+            val x1 = if (grad.userSpace) grad.x1 else bounds.left + grad.x1 * w
+            val y1 = if (grad.userSpace) grad.y1 else bounds.top + grad.y1 * h
+            val x2 = if (grad.userSpace) grad.x2 else bounds.left + grad.x2 * w
+            val y2 = if (grad.userSpace) grad.y2 else bounds.top + grad.y2 * h
+            LinearGradient(x1, y1, x2, y2, colors, positions, Shader.TileMode.CLAMP)
+        }
+        is SvgGradientDef.Radial -> {
+            val cx = if (grad.userSpace) grad.cx else bounds.left + grad.cx * w
+            val cy = if (grad.userSpace) grad.cy else bounds.top + grad.cy * h
+            val r = max(0.5f, if (grad.userSpace) grad.r else grad.r * max(w, h))
+            RadialGradient(cx, cy, r, colors, positions, Shader.TileMode.CLAMP)
+        }
+    }
 }
 
 private fun drawSvgNode(
@@ -436,8 +570,14 @@ private fun drawSvgNode(
     inherited: SvgPaint,
     currentColorArgb: Int,
     canvas: NativeCanvas,
+    defs: SvgDefs = SvgDefs(),
 ) {
     if (node !is GenuiRenderedNode.Element) return
+    if (node.tag == "defs" || node.tag == "linearGradient" || node.tag == "radialGradient" ||
+        node.tag == "stop" || node.tag == "clipPath" || node.tag == "marker"
+    ) {
+        return
+    }
     val props = filterAllowedProps(node.tag, node.props)
     val paint = resolveSvgPaint(props, inherited)
     val matrix = svgAttr(props, "transform")?.let(::parseSvgTransform)
@@ -450,7 +590,7 @@ private fun drawSvgNode(
         when (node.tag) {
             "g" -> {
                 for (child in node.children) {
-                    drawSvgNode(child, paint, currentColorArgb, canvas)
+                    drawSvgNode(child, paint, currentColorArgb, canvas, defs)
                 }
             }
             "rect" -> {
@@ -468,7 +608,7 @@ private fun drawSvgNode(
                         addRect(x, y, x + w, y + h, NativePath.Direction.CW)
                     }
                 }
-                paintSvgPath(path, paint, currentColorArgb, canvas)
+                paintSvgPath(path, paint, currentColorArgb, canvas, defs)
             }
             "circle" -> {
                 val r = svgNumber(props, "r")
@@ -476,7 +616,7 @@ private fun drawSvgNode(
                 val cx = svgNumber(props, "cx")
                 val cy = svgNumber(props, "cy")
                 val path = NativePath().apply { addCircle(cx, cy, r, NativePath.Direction.CW) }
-                paintSvgPath(path, paint, currentColorArgb, canvas)
+                paintSvgPath(path, paint, currentColorArgb, canvas, defs)
             }
             "ellipse" -> {
                 val rx = svgNumber(props, "rx")
@@ -487,7 +627,7 @@ private fun drawSvgNode(
                 val path = NativePath().apply {
                     addOval(RectF(cx - rx, cy - ry, cx + rx, cy + ry), NativePath.Direction.CW)
                 }
-                paintSvgPath(path, paint, currentColorArgb, canvas)
+                paintSvgPath(path, paint, currentColorArgb, canvas, defs)
             }
             "line" -> {
                 val path = NativePath().apply {
@@ -498,7 +638,7 @@ private fun drawSvgNode(
                     fill = SvgPaintColor.None,
                     stroke = paint.stroke ?: SvgPaintColor.Current,
                 )
-                paintSvgPath(path, strokePaint, currentColorArgb, canvas)
+                paintSvgPath(path, strokePaint, currentColorArgb, canvas, defs)
             }
             "polyline", "polygon" -> {
                 val pts = parseSvgPoints(svgAttr(props, "points").orEmpty())
@@ -520,12 +660,12 @@ private fun drawSvgNode(
                 } else {
                     paint
                 }
-                paintSvgPath(path, finalPaint, currentColorArgb, canvas)
+                paintSvgPath(path, finalPaint, currentColorArgb, canvas, defs)
             }
             "path" -> {
                 val rawD = svgAttr(props, "d") ?: return
                 val path = parseSvgPath(rawD) ?: return
-                paintSvgPath(path, paint, currentColorArgb, canvas)
+                paintSvgPath(path, paint, currentColorArgb, canvas, defs)
             }
             "svg:text", "svg:tspan" -> {
                 drawSvgText(node.children, props, paint, currentColorArgb, canvas)
@@ -541,22 +681,55 @@ private fun paintSvgPath(
     paint: SvgPaint,
     currentColorArgb: Int,
     canvas: NativeCanvas,
+    defs: SvgDefs = SvgDefs(),
 ) {
+    val fillRef = paint.fill as? SvgPaintColor.Ref
+    val strokeRef = paint.stroke as? SvgPaintColor.Ref
     val fillArgb = resolveColorArgb(paint.fill, paint, currentColorArgb, paint.opacity * paint.fillOpacity)
     val strokeArgb = paint.stroke?.let {
         if (paint.strokeWidth > 0f) resolveColorArgb(it, paint, currentColorArgb, paint.opacity * paint.strokeOpacity) else null
     }
-    if (fillArgb == null && strokeArgb == null) return
+    if (fillArgb == null && fillRef == null && strokeArgb == null && strokeRef == null) return
     path.fillType = if (paint.fillEvenOdd) NativePath.FillType.EVEN_ODD else NativePath.FillType.WINDING
+    val bounds = if (fillRef != null || strokeRef != null) {
+        RectF().also { path.computeBounds(it, true) }
+    } else {
+        null
+    }
 
-    if (fillArgb != null && ((fillArgb ushr 24) and 0xFF) > 0) {
+    if (fillRef != null && bounds != null) {
+        val shader = buildGradientShader(fillRef.id, defs, bounds, paint.opacity * paint.fillOpacity)
+        if (shader != null) {
+            val fillPaint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
+                style = NativePaint.Style.FILL
+                this.shader = shader
+            }
+            canvas.drawPath(path, fillPaint)
+        }
+    } else if (fillArgb != null && ((fillArgb ushr 24) and 0xFF) > 0) {
         val fillPaint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
             style = NativePaint.Style.FILL
             color = fillArgb
         }
         canvas.drawPath(path, fillPaint)
     }
-    if (strokeArgb != null && ((strokeArgb ushr 24) and 0xFF) > 0) {
+    if (paint.strokeWidth > 0f && strokeRef != null && bounds != null) {
+        val shader = buildGradientShader(strokeRef.id, defs, bounds, paint.opacity * paint.strokeOpacity)
+        if (shader != null) {
+            val strokePaint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
+                style = NativePaint.Style.STROKE
+                this.shader = shader
+                strokeWidth = paint.strokeWidth
+                strokeCap = paint.lineCap
+                strokeJoin = paint.lineJoin
+                strokeMiter = paint.miterLimit
+                paint.dash?.takeIf { it.size >= 2 && it.any { seg -> seg > 0f } }?.let { intervals ->
+                    pathEffect = DashPathEffect(intervals, paint.dashOffset)
+                }
+            }
+            canvas.drawPath(path, strokePaint)
+        }
+    } else if (strokeArgb != null && ((strokeArgb ushr 24) and 0xFF) > 0) {
         val strokePaint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
             style = NativePaint.Style.STROKE
             color = strokeArgb

@@ -10,6 +10,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -231,6 +232,120 @@ class GenuiSurfaceUiTest {
             }
             compose.onNodeWithText("Deploy").assertIsDisplayed()
             org.junit.Assert.assertNotNull(parseSvgPath("M 10 10 L 40 10 A 15 15 0 0 1 55 25 Z"))
+        } finally {
+            bridge.close()
+        }
+    }
+
+    @Test
+    fun rendersFullWebCatalogParityComponentsLocalFunctionsAndUnifiedControls() {
+        val bridge = GenuiBridge { bundle.readText() }
+        val source = """
+            const PLANS = [
+              { value: 'starter', label: 'Starter', price: 24 },
+              { value: 'pro', label: 'Pro', price: 68 },
+            ]
+            const [plan, setPlan] = useState('starter')
+            const [seats, setSeats] = useState(4)
+            const [annual, setAnnual] = useState(false)
+            function PlanPill({ item }) {
+              return <Badge tone={item.value === plan ? 'success' : 'neutral'}>{item.label}</Badge>
+            }
+            <Card title="Parity Workbench">
+              <Column gap={10}>
+                <Row gap={8}>
+                  <SegmentedControl value={plan} onChange={setPlan} options={PLANS} />
+                  {PLANS.map((p) => <PlanPill key={p.value} item={p} />)}
+                </Row>
+                <NumberField label="Seats" value={seats} min={1} max={20} onChange={setSeats} />
+                <Switch checked={annual} onChange={setAnnual}>Annual billing</Switch>
+                <RadioGroup
+                  label="Tier"
+                  value={plan}
+                  onChange={setPlan}
+                  options={PLANS}
+                />
+                <Chart
+                  type="bar"
+                  title="Cost Breakdown"
+                  xKey="name"
+                  series={[{ dataKey: 'cost', label: 'Cost', valuePrefix: '$' }]}
+                  data={PLANS.map((p) => ({ name: p.label, cost: p.price * seats }))}
+                />
+                <Table compact caption="Pricing summary">
+                  <Table:Row header>
+                    <Table:Cell>Tier</Table:Cell>
+                    <Table:Cell align="end">Total</Table:Cell>
+                  </Table:Row>
+                  {PLANS.map((p) => (
+                    <Table:Row key={p.value} selected={p.value === plan} onClick={() => setPlan(p.value)}>
+                      <Table:Cell><Text weight="medium">{p.label}</Text></Table:Cell>
+                      <Table:Cell align="end"><Text tabular>{'$' + (p.price * seats)}</Text></Table:Cell>
+                    </Table:Row>
+                  ))}
+                </Table>
+                <Accordion defaultValue="faq">
+                  <Accordion:Item value="faq" title="Details">
+                    <List marker="number">
+                      <List:Item><Text>Item <Span weight="semibold" tone="accent">one</Span></Text></List:Item>
+                    </List>
+                  </Accordion:Item>
+                </Accordion>
+                <CodeBlock language="ts" title="Snippet" code="const x = 1" />
+                <Diff title="Draft" before="old value" after="new value" />
+                <Link href="https://lody.ai">Docs</Link>
+                <Textarea label="Notes" value="hello" placeholder="Write..." onChange={() => {}} />
+                <svg viewBox="0 0 100 40" width="100" height="40">
+                  <defs>
+                    <linearGradient id="g1" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="#3b82f6" />
+                      <stop offset="100%" stop-color="#10b981" />
+                    </linearGradient>
+                  </defs>
+                  <rect x="0" y="0" width="100" height="40" fill="url(#g1)" />
+                </svg>
+              </Column>
+            </Card>
+        """.trimIndent()
+
+        try {
+            compose.setContent {
+                LodyTheme(darkTheme = false) {
+                    CompositionLocalProvider(LocalGenuiBridge provides bridge) {
+                        Box(Modifier.width(360.dp).verticalScroll(rememberScrollState())) {
+                            GenuiBlock(
+                                surfaceId = "parity#genui.0",
+                                source = source,
+                                streaming = false,
+                            ) {
+                                androidx.compose.material3.Text("UNEXPECTED_FALLBACK")
+                            }
+                        }
+                    }
+                }
+            }
+
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasText("Parity Workbench")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Cost Breakdown").assertIsDisplayed()
+            compose.onNodeWithText("Pricing summary").assertIsDisplayed()
+            compose.onNodeWithText("Details").assertIsDisplayed()
+            compose.onNodeWithText("Snippet").assertIsDisplayed()
+            compose.onNodeWithText("const x = 1").assertIsDisplayed()
+            compose.onNodeWithText("Draft").assertIsDisplayed()
+            compose.onNodeWithText("Docs").assertIsDisplayed()
+            compose.onNodeWithText("Annual billing").assertIsDisplayed()
+            // No unknown placeholder tags for any standard component or local component.
+            for (tag in listOf("<PlanPill>", "<SegmentedControl>", "<Chart>", "<Table>", "<Accordion>", "<CodeBlock>", "<Diff>", "<Link>", "<NumberField>", "<Textarea>", "<RadioGroup>", "<List>", "<Span>")) {
+                assertTrue("Unexpected unknown placeholder $tag", compose.onAllNodes(hasText(tag)).fetchSemanticsNodes().isEmpty())
+            }
+
+            // Clicking "+" on NumberField increments seats from 4 to 5 and updates derived table total ($24 * 5 = $120).
+            compose.onNode(hasText("+") and hasClickAction()).performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasText("$120")).fetchSemanticsNodes().isNotEmpty()
+            }
         } finally {
             bridge.close()
         }

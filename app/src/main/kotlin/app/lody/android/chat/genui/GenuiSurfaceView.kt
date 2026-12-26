@@ -24,8 +24,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -181,6 +185,9 @@ internal fun GenuiBlock(
                     val trimmed = promptText.trim()
                     if (trimmed.isNotEmpty()) sendPrompt?.invoke(trimmed)
                 }
+                for (copyText in res.copies) {
+                    copyTextToClipboard(context, copyText)
+                }
             }
         }
     }
@@ -246,15 +253,34 @@ internal fun GenuiNodeView(
                     color = LodyTheme.colors.borderSubtle,
                 )
                 "Spacer" -> GenuiSpacerView(node.props, layoutModifier)
-                "Text" -> GenuiTextView(node, layoutModifier)
+                "Text", "Span" -> GenuiTextView(node, layoutModifier)
+                "List" -> GenuiListView(node, onInvoke, layoutModifier)
+                "List:Item" -> Column(modifier = layoutModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (child in node.children) GenuiNodeView(child, onInvoke)
+                }
                 "Code" -> GenuiCodeView(node, layoutModifier)
+                "CodeBlock" -> GenuiCodeBlockView(node, layoutModifier)
+                "Diff" -> GenuiDiffView(node.props, layoutModifier)
+                "Link" -> GenuiLinkView(node, layoutModifier)
                 "Heading" -> GenuiHeadingView(node, layoutModifier)
-                "Badge" -> GenuiBadgeView(node, layoutModifier)
+                "Badge" -> GenuiBadgeView(node, onInvoke, layoutModifier)
                 "Icon" -> GenuiIconView(node.props, layoutModifier)
                 "Progress" -> GenuiProgressView(node.props, layoutModifier)
                 "Alert" -> GenuiAlertView(node, onInvoke, layoutModifier)
                 "Tabs" -> GenuiTabsView(node, onInvoke, layoutModifier)
+                "Tabs:Panel" -> Column(modifier = layoutModifier, verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+                    for (child in node.children) GenuiNodeView(child, onInvoke)
+                }
+                "Accordion" -> GenuiAccordionView(node, onInvoke, layoutModifier)
+                "Accordion:Item" -> Column(modifier = layoutModifier, verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+                    for (child in node.children) GenuiNodeView(child, onInvoke)
+                }
+                "Table" -> GenuiTableView(node, onInvoke, layoutModifier)
+                "Table:Row", "Table:Cell" -> Row(modifier = layoutModifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (child in node.children) GenuiNodeView(child, onInvoke)
+                }
                 "Stat" -> GenuiStatView(node.props, layoutModifier)
+                "Chart" -> GenuiChartView(node.props, onInvoke, layoutModifier)
                 "BarChart" -> GenuiBarChartView(node.props, layoutModifier)
                 "Timeline" -> GenuiTimelineView(node.props, layoutModifier)
                 "Flow" -> GenuiFlowView(node, onInvoke, layoutModifier)
@@ -263,9 +289,14 @@ internal fun GenuiNodeView(
                 "Flow:Split" -> GenuiFlowSplitView(node, onInvoke, layoutModifier)
                 "Button" -> GenuiButtonView(node, onInvoke, layoutModifier)
                 "Input" -> GenuiInputView(node.props, onInvoke, layoutModifier)
-                "Checkbox" -> GenuiCheckboxView(node.props, onInvoke, layoutModifier)
-                "Switch" -> GenuiSwitchView(node.props, onInvoke, layoutModifier)
+                "NumberField" -> GenuiNumberFieldView(node.props, onInvoke, layoutModifier)
+                "Textarea" -> GenuiTextareaView(node.props, onInvoke, layoutModifier)
+                "Checkbox" -> GenuiCheckboxView(node, onInvoke, layoutModifier)
+                "Switch" -> GenuiSwitchView(node, onInvoke, layoutModifier)
                 "Select" -> GenuiSelectView(node.props, onInvoke, layoutModifier)
+                "SegmentedControl" -> GenuiSegmentedControlView(node.props, onInvoke, layoutModifier)
+                "RadioGroup" -> GenuiRadioGroupView(node, onInvoke, layoutModifier)
+                "Radio" -> GenuiStandaloneRadioView(node, layoutModifier)
                 "Slider" -> GenuiSliderView(node.props, onInvoke, layoutModifier)
                 "Mock" -> GenuiMockView(node, layoutModifier)
                 "svg" -> GenuiSvgView(node, layoutModifier)
@@ -352,7 +383,7 @@ private fun Modifier.genuiLayoutData(node: GenuiRenderedNode.Element): Modifier 
                 minWidthDp = 80f,
             )
         }
-        "Card", "Box", "Column", "Grid", "Progress", "Alert", "Tabs", "Stat", "BarChart", "Timeline", "Flow" -> GenuiLayoutMeta(
+        "Card", "Box", "Column", "Grid", "Progress", "Alert", "Tabs", "Accordion", "Table", "List", "CodeBlock", "Diff", "Stat", "Chart", "BarChart", "Timeline", "Flow", "Textarea", "RadioGroup" -> GenuiLayoutMeta(
             flex = explicitFlex,
             span = span,
             canShrink = true,
@@ -802,13 +833,26 @@ private fun GenuiCardView(
     onInvoke: GenuiInvokeHandler,
     modifier: Modifier = Modifier,
 ) {
+    val colors = LodyTheme.colors
     val pad = node.props.genuiOptionalNumber("padding")?.coerceIn(0.0, 48.0)?.dp ?: 14.dp
+    val selected = node.props.genuiBool("selected", false)
+    val onClick = node.props.genuiFunction("onClick")
+    val shape = RoundedCornerShape(LodyRadius.lg)
+    val cardMod = modifier
+        .then(if (selected) Modifier.border(1.5.dp, colors.accentDefault, shape) else Modifier)
+        .then(
+            if (onClick != null) {
+                Modifier.clickable(role = Role.Button) { onInvoke(onClick, emptyList()) }
+            } else {
+                Modifier
+            },
+        )
     GenuiCardFrame(
         title = node.props.genuiOptionalString("title"),
         subtitle = node.props.genuiOptionalString("subtitle"),
         caption = node.props.genuiOptionalString("caption"),
         padding = pad,
-        modifier = modifier,
+        modifier = cardMod,
     ) {
         for (child in node.children) {
             GenuiNodeView(child, onInvoke)
@@ -839,32 +883,108 @@ private fun GenuiBoxView(
     modifier: Modifier = Modifier,
 ) {
     val colors = LodyTheme.colors
-    val variant = when (val v = node.props.genuiOptionalString("variant")) {
-        "outlined", "tinted", "subtle" -> v
-        else -> "subtle"
+    val props = node.props
+    val rawVariant = props.genuiOptionalString("variant")
+    val hasCustomBg = props["background"] != null || props["bg"] != null
+    val variant = when (rawVariant) {
+        "plain", "outlined", "tinted", "subtle" -> rawVariant
+        else -> if (hasCustomBg) "plain" else "subtle"
     }
-    val tone = GenuiVisualTone.parse(node.props.genuiOptionalString("tone"), GenuiVisualTone.Neutral)
-    val pad = node.props.genuiOptionalNumber("padding")?.coerceIn(0.0, 48.0)?.dp ?: 12.dp
-    val align = when (node.props.genuiOptionalString("align")) {
+    val tone = GenuiVisualTone.parse(props.genuiOptionalString("tone"), GenuiVisualTone.Neutral)
+    val pad = props.genuiOptionalNumber("padding")?.coerceIn(0.0, 48.0)?.dp ?: 12.dp
+    val padX = props.genuiOptionalNumber("paddingX")?.coerceIn(0.0, 48.0)?.dp ?: pad
+    val padY = props.genuiOptionalNumber("paddingY")?.coerceIn(0.0, 48.0)?.dp ?: pad
+    val gap = max(0.0, props.genuiNumber("gap", 8.0)).dp
+    val selected = props.genuiBool("selected", false)
+    val onClick = props.genuiFunction("onClick")
+    val opacity = props.genuiOptionalNumber("opacity")?.coerceIn(0.0, 1.0)?.toFloat() ?: 1f
+    val explicitW = props.genuiOptionalNumber("width")?.coerceIn(1.0, 1200.0)?.dp
+    val explicitH = props.genuiOptionalNumber("height")?.coerceIn(1.0, 1200.0)?.dp
+    val (defaultBg, defaultBorder) = genuiToneSurfaceColors(colors, variant, tone)
+    val customBg = resolveGenuiBackground(props.genuiOptionalString("background") ?: props.genuiOptionalString("bg"), colors)
+    val bg = customBg ?: defaultBg
+    val border = if (selected) colors.accentDefault else defaultBorder
+    val radius = when (val r = props["radius"]) {
+        is GenuiValue.Number -> max(0.0, r.value).dp
+        is GenuiValue.Text -> when (r.value.lowercase()) {
+            "none" -> 0.dp
+            "sm" -> LodyRadius.xs
+            "md" -> LodyRadius.md
+            "lg" -> LodyRadius.lg
+            "xl" -> 16.dp
+            "2xl" -> 20.dp
+            "full" -> 999.dp
+            else -> LodyRadius.md
+        }
+        else -> LodyRadius.md
+    }
+    val shape = RoundedCornerShape(radius)
+    val baseMod = modifier
+        .then(if (explicitW != null) Modifier.width(explicitW) else Modifier.fillMaxWidth())
+        .then(if (explicitH != null) Modifier.height(explicitH) else Modifier)
+        .alpha(opacity)
+        .clip(shape)
+        .background(bg)
+        .then(if (border != null) Modifier.border(if (selected) 1.5.dp else 1.dp, border, shape) else Modifier)
+        .then(
+            if (onClick != null) {
+                Modifier.clickable(role = Role.Button) { onInvoke(onClick, emptyList()) }
+            } else {
+                Modifier
+            },
+        )
+        .padding(horizontal = padX, vertical = padY)
+
+    if (props.genuiOptionalString("direction") == "row") {
+        GenuiFlexRow(
+            gap = gap,
+            align = props.genuiOptionalString("align") ?: "center",
+            justify = props.genuiOptionalString("justify") ?: "start",
+            wrap = props.genuiBool("wrap", default = true),
+            modifier = baseMod,
+        ) {
+            for (child in node.children) {
+                GenuiNodeView(child, onInvoke)
+            }
+        }
+        return
+    }
+
+    val align = when (props.genuiOptionalString("align")) {
         "center" -> Alignment.CenterHorizontally
         "end" -> Alignment.End
         else -> Alignment.Start
     }
-    val (bg, border) = genuiToneSurfaceColors(colors, variant, tone)
-    val shape = RoundedCornerShape(LodyRadius.md)
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(bg)
-            .then(if (border != null) Modifier.border(1.dp, border, shape) else Modifier)
-            .padding(pad),
-        verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+        modifier = baseMod,
+        verticalArrangement = Arrangement.spacedBy(gap),
         horizontalAlignment = align,
     ) {
         for (child in node.children) {
             GenuiNodeView(child, onInvoke)
         }
+    }
+}
+
+private fun resolveGenuiBackground(
+    raw: String?,
+    colors: app.lody.android.designsystem.LodyColors,
+): Color? {
+    val trimmed = raw?.trim() ?: return null
+    return when (trimmed) {
+        "surface", "elevated" -> colors.bgRaised
+        "surface-secondary", "subtle" -> colors.textPrimary.copy(alpha = 0.04f)
+        "surface-tertiary", "sunken" -> colors.textPrimary.copy(alpha = 0.08f)
+        "accent" -> colors.accentSubtle
+        "accent-solid" -> colors.accentDefault
+        "success" -> colors.successSubtle
+        "success-solid" -> colors.successDefault
+        "warning" -> colors.warningSubtle
+        "warning-solid" -> colors.warningDefault
+        "danger" -> colors.dangerSubtle
+        "danger-solid" -> colors.dangerDefault
+        "transparent" -> Color.Transparent
+        else -> parseSvgColorArgb(trimmed)?.let { Color(it) }
     }
 }
 
@@ -878,7 +998,13 @@ private fun GenuiRowView(
     val align = node.props.genuiOptionalString("align") ?: "center"
     val justify = node.props.genuiOptionalString("justify") ?: "start"
     val wrap = node.props.genuiBool("wrap", default = true)
-    GenuiFlexRow(gap = gap, align = align, justify = justify, wrap = wrap, modifier = modifier) {
+    val onClick = node.props.genuiFunction("onClick")
+    val rowMod = if (onClick != null) {
+        modifier.clickable(role = Role.Button) { onInvoke(onClick, emptyList()) }
+    } else {
+        modifier
+    }
+    GenuiFlexRow(gap = gap, align = align, justify = justify, wrap = wrap, modifier = rowMod) {
         for (child in node.children) {
             GenuiNodeView(child, onInvoke)
         }
@@ -897,8 +1023,17 @@ private fun GenuiColumnView(
         "end" -> Alignment.End
         else -> Alignment.Start
     }
+    val onClick = node.props.genuiFunction("onClick")
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.Button) { onInvoke(onClick, emptyList()) }
+                } else {
+                    Modifier
+                },
+            ),
         verticalArrangement = Arrangement.spacedBy(gap),
         horizontalAlignment = align,
     ) {
@@ -937,7 +1072,18 @@ private fun GenuiTextView(
         muted || toneStr == "muted" -> colors.textSecondary
         else -> colors.textPrimary
     }
-    val fontSize = props.genuiOptionalNumber("size")?.coerceIn(9.0, 48.0)?.sp ?: type.bodySmall.fontSize
+    val fontSize = when (val s = props["size"]) {
+        is GenuiValue.Number -> s.value.takeIf { it.isFinite() }?.coerceIn(9.0, 48.0)?.sp ?: type.bodySmall.fontSize
+        is GenuiValue.Text -> when (s.value.lowercase()) {
+            "xs", "caption" -> 11.sp
+            "sm", "small", "footnote" -> 13.sp
+            "md", "medium", "base", "body" -> 15.sp
+            "lg", "large", "headline" -> 17.sp
+            "xl", "title" -> 20.sp
+            else -> type.bodySmall.fontSize
+        }
+        else -> type.bodySmall.fontSize
+    }
     val lineHeight = (fontSize.value * 1.4f).sp
     val fontWeight = when (val w = props["weight"]) {
         is GenuiValue.Text -> when (w.value.lowercase()) {
@@ -957,10 +1103,21 @@ private fun GenuiTextView(
         else -> TextAlign.Unspecified
     }
     val tabular = props.genuiBool("tabular", false)
+    val italic = props.genuiBool("italic", false)
+    val underline = props.genuiBool("underline", false)
+    val strikethrough = props.genuiBool("strikethrough", false)
+    val decoration = when {
+        underline && strikethrough -> TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+        underline -> TextDecoration.Underline
+        strikethrough -> TextDecoration.LineThrough
+        else -> TextDecoration.None
+    }
     val style = type.bodySmall.copy(
         fontSize = fontSize,
         lineHeight = lineHeight,
         fontWeight = fontWeight ?: type.bodySmall.fontWeight,
+        fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
+        textDecoration = decoration,
         fontFeatureSettings = if (tabular) "tnum" else null,
     )
 
@@ -1021,6 +1178,47 @@ private fun GenuiTextView(
                             ) {
                                 append(label)
                             }
+                        }
+                    }
+                    "Span", "Text" -> {
+                        val cProps = child.props
+                        val cTone = cProps.genuiOptionalString("tone")?.lowercase()
+                        val cColor = when {
+                            cTone == "success" -> colors.successDefault
+                            cTone == "warning" -> colors.warningDefault
+                            cTone == "danger" || cTone == "destructive" -> colors.dangerDefault
+                            cTone == "accent" || cTone == "running" -> colors.accentFg
+                            cProps.genuiBool("muted", false) || cTone == "muted" -> colors.textSecondary
+                            else -> Color.Unspecified
+                        }
+                        val cWeight = when (val w = cProps["weight"]) {
+                            is GenuiValue.Text -> when (w.value.lowercase()) {
+                                "normal" -> FontWeight.Normal
+                                "medium" -> FontWeight.Medium
+                                "semibold" -> FontWeight.SemiBold
+                                "bold" -> FontWeight.Bold
+                                else -> null
+                            }
+                            is GenuiValue.Number -> FontWeight(w.value.roundToInt().coerceIn(100, 900))
+                            else -> null
+                        }
+                        val cUnderline = cProps.genuiBool("underline", false)
+                        val cStrike = cProps.genuiBool("strikethrough", false)
+                        val cDeco = when {
+                            cUnderline && cStrike -> TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+                            cUnderline -> TextDecoration.Underline
+                            cStrike -> TextDecoration.LineThrough
+                            else -> null
+                        }
+                        withStyle(
+                            SpanStyle(
+                                color = cColor,
+                                fontWeight = cWeight,
+                                fontStyle = if (cProps.genuiBool("italic", false)) FontStyle.Italic else null,
+                                textDecoration = cDeco,
+                            ),
+                        ) {
+                            for (grand in child.children) appendNode(grand)
                         }
                     }
                     else -> {
@@ -1129,12 +1327,19 @@ internal fun GenuiBadgePill(
 @Composable
 private fun GenuiBadgeView(
     node: GenuiRenderedNode.Element,
+    onInvoke: GenuiInvokeHandler,
     modifier: Modifier = Modifier,
 ) {
     val label = node.plainText
     if (label.isEmpty()) return
     val tone = GenuiBadgeTone.parse(node.props.genuiOptionalString("tone"))
-    GenuiBadgePill(text = label, tone = tone, modifier = modifier)
+    val onClick = node.props.genuiFunction("onClick")
+    val clickMod = if (onClick != null) {
+        modifier.clickable(role = Role.Button) { onInvoke(onClick, emptyList()) }
+    } else {
+        modifier
+    }
+    GenuiBadgePill(text = label, tone = tone, modifier = clickMod)
 }
 
 internal fun genuiIconTintColor(
@@ -1274,10 +1479,13 @@ private fun GenuiInputView(
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
+    val label = props.genuiOptionalString("label")
+    val inputType = props.genuiOptionalString("type")?.lowercase() ?: "text"
     val value = props.genuiString("value")
     val placeholder = props.genuiOptionalString("placeholder").orEmpty()
     val disabled = props.genuiBool("disabled", false)
-    val onValueChange = props.genuiFunction("onValueChange")
+    val onChange = props.genuiFunction("onChange") ?: props.genuiFunction("onValueChange")
+    val onSubmit = props.genuiFunction("onSubmit")
     var localText by remember { mutableStateOf(value) }
     var focused by remember { mutableStateOf(false) }
 
@@ -1285,68 +1493,118 @@ private fun GenuiInputView(
         if (value != localText) localText = value
     }
 
+    fun emitValue(handler: GenuiValue.FunctionRef, raw: String) {
+        if (inputType == "number") {
+            val parsed = raw.trim().toDoubleOrNull()
+            if (raw.isEmpty()) onInvoke(handler, listOf(""))
+            else if (parsed != null && parsed.isFinite()) onInvoke(handler, listOf(parsed))
+            else onInvoke(handler, listOf(raw))
+        } else {
+            onInvoke(handler, listOf(raw))
+        }
+    }
+
     val shape = RoundedCornerShape(LodyRadius.md)
     val borderColor = if (focused) colors.accentDefault else colors.borderDefault
-    Box(
-        modifier = modifier
-            .heightIn(min = 36.dp)
-            .clip(shape)
-            .background(colors.bgBase)
-            .border(1.dp, borderColor, shape)
-            .alpha(if (disabled) 0.5f else 1f)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        BasicTextField(
-            value = localText,
-            onValueChange = { next ->
-                localText = next
-                onValueChange?.let { onInvoke(it, listOf(next)) }
-            },
-            enabled = !disabled,
-            singleLine = true,
-            textStyle = type.bodySmall.copy(color = colors.textPrimary),
-            cursorBrush = SolidColor(colors.accentDefault),
+    GenuiFieldWrap(label = label, modifier = modifier) {
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .onFocusChanged { focused = it.isFocused },
-            decorationBox = { inner ->
-                if (localText.isEmpty() && placeholder.isNotEmpty()) {
-                    Text(
-                        text = placeholder,
-                        style = type.bodySmall,
-                        color = colors.textTertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                inner()
-            },
-        )
+                .heightIn(min = 36.dp)
+                .clip(shape)
+                .background(colors.bgBase)
+                .border(1.dp, borderColor, shape)
+                .alpha(if (disabled) 0.5f else 1f)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            BasicTextField(
+                value = localText,
+                onValueChange = { next ->
+                    localText = next
+                    onChange?.let { emitValue(it, next) }
+                },
+                enabled = !disabled,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = when (inputType) {
+                        "number" -> KeyboardType.Decimal
+                        "email" -> KeyboardType.Email
+                        else -> KeyboardType.Text
+                    },
+                    imeAction = if (onSubmit != null) ImeAction.Done else ImeAction.Default,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = { onSubmit?.let { emitValue(it, localText) } },
+                ),
+                textStyle = type.bodySmall.copy(color = colors.textPrimary),
+                cursorBrush = SolidColor(colors.accentDefault),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focused = it.isFocused },
+                decorationBox = { inner ->
+                    if (localText.isEmpty() && placeholder.isNotEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = type.bodySmall,
+                            color = colors.textTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    inner()
+                },
+            )
+        }
     }
 }
 
 @Composable
 private fun GenuiCheckboxView(
-    props: Map<String, GenuiValue>,
+    node: GenuiRenderedNode.Element,
     onInvoke: GenuiInvokeHandler,
     modifier: Modifier = Modifier,
 ) {
     val colors = LodyTheme.colors
-    val checked = props.genuiBool("checked", false)
+    val props = node.props
+    val checked = if (props["checked"] != null) props.genuiBool("checked", false) else props.genuiBool("value", false)
     val disabled = props.genuiBool("disabled", false)
-    val onCheckedChange = props.genuiFunction("onCheckedChange")
-    Box(modifier = modifier.size(32.dp), contentAlignment = Alignment.Center) {
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-            Checkbox(
-                checked = checked,
-                onCheckedChange = if (disabled) null else ({ next -> onCheckedChange?.let { onInvoke(it, listOf(next)) } }),
-                enabled = !disabled,
-                colors = CheckboxDefaults.colors(
-                    checkedColor = colors.accentDefault,
-                    checkmarkColor = colors.textOnAccentDefault,
-                    uncheckedColor = colors.borderStrong,
-                ),
+    val onChange = props.genuiFunction("onChange") ?: props.genuiFunction("onCheckedChange")
+    val labelText = node.plainText.ifEmpty { props.genuiOptionalString("label").orEmpty() }
+    Row(
+        modifier = modifier
+            .alpha(if (disabled) 0.45f else 1f)
+            .then(
+                if (labelText.isNotEmpty()) {
+                    Modifier.clickable(enabled = !disabled, role = Role.Checkbox) {
+                        onChange?.let { onInvoke(it, listOf(!checked)) }
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                Checkbox(
+                    checked = checked,
+                    onCheckedChange = if (disabled) null else ({ next -> onChange?.let { onInvoke(it, listOf(next)) } }),
+                    enabled = !disabled,
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = colors.accentDefault,
+                        checkmarkColor = colors.textOnAccentDefault,
+                        uncheckedColor = colors.borderStrong,
+                    ),
+                )
+            }
+        }
+        if (labelText.isNotEmpty()) {
+            Text(
+                text = labelText,
+                style = LodyTheme.typography.bodySmall,
+                color = colors.textPrimary,
             )
         }
     }
@@ -1354,36 +1612,61 @@ private fun GenuiCheckboxView(
 
 @Composable
 private fun GenuiSwitchView(
-    props: Map<String, GenuiValue>,
+    node: GenuiRenderedNode.Element,
     onInvoke: GenuiInvokeHandler,
     modifier: Modifier = Modifier,
 ) {
     val colors = LodyTheme.colors
-    val checked = props.genuiBool("checked", false)
+    val props = node.props
+    val checked = if (props["checked"] != null) props.genuiBool("checked", false) else props.genuiBool("value", false)
     val disabled = props.genuiBool("disabled", false)
-    val onCheckedChange = props.genuiFunction("onCheckedChange")
+    val onChange = props.genuiFunction("onChange") ?: props.genuiFunction("onCheckedChange")
+    val labelText = node.plainText.ifEmpty { props.genuiOptionalString("label").orEmpty() }
     val isDark = colors.bgBase.luminance() < 0.5f
-    Box(
-        modifier = modifier.size(width = 44.dp, height = 28.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-            Switch(
-                checked = checked,
-                onCheckedChange = if (disabled) null else ({ next -> onCheckedChange?.let { onInvoke(it, listOf(next)) } }),
-                enabled = !disabled,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = colors.textOnAccentDefault,
-                    checkedTrackColor = colors.accentDefault,
-                    checkedBorderColor = Color.Transparent,
-                    uncheckedThumbColor = if (isDark) colors.textPrimary else colors.bgRaised,
-                    uncheckedTrackColor = colors.fillSecondary,
-                    uncheckedBorderColor = colors.borderStrong,
-                ),
-                modifier = Modifier.graphicsLayer {
-                    scaleX = 0.78f
-                    scaleY = 0.78f
+    Row(
+        modifier = modifier
+            .alpha(if (disabled) 0.45f else 1f)
+            .then(
+                if (labelText.isNotEmpty()) {
+                    Modifier.clickable(enabled = !disabled, role = Role.Switch) {
+                        onChange?.let { onInvoke(it, listOf(!checked)) }
+                    }
+                } else {
+                    Modifier
                 },
+            ),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(width = 44.dp, height = 28.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                Switch(
+                    checked = checked,
+                    onCheckedChange = if (disabled) null else ({ next -> onChange?.let { onInvoke(it, listOf(next)) } }),
+                    enabled = !disabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = colors.textOnAccentDefault,
+                        checkedTrackColor = colors.accentDefault,
+                        checkedBorderColor = Color.Transparent,
+                        uncheckedThumbColor = if (isDark) colors.textPrimary else colors.bgRaised,
+                        uncheckedTrackColor = colors.fillSecondary,
+                        uncheckedBorderColor = colors.borderStrong,
+                    ),
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = 0.78f
+                        scaleY = 0.78f
+                    },
+                )
+            }
+        }
+        if (labelText.isNotEmpty()) {
+            Text(
+                text = labelText,
+                style = LodyTheme.typography.bodySmall,
+                color = colors.textPrimary,
             )
         }
     }
@@ -1397,96 +1680,86 @@ private fun GenuiSelectView(
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    data class SelectOption(val value: String, val label: String)
-    val options = props.genuiArray("items").orEmpty().mapNotNull { entry ->
-        when (entry) {
-            is GenuiValue.Obj -> {
-                val value = entry.fields.genuiString("value")
-                val label = entry.fields.genuiOptionalString("label") ?: value
-                SelectOption(value = value, label = label)
-            }
-            is GenuiValue.Text -> SelectOption(entry.value, entry.value)
-            is GenuiValue.Number -> {
-                val s = GenuiNumberFormat.format(entry.value)
-                SelectOption(s, s)
-            }
-            else -> null
-        }
-    }
+    val label = props.genuiOptionalString("label")
+    val options = parseGenuiOptions(props)
     val currentValue = props.genuiString("value")
     val placeholder = props.genuiOptionalString("placeholder").orEmpty()
     val disabled = props.genuiBool("disabled", false)
-    val onValueChange = props.genuiFunction("onValueChange")
+    val onChange = props.genuiFunction("onChange") ?: props.genuiFunction("onValueChange")
     val selectedLabel = options.firstOrNull { it.value == currentValue }?.label
         ?: currentValue.takeIf { it.isNotEmpty() }
         ?: placeholder
     var expanded by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(LodyRadius.md)
 
-    Box(modifier = modifier) {
-        Row(
-            modifier = Modifier
-                .heightIn(min = 34.dp)
-                .clip(shape)
-                .background(colors.fillTertiary)
-                .border(1.dp, colors.borderDefault, shape)
-                .alpha(if (disabled) 0.45f else 1f)
-                .clickable(enabled = !disabled && options.isNotEmpty(), role = Role.DropdownList) {
-                    expanded = true
-                }
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = selectedLabel,
-                style = type.footnote.copy(fontWeight = FontWeight.Medium),
-                color = if (options.any { it.value == currentValue } || currentValue.isNotEmpty()) colors.textPrimary else colors.textTertiary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Icon(
-                imageVector = LodyIcons.Expand,
-                contentDescription = null,
-                tint = colors.iconSecondary,
-                modifier = Modifier.size(14.dp),
-            )
-        }
-        LodyDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            morphFromAnchor = false,
-        ) {
-            for (option in options) {
-                val isSelected = option.value == currentValue
-                LodyDropdownMenuItem(
-                    text = {
-                        Text(
-                            text = option.label,
-                            style = type.bodySmall,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    trailingIcon = if (isSelected) {
-                        {
-                            Icon(
-                                imageVector = LodyIcons.Check,
-                                contentDescription = null,
-                                tint = colors.accentDefault,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    onClick = {
-                        expanded = false
-                        onValueChange?.let { onInvoke(it, listOf(option.value)) }
-                    },
+    GenuiFieldWrap(label = label, modifier = modifier) {
+        Box {
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 34.dp)
+                    .clip(shape)
+                    .background(colors.fillTertiary)
+                    .border(1.dp, colors.borderDefault, shape)
+                    .alpha(if (disabled) 0.45f else 1f)
+                    .clickable(enabled = !disabled && options.isNotEmpty(), role = Role.DropdownList) {
+                        expanded = true
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = selectedLabel,
+                    style = type.footnote.copy(fontWeight = FontWeight.Medium),
+                    color = if (options.any { it.value == currentValue } || currentValue.isNotEmpty()) colors.textPrimary else colors.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                Icon(
+                    imageVector = LodyIcons.Expand,
+                    contentDescription = null,
+                    tint = colors.iconSecondary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            LodyDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                morphFromAnchor = false,
+            ) {
+                for (option in options) {
+                    val isSelected = option.value == currentValue
+                    LodyDropdownMenuItem(
+                        text = {
+                            Text(
+                                text = option.label,
+                                style = type.bodySmall,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        trailingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = LodyIcons.Check,
+                                    contentDescription = null,
+                                    tint = colors.accentDefault,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            expanded = false
+                            if (!option.disabled) {
+                                onChange?.let { onInvoke(it, listOf(option.rawValue)) }
+                            }
+                        },
+                    )
+                }
             }
         }
     }
@@ -1507,7 +1780,11 @@ private fun GenuiSliderView(
     val step = if (rawStep > 0f) rawStep else 1f
     val propValue = props.genuiNumber("value", minVal.toDouble()).toFloat().coerceIn(minVal, maxVal)
     val disabled = props.genuiBool("disabled", false)
-    val onChange = props.genuiFunction("onChange")
+    val labelText = props.genuiOptionalString("label").orEmpty()
+    val prefix = props.genuiOptionalString("valuePrefix").orEmpty()
+    val suffix = props.genuiOptionalString("valueSuffix") ?: props.genuiOptionalString("unit").orEmpty()
+    val showValue = props["showValue"]?.let { props.genuiBool("showValue", true) } ?: true
+    val onChange = props.genuiFunction("onChange") ?: props.genuiFunction("onValueChange")
 
     var dragging by remember { mutableStateOf(false) }
     var localValue by remember { mutableFloatStateOf(propValue) }
@@ -1525,11 +1802,8 @@ private fun GenuiSliderView(
         return snapped.coerceIn(minVal, maxVal)
     }
 
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    val formattedValue = "$prefix${GenuiNumberFormat.format(localValue.toDouble())}$suffix"
+    val sliderControl: @Composable (Modifier) -> Unit = { mod ->
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
             Slider(
                 value = localValue,
@@ -1557,15 +1831,52 @@ private fun GenuiSliderView(
                     activeTrackColor = colors.accentDefault,
                     inactiveTrackColor = colors.fillSecondary,
                 ),
-                modifier = Modifier.weight(1f).height(30.dp),
+                modifier = mod.height(30.dp),
             )
         }
-        Text(
-            text = GenuiNumberFormat.format(localValue.toDouble()),
-            style = type.footnote.copy(fontFeatureSettings = "tnum"),
-            color = colors.textSecondary,
-            maxLines = 1,
-        )
+    }
+
+    if (labelText.isNotEmpty()) {
+        Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = labelText,
+                    style = type.footnote.copy(fontWeight = FontWeight.Medium),
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (showValue) {
+                    Text(
+                        text = formattedValue,
+                        style = type.footnote.copy(fontFeatureSettings = "tnum"),
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
+            sliderControl(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            sliderControl(Modifier.weight(1f))
+            if (showValue) {
+                Text(
+                    text = formattedValue,
+                    style = type.footnote.copy(fontFeatureSettings = "tnum"),
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
