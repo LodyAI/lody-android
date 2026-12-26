@@ -66,7 +66,38 @@ internal sealed interface E2eeLedgerAuditState {
     data class Failed(val code: String) : E2eeLedgerAuditState
 }
 
+internal sealed interface E2eeLedgerHistoryMergeResult {
+    data class Merged(val snapshot: E2eeLedgerHistorySnapshot) : E2eeLedgerHistoryMergeResult
+    data class Advanced(val snapshot: E2eeLedgerHistorySnapshot) : E2eeLedgerHistoryMergeResult
+    data object Conflict : E2eeLedgerHistoryMergeResult
+}
+
 internal object E2eeLedgerHistory {
+    private val KNOWN_AUDIT_ERROR_CODES = listOf(
+        "e2ee_audit_endpoint_conflict",
+        "e2ee_audit_cursor_conflict",
+        "e2ee_audit_state_conflict",
+        "e2ee_audit_upgrade_required",
+        "e2ee_audit_empty_page",
+        "e2ee_audit_verify_failed",
+        "e2ee_audit_fetch_failed",
+    )
+
+    /**
+     * Preserves allowlisted `e2ee_audit_*` domain codes carried in UniFFI error messages
+     * (where `MobileClientException.code` is `"forbidden"` or `"internal"`), without leaking
+     * arbitrary raw exception text.
+     */
+    fun extractAuditErrorCode(code: String, message: String?): String {
+        val lowerCode = code.trim().lowercase()
+        if (KNOWN_AUDIT_ERROR_CODES.any { lowerCode.contains(it) }) {
+            return code.trim()
+        }
+        val lowerMsg = message?.lowercase().orEmpty()
+        KNOWN_AUDIT_ERROR_CODES.firstOrNull { lowerMsg.contains(it) }?.let { return it }
+        return code.trim().ifEmpty { "e2ee_ledger_audit_failed" }
+    }
+
     fun classifyAuditFailure(code: String): E2eeLedgerAuditState {
         val trimmed = code.trim()
         val lower = trimmed.lowercase()
@@ -122,18 +153,33 @@ internal object E2eeLedgerHistory {
     }
 
     /**
-     * Fills missing locally-compacted records in [current] using an in-memory [audited]
-     * full replay, only when [audited] is confirmed to match [current]'s workspace,
-     * genesis, and verified tip. Never mutates persisted pins, caches, or runtime state.
+     * Merges an in-memory [audited] full replay with [current], returning an explicit
+     * [E2eeLedgerHistoryMergeResult.Merged], [E2eeLedgerHistoryMergeResult.Advanced], or
+     * [E2eeLedgerHistoryMergeResult.Conflict]. Audited records always take precedence over
+     * local records for `index < audited.totalLength`. Never mutates persisted pins, caches,
+     * or runtime state.
      */
     fun mergeAudited(
         current: E2eeLedgerHistorySnapshot,
-        audited: E2eeLedgerHistorySnapshot?,
-    ): E2eeLedgerHistorySnapshot {
-        if (audited == null || current.records.size >= current.totalLength) return current
-        if (audited.workspaceId != current.workspaceId) return current
-        if (!audited.genesisHash.equals(current.genesisHash, ignoreCase = true)) return current
-        if (audited.totalLength <= 0 || audited.totalLength > current.totalLength) return current
+        audited: E2eeLedgerHistorySnapshot,
+    ): E2eeLedgerHistoryMergeResult {
+        if (audited.workspaceId != current.workspaceId) return E2eeLedgerHistoryMergeResult.Conflict
+        if (!audited.genesisHash.equals(current.genesisHash, ignoreCase = true)) {
+            return E2eeLedgerHistoryMergeResult.Conflict
+        }
+        if (audited.totalLength <= 0) return E2eeLedgerHistoryMergeResult.Conflict
+
+        if (audited.totalLength > current.totalLength) {
+            if (current.totalLength <= 0) return E2eeLedgerHistoryMergeResult.Conflict
+            val ancestorConfirmed = audited.records.any {
+                it.index == current.totalLength - 1 && it.hash.equals(current.headHash, ignoreCase = true)
+            }
+            return if (ancestorConfirmed) {
+                E2eeLedgerHistoryMergeResult.Advanced(audited)
+            } else {
+                E2eeLedgerHistoryMergeResult.Conflict
+            }
+        }
 
         val confirmed = if (audited.totalLength == current.totalLength) {
             val headMatches = audited.headHash.equals(current.headHash, ignoreCase = true)
@@ -148,22 +194,23 @@ internal object E2eeLedgerHistory {
                 it.index == audited.totalLength - 1 && it.hash.equals(audited.headHash, ignoreCase = true)
             }
         }
-        if (!confirmed) return current
+        if (!confirmed) return E2eeLedgerHistoryMergeResult.Conflict
 
         val byIndex = LinkedHashMap<Int, E2eeLedgerHistoryRecord>()
+        for (record in current.records) {
+            byIndex[record.index] = record
+        }
         for (record in audited.records) {
             if (record.index in 0 until audited.totalLength) {
                 byIndex[record.index] = record
             }
         }
-        for (record in current.records) {
-            byIndex[record.index] = record
-        }
-        if (byIndex.size <= current.records.size) return current
         val merged = byIndex.values.sortedBy { it.index }
-        return current.copy(
-            records = merged,
-            auditedFullHistory = merged.size >= current.totalLength,
+        return E2eeLedgerHistoryMergeResult.Merged(
+            current.copy(
+                records = merged,
+                auditedFullHistory = merged.size >= current.totalLength,
+            ),
         )
     }
 

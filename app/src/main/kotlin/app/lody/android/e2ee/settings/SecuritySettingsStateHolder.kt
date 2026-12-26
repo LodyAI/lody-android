@@ -169,7 +169,24 @@ internal class SecuritySettingsStateHolder(
     suspend fun refreshLedgerHistory() {
         val ext = extendedGatewayProvider() ?: return
         val fetched = runCatching { ext.getLedgerHistory(workspaceId) }.getOrNull() ?: return
-        ledgerHistory = E2eeLedgerHistory.mergeAudited(fetched, ledgerHistory)
+        val previous = ledgerHistory
+        val headChanged = previous != null && (
+            previous.totalLength != fetched.totalLength ||
+                !previous.headHash.equals(fetched.headHash, ignoreCase = true)
+            )
+        if (headChanged) {
+            ledgerAuditState = E2eeLedgerAuditState.Idle
+            fullHistoryError = null
+        }
+        ledgerHistory = if (previous != null && previous.auditedFullHistory) {
+            when (val res = E2eeLedgerHistory.mergeAudited(fetched, previous)) {
+                is E2eeLedgerHistoryMergeResult.Merged -> res.snapshot
+                is E2eeLedgerHistoryMergeResult.Advanced -> res.snapshot
+                E2eeLedgerHistoryMergeResult.Conflict -> fetched
+            }
+        } else {
+            fetched
+        }
     }
 
     suspend fun loadFullLedgerHistory() {
@@ -184,12 +201,25 @@ internal class SecuritySettingsStateHolder(
         try {
             val audited = ext.auditLedgerHistory(workspaceId)
             val current = ledgerHistory
-            ledgerHistory = if (current != null) {
-                E2eeLedgerHistory.mergeAudited(current, audited)
+            if (current != null) {
+                when (val res = E2eeLedgerHistory.mergeAudited(current, audited)) {
+                    is E2eeLedgerHistoryMergeResult.Merged -> {
+                        ledgerHistory = res.snapshot
+                        ledgerAuditState = E2eeLedgerAuditState.Verified(res.snapshot.totalLength)
+                    }
+                    is E2eeLedgerHistoryMergeResult.Advanced -> {
+                        ledgerHistory = res.snapshot
+                        ledgerAuditState = E2eeLedgerAuditState.Verified(res.snapshot.totalLength)
+                    }
+                    E2eeLedgerHistoryMergeResult.Conflict -> {
+                        fullHistoryError = "e2ee_audit_state_conflict"
+                        ledgerAuditState = E2eeLedgerAuditState.Mismatch("e2ee_audit_state_conflict")
+                    }
+                }
             } else {
-                audited
+                ledgerHistory = audited
+                ledgerAuditState = E2eeLedgerAuditState.Verified(audited.totalLength)
             }
-            ledgerAuditState = E2eeLedgerAuditState.Verified(audited.totalLength)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (ex: E2eeCommandFailure) {
@@ -213,12 +243,24 @@ internal class SecuritySettingsStateHolder(
         try {
             val audited = ext.auditLedgerHistory(workspaceId)
             val current = ledgerHistory
-            ledgerHistory = if (current != null) {
-                E2eeLedgerHistory.mergeAudited(current, audited)
+            if (current != null) {
+                when (val res = E2eeLedgerHistory.mergeAudited(current, audited)) {
+                    is E2eeLedgerHistoryMergeResult.Merged -> {
+                        ledgerHistory = res.snapshot
+                        ledgerAuditState = E2eeLedgerAuditState.Verified(res.snapshot.totalLength)
+                    }
+                    is E2eeLedgerHistoryMergeResult.Advanced -> {
+                        ledgerHistory = res.snapshot
+                        ledgerAuditState = E2eeLedgerAuditState.Verified(res.snapshot.totalLength)
+                    }
+                    E2eeLedgerHistoryMergeResult.Conflict -> {
+                        ledgerAuditState = E2eeLedgerAuditState.Mismatch("e2ee_audit_state_conflict")
+                    }
+                }
             } else {
-                audited
+                ledgerHistory = audited
+                ledgerAuditState = E2eeLedgerAuditState.Verified(audited.totalLength)
             }
-            ledgerAuditState = E2eeLedgerAuditState.Verified(audited.totalLength)
         } catch (cancelled: CancellationException) {
             ledgerAuditState = E2eeLedgerAuditState.Idle
             throw cancelled
@@ -273,6 +315,7 @@ internal class SecuritySettingsStateHolder(
         try {
             store.revokeDevice(workspaceId, target.deviceId, isCurrentDevice = target.isCurrentDevice)
             statusNotice = SecuritySettingsNotice.DEVICE_REVOKED
+            refreshLedgerHistory()
         } finally {
             actionBusy = false
         }
@@ -285,6 +328,7 @@ internal class SecuritySettingsStateHolder(
             when (val result = store.decideApproval(workspaceId, request.requestId, approve = approve, verified = verified)) {
                 E2eeApprovalDecisionResult.Succeeded -> {
                     statusNotice = if (approve) {
+                        refreshLedgerHistory()
                         SecuritySettingsNotice.APPROVAL_APPROVED
                     } else {
                         SecuritySettingsNotice.APPROVAL_REJECTED
@@ -366,6 +410,7 @@ internal class SecuritySettingsStateHolder(
         try {
             store.removeMember(workspaceId, member.userId, isCurrentUser = member.isCurrentUser)
             statusNotice = SecuritySettingsNotice.MEMBER_REMOVED
+            refreshLedgerHistory()
         } finally {
             actionBusy = false
         }
@@ -378,6 +423,7 @@ internal class SecuritySettingsStateHolder(
             store.rotateKeys(workspaceId)
             if (store.rotationState.value is E2eeRotationState.Completed) {
                 statusNotice = SecuritySettingsNotice.EPOCH_ROTATED
+                refreshLedgerHistory()
             }
         } finally {
             actionBusy = false

@@ -262,9 +262,40 @@ class SecuritySettingsStateHolderTest {
             stateDigest = digest,
         )
 
-        // Mismatched head or digest is rejected fail-closed
-        assertEquals(3, E2eeLedgerHistory.mergeAudited(sparse, audited.copy(headHash = "0".repeat(64))).records.size)
-        assertEquals(3, E2eeLedgerHistory.mergeAudited(sparse, audited.copy(stateDigest = "0".repeat(64))).records.size)
+        // Mismatched head, digest, or forked advancement is rejected with Conflict
+        assertEquals(
+            E2eeLedgerHistoryMergeResult.Conflict,
+            E2eeLedgerHistory.mergeAudited(sparse, audited.copy(headHash = "0".repeat(64))),
+        )
+        assertEquals(
+            E2eeLedgerHistoryMergeResult.Conflict,
+            E2eeLedgerHistory.mergeAudited(sparse, audited.copy(stateDigest = "0".repeat(64))),
+        )
+
+        // Audited records take precedence over stale local records at the same index
+        val mergedResult = E2eeLedgerHistory.mergeAudited(sparse, audited)
+        assertTrue(mergedResult is E2eeLedgerHistoryMergeResult.Merged)
+        assertEquals(
+            "publishEpoch",
+            (mergedResult as E2eeLedgerHistoryMergeResult.Merged).snapshot.records[13].operationType,
+        )
+
+        // Advancing from 15 to 16 with matching ancestor hash returns Advanced
+        val newHead = "e".repeat(64)
+        val advancedAudited = audited.copy(
+            headHash = newHead,
+            totalLength = 16,
+            records = fullRecords + E2eeLedgerHistoryRecord(
+                index = 15,
+                hash = newHead,
+                operationType = "publishEpoch",
+                actorLabel = "Alice",
+                epoch = 15,
+            ),
+        )
+        val advancedResult = E2eeLedgerHistory.mergeAudited(sparse, advancedAudited)
+        assertTrue(advancedResult is E2eeLedgerHistoryMergeResult.Advanced)
+        assertEquals(16, (advancedResult as E2eeLedgerHistoryMergeResult.Advanced).snapshot.totalLength)
 
         val store = E2eeSessionStore(WorkspaceModePins())
         val gateway = FakeSecurityGateway().apply {
@@ -281,8 +312,16 @@ class SecuritySettingsStateHolderTest {
         assertEquals(3, holder.ledgerHistory?.records?.size)
         assertEquals("network_error", holder.fullHistoryError)
 
-        // Succeeding audit fills all 15 records in memory without clearing existing tip
+        // Conflict during audit sets Mismatch instead of Verified
         gateway.ledgerAuditFailure = null
+        gateway.auditedLedgerHistory = audited.copy(headHash = "0".repeat(64))
+        holder.verifyEveryLedgerRecord()
+        assertEquals(
+            E2eeLedgerAuditState.Mismatch("e2ee_audit_state_conflict"),
+            holder.ledgerAuditState,
+        )
+
+        // Succeeding audit fills all 15 records in memory without clearing existing tip
         gateway.auditedLedgerHistory = audited
         holder.verifyEveryLedgerRecord()
         assertEquals(15, holder.ledgerHistory?.records?.size)
@@ -290,10 +329,22 @@ class SecuritySettingsStateHolderTest {
         assertEquals(E2eeLedgerAuditState.Verified(15), holder.ledgerAuditState)
         assertNull(holder.fullHistoryError)
 
-        // Audit failure classification distinguishes mismatch from network errors
+        // Rotating keys refreshes ledger history and clears stale Verified state when head advances
+        gateway.localLedgerHistory = advancedAudited
+        holder.rotateEpochKeys()
+        assertEquals(16, holder.ledgerHistory?.totalLength)
+        assertEquals(E2eeLedgerAuditState.Idle, holder.ledgerAuditState)
+
+        // UniFFI error code extraction preserves allowlisted e2ee_audit_* codes from message
+        val extracted = E2eeLedgerHistory.extractAuditErrorCode("forbidden", "e2ee_audit_state_conflict")
+        assertEquals("e2ee_audit_state_conflict", extracted)
         assertEquals(
             E2eeLedgerAuditState.Mismatch("e2ee_audit_state_conflict"),
-            E2eeLedgerHistory.classifyAuditFailure("e2ee_audit_state_conflict"),
+            E2eeLedgerHistory.classifyAuditFailure(extracted),
+        )
+        assertEquals(
+            "forbidden",
+            E2eeLedgerHistory.extractAuditErrorCode("forbidden", "arbitrary raw backend message"),
         )
         assertEquals(
             E2eeLedgerAuditState.NetworkFailed,

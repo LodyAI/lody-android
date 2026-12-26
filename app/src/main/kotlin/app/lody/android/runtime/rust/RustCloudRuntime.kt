@@ -1537,10 +1537,18 @@ internal class RustCloudRuntime internal constructor(
     }
 
     override suspend fun auditLedgerHistory(workspaceId: String): E2eeLedgerHistorySnapshot {
-        val raw = pairingCall(
-            "e2eeLedgerHistory",
-            JSONObject().put("workspaceId", workspaceId).put("mode", "audit"),
-        )
+        val raw = try {
+            pairingCall(
+                "e2eeLedgerHistory",
+                JSONObject().put("workspaceId", workspaceId).put("mode", "audit"),
+            )
+        } catch (err: E2eeCommandFailure) {
+            val resolvedCode = E2eeLedgerHistory.extractAuditErrorCode(
+                err.code,
+                err.message ?: err.cause?.message,
+            )
+            throw E2eeCommandFailure(resolvedCode, cause = err)
+        }
         return E2eeLedgerHistory.parseJson(raw, workspaceId)
             ?: throw E2eeCommandFailure("invalid_reply")
     }
