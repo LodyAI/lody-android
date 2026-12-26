@@ -17,6 +17,7 @@ BINDINGS_ONLY=0
 SKIP_BINDINGS=0
 DRY_RUN=0
 BINDGEN_LIBRARY=""
+VERIFY_BINDINGS_FILE=""
 
 usage() {
   cat <<'EOF'
@@ -33,6 +34,7 @@ Options:
   --library <path>          Explicit cdylib (.so/.dylib) path for --bindings-only
   --bindings-only           Skip cargo ndk build; generate & verify Kotlin bindings only
   --skip-bindings           Build .so libraries only; skip Kotlin binding generation
+  --verify-bindings <path>  Verify an existing UniFFI Kotlin bindings file and exit
   --debug                   Build debug profile instead of release
   --dry-run                 Print resolved paths and commands without executing
   -h, --help                Show this help message
@@ -69,6 +71,15 @@ while [[ $# -gt 0 ]]; do
       SKIP_BINDINGS=1
       shift
       ;;
+    --verify-bindings)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "ERROR: --verify-bindings requires a file path." >&2
+        usage >&2
+        exit 2
+      fi
+      VERIFY_BINDINGS_FILE="$2"
+      shift 2
+      ;;
     --debug)
       PROFILE="debug"
       shift
@@ -89,43 +100,6 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "$LODY_REPO" ]]; then
-  for candidate in \
-    "$ANDROID_REPO_ROOT/../Lody" \
-    "$ANDROID_REPO_ROOT/../../Lody" \
-    "$(dirname "$ANDROID_REPO_ROOT")/Lody"; do
-    if [[ -d "$candidate/apps/cli-rs/crates/lody-mobile-uniffi" ]]; then
-      LODY_REPO="$(cd "$candidate" && pwd)"
-      break
-    fi
-  done
-fi
-
-if [[ -z "$LODY_REPO" || ! -d "$LODY_REPO/apps/cli-rs/crates/lody-mobile-uniffi" ]]; then
-  echo "ERROR: Could not locate Lody/apps/cli-rs/crates/lody-mobile-uniffi." >&2
-  echo "Pass --lody-repo <path-to-Lody> or set LODY_REPO_DIR." >&2
-  exit 1
-fi
-
-CLI_RS_DIR="$LODY_REPO/apps/cli-rs"
-CRATE_DIR="$CLI_RS_DIR/crates/lody-mobile-uniffi"
-CRATE_TARGET_DIR="${CARGO_TARGET_DIR:-$CLI_RS_DIR/target}"
-
-IFS=',' read -r -a REQUESTED_ABIS <<<"$ABIS_RAW"
-
-abi_to_triple() {
-  case "$1" in
-    arm64-v8a) echo "aarch64-linux-android" ;;
-    armeabi-v7a) echo "armv7-linux-androideabi" ;;
-    x86_64) echo "x86_64-linux-android" ;;
-    x86) echo "i686-linux-android" ;;
-    *)
-      echo "ERROR: Unsupported Android ABI '$1' (expected arm64-v8a, armeabi-v7a, x86_64)." >&2
-      exit 2
-      ;;
-  esac
-}
-
 verify_generated_bindings() {
   local kt_file="$1"
   if [[ ! -s "$kt_file" ]]; then
@@ -134,7 +108,8 @@ verify_generated_bindings() {
   fi
   local required_symbols=(
     'class MobileLodyClient'
-    'class MobileClientConfig'
+    'class MobileProductionConfig'
+    'fun `openMobileLodyClientProduction`'
     'sealed class MobileE2eeState'
     'sealed class MobileClientEventKind'
     'class MobileClientException'
@@ -178,6 +153,48 @@ verify_generated_bindings() {
     exit 1
   fi
   echo "==> Verified all ${#required_symbols[@]} UniFFI 0.32.2 Kotlin symbols in $kt_file"
+}
+
+if [[ -n "$VERIFY_BINDINGS_FILE" ]]; then
+  verify_generated_bindings "$VERIFY_BINDINGS_FILE"
+  exit 0
+fi
+
+if [[ -z "$LODY_REPO" ]]; then
+  for candidate in \
+    "$ANDROID_REPO_ROOT/../Lody" \
+    "$ANDROID_REPO_ROOT/../../Lody" \
+    "$(dirname "$ANDROID_REPO_ROOT")/Lody"; do
+    if [[ -d "$candidate/apps/cli-rs/crates/lody-mobile-uniffi" ]]; then
+      LODY_REPO="$(cd "$candidate" && pwd)"
+      break
+    fi
+  done
+fi
+
+if [[ -z "$LODY_REPO" || ! -d "$LODY_REPO/apps/cli-rs/crates/lody-mobile-uniffi" ]]; then
+  echo "ERROR: Could not locate Lody/apps/cli-rs/crates/lody-mobile-uniffi." >&2
+  echo "Pass --lody-repo <path-to-Lody> or set LODY_REPO_DIR." >&2
+  exit 1
+fi
+
+CLI_RS_DIR="$LODY_REPO/apps/cli-rs"
+CRATE_DIR="$CLI_RS_DIR/crates/lody-mobile-uniffi"
+CRATE_TARGET_DIR="${CARGO_TARGET_DIR:-$CLI_RS_DIR/target}"
+
+IFS=',' read -r -a REQUESTED_ABIS <<<"$ABIS_RAW"
+
+abi_to_triple() {
+  case "$1" in
+    arm64-v8a) echo "aarch64-linux-android" ;;
+    armeabi-v7a) echo "armv7-linux-androideabi" ;;
+    x86_64) echo "x86_64-linux-android" ;;
+    x86) echo "i686-linux-android" ;;
+    *)
+      echo "ERROR: Unsupported Android ABI '$1' (expected arm64-v8a, armeabi-v7a, x86_64)." >&2
+      exit 2
+      ;;
+  esac
 }
 
 echo "==> Lody repo:      $LODY_REPO"
