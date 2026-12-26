@@ -26,10 +26,10 @@ object HomeGroupings {
     private const val KEY = "chatGrouping"
     private const val SCOPE = "chatScope"
 
-    /** Defaults to My tasks: a new person starts on their own chats. */
+    /** Defaults to Team tasks so a new workspace shows all team tasks until narrowed. */
     fun loadScope(context: Context): HomeScope {
         val stored = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(SCOPE, null)
-        return HomeScope.entries.firstOrNull { it.key == stored } ?: HomeScope.Mine
+        return HomeScope.entries.firstOrNull { it.key == stored } ?: HomeScope.Team
     }
 
     fun saveScope(context: Context, scope: HomeScope) {

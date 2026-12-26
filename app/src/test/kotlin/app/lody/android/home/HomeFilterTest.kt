@@ -526,4 +526,18 @@ class HomeFilterTest {
         compose.onNodeWithTag("home-machine-option:m-gpu").performClick()
         assertEquals(listOf("m-gpu"), toggled)
     }
+
+    @Test
+    fun homeScopeDefaultsToTeamAndPersistsExplicitChoice() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        context.getSharedPreferences("home", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+
+        assertEquals(HomeScope.Team, HomeGroupings.loadScope(context))
+
+        HomeGroupings.saveScope(context, HomeScope.Mine)
+        assertEquals(HomeScope.Mine, HomeGroupings.loadScope(context))
+
+        HomeGroupings.saveScope(context, HomeScope.Team)
+        assertEquals(HomeScope.Team, HomeGroupings.loadScope(context))
+    }
 }
