@@ -50,9 +50,6 @@ import app.lody.android.runtime.StatusClock
 import app.lody.android.chat.ChatRepository
 import app.lody.android.chat.ChatScreen
 import app.lody.android.create.CreateSessionScreen
-import app.lody.android.navigation.BackGestureContent
-import app.lody.android.navigation.pushTransition
-import app.lody.android.navigation.rememberBackGesture
 import app.lody.android.runtime.CatalogSession
 import app.lody.android.runtime.RuntimeScope
 import app.lody.android.runtime.StatusViewScope
@@ -1106,9 +1103,8 @@ class HomeActivity : ComponentActivity() {
                     }
 
                     val renderChatList: @Composable (HomeListHostMode) -> Unit = { hostMode ->
-                        // Invariant: AdaptiveSplitLayout's sealed RegularColumnPlan ensures sidebar
-                        // is never composed inline and in an overlay simultaneously, so this
-                        // SaveableStateProvider key is always uniquely active.
+                        // One active list per scope: only Home in compact navigation, or a single
+                        // inline / overlay sidebar chosen by RegularColumnPlan on larger screens.
                         screens.SaveableStateProvider("list/${user.id}/${workspace?.id}") {
                             ChatListScreen(
                                 state = homeUiState,
@@ -1466,11 +1462,12 @@ class HomeActivity : ComponentActivity() {
                             creatingSession = activeModal is RegularModal.CreateSession,
                             creatingWorkspace = activeModal is RegularModal.CreateWorkspace,
                         )
-                        // Telegram's back: the system gesture shrinks the page into a card, a swipe anywhere on
-                        // the page drags it; Home stays composed underneath until the page is off screen.
-                        val back = rememberBackGesture(
-                            enabled = route != "home" && !(route == "e2ee-flow" && e2eeFlowBusy),
-                            pages = { CompactSessionRoute.backTarget(route, selectedId)?.let { route to it } },
+                        CompactSessionNavigation(
+                            userId = user.id,
+                            workspace = workspace,
+                            route = route,
+                            selectedId = selectedId,
+                            e2eeFlowBusy = e2eeFlowBusy,
                             onBack = {
                                 val open = selectedId
                                 if (activeE2eeFlow != null) {
@@ -1484,19 +1481,7 @@ class HomeActivity : ComponentActivity() {
                                     activeModal = null
                                 }
                             },
-                        )
-                        BackGestureContent(
-                            route, back, isRoot = { it == "home" }, modifier = Modifier.fillMaxSize(),
-                            transitionSpec = { pushTransition(popping = CompactSessionRoute.isPop(initialState, targetState)) },
-                            label = "session-navigation",
-                        ) { destination ->
-                            val id = destination.takeUnless {
-                                it == CompactSessionRoute.CREATE ||
-                                    it == CompactSessionRoute.CREATE_WORKSPACE ||
-                                    it == CompactSessionRoute.E2EE_FLOW ||
-                                    it == CompactSessionRoute.HOME
-                            }
-                            if (id != null && workspace != null) {
+                            conversation = { id ->
                                 conversationPane(
                                     ConversationSlotArgs(
                                         id = id,
@@ -1504,18 +1489,19 @@ class HomeActivity : ComponentActivity() {
                                         horizontalSides = WindowInsetsSides.Horizontal,
                                     ),
                                 )
-                            } else if (destination == CompactSessionRoute.E2EE_FLOW) {
+                            },
+                            e2eeFlow = {
                                 activeE2eeFlow?.let { renderE2eeFlow(it) { busy -> e2eeFlowBusy = busy } }
-                            } else if (destination == CompactSessionRoute.CREATE && workspace != null) {
-                                // Like web, new session is its own full screen over Home; back returns.
-                                renderCreateSession(workspace)
-                            } else if (destination == CompactSessionRoute.CREATE_WORKSPACE) {
+                            },
+                            createSession = renderCreateSession,
+                            createWorkspace = {
                                 CreateWorkspaceScreen(
                                     userId = user.id,
                                     service = settingsDeps.workspace,
                                     onBack = { activeModal = null },
                                 )
-                            } else {
+                            },
+                            home = {
                                 renderChatList(
                                     HomeListHostMode.Compact(
                                         activeTab = homeTab,
@@ -1524,8 +1510,8 @@ class HomeActivity : ComponentActivity() {
                                         onSettingsPageChange = { compactSettingsPage = it },
                                     ),
                                 )
-                            }
-                        }
+                            },
+                        )
                     }
                     }
                     SnackbarHost(
