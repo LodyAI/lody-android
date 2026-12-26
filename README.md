@@ -81,6 +81,11 @@ The Rust client uses the configured backend tuple and a per-account directory un
 precede encrypted session access. Catalog and session updates arrive as runtime
 events. Outbox creates the session and sends its first turn as separate operations.
 
+After removal and re-admission, select **Reset device** in the revoked workspace
+and confirm. A compatible Rust SDK resets only that workspace after the old
+device's keys have been wiped. Select **Pair device** and approve the new code
+on a current device for the same account. An older SDK requires an app update.
+
 Recovery backup and creating an encrypted workspace are not available on Android yet.
 A vault created by this client holds no workspace keys, so the app hides and refuses
 both. Set up recovery in Lody Desktop or Lody Web, and create encrypted workspaces in

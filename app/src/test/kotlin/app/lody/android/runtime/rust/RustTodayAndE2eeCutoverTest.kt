@@ -10,6 +10,8 @@ import app.lody.android.e2ee.E2eeCreateVaultRequest
 import app.lody.android.e2ee.E2eePendingInvite
 import app.lody.android.e2ee.E2eeSessionStore
 import app.lody.android.e2ee.E2eeWorkspaceStateKind
+import app.lody.android.e2ee.join.E2eeCheckpointReplaceController
+import app.lody.android.e2ee.join.E2eeCheckpointReplaceStep
 import app.lody.android.runtime.RoostPreferences
 import app.lody.android.runtime.RuntimeCommand
 import app.lody.android.runtime.RuntimeErrorCategory
@@ -553,6 +555,52 @@ class RustTodayAndE2eeCutoverTest {
         runtime.stop()
     }
 
+    @Test
+    fun revokedStartupRetainsGatewayAndRequiresDurableResetReceipt() = runTest {
+        val pins = WorkspaceModePins(File(tmp.root, "pins-reset.json"))
+        val genesis = "aa".repeat(32)
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, genesis)
+        val store = E2eeSessionStore(pins)
+        val revoked = JSONObject().put("workspaceId", "ws-enc").put("genesisHash", genesis)
+            .put("phase", "revoked").put("wipeReason", "member_removed")
+            .put("pendingWipe", false).put("revoked", true).put("persistedRevision", 8)
+        val native = FakeFullRustNativeClient().apply { revokedState = revoked }
+        val runtime = RustCloudRuntime(
+            scope = RuntimeScope("acct-1", "ws-enc"),
+            rustDataDir = tmp.newFolder(),
+            workspaceModePins = pins,
+            e2eeStore = store,
+            kekCustody = AndroidKeystoreKekCustody(
+                storageDir = tmp.newFolder(), storageSuffix = "", isUserUnlocked = { true },
+                keyBackend = InMemoryKeyBackend(),
+            ),
+            passkeyBridge = null, activityTracker = null, authTokenProvider = { "tok" },
+            clientFactory = NativeLodyClientFactory { native },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        runtime.start()
+        val controller = E2eeCheckpointReplaceController(store, "ws-enc")
+        controller.replaceCheckpoint()
+        assertEquals(E2eeCheckpointReplaceStep.Failed("revoked_reset_unsupported"), controller.step.value)
+        assertEquals("member_removed", store.state("ws-enc")?.reason)
+        revoked.put("supportsRevokedReset", true)
+        controller.resetToConfirm()
+        controller.replaceCheckpoint()
+        assertEquals(E2eeCheckpointReplaceStep.Failed("invalid_reply"), controller.step.value)
+        assertEquals(E2eeWorkspaceStateKind.REVOKED, store.state("ws-enc")?.kind)
+        native.resetReply = JSONObject().put("identityReset", true).put(
+            "state", JSONObject(revoked.toString()).put("phase", "locked").put("revoked", false)
+                .put("persistedRevision", 9).put("wipeReason", JSONObject.NULL),
+        )
+        controller.resetToConfirm()
+        controller.replaceCheckpoint()
+        assertEquals(E2eeCheckpointReplaceStep.Replaced, controller.step.value)
+        assertEquals(E2eeWorkspaceStateKind.LOCKED, store.state("ws-enc")?.kind)
+        assertFalse(store.isReady("ws-enc"))
+        assertEquals("PAIR-1234", runtime.startPairing("ws-enc").code)
+        runtime.stop()
+    }
+
     private class FakeFullRustNativeClient(
         private val extraRows: List<MobileTodayRow> = emptyList(),
     ) : NativeLodyClient {
@@ -704,12 +752,22 @@ class RustTodayAndE2eeCutoverTest {
             }
         }
 
+        var revokedState: JSONObject? = null
+        var resetReply: JSONObject? = null
+
         override fun executeJson(commandJson: String): String {
             val cmd = JSONObject(commandJson).getJSONObject("command")
             val action = cmd.getString("action")
             seenE2eeActions.add(action)
             seenE2eePayloads.add(action to (cmd.optJSONObject("payload") ?: JSONObject()))
+            if (action == "unlock" && revokedState != null) throw MobileClientException("forbidden", "pending_wipe:member_removed")
             val data = when (action) {
+                "reset_revoked_identity" -> {
+                    val payload = cmd.getJSONObject("payload")
+                    check(payload.getBoolean("confirm") && payload.getLong("expectedRevision") == 8L)
+                    check(payload.getString("genesisHash") == revokedState?.getString("genesisHash"))
+                    resetReply ?: JSONObject()
+                }
                 "create_group" -> JSONObject().put("genesisHash", "aa".repeat(32)).put("epoch", 0)
                 "pair_approve" -> JSONObject().put("approvedDeviceId", "dev-2")
                 "pair_list_pending" -> JSONObject().put("pending", pairListPendingJson ?: JSONArray())
@@ -721,7 +779,7 @@ class RustTodayAndE2eeCutoverTest {
                 "security_code" -> JSONObject().put("comparison", JSONObject().put("kind", "match").put("version", 7))
                 "sync_ledger" -> JSONObject().put("workspaceId", "ws-enc").put("genesisHash", "aa".repeat(32))
                     .put("state", JSONObject().put("workspaceId", "ws-enc").put("phase", "unlocked"))
-                "get_state", "pair_complete", "unlock" -> JSONObject()
+                "get_state", "pair_complete", "unlock" -> revokedState ?: JSONObject()
                     .put("workspaceId", "ws-enc")
                     .put("phase", "unlocked")
                     .put("initialized", true)
