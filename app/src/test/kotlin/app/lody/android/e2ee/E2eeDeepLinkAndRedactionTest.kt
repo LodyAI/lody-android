@@ -8,6 +8,9 @@ import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.pairing.CrockfordBase32
 import app.lody.android.e2ee.pairing.E2eePairingLinks
 import app.lody.android.e2ee.pairing.QrCodeMatrix
+import app.lody.android.e2ee.pairing.QrScanPurpose
+import app.lody.android.e2ee.settings.SafetyNumberComparison
+import app.lody.android.e2ee.settings.SafetyNumberFormatter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -151,6 +154,20 @@ class E2eeDeepLinkAndRedactionTest {
     @Test
     fun qrCodeMatrixEncodesAndDecodesPairingUriRoundTrip() {
         val uri = E2eePairingLinks.buildPairingUri(sampleCode)
+        val decoded = qrRoundTrip(uri)
+        assertEquals(uri, decoded)
+        assertEquals(sampleCode, QrScanPurpose.Pairing.codeFrom(decoded))
+    }
+
+    @Test
+    fun safetyNumberQrRoundTripPreservesLedgerForVerification() {
+        val ledger = "lody-ledger:1:42:${"af".repeat(32)}:${"fe".repeat(32)}"
+        val scanned = requireNotNull(QrScanPurpose.SafetyNumber.codeFrom(qrRoundTrip(ledger)))
+        val match = SafetyNumberFormatter.compare(ledger, scanned) as SafetyNumberComparison.Match
+        assertTrue(match.scannedCode == ledger)
+    }
+
+    private fun qrRoundTrip(uri: String): String? {
         val matrix = QrCodeMatrix.encode(uri, margin = 4)
         assertNotNull(matrix)
         val side = matrix!!.size
@@ -168,10 +185,7 @@ class E2eeDeepLinkAndRedactionTest {
                 }
             }
         }
-        val decoded = QrCodeMatrix.decodeFromLuminance(luminance, width, height)
-        assertEquals(uri, decoded)
-        val parsed = E2eePairingLinks.parseQrOrManualInput(decoded)
-        assertEquals(sampleCode, parsed?.code)
+        return QrCodeMatrix.decodeFromLuminance(luminance, width, height)
     }
 
     @Test

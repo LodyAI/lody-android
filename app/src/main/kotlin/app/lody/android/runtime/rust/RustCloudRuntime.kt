@@ -1412,13 +1412,8 @@ internal class RustCloudRuntime internal constructor(
             deviceId?.takeIf { it.isNotBlank() }?.let { put("deviceId", it) }
         }
         val data = executeE2eeAction("security_code", workspaceId, payload)
-        val comparison = data.optJSONObject("comparison")
-        val verified = when {
-            comparison != null && comparison.has("matches") -> comparison.optBoolean("matches", false)
-            comparison != null && comparison.has("verified") -> comparison.optBoolean("verified", false)
-            data.has("verified") -> data.optBoolean("verified", false)
-            else -> false
-        }
+        // Older verified prefixes and newer checkpoints are not exact matches.
+        val verified = data.optJSONObject("comparison")?.optString("kind") == "match"
         if (verified) {
             recordSecurityEvent(workspaceId, "safety_verified", "Safety code verified")
         }

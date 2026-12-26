@@ -65,6 +65,8 @@ import app.lody.android.e2ee.E2eeMembersSecurityState
 import app.lody.android.e2ee.E2eePendingJoinRequest
 import app.lody.android.e2ee.E2eeRotationState
 import app.lody.android.e2ee.E2eeSessionStore
+import app.lody.android.e2ee.pairing.E2eeQrScannerView
+import app.lody.android.e2ee.pairing.QrScanPurpose
 import app.lody.android.e2ee.recovery.RecoverySegmentedStrip
 import app.lody.android.runtime.rust.RecoveryBackupSupport
 import kotlinx.coroutines.launch
@@ -385,7 +387,7 @@ internal fun SecuritySettingsScreen(
             onDismiss = { showCompareSheet = false },
             onMarkVerified = { entered ->
                 showCompareSheet = false
-                tasks.launch { stateHolder.markSafetyNumberVerified(entered, wsState?.safetyNumber) }
+                tasks.launch { stateHolder.markSafetyNumberVerified(entered) }
             },
         )
     }
@@ -438,7 +440,7 @@ internal fun SecuritySettingsScreen(
                 color = colors.textPrimary,
             )
             request.safetyNumber?.let { sn ->
-                SafetyNumberGridCard(sn)
+                SafetyNumberGridCard(SafetyNumberFormatter.group(sn.filter { it.isLetterOrDigit() }))
             }
             if (approve) {
                 Row(
@@ -575,6 +577,7 @@ private fun SafetyNumberSection(
     onCompare: () -> Unit,
 ) {
     val colors = LodyTheme.colors
+    val rows = remember(safetyNumber) { SafetyNumberFormatter.formatGroupedRows(safetyNumber) }
     Column(
         Modifier.padding(horizontal = LodyLayout.screenPaddingX),
         verticalArrangement = Arrangement.spacedBy(LodyLayout.stackGap),
@@ -586,7 +589,7 @@ private fun SafetyNumberSection(
                 else R.string.e2ee_security_safety_footer,
             ),
         ) {
-            if (safetyNumber.isNullOrBlank()) {
+            if (rows.isEmpty()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md)) {
                     Text(
                         stringResource(R.string.e2ee_security_safety_unavailable),
@@ -595,7 +598,7 @@ private fun SafetyNumberSection(
                     )
                 }
             } else {
-                SafetyNumberGridCard(safetyNumber)
+                SafetyNumberGridCard(rows)
                 LodyFormDivider()
                 LodyFormActionRow(
                     title = stringResource(R.string.e2ee_security_safety_compare_action),
@@ -607,7 +610,7 @@ private fun SafetyNumberSection(
                 LodyFormActionRow(
                     title = stringResource(R.string.e2ee_copy),
                     icon = LodyIcons.Copy,
-                    onClick = { onCopy(SafetyNumberFormatter.formatGroupedString(safetyNumber)) },
+                    onClick = { onCopy(SafetyNumberFormatter.formatGroupedString(rows)) },
                 )
             }
         }
@@ -615,9 +618,8 @@ private fun SafetyNumberSection(
 }
 
 @Composable
-internal fun SafetyNumberGridCard(safetyNumber: String) {
+private fun SafetyNumberGridCard(rows: List<List<String>>) {
     val colors = LodyTheme.colors
-    val rows = remember(safetyNumber) { SafetyNumberFormatter.formatGroupedRows(safetyNumber) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -649,7 +651,7 @@ private fun SafetyNumberCompareSheet(
     onMarkVerified: (String) -> Unit,
 ) {
     var peerInput by remember { mutableStateOf("") }
-    val qrScanner = rememberQrScanLauncher { scanned -> peerInput = scanned }
+    var scanning by remember { mutableStateOf(false) }
     val comparison = remember(localSafetyNumber, peerInput) {
         SafetyNumberFormatter.compare(localSafetyNumber, peerInput)
     }
@@ -660,32 +662,48 @@ private fun SafetyNumberCompareSheet(
         onDismiss = onDismiss,
         dismissEnabled = !busy,
     ) {
-        if (!localSafetyNumber.isNullOrBlank()) {
+        if (scanning) {
+            E2eeQrScannerView(
+                purpose = QrScanPurpose.SafetyNumber,
+                enabled = !busy,
+                onCodeScanned = {
+                    peerInput = it
+                    scanning = false
+                },
+                onFallbackToManual = { scanning = false },
+            )
+            LodyGlassCapsuleButton(
+                text = stringResource(R.string.e2ee_pairing_enter_manually),
+                onClick = { scanning = false },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            return@LodyGlassFormSheet
+        }
+        val rows = remember(localSafetyNumber) { SafetyNumberFormatter.formatGroupedRows(localSafetyNumber) }
+        if (rows.isNotEmpty()) {
             LodyFormSection(header = stringResource(R.string.e2ee_security_safety_yours)) {
-                SafetyNumberGridCard(localSafetyNumber)
+                SafetyNumberGridCard(rows)
             }
         }
         LodyFormSection(header = stringResource(R.string.e2ee_security_safety_peer)) {
             LodyFormTextField(
                 value = peerInput,
-                onValueChange = { peerInput = it.take(256) },
+                onValueChange = { peerInput = it },
                 placeholder = stringResource(R.string.e2ee_security_safety_input_placeholder),
                 enabled = !busy,
-                autoFocus = true,
+                autoFocus = peerInput.isEmpty(),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = {
-                    if (comparison is SafetyNumberComparison.Match) onMarkVerified(peerInput)
+                    if (!busy && comparison is SafetyNumberComparison.Match) onMarkVerified(peerInput)
                 }),
             )
-            if (qrScanner.available) {
-                LodyFormDivider()
-                LodyFormActionRow(
-                    title = stringResource(R.string.e2ee_scan_qr_action),
-                    icon = LodyIcons.Maximize,
-                    enabled = !busy,
-                    onClick = { qrScanner.launch() },
-                )
-            }
+            LodyFormDivider()
+            LodyFormActionRow(
+                title = stringResource(R.string.e2ee_scan_qr_action),
+                icon = LodyIcons.Maximize,
+                enabled = !busy,
+                onClick = { scanning = true },
+            )
         }
 
         when (comparison) {
@@ -701,7 +719,7 @@ private fun SafetyNumberCompareSheet(
                     color = LodyTheme.colors.textSecondary,
                 )
             }
-            SafetyNumberComparison.Match -> {
+            is SafetyNumberComparison.Match -> {
                 LodyFormNotice(
                     lines = listOf(stringResource(R.string.e2ee_security_safety_match)),
                     tone = LodyNoticeTone.Warning,

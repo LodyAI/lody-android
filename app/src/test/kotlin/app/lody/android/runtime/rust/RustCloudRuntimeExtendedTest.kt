@@ -15,6 +15,8 @@ import app.lody.android.e2ee.join.E2eeInviteLinks
 import app.lody.android.e2ee.settings.E2eeMachineSharingPolicyUpdate
 import app.lody.android.e2ee.settings.MachineSharingAccessMode
 import app.lody.android.e2ee.settings.MachineSharingRule
+import app.lody.android.e2ee.settings.SafetyNumberFormatter
+import app.lody.android.e2ee.settings.SecuritySettingsStateHolder
 import app.lody.android.runtime.RuntimeScope
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -162,7 +164,35 @@ class RustCloudRuntimeExtendedTest {
 
         assertEquals(1, runtime.listPendingInvites("ws-enc").size)
         runtime.revokeInvite("ws-enc", "tok-9")
-        assertTrue(runtime.verifySafetyNumber("ws-enc", null, "dev-1", "a".repeat(64)))
+        val digest = "ad".repeat(32)
+        val ledger = "lody-ledger:1:7:${"bc".repeat(32)}:$digest"
+        fakeNative.securityCode = ledger
+        val local = requireNotNull(runtime.syncWorkspaceState("ws-enc").safetyNumber)
+        val holder = SecuritySettingsStateHolder(e2eeStore, "ws-enc") { runtime }
+        val rows = SafetyNumberFormatter.formatGroupedRows(local)
+        holder.markSafetyNumberVerified(SafetyNumberFormatter.formatGroupedString(rows))
+        assertTrue(holder.safetyNumberVerified)
+        assertTrue(fakeNative.seenPayloads.last().second.optString("scannedCode") == digest)
+        holder.markSafetyNumberVerified(ledger)
+        assertTrue(holder.safetyNumberVerified)
+        assertTrue(fakeNative.seenPayloads.last().second.optString("scannedCode") == ledger)
+
+        fakeNative.securityCode = ledger.replace(":7:", ":8:")
+        runtime.syncWorkspaceState("ws-enc")
+        assertFalse(holder.safetyNumberVerified)
+        fakeNative.securityCode = ledger
+        runtime.syncWorkspaceState("ws-enc")
+
+        val beforeMismatch = fakeNative.seenPayloads.size
+        holder.markSafetyNumberVerified(ledger.replace(":7:", ":8:"))
+        assertFalse(holder.safetyNumberVerified)
+        assertEquals(beforeMismatch, fakeNative.seenPayloads.size)
+        for (kind in listOf("theirs-older", "theirs-newer", "mismatch", "unknown")) {
+            fakeNative.comparison = JSONObject().put("kind", kind).put("prefixConfirmed", true)
+            holder.markSafetyNumberVerified(digest)
+            assertFalse(holder.safetyNumberVerified)
+            assertEquals("safety_number_mismatch", holder.errorCode)
+        }
 
         // Locked Rust SDK without request-bound offers/pendingApprovals fails explicitly (never fabricates fingerprint).
         var offerPreviewUnavailable = false
@@ -471,6 +501,8 @@ class RustCloudRuntimeExtendedTest {
     private class FakeExtendedNativeClient(
         private val failOnAction: String? = null,
     ) : NativeLodyClient {
+        var securityCode: String? = null
+        var comparison = JSONObject().put("kind", "match").put("version", 7)
         var offersJson: JSONArray? = null
         var activeDevicesJson: JSONArray? = null
         val seenActions = mutableListOf<String>()
@@ -528,6 +560,7 @@ class RustCloudRuntimeExtendedTest {
                     .put("version", 4)
                     .put("defaultAccess", "private")
                     .apply {
+                        securityCode?.let { put("securityCode", JSONObject().put("payload", it)) }
                         offersJson?.let { put("offers", it) }
                         activeDevicesJson?.let { put("activeDevices", it) }
                     }
@@ -545,10 +578,7 @@ class RustCloudRuntimeExtendedTest {
                     .put("signatureB64", "sig-1")
                     .put("expiresAtMs", 9_999L)
                 "rotate_epoch" -> JSONObject().put("epoch", 2)
-                "security_code" -> JSONObject().put(
-                    "comparison",
-                    JSONObject().put("matches", true),
-                )
+                "security_code" -> JSONObject().put("comparison", comparison)
                 "pair_approve" -> JSONObject()
                     .put("approvedDeviceId", "dev-9")
                     .put("name", "Mac")

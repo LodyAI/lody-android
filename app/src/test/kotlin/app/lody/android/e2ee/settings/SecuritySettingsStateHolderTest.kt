@@ -49,18 +49,47 @@ class SecuritySettingsStateHolderTest {
             SafetyNumberComparison.Incomplete(8, 64),
             SafetyNumberFormatter.compare(code64, "1234 5678"),
         )
-        assertEquals(
-            SafetyNumberComparison.Match,
-            SafetyNumberFormatter.compare(code64, "lody://verify?safetyNumber=$code64"),
-        )
-        assertEquals(
-            SafetyNumberComparison.Match,
-            SafetyNumberFormatter.compare(code64, """{"safetyNumber":"${code64.uppercase()}"}"""),
-        )
+        assertTrue(SafetyNumberFormatter.compare(code64, "lody://verify?safetyNumber=$code64") is SafetyNumberComparison.Match)
+        assertTrue(SafetyNumberFormatter.compare(code64, """{"safetyNumber":"${code64.uppercase()}"}""") is SafetyNumberComparison.Match)
         assertEquals(
             SafetyNumberComparison.Mismatch,
             SafetyNumberFormatter.compare(code64, "0".repeat(64)),
         )
+    }
+
+    @Test
+    fun ledgerDisplaysAndCopiesOnlyDigestButFullQrMustMatchEveryField() {
+        val head = "ab".repeat(32)
+        val digest = "0123456789abcdef".repeat(4)
+        val ledger = "lody-ledger:1:7:$head:$digest"
+        val rows = SafetyNumberFormatter.formatGroupedRows(ledger)
+        assertEquals(4, rows.size)
+        assertTrue(rows.all { it.size == 4 && it.all { group -> group.length == 4 } })
+        assertTrue(rows.flatten().joinToString("") == digest.uppercase())
+        val copied = SafetyNumberFormatter.formatGroupedString(rows)
+        val pasted = SafetyNumberFormatter.compare(ledger, copied) as SafetyNumberComparison.Match
+        assertTrue(pasted.scannedCode == digest)
+        assertFalse(pasted.toString().contains(digest))
+
+        for (input in listOf(ledger, """{"code":"$ledger"}""", "lody://verify?code=$ledger")) {
+            val match = SafetyNumberFormatter.compare(ledger, input) as SafetyNumberComparison.Match
+            assertTrue(match.scannedCode == ledger)
+            assertFalse(match.toString().contains(ledger))
+        }
+        for (input in listOf(
+            ledger.replace(":7:", ":6:"),
+            ledger.replace(":7:", ":8:"),
+            ledger.replace(head, "cd".repeat(32)),
+            ledger.replace(digest, "ff".repeat(32)),
+            ledger.replace(":1:", ":2:"),
+            ledger.replace(head, ""),
+            ledger.filter { it.isLetterOrDigit() },
+            "z".repeat(64),
+        )) {
+            assertEquals(SafetyNumberComparison.Mismatch, SafetyNumberFormatter.compare(ledger, input))
+        }
+        assertEquals(SafetyNumberComparison.Mismatch, SafetyNumberFormatter.compare(digest, ledger))
+        assertTrue(SafetyNumberFormatter.formatGroupedRows(ledger.dropLast(1)).isEmpty())
     }
 
     @Test
@@ -200,7 +229,7 @@ class SecuritySettingsStateHolderTest {
         assertEquals(listOf(Triple(pending.requestId, true, true)), gateway.decidedApprovals)
 
         // Safety number verification.
-        holder.markSafetyNumberVerified(localSafety, localSafety)
+        holder.markSafetyNumberVerified(localSafety)
         assertTrue(holder.safetyNumberVerified)
 
         // Manual epoch rotation.

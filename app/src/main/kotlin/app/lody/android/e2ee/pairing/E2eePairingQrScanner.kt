@@ -68,12 +68,20 @@ internal enum class QrScannerAvailability {
     Unavailable,
 }
 
-/**
- * CameraX live preview + QR code analyzer for E2EE device pairing.
- * Smoothly degrades to manual pairing code entry when camera permission is denied or hardware is unavailable.
- */
+internal enum class QrScanPurpose {
+    Pairing,
+    SafetyNumber;
+
+    fun codeFrom(decoded: String?): String? = when (this) {
+        Pairing -> E2eePairingLinks.parseQrOrManualInput(decoded)?.code
+        // Keep the entire ledger payload for the comparison sheet and Rust.
+        SafetyNumber -> decoded?.takeIf { it.isNotBlank() }
+    }
+}
+
 @Composable
-internal fun E2eePairingQrScannerView(
+internal fun E2eeQrScannerView(
+    purpose: QrScanPurpose,
     enabled: Boolean,
     onCodeScanned: (String) -> Unit,
     onFallbackToManual: () -> Unit,
@@ -123,6 +131,15 @@ internal fun E2eePairingQrScannerView(
         else -> QrScannerAvailability.NeedsPermission
     }
 
+    val pairing = purpose == QrScanPurpose.Pairing
+    // The comparison sheet already has a manual entry action while requesting permission.
+    if (!pairing && availability != QrScannerAvailability.Active) {
+        if (availability == QrScannerAvailability.Unavailable) {
+            LaunchedEffect(Unit) { latestOnManual() }
+        }
+        return
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(LodySpacing.md),
@@ -142,7 +159,7 @@ internal fun E2eePairingQrScannerView(
                     if (enabled) consumed.set(false)
                 }
 
-                DisposableEffect(lifecycleOwner, previewView, enabled) {
+                DisposableEffect(lifecycleOwner, previewView, enabled, purpose) {
                     if (!enabled) {
                         return@DisposableEffect onDispose {}
                     }
@@ -171,12 +188,12 @@ internal fun E2eePairingQrScannerView(
                                             try {
                                                 if (!disposed.get() && enabled && !consumed.get()) {
                                                     val decoded = decodeImageProxyQr(image)
-                                                    val parsed = E2eePairingLinks.parseQrOrManualInput(decoded)
+                                                    val parsed = purpose.codeFrom(decoded)
                                                     if (parsed != null && consumed.compareAndSet(false, true)) {
                                                         mainExecutor.execute {
                                                             if (!disposed.get()) {
                                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                latestOnCode(parsed.code)
+                                                                latestOnCode(parsed)
                                                             }
                                                         }
                                                     }
@@ -284,7 +301,7 @@ internal fun E2eePairingQrScannerView(
                 }
 
                 Text(
-                    text = stringResource(R.string.e2ee_pairing_scan_hint),
+                    text = stringResource(if (pairing) R.string.e2ee_pairing_scan_hint else R.string.e2ee_scan_qr_action),
                     style = LodyTheme.typography.footnote,
                     color = colors.textSecondary,
                     textAlign = TextAlign.Center,

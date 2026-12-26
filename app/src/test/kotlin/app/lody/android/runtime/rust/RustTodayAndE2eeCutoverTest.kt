@@ -472,7 +472,7 @@ class RustTodayAndE2eeCutoverTest {
         runtime.revokeDevice("ws-enc", "dev-2")
         runtime.removeSecurityMember("ws-enc", "m1")
         runtime.rewrapKek("ws-enc", "kek-v2")
-        assertTrue(e2eeStore.extendedGateway.verifySafetyNumber("ws-enc", null, "dev-1", "code"))
+        assertTrue(e2eeStore.extendedGateway.verifySafetyNumber("ws-enc", null, "dev-1", "a".repeat(64)))
 
         // Vault create (password) -> add passkey slot -> remove passkey slot -> vault unlock (password, passkey, file)
         val pw = charArrayOf('s', 't', 'r', 'o', 'n', 'g', '!', '9', '9')
@@ -718,7 +718,7 @@ class RustTodayAndE2eeCutoverTest {
                 "rotate_epoch" -> JSONObject().put("epoch", 3)
                 "resume_pending_rotations" -> JSONObject().put("completedEpochs", JSONArray().put(3))
                 "vault_create" -> JSONObject().put("vaultId", "vault-1").put("recoveryFileB64", "AQIDBA==")
-                "security_code" -> JSONObject().put("comparison", JSONObject().put("matches", true))
+                "security_code" -> JSONObject().put("comparison", JSONObject().put("kind", "match").put("version", 7))
                 "sync_ledger" -> JSONObject().put("workspaceId", "ws-enc").put("genesisHash", "aa".repeat(32))
                     .put("state", JSONObject().put("workspaceId", "ws-enc").put("phase", "unlocked"))
                 "get_state", "pair_complete", "unlock" -> JSONObject()

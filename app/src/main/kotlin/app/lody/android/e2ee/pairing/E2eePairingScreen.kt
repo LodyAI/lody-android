@@ -551,7 +551,8 @@ private fun ApproverPairingContent(
             }
 
             if (entryMode == ApproverEntryMode.ScanQr) {
-                E2eePairingQrScannerView(
+                E2eeQrScannerView(
+                    purpose = QrScanPurpose.Pairing,
                     enabled = true,
                     onCodeScanned = { scannedCode ->
                         controller.updateCodeInput(CrockfordBase32.formatGrouped(scannedCode))

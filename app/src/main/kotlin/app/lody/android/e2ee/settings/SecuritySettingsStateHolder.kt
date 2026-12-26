@@ -17,53 +17,52 @@ import org.json.JSONObject
 internal sealed interface SafetyNumberComparison {
     data object Empty : SafetyNumberComparison
     data class Incomplete(val enteredLength: Int, val expectedLength: Int) : SafetyNumberComparison
-    data object Match : SafetyNumberComparison
+    class Match(val scannedCode: String) : SafetyNumberComparison
     data object Mismatch : SafetyNumberComparison
 }
 
-/**
- * Formats and compares 64-character E2EE safety numbers in 4-character monospace groups.
- */
 internal object SafetyNumberFormatter {
-    const val GROUP_SIZE = 4
-    const val GROUPS_PER_ROW = 4
+    private const val DIGEST_LENGTH = 64
+    private val ledger = Regex("lody-ledger:1:([0-9]+):([0-9a-f]{64}):([0-9a-f]{64})")
 
-    fun normalize(raw: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return ""
-        val extracted = extractFromQrOrUri(trimmed) ?: trimmed
-        return buildString(extracted.length) {
-            for (ch in extracted) {
-                if (ch.isLetterOrDigit()) {
-                    append(ch.uppercaseChar())
-                }
-            }
+    // Only the state digest is displayed. A scanned ledger also commits to a version and head.
+    private class Code(val digest: String, val version: ULong? = null, val head: String? = null)
+
+    private fun parse(raw: String): Code? {
+        val text = raw.trim().lowercase()
+        ledger.matchEntire(text)?.let {
+            val (version, head, digest) = it.destructured
+            return Code(digest, version.toULongOrNull() ?: return null, head)
         }
+        val hex = text.filterNot { it.isWhitespace() || it == '-' }
+        if (hex.length > DIGEST_LENGTH || hex.any { it !in '0'..'9' && it !in 'a'..'f' }) return null
+        return Code(hex)
     }
 
-    fun formatGroupedRows(raw: String): List<List<String>> {
-        val clean = normalize(raw)
-        if (clean.isEmpty()) return emptyList()
-        val groups = clean.chunked(GROUP_SIZE)
-        return groups.chunked(GROUPS_PER_ROW)
-    }
+    private fun digest(raw: String?): String? =
+        raw?.let(::parse)?.digest?.takeIf { it.length == DIGEST_LENGTH }
 
-    fun formatGroupedString(raw: String): String =
-        formatGroupedRows(raw).joinToString("\n") { row -> row.joinToString("  ") }
+    fun group(code: String): List<List<String>> = code.uppercase().chunked(4).chunked(4)
+
+    fun formatGroupedRows(raw: String?): List<List<String>> = group(digest(raw).orEmpty())
+
+    fun formatGroupedString(rows: List<List<String>>): String =
+        rows.joinToString("\n") { row -> row.joinToString("  ") }
 
     fun compare(localSafetyNumber: String?, peerInput: String): SafetyNumberComparison {
-        val local = normalize(localSafetyNumber.orEmpty())
-        val peer = normalize(peerInput)
-        if (peer.isEmpty()) return SafetyNumberComparison.Empty
-        if (local.isEmpty()) return SafetyNumberComparison.Mismatch
-        if (peer.length < local.length) {
-            return SafetyNumberComparison.Incomplete(peer.length, local.length)
+        val input = peerInput.trim()
+        if (input.isEmpty()) return SafetyNumberComparison.Empty
+        val local = localSafetyNumber?.let(::parse) ?: return SafetyNumberComparison.Mismatch
+        if (local.digest.length != DIGEST_LENGTH) return SafetyNumberComparison.Mismatch
+        val scanned = extractFromQrOrUri(input)?.trim() ?: input
+        val peer = parse(scanned) ?: return SafetyNumberComparison.Mismatch
+        if (peer.digest.length < DIGEST_LENGTH) {
+            return SafetyNumberComparison.Incomplete(peer.digest.length, DIGEST_LENGTH)
         }
-        return if (local.equals(peer, ignoreCase = true)) {
-            SafetyNumberComparison.Match
-        } else {
-            SafetyNumberComparison.Mismatch
-        }
+        if (peer.digest != local.digest) return SafetyNumberComparison.Mismatch
+        if (peer.version == null) return SafetyNumberComparison.Match(peer.digest)
+        if (peer.version != local.version || peer.head != local.head) return SafetyNumberComparison.Mismatch
+        return SafetyNumberComparison.Match(scanned)
     }
 
     private fun extractFromQrOrUri(raw: String): String? {
@@ -132,8 +131,9 @@ internal class SecuritySettingsStateHolder(
         private set
     var createdInvite by mutableStateOf<E2eeCreatedInvite?>(null)
         private set
-    var safetyNumberVerified by mutableStateOf(false)
-        private set
+    private var verifiedSafetyNumber by mutableStateOf<String?>(null)
+    val safetyNumberVerified: Boolean
+        get() = verifiedSafetyNumber != null && verifiedSafetyNumber == store.state(workspaceId)?.safetyNumber
     var actionBusy by mutableStateOf(false)
         private set
     var errorCode by mutableStateOf<String?>(null)
@@ -312,8 +312,11 @@ internal class SecuritySettingsStateHolder(
         }
     }
 
-    suspend fun markSafetyNumberVerified(peerInput: String, localSafetyNumber: String?) {
-        if (SafetyNumberFormatter.compare(localSafetyNumber, peerInput) !is SafetyNumberComparison.Match) {
+    suspend fun markSafetyNumberVerified(peerInput: String) {
+        verifiedSafetyNumber = null
+        val state = store.state(workspaceId)
+        val comparison = SafetyNumberFormatter.compare(state?.safetyNumber, peerInput)
+        if (comparison !is SafetyNumberComparison.Match) {
             errorCode = "safety_number_mismatch"
             return
         }
@@ -328,12 +331,14 @@ internal class SecuritySettingsStateHolder(
             val verified = ext.verifySafetyNumber(
                 workspaceId = workspaceId,
                 peerId = null,
-                deviceId = store.state(workspaceId)?.deviceId,
-                safetyNumber = SafetyNumberFormatter.normalize(peerInput),
+                deviceId = state?.deviceId,
+                safetyNumber = comparison.scannedCode,
             )
-            safetyNumberVerified = verified
-            if (verified) {
+            if (verified && state?.safetyNumber == store.state(workspaceId)?.safetyNumber) {
+                verifiedSafetyNumber = state?.safetyNumber
                 statusNotice = SecuritySettingsNotice.SAFETY_VERIFIED
+            } else {
+                errorCode = "safety_number_mismatch"
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

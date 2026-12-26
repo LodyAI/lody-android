@@ -282,6 +282,7 @@ internal fun e2eeErrorMessage(code: String?): String {
         "e2ee_pairing_preview_unavailable" -> stringResource(R.string.e2ee_pairing_preview_unavailable)
         "recovery_file_export_unavailable" -> stringResource(R.string.e2ee_recovery_file_export_unavailable)
         "recovery_file_export_failed" -> stringResource(R.string.e2ee_recovery_file_export_failed)
+        "safety_number_mismatch" -> stringResource(R.string.e2ee_security_safety_mismatch)
         "safety_number_not_verified" -> stringResource(R.string.e2ee_pairing_confirm_safety_match)
         "free_workspace_limit_reached" -> stringResource(R.string.workspace_create_free_limit_generic)
         "e2ee_passkey_cancelled" -> stringResource(R.string.e2ee_recovery_passkey_cancelled)

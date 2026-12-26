@@ -2046,7 +2046,7 @@
     <string name="e2ee_security_rotate_epoch_title">Rotate encryption keys?</string>
     <string name="e2ee_security_rotate_epoch_message">Issues new encryption keys to all active devices in this workspace.</string>
     <string name="e2ee_security_rotate_epoch_confirm">Rotate Keys</string>
-    <string name="e2ee_security_safety_number_header">64-Digit Safety Number</string>
+    <string name="e2ee_security_safety_number_header">64-Character Safety Number</string>
     <string name="e2ee_security_safety_unavailable">Safety number unavailable until workspace keys are ready.</string>
     <string name="e2ee_security_safety_footer">Compare this 64-character safety number with your other devices or teammates.</string>
     <string name="e2ee_security_safety_verified_footer">Safety number verified.</string>
