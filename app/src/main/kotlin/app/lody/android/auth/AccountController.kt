@@ -110,6 +110,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
             if (userId == null) return@collectLatest
             val token = credential ?: return@collectLatest
             var reconnectMs = 1000L
+            var refreshPending = false
             changes(token)
                 .onEach { reconnectMs = 1000L }
                 .retryWhen { cause, _ ->
@@ -119,13 +120,19 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
                     true
                 }
                 .catch { cause ->
-                    // Convex has no native library for 32-bit x86. Refresh once per
-                    // foreground session there without crashing or starting a timer.
+                    // Convex has no native library for 32-bit x86.
                     if (cause !is LinkageError) throw cause
-                    emit(Unit)
                 }
+                // The socket may never deliver its initial result. Read once per verified
+                // foreground session, outside retryWhen so reconnects don't poll the list.
+                .onStart { emit(Unit) }
+                .onEach { refreshPending = true }
                 .conflate()
                 .collect {
+                    // The first read also covers any initial results already queued.
+                    // A signal arriving during the read still schedules another pass.
+                    if (!refreshPending) return@collect
+                    refreshPending = false
                     // Retry only a failed invalidation. No timer runs while synchronized.
                     for (attempt in 0..3) {
                         if (attempt > 0) delay(1000L shl (attempt - 1))
