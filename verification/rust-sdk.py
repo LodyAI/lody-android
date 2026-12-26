@@ -1,8 +1,10 @@
 """Exercise SDK and default packaging in the same checkout without cleaning."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +31,43 @@ def check_package(path, enabled):
             raise RuntimeError(f"Unexpected Kotlin bindings in {path}: {found}")
 
 
+def verify_switch(first, second):
+    """Exercise both first switches with real Kotlin incremental state, without a clean."""
+    binding = Path("uniffi/lody_mobile_uniffi/lody_mobile_uniffi.kt")
+    if (first / binding).read_bytes() == (second / binding).read_bytes():
+        raise ValueError("Use two unpacked SDKs with different UniFFI bindings")
+
+    task = ":app:compileDebugKotlin"
+
+    def compile_sdk(sdk, *args):
+        result = subprocess.run(
+            ["./gradlew", "--console=plain", "--no-build-cache", "-Pkotlin.incremental=true",
+             "-Pkotlin.compiler.execution.strategy=in-process", f"-Plody.debugRustSdk={sdk}",
+             task, *args],
+            cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        print(result.stdout, flush=True)
+        result.check_returncode()
+        return result.stdout
+
+    for source, target in [(first, second), (second, first)]:
+        print(f"Testing {source} -> {target}", flush=True)
+        # Reset only the starting compile. The switch and repeat must use normal task history.
+        compile_sdk(source, "--rerun")
+        with TemporaryDirectory() as tmp:
+            # Simulate unpacking identical bindings at a new path alongside an unrelated
+            # Kotlin edit. Without the root input, Gradle records the new path while
+            # Kotlin still associates the unchanged declarations with the old one.
+            unpacked = Path(tmp).resolve()
+            shutil.copytree(source / "uniffi", unpacked / "uniffi")
+            (unpacked / "uniffi/SdkSwitchFixture.kt").write_text(
+                "package fixture\ninternal const val SDK_SWITCH_FIXTURE = 1\n")
+            compile_sdk(unpacked)
+            compile_sdk(target)
+            if f"> Task {task} UP-TO-DATE" not in compile_sdk(target):
+                raise RuntimeError("Unchanged SDK triggered another compilation")
+
+
 def verify(archive):
     env = os.environ.copy()
     for key in ("ANDROID_KEYSTORE_PATH", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"):
@@ -48,6 +87,9 @@ def verify(archive):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Usage: python3 verification/rust-sdk.py <downloaded Android SDK archive>")
-    verify(Path(sys.argv[1]).resolve())
+    if len(sys.argv) == 4 and sys.argv[1] == "--switch":
+        verify_switch(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve())
+    elif len(sys.argv) == 2:
+        verify(Path(sys.argv[1]).resolve())
+    else:
+        sys.exit("Usage: python3 verification/rust-sdk.py <archive> | --switch <sdk-dir-a> <sdk-dir-b>")
