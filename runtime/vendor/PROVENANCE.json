@@ -1454,11 +1454,11 @@
   "streamsRoutesProbeAndRenewal": {
     "repository": "LodyAI/lody-ios",
     "pullRequest": "https://github.com/LodyAI/lody-ios/pull/519",
-    "commit": "d2cb6aa37b56a466186ad3d0cf38e324b4b90eae",
+    "commit": "be63abba59c8dd788e7c47c8dd5e70f39b42d5a5",
     "files": [
       "src/runtime/streams-routes.ts",
       "src/runtime/streams-quality.ts"
     ],
-    "note": "Mirrors LodyAI/lody-ios#519 verbatim: removes anonymous WSS /ds/ws probes in favor of stateless GET /readyz (with strict status === 200 && body.trim() === 'ready' captive-portal check), adds lazy business WebSocket pre-open exponential backoff (60s..30m) with closingSockets race protection, adds ±25% routine probe jitter, healthy steady-state deferral (up to 60m via StreamsQuality.healthy() and open-socket tracking), 5-minute same-network resume() cooldown, and RFC 9110 429/503 Retry-After cooldown suppression across probe() and fetch(), renews configure() in place across late grant renewals without killing healthy proxied sockets, and closes only withdrawn-route sockets on partial offer revocation. Dependencies, contract, and licenses are unchanged."
+    "note": "Mirrors LodyAI/lody-ios#519 verbatim (post-review update be63abba): removes anonymous WSS /ds/ws probes in favor of stateless GET /readyz (with strict status === 200 && body.trim() === 'ready' captive-portal check); decouples HTTP Retry-After cooldown from lazy business WebSocket pre-open exponential backoff (60s..30m via pickWsRoute) so WS handshake failures never disable working HTTPS; supports two-route direct-to-Tokyo failover on direct HTTP/WS failures and cross-offer retained-socket ACK-timeout switching via routeEpoch; adds ±25% routine probe jitter, hard-capped 60m healthy steady-state deferral, 5m same-network resume() cooldown, <=60s all-routes-failed/cooled recovery, and 429/503 Retry-After cooldown across probe(), primary fetch(), and safe-GET retry responses; renews configure() in place across late grant renewals and closes only withdrawn-route sockets on partial revocation. Dependencies, contract, and licenses are unchanged."
   }
 }

@@ -211,7 +211,7 @@ test('partial route revocation closes only sockets on withdrawn routes', async (
   assert.deepEqual(nextUrls, [`${gateway}/ds/lody/workspace:meta`]);
 });
 
-test('lazy business WS pre-open failure applies exponential backoff (60s..30m), falls back, and clears on open/path change', async (t) => {
+test('lazy business WS pre-open failure decouples WS backoff (60s..30m) from healthy HTTPS, falls back on WS, and clears on open/path change', async (t) => {
   const prevWs = globalThis.WebSocket;
   FakeEventWebSocket.reset();
   globalThis.WebSocket = FakeEventWebSocket;
@@ -229,9 +229,7 @@ test('lazy business WS pre-open failure applies exponential backoff (60s..30m), 
   t.mock.method(performance, 'now', () => perf);
   t.mock.method(Math, 'random', () => 0);
 
-  const probed = [];
   const routes = new StreamsRoutes(async (base) => {
-    probed.push(base);
     if (base === tokyo) return 20;
     if (base === gcp) return 150;
     return 250;
@@ -240,56 +238,213 @@ test('lazy business WS pre-open failure applies exponential backoff (60s..30m), 
 
   await routes.configure(gateway, ['tokyo', 'gcp'], now + 10 * 3_600_000, new Set(), null);
 
-  // First business WS on Tokyo fails before open with abnormal code 1006 -> 60s backoff, falls back to GCP.
+  // First business WS on Tokyo fails before open with abnormal code 1006 -> 60s WS backoff.
   const ws1 = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(ws1.url, 'wss://tokyo-streams.lody.ai/ds/ws');
   ws1.emitClose(1006);
 
+  // Decoupled: HTTPS fetch still preserves healthy Tokyo (e.g. MITM proxy allowing HTTPS but blocking WS Upgrade).
+  const httpUrls = [];
+  await routes.fetch(
+    async (url) => {
+      httpUrls.push(String(url));
+      return new Response('ok', { status: 200 });
+    },
+    new URL(`${gateway}/ds/lody/workspace:meta`),
+    `${gateway}/ds/lody/workspace:meta`,
+    { method: 'GET' },
+  );
+  assert.deepEqual(httpUrls, [`${tokyo}/ds/lody/workspace:meta`], 'pre-open WS failure must keep working HTTPS on Tokyo');
+
+  // Next business WS skips backed-off Tokyo and immediately falls back to GCP.
   const ws2 = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
     protocols: ['loro-ds-v1.1'],
   });
-  assert.equal(ws2.url, 'wss://streams-api.loro.dev/ds/ws', 'must immediately fall back to next fastest route');
+  assert.equal(ws2.url, 'wss://streams-api.loro.dev/ds/ws', 'must immediately fall back to next fastest WS route');
 
-  // While Tokyo is in 60s backoff, probing at +30s skips Tokyo.
-  probed.length = 0;
+  // At +30s (still within 60s WS backoff), WS still picks GCP.
   advance(30_000);
-  await routes.refresh();
-  assert.equal(probed.includes(tokyo), false, 'backed-off Tokyo route must not be probed during backoff');
+  const ws2b = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+    protocols: ['loro-ds-v1.1'],
+  });
+  assert.equal(ws2b.url, 'wss://streams-api.loro.dev/ds/ws');
 
-  // After 60s backoff + 120s quality penalty expire (and routine interval elapses), Tokyo is probed and re-selected.
-  probed.length = 0;
-  advance(10 * 60_000);
-  await routes.refresh();
-  assert.equal(probed.includes(tokyo), true);
+  // After 60s WS backoff expires, WS tries Tokyo again; a second pre-open failure (1002) doubles backoff to 120s.
+  advance(31_000);
   const ws3 = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(ws3.url, 'wss://tokyo-streams.lody.ai/ds/ws');
-  ws3.emitClose(1002); // Second pre-open failure doubles backoff to 120s.
+  ws3.emitClose(1002);
 
-  // At +90s (still within 120s doubled backoff), Tokyo stays skipped.
-  probed.length = 0;
+  // At +90s (within 120s doubled backoff), WS still skips Tokyo for GCP.
   advance(90_000);
-  await routes.refresh();
-  assert.equal(probed.includes(tokyo), false, 'second pre-open WS failure must double backoff to 120s');
-
-  // Physical path change immediately clears backoff so Tokyo is probed again.
-  probed.length = 0;
-  await routes.pathChanged();
-  assert.equal(probed.includes(tokyo), true);
-
-  // Intentional closure on revocation (closingSockets guard) must not trigger WS failure backoff.
-  const wsConnecting = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const ws4 = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
     protocols: ['loro-ds-v1.1'],
   });
-  assert.equal(wsConnecting.url, 'wss://tokyo-streams.lody.ai/ds/ws');
+  assert.equal(ws4.url, 'wss://streams-api.loro.dev/ds/ws', 'second pre-open WS failure must double backoff to 120s');
+
+  // Physical path change immediately clears WS backoff so Tokyo is tried again.
+  await routes.pathChanged();
+  const ws5 = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+    protocols: ['loro-ds-v1.1'],
+  });
+  assert.equal(ws5.url, 'wss://tokyo-streams.lody.ai/ds/ws');
+
+  // Intentional closure on revocation (closingSockets guard) must not trigger WS failure backoff.
   await routes.configure(gateway, ['gcp'], now + 10 * 3_600_000, new Set(), null);
-  assert.deepEqual(wsConnecting.closed, { code: 1000, reason: '' });
-  probed.length = 0;
+  assert.deepEqual(ws5.closed, { code: 1000, reason: '' });
   await routes.configure(gateway, ['tokyo', 'gcp'], now + 10 * 3_600_000, new Set(), null);
-  assert.equal(probed.includes(tokyo), true, 'intentional socket closure must not put Tokyo into WS backoff');
+  const ws6 = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+    protocols: ['loro-ds-v1.1'],
+  });
+  assert.equal(ws6.url, 'wss://tokyo-streams.lody.ai/ds/ws', 'intentional socket closure must not put Tokyo into WS backoff');
+});
+
+test('two-route direct WS/HTTP failure switches to Tokyo and retained socket ack_timeout switches route across offer changes', async (t) => {
+  const prevWs = globalThis.WebSocket;
+  FakeEventWebSocket.reset();
+  globalThis.WebSocket = FakeEventWebSocket;
+  t.after(() => {
+    globalThis.WebSocket = prevWs;
+  });
+
+  let now = Date.UTC(2027, 0, 1);
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(Math, 'random', () => 0);
+
+  // Two-route mode (`['tokyo']`) where direct initially wins.
+  const routes = new StreamsRoutes(async (base) => (base === gateway ? 20 : 100));
+  t.after(() => routes.reset());
+
+  await routes.configure(gateway, ['tokyo'], now + 3_600_000, new Set(), null);
+
+  // Pre-open WS failure on direct immediately routes next WS to Tokyo while HTTPS keeps direct.
+  const directWs = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+    protocols: ['loro-ds-v1.1'],
+  });
+  assert.equal(directWs.url, 'wss://api.streams-api-x.loro.dev/ds/ws');
+  directWs.emitClose(1006);
+
+  const switchedWs = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+    protocols: ['loro-ds-v1.1'],
+  });
+  assert.equal(switchedWs.url, 'wss://tokyo-streams.lody.ai/ds/ws', '2-route direct pre-open WS failure must switch WS to Tokyo');
+
+  // Direct HTTP 503 switches selected route to Tokyo in 2-route mode too.
+  await routes.pathChanged();
+  const seenUrls = [];
+  await routes.fetch(
+    async (url) => {
+      seenUrls.push(String(url));
+      return seenUrls.length === 1 ? new Response('err', { status: 503 }) : new Response('ok', { status: 200 });
+    },
+    new URL(`${gateway}/ds/lody/workspace:meta`),
+    `${gateway}/ds/lody/workspace:meta`,
+    { method: 'GET' },
+  );
+  await routes.fetch(
+    async (url) => {
+      seenUrls.push(String(url));
+      return new Response('ok', { status: 200 });
+    },
+    new URL(`${gateway}/ds/lody/workspace:meta`),
+    `${gateway}/ds/lody/workspace:meta`,
+    { method: 'GET' },
+  );
+  assert.equal(seenUrls.at(-1), `${tokyo}/ds/lody/workspace:meta`, '2-route direct HTTP failure must switch to Tokyo');
+
+  // Retained socket across 3-route -> 2-route downgrade still retires on ack_timeout and switches route.
+  const routes3 = new StreamsRoutes(async (base) => (base === tokyo ? 20 : 120));
+  t.after(() => routes3.reset());
+  await routes3.configure(gateway, ['tokyo', 'gcp'], now + 3_600_000, new Set(), null);
+  const retainedTokyo = routes3.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+    protocols: ['loro-ds-v1.1'],
+  });
+  assert.equal(retainedTokyo.url, 'wss://tokyo-streams.lody.ai/ds/ws');
+  retainedTokyo.emitOpen();
+
+  // Downgrade offer to ['tokyo'] only — Tokyo socket is preserved.
+  await routes3.configure(gateway, ['tokyo'], now + 3_600_000, new Set(), null);
+  assert.equal(retainedTokyo.closed, undefined);
+
+  // Send ACK timeout on the retained socket switches away from Tokyo and returns true to retire socket.
+  const observer = retainedTokyo.lodyWriteObserver?.();
+  assert.equal(typeof observer, 'function');
+  const shouldRetire = observer('ack_timeout');
+  assert.equal(shouldRetire, true, 'retained socket ack_timeout after downgrade must retire socket and switch route');
+  const afterTimeoutUrls = [];
+  await routes3.fetch(
+    async (url) => {
+      afterTimeoutUrls.push(String(url));
+      return new Response('ok', { status: 200 });
+    },
+    new URL(`${gateway}/ds/lody/workspace:meta`),
+    `${gateway}/ds/lody/workspace:meta`,
+    { method: 'GET' },
+  );
+  assert.deepEqual(afterTimeoutUrls, [`${gateway}/ds/lody/workspace:meta`]);
+});
+
+test('safe GET retry Retry-After cools down secondary route and all-routes failure recovers within 60s', async (t) => {
+  let now = Date.UTC(2027, 0, 1);
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(Math, 'random', () => 0);
+
+  // Safe GET fails on Tokyo (503) -> retries on GCP -> GCP answers 429 Retry-After: 90 -> cools down GCP too.
+  const probed = [];
+  const routes = new StreamsRoutes(async (base) => {
+    probed.push(base);
+    return base === tokyo ? 20 : base === gcp ? 60 : 200;
+  });
+  t.after(() => routes.reset());
+
+  await routes.configure(gateway, ['tokyo', 'gcp'], now + 3_600_000, new Set(), null);
+  const attempts = [];
+  const retryRes = await routes.fetch(
+    async (url) => {
+      attempts.push(String(url));
+      if (String(url).startsWith(tokyo)) return new Response('down', { status: 503 });
+      return new Response('throttled', { status: 429, headers: { 'Retry-After': '90' } });
+    },
+    new URL(`${gateway}/ds/lody/workspace:meta`),
+    `${gateway}/ds/lody/workspace:meta`,
+    { method: 'GET' },
+  );
+  assert.equal(retryRes.status, 429);
+  assert.deepEqual(attempts, [`${tokyo}/ds/lody/workspace:meta`, `${gcp}/ds/lody/workspace:meta`]);
+
+  // Next GET skips cooled-down GCP and goes to direct.
+  const nextAttempts = [];
+  await routes.fetch(
+    async (url) => {
+      nextAttempts.push(String(url));
+      return new Response('ok', { status: 200 });
+    },
+    new URL(`${gateway}/ds/lody/workspace:meta`),
+    `${gateway}/ds/lody/workspace:meta`,
+    { method: 'GET' },
+  );
+  assert.deepEqual(nextAttempts, [`${gateway}/ds/lody/workspace:meta`]);
+
+  // All routes failing /readyz schedules recovery within 60s (not ~10m).
+  let allDown = true;
+  let recoveryProbes = 0;
+  const routesDown = new StreamsRoutes(async (base) => {
+    recoveryProbes++;
+    if (allDown) return Infinity;
+    return base === tokyo ? 25 : 200;
+  });
+  t.after(() => routesDown.reset());
+
+  await routesDown.configure(gateway, ['tokyo'], now + 3_600_000, new Set(), null);
+  const afterFailCount = recoveryProbes;
+  allDown = false;
+  now += 60_000;
+  await routesDown.refresh();
+  assert.ok(recoveryProbes > afterFailCount, 'all-routes-failed race must retry within 60s');
 });
 
 test('429 and 503 Retry-After suppress both business routing and active /readyz probes', async (t) => {
@@ -406,10 +561,15 @@ test('routine probe interval jitters ±25%, healthy steady-state defers up to 60
   await routes.refresh();
   assert.equal(probes, initialProbes, 'healthy steady-state with open socket defers routine re-probe');
 
-  // Past 60m quiet ceiling, routine re-probe runs again.
-  now += 61 * 60_000;
+  // At +55m, healthy steady-state deferral clamps next to the 60m hard ceiling (not +55m + 7.5m = +62.5m).
+  now += 47 * 60_000; // 55m total since lastRaceAt
   await routes.refresh();
-  assert.ok(probes > initialProbes, 'routine probe must eventually run after 60m quiet ceiling');
+  assert.equal(probes, initialProbes, 'still deferred at 55m');
+
+  // At exactly 60m since lastRaceAt, routine re-probe runs immediately without overshooting.
+  now += 5 * 60_000; // 60m total
+  await routes.refresh();
+  assert.ok(probes > initialProbes, 'routine probe must run at the 60m hard quiet ceiling');
 
   // Resume after >5m without failures triggers a fresh probe.
   const beforeResume = probes;
