@@ -1451,6 +1451,15 @@
     ],
     "note": "Mirrors structured error provenance (failureKind, errorSource, errorStage, errorOp, originalCode, httpStatus, retryable, errorName) and redacted bounded errorDetail capture across SessionTraceEvent, DiagnosticEvent, snapshotCodec decompress failures, and streams-crdt room error logs. contract/runtime-contract.json, session-events.ts, sync.ts, workspace-repo-errors.ts, and native-sqlite-repo-store.ts match verbatim; workspace-repo.ts, session.ts, and index.ts mirror only the error-diagnostics hunks. Dependencies and licenses are unchanged."
   },
+  "longSessionWindow": {
+    "repository": "LodyAI/lody-ios",
+    "commit": "61f838e625345679fc5b64cef4c1dbeb37f55661",
+    "files": [
+      "src/runtime/project.ts",
+      "src/runtime/session.ts"
+    ],
+    "note": "Mirrors project.ts and the Loro window changes in session.ts. Android retains its existing stream recovery and IndexedDB storage."
+  },
   "streamsRoutesProbeAndRenewal": {
     "repository": "LodyAI/lody-ios",
     "pullRequest": "https://github.com/LodyAI/lody-ios/pull/519",
