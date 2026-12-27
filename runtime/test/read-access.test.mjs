@@ -548,3 +548,101 @@ test('a grant offering gcp lets reads move to the faster GCP endpoint',async(t)=
   assert.deepEqual(sent,[gcp+'/ds/lody/workspace:meta']);
  } finally { routes.reset(); }
 });
+
+test('read-access bridge preserves healthy proxied sockets across late grant renewal and supports partial revocation, Retry-After, and setActive',async(t)=>{
+ const {StreamsRoutes,managedGatewayFor}=await import('../vendor/cloud-runtime/src/runtime/streams-routes.ts');
+ const prevWs=globalThis.WebSocket;
+ const sockets=[];
+ class MockRawSocket {
+  constructor(url,protocols){
+   this.url=url;this.protocols=protocols;this.protocol='loro-ds-v1.1';this.readyState=0;this.sent=[];this.closed=undefined;this._listeners=new Map();
+   sockets.push(this);
+  }
+  addEventListener(type,fn){const s=this._listeners.get(type)??new Set();s.add(fn);this._listeners.set(type,s);}
+  removeEventListener(type,fn){this._listeners.get(type)?.delete(fn);}
+  _emit(type,event={}){this['on'+type]?.(event);for(const fn of [...(this._listeners.get(type)??[])])fn(event);}
+  open(){this.readyState=1;this._emit('open',{});}
+  send(data){this.sent.push(data);}
+  close(code,reason){this.closed={code,reason};if(this.readyState!==3){this.readyState=3;this._emit('close',{code:code??1000,reason:reason??''});}}
+ }
+ globalThis.WebSocket=MockRawSocket;
+ t.after(()=>{globalThis.WebSocket=prevWs;});
+
+ let now=Date.UTC(2027,0,1);
+ t.mock.method(Date,'now',()=>now);
+ t.mock.method(Math,'random',()=>0);
+
+ const tokyo='https://tokyo-streams.lody.ai';
+ const gcp='https://streams-api.loro.dev';
+ const gatewayBaseUrl=managedGatewayFor('https://write-a.streams-api-x.loro.dev');
+ let probeCount=0;
+ const routes=new StreamsRoutes(async base=>{
+  probeCount++;
+  return base===tokyo?25:base===gcp?70:250;
+ });
+ const events=[], fetched=[];
+ let nextFetchResponse=()=>new Response('ok',{status:200});
+ const access=createReadAccess(
+  async request=>{fetched.push(request.url);return nextFetchResponse(request);},
+  event=>events.push(event),
+  {NativeWebSocket:MockRawSocket,routes,managedGatewayFor},
+ );
+ t.after(()=>routes.reset());
+
+ access.configure({workspaceId:'workspace',gatewayBaseUrl});
+ access.grant({token:'jwt-1',gatewayBaseUrl,expiresIn:60,routeCandidates:['tokyo','gcp']});
+ await routes.refresh();
+
+ // Open a proxied GuardedWebSocket and verify open/observer/security boundary passthrough.
+ const ws=new access.WebSocket('wss://api.streams-api-x.loro.dev/ds/ws',['loro-ds-v1.1']);
+ let sawOpen=false, sawCloseCode;
+ ws.onopen=()=>{sawOpen=true;};
+ ws.onclose=ev=>{sawCloseCode=ev.code;};
+ assert.equal(sockets[0].url,'wss://tokyo-streams.lody.ai/ds/ws');
+ sockets[0].open();
+ assert.equal(sawOpen,true);
+ assert.equal(typeof ws.lodyWriteObserver(),'function');
+ // Security boundary remains intact on proxied GuardedWebSocket.
+ assert.throws(()=>ws.send('not-binary'),/network_denied/);
+ // Re-open a clean proxied socket for late-renewal testing (the invalid frame closed sockets[0]).
+ const wsLive=new access.WebSocket('wss://api.streams-api-x.loro.dev/ds/ws',['loro-ds-v1.1']);
+ sockets[1].open();
+
+ // Late renewal after expiry (+70s) preserves the open Tokyo socket.
+ now+=70_000;
+ access.grant({token:'jwt-2',gatewayBaseUrl,expiresIn:3600,routeCandidates:['tokyo','gcp']});
+ assert.equal(sockets[1].closed,undefined,'late renewal through access.grant must not kill healthy proxied socket');
+
+ // Partial revocation removing `gcp` keeps the Tokyo socket alive.
+ access.grant({token:'jwt-3',gatewayBaseUrl,expiresIn:3600,routeCandidates:['tokyo']});
+ assert.equal(sockets[1].closed,undefined,'revoking only gcp must keep tokyo socket alive');
+
+ // Full revocation (`grant(null)`) closes the remaining proxied socket.
+ access.grant(null);
+ assert.deepEqual(sockets[1].closed,{code:1000,reason:undefined});
+
+ // Re-grant 3-route and verify 429 Retry-After flows through guardedFetch without auth failure and cools down Tokyo.
+ access.grant({token:'jwt-4',gatewayBaseUrl,expiresIn:3600,routeCandidates:['tokyo','gcp']});
+ await routes.refresh();
+ fetched.length=0;
+ nextFetchResponse=()=>new Response('slow down',{status:429,headers:{'Retry-After':'120'}});
+ const limited=await access.fetch(gatewayBaseUrl+'/ds/lody/workspace%3Ameta');
+ assert.equal(limited.status,429);
+ assert.equal(limited.headers.get('Retry-After'),'120');
+ assert.deepEqual(events,[],'429 must not trigger authorization_required or unavailable');
+ assert.deepEqual(fetched,[tokyo+'/ds/lody/workspace%3Ameta']);
+
+ fetched.length=0;
+ nextFetchResponse=()=>new Response('ok',{status:200});
+ await access.fetch(gatewayBaseUrl+'/ds/lody/workspace%3Ameta');
+ assert.deepEqual(fetched,[gcp+'/ds/lody/workspace%3Ameta'],'cooled-down Tokyo route falls back to GCP');
+
+ // setActive forwards to routes.setForeground and honors 5-min resume cooldown after a fresh race.
+ await routes.pathChanged();
+ const afterRaceProbes=probeCount;
+ access.setActive(false);
+ now+=2*60_000;
+ access.setActive(true);
+ assert.equal(probeCount,afterRaceProbes,'setActive(true) within 5m resume cooldown skips immediate re-probe');
+ assert.equal(sawCloseCode,4000);
+});

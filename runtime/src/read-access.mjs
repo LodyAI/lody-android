@@ -76,7 +76,8 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket,ro
  function applyGrant(value) {
   routes.configure(routeScope.gateway,value.routeCandidates,value.expires,routeScope.shards,null);
  }
- // As on iOS, each grant decides: route only while it lists `tokyo`; a grant without it withdraws.
+ // As on iOS, each grant decides offered routes (`tokyo` / `gcp`); renewing the same offer updates
+ // expiry in place without killing healthy proxied sockets, and withdrawing closes only revoked routes.
  // The latest grant is kept (with its original expiry) so a later configure still applies it.
  function grant(value) {
   if(!routes) return;
@@ -269,7 +270,11 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket,ro
    }
    this.#socket.send(data);
   }
-  close(code,reason){this.#socket.close(code,reason);}
+  close(code,reason){
+   if(code===undefined)this.#socket.close();
+   else if(reason===undefined)this.#socket.close(code);
+   else this.#socket.close(code,reason);
+  }
  }
  return {configure,grant,setActive,fetch:guardedFetch,...(NativeWebSocket?{WebSocket:GuardedWebSocket}:{})};
 }

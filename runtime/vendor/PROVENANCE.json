@@ -1450,5 +1450,15 @@
       "src/runtime/index.ts"
     ],
     "note": "Mirrors structured error provenance (failureKind, errorSource, errorStage, errorOp, originalCode, httpStatus, retryable, errorName) and redacted bounded errorDetail capture across SessionTraceEvent, DiagnosticEvent, snapshotCodec decompress failures, and streams-crdt room error logs. contract/runtime-contract.json, session-events.ts, sync.ts, workspace-repo-errors.ts, and native-sqlite-repo-store.ts match verbatim; workspace-repo.ts, session.ts, and index.ts mirror only the error-diagnostics hunks. Dependencies and licenses are unchanged."
+  },
+  "streamsRoutesProbeAndRenewal": {
+    "repository": "LodyAI/lody-ios",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/519",
+    "commit": "d2cb6aa37b56a466186ad3d0cf38e324b4b90eae",
+    "files": [
+      "src/runtime/streams-routes.ts",
+      "src/runtime/streams-quality.ts"
+    ],
+    "note": "Mirrors LodyAI/lody-ios#519 verbatim: removes anonymous WSS /ds/ws probes in favor of stateless GET /readyz (with strict status === 200 && body.trim() === 'ready' captive-portal check), adds lazy business WebSocket pre-open exponential backoff (60s..30m) with closingSockets race protection, adds ±25% routine probe jitter, healthy steady-state deferral (up to 60m via StreamsQuality.healthy() and open-socket tracking), 5-minute same-network resume() cooldown, and RFC 9110 429/503 Retry-After cooldown suppression across probe() and fetch(), renews configure() in place across late grant renewals without killing healthy proxied sockets, and closes only withdrawn-route sockets on partial offer revocation. Dependencies, contract, and licenses are unchanged."
   }
 }
