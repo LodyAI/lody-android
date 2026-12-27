@@ -53,7 +53,7 @@ private fun reachableIds(root: String, childrenByOwner: Map<String, List<String>
  * All sessions affected when archiving or unarchiving [sessionId] (mirrors `lifecycleSessionIds`
  * in `cloud-runtime/src/runtime/archive-session.ts`, distinct from `statusView.parents`).
  */
-private fun archiveLifecycleIds(sessions: List<CatalogSession>, sessionId: String): Set<String> {
+internal fun archiveLifecycleIds(sessions: List<CatalogSession>, sessionId: String): Set<String> {
     val childrenByOwner = mutableMapOf<String, MutableList<String>>()
     for (session in sessions) {
         for (owner in listOfNotNull(session.parentSessionId, session.openedBySessionId, session.openedByRootSessionId)) {
@@ -634,6 +634,36 @@ internal class HomeOptimisticHoldController(
             if (token != null) complete(token, ok)
         }
     }
+
+    suspend fun runArchiveBatch(
+        sessionIds: List<String>,
+        archived: Boolean,
+        sessions: List<CatalogSession>,
+        writeOne: suspend (String) -> Boolean,
+    ): Int {
+        val tokens = sessionIds.associateWith { id -> startArchive(id, archived, sessions) }
+        var failed = 0
+        val completed = mutableSetOf<String>()
+        try {
+            for (id in sessionIds) {
+                val ok = try {
+                    writeOne(id)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+                if (!ok) failed += 1
+                completed += id
+                tokens[id]?.let { complete(it, ok) }
+            }
+        } finally {
+            for (id in sessionIds) {
+                if (id !in completed) tokens[id]?.let { complete(it, false) }
+            }
+        }
+        return failed
+    }
 }
 
 internal suspend fun HomeOptimisticHoldController?.runStatus(
@@ -863,11 +893,10 @@ private fun extractFromLayout(
     val newFocus = extractTier(layout.focus, StatusTier.Focus)
     val newLater = extractTier(layout.later, StatusTier.Later)
     val newSettled = extractTier(layout.settled, StatusTier.Settled)
-    val woken = newFocus.takeWhile { it.woken }
     return ExtractOutcome(
         layout = layout.copy(
             pinned = newPinned,
-            focus = woken + promotedToFocus + newFocus.drop(woken.size),
+            focus = promotedToFocus + newFocus,
             later = newLater,
             settled = newSettled,
         ),

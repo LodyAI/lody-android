@@ -54,6 +54,7 @@ data class ChatItem(
     val tabUnread: Boolean = false,
     /** The session's own snooze / settle metadata, for rows the layout carries under a pinned opener. */
     val ownSnoozedUntil: Long? = null,
+    val lastReadAt: Long? = null,
     val ownSettled: Boolean = false,
     /** The parent row the runtime resolved (catalog `statusView.parents`), if any. */
     val openerId: String? = null,
@@ -69,8 +70,12 @@ data class ChatItem(
     /** Folded children per status (waiting, working, failed, unread), for the opener's description. */
     val childCounts: Map<ChatAttention, Int> = emptyMap(),
     val ownerId: String? = null,
+    val settledAt: Long? = null,
+    /** Non-null for a Settled placeholder representing an unsettled parent; tapping opens this id. */
+    val placeholderForId: String? = null,
 ) {
     val unread: Boolean get() = attention == ChatAttention.Unread
+    val isPlaceholder: Boolean get() = placeholderForId != null
 }
 
 /** Activity buckets, matching iOS `InboxSections.activityBucket`. */
@@ -101,24 +106,45 @@ data class HomeSection(
     val hiddenCount: Int = 0,
     /** Rows name their project: the global Settled group of the time and project groupings. */
     val showsPlace: Boolean = false,
+    /** Top-level root preview cap (5 for Pinned/Time/Project, 20 for Settled); null leaves uncapped. */
+    val previewLimit: Int? = null,
 ) {
+    val conversationCount: Int get() = chats.count { !it.isPlaceholder }
     val rootCount: Int get() = chats.count { it.nestedUnder == null }
-    /** Settled folds behind "Show all" past [ChatListModel.SETTLED_LIMIT] conversations. */
-    val folds: Boolean get() = !collapsed && (header as? Header.Tier)?.tier == StatusTier.Settled && rootCount > ChatListModel.SETTLED_LIMIT
+    private fun visibleRootLimit(revealedExtra: Int): Int? =
+        previewLimit?.let { it + revealedExtra.coerceAtLeast(0) }
+    fun hasMore(revealedExtra: Int): Boolean {
+        if (collapsed) return false
+        val limit = visibleRootLimit(revealedExtra) ?: return false
+        return rootCount > limit
+    }
+    fun hasLess(revealedExtra: Int): Boolean {
+        if (collapsed) return false
+        val cap = previewLimit ?: return false
+        return revealedExtra > 0 && rootCount > cap
+    }
     /** Whether the section ends with the label naming rows the view scope hid (only while expanded). */
     val showsHiddenLabel: Boolean get() = !collapsed && hiddenCount > 0
-    /** The rows HomeList appends after the section's rows: its fold toggle and hidden-count label. */
-    val trailerRows: Int get() = (if (folds) 1 else 0) + (if (showsHiddenLabel) 1 else 0)
-    fun visibleChats(settledExpanded: Boolean): List<ChatItem> {
+    /** The rows HomeList appends after the section's rows: its fold toggles and hidden-count label. */
+    fun trailerRows(revealedExtra: Int = 0): Int =
+        (if (hasMore(revealedExtra)) 1 else 0) +
+            (if (hasLess(revealedExtra)) 1 else 0) +
+            (if (showsHiddenLabel) 1 else 0)
+    fun firstHiddenRootId(revealedExtra: Int = 0): String? {
+        val limit = visibleRootLimit(revealedExtra) ?: return null
+        return chats.asSequence().filter { it.nestedUnder == null && !it.isPlaceholder }.drop(limit).firstOrNull()?.id
+    }
+    fun visibleChats(revealedExtra: Int = 0): List<ChatItem> {
         if (collapsed) return emptyList()
-        if (!folds || settledExpanded) return chats
-        val roots = chats.filter { it.nestedUnder == null }.take(ChatListModel.SETTLED_LIMIT).mapTo(mutableSetOf()) { it.id }
+        val limit = visibleRootLimit(revealedExtra) ?: return chats
+        if (rootCount <= limit) return chats
+        val roots = chats.filter { it.nestedUnder == null }.take(limit).mapTo(mutableSetOf()) { it.id }
         return chats.filter { it.id in roots || it.nestedUnder in roots }
     }
 
     sealed interface Header {
         data class Bucket(val bucket: TimeBucket) : Header
-        data class Project(val name: String) : Header
+        data class Project(val projectId: String, val name: String) : Header
         /** A pin section: [sectionId] null is the default section (titled "Pinned"). */
         data class Pinned(val sectionId: String? = null, val name: String? = null) : Header
         data object Chats : Header
@@ -256,6 +282,7 @@ object ChatListModel {
                     HomeSection.Header.Pinned(group.sectionId, group.name),
                     rows(keptRows, items),
                     hiddenCount = hiddenCount,
+                    previewLimit = PREVIEW_LIMIT,
                 )
             }
             val rest = if (grouping == HomeGrouping.Status) {
@@ -268,23 +295,32 @@ object ChatListModel {
                 } else layout
                 tiers(filteredLayout, items, pending(snapshot, layout, owner, ownerIds, machineIds, items))
             } else {
-                // Explicitly settled conversations leave their time or project group for one global
-                // Settled group at the end, in the layout's order (newest settle first).
-                // Keep all base pinned & settled conversations lifted so filtered-out pinned rows
-                // never leak into Time / Project buckets.
+                // Explicitly snoozed and settled conversations leave their time or project group
+                // for global Later (when non-empty) and Settled sections at the end. Keep base
+                // pinned, later, settled, and teammate rows lifted so they never leak into active buckets.
+                val later = flatten(layout.later).mapTo(mutableSetOf()) { it.id }
                 val settled = flatten(layout.settled).mapTo(mutableSetOf()) { it.id }
-                val lifted = layout.pinned.flatMap { group -> flatten(group.rows) }.mapTo(mutableSetOf()) { it.id } + settled
+                val teamLifted = if (ownerIds.isEmpty() && owner != null) {
+                    val team = snapshot.statusView.team
+                    (team.pinned.flatMap { flatten(it.rows) } + flatten(team.later) + flatten(team.settled))
+                        .mapNotNullTo(mutableSetOf()) { row -> row.id.takeIf { allSessions[it]?.userId != owner } }
+                } else emptySet()
+                val lifted = layout.pinned.flatMap { group -> flatten(group.rows) }.mapTo(mutableSetOf()) { it.id } + later + settled + teamLifted
                 val scopedAll = all(scoped)
                 val listed = scoped.sessions.filterNot { it.id in lifted || conversation(it.id, scopedAll) in lifted }
-                // Time and project groups keep their native order; each row still carries its layout facts.
-                val laidOut = flatten(layout.focus + layout.later).associateBy { it.id }
-                val groups = grouped(scoped.copy(sessions = listed), grouping, today, zone).map { section ->
-                    section.copy(chats = section.chats.map { chat -> laidOut[chat.id]?.let { laid(chat, it).copy(activityAt = chat.activityAt) } ?: chat })
+                // Time and project groups keep native grouping while honoring woken snooze timestamps and layout facts.
+                val laidOut = flatten(layout.focus).associateBy { it.id }
+                val activityOverrides = laidOut.mapNotNull { (id, row) -> row.activityAt?.takeIf { it > 0 }?.let { id to it } }.toMap()
+                val groups = grouped(scoped.copy(sessions = listed), grouping, today, zone, activityOverrides).map { section ->
+                    section.copy(chats = section.chats.map { chat -> laidOut[chat.id]?.let { laid(chat, it) } ?: chat })
                 }
+                val laterFiltered = if (hasExtraFilters) filterLayoutRows(layout.later, ::matchesId) else layout.later
+                val laterRows = rows(laterFiltered, items)
                 val settledFiltered = if (hasExtraFilters) filterLayoutRows(layout.settled, ::matchesId) else layout.settled
-                val settledRows = rows(settledFiltered, items)
+                val settledItems = settledRows(settledFiltered, items, allSessions)
                 groups + listOfNotNull(
-                    HomeSection(tierKey(StatusTier.Settled), HomeSection.Header.Tier(StatusTier.Settled), settledRows, showsPlace = true),
+                    HomeSection(tierKey(StatusTier.Later), HomeSection.Header.Tier(StatusTier.Later), laterRows, showsPlace = true).takeIf { laterRows.isNotEmpty() },
+                    HomeSection(tierKey(StatusTier.Settled), HomeSection.Header.Tier(StatusTier.Settled), settledItems, showsPlace = true, previewLimit = SETTLED_LIMIT),
                 )
             }
             return pinned + rest
@@ -297,17 +333,25 @@ object ChatListModel {
         val scopedAll = all(scoped)
         val rest = grouped(scoped.copy(sessions = scoped.sessions.filterNot { it.id in lifted || conversation(it.id, scopedAll) in lifted }), grouping, today, zone)
         return if (pinned.isEmpty() && pinnedHidden == 0) rest
-        else listOf(HomeSection(PINNED_ID, HomeSection.Header.Pinned(), pinned, hiddenCount = pinnedHidden)) + rest
+        else listOf(HomeSection(PINNED_ID, HomeSection.Header.Pinned(), pinned, hiddenCount = pinnedHidden, previewLimit = PREVIEW_LIMIT)) + rest
     }
 
     /**
      * Without a runtime layout (an older runtime or cache) the Status view cannot be shown, and the
      * native client never classifies tiers itself: it lists by time until a layout arrives.
      */
-    private fun grouped(snapshot: CatalogSnapshot, grouping: HomeGrouping, today: LocalDate, zone: ZoneId): List<HomeSection> =
+    private fun grouped(
+        snapshot: CatalogSnapshot,
+        grouping: HomeGrouping,
+        today: LocalDate,
+        zone: ZoneId,
+        activityOverrides: Map<String, Long> = emptyMap(),
+    ): List<HomeSection> =
         when (grouping) {
-            HomeGrouping.Time, HomeGrouping.Status -> timeline(snapshot, today, zone).map { HomeSection("bucket-${it.bucket}", HomeSection.Header.Bucket(it.bucket), it.chats) }
-            HomeGrouping.Project -> byProject(snapshot)
+            HomeGrouping.Time, HomeGrouping.Status -> timeline(snapshot, today, zone, activityOverrides = activityOverrides).map {
+                HomeSection("bucket-${it.bucket}", HomeSection.Header.Bucket(it.bucket), it.chats, previewLimit = PREVIEW_LIMIT)
+            }
+            HomeGrouping.Project -> byProject(snapshot, activityOverrides = activityOverrides)
         }
 
     /** Stable section ids: the default pin section keeps the former Pinned group's id (and its collapse). */
@@ -322,10 +366,80 @@ object ChatListModel {
      * Focus and Settled always list. Later appears only when nonempty.
      * [pending] (new chats the runtime has not read back yet) lead Focus, where a new chat opens.
      */
-    private fun tiers(layout: StatusViewLayout, items: Map<String, ChatItem>, pending: List<ChatItem> = emptyList()): List<HomeSection> =
-        listOf(StatusTier.Focus to layout.focus, StatusTier.Later to layout.later, StatusTier.Settled to layout.settled)
+    private fun tiers(layout: StatusViewLayout, items: Map<String, ChatItem>, pending: List<ChatItem> = emptyList()): List<HomeSection> {
+        val allById = items.mapValues { it.value }
+        return listOf(StatusTier.Focus to layout.focus, StatusTier.Later to layout.later, StatusTier.Settled to layout.settled)
             .filter { (tier, rows) -> tier != StatusTier.Later || rows.isNotEmpty() }
-            .map { (tier, rows) -> HomeSection(tierKey(tier), HomeSection.Header.Tier(tier), (if (tier == StatusTier.Focus) pending else emptyList()) + rows(rows, items)) }
+            .map { (tier, rows) ->
+                val sectionChats = when (tier) {
+                    StatusTier.Focus -> pending + rows(rows, items)
+                    StatusTier.Settled -> settledRows(rows, allById, emptyMap())
+                    else -> rows(rows, items)
+                }
+                HomeSection(
+                    tierKey(tier),
+                    HomeSection.Header.Tier(tier),
+                    sectionChats,
+                    previewLimit = if (tier == StatusTier.Settled) SETTLED_LIMIT else null,
+                )
+            }
+    }
+
+    /**
+     * Settled rows grouped by unsettled `placeholderParentId` in first-seen order, emitting one
+     * dimmed placeholder parent row above its flattened depth-1 settled children.
+     */
+    private fun settledRows(
+        rows: List<StatusViewRow>,
+        items: Map<String, ChatItem>,
+        allSessions: Map<String, CatalogSession>,
+    ): List<ChatItem> {
+        val settledIds = flatten(rows).mapTo(mutableSetOf()) { it.id }
+        val entries = mutableListOf<Pair<String?, MutableList<StatusViewRow>>>()
+        val groupByParent = mutableMapOf<String, MutableList<StatusViewRow>>()
+        for (row in rows) {
+            val parentId = row.placeholderParentId
+            val parentItem = parentId?.let { items[it] }
+            val parentArchived = parentId?.let { allSessions[it]?.archived == true } ?: false
+            if (parentId != null && parentItem != null && !parentArchived && parentId !in settledIds) {
+                val existing = groupByParent[parentId]
+                if (existing != null) existing += row
+                else {
+                    val created = mutableListOf(row)
+                    groupByParent[parentId] = created
+                    entries += parentId to created
+                }
+            } else {
+                entries += null to mutableListOf(row)
+            }
+        }
+        return entries.flatMap { (parentId, groupRows) ->
+            if (parentId == null) return@flatMap rows(groupRows, items)
+            val parent = items[parentId] ?: return@flatMap rows(groupRows, items)
+            val placeholderId = "placeholder:$parentId"
+            val kids = groupRows.flatMap { listOf(it) + flatten(it.children) }
+                .mapNotNull { kid -> items[kid.id]?.let { kid to it } }
+            if (kids.isEmpty()) return@flatMap emptyList()
+            val placeholder = ChatItem(
+                id = placeholderId,
+                title = parent.title,
+                attention = null,
+                nestedUnder = null,
+                lastChild = false,
+                treeParent = true,
+                childCount = kids.size,
+                placeholderForId = parentId,
+            )
+            listOf(placeholder) + kids.mapIndexed { index, (kid, item) ->
+                laid(item, kid).copy(
+                    nestedUnder = placeholderId,
+                    lastChild = index == kids.lastIndex,
+                    treeParent = false,
+                    childCount = 0,
+                )
+            }
+        }
+    }
 
     /**
      * Unpinned top-level conversations no layout lists yet: a chat created on this phone shows at
@@ -401,7 +515,7 @@ object ChatListModel {
         tier = row.tier,
         pinned = row.tier == StatusTier.Pinned && !row.followsParent && item.pinSectionId == null && item.pinned,
         snoozedUntil = row.snoozedUntil,
-        woken = row.woken,
+        woken = row.woken && ((item.ownSnoozedUntil?.let { (item.lastReadAt ?: Long.MIN_VALUE) < it }) ?: true),
         idle = row.idle,
         canManage = row.canManage,
         canPrefer = row.canPin,
@@ -443,6 +557,7 @@ object ChatListModel {
         machineIds: Set<String> = emptySet(),
         ownerIds: Set<String> = emptySet(),
         now: Long = StatusClock.now(),
+        sessionIds: Set<String>? = null,
     ): MarkAllReadPlan {
         val hasExtraFilters = machineIds.isNotEmpty() || ownerIds.isNotEmpty()
         val allSessions = all(snapshot)
@@ -483,6 +598,10 @@ object ChatListModel {
                 if (!session.archived && !isTab(session)) scopedIds += session.id
             }
         }
+        if (sessionIds != null) {
+            scopedIds.retainAll(sessionIds)
+            scopedIds.addAll(sessionIds)
+        }
 
         val tabsByOwner = mutableMapOf<String, MutableList<CatalogSession>>()
         for (tab in snapshot.sessions) {
@@ -516,17 +635,13 @@ object ChatListModel {
 
             for (tab in tabsByOwner[id].orEmpty()) {
                 if (!isUnread(tab)) continue
-                val tabAt = tab.lastMessageAt ?: continue
+                val tabAt = tab.effectiveUnreadAt ?: continue
                 addReceipt(tab.id, tabAt)
                 conversationUnread = true
             }
 
-            var ownWatermark: Long? = if (isUnread(session)) session.lastMessageAt else null
+            var ownWatermark: Long? = if (isUnread(session)) session.effectiveUnreadAt else null
             val lastRead = session.lastReadAt ?: Long.MIN_VALUE
-            val wokeAt = session.snoozedUntil?.takeIf { it <= now && it > lastRead }
-            if (wokeAt != null) {
-                ownWatermark = maxOf(ownWatermark ?: Long.MIN_VALUE, wokeAt)
-            }
             val layoutRow = layoutRowsById[id]
             val layoutActivity = layoutRow?.activityAt
             if (layoutRow != null && layoutRow.unread && layoutActivity != null && layoutActivity > lastRead) {
@@ -556,7 +671,7 @@ object ChatListModel {
         val session = all[id] ?: return emptyList()
         fun woke(target: CatalogSession) = target.snoozedUntil?.takeIf { it <= now }
         fun owedAt(target: CatalogSession, at: Long?) = at?.takeIf { it > (target.lastReadAt ?: Long.MIN_VALUE) }
-        val ownReadAt = owedAt(session, listOfNotNull(session.lastMessageAt, woke(session)).maxOrNull())
+        val ownReadAt = owedAt(session, listOfNotNull(session.effectiveUnreadAt, woke(session)).maxOrNull())
         val ownSeenFailed = if (latestTurnFailed(session)) session.lastFailedUserMsgId else null
         val own = if (ownReadAt != null || ownSeenFailed != null) ReadReceipt(session.id, ownReadAt, ownSeenFailed) else null
         val root = all[conversation(session.id, all)]?.takeIf { it.id != session.id }
@@ -564,26 +679,71 @@ object ChatListModel {
         return listOfNotNull(own, rootReceipt)
     }
 
+    /** Excludes candidates whose lifecycle tree reaches an unarchived non-Tab outside [candidates], and deduplicates covered descendants. */
+    fun safeBatchArchiveTargets(candidates: List<String>, sessions: List<CatalogSession>): List<String> {
+        if (candidates.isEmpty()) return emptyList()
+        val candidateSet = candidates.toSet()
+        val byId = sessions.associateBy { it.id }
+        val lifecycles = candidates.associateWith { archiveLifecycleIds(sessions, it) }
+        val safe = candidates.filter { id ->
+            lifecycles[id].orEmpty().none { memberId ->
+                memberId != id && memberId !in candidateSet && byId[memberId]?.let { !it.archived && !isTab(it) } == true
+            }
+        }
+        val safeSet = safe.toSet()
+        val covered = mutableSetOf<String>()
+        for (id in safe) {
+            for (memberId in lifecycles[id].orEmpty()) {
+                if (memberId != id && memberId in safeSet) covered += memberId
+            }
+        }
+        return safe.filter { it !in covered }
+    }
+
+    /** Safe settled batch-archive targets older than [days] days (`null` = all manageable settled rows). */
+    fun settledArchiveTargets(
+        section: HomeSection,
+        sessions: List<CatalogSession>,
+        now: Long,
+        days: Int? = null,
+    ): List<String> {
+        val cutoff = days?.let { now - it.toLong() * 86_400_000L }
+        val candidates = section.chats.mapNotNull { chat ->
+            if (chat.isPlaceholder || !chat.canManage) return@mapNotNull null
+            val settledAt = chat.settledAt?.takeIf { it > 0L } ?: return@mapNotNull null
+            if (cutoff != null && settledAt >= cutoff) return@mapNotNull null
+            chat.id
+        }
+        return safeBatchArchiveTargets(candidates, sessions)
+    }
+
     /** One group per project, most recently active first; unassigned chats form the "Chats" group. */
-    fun byProject(snapshot: CatalogSnapshot): List<HomeSection> {
+    fun byProject(snapshot: CatalogSnapshot, activityOverrides: Map<String, Long> = emptyMap()): List<HomeSection> {
         val projects = snapshot.projects.associateBy { it.id }
-        return families(snapshot)
+        return families(snapshot, activityOverrides = activityOverrides)
             .groupBy { family -> family.first().let { if (isChat(it.projectId)) CHATS_ID else it.projectId } }
             .map { (key, chats) ->
-                val header = if (key == CHATS_ID) HomeSection.Header.Chats else HomeSection.Header.Project(projects[key]?.name.orEmpty())
+                val header = if (key == CHATS_ID) HomeSection.Header.Chats else HomeSection.Header.Project(key, projects[key]?.name.orEmpty())
                 HomeSection("project-$key", header, chats.flatten(),
                     projects[key]?.repoFullName?.takeIf { it.isNotBlank() }
                         ?: key.removePrefix("github:").takeIf { key.startsWith("github:") && '/' in it }
                         ?: chats.firstOrNull()?.firstOrNull()?.repository,
+                    previewLimit = PREVIEW_LIMIT,
                 )
             }
     }
 
-    /** Settled conversations beyond this many fold behind "Show all" (the shared default, as iOS). */
+    /** Non-Settled capped sections (Pinned, Time, Project) fold past 5 top-level roots. */
+    const val PREVIEW_LIMIT = 5
+    /** Settled conversations beyond this many fold behind "Show more" (the shared default, as iOS). */
     const val SETTLED_LIMIT = 20
 
     /** Non-archived (or, with [archived], only archived) rows, newest activity first, carrying their project for the detail line. */
-    private fun homeItems(snapshot: CatalogSnapshot, archived: Boolean = false): List<ChatItem> {
+    private fun homeItems(
+        snapshot: CatalogSnapshot,
+        archived: Boolean = false,
+        activityOverrides: Map<String, Long> = emptyMap(),
+    ): List<ChatItem> {
         val projects = snapshot.projects.associateBy { it.id }
         val parents = parents(snapshot)
         val attention = conversationAttention(snapshot.sessions)
@@ -593,15 +753,21 @@ object ChatListModel {
             .map { session ->
                 val unassigned = isChat(session.projectId)
                 val project = projects[session.projectId]?.takeUnless { isChat(it.id) }
+                val overrideAt = activityOverrides[session.id]
+                val effectiveAt = if (overrideAt != null) maxOf(activityAt(session) ?: Long.MIN_VALUE, overrideAt).takeIf { it != Long.MIN_VALUE } else activityAt(session)
                 item(session, project?.name.orEmpty(), project?.repoFullName != null, attention[session.id], placeIsChat = unassigned)
-                    .copy(openerId = parents[session.id], repository = project?.repoFullName, tabUnread = session.id in tabUnread)
+                    .copy(openerId = parents[session.id], repository = project?.repoFullName, tabUnread = session.id in tabUnread, activityAt = effectiveAt)
             }
             .sortedByDescending { it.activityAt ?: Long.MIN_VALUE }
     }
 
     /** Build families before any display bucket; only the root participates in grouping. */
-    private fun families(snapshot: CatalogSnapshot, archived: Boolean = false): List<List<ChatItem>> =
-        nest(homeItems(snapshot, archived)).groupBy { it.nestedUnder ?: it.id }.values.toList()
+    private fun families(
+        snapshot: CatalogSnapshot,
+        archived: Boolean = false,
+        activityOverrides: Map<String, Long> = emptyMap(),
+    ): List<List<ChatItem>> =
+        nest(homeItems(snapshot, archived, activityOverrides)).groupBy { it.nestedUnder ?: it.id }.values.toList()
 
     /**
      * A Tab or side chat (`parentSessionId`) belongs to its parent conversation, not the list
@@ -784,7 +950,7 @@ object ChatListModel {
 
     fun isUnread(session: CatalogSession): Boolean {
         if (session.isTabClosed) return false
-        val message = session.lastMessageAt ?: return false
+        val message = session.effectiveUnreadAt ?: return false
         return session.lastReadAt?.let { message > it } ?: true
     }
 
@@ -811,8 +977,14 @@ object ChatListModel {
     }
 
     /** Home "by time": non-archived (or, with [archived], only archived) chats in activity buckets, newest first. */
-    fun timeline(snapshot: CatalogSnapshot, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault(), archived: Boolean = false): List<TimeSection> {
-        return families(snapshot, archived)
+    fun timeline(
+        snapshot: CatalogSnapshot,
+        today: LocalDate = LocalDate.now(),
+        zone: ZoneId = ZoneId.systemDefault(),
+        archived: Boolean = false,
+        activityOverrides: Map<String, Long> = emptyMap(),
+    ): List<TimeSection> {
+        return families(snapshot, archived, activityOverrides)
             .groupBy { bucket(it.first().activityAt, today, zone) }
             .toSortedMap()
             .map { (bucket, chats) -> TimeSection(bucket, chats.flatten()) }
@@ -924,6 +1096,8 @@ object ChatListModel {
         pinned = session.pinned,
         pinSectionId = session.pinSectionId,
         ownSnoozedUntil = session.snoozedUntil,
+        lastReadAt = session.lastReadAt,
         ownSettled = session.settledAt != null,
+        settledAt = session.settledAt,
     )
 }

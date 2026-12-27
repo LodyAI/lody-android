@@ -1508,6 +1508,7 @@
     <string name="status_parent_search">Поиск разговоров</string>
     <string name="status_parent_empty">Нет разговоров для выбора.</string>
     <string name="status_idle">Без активности 7 дней</string>
+    <string name="status_woken">Отложенное вернулось</string>
     <plurals name="status_folded_waiting">
         <item quantity="one">%d ожидает</item>
         <item quantity="few">%d ожидают</item>
@@ -2760,4 +2761,13 @@
 
     <string name="e2ee_history_audit_mismatch">Несоответствие при проверке цепочки. История сервера не совпадает с проверенным состоянием этого устройства.</string>
     <string name="e2ee_history_audit_network_failed">Не удалось связаться с сервером для проверки истории. Проверьте подключение и повторите попытку.</string>
+    <string name="home_group_show_more">Показать ещё</string>
+    <string name="status_placeholder_parent">Сам чат ещё не завершён</string>
+    <string name="home_section_archive_older">Архивировать диалоги старше %1$d дн.</string>
+    <string name="home_section_archive_all">Архивировать все диалоги</string>
+    <string name="home_section_archive_chats">Архивировать чаты</string>
+    <string name="home_section_archive_confirm_title">Архивировать диалоги?</string>
+    <string name="home_section_archive_confirm_message">Архивировать диалогов: %1$d? Их можно восстановить из архива.</string>
+    <string name="home_section_archive_done">Диалоги архивированы</string>
+    <string name="home_section_archive_failed">Некоторые диалоги не удалось архивировать</string>
 </resources>

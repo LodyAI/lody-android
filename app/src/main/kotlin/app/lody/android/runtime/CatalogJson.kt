@@ -36,7 +36,10 @@ object CatalogJson {
             json.get("pinned") as Boolean, json.get("createdAt") as String), json,
     )
 
-    fun session(base: CatalogSession, json: JSONObject) = base.copy(
+    fun session(base: CatalogSession, json: JSONObject): CatalogSession {
+        val hasUnreadMessageAt = json.has("unreadMessageAt")
+        val unreadMessageAt = if (hasUnreadMessageAt && !json.isNull("unreadMessageAt")) json.optMillis("unreadMessageAt") else null
+        return base.copy(
         isTabClosed = json.opt("isTabClosed") == true,
         branchName = json.optText("branchName"),
         baseBranch = json.optText("baseBranch"),
@@ -53,6 +56,8 @@ object CatalogJson {
         lastMessageAt = json.optMillis("lastMessageAt"),
         lastReadAt = json.optMillis("lastReadAt"),
         awaitingUserSince = json.optMillis("awaitingUserSince"),
+        hasUnreadMessageAt = hasUnreadMessageAt,
+        unreadMessageAt = unreadMessageAt,
         orderKey = json.optText("orderKey"),
         pinSectionId = json.optText("pinSectionId"),
         snoozedUntil = json.optMillis("snoozedUntil"),
@@ -77,7 +82,8 @@ object CatalogJson {
         iosSimulatorPreviewRequestId = json.optText("iosSimulatorPreviewRequestId"),
         androidEmulatorPreviewRequestId = json.optText("androidEmulatorPreviewRequestId"),
         lastRunningSeen = json.optMillis("lastRunningSeen"),
-    )
+        )
+    }
 
     /**
      * The session a `createSession` answer carries (iOS `result.session`): the server's title,
@@ -221,6 +227,7 @@ object CatalogJson {
         session.lastMessageAt?.let { put("lastMessageAt", it) }
         session.lastReadAt?.let { put("lastReadAt", it) }
         session.awaitingUserSince?.let { put("awaitingUserSince", it) }
+        if (session.hasUnreadMessageAt) put("unreadMessageAt", session.unreadMessageAt ?: JSONObject.NULL)
         session.orderKey?.let { put("orderKey", it) }
         session.pinSectionId?.let { put("pinSectionId", it) }
         session.snoozedUntil?.let { put("snoozedUntil", it) }

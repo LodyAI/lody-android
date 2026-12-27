@@ -1424,6 +1424,7 @@
     <string name="status_parent_search">会話を検索</string>
     <string name="status_parent_empty">選択できる会話がありません。</string>
     <string name="status_idle">7 日間アイドル</string>
+    <string name="status_woken">スヌーズが終了</string>
     <plurals name="status_folded_waiting">
         <item quantity="other">待機中 %d 件</item>
     </plurals>
@@ -2643,4 +2644,13 @@
 
     <string name="e2ee_history_audit_mismatch">台帳の検証が一致しません。サーバーの履歴はこのデバイスの検証済み状態と一致しませんでした。</string>
     <string name="e2ee_history_audit_network_failed">履歴を検証するためサーバーに接続できませんでした。接続を確認して再試行してください。</string>
+    <string name="home_group_show_more">さらに表示</string>
+    <string name="status_placeholder_parent">実際の会話はまだ完了していません</string>
+    <string name="home_section_archive_older">%1$d 日より前の会話をアーカイブ</string>
+    <string name="home_section_archive_all">すべての会話をアーカイブ</string>
+    <string name="home_section_archive_chats">チャットをアーカイブ</string>
+    <string name="home_section_archive_confirm_title">会話をアーカイブしますか？</string>
+    <string name="home_section_archive_confirm_message">%1$d 件の会話をアーカイブしますか？アーカイブから復元できます。</string>
+    <string name="home_section_archive_done">会話をアーカイブしました</string>
+    <string name="home_section_archive_failed">一部の会話をアーカイブできませんでした</string>
 </resources>

@@ -472,11 +472,11 @@ class HomeOptimisticHoldsTest {
         assertEquals("parent" to listOf("child"), asleep.id to asleep.children.map { it.id })
         assertEquals(90_000L, asleep.children.single().snoozedUntil)
 
-        // A settled parent leaves its open child in Focus, below the woken rows.
+        // A settled parent leaves its open child at the top of Focus (woken rows no longer float).
         for (source in listOf(base, sectioned, later)) {
             val focus = apply(StatusViewCommand.Settle("parent", false), source).statusView!!.mine.focus
-            assertEquals(listOf("woke", "child", "other"), focus.map { it.id })
-            assertFalse(focus[1].followsParent)
+            assertEquals(listOf("child", "woke", "other"), focus.map { it.id })
+            assertFalse(focus[0].followsParent)
         }
 
         // The child settles on its own out of a pinned family.

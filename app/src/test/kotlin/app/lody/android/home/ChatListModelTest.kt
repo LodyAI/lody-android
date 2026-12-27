@@ -203,16 +203,17 @@ class ChatListModelTest {
         val settled = HomeSection(
             "settled", HomeSection.Header.Tier(StatusTier.Settled),
             (1..ChatListModel.SETTLED_LIMIT + 1).map { ChatItem("s$it", "Chat $it", null) },
+            previewLimit = ChatListModel.SETTLED_LIMIT,
         )
         val sections = listOf(
             HomeSection("focus", HomeSection.Header.Tier(StatusTier.Focus), emptyList()),
             settled,
-            HomeSection("pins", HomeSection.Header.Pinned(), listOf(ChatItem("a", "A", null)), hiddenCount = 2),
+            HomeSection("pins", HomeSection.Header.Pinned(), listOf(ChatItem("a", "A", null)), hiddenCount = 2, previewLimit = ChatListModel.PREVIEW_LIMIT),
         )
-        // Focus: label then its empty drop hint. Settled: label, the fold limit of rows, "Show all".
+        // Focus: label then its empty drop hint. Settled: label, the fold limit of rows, "Show more".
         assertEquals(listOf(0, 2, ChatListModel.SETTLED_LIMIT + 4), projectIndexTargets(sections))
         // Expanded shows one more row before "Show less".
-        assertEquals(listOf(0, 2, ChatListModel.SETTLED_LIMIT + 5), projectIndexTargets(sections, settledExpanded = true))
+        assertEquals(listOf(0, 2, ChatListModel.SETTLED_LIMIT + 5), projectIndexTargets(sections, mapOf("settled" to ChatListModel.SETTLED_LIMIT)))
     }
 
     @Test fun internalTabsContributeStatusWithoutBecomingRows() {
@@ -283,11 +284,54 @@ class ChatListModelTest {
 
     @Test fun settledLimitNeverCutsThroughFamily() {
         val chats = (1..21).flatMap { index -> listOf(ChatItem("p$index", "Parent", null), ChatItem("c$index", "Child", null, nestedUnder = "p$index")) }
-        assertFalse(HomeSection("focus", HomeSection.Header.Tier(StatusTier.Focus), chats).folds)
-        val section = HomeSection("settled", HomeSection.Header.Tier(StatusTier.Settled), chats)
+        assertFalse(HomeSection("focus", HomeSection.Header.Tier(StatusTier.Focus), chats).hasMore(0))
+        val section = HomeSection("settled", HomeSection.Header.Tier(StatusTier.Settled), chats, previewLimit = ChatListModel.SETTLED_LIMIT)
+        assertTrue(section.hasMore(0))
         assertEquals(21, section.rootCount)
-        assertEquals(40, section.visibleChats(false).size)
-        assertEquals("c20", section.visibleChats(false).last().id)
+        assertEquals(40, section.visibleChats(0).size)
+        assertEquals("c20", section.visibleChats(0).last().id)
+        assertEquals(42, section.visibleChats(ChatListModel.SETTLED_LIMIT).size)
+        assertTrue(section.hasLess(ChatListModel.SETTLED_LIMIT))
+    }
+
+    @Test fun settledPlaceholderGroupsSiblingsAndSafeBatchArchiveSkipsUnsafeParent() {
+        val now = 1_760_000_000_000L
+        val parent = session("live-parent", "p-zed", at = "2026-10-06T00:00:00Z")
+        val done1 = session("done-1", "p-zed", at = "2026-09-01T00:00:00Z").copy(openedBySessionId = "live-parent", settledAt = now - 40 * 86_400_000L)
+        val done2 = session("done-2", "p-zed", at = "2026-10-01T00:00:00Z").copy(openedBySessionId = "live-parent", settledAt = now - 2 * 86_400_000L)
+        val unsafeParent = session("sp", "p-zed", at = "2026-09-01T00:00:00Z").copy(settledAt = now - 40 * 86_400_000L)
+        val activeKid = session("ak", "p-zed", at = "2026-10-05T00:00:00Z").copy(openedBySessionId = "sp")
+        val leaf = session("leaf", "p-zed", at = "2026-09-01T00:00:00Z").copy(settledAt = now - 40 * 86_400_000L)
+
+        val view = StatusView(
+            team = StatusViewLayout(
+                focus = listOf(StatusViewRow("live-parent", StatusTier.Focus, activityAt = now), StatusViewRow("ak", StatusTier.Focus, activityAt = now)),
+                settled = listOf(
+                    StatusViewRow("done-1", StatusTier.Settled, activityAt = now, canManage = true, placeholderParentId = "live-parent"),
+                    StatusViewRow("done-2", StatusTier.Settled, activityAt = now, canManage = true, placeholderParentId = "live-parent"),
+                    StatusViewRow("sp", StatusTier.Settled, activityAt = now, canManage = true),
+                    StatusViewRow("leaf", StatusTier.Settled, activityAt = now, canManage = true),
+                ),
+            ),
+            mine = StatusViewLayout(),
+        )
+        val snap = CatalogSnapshot(
+            revision = 1,
+            projects = listOf(CatalogProject("p-zed", "m", "zed", "/z")),
+            sessions = listOf(parent, done1, done2, unsafeParent, activeKid, leaf),
+            machineIds = listOf("m"),
+            statusView = view,
+        )
+        val settled = ChatListModel.home(snap, HomeGrouping.Status).first { it.id == ChatListModel.tierKey(StatusTier.Settled) }
+        assertEquals(4, settled.conversationCount)
+        assertEquals(3, settled.rootCount)
+        assertEquals(listOf("placeholder:live-parent", "done-1", "done-2", "sp", "leaf"), settled.chats.map { it.id })
+        assertEquals("live-parent", settled.chats.first().placeholderForId)
+
+        val safe = ChatListModel.settledArchiveTargets(settled, snap.sessions, now, days = null)
+        assertEquals(listOf("done-1", "done-2", "leaf"), safe)
+        val safeOld = ChatListModel.settledArchiveTargets(settled, snap.sessions, now, days = 30)
+        assertEquals(listOf("done-1", "leaf"), safeOld)
     }
 
     private val snapshot = CatalogSnapshot(
@@ -491,7 +535,7 @@ class ChatListModelTest {
     @Test
     fun byProjectOrdersByLatestActivityWithChatsAsAGroup() {
         val sections = ChatListModel.byProject(snapshot)
-        assertEquals(listOf(HomeSection.Header.Chats, HomeSection.Header.Project("zed"), HomeSection.Header.Project("Alpha")), sections.map { it.header })
+        assertEquals(listOf(HomeSection.Header.Chats, HomeSection.Header.Project("p-zed", "zed"), HomeSection.Header.Project("p-alpha", "Alpha")), sections.map { it.header })
         assertEquals(listOf("5", "2", "1"), sections[1].chats.map { it.id })
     }
 
@@ -522,7 +566,7 @@ class ChatListModelTest {
             sessions = snapshot.sessions + CatalogSession("t", "m", "p-zed", "Tab", "idle", false, false, "2026-09-01T00:00:00Z", parentSessionId = "2"),
             statusView = parents("1" to "2", "5" to "2"),
         )
-        val zed = ChatListModel.byProject(opened).first { it.header == HomeSection.Header.Project("zed") }.chats
+        val zed = ChatListModel.byProject(opened).first { it.header == HomeSection.Header.Project("p-zed", "zed") }.chats
         // The family takes its freshest member's (#5) place; the Tab itself never lists.
         assertEquals(listOf("2", "5", "1"), zed.map { it.id })
         assertEquals(listOf(null, "2", "2"), zed.map { it.nestedUnder })
@@ -533,7 +577,7 @@ class ChatListModelTest {
         assertEquals(listOf(2, 0, 0), zed.map { it.childCount })
         // A child from a different project follows its parent and retains its project label.
         val other = opened.copy(statusView = parents("1" to "2", "5" to "2", "3" to "2"))
-        val crossProject = ChatListModel.byProject(other).first { it.header == HomeSection.Header.Project("zed") }.chats.first { it.id == "3" }
+        val crossProject = ChatListModel.byProject(other).first { it.header == HomeSection.Header.Project("p-zed", "zed") }.chats.first { it.id == "3" }
         assertEquals("2", crossProject.nestedUnder)
         assertEquals("Alpha", crossProject.place)
     }
