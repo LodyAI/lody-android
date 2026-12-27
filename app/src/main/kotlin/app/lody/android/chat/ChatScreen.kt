@@ -12,6 +12,7 @@ import app.lody.android.designsystem.LodyDropdownMenuItem as DropdownMenuItem
 import app.lody.android.designsystem.LodyIconButton as IconButton
 import app.lody.android.designsystem.LodyTextButton as TextButton
 import app.lody.android.designsystem.LodyButton as Button
+import app.lody.android.designsystem.dismissOnPreImeBack
 import app.lody.android.designsystem.drawInlineTextPills
 
 import android.content.ClipData
@@ -4541,16 +4542,20 @@ internal fun ChatComposer(
         }
     }
 
+    var attachMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(expanded) {
+        attachMenu = false
+    }
+
     @Composable
-    fun Plus() {
+    fun Plus(menuActive: Boolean) {
         Box {
             val attach = stringResource(R.string.create_attach)
-            var attachMenu by remember { mutableStateOf(false) }
             IconButton(onClick = { attachMenu = true }, enabled = active, modifier = Modifier.semantics { contentDescription = attach }.widthIn(min = LodySize.controlMd)) {
                 Icon(LodyIcons.Plus, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(LodyIconSize.md))
             }
             ComposerAddMenu(
-                expanded = attachMenu,
+                expanded = attachMenu && menuActive,
                 onDismiss = { attachMenu = false },
                 onPickPhotos = onPickPhotos,
                 onPickFiles = onPickFiles,
@@ -4627,6 +4632,7 @@ internal fun ChatComposer(
                     outline = true,
                     surfaceAlpha = surfaceAlpha,
                 )
+                .dismissOnPreImeBack(enabled = attachMenu) { attachMenu = false }
                 .pointerInput(Unit) {}
                 .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow))
                 .padding(LodySpacing.xs),
@@ -4658,7 +4664,7 @@ internal fun ChatComposer(
             }
             // At rest the line holds +, the prompt, the agent's mark ⌄ and Send; open, only the prompt.
             Row(Modifier.fillMaxWidth().heightIn(min = LodySize.controlLg - LodySpacing.xs * 2), verticalAlignment = Alignment.CenterVertically) {
-                if (!expanded) Plus()
+                if (!expanded) Plus(menuActive = !expanded)
                 val visibleSuggestion = promptSuggestion?.takeIf {
                     active && !isQueueEditing && prompt.text.isEmpty() && prompt.composition == null
                 }
@@ -4843,7 +4849,7 @@ internal fun ChatComposer(
             ) {
                 val markVisibility = this
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Plus()
+                    Plus(menuActive = expanded)
                     SwitchWarning()
                     // The run-config chip, as the new-chat page draws it.
                     val fastLabel = stringResource(R.string.run_config_fast)

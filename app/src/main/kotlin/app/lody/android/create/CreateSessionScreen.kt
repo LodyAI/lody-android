@@ -14,6 +14,7 @@
 package app.lody.android.create
 
 import app.lody.android.designsystem.LodyFilledIconButton
+import app.lody.android.designsystem.dismissOnPreImeBack
 import app.lody.android.designsystem.drawInlineTextPills
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -995,10 +996,15 @@ fun CreateSessionScreen(
                 )
             }
             // Keep composer state mounted, but place it under the IME during picker search.
-            Box(Modifier.graphicsLayer { alpha = if (coverComposer) 0f else 1f }.layout { measurable, constraints ->
-                val child = measurable.measure(constraints)
-                layout(child.width, if (coverComposer) 0 else child.height) { child.placeRelative(0, 0) }
-            }) {
+            Box(
+                Modifier
+                    .graphicsLayer { alpha = if (coverComposer) 0f else 1f }
+                    .layout { measurable, constraints ->
+                        val child = measurable.measure(constraints)
+                        layout(child.width, if (coverComposer) 0 else child.height) { child.placeRelative(0, 0) }
+                    }
+                    .dismissOnPreImeBack(enabled = attachMenu) { attachMenu = false },
+            ) {
                 val composerMcpState = mcpCatalog?.takeIf { it.servers.isNotEmpty() }?.let { catalog ->
                     ComposerMcpState(
                         servers = catalog.servers,

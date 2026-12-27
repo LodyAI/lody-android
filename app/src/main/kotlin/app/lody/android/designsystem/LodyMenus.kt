@@ -4,10 +4,15 @@ import android.graphics.Shader
 import android.os.Build
 import android.view.View
 import android.view.WindowManager
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,10 +34,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MenuItemColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -51,11 +59,17 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -115,13 +129,31 @@ fun LodyDropdownMenu(
     minWidth: Dp = MenuMinWidth,
     /** Overlay fill laid over the panel's glass surface (0 keeps pure glass). */
     fillAlpha: Float = 0f,
-    /** Input-adjacent menus may leave focus with the host while the IME is open. */
+    /**
+     * Input-adjacent menus may pass `false` while the IME is open so the host window retains
+     * editor focus. In non-focusable mode the menu mounts a transparent scrim popup beneath the
+     * panel to block outside-tap pass-through to the host window and registers host-side Back
+     * dismissal (`PRIORITY_OVERLAY` on API 33+ plus `BackHandler`); callers supporting pre-IME
+     * Back on API < 33 should also attach [dismissOnPreImeBack] to a focus ancestor of the editor.
+     */
     focusable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     var mounted by remember { mutableStateOf(expanded) }
-    if (expanded && !mounted) mounted = true
+    var latchedFocusable by remember { mutableStateOf(focusable) }
+    if (expanded && !mounted) {
+        mounted = true
+        latchedFocusable = focusable
+    }
     if (!mounted) return
+
+    val expandedNow by rememberUpdatedState(expanded)
+    val onDismissNow by rememberUpdatedState(onDismissRequest)
+    val dismissIfExpanded = remember {
+        {
+            if (expandedNow) onDismissNow()
+        }
+    }
 
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -223,7 +255,66 @@ fun LodyDropdownMenu(
         }
     }
 
-    Popup(popupPositionProvider = position, onDismissRequest = onDismissRequest, properties = PopupProperties(focusable = focusable)) {
+    if (!latchedFocusable) {
+        BackHandler(enabled = expanded) {
+            dismissIfExpanded()
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            DisposableEffect(anchorView, expanded) {
+                if (!expanded) return@DisposableEffect onDispose {}
+                val dispatcher = anchorView.findOnBackInvokedDispatcher()
+                    ?: return@DisposableEffect onDispose {}
+                val callback = OnBackInvokedCallback { dismissIfExpanded() }
+                dispatcher.registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                    callback,
+                )
+                onDispose {
+                    dispatcher.unregisterOnBackInvokedCallback(callback)
+                }
+            }
+        }
+        val scrimPosition = remember(anchorView) {
+            object : PopupPositionProvider {
+                override fun calculatePosition(
+                    anchorBounds: IntRect,
+                    windowSize: IntSize,
+                    layoutDirection: LayoutDirection,
+                    popupContentSize: IntSize,
+                ): IntOffset {
+                    val bounds = visibleBoundsInAnchorSpace(anchorView, windowSize)
+                    return IntOffset(bounds.left, bounds.top)
+                }
+            }
+        }
+        // Mounted before the panel popup so it sits strictly beneath the menu in WindowManager
+        // order and absorbs host-area taps without stealing focus from the IME.
+        Popup(
+            popupPositionProvider = scrimPosition,
+            onDismissRequest = null,
+            properties = PopupProperties(
+                focusable = false,
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+                clippingEnabled = true,
+            ),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .testTag("lody-dropdown-dismiss-scrim")
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            dismissIfExpanded()
+                        }
+                    },
+            )
+        }
+    }
+
+    Popup(popupPositionProvider = position, onDismissRequest = dismissIfExpanded, properties = PopupProperties(focusable = latchedFocusable)) {
         val panelScroll = scrollState ?: rememberScrollState()
         val clipPath = remember { Path() }
         val blurCache = remember { MorphBlurCache() }
@@ -261,7 +352,7 @@ fun LodyDropdownMenu(
         val useDynamicGlass = canMorph && morphActive && anchorStart != null
 
         Layout(
-            modifier = Modifier.pointerInput(onDismissRequest) { detectTapGestures { onDismissRequest() } },
+            modifier = Modifier.pointerInput(Unit) { detectTapGestures { dismissIfExpanded() } },
             content = {
                 // The caller's size first, as on Material's menu: an inner limit would centre a narrower panel in it.
                 Box(
@@ -352,6 +443,40 @@ fun LodyDropdownMenu(
             layout(panel.width + current.horizontal, panel.height + current.vertical) {
                 panel.place(current.left, current.top)
             }
+        }
+    }
+}
+
+/**
+ * Intercepts Back key presses before the IME consumes them on API < 33 (and whenever predictive
+ * back is disabled), allowing a non-focusable menu to dismiss without hiding the soft keyboard.
+ * Attach this to a Compose focus ancestor of the active text field.
+ */
+@Composable
+fun Modifier.dismissOnPreImeBack(
+    enabled: Boolean,
+    onDismiss: () -> Unit,
+): Modifier {
+    val enabledNow by rememberUpdatedState(enabled)
+    val onDismissNow by rememberUpdatedState(onDismiss)
+    val pendingDown = remember { booleanArrayOf(false) }
+    LaunchedEffect(enabled) {
+        if (!enabled) pendingDown[0] = false
+    }
+    return this.onPreInterceptKeyBeforeSoftKeyboard { event ->
+        if (!enabledNow || event.key != Key.Back) return@onPreInterceptKeyBeforeSoftKeyboard false
+        when (event.type) {
+            KeyEventType.KeyDown -> {
+                if (event.nativeKeyEvent.repeatCount == 0) pendingDown[0] = true
+                true
+            }
+            KeyEventType.KeyUp -> {
+                val shouldDismiss = pendingDown[0] && !event.nativeKeyEvent.isCanceled
+                pendingDown[0] = false
+                if (shouldDismiss) onDismissNow()
+                true
+            }
+            else -> false
         }
     }
 }
