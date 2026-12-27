@@ -151,6 +151,31 @@ test('Android bundled Loro projection reads windowed turns and full-history meta
  }
 });
 
+test('Android tool cards refresh on output-only edits while keeping large results out of the transcript', async () => {
+ const {LoroDoc,LoroList,LoroMap} = await import('loro-crdt/base64');
+ const doc = new LoroDoc();
+ try {
+  const reply = doc.getList('history').pushContainer(new LoroMap());
+  reply.set('id', 'reply');
+  reply.set('role', 'assistant');
+  const tool = reply.setContainer('items',new LoroList()).pushContainer(new LoroMap());
+  tool.set('type','tool_call');
+  tool.set('toolCallId','read');
+  const output = tool.setContainer('rawOutput', new LoroMap());
+  output.set('result', 'x'.repeat(1024 * 1024));
+  doc.commit();
+  const first = projection.projectSession(doc,'live');
+  const card = first.entries[0].items[0];
+  assert.ok(card.hasDetail);
+  assert.ok(JSON.stringify(first).length < 4096);
+  output.set('result', 'revised');
+  doc.commit();
+  const next = projection.projectSession(doc,'live').entries[0].items[0];
+  assert.equal(next.itemId,card.itemId);
+  assert.ok(next.rev > card.rev);
+ } finally { doc.free(); }
+});
+
 test('Android bundled session projection emits reply cards for session_chat and session_chat_many operation_progress', async () => {
  const {LoroDoc} = await import('loro-crdt/base64');
  const doc = new LoroDoc();

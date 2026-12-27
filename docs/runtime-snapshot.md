@@ -6,6 +6,11 @@
 snapshot for changed, added or missing files and symlinks. The drift test modifies
 a disposable copy.
 
+The `longSessionWindow` update mirrors iOS tool summaries and the Loro
+transcript window. Tool output stays in the document until detail is requested.
+When the newest turns fill the 8 MiB window, subsequent updates reuse that
+boundary. Android keeps its IndexedDB storage and existing stream recovery.
+
 The Today cross-day snapshot adds the `moveAcross` command and its optional
 second page result. Both hosts consume the same outline and linked undo;
 the provenance entry `todayCrossDay` records the source revision.
