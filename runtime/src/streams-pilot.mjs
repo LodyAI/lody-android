@@ -15,7 +15,8 @@ export function watchPath(
 ) {
   let timer;
   let stopped = false;
-  const changed = () => {
+  let lastType = connection?.type;
+  const schedule = () => {
     if (stopped || !routes) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
@@ -28,13 +29,30 @@ export function watchPath(
       }
     }, debounceMs);
   };
-  target?.addEventListener?.('online', changed);
-  connection?.addEventListener?.('change', changed);
+  const onOnline = () => {
+    if (connection?.type !== undefined) lastType = connection.type;
+    schedule();
+  };
+  const onConnectionChange = () => {
+    const nextType = connection?.type;
+    if (nextType !== undefined) {
+      if (nextType === lastType) return;
+      lastType = nextType;
+      if (nextType === 'none') {
+        clearTimeout(timer);
+        timer = undefined;
+        return;
+      }
+    }
+    schedule();
+  };
+  target?.addEventListener?.('online', onOnline);
+  connection?.addEventListener?.('change', onConnectionChange);
   return () => {
     stopped = true;
     clearTimeout(timer);
     timer = undefined;
-    target?.removeEventListener?.('online', changed);
-    connection?.removeEventListener?.('change', changed);
+    target?.removeEventListener?.('online', onOnline);
+    connection?.removeEventListener?.('change', onConnectionChange);
   };
 }

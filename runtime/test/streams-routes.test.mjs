@@ -734,3 +734,131 @@ test('sole reachable Tokyo route still retires socket on ack_timeout and preserv
   for (const release of releases) release();
   await inFlight;
 });
+
+test('retained socket after routes.online() rejects stale pre-online writes and observes/retires new writes on ack_timeout', async (t) => {
+  const prevWs = globalThis.WebSocket;
+  FakeEventWebSocket.reset();
+  globalThis.WebSocket = FakeEventWebSocket;
+  t.after(() => {
+    globalThis.WebSocket = prevWs;
+  });
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = Date.UTC(2027, 0, 1);
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(Math, 'random', () => 0);
+
+  const routes = new StreamsRoutes(async (base) => (base === tokyo ? 25 : 200));
+  t.after(() => routes.reset());
+
+  await routes.configure(gateway, ['tokyo'], now + 3_600_000, new Set(), null);
+  const retained = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+    protocols: ['loro-ds-v1.1'],
+  });
+  assert.equal(retained.url, 'wss://tokyo-streams.lody.ai/ds/ws');
+  retained.emitOpen();
+
+  // Capture a write observer BEFORE routes.online() rotates pathId.
+  const staleObserver = retained.lodyWriteObserver?.();
+  assert.equal(typeof staleObserver, 'function');
+
+  // Physical network switch via routes.online(): rotates pathId and settles after 400ms.
+  routes.online();
+  t.mock.timers.tick(400);
+  await Promise.resolve();
+  await Promise.resolve();
+
+  // Late ack_timeout from the pre-online write must return false and never pollute the new path.
+  assert.equal(
+    staleObserver('ack_timeout'),
+    false,
+    'stale pre-online write callback must return false after pathId changes',
+  );
+
+  // New write on the same retained socket after routes.online() must obtain a live observer
+  // and return true on ack_timeout so the SDK retires the broken socket.
+  const freshObserver = retained.lodyWriteObserver?.();
+  assert.equal(
+    typeof freshObserver,
+    'function',
+    'lodyWriteObserver() must remain active for new writes after routes.online()',
+  );
+  assert.equal(
+    freshObserver('ack_timeout'),
+    true,
+    'new-path ack_timeout on retained socket must retire the broken connection',
+  );
+});
+
+test('watchPath ignores navigator.connection RTT/downlink fluctuations when type is unchanged, preserves Retry-After, and triggers only on real type changes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = Date.UTC(2027, 0, 1);
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(Math, 'random', () => 0);
+
+  const target = new EventTarget();
+  const connection = Object.assign(new EventTarget(), {
+    type: 'wifi',
+    rtt: 50,
+    downlink: 10,
+  });
+
+  // Wire watchPath to a real StreamsRoutes with an active Retry-After cooldown on Tokyo.
+  const probed = [];
+  const routes = new StreamsRoutes(async (base) => {
+    probed.push(base);
+    return base === tokyo ? 20 : 200;
+  });
+  t.after(() => routes.reset());
+
+  await routes.configure(gateway, ['tokyo'], now + 3_600_000, new Set(), null);
+  await routes.fetch(
+    async () => new Response('throttled', { status: 429, headers: { 'Retry-After': '120' } }),
+    new URL(`${gateway}/ds/lody/workspace:meta`),
+    `${gateway}/ds/lody/workspace:meta`,
+    { method: 'GET' },
+  );
+
+  let onlineCalls = 0;
+  const origOnline = routes.online.bind(routes);
+  routes.online = () => {
+    onlineCalls++;
+    return origOnline();
+  };
+
+  const stop = watchPath(routes, { target, connection });
+  t.after(() => stop());
+
+  // RTT / downlink fluctuations with type still 'wifi' must NOT call routes.online() or clear Retry-After.
+  connection.rtt = 150;
+  connection.downlink = 4;
+  connection.dispatchEvent(new Event('change'));
+  t.mock.timers.tick(600);
+  assert.equal(onlineCalls, 0, 'RTT/downlink change with identical connection.type must be ignored');
+
+  // Tokyo Retry-After cooldown is still intact (fetch still routes to direct, probe skips Tokyo).
+  probed.length = 0;
+  now += 60_000;
+  await routes.refresh();
+  assert.equal(probed.includes(tokyo), false, 'Retry-After cooldown must survive connection RTT fluctuations');
+
+  // Switching type from 'wifi' -> 'cellular' triggers exactly one routes.online() after 500ms debounce.
+  connection.type = 'cellular';
+  connection.dispatchEvent(new Event('change'));
+  t.mock.timers.tick(499);
+  assert.equal(onlineCalls, 0);
+  t.mock.timers.tick(1);
+  assert.equal(onlineCalls, 1, 'real type transition wifi -> cellular must trigger routes.online()');
+
+  // Switching to 'none' (offline) must NOT trigger routes.online().
+  connection.type = 'none';
+  connection.dispatchEvent(new Event('change'));
+  t.mock.timers.tick(600);
+  assert.equal(onlineCalls, 1, 'transition to type="none" must not trigger routes.online()');
+
+  // Coming back from 'none' -> 'wifi' triggers routes.online() once after 500ms.
+  connection.type = 'wifi';
+  connection.dispatchEvent(new Event('change'));
+  t.mock.timers.tick(500);
+  assert.equal(onlineCalls, 2, 'transition none -> wifi must trigger routes.online()');
+});
