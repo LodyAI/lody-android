@@ -630,3 +630,107 @@ test('watchPath debounces rapid online and connection change bursts by 500ms and
 
   assert.equal(managedGatewayFor('https://write-a.streams-api-x.loro.dev'), gateway);
 });
+
+test('sole reachable Tokyo route still retires socket on ack_timeout and preserves HTTP during pending/stale WS 1006', async (t) => {
+  const prevWs = globalThis.WebSocket;
+  FakeEventWebSocket.reset();
+  globalThis.WebSocket = FakeEventWebSocket;
+  t.after(() => {
+    globalThis.WebSocket = prevWs;
+  });
+
+  let now = Date.UTC(2027, 0, 1);
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(Math, 'random', () => 0);
+
+  // Case 1: Tokyo is the ONLY reachable route (direct and GCP score Infinity).
+  // An ack_timeout on the Tokyo socket must still return true to retire the broken socket
+  // even while preserveIfNoHealthyAlternate keeps HTTP pinned to Tokyo.
+  const routesSole = new StreamsRoutes(async (base) => (base === tokyo ? 25 : Infinity));
+  t.after(() => routesSole.reset());
+
+  await routesSole.configure(gateway, ['tokyo', 'gcp'], now + 3_600_000, new Set(), null);
+  const soleSocket = routesSole.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+    protocols: ['loro-ds-v1.1'],
+  });
+  assert.equal(soleSocket.url, 'wss://tokyo-streams.lody.ai/ds/ws');
+  soleSocket.emitOpen();
+
+  const observer = soleSocket.lodyWriteObserver?.();
+  assert.equal(typeof observer, 'function');
+  assert.equal(
+    observer('ack_timeout'),
+    true,
+    'ack_timeout must retire the unhealthy socket even when Tokyo stays selected as the sole reachable route',
+  );
+
+  const soleHttp = [];
+  await routesSole.fetch(
+    async (url) => {
+      soleHttp.push(String(url));
+      return new Response('ok', { status: 200 });
+    },
+    new URL(`${gateway}/ds/lody/workspace:meta`),
+    `${gateway}/ds/lody/workspace:meta`,
+    { method: 'GET' },
+  );
+  assert.deepEqual(soleHttp, [`${tokyo}/ds/lody/workspace:meta`]);
+
+  // Case 2: During an in-flight probe (pending) or after scores expire (!fresh) with no
+  // confirmed reachable alternate, a post-open WS 1006 disconnect must NOT abort the
+  // in-flight probe and must keep HTTP on Tokyo.
+  let holdProbe = false;
+  let abortedInFlight = false;
+  const releases = [];
+  const routesPending = new StreamsRoutes(async (base, signal) => {
+    if (holdProbe) {
+      return await new Promise((resolve) => {
+        signal.addEventListener(
+          'abort',
+          () => {
+            abortedInFlight = true;
+            resolve(Infinity);
+          },
+          { once: true },
+        );
+        releases.push(() => resolve(base === tokyo ? 25 : Infinity));
+      });
+    }
+    return base === tokyo ? 25 : Infinity;
+  });
+  t.after(() => routesPending.reset());
+
+  await routesPending.configure(gateway, ['tokyo'], now + 4 * 3_600_000, new Set(), null);
+  const wsPending = routesPending.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+    protocols: ['loro-ds-v1.1'],
+  });
+  assert.equal(wsPending.url, 'wss://tokyo-streams.lody.ai/ds/ws');
+  wsPending.emitOpen();
+
+  // Pass the 60m quiet ceiling so scores are stale (!fresh) and routine probe starts in flight.
+  now += 61 * 60_000;
+  holdProbe = true;
+  const inFlight = routesPending.refresh();
+  assert.ok(inFlight, 'routine probe should be in flight');
+
+  // Post-open WS 1006 while probe is pending and scores are stale.
+  wsPending.emitClose(1006);
+  assert.equal(abortedInFlight, false, 'WS 1006 must not abort an in-flight probe when no healthy alternate is known');
+
+  // HTTP remains on Tokyo rather than dropping to unreachable direct.
+  const pendingHttp = [];
+  await routesPending.fetch(
+    async (url) => {
+      pendingHttp.push(String(url));
+      return new Response('ok', { status: 200 });
+    },
+    new URL(`${gateway}/ds/lody/workspace:meta`),
+    `${gateway}/ds/lody/workspace:meta`,
+    { method: 'GET' },
+  );
+  assert.deepEqual(pendingHttp, [`${tokyo}/ds/lody/workspace:meta`]);
+
+  // Finish all in-flight probes cleanly.
+  for (const release of releases) release();
+  await inFlight;
+});
