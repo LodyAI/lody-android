@@ -35,18 +35,6 @@ object ConversationActivityPolicy {
         }
     }
 
-    enum class PermissionResponseState(val wire: String) {
-        SENDING("sending"),
-        ALLOWED("allowed"),
-        REJECTED("rejected"),
-        FAILED("failed"),
-        TIMED_OUT("timedOut");
-
-        companion object {
-            fun fromWire(raw: String?): PermissionResponseState? = entries.firstOrNull { it.wire == raw }
-        }
-    }
-
     enum class ActivityLifecycle(val wire: String) {
         ACTIVE("active"),
         STALE("stale"),
@@ -74,9 +62,6 @@ object ConversationActivityPolicy {
         val agentLogoKind: String = "agent",
         val agentLogoText: String = "",
         val updatedAt: Long = 0L,
-        val permissionRequestId: String? = null,
-        val permissionCommand: String? = null,
-        val permissionResponseState: PermissionResponseState? = null,
     )
 
     data class LiveActivityState(
@@ -257,33 +242,8 @@ object ConversationActivityPolicy {
     }
 
     /**
-     * Preserve remote-push / notification-action permission metadata (`permissionRequestId`,
-     * `permissionCommand`, `permissionResponseState`) while the session remains in `PERMISSION`,
-     * so local catalog reconciliation never strips an interactive approval card.
-     */
-    fun preservingPermissionMetadata(
-        items: List<ActivityItem>,
-        existingItems: List<ActivityItem>,
-    ): List<ActivityItem> {
-        if (existingItems.isEmpty()) return items
-        val existingById = existingItems
-            .filter { it.status == ActivityStatus.PERMISSION }
-            .associateBy { it.id }
-        if (existingById.isEmpty()) return items
-        return items.map { item ->
-            if (item.status != ActivityStatus.PERMISSION) return@map item
-            val existing = existingById[item.id] ?: return@map item
-            item.copy(
-                permissionRequestId = item.permissionRequestId ?: existing.permissionRequestId,
-                permissionCommand = item.permissionCommand ?: existing.permissionCommand,
-                permissionResponseState = item.permissionResponseState ?: existing.permissionResponseState,
-            )
-        }
-    }
-
-    /**
-     * Avoid reverting a Live Update freshly updated by an FCM data push or one-tap permission
-     * action while the local catalog is offline or catching up after resume.
+     * Avoid reverting a Live Update freshly updated by an FCM data push
+     * while the local catalog is offline or catching up after resume.
      */
     fun isCatalogStaleRelativeToExisting(
         existingUpdatedAtMs: Long,
@@ -317,12 +277,7 @@ object ConversationActivityPolicy {
         for (i in oldUrgent.indices) {
             val old = oldUrgent[i]
             val cur = newUrgent[i]
-            if (old.id != cur.id ||
-                old.status != cur.status ||
-                old.permissionRequestId != cur.permissionRequestId ||
-                old.permissionCommand != cur.permissionCommand ||
-                old.permissionResponseState != cur.permissionResponseState
-            ) {
+            if (old.id != cur.id || old.status != cur.status) {
                 return ChangeUrgency.URGENT
             }
         }
@@ -491,8 +446,7 @@ object LiveActivityWireParser {
                 val logoKind = obj.optString("agentLogoKind").trim().ifEmpty { "agent" }
                 val logoText = obj.optString("agentLogoText").trim().take(4)
                 val itemUpdatedAt = obj.optLong("updatedAt", 0L).coerceAtLeast(0L)
-                val requestId = obj.optString("permissionRequestId").takeIf { it.isNotBlank() && it != "null" }
-                val command = obj.optString("permissionCommand").takeIf { it.isNotBlank() && it != "null" }?.take(240)
+                // Legacy permissionRequestId / permissionCommand fields are ignored for backward compatibility.
                 result.add(
                     ConversationActivityPolicy.ActivityItem(
                         id = id,
@@ -501,8 +455,6 @@ object LiveActivityWireParser {
                         agentLogoKind = logoKind,
                         agentLogoText = logoText,
                         updatedAt = itemUpdatedAt,
-                        permissionRequestId = requestId,
-                        permissionCommand = command,
                     ),
                 )
             }

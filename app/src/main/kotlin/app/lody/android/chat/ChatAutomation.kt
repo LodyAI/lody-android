@@ -129,7 +129,8 @@ data class AutomationWaitSpec(
  * Invariants:
  * - **Generation fencing**: every `(scope, sessionId, supported)` transition increments `generation`,
  *   cancels active poll/tick jobs, and resets `inFlightMutations = 0; busy = false`, ensuring late
- *   responses from a previous session can never overwrite state or leak `busy = true`.
+ *   responses from a previous session can never overwrite state or leak `busy = true`. Its confirmed
+ *   writes still run and still report a failure, since no sheet is left waiting for them.
  * - **Poll/mutation fencing**: every mutation bumps `settingsEpoch` so an in-flight `GetSettings`
  *   poll started before a `Configure` write cannot overwrite the freshly written settings.
  * - **Isolated countdown clock**: 10-second `clockMs` ticks publish to a dedicated `StateFlow<Long>`
@@ -145,6 +146,8 @@ internal class SessionAutomationController(
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val sleep: suspend (Long) -> Unit = { delay(it) },
     private val onError: (Int) -> Unit = {},
+    /** Owns confirmed writes: their sheet has closed, so leaving the conversation must not cancel them. */
+    private val writes: CoroutineScope = scope,
 ) {
     data class Target(
         val runtimeScope: RuntimeScope,
@@ -189,6 +192,8 @@ internal class SessionAutomationController(
     private var target: Target? = null
     private var foreground = false
     private var settingsLoaded = false
+    /** What the computer last reported, for a choice that fails to go back to. */
+    private var confirmedSettings: AutomationSettings? = null
     private var generation = 0L
     private var settingsEpoch = 0L
     private var inFlightMutations = 0
@@ -216,6 +221,7 @@ internal class SessionAutomationController(
             settingsEpoch++
             cancelTimers()
             settingsLoaded = false
+            confirmedSettings = null
             inFlightMutations = 0
             _state.value = State()
             _clockMs.value = nowMs()
@@ -260,18 +266,25 @@ internal class SessionAutomationController(
     }
 
     fun configure(patch: AutomationSettings, onSuccess: (() -> Unit)? = null) {
+        if (target == null) return
+        // The choice shows at once; the computer's reply confirms it, and a failure puts the old one back.
+        _state.value = _state.value.copy(settings = _state.value.settings?.with(patch))
+        settingsEpoch++
         runSerializedMutation(
             refreshAfterSuccess = false,
             errorRes = R.string.automation_continuation_settings_unknown,
-            markFailure = { it.copy(settingsUnavailable = true) },
+            markFailure = { if (inFlightMutations <= 1) it.copy(settings = confirmedSettings, settingsUnavailable = true) else it },
             onSuccess = onSuccess,
         ) { currentTarget ->
             val reply = call(currentTarget.runtimeScope, currentTarget.sessionId, SessionAutomationCommand.Configure(patch))
             if (!reply.ok) return@runSerializedMutation false
+            if (target != currentTarget) return@runSerializedMutation true
             settingsEpoch++
+            // A later choice is still queued; its own reply settles what is shown.
             reply.settings?.let { updated ->
                 settingsLoaded = true
-                _state.value = _state.value.copy(settings = updated, settingsUnavailable = false)
+                confirmedSettings = updated
+                if (inFlightMutations <= 1) _state.value = _state.value.copy(settings = updated, settingsUnavailable = false)
             }
             true
         }
@@ -321,26 +334,25 @@ internal class SessionAutomationController(
         inFlightMutations++
         _state.value = _state.value.copy(busy = true)
 
-        scope.launch {
+        writes.launch {
             var succeeded = false
             try {
                 mutationMutex.withLock {
-                    if (generation != currentGen || target != currentTarget) return@withLock
+                    // A queued write still goes to the conversation it was confirmed in.
                     try {
                         val ok = operation(currentTarget)
-                        if (generation != currentGen || target != currentTarget) return@withLock
+                        val shown = generation == currentGen && target == currentTarget
                         if (ok) {
                             succeeded = true
-                            onSuccess?.invoke()
+                            if (shown) onSuccess?.invoke()
                         } else {
-                            _state.value = markFailure(_state.value)
+                            if (shown) _state.value = markFailure(_state.value)
                             onError(errorRes)
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
-                        if (generation != currentGen || target != currentTarget) return@withLock
-                        _state.value = markFailure(_state.value)
+                        if (generation == currentGen && target == currentTarget) _state.value = markFailure(_state.value)
                         onError(errorRes)
                     }
                 }
@@ -393,7 +405,7 @@ internal class SessionAutomationController(
 
             val loadedWaits = listReply?.takeIf { it.ok }?.waits
             val loadedSettings = if (fetchSettings) settingsReply?.takeIf { it.ok }?.settings else null
-            val settingsFresh = settingsEpoch == epochAtStart
+            val settingsFresh = settingsEpoch == epochAtStart && inFlightMutations == 0
 
             var next = _state.value
             next = if (loadedWaits != null) {
@@ -404,6 +416,7 @@ internal class SessionAutomationController(
             if (fetchSettings && settingsFresh) {
                 next = if (loadedSettings != null) {
                     settingsLoaded = true
+                    confirmedSettings = loadedSettings
                     next.copy(settings = loadedSettings, settingsUnavailable = false)
                 } else {
                     next.copy(settingsUnavailable = true)
@@ -464,6 +477,15 @@ internal class SessionAutomationController(
         const val CLOCK_TICK_MS = 10_000L
     }
 }
+
+private fun AutomationSettings.with(patch: AutomationSettings) = AutomationSettings(
+    recoverCapacity = patch.recoverCapacity ?: recoverCapacity,
+    archiveAfterMerge = patch.archiveAfterMerge ?: archiveAfterMerge,
+    compactWhenIdleEnabled = patch.compactWhenIdleEnabled ?: compactWhenIdleEnabled,
+    compactWhenIdle = patch.compactWhenIdle ?: compactWhenIdle,
+    autoDeliverEnabled = patch.autoDeliverEnabled ?: autoDeliverEnabled,
+    autoDeliver = patch.autoDeliver ?: autoDeliver,
+)
 
 object AutomationPresentation {
     private const val NOW_SOON_MS = 5_000L
@@ -977,7 +999,6 @@ internal fun AutomationDetailSheet(
         title = note.title,
         closeLabel = stringResource(R.string.message_close),
         onDismiss = onDismiss,
-        dismissEnabled = !busy,
     ) {
         LodyFormSection {
             Row(
@@ -1161,13 +1182,12 @@ internal fun AutomationSettingsSheet(
     onDismiss: () -> Unit,
     onConfigure: (AutomationSettings) -> Unit,
 ) {
-    val enabled = canMutate && !busy && !unavailable && settings != null
+    val enabled = canMutate && !unavailable && settings != null
     val recoverRowSupported = (settings?.recoverCapacity == true) || recoverCapacitySupported
     LodyGlassFormSheet(
         title = stringResource(R.string.automation_tweaks_title),
         closeLabel = stringResource(R.string.message_close),
         onDismiss = onDismiss,
-        dismissEnabled = !busy,
     ) {
         LodyFormSection(
             header = stringResource(R.string.automation_tweaks_scope),
@@ -1257,7 +1277,6 @@ internal fun AutoDeliveryStartSheet(
         title = stringResource(R.string.automation_auto_delivery_title),
         closeLabel = stringResource(R.string.message_close),
         onDismiss = onDismiss,
-        dismissEnabled = !busy,
     ) {
         Text(
             text = stringResource(R.string.automation_auto_delivery_description),

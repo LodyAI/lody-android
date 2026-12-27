@@ -61,8 +61,9 @@ import androidx.compose.ui.unit.Dp
  *   window or to content scrolling underneath an opaque bar. Callers never add fills to glass.
  * - Glass is for chrome and actions only. Text input and grouped rows sit on solid `bgRaised` cards
  *   over the `bgGrouped` page (iOS inset grouped form), so typing stays legible over any backdrop.
- * - A sheet that is running an irreversible request passes `dismissEnabled = false`: the close
- *   button, scrim tap, Back and swipe-down all refuse to hide it until the request settles.
+ * - A confirmed action closes its sheet on the tap and runs in `ConfirmedActions`. Only a step whose
+ *   result cannot be shown again (recovery, a one-time secret) passes `dismissEnabled = false`: the
+ *   close button, scrim tap, Back and swipe-down then refuse to hide it until it settles.
  */
 
 /** Tone of a [LodyGlassCapsuleButton] label; glass itself is never tinted. */
@@ -355,6 +356,36 @@ fun LodyFormNotice(lines: List<String>, tone: LodyNoticeTone, modifier: Modifier
             Column(verticalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
                 lines.forEach { Text(it, style = LodyTheme.typography.footnote, color = ink) }
             }
+        }
+    }
+}
+
+/** A floating glass notice; its action (Edit, Retry) sits beside the message. */
+@Composable
+fun LodyGlassNotice(data: androidx.compose.material3.SnackbarData) {
+    Row(
+        Modifier
+            .padding(horizontal = LodyLayout.screenPaddingX)
+            .lodyFloatingCapsule(elevation = LodyElevations.md, fillAlpha = LodyOpacity.glassControlFill)
+            .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+    ) {
+        Text(
+            data.visuals.message,
+            Modifier.weight(1f, fill = false),
+            style = LodyTheme.typography.footnote,
+            color = LodyTheme.colors.textPrimary,
+            maxLines = 4,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
+        data.visuals.actionLabel?.let { label ->
+            Text(
+                label,
+                Modifier.clickable(role = Role.Button) { data.performAction() }.heightIn(min = LodySize.controlSm).padding(vertical = LodySpacing.xs),
+                style = LodyTheme.typography.footnote.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                color = LodyTheme.colors.accentDefault,
+            )
         }
     }
 }

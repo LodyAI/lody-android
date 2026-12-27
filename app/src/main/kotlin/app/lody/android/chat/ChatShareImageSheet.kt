@@ -226,7 +226,7 @@ internal fun ChatShareImageSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = { if (busyAction == null) onDismiss() },
+        onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.bgBase,
         dragHandle = null,
@@ -251,8 +251,7 @@ internal fun ChatShareImageSheet(
                     modifier = Modifier.weight(1f),
                 )
                 LodyIconButton(
-                    onClick = { if (busyAction == null) onDismiss() },
-                    enabled = busyAction == null,
+                    onClick = onDismiss,
                     modifier = Modifier.size(LodySize.controlLg),
                 ) {
                     Icon(

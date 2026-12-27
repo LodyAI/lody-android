@@ -211,13 +211,11 @@ internal fun QuestionCustomAnswerDialog(
     val title = question.header.ifBlank { question.question }
     val message = question.question.takeIf { it.isNotBlank() && it != title }
     val finish = { if (enabled) onConfirm(text.trim()) }
-    Dialog(onDismissRequest = { if (enabled) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides colors.bgBase) {
             Box(
                 Modifier.fillMaxSize()
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                        if (enabled) onDismiss()
-                    }
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
                     .padding(horizontal = LodySpacing.xxl),
                 contentAlignment = Alignment.Center,
             ) {
@@ -286,7 +284,6 @@ internal fun QuestionCustomAnswerDialog(
                             text = stringResource(R.string.status_cancel),
                             onClick = onDismiss,
                             modifier = Modifier.weight(1f),
-                            enabled = enabled,
                         )
                         LodyGlassCapsuleButton(
                             text = stringResource(R.string.chat_question_done),

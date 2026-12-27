@@ -339,6 +339,20 @@ internal fun SecuritySettingsScreen(
                 )
             }
 
+            stateHolder.ledgerHistory?.let { history ->
+                item(key = "ledger-history") {
+                    EncryptionChangeHistorySection(
+                        history = history,
+                        loadingFull = stateHolder.fullHistoryLoading,
+                        fullHistoryError = stateHolder.fullHistoryError,
+                        auditState = stateHolder.ledgerAuditState,
+                        busy = busy,
+                        onLoadFullHistory = { tasks.launch { stateHolder.loadFullLedgerHistory() } },
+                        onVerifyEveryRecord = { tasks.launch { stateHolder.verifyEveryLedgerRecord() } },
+                    )
+                }
+            }
+
             item(key = "approvals") {
                 PendingApprovalsSection(
                     content = SecurityDataContent.approvals(approvalState),
@@ -1096,5 +1110,353 @@ private fun SecuritySectionStatus(
                 color = colors.textSecondary,
             )
         }
+    }
+}
+
+@Composable
+private fun EncryptionChangeHistorySection(
+    history: E2eeLedgerHistorySnapshot,
+    loadingFull: Boolean,
+    fullHistoryError: String?,
+    auditState: E2eeLedgerAuditState,
+    busy: Boolean,
+    onLoadFullHistory: () -> Unit,
+    onVerifyEveryRecord: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    var expanded by remember(history.workspaceId) { mutableStateOf(false) }
+    val expandedRecords = remember(history.workspaceId) { mutableStateOf(emptySet<String>()) }
+    val rows = remember(history) { E2eeLedgerHistory.rows(history) }
+    val countText = remember(history) { E2eeLedgerHistory.toggleCountText(history) }
+    val auditing = auditState is E2eeLedgerAuditState.Running
+
+    Column(
+        Modifier.padding(horizontal = LodyLayout.screenPaddingX),
+        verticalArrangement = Arrangement.spacedBy(LodyLayout.stackGap),
+    ) {
+        LodyFormSection(header = stringResource(R.string.e2ee_history_header)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md)
+                    .testTag("security-history-toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+            ) {
+                Icon(LodyIcons.History, null, Modifier.size(LodyIconSize.md), tint = colors.textSecondary)
+                Text(
+                    stringResource(R.string.e2ee_history_toggle, countText),
+                    style = LodyTheme.typography.body,
+                    color = colors.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    LodyIcons.ChevronDown,
+                    contentDescription = null,
+                    modifier = Modifier.size(LodyIconSize.sm),
+                    tint = colors.textSecondary,
+                )
+            }
+
+            if (expanded) {
+                rows.forEach { row ->
+                    LodyFormDivider()
+                    when (row) {
+                        is E2eeLedgerHistoryRow.Omitted -> {
+                            OmittedHistoryRow(
+                                row = row,
+                                loadingFull = loadingFull,
+                                enabled = !busy && !auditing && !loadingFull,
+                                onLoadFullHistory = onLoadFullHistory,
+                            )
+                        }
+                        is E2eeLedgerHistoryRow.Record -> {
+                            val recordKey = row.key
+                            val isRowExpanded = recordKey in expandedRecords.value
+                            LedgerHistoryRecordRow(
+                                record = row.record,
+                                expanded = isRowExpanded,
+                                onToggle = {
+                                    expandedRecords.value = if (isRowExpanded) {
+                                        expandedRecords.value - recordKey
+                                    } else {
+                                        expandedRecords.value + recordKey
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+
+                if (fullHistoryError != null) {
+                    LodyFormDivider()
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm)
+                            .testTag("security-history-load-error"),
+                    ) {
+                        Text(
+                            stringResource(R.string.e2ee_history_load_full_failed),
+                            style = LodyTheme.typography.footnote,
+                            color = colors.dangerDefault,
+                        )
+                    }
+                }
+            }
+
+            LodyFormDivider()
+            LodyFormActionRow(
+                title = stringResource(R.string.e2ee_history_verify_all_button),
+                icon = LodyIcons.Check,
+                enabled = !busy && !auditing && !loadingFull,
+                onClick = onVerifyEveryRecord,
+                modifier = Modifier.testTag("security-history-verify-all"),
+            )
+
+            when (auditState) {
+                E2eeLedgerAuditState.Idle -> Unit
+                E2eeLedgerAuditState.Running -> {
+                    LodyFormDivider()
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                is E2eeLedgerAuditState.Verified -> {
+                    LodyFormDivider()
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm)
+                            .testTag("security-history-audit-verified"),
+                    ) {
+                        Text(
+                            stringResource(R.string.e2ee_history_audit_verified, auditState.total),
+                            style = LodyTheme.typography.footnote,
+                            color = colors.successDefault,
+                        )
+                    }
+                }
+                is E2eeLedgerAuditState.NetworkFailed -> {
+                    LodyFormDivider()
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm)
+                            .testTag("security-history-audit-network-failed"),
+                    ) {
+                        Text(
+                            stringResource(R.string.e2ee_history_audit_network_failed),
+                            style = LodyTheme.typography.footnote,
+                            color = colors.warningDefault,
+                        )
+                    }
+                }
+                is E2eeLedgerAuditState.Mismatch -> {
+                    LodyFormDivider()
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm)
+                            .testTag("security-history-audit-mismatch"),
+                        verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs),
+                    ) {
+                        Text(
+                            stringResource(R.string.e2ee_history_audit_mismatch),
+                            style = LodyTheme.typography.footnote,
+                            color = colors.dangerDefault,
+                        )
+                        Text(
+                            auditState.code,
+                            style = LodyTheme.typography.codeSmall,
+                            color = colors.textSecondary,
+                        )
+                    }
+                }
+                is E2eeLedgerAuditState.Failed -> {
+                    LodyFormDivider()
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.sm)
+                            .testTag("security-history-audit-failed"),
+                        verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs),
+                    ) {
+                        Text(
+                            stringResource(R.string.e2ee_history_audit_failed),
+                            style = LodyTheme.typography.footnote,
+                            color = colors.dangerDefault,
+                        )
+                        Text(
+                            auditState.code,
+                            style = LodyTheme.typography.codeSmall,
+                            color = colors.textSecondary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OmittedHistoryRow(
+    row: E2eeLedgerHistoryRow.Omitted,
+    loadingFull: Boolean,
+    enabled: Boolean,
+    onLoadFullHistory: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val omittedCopy = if (row.count == 1) {
+        stringResource(R.string.e2ee_history_omitted_one)
+    } else {
+        stringResource(R.string.e2ee_history_omitted_many, row.count)
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md)
+            .testTag("security-history-omitted-${row.rangeLabel}"),
+        verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+            Text(
+                row.rangeLabel,
+                style = LodyTheme.typography.codeSmall,
+                color = colors.textSecondary,
+            )
+            Text(
+                omittedCopy,
+                style = LodyTheme.typography.footnote,
+                color = colors.textSecondary,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        LodyGlassCapsuleButton(
+            text = stringResource(
+                if (loadingFull) R.string.e2ee_history_loading_full else R.string.e2ee_history_load_full_button,
+            ),
+            onClick = onLoadFullHistory,
+            enabled = enabled,
+            loading = loadingFull,
+            modifier = Modifier.testTag("security-history-load-full"),
+        )
+    }
+}
+
+@Composable
+private fun LedgerHistoryRecordRow(
+    record: E2eeLedgerHistoryRecord,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    var showRaw by remember(record.hash) { mutableStateOf(false) }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onToggle)
+            .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md)
+            .testTag("security-history-record-${record.index + 1}"),
+        verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+        ) {
+            Text(
+                "${record.index + 1}",
+                style = LodyTheme.typography.codeSmall,
+                color = colors.textSecondary,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs)) {
+                Text(
+                    record.localizedSummary(),
+                    style = LodyTheme.typography.body,
+                    color = colors.textPrimary,
+                )
+                record.approvedAtMs?.let { ts ->
+                    val formatted = remember(ts) {
+                        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(ts))
+                    }
+                    Text(
+                        formatted,
+                        style = LodyTheme.typography.footnote,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+        }
+
+        if (expanded) {
+            Spacer(Modifier.height(LodySpacing.xs))
+            LedgerHistoryFieldRow(
+                label = stringResource(R.string.e2ee_history_operation_label),
+                value = localizedOperationName(record.operationType),
+                mono = false,
+            )
+            record.deviceLabel?.takeIf { it.isNotBlank() }?.let { noteLabel ->
+                LedgerHistoryFieldRow(
+                    label = stringResource(R.string.e2ee_history_device_note_label),
+                    value = noteLabel,
+                    mono = false,
+                )
+            }
+            LedgerHistoryFieldRow(
+                label = stringResource(R.string.e2ee_history_hash_label),
+                value = record.hash,
+                mono = true,
+            )
+            record.fields.forEach { field ->
+                LedgerHistoryFieldRow(
+                    label = localizedLedgerFieldName(field.key),
+                    value = when {
+                        field.value.isNotEmpty() -> field.value
+                        field.key == "expiresAt" -> stringResource(R.string.e2ee_history_no_expiry)
+                        else -> "—"
+                    },
+                    mono = true,
+                )
+            }
+            record.rawHex?.takeIf { it.isNotBlank() }?.let { raw ->
+                Text(
+                    stringResource(R.string.e2ee_history_raw_record),
+                    style = LodyTheme.typography.footnote,
+                    color = colors.accentDefault,
+                    modifier = Modifier
+                        .clickable(role = Role.Button) { showRaw = !showRaw }
+                        .padding(vertical = LodySpacing.xxs),
+                )
+                if (showRaw) {
+                    Text(
+                        raw,
+                        style = LodyTheme.typography.codeSmall,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LedgerHistoryFieldRow(
+    label: String,
+    value: String,
+    mono: Boolean,
+) {
+    val colors = LodyTheme.colors
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            label,
+            style = LodyTheme.typography.footnote,
+            color = colors.textSecondary,
+        )
+        Text(
+            value,
+            style = if (mono) LodyTheme.typography.codeSmall else LodyTheme.typography.footnote,
+            color = colors.textPrimary,
+        )
     }
 }

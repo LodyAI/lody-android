@@ -372,6 +372,8 @@ data class RuntimeFault(val code: String, val category: RuntimeErrorCategory) {
             "invalid_cursor",
             "cursor_expired",
             "budget_too_small",
+            "session_limit",
+            "session_too_large",
         )
     }
 }
@@ -1096,6 +1098,7 @@ data class SessionSnapshot(
     val historyAnchorId: String? = null,
     val composerTurnKey: String? = null,
     val liveStatus: LiveSessionStatus? = null,
+    val overflow: Boolean = false,
 )
 data class MachineResources(
     val cp: Int,

@@ -41,6 +41,10 @@ class WebViewCloudRuntime internal constructor(
     private var ready = false
     private var pingPending = false
     private var requestId = 0L
+    private var activeSessionId: String? = null
+    private var sessionLiveInGeneration = false
+    private val sessionTerminationCounts = linkedMapOf<String, Int>()
+    private val quarantinedSessions = linkedSetOf<String>()
     private val listeners = linkedSetOf<(RuntimeStatus) -> Unit>()
     private data class Pending(val deadline: Long, val control: Boolean, val complete: (Result<Any?>) -> Unit)
     private sealed interface DecodedMessage {
@@ -49,7 +53,12 @@ class WebViewCloudRuntime internal constructor(
         data class Reply(val id: String, val error: String?, val value: Any?) : DecodedMessage
         data class BridgeError(val reason: String) : DecodedMessage
         data object Ready : DecodedMessage
-        data class Diagnostic(val stage: String, val stream: String?, val code: String?) : DecodedMessage
+        data class Diagnostic(
+            val stage: String,
+            val stream: String?,
+            val code: String?,
+            val errorFields: Map<String, String> = emptyMap(),
+        ) : DecodedMessage
         data class SessionTrace(
             val sessionId: String?,
             val event: String?,
@@ -58,6 +67,7 @@ class WebViewCloudRuntime internal constructor(
             val code: String?,
             val ageMs: Double?,
             val attempts: Double?,
+            val errorFields: Map<String, String> = emptyMap(),
         ) : DecodedMessage
         data class Event(val event: RuntimeEvent) : DecodedMessage
         data class Catalog(val result: CatalogDelta.Result) : DecodedMessage
@@ -297,6 +307,7 @@ class WebViewCloudRuntime internal constructor(
             stage = message.optString("stage"),
             stream = (message.opt("stream") as? String)?.ifBlank { null },
             code = (message.opt("code") as? String)?.ifBlank { null },
+            errorFields = extractErrorFields(message),
         )
         "sessionTrace" -> DecodedMessage.SessionTrace(
             sessionId = (message.opt("sessionId") as? String)?.ifBlank { null },
@@ -306,6 +317,7 @@ class WebViewCloudRuntime internal constructor(
             code = (message.opt("code") as? String)?.ifBlank { null },
             ageMs = (message.opt("ageMs") as? Number)?.toDouble(),
             attempts = (message.opt("attempts") as? Number)?.toDouble(),
+            errorFields = extractErrorFields(message),
         )
         else -> RuntimeProtocol.event(message)?.let { DecodedMessage.Event(it) }
     }
@@ -348,6 +360,10 @@ class WebViewCloudRuntime internal constructor(
         if (event == RuntimeEvent.SyncFailed("catalog_limit")) catalogWait = null
         if (event is RuntimeEvent.Synced) ConnectionTrace.mark("synced")
         if (event is RuntimeEvent.Synced || event is RuntimeEvent.SyncFailed) health.endBootstrap("meta")
+        if (event is RuntimeEvent.SessionUpdated && event.snapshot.id == activeSessionId && event.snapshot.status == "live" && !event.snapshot.overflow) {
+            sessionLiveInGeneration = true
+            sessionTerminationCounts.remove(event.snapshot.id)
+        }
         if (!ready) return
         // Already posted catalog pairs survive suspension. Other events require an active consumer.
         if (!active && event !is RuntimeEvent.CatalogUpdated && event !is RuntimeEvent.Synced && event !is RuntimeEvent.SyncFailed) return
@@ -382,6 +398,7 @@ class WebViewCloudRuntime internal constructor(
                     stage = decoded.stage,
                     stream = decoded.stream,
                     code = decoded.code,
+                    extraFields = decoded.errorFields,
                 )
                 val streamKey = decoded.stream ?: "repo"
                 when (decoded.stage) {
@@ -405,6 +422,18 @@ class WebViewCloudRuntime internal constructor(
             DecodedMessage.Invalid -> Unit
         }
     }
+    private fun extractErrorFields(message: JSONObject): Map<String, String> = buildMap {
+        (message.opt("failureKind") as? String)?.ifBlank { null }?.let { put("failureKind", it) }
+        (message.opt("errorSource") as? String)?.ifBlank { null }?.let { put("errorSource", it) }
+        (message.opt("errorStage") as? String)?.ifBlank { null }?.let { put("errorStage", it) }
+        (message.opt("errorOp") as? String)?.ifBlank { null }?.let { put("errorOp", it) }
+        (message.opt("originalCode") as? String)?.ifBlank { null }?.let { put("originalCode", it) }
+        (message.opt("httpStatus") as? Number)?.toInt()?.takeIf { it in 100..599 }?.let { put("httpStatus", it.toString()) }
+        (message.opt("retryable") as? Boolean)?.let { put("retryable", it.toString()) }
+        (message.opt("errorName") as? String)?.ifBlank { null }?.let { put("errorName", it) }
+        (message.opt("errorDetail") as? String)?.ifBlank { null }?.let { put("errorDetail", it) }
+    }
+
     private fun recordSessionTrace(trace: DecodedMessage.SessionTrace) {
         val sessionId = trace.sessionId ?: return
         val eventName = when (trace.event) {
@@ -422,8 +451,39 @@ class WebViewCloudRuntime internal constructor(
             trace.code?.let { DiagnosticsStore.normalizeCode(it)?.let { safe -> put("syncCode", safe) } }
             trace.ageMs?.takeIf { it.isFinite() && kotlin.math.abs(it) < 1e12 }?.let { put("ageMs", it.toLong().toString()) }
             trace.attempts?.takeIf { it.isFinite() && kotlin.math.abs(it) < 1e12 }?.let { put("attempts", it.toLong().toString()) }
+            putAll(trace.errorFields)
         }
         Diagnostics.record("session-sync", eventName, fields)
+    }
+
+    internal fun isSessionQuarantined(id: String): Boolean {
+        assertOwner()
+        return id in quarantinedSessions
+    }
+
+    internal fun noteWatchSession(id: String): Boolean {
+        assertOwner()
+        if (id in quarantinedSessions) {
+            if (activeSessionId == id) {
+                activeSessionId = null
+                sessionLiveInGeneration = false
+            }
+            deliverEvent(RuntimeEvent.SessionUpdated(overflowSessionSnapshot(id)))
+            return false
+        }
+        if (activeSessionId != id) {
+            activeSessionId = id
+            sessionLiveInGeneration = false
+        }
+        return true
+    }
+
+    internal fun noteCloseSession(id: String) {
+        assertOwner()
+        if (activeSessionId == id) {
+            activeSessionId = null
+            sessionLiveInGeneration = false
+        }
     }
 
     internal fun observeEvents(listener: (RuntimeEmission) -> Unit): AutoCloseable {
@@ -491,6 +551,30 @@ class WebViewCloudRuntime internal constructor(
         if (!started) return
         ConnectionTrace.diagnostic(stage = "runtime_recover", code = reason)
         if (!active) { dispose("runtime_replaced"); return }
+        if (reason == "renderer_gone" || reason == "bridge_message_too_large") {
+            val suspectId = activeSessionId
+            if (suspectId != null && !sessionLiveInGeneration) {
+                val count = (sessionTerminationCounts[suspectId] ?: 0) + 1
+                if (count >= MAX_CONSECUTIVE_SESSION_TERMINATIONS) {
+                    sessionTerminationCounts.remove(suspectId)
+                    quarantinedSessions.add(suspectId)
+                    activeSessionId = null
+                    health.resetRestarts()
+                    Diagnostics.record(
+                        category = "session-sync",
+                        event = "session_quarantined",
+                        fields = mapOf(
+                            "session" to DiagnosticsStore.correlation(suspectId),
+                            "syncCode" to reason,
+                            "count" to count.toString(),
+                        ),
+                    )
+                    deliverEvent(RuntimeEvent.SessionUpdated(overflowSessionSnapshot(suspectId)))
+                } else {
+                    sessionTerminationCounts[suspectId] = count
+                }
+            }
+        }
         if (!health.allowRestart(SystemClock.elapsedRealtime())) { fail("restart_limit_$reason"); return }
         publish(status.copy(automaticRestarts = status.automaticRestarts + 1, recoveryReason = reason))
         create()
@@ -511,6 +595,7 @@ class WebViewCloudRuntime internal constructor(
     private fun dispose(reason: String) {
         handler.removeCallbacks(tick)
         ready = false
+        sessionLiveInGeneration = false
         health.clearBootstrap()
         catalog = CatalogDelta()
         catalogWait = null
@@ -529,7 +614,24 @@ class WebViewCloudRuntime internal constructor(
     }
     override fun stop() {
         assertOwner(); started = false
+        activeSessionId = null
+        sessionLiveInGeneration = false
+        sessionTerminationCounts.clear()
+        quarantinedSessions.clear()
         dispose("runtime_stopped")
         publish(status.copy(phase = RuntimePhase.STOPPED))
+    }
+
+    private companion object {
+        const val MAX_CONSECUTIVE_SESSION_TERMINATIONS = 2
+
+        fun overflowSessionSnapshot(id: String) = SessionSnapshot(
+            id = id,
+            status = "offline",
+            messages = emptyList(),
+            sendReady = false,
+            controlReady = false,
+            overflow = true,
+        )
     }
 }

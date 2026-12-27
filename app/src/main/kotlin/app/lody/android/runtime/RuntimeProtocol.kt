@@ -51,6 +51,17 @@ internal object RuntimeProtocol {
         "session", "sessionCache" -> {
             val envelope = JSONObject(message.getString("session"))
             require(envelope.getInt("v") == 1)
+            if (envelope.optBoolean("overflow", false)) {
+                val snapshot = SessionSnapshot(
+                    id = message.text("sessionId"),
+                    status = "offline",
+                    messages = emptyList(),
+                    sendReady = false,
+                    controlReady = false,
+                    overflow = true,
+                )
+                return if (eventType == "sessionCache") RuntimeEvent.SessionCached(snapshot) else RuntimeEvent.SessionUpdated(snapshot)
+            }
             val rawEntries = envelope.getJSONArray("entries").objects()
             val explicitRepliedIds = mutableSetOf<String>()
             val repliedIds = mutableSetOf<String>()

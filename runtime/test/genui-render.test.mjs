@@ -90,3 +90,50 @@ test('iOS and Android pin the same acorn and acorn-jsx', async () => {
   assert.equal(android.acorn, ios.acorn);
   assert.equal(android['acorn-jsx'], ios['acorn-jsx']);
 });
+
+test('expands local function components and guards recursion depth', () => {
+  genui.reset();
+  const source = [
+    "const rows = ['One', 'Two']",
+    'function Tile({ title, children }) { return <Card title={title}>{children}</Card> }',
+    'function Chip({ label }) { return <Badge tone="success">{label}</Badge> }',
+    '<Tile title="Demo"><Row>{rows.map((r) => <Chip key={r} label={r} />)}</Row></Tile>',
+  ].join('\n');
+  const mounted = JSON.parse(genui.mount('local#genui.0', source, false));
+  assert.equal(mounted.fatal, false);
+  assert.deepEqual(mounted.diagnostics, []);
+  const card = mounted.nodes[0].c[0];
+  assert.equal(card.e, 'Card');
+  assert.equal(card.p.title, 'Demo');
+  const row = card.c[0];
+  assert.equal(row.e, 'Row');
+  const badges = row.c[0];
+  assert.equal(badges.length, 2);
+  assert.equal(badges[0].e, 'Badge');
+  assert.equal(badges[0].c[0], 'One');
+
+  const recursive = JSON.parse(
+    genui.mount('rec#genui.0', 'function Loop() { return <Loop /> }\n<Loop />', false),
+  );
+  assert.ok(recursive.diagnostics.some((d) => /recursion depth exceeded/.test(d.message)));
+});
+
+test('supports lody.copy in events and keeps Map.prototype frozen', () => {
+  genui.reset();
+  const source = '<Button onClick={() => lody.copy("copied-text")}>Copy</Button>';
+  const mounted = JSON.parse(genui.mount('copy#genui.0', source, false));
+  const ref = mounted.nodes[0].c[0].p.onClick.f;
+  const res = JSON.parse(genui.invokeAndMount('copy#genui.0', ref[0], ref[1], '[]'));
+  assert.deepEqual(res.copies, ['copied-text']);
+
+  const tamper = JSON.parse(
+    genui.mount(
+      'tamper#genui.0',
+      '<Text>{Object.assign(Date, { now: () => 0 }) && "x"}</Text>',
+      false,
+    ),
+  );
+  assert.ok(
+    tamper.diagnostics.some((d) => /read only|not extensible/.test(d.message)),
+  );
+});

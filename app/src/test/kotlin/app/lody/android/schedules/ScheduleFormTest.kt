@@ -56,6 +56,22 @@ class ScheduleFormTest {
         assertNull(state.failure)
     }
 
+    @Test fun aSavedEditShowsItsNewTitleAtOnceAndGoesBackWhenRefused() = runTest {
+        val saved = schedules()
+        val service = Service().apply { read = { saved } }
+        val state = SchedulesState(service, scope); state.refresh()
+        val form = ScheduleForms.of(detail("""{"kind":"daily","hour":9,"minute":0}"""), 0, zone).copy(title = "Weekly")
+        val draft = ScheduleForms.draft(form, zone.id, null)!!
+        val write = CompletableDeferred<String>()
+        service.write = { write.await() }
+        val command = async { runCatching { state.command(ScheduleForms.request("edit", "s1", draft, null)) } }; runCurrent()
+        assertEquals("Weekly", state.list!!.items.single().title)
+        service.read = { throw ScheduleFailure("offline") }
+        write.completeExceptionally(ScheduleFailure("schedule_conflict"))
+        assertEquals("schedule_conflict", (command.await().exceptionOrNull() as ScheduleFailure).code)
+        assertEquals("Nightly", state.list!!.items.single().title)
+    }
+
     @Test fun overlappingFirstRefreshesStillRestoreBeforeTheirLiveReadFails() = runTest {
         val saved = schedules()
         val disk = CompletableDeferred<Unit>()

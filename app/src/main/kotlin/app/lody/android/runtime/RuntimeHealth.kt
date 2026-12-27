@@ -137,6 +137,10 @@ internal class RuntimeHealth {
         return true
     }
 
+    fun resetRestarts() {
+        restarts.clear()
+    }
+
     private inline fun updatePhase(current: State, transform: (ActivePhase?) -> ActivePhase?): State = when (current) {
         State.Idle -> transform(null)?.let { State.Active(it) } ?: State.Idle
         is State.Active -> transform(current.phase)?.let { State.Active(it) } ?: State.Idle

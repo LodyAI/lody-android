@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.window.Dialog
 import app.lody.android.R
+import app.lody.android.auth.WorkspaceRole
 import app.lody.android.designsystem.*
 import app.lody.android.runtime.CatalogSession
 import kotlinx.coroutines.CancellationException
@@ -53,14 +54,26 @@ internal fun archiveTargets(sessions: List<CatalogSession>, id: String): Set<Str
     return targets.mapTo(mutableSetOf()) { it.id }
 }
 
+/**
+ * Web `canPermanentlyDeleteSession`: the conversation's owner or a workspace owner/admin. A Tab or side chat
+ * follows the conversation it belongs to; without a recorded owner only a workspace owner/admin may.
+ */
+internal fun canPermanentlyDelete(sessions: List<CatalogSession>, id: String, userId: String?, role: WorkspaceRole?): Boolean {
+    if (role?.canEditWorkspace == true) return true
+    val session = sessions.firstOrNull { it.id == id } ?: return false
+    val parent = session.parentSessionId?.let { parent -> sessions.firstOrNull { it.id == parent } }
+    return !userId.isNullOrEmpty() && (parent ?: session).userId == userId
+}
+
 internal suspend fun deleteArchives(
     confirmed: Map<String, Set<String>>,
     current: () -> List<CatalogSession>,
+    allowed: (String) -> Boolean,
     delete: suspend (String, List<String>) -> Unit,
 ): Set<String> {
     val failed = confirmed.keys.toMutableSet()
     for ((id, targets) in confirmed) {
-        if (archiveTargets(current(), id) != targets) continue
+        if (archiveTargets(current(), id) != targets || !allowed(id)) continue
         try {
             delete(id, targets.toList())
             failed.remove(id)

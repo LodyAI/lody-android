@@ -1,9 +1,9 @@
 {
   "repo": "LodyAI/Lody",
-  "tag": "mobile-uniffi-5e421e0ce7d7",
-  "sourceSha": "5e421e0ce7d79b98b02590b79b22a2f64252cabb",
-  "cliRsTreeHash": "cf78c5ab50dd8c76e2fcba7b432d96b9b2399737",
+  "tag": "mobile-uniffi-daccac3cde45",
+  "sourceSha": "daccac3cde45d8320dab85162f15a4e94f7fa559",
+  "cliRsTreeHash": "0c94de60ae21393f0e685cb9f9577757b30c3bae",
   "uniffiVersion": "0.32.2",
-  "androidArchiveSha256": "8cd4d14d68d250becdd100f3ff70a00ee3273d954c6e3c74c0e85fe4c6c6f15a",
-  "androidArchiveBytes": 59016966
+  "androidArchiveSha256": "b7912dadb38f8c1e188137d2dd04cb914ee8748182cd0c78d72b9126efbf7f30",
+  "androidArchiveBytes": 65334365
 }

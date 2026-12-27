@@ -396,4 +396,96 @@ class ChatRepositoryTest {
         assertTrue(peekedB.isEmpty())
         jobB.cancelAndJoin(); owner.clear()
     }
+
+    @Test fun overflowSessionStopsAutoReconnectPreservesShownTranscriptAndNeverCachesPreview() = runTest {
+        val scope = RuntimeScope("account", "workspace")
+        val fake = Fake(scope)
+        val owner = RuntimeOwner({ fake }, StandardTestDispatcher(testScheduler))
+        owner.activate(scope); runCurrent()
+        val delays = mutableListOf<Long>()
+        val repository = ChatRepository(owner, sleep = { ms -> delays += ms; delay(ms) })
+        var readable: SessionSnapshot? = null
+        val shown = mutableListOf<SessionSnapshot>()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.observe(scope, "s-huge").collect { raw ->
+                shown += raw.shown(readable)
+                if (raw.readable) readable = raw
+            }
+        }
+        runCurrent()
+        assertEquals(1, fake.commands.count { it is RuntimeCommand.WatchSession })
+
+        val hello = SessionMessage("u1", "user", "hello", false)
+        val loaded = SessionSnapshot("s-huge", "live", listOf(hello))
+        fake.emitted.emit(RuntimeEmission(1, RuntimeEvent.SessionUpdated(loaded)))
+        runCurrent()
+        assertEquals(listOf(hello), shown.last().messages)
+        assertFalse(shown.last().overflow)
+
+        // Emit terminal overflow envelope: keeps previously shown transcript readable, marks overflow, and stops rewatching.
+        val overflow = SessionSnapshot("s-huge", "offline", emptyList(), sendReady = false, controlReady = false, overflow = true)
+        fake.emitted.emit(RuntimeEmission(1, RuntimeEvent.SessionUpdated(overflow)))
+        runCurrent()
+        assertEquals("offline", shown.last().status)
+        assertTrue(shown.last().overflow)
+        assertEquals(listOf(hello), shown.last().messages)
+        assertFalse(shown.last().sendReady)
+        assertFalse(shown.last().controlReady)
+
+        advanceTimeBy(120_000); runCurrent()
+        assertEquals("Overflow session must not auto-rewatch", 1, fake.commands.count { it is RuntimeCommand.WatchSession })
+        assertTrue(delays.isEmpty())
+        job.cancelAndJoin(); owner.clear()
+    }
+
+    @Test fun sessionLimitFaultOnWatchOrPeekTerminatesWithOverflowWithoutRetrying() = runTest {
+        val scope = RuntimeScope("account", "workspace")
+        var watchAttempts = 0
+        var ensureAttempts = 0
+        val fake = object : CloudRuntime {
+            override val scope = scope
+            val mutable = MutableStateFlow(RuntimeStatus(phase = RuntimePhase.READY, generation = 1))
+            override val state = mutable.asStateFlow()
+            val emitted = MutableSharedFlow<RuntimeEmission>(extraBufferCapacity = 8)
+            override val events = emitted.asSharedFlow()
+            override suspend fun start() {}
+            override suspend fun stop() {}
+            override suspend fun setActive(active: Boolean) {}
+            override suspend fun execute(command: RuntimeCommand): RuntimeResult = when (command) {
+                is RuntimeCommand.WatchSession -> {
+                    watchAttempts += 1
+                    throw RuntimeException(RuntimeFault("session_limit", RuntimeErrorCategory.RUNTIME))
+                }
+                is RuntimeCommand.EnsureSession -> {
+                    ensureAttempts += 1
+                    throw RuntimeException(RuntimeFault("session_limit", RuntimeErrorCategory.RUNTIME))
+                }
+                else -> RuntimeResult.Accepted
+            }
+        }
+        assertFalse(RuntimeException(RuntimeFault("session_limit", RuntimeErrorCategory.RUNTIME)).readRetryable)
+
+        val owner = RuntimeOwner({ fake }, StandardTestDispatcher(testScheduler))
+        owner.activate(scope); runCurrent()
+        val repository = ChatRepository(owner)
+
+        val observed = mutableListOf<SessionSnapshot>()
+        val watchJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.observe(scope, "s-quarantined").toList(observed)
+        }
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(1, watchAttempts)
+        assertTrue(observed.last().overflow)
+        assertEquals("offline", observed.last().status)
+        watchJob.cancelAndJoin()
+
+        val peeked = mutableListOf<SessionSnapshot?>()
+        val peekJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.peek(scope, "s-quarantined").toList(peeked)
+        }
+        runCurrent()
+        assertEquals(1, ensureAttempts)
+        assertEquals(true, peeked.last()?.overflow)
+        peekJob.cancelAndJoin(); owner.clear()
+    }
 }

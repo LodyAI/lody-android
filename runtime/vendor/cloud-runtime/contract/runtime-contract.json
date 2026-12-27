@@ -2313,7 +2313,16 @@
       "properties": {
         "stage": { "type": "string", "minLength": 1 },
         "stream": { "type": "string", "minLength": 1 },
-        "code": { "type": "string", "minLength": 1 }
+        "code": { "type": "string", "minLength": 1 },
+        "failureKind": { "type": "string", "minLength": 1 },
+        "errorSource": { "type": "string", "minLength": 1 },
+        "errorStage": { "type": "string", "minLength": 1 },
+        "errorOp": { "type": "string", "minLength": 1 },
+        "originalCode": { "type": "string", "minLength": 1 },
+        "httpStatus": { "type": "integer", "minimum": 100, "maximum": 599 },
+        "retryable": { "type": "boolean" },
+        "errorName": { "type": "string", "minLength": 1 },
+        "errorDetail": { "type": "string", "minLength": 1 }
       },
       "required": ["stage", "stream"]
     },
@@ -7363,7 +7372,16 @@
         "status": { "type": "string" },
         "code": { "type": "string" },
         "ageMs": { "type": "number" },
-        "attempts": { "type": "number" }
+        "attempts": { "type": "number" },
+        "failureKind": { "type": "string", "minLength": 1 },
+        "errorSource": { "type": "string", "minLength": 1 },
+        "errorStage": { "type": "string", "minLength": 1 },
+        "errorOp": { "type": "string", "minLength": 1 },
+        "originalCode": { "type": "string", "minLength": 1 },
+        "httpStatus": { "type": "integer", "minimum": 100, "maximum": 599 },
+        "retryable": { "type": "boolean" },
+        "errorName": { "type": "string", "minLength": 1 },
+        "errorDetail": { "type": "string", "minLength": 1 }
       },
       "required": ["sessionId", "event"]
     },
@@ -8047,7 +8065,9 @@
         "woken": { "type": "boolean" },
         "idle": { "type": "boolean" },
         "canManage": { "type": "boolean" },
-        "canPrefer": { "type": "boolean" }
+        "canPrefer": { "type": "boolean" },
+        "followsParent": { "type": "boolean" },
+        "placeholderParentId": { "type": ["string", "null"] }
       },
       "required": [
         "id",
@@ -8059,7 +8079,9 @@
         "woken",
         "idle",
         "canManage",
-        "canPrefer"
+        "canPrefer",
+        "followsParent",
+        "placeholderParentId"
       ]
     },
     "StatusViewTier": {

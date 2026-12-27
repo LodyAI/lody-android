@@ -213,6 +213,165 @@ class SecuritySettingsStateHolderTest {
         assertEquals(listOf(teammate.userId), gateway.removedMembers)
     }
 
+    @Test
+    fun ledgerHistoryFormatsSparseRowsMergesVerifiedAuditAndPreservesLocalOnFailure() = runTest {
+        val genesisHash = "a".repeat(64)
+        val headHash = "f".repeat(64)
+        val digest = "9".repeat(64)
+        val sparse = E2eeLedgerHistorySnapshot(
+            workspaceId = "ws-1",
+            genesisHash = genesisHash,
+            headHash = headHash,
+            totalLength = 15,
+            records = listOf(
+                E2eeLedgerHistoryRecord(index = 0, hash = genesisHash, operationType = "genesis", actorLabel = "Alice"),
+                E2eeLedgerHistoryRecord(index = 13, hash = "d".repeat(64), operationType = "checkpoint", actorLabel = "Alice", parentPosition = 12),
+                E2eeLedgerHistoryRecord(index = 14, hash = headHash, operationType = "admitDevice", actorLabel = "Alice", deviceId = "2".repeat(64)),
+            ),
+            auditedFullHistory = false,
+            stateDigest = digest,
+        )
+
+        assertEquals("3 / 15", E2eeLedgerHistory.toggleCountText(sparse))
+        assertTrue(E2eeLedgerHistory.hasOmittedRecords(sparse))
+        val rows = E2eeLedgerHistory.rows(sparse)
+        assertEquals(4, rows.size)
+        assertEquals(E2eeLedgerHistoryRow.Omitted(1, 12), rows[1])
+        assertEquals("2–13", (rows[1] as E2eeLedgerHistoryRow.Omitted).rangeLabel)
+
+        val fullRecords = (0 until 15).map { idx ->
+            E2eeLedgerHistoryRecord(
+                index = idx,
+                hash = when (idx) {
+                    0 -> genesisHash
+                    14 -> headHash
+                    else -> "%064x".format(idx + 1)
+                },
+                operationType = if (idx == 0) "genesis" else "publishEpoch",
+                actorLabel = "Alice",
+                epoch = idx,
+            )
+        }
+        val audited = E2eeLedgerHistorySnapshot(
+            workspaceId = "ws-1",
+            genesisHash = genesisHash,
+            headHash = headHash,
+            totalLength = 15,
+            records = fullRecords,
+            auditedFullHistory = true,
+            stateDigest = digest,
+        )
+
+        // Mismatched head, digest, or forked advancement is rejected with Conflict
+        assertEquals(
+            E2eeLedgerHistoryMergeResult.Conflict,
+            E2eeLedgerHistory.mergeAudited(sparse, audited.copy(headHash = "0".repeat(64))),
+        )
+        assertEquals(
+            E2eeLedgerHistoryMergeResult.Conflict,
+            E2eeLedgerHistory.mergeAudited(sparse, audited.copy(stateDigest = "0".repeat(64))),
+        )
+
+        // Audited records take precedence over stale local records at the same index
+        val mergedResult = E2eeLedgerHistory.mergeAudited(sparse, audited)
+        assertTrue(mergedResult is E2eeLedgerHistoryMergeResult.Merged)
+        assertEquals(
+            "publishEpoch",
+            (mergedResult as E2eeLedgerHistoryMergeResult.Merged).snapshot.records[13].operationType,
+        )
+
+        // Advancing from 15 to 16 with matching ancestor hash returns Advanced
+        val newHead = "e".repeat(64)
+        val advancedAudited = audited.copy(
+            headHash = newHead,
+            totalLength = 16,
+            records = fullRecords + E2eeLedgerHistoryRecord(
+                index = 15,
+                hash = newHead,
+                operationType = "publishEpoch",
+                actorLabel = "Alice",
+                epoch = 15,
+            ),
+        )
+        val advancedResult = E2eeLedgerHistory.mergeAudited(sparse, advancedAudited)
+        assertTrue(advancedResult is E2eeLedgerHistoryMergeResult.Advanced)
+        assertEquals(16, (advancedResult as E2eeLedgerHistoryMergeResult.Advanced).snapshot.totalLength)
+
+        val store = E2eeSessionStore(WorkspaceModePins())
+        val gateway = FakeSecurityGateway().apply {
+            localLedgerHistory = sparse
+            ledgerAuditFailure = E2eeCommandFailure("network_error")
+        }
+        store.commandGateway = gateway
+        val holder = SecuritySettingsStateHolder(store, "ws-1") { gateway }
+        holder.refreshAll()
+        assertEquals(3, holder.ledgerHistory?.records?.size)
+
+        // Failed full load keeps sparse records intact and exposes error
+        holder.loadFullLedgerHistory()
+        assertEquals(3, holder.ledgerHistory?.records?.size)
+        assertEquals("network_error", holder.fullHistoryError)
+
+        // Conflict during audit sets Mismatch instead of Verified
+        gateway.ledgerAuditFailure = null
+        gateway.auditedLedgerHistory = audited.copy(headHash = "0".repeat(64))
+        holder.verifyEveryLedgerRecord()
+        assertEquals(
+            E2eeLedgerAuditState.Mismatch("e2ee_audit_state_conflict"),
+            holder.ledgerAuditState,
+        )
+
+        // Succeeding audit fills all 15 records in memory without clearing existing tip
+        gateway.auditedLedgerHistory = audited
+        holder.verifyEveryLedgerRecord()
+        assertEquals(15, holder.ledgerHistory?.records?.size)
+        assertEquals("15", E2eeLedgerHistory.toggleCountText(holder.ledgerHistory!!))
+        assertEquals(E2eeLedgerAuditState.Verified(15), holder.ledgerAuditState)
+        assertNull(holder.fullHistoryError)
+
+        // Rotating keys refreshes ledger history and clears stale Verified state when head advances
+        gateway.localLedgerHistory = advancedAudited.copy(
+            records = listOf(sparse.records[0], sparse.records[2], advancedAudited.records[15]),
+            auditedFullHistory = false,
+        )
+        holder.rotateEpochKeys()
+        assertEquals(16, holder.ledgerHistory?.totalLength)
+        assertEquals(E2eeLedgerAuditState.Idle, holder.ledgerAuditState)
+
+        // Stale audit (length 15) arriving when holder is already at length 16 merges prefix
+        // but keeps ledgerAuditState as Idle (never claims all 16 were verified).
+        gateway.auditedLedgerHistory = audited
+        holder.verifyEveryLedgerRecord()
+        assertEquals(16, holder.ledgerHistory?.totalLength)
+        assertEquals(16, holder.ledgerHistory?.records?.size)
+        assertEquals(E2eeLedgerAuditState.Idle, holder.ledgerAuditState)
+
+        // UniFFI error unwrapping: E2eeCommandFailure("forbidden", cause) defaults message to "forbidden",
+        // so cause.message must be inspected first to recover allowlisted e2ee_audit_* codes.
+        val wrapped = E2eeCommandFailure(
+            code = "forbidden",
+            cause = IllegalStateException("e2ee_audit_state_conflict"),
+        )
+        assertEquals("forbidden", wrapped.message)
+        val extracted = E2eeLedgerHistory.extractAuditErrorCode(
+            wrapped.code,
+            wrapped.cause?.message ?: wrapped.message,
+        )
+        assertEquals("e2ee_audit_state_conflict", extracted)
+        assertEquals(
+            E2eeLedgerAuditState.Mismatch("e2ee_audit_state_conflict"),
+            E2eeLedgerHistory.classifyAuditFailure(extracted),
+        )
+        assertEquals(
+            "forbidden",
+            E2eeLedgerHistory.extractAuditErrorCode("forbidden", "arbitrary raw backend message"),
+        )
+        assertEquals(
+            E2eeLedgerAuditState.NetworkFailed,
+            E2eeLedgerHistory.classifyAuditFailure("network_error"),
+        )
+    }
+
     private class FakeSecurityGateway : E2eeCommandGateway, E2eeExtendedGateway {
         var devices = mutableListOf<E2eeDeviceInfo>()
         var members = mutableListOf(
@@ -229,6 +388,15 @@ class SecuritySettingsStateHolderTest {
         val removedMembers = mutableListOf<String>()
         val decidedApprovals = mutableListOf<Triple<String, Boolean, Boolean>>()
         var approvalFailure: Throwable? = null
+        var localLedgerHistory: E2eeLedgerHistorySnapshot? = null
+        var auditedLedgerHistory: E2eeLedgerHistorySnapshot? = null
+        var ledgerAuditFailure: Throwable? = null
+
+        override suspend fun getLedgerHistory(workspaceId: String): E2eeLedgerHistorySnapshot? = localLedgerHistory
+        override suspend fun auditLedgerHistory(workspaceId: String): E2eeLedgerHistorySnapshot {
+            ledgerAuditFailure?.let { throw it }
+            return auditedLedgerHistory ?: throw E2eeCommandFailure("e2ee_ledger_audit_unavailable")
+        }
 
         override suspend fun listDevices(workspaceId: String) = devices.toList()
         override suspend fun revokeDevice(workspaceId: String, deviceId: String) {

@@ -32,6 +32,8 @@ import app.lody.android.e2ee.PasskeyException
 import app.lody.android.e2ee.settings.E2eeCreatedInvite
 import app.lody.android.e2ee.settings.E2eeExtendedGateway
 import app.lody.android.e2ee.settings.E2eeInviteRecord
+import app.lody.android.e2ee.settings.E2eeLedgerHistory
+import app.lody.android.e2ee.settings.E2eeLedgerHistorySnapshot
 import app.lody.android.e2ee.settings.E2eeMachineSharingPolicy
 import app.lody.android.e2ee.settings.E2eeMachineSharingPolicyUpdate
 import app.lody.android.e2ee.settings.E2eePasskeyVaultItem
@@ -1517,6 +1519,38 @@ internal class RustCloudRuntime internal constructor(
         cachedSharingPoliciesByWorkspace[workspaceId] = updated
         recordSecurityEvent(workspaceId, "sharing_policy_updated", "Machine sharing policy updated")
         return updated
+    }
+
+    override suspend fun getLedgerHistory(workspaceId: String): E2eeLedgerHistorySnapshot? {
+        val direct = runCatching {
+            pairingCall(
+                "e2eeLedgerHistory",
+                JSONObject().put("workspaceId", workspaceId).put("mode", "local"),
+            )
+        }.getOrNull()
+        if (direct != null) {
+            E2eeLedgerHistory.parseJson(direct, workspaceId)?.let { return it }
+        }
+        val stateData = runCatching { executeE2eeAction("get_state", workspaceId) }.getOrNull() ?: return null
+        val embedded = stateData.optJSONObject("ledgerHistory") ?: return null
+        return E2eeLedgerHistory.parseJson(embedded, workspaceId)
+    }
+
+    override suspend fun auditLedgerHistory(workspaceId: String): E2eeLedgerHistorySnapshot {
+        val raw = try {
+            pairingCall(
+                "e2eeLedgerHistory",
+                JSONObject().put("workspaceId", workspaceId).put("mode", "audit"),
+            )
+        } catch (err: E2eeCommandFailure) {
+            val resolvedCode = E2eeLedgerHistory.extractAuditErrorCode(
+                err.code,
+                (err.cause as? MobileClientException)?.message ?: err.cause?.message ?: err.message,
+            )
+            throw E2eeCommandFailure(resolvedCode, cause = err)
+        }
+        return E2eeLedgerHistory.parseJson(raw, workspaceId)
+            ?: throw E2eeCommandFailure("invalid_reply")
     }
 
     private fun parseMachineSharingPolicy(workspaceId: String, data: JSONObject): E2eeMachineSharingPolicy {

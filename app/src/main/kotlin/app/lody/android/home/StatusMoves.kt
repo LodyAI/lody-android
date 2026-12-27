@@ -6,8 +6,8 @@ import app.lody.android.runtime.StatusViewTarget
 
 /**
  * One reorderable position in the Home list: a section header or a row. Opened children are rows
- * of their own right after their opener, so each drags alone (like the desktop sidebar); a dragged
- * opener lifts its children and carries them back on release. Keys never name the section, so a
+ * of their own right after their opener; one its parent places never drags, and a dragged opener
+ * lifts its children and carries them back on release. Keys never name the section, so a
  * row keeps its key while it is dragged across sections.
  */
 sealed interface ListSlot {
@@ -53,7 +53,7 @@ object StatusMoves {
 
     fun allowed(chat: ChatItem, target: StatusViewTarget): Boolean = when (target) {
         is StatusViewTarget.Pinned -> chat.canPrefer
-        StatusViewTarget.Focus -> chat.canManage
+        StatusViewTarget.Focus -> chat.canManage && !chat.followsParent
     }
 
     /** Moves a row to the exact index requested by the reorder library. */

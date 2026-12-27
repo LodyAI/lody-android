@@ -4,6 +4,7 @@ import app.lody.android.auth.WorkspaceContentMode
 import app.lody.android.auth.WorkspaceModePins
 import app.lody.android.e2ee.settings.E2eeCreatedInvite
 import app.lody.android.e2ee.settings.E2eeExtendedGateway
+import app.lody.android.e2ee.settings.E2eeLedgerHistorySnapshot
 import app.lody.android.e2ee.settings.E2eeInviteRecord
 import app.lody.android.e2ee.settings.E2eeMachineSharingPolicy
 import app.lody.android.e2ee.settings.E2eeMachineSharingPolicyUpdate
@@ -406,6 +407,12 @@ internal class E2eeSessionStore(
             workspaceId: String,
             update: E2eeMachineSharingPolicyUpdate,
         ): E2eeMachineSharingPolicy = requireExtended().updateMachineSharingPolicy(workspaceId, update)
+
+        override suspend fun getLedgerHistory(workspaceId: String): E2eeLedgerHistorySnapshot? =
+            requireExtended().getLedgerHistory(workspaceId)
+
+        override suspend fun auditLedgerHistory(workspaceId: String): E2eeLedgerHistorySnapshot =
+            requireExtended().auditLedgerHistory(workspaceId)
     }
 
     @Volatile

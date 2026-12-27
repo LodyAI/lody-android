@@ -67,6 +67,16 @@ import kotlinx.coroutines.launch
 
 /** The tab's list for one account / workspace; Home refreshes it on show, pull, workspace change and after each command. */
 @Stable
+/** What a refused save had entered; [unknown] is a write of unknown outcome, repeated with its request id. */
+internal class FailedScheduleSave(val id: String, val form: ScheduleForm, val unknown: app.lody.android.runtime.ScheduleCommandRequest?, val message: String)
+
+/** Refused saves by schedule (null is the new schedule), each given back once. Memory only; outlives the page that saved. */
+internal object FailedScheduleSaves {
+    private val held = mutableMapOf<Pair<RuntimeScope, String?>, FailedScheduleSave>()
+    fun keep(scope: RuntimeScope, scheduleId: String?, save: FailedScheduleSave) { held[scope to scheduleId] = save }
+    fun take(scope: RuntimeScope, scheduleId: String?): FailedScheduleSave? = held.remove(scope to scheduleId)
+}
+
 class SchedulesState(private val service: ScheduleService, val scope: RuntimeScope) {
     var list by mutableStateOf<ScheduleList?>(null)
         private set
@@ -151,7 +161,7 @@ class SchedulesState(private val service: ScheduleService, val scope: RuntimeSco
                 "resume" -> it.copy(enabled = true, state = app.lody.android.runtime.ScheduleState("running", "notScheduled"))
                 else -> null
             }
-        }
+        } ?: original?.takeIf { request.action == "edit" }?.let { row -> request.draft?.let { row.copy(title = it.title) } }
         ++revision
         loading = false; pulling = false
         pending = pending + request.scheduleId
@@ -159,7 +169,7 @@ class SchedulesState(private val service: ScheduleService, val scope: RuntimeSco
         try {
             return service.command(scope, request)
         } catch (error: Exception) {
-            if (optimistic != null && current()) replace(original)
+            if (optimistic != null && original != null && current()) replace(original)
             throw error
         } finally {
             pending = pending - request.scheduleId

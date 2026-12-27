@@ -8,7 +8,7 @@ import org.json.JSONObject
 /**
  * Lightweight endpoint-scoped persistence for the displayed Live Update state and confirmed
  * push provider, so cold-started FCM/BroadcastReceiver callbacks can enforce account/E2EE
- * fences and preserve interactive permission metadata without booting the WebView runtime.
+ * fences without booting the WebView runtime.
  */
 internal interface LiveActivityStorage {
     fun readState(): ConversationActivityPolicy.LiveActivityState?
@@ -85,11 +85,6 @@ internal class SharedPrefsLiveActivityStorage(
                                 .put("agentLogoKind", item.agentLogoKind)
                                 .put("agentLogoText", item.agentLogoText)
                                 .put("updatedAt", item.updatedAt)
-                                .apply {
-                                    item.permissionRequestId?.let { put("permissionRequestId", it) }
-                                    item.permissionCommand?.let { put("permissionCommand", it) }
-                                    item.permissionResponseState?.let { put("permissionResponseState", it.wire) }
-                                }
                         },
                     ),
                 )
@@ -108,6 +103,8 @@ internal class SharedPrefsLiveActivityStorage(
                 val id = obj.optString("id")
                 val status = ConversationActivityPolicy.ActivityStatus.fromWire(obj.optString("status"))
                 if (id.isBlank() || status == null) continue
+                // Legacy permissionRequestId / permissionCommand / permissionResponseState fields
+                // persisted by older app versions are ignored for backward compatibility.
                 items.add(
                     ConversationActivityPolicy.ActivityItem(
                         id = id,
@@ -116,11 +113,6 @@ internal class SharedPrefsLiveActivityStorage(
                         agentLogoKind = obj.optString("agentLogoKind", "agent"),
                         agentLogoText = obj.optString("agentLogoText"),
                         updatedAt = obj.optLong("updatedAt", 0L),
-                        permissionRequestId = obj.optString("permissionRequestId").takeIf { it.isNotBlank() && it != "null" },
-                        permissionCommand = obj.optString("permissionCommand").takeIf { it.isNotBlank() && it != "null" },
-                        permissionResponseState = ConversationActivityPolicy.PermissionResponseState.fromWire(
-                            obj.optString("permissionResponseState").takeIf { it.isNotBlank() && it != "null" },
-                        ),
                     ),
                 )
             }

@@ -191,7 +191,8 @@ internal data class OptimisticHold(
             return if (action.archived) extractFromLayout(layout, action.ids, sessionsById).layout else layout
         }
         val rootSession = sessionsById[action.sessionId]
-        val carriedInPinned = rootSession?.pinned == false && isNestedInPinned(layout, action.sessionId)
+        val carriedInPinned = rootSession?.pinned == false && isNestedInPinned(layout, action.sessionId) &&
+            indexRows(layout)[action.sessionId]?.followsParent != true
         return when (action) {
             is HoldAction.Settle -> {
                 if (carriedInPinned) return layout
@@ -240,7 +241,7 @@ internal data class OptimisticHold(
         if (rootSession.archived) return true
         val layout = snapshot.statusView?.let { if (scope == StatusViewScope.Mine) it.mine else it.team }
         val flat = layout?.let(::indexRows)
-        val carriedInPinned = flat?.get(action.sessionId)?.tier == StatusTier.Pinned && !rootSession.pinned
+        val carriedInPinned = !rootSession.pinned && flat?.get(action.sessionId)?.let { it.tier == StatusTier.Pinned && !it.followsParent } == true
         val viewNowMs = snapshot.statusView?.nowMs
         return when (action) {
             is HoldAction.Settle -> confirmTier(
@@ -276,6 +277,8 @@ internal data class OptimisticHold(
                 flat = flat,
                 sessionMatches = { it.settledAt == null && (it.snoozedUntil == null || (viewNowMs != null && it.snoozedUntil <= viewNowMs)) },
                 fallbackMatches = { rootSession.settledAt == null && rootSession.snoozedUntil == null },
+                // A row restored to its parent stands wherever that parent does.
+                tierMatches = { if (it.followsParent) it.tier != StatusTier.Settled else it.tier == StatusTier.Focus },
             )
             is HoldAction.SetPinned -> {
                 if (rootSession.pinned != action.pinned || rootSession.pinSectionId != null) return false
@@ -711,6 +714,7 @@ private fun confirmTier(
     sessionMatches: (CatalogSession) -> Boolean,
     fallbackMatches: () -> Boolean,
     rowMatches: (StatusViewRow) -> Boolean = { true },
+    tierMatches: (StatusViewRow) -> Boolean = { it.tier == tier },
 ): Boolean = when {
     carriedInPinned -> ids.all { id ->
         val s = sessionsById[id]
@@ -718,7 +722,7 @@ private fun confirmTier(
     }
     flat == null -> fallbackMatches()
     else -> {
-        val matchesRow: (StatusViewRow) -> Boolean = { it.tier == tier && rowMatches(it) }
+        val matchesRow: (StatusViewRow) -> Boolean = { tierMatches(it) && rowMatches(it) }
         flat[sessionId]?.let(matchesRow) == true &&
             ids.all { id -> flat[id]?.let(matchesRow) ?: true }
     }
@@ -730,6 +734,12 @@ private fun flattenRows(rows: List<StatusViewRow>): List<StatusViewRow> =
 private fun indexRows(layout: StatusViewLayout): Map<String, StatusViewRow> =
     flattenRows(layout.pinned.flatMap { it.rows } + layout.focus + layout.later + layout.settled)
         .associateBy { it.id }
+
+/** The rows that go wherever [ids] go. */
+private fun followersOf(layout: StatusViewLayout, ids: Set<String>): Set<String> {
+    val rows = indexRows(layout)
+    return ids.flatMap { id -> flattenRows(rows[id]?.children.orEmpty()) }.filter { it.followsParent }.mapTo(mutableSetOf()) { it.id }
+}
 
 private fun isNestedInPinned(layout: StatusViewLayout, id: String): Boolean =
     layout.pinned.any { group ->
@@ -774,13 +784,20 @@ private fun extractFromLayout(
     val carriedFromPinned = mutableListOf<StatusViewRow>()
     val promotedToFocus = mutableListOf<StatusViewRow>()
 
-    fun extractTier(rows: List<StatusViewRow>, tier: StatusTier, parentExtracted: Boolean = false): List<StatusViewRow> = buildList {
+    fun extractTier(rows: List<StatusViewRow>, tier: StatusTier, parentExtracted: Boolean = false, parentId: String? = null): List<StatusViewRow> = buildList {
         for (row in rows) {
             if (row.id in extractIds) {
-                extracted += row.copy(children = emptyList())
+                // A followed row taken out alone remembers the parent it can return to.
+                extracted += row.copy(children = emptyList(), placeholderParentId = parentId?.takeIf { row.followsParent } ?: row.placeholderParentId)
                 addAll(extractTier(row.children, tier, parentExtracted = true))
+            } else if (parentExtracted && row.followsParent) {
+                // Left by its parent: it places itself again, in Focus.
+                promotedToFocus += row.copy(
+                    tier = StatusTier.Focus, snoozedUntil = null, woken = false, followsParent = false,
+                    children = extractTier(row.children, StatusTier.Focus, parentId = row.id),
+                )
             } else {
-                val keptChildren = extractTier(row.children, tier, parentExtracted = false)
+                val keptChildren = extractTier(row.children, tier, parentId = row.id)
                 add(
                     if (parentExtracted) {
                         row.copy(
@@ -809,7 +826,7 @@ private fun extractFromLayout(
                     releasePinnedChildren(child.children, outRows, collectInto)
                 }
                 sessionsById[child.id]?.pinned == true -> {
-                    outRows += child.copy(tier = StatusTier.Pinned, children = extractTier(child.children, StatusTier.Pinned))
+                    outRows += child.copy(tier = StatusTier.Pinned, followsParent = false, children = extractTier(child.children, StatusTier.Pinned, parentId = child.id))
                 }
                 else -> {
                     val kept = mutableListOf<StatusViewRow>()
@@ -817,7 +834,7 @@ private fun extractFromLayout(
                     val released = if (keepUnpinnedPinnedChildrenAsCarried) {
                         child.copy(children = kept)
                     } else {
-                        child.copy(tier = StatusTier.Focus, snoozedUntil = null, woken = false, children = kept)
+                        child.copy(tier = StatusTier.Focus, snoozedUntil = null, woken = false, followsParent = false, children = kept)
                     }
                     when {
                         collectInto != null -> collectInto += released
@@ -836,7 +853,7 @@ private fun extractFromLayout(
                 extracted += row.copy(children = emptyList())
                 releasePinnedChildren(row.children, outRows)
             } else {
-                outRows += row.copy(children = extractTier(row.children, StatusTier.Pinned))
+                outRows += row.copy(children = extractTier(row.children, StatusTier.Pinned, parentId = row.id))
             }
         }
         if (group.sectionId == null && outRows.isEmpty() && group.hiddenCount == 0) null
@@ -844,12 +861,15 @@ private fun extractFromLayout(
     }
 
     val newFocus = extractTier(layout.focus, StatusTier.Focus)
+    val newLater = extractTier(layout.later, StatusTier.Later)
+    val newSettled = extractTier(layout.settled, StatusTier.Settled)
+    val woken = newFocus.takeWhile { it.woken }
     return ExtractOutcome(
         layout = layout.copy(
             pinned = newPinned,
-            focus = if (promotedToFocus.isEmpty()) newFocus else promotedToFocus + newFocus,
-            later = extractTier(layout.later, StatusTier.Later),
-            settled = extractTier(layout.settled, StatusTier.Settled),
+            focus = woken + promotedToFocus + newFocus.drop(woken.size),
+            later = newLater,
+            settled = newSettled,
         ),
         extracted = extracted,
         carriedFromPinned = carriedFromPinned,
@@ -864,8 +884,12 @@ private fun moveTierRows(
     snoozedUntil: Long?,
     sessionsById: Map<String, CatalogSession>,
 ): StatusViewLayout {
-    val outcome = extractFromLayout(layout, ids, sessionsById)
+    val settles = destTier == StatusTier.Settled
+    val existing = indexRows(layout)[sessionId] ?: return layout
+    if (destTier == StatusTier.Focus && existing.followsParent && existing.tier != StatusTier.Settled) return layout
+    val outcome = extractFromLayout(layout, if (settles) ids else ids + followersOf(layout, ids), sessionsById)
     val root = outcome.extracted.firstOrNull { it.id == sessionId } ?: return layout
+    if (destTier == StatusTier.Focus) returnToParent(outcome.layout, root, outcome.extracted)?.let { return it }
     val childRows = outcome.extracted.filter { it.id != sessionId }.map {
         it.copy(
             tier = destTier,
@@ -873,6 +897,8 @@ private fun moveTierRows(
             woken = false,
             idle = if (destTier == StatusTier.Focus) it.idle else false,
             children = emptyList(),
+            followsParent = !settles,
+            placeholderParentId = null,
         )
     }
     val movedRoot = root.copy(
@@ -897,6 +923,32 @@ private fun moveTierRows(
     }
 }
 
+/** Nests a settled row its parent places, with the rows restored alongside it, back under that parent. */
+private fun returnToParent(layout: StatusViewLayout, row: StatusViewRow, restored: List<StatusViewRow>): StatusViewLayout? {
+    val parentId = row.placeholderParentId?.takeIf { row.followsParent } ?: return null
+    var returned = false
+    fun nest(rows: List<StatusViewRow>) = rows.map { parent ->
+        if (parent.id != parentId) return@map parent
+        returned = true
+        parent.copy(children = parent.children + restored.map {
+            it.copy(
+                tier = parent.tier,
+                snoozedUntil = if (parent.tier == StatusTier.Later) parent.snoozedUntil else null,
+                woken = false,
+                children = emptyList(),
+                followsParent = true,
+                placeholderParentId = null,
+            )
+        })
+    }
+    val next = layout.copy(
+        pinned = layout.pinned.map { it.copy(rows = nest(it.rows)) },
+        focus = nest(layout.focus),
+        later = nest(layout.later),
+    )
+    return next.takeIf { returned }
+}
+
 private fun relocateRow(
     layout: StatusViewLayout,
     sessionId: String,
@@ -916,7 +968,7 @@ private fun relocateRow(
     // Only rows already in the destination can rejoin their parent.
     val destination = rowsInArea(layout, to)
     val joining = destination.filter { parents[it.id] == sessionId }
-    val extractIds = setOf(sessionId) + flattenRows(joining).map { it.id } +
+    val extractIds = setOf(sessionId) + followersOf(layout, setOf(sessionId)) + flattenRows(joining).map { it.id } +
         if (sameSection) flattenRows(existing.children).map { it.id } else emptyList()
     val outcome = extractFromLayout(layout, extractIds, sessionsById)
     val root = outcome.extracted.firstOrNull { it.id == sessionId } ?: return layout

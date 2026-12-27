@@ -104,7 +104,9 @@ internal class ShortcutsState(private val service: ShortcutSettingsService, val 
             null
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
-            entries = previous
+            // Only this entry goes back: another save may have changed the list meanwhile.
+            val before = previous?.find { it.id == preview.id }
+            entries = (entries.orEmpty().filterNot { it.id == preview.id } + listOfNotNull(before)).sortedBy { it.name.lowercase() }
             busy = false
             (failure as? app.lody.android.runtime.RuntimeException)?.fault?.code ?: "shortcut_write_unknown"
         }
@@ -148,7 +150,12 @@ internal class ShortcutsState(private val service: ShortcutSettingsService, val 
 }
 
 /** [cached] is the last body read for [base], shown read only until the fresh [body] arrives. */
-private data class ShortcutDraft(val base: ShortcutEntry?, val body: ShortcutBody?, val cached: ShortcutBody? = null)
+private data class ShortcutDraft(val base: ShortcutEntry?, val body: ShortcutBody?, val cached: ShortcutBody? = null, val failed: FailedShortcut? = null)
+
+/** What a refused save had entered. [attempt] is a save of unknown outcome: a retry can only repeat it unchanged. */
+private data class FailedShortcut(val name: String, val slug: String, val prompt: String, val attempt: ShortcutSettingsAction.Save?)
+
+private class ShortcutSaveFailure(val code: String) : Exception(code)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -158,7 +165,11 @@ internal fun ShortcutsScreen(home: ChatListUiState, service: ShortcutSettingsSer
     var draft by remember(scope) { mutableStateOf<ShortcutDraft?>(null) }
     var opening by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
+    val confirmed = app.lody.android.rememberConfirmedActions(snackbar)
     val changed = stringResource(R.string.shortcuts_changed)
+    val saveUnknown = stringResource(R.string.shortcuts_save_unknown)
+    val saveFailed = stringResource(R.string.shortcuts_save_failed)
+    val edit = stringResource(R.string.settings_agent_edit)
     LaunchedEffect(state) {
         state ?: return@LaunchedEffect
         state.restore()
@@ -169,10 +180,24 @@ internal fun ShortcutsScreen(home: ChatListUiState, service: ShortcutSettingsSer
     BackHandler(enabled = draft != null) { draft = null }
     val editing = draft
     if (editing != null && state != null) {
-        ShortcutEditor(state, editing, home.userId.orEmpty(), onClose = { draft = null })
+        ShortcutEditor(state, editing, home.userId.orEmpty(), onClose = { draft = null }) { action, preview, fields ->
+            draft = null
+            var code = ""
+            confirmed.run(
+                failure = { if (code == "shortcut_write_unknown") saveUnknown else saveFailed },
+                action = edit,
+                onAction = {
+                    // Only an uncertain outcome holds the attempt; a refusal lets the reader edit again.
+                    val attempt = action.takeIf { code == "shortcut_write_unknown" }
+                    draft = editing.copy(failed = FailedShortcut(fields.name, fields.slug, fields.prompt, attempt))
+                },
+            ) {
+                state.save(action, preview)?.let { code = it; throw ShortcutSaveFailure(it) }
+            }
+        }
         return
     }
-    Scaffold(containerColor = LodyTheme.colors.bgBase, snackbarHost = { SnackbarHost(snackbar) }, topBar = {
+    Scaffold(containerColor = LodyTheme.colors.bgBase, snackbarHost = { SnackbarHost(snackbar) { data -> LodyGlassNotice(data) } }, topBar = {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = LodySpacing.sm), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(LodyIcons.Back, stringResource(R.string.settings_agent_back)) }
             Text(stringResource(R.string.settings_shortcuts), Modifier.weight(1f), style = LodyTheme.typography.headline, color = LodyTheme.colors.textPrimary)
@@ -219,53 +244,41 @@ internal fun ShortcutsScreen(home: ChatListUiState, service: ShortcutSettingsSer
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ShortcutEditor(state: ShortcutsState, draft: ShortcutDraft, userId: String, onClose: () -> Unit) {
+private fun ShortcutEditor(state: ShortcutsState, draft: ShortcutDraft, userId: String, onClose: () -> Unit, onSave: (ShortcutSettingsAction.Save, ShortcutEntry, ShortcutFields) -> Unit) {
     val base = draft.base
+    val failed = draft.failed
     val body = draft.body
     // An existing shortcut opens before its body is read; nothing is editable until it arrives.
     val loading = base != null && body == null
     val readOnly = base != null && !loading && (base.ownerUserId != userId || !base.simple || body?.simple != true || body.prompt.length > ShortcutSettingsJson.PROMPT_LIMIT)
-    var name by remember(base?.id) { mutableStateOf(base?.name.orEmpty()) }
-    var slug by remember(base?.id) { mutableStateOf(base?.slug.orEmpty()) }
-    var prompt by remember(base?.id) { mutableStateOf((body ?: draft.cached)?.prompt.orEmpty()) }
-    LaunchedEffect(base?.id, body) { if (body != null) prompt = body.prompt }
+    var name by remember(base?.id) { mutableStateOf(failed?.name ?: base?.name.orEmpty()) }
+    var slug by remember(base?.id) { mutableStateOf(failed?.slug ?: base?.slug.orEmpty()) }
+    var prompt by remember(base?.id) { mutableStateOf(failed?.prompt ?: (body ?: draft.cached)?.prompt.orEmpty()) }
+    LaunchedEffect(base?.id, body) { if (body != null && failed == null) prompt = body.prompt }
     // A save of unknown outcome is held unchanged so a retry can only repeat that same save.
-    var attempt by remember(base?.id) { mutableStateOf<ShortcutSettingsAction.Save?>(null) }
-    var failure by remember(base?.id) { mutableStateOf<String?>(null) }
-    var saving by remember { mutableStateOf(false) }
-    val tasks = rememberCoroutineScope()
-    val editable = !loading && !readOnly && !saving && attempt == null
+    val attempt = failed?.attempt
+    val editable = !loading && !readOnly && attempt == null
     val valid = name.isNotBlank() && prompt.isNotBlank() && ShortcutSettingsJson.validSlug(slug) && prompt.length <= ShortcutSettingsJson.PROMPT_LIMIT
     val save = {
-        val action = attempt ?: ShortcutSettingsJson.save(state.scope, base, body, ShortcutFields(name, slug, prompt))
+        val fields = ShortcutFields(name, slug, prompt)
+        val action = attempt ?: ShortcutSettingsJson.save(state.scope, base, body, fields)
         val preview = ShortcutEntry(action.id, userId, name.trim(), base?.emoji, slug, true)
-        saving = true; failure = null
-        tasks.launch {
-            val code = state.save(action, preview)
-            saving = false
-            if (code == null) onClose()
-            else {
-                failure = code
-                // Only an uncertain outcome holds the attempt; a refusal lets the reader edit again.
-                attempt = action.takeIf { code == "shortcut_write_unknown" }
-            }
-        }
-        Unit
+        onSave(action, preview, fields)
     }
     Scaffold(containerColor = LodyTheme.colors.bgBase, topBar = {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = LodySpacing.sm), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose, enabled = !saving) { Icon(LodyIcons.Close, stringResource(R.string.settings_agent_cancel)) }
+            IconButton(onClick = onClose) { Icon(LodyIcons.Close, stringResource(R.string.settings_agent_cancel)) }
             Text(stringResource(if (base == null) R.string.shortcuts_add else R.string.settings_shortcuts), Modifier.weight(1f),
                 style = LodyTheme.typography.headline, color = LodyTheme.colors.textPrimary)
-            if (!readOnly) IconButton(onClick = save, enabled = !loading && !saving && (attempt != null || valid)) {
+            if (!readOnly) IconButton(onClick = save, enabled = !loading && (attempt != null || valid)) {
                 Icon(if (attempt != null) LodyIcons.Refresh else LodyIcons.Check, stringResource(if (attempt != null) R.string.shortcuts_retry else R.string.settings_agent_save))
             }
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).imePadding()) {
-            if (saving || loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (readOnly) ShortcutNotice(stringResource(R.string.shortcuts_read_only))
-            failure?.let { ShortcutNotice(stringResource(if (it == "shortcut_write_unknown") R.string.shortcuts_save_unknown else R.string.shortcuts_save_failed), danger = true) }
+            if (failed != null) ShortcutNotice(stringResource(if (attempt != null) R.string.shortcuts_save_unknown else R.string.shortcuts_save_failed), danger = true)
             Column(Modifier.padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md), verticalArrangement = Arrangement.spacedBy(LodySpacing.md)) {
                 OutlinedTextField(name, { if (it.length <= 60) name = it }, Modifier.fillMaxWidth(), enabled = editable, singleLine = true,
                     label = { Text(stringResource(R.string.roles_name)) })

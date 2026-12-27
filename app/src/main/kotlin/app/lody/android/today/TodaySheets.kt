@@ -377,8 +377,10 @@ fun TodaySessionSheet(
                     SessionQuickTile(readIcon, readLabel, colors, Modifier.weight(1f)) {
                         onDismiss(); onToggleRead()
                     }
-                    SessionQuickTile(LodyIcons.Clock, stringResource(R.string.status_later), colors, Modifier.weight(1f)) {
-                        onDismiss(); onLater()
+                    if (resolved.statusRow?.followsParent != true) {
+                        SessionQuickTile(LodyIcons.Clock, stringResource(R.string.status_later), colors, Modifier.weight(1f)) {
+                            onDismiss(); onLater()
+                        }
                     }
                     val isSettled = resolved.statusRow?.tier == StatusTier.Settled
                     val settleLabel = stringResource(if (isSettled) R.string.status_action_focus else R.string.status_action_settle)
@@ -587,6 +589,7 @@ fun TodayConvertToTaskOverlay(
     runtimeScope: RuntimeScope,
     colors: TodayColors,
     onSubmit: (CreateRequest) -> Unit,
+    onSubmitAfterLeaving: (CreateRequest) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var includeParents by remember(promptWithAncestors) { mutableStateOf(promptWithAncestors != null) }
@@ -600,6 +603,7 @@ fun TodayConvertToTaskOverlay(
             repository = creation,
             runtimeScope = runtimeScope,
             onSubmit = onSubmit,
+            onSubmitAfterLeaving = onSubmitAfterLeaving,
             onBack = onDismiss,
             persistDraft = false,
             initialPrompt = seededPrompt,

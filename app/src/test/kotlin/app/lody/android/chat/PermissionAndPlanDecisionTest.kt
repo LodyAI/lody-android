@@ -90,6 +90,10 @@ class PermissionAndPlanDecisionTest {
         gate = gate.opened(automatically = true, requestId = "req-2", scope = "scope-1")
         gate = gate.closed(answeredRequestId = "req-2")
         assertFalse("Answered requestId stays suppressed", gate.shouldAutoOpen("req-2"))
+
+        gate = gate.unanswered("req-2")
+        assertFalse("A lost answer can be given again", "req-2" in gate.answeredRequestIds)
+        assertFalse("but the sheet does not open by itself", gate.shouldAutoOpen("req-2"))
     }
 
     @Test fun codexPlanExtractorAndDecisionStateMachine() {

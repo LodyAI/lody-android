@@ -207,4 +207,7 @@ internal interface E2eeExtendedGateway {
         workspaceId: String,
         update: E2eeMachineSharingPolicyUpdate,
     ): E2eeMachineSharingPolicy
+    suspend fun getLedgerHistory(workspaceId: String): E2eeLedgerHistorySnapshot? = null
+    suspend fun auditLedgerHistory(workspaceId: String): E2eeLedgerHistorySnapshot =
+        throw app.lody.android.e2ee.E2eeCommandFailure("e2ee_ledger_audit_unavailable")
 }

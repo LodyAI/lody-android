@@ -22,6 +22,8 @@ import {
   identityAt,
   itemRev,
   projectSession,
+  retainProjectedWindow,
+  type Envelope,
 } from './project';
 import {
   getHistoryIndex,
@@ -61,8 +63,15 @@ import {
 } from './agent-roles';
 import type { WorkspaceRepoSession } from './workspace-repo.ts';
 import {
+  attachDiagnosticError,
+  extractDiagnosticErrorFields,
+  isNonRetryableRepoInternalError,
+  isSessionLimitError,
   isWorkspaceRepoStorageError,
+  mergeDiagnosticErrorFields,
+  SessionLimitError,
   WorkspaceRepoStorageError,
+  type DiagnosticErrorFields,
 } from './workspace-repo-errors.ts';
 import { record, roleRunConfigApplied } from '../protocol/agent-roles';
 import type {
@@ -329,10 +338,35 @@ function isDeterministicNonExecutionCode(code: string): boolean {
   ].includes(code);
 }
 
-function streamErrorFrom(result: { code: string; retryAfterMs?: number }) {
+const BOOTSTRAP_INTERNAL_ERROR_LIMIT = 2;
+
+class SessionBootstrapTerminalError extends Error {
+  readonly code: string;
+  constructor(code: string, cause?: unknown) {
+    super(code, cause !== undefined ? { cause } : undefined);
+    this.name = 'SessionBootstrapTerminalError';
+    this.code = code;
+  }
+}
+
+function streamErrorFrom(result: {
+  code: string;
+  retryAfterMs?: number;
+  status?: number;
+  message?: string;
+  context?: unknown;
+  diagnostic?: DiagnosticErrorFields;
+}) {
   const error = new Error(result.code) as Error & { retryAfterMs?: number };
   if (typeof result.retryAfterMs === 'number' && result.retryAfterMs > 0) {
     error.retryAfterMs = result.retryAfterMs;
+  }
+  const extracted = extractDiagnosticErrorFields(result, {
+    code: result.code,
+  });
+  const merged = mergeDiagnosticErrorFields(result.diagnostic, extracted);
+  if (Object.keys(merged).length > 0) {
+    attachDiagnosticError(error, merged);
   }
   return error;
 }
@@ -2053,6 +2087,8 @@ function loroWindowStart(state: SessionState, history: LoroList) {
   if (state.historyAnchor !== undefined)
     for (let i = history.length - 1; i >= 0; i--)
       if (entryField(history.get(i), 'id') === state.historyAnchor) return i;
+  // The previous anchor can disappear on a history replacement.
+  state.historyClipped = false;
   const latest = pageStart(history, history.length, HISTORY_PAGE_TURNS);
   const start =
     state.ready &&
@@ -2162,11 +2198,14 @@ async function readAttempt<T>(
   } catch (error) {
     if (!state.controller.signal.aborted) {
       state.readFailures += 1;
+      const code = traceCode(error);
+      const details = extractDiagnosticErrorFields(error, { code });
       trace(state, 'retry', {
         stage,
-        code: traceCode(error),
+        code,
         ageMs: Date.now() - attempt.startedAt,
         attempts: state.readFailures,
+        ...details,
       });
     }
     throw error;
@@ -2317,7 +2356,6 @@ function flush(state: SessionState) {
       state.rpcDeliveredTurns,
       interruptingQueueIds,
     );
-  state.historyClipped = false;
   let snapshot = project();
   // The composer comes from the whole history, so every window shares this catalog usage.
   const quota = readUsage(state.id, snapshot.composer?.modelId);
@@ -2345,18 +2383,26 @@ function flush(state: SessionState) {
       });
     else delete snapshot.billableTurnCount;
   }
-  let session = JSON.stringify(snapshot);
-  // A window of long turns can still exceed the host limit: keep the newest
-  // half of its turns until it fits or one turn remains. Older history then
-  // stays unavailable, because loading it would exceed the limit again.
-  while (loro && envelopeBytes(session) > ENVELOPE_BUDGET_BYTES) {
+  let session = loro ? encodeWindow(snapshot) : JSON.stringify(snapshot);
+  // Never build a giant candidate string just to measure it. Persist the
+  // accepted boundary so the next token cannot reopen the rejected prefix.
+  const oversized = session === undefined;
+  while (session === undefined) {
     const turns = userTurnsFrom(history, start);
-    if (turns <= 1) break;
+    if (turns <= 1) {
+      session = JSON.stringify(snapshot);
+      break;
+    }
     start = pageStart(history, history.length, Math.ceil(turns / 2));
-    state.historyClipped = true;
+    if (state.ready) {
+      const anchor = entryField(history.get(start), 'id');
+      state.historyAnchor = typeof anchor === 'string' ? anchor : undefined;
+      state.historyClipped = true;
+    }
     snapshot = finish(project());
-    session = JSON.stringify(snapshot);
+    session = encodeWindow(snapshot);
   }
+  if (oversized) retainProjectedWindow(state.doc, snapshot.entries);
   const roostAnchorId = state.roostWindow?.turns[0]?.id;
   let resumePosition:
     { historyStart: number } | { historyAnchorId: string } | undefined;
@@ -2380,12 +2426,55 @@ function flush(state: SessionState) {
     session,
   });
 }
-const encoder = new TextEncoder();
-/** A UTF-16 code unit encodes to at most three UTF-8 bytes. */
-const envelopeBytes = (json: string) =>
-  json.length * 3 <= ENVELOPE_BUDGET_BYTES
-    ? json.length
-    : encoder.encode(json).length;
+// Item summaries are immutable. A delivery/status change can replace the
+// surrounding entry without changing a single byte of its item bodies.
+const encodedItems = new WeakMap<object, { json: string; bytes: number }>();
+function utf8Size(value: string) {
+  let bytes = 0;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 128) bytes++;
+    else if (code < 2048) bytes += 2;
+    else if (
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      (value.charCodeAt(i + 1) & 0xfc00) === 0xdc00
+    ) {
+      bytes += 4;
+      i++;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+function encodeWindow({ entries, ...header }: Envelope): string | undefined {
+  const prefix = JSON.stringify(header).slice(0, -1) + ',"entries":[';
+  let size = utf8Size(prefix) + 2;
+  const parts = [prefix];
+  for (const { items, ...entry } of entries) {
+    const head =
+      (parts.length > 1 ? ',' : '') +
+      JSON.stringify(entry).slice(0, -1) +
+      ',"items":[';
+    size += utf8Size(head) + 2;
+    parts.push(head);
+    for (const [position, item] of items.entries()) {
+      let encoded = encodedItems.get(item);
+      if (!encoded) {
+        const json = JSON.stringify(item);
+        encoded = { json, bytes: utf8Size(json) };
+        encodedItems.set(item, encoded);
+      }
+      size += encoded.bytes + (position ? 1 : 0);
+      if (size > ENVELOPE_BUDGET_BYTES) return;
+      if (position) parts.push(',');
+      parts.push(encoded.json);
+    }
+    parts.push(']}');
+  }
+  if (size > ENVELOPE_BUDGET_BYTES) return;
+  parts.push(']}');
+  return parts.join('');
+}
 function isWorking(state: SessionState) {
   if (state.doc.getMovableList('mq').length) return true;
   // An idle session can reach the beginning of history. Stay in the cached
@@ -2413,9 +2502,19 @@ function isWorking(state: SessionState) {
   }
   return false;
 }
-function scheduleEmit(state: SessionState, status: string, reason?: string) {
-  if (status !== state.status && sessions.get(state.id) === state)
-    trace(state, 'status', { status, code: traceCode(reason) });
+function scheduleEmit(
+  state: SessionState,
+  status: string,
+  reason?: string,
+  errorDetails?: DiagnosticErrorFields,
+) {
+  if (status !== state.status && sessions.get(state.id) === state) {
+    trace(state, 'status', {
+      status,
+      code: traceCode(reason),
+      ...(errorDetails ?? {}),
+    });
+  }
   state.status = status;
   state.reason = reason;
   if (sessions.get(state.id) !== state) return;
@@ -2790,17 +2889,30 @@ export async function openSession(
   if (activate) active = state;
   sessions.set(id, state);
   trimSessions();
-  const event = (status: string, reason?: string) => {
+  const event = (
+    status: string,
+    reason?: string,
+    errorDetails?: DiagnosticErrorFields,
+  ) => {
     // A terminal read failure still needs a reopen even if the other reader
     // keeps receiving data or retrying.
     if (status === 'syncing' && state.status === 'offline') return;
-    scheduleEmit(state, status, reason);
+    scheduleEmit(state, status, reason, errorDetails);
   };
   const retrying = (error: unknown) => {
     state.ready = false;
-    event('syncing', error instanceof Error ? error.message : 'sync_failed');
+    const reason = error instanceof Error ? error.message : 'sync_failed';
+    const details = extractDiagnosticErrorFields(error, {
+      code: traceCode(reason),
+    });
+    event('syncing', reason, details);
   };
   const retryStream = (error: unknown) => {
+    if (
+      isSessionLimitError(error) ||
+      error instanceof SessionBootstrapTerminalError
+    )
+      throw error;
     if (isWorkspaceRepoStorageError(error)) throw error;
     if (isRoostTerminalError(error)) throw error;
     const haltCode = e2eeHaltCodeForWorkspace(workspace);
@@ -2944,6 +3056,7 @@ export async function openSession(
       let repoRoomLost: Promise<never> | undefined;
       let repoRoomLostError: Error | undefined;
       const attachRepoRoom = async (stage: 'bootstrap' | 'poll') => {
+        let bootstrapInternalErrors = 0;
         await retrySessionRead(
           controller.signal,
           () =>
@@ -3005,14 +3118,27 @@ export async function openSession(
                     event('syncing', status);
                     if (status === 'disconnected') {
                       const failure = repoSession?.getRoomFailure?.(docRoomKey);
-                      const err =
-                        failure?.kind === 'storage'
-                          ? new WorkspaceRepoStorageError(
-                              'repo_room_disconnected',
-                              failure.error,
-                              failure.code,
-                            )
-                          : new Error('repo_room_disconnected');
+                      let err: Error;
+                      if (
+                        failure?.code === 'session_limit' ||
+                        isSessionLimitError(failure?.error)
+                      ) {
+                        err = new SessionLimitError(
+                          'session_limit',
+                          failure?.error,
+                        );
+                      } else if (failure?.kind === 'storage') {
+                        err = new WorkspaceRepoStorageError(
+                          'repo_room_disconnected',
+                          failure.error,
+                          failure.code,
+                        );
+                      } else {
+                        err = new Error('repo_room_disconnected');
+                      }
+                      if (failure?.details) {
+                        attachDiagnosticError(err, failure.details);
+                      }
                       repoRoomLostError ??= err;
                       rejectLost?.(err);
                     }
@@ -3029,11 +3155,29 @@ export async function openSession(
                           return;
                         const failure =
                           repoSession?.getRoomFailure?.(docRoomKey);
+                        if (
+                          failure?.code === 'session_limit' ||
+                          isSessionLimitError(failure?.error)
+                        ) {
+                          const limitErr = attachDiagnosticError(
+                            new SessionLimitError(
+                              'session_limit',
+                              failure?.error,
+                            ),
+                            failure?.details,
+                          );
+                          repoRoomLostError ??= limitErr;
+                          rejectLost?.(limitErr);
+                          return;
+                        }
                         if (failure?.kind === 'storage') {
-                          const storageErr = new WorkspaceRepoStorageError(
-                            'repo_room_persistence_error',
-                            failure.error,
-                            failure.code,
+                          const storageErr = attachDiagnosticError(
+                            new WorkspaceRepoStorageError(
+                              'repo_room_persistence_error',
+                              failure.error,
+                              failure.code,
+                            ),
+                            failure.details,
                           );
                           repoRoomLostError ??= storageErr;
                           rejectLost?.(storageErr);
@@ -3041,7 +3185,7 @@ export async function openSession(
                         }
                         state.streamReady = false;
                         state.ready = false;
-                        event('syncing', 'error');
+                        event('syncing', 'error', failure?.details);
                         (
                           state.getGrant as { invalidate?: () => void }
                         ).invalidate?.();
@@ -3049,6 +3193,9 @@ export async function openSession(
                           failure?.error instanceof Error
                             ? failure.error
                             : new Error('repo_room_error');
+                        if (failure?.details) {
+                          attachDiagnosticError(err, failure.details);
+                        }
                         repoRoomLostError ??= err;
                         rejectLost?.(err);
                       }, 2_500);
@@ -3071,21 +3218,68 @@ export async function openSession(
                 }
                 if (waited.status !== 'complete') {
                   const failure = repoSession?.getRoomFailure?.(docRoomKey);
+                  const errorDetails = mergeDiagnosticErrorFields(
+                    failure?.details,
+                    extractDiagnosticErrorFields(waited.error),
+                  );
+                  if (
+                    isSessionLimitError(waited.error) ||
+                    isSessionLimitError(failure?.error) ||
+                    failure?.code === 'session_limit'
+                  ) {
+                    throw attachDiagnosticError(
+                      new SessionLimitError(
+                        'session_limit',
+                        waited.error ?? failure?.error,
+                      ),
+                      errorDetails,
+                    );
+                  }
                   if (failure?.kind === 'storage') {
-                    throw new WorkspaceRepoStorageError(
-                      `repo_sync_${waited.status}`,
-                      failure.error,
-                      failure.code,
+                    throw attachDiagnosticError(
+                      new WorkspaceRepoStorageError(
+                        `repo_sync_${waited.status}`,
+                        failure.error,
+                        failure.code,
+                      ),
+                      errorDetails,
                     );
                   }
                   const rawErr = waited.error as
                     | {
                         streamsCode?: string;
                         code?: string;
+                        retryable?: boolean;
                         retryAfterMs?: number;
                         message?: string;
                       }
                     | undefined;
+                  if (
+                    rawErr?.streamsCode === 'payload_too_large' ||
+                    rawErr?.code === 'payload_too_large'
+                  ) {
+                    throw attachDiagnosticError(
+                      new SessionLimitError('session_limit', waited.error),
+                      errorDetails,
+                    );
+                  }
+                  if (
+                    stage === 'bootstrap' &&
+                    isNonRetryableRepoInternalError(waited.error)
+                  ) {
+                    bootstrapInternalErrors += 1;
+                    if (
+                      bootstrapInternalErrors >= BOOTSTRAP_INTERNAL_ERROR_LIMIT
+                    ) {
+                      throw attachDiagnosticError(
+                        new SessionBootstrapTerminalError(
+                          'internal_error',
+                          waited.error,
+                        ),
+                        errorDetails,
+                      );
+                    }
+                  }
                   throw streamErrorFrom({
                     code:
                       rawErr?.streamsCode ??
@@ -3093,6 +3287,7 @@ export async function openSession(
                       rawErr?.message ??
                       `repo_sync_${waited.status}`,
                     retryAfterMs: rawErr?.retryAfterMs,
+                    diagnostic: errorDetails,
                   });
                 }
                 initialSynced = true;
@@ -3654,7 +3849,35 @@ export async function openSession(
       if (controller.signal.aborted || sessions.get(id) !== state) return;
       state.streamReady = false;
       state.ready = false;
-      event('offline', failed.message);
+      if (
+        isSessionLimitError(failed) ||
+        failed instanceof SessionBootstrapTerminalError
+      ) {
+        const reason =
+          failed instanceof SessionBootstrapTerminalError
+            ? failed.code
+            : 'session_limit';
+        const details = extractDiagnosticErrorFields(failed, { code: reason });
+        state.status = 'offline';
+        state.reason = reason;
+        trace(state, 'status', {
+          status: 'offline',
+          code: reason,
+          ...details,
+        });
+        state.emit({
+          type: active === state ? 'session' : 'sessionCache',
+          sessionId: state.id,
+          synced: false,
+          session: '{"v":1,"overflow":true}',
+        });
+        return;
+      }
+      const failedCode = traceCode(failed);
+      const failedDetails = extractDiagnosticErrorFields(failed, {
+        code: failedCode,
+      });
+      event('offline', failed.message, failedDetails);
     } finally {
       teardownRepoRoom();
       tail?.close();

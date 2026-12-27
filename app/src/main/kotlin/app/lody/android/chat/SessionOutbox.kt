@@ -151,6 +151,8 @@ class SessionOutbox internal constructor(
         val cataloged: Boolean = false,
         /** When the runtime answered `queued`; absent on records restored from older builds. */
         val queuedAt: String? = null,
+        /** Epoch ms when the RPC accepted this send; absent on records restored from older builds. */
+        val acceptedAtMs: Long? = null,
     ) {
         val needsReconcile: Boolean
             get() = phase == "unknown" || (phase == "uploaded" && !guide)
@@ -258,7 +260,7 @@ class SessionOutbox internal constructor(
         val existing = mutable.value[k]
         if (existing != null && existing.blocksInput) return false
         clearReconcileState(k)
-        put(k, record.copy(phase = "waiting", reason = null))
+        put(k, record.copy(phase = "waiting", reason = null, acceptedAtMs = null))
         onExplicitMachineSend?.invoke(record.scope, record.machineId)
         schedule()
         return true
@@ -344,8 +346,8 @@ class SessionOutbox internal constructor(
         clearCreationRetryState(k)
         // The catalog already shows the session: it was created, so only its first turn is left.
         val listed = catalog.value.snapshot?.sessions?.firstOrNull { it.id == sessionId }
-        put(k, if (listed != null) existing.copy(phase = "waiting", creation = null, session = listed, cataloged = true, reason = null)
-            else existing.copy(phase = "waiting", reason = null))
+        put(k, if (listed != null) existing.copy(phase = "waiting", creation = null, session = listed, cataloged = true, reason = null, acceptedAtMs = null)
+            else existing.copy(phase = "waiting", reason = null, acceptedAtMs = null))
         onExplicitMachineSend?.invoke(scope, existing.machineId)
         schedule()
     }
@@ -381,7 +383,7 @@ class SessionOutbox internal constructor(
         if (existing.turnId != turnId || existing.phase != "failed" || k in inflight) return
         clearReconcileState(k)
         clearCreationRetryState(k)
-        put(k, existing.copy(phase = "waiting", reason = null))
+        put(k, existing.copy(phase = "waiting", reason = null, acceptedAtMs = null))
         onExplicitMachineSend?.invoke(scope, existing.machineId)
         schedule()
     }
@@ -801,12 +803,12 @@ class SessionOutbox internal constructor(
         }
         if (mutable.value[k]?.turnId != record.turnId) return
         if (state == "not_sent" && (reason == "session_not_ready" || reason == "metadata_not_ready")) {
-            put(k, record.copy(phase = "waiting", reason = null, rpcAccepted = null))
+            put(k, record.copy(phase = "waiting", reason = null, rpcAccepted = null, acceptedAtMs = null))
             sleep(1_000L)
             return
         }
         if (state == "not_sent") {
-            val failed = record.copy(phase = "failed", reason = reason, rpcAccepted = null)
+            val failed = record.copy(phase = "failed", reason = reason, rpcAccepted = null, acceptedAtMs = null)
             put(k, failed)
             failureEvents.tryEmit(Failure(scope, sessionId, record.turnId, reason, uploadFailed = false, record = failed))
             return
@@ -818,7 +820,17 @@ class SessionOutbox internal constructor(
             else -> "sent"
         }
         val nextRpcAccepted = if (state == "accepted") rpcAccepted != false else null
-        put(k, record.copy(phase = nextPhase, reason = null, rpcAccepted = nextRpcAccepted, guide = guide))
+        val nextAcceptedAtMs = if (nextPhase == "sent" && nextRpcAccepted == true) System.currentTimeMillis() else null
+        put(
+            k,
+            record.copy(
+                phase = nextPhase,
+                reason = null,
+                rpcAccepted = nextRpcAccepted,
+                guide = guide,
+                acceptedAtMs = nextAcceptedAtMs,
+            ),
+        )
     }
 
     /**
@@ -921,6 +933,7 @@ class SessionOutbox internal constructor(
         record.projectMcpKey?.let { put("projectMcpKey", it) }
         if (record.cataloged) put("cataloged", true)
         record.queuedAt?.let { put("queuedAt", it) }
+        record.acceptedAtMs?.let { put("acceptedAtMs", it) }
         put("at", record.at)
         put("machineId", record.machineId)
         put("cliType", record.cliType)
@@ -1095,6 +1108,11 @@ class SessionOutbox internal constructor(
             guide = json.optBoolean("guide", false),
             cataloged = json.optBoolean("cataloged", false),
             queuedAt = (json.opt("queuedAt") as? String)?.takeIf { it.isNotBlank() },
+            acceptedAtMs = if (json.has("acceptedAtMs") && !json.isNull("acceptedAtMs")) {
+                json.optLong("acceptedAtMs", -1L).takeIf { it > 0L }
+            } else {
+                null
+            },
         )
     }
 
@@ -1160,10 +1178,10 @@ internal fun reconcileOutboxRecord(
     if (!record.needsReconcile) return record
     return when (state) {
         "settled" -> null
-        "accepted" -> record.copy(phase = "sent", reason = null, rpcAccepted = false)
-        "queued" -> record.copy(phase = "queued", reason = null, rpcAccepted = null)
-        "not_saved" -> record.copy(phase = "failed", reason = "not_saved", rpcAccepted = null)
-        "terminal" -> record.copy(turnId = replacementId(), phase = "failed", reason = "input_already_terminal", rpcAccepted = null)
+        "accepted" -> record.copy(phase = "sent", reason = null, rpcAccepted = false, acceptedAtMs = null)
+        "queued" -> record.copy(phase = "queued", reason = null, rpcAccepted = null, acceptedAtMs = null)
+        "not_saved" -> record.copy(phase = "failed", reason = "not_saved", rpcAccepted = null, acceptedAtMs = null)
+        "terminal" -> record.copy(turnId = replacementId(), phase = "failed", reason = "input_already_terminal", rpcAccepted = null, acceptedAtMs = null)
         else -> record
     }
 }

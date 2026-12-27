@@ -1,5 +1,6 @@
 package app.lody.android.chat
 
+import app.lody.android.ConfirmedActions
 import app.lody.android.designsystem.LodyButton as Button
 import app.lody.android.designsystem.LodyIconButton as IconButton
 import app.lody.android.designsystem.LodyTextButton as TextButton
@@ -42,9 +43,24 @@ internal fun parseIsoEpochMs(timestamp: String?): Long? =
 internal fun messageStartEpochMs(message: SessionMessage): Long? =
     parseIsoEpochMs(message.timestamp) ?: message.startedAt
 
-internal data class AcceptedPendingReply(val turnId: String, val startedAtMs: Long, val sawBusy: Boolean = false)
+internal data class AcceptedPendingReply(
+    val turnId: String,
+    val startedAtMs: Long,
+    val acceptedAtMs: Long? = null,
+    val sawBusy: Boolean = false,
+)
+
+internal data class PendingReplyTiming(
+    val turnId: String,
+    val startedAtMs: Long,
+    val windowAnchorMs: Long,
+)
 
 private const val PendingReplyWindowMs = 30_000L
+
+/** Single source of truth for anchoring the 30s optimistic working window (prefers `acceptedAtMs`, falls back to `startedAtMs`). */
+internal fun optimisticWorkingAnchorMs(acceptedAtMs: Long?, startedAtMs: Long?): Long? =
+    acceptedAtMs?.takeIf { it > 0L } ?: startedAtMs?.takeIf { it > 0L }
 
 internal fun pendingReplyRemainingMs(startMs: Long?, nowMs: Long): Long {
     if (startMs == null || startMs <= 0 || startMs > nowMs) return 0
@@ -55,54 +71,148 @@ private val PendingReplyTerminalUserStatuses = setOf(
     "failed", "canceled", "completed", "done", "not_sent", "delivery_unknown", "queued",
 )
 
-/**
- * Start clock for a non-guide send already accepted by the daemon (`rpcAccepted == true`) before the
- * server's first unfinished assistant entry arrives (iOS `ChatTranscript`). Returns `null` once a
- * streaming/matching reply, failure, guide delivery notice, or newer turn supersedes it.
- */
-internal fun pendingReplyStartEpochMs(
+private fun hasFailureAtOrAfterIndex(messages: List<SessionMessage>, userIndex: Int): Boolean =
+    (userIndex until messages.size).any { i ->
+        messages[i].notices.any { it is SystemNotice.Failure }
+    }
+
+private fun SessionOutbox.Record?.activeAccepted(): SessionOutbox.Record? =
+    this?.takeIf { it.creation == null && it.phase == "sent" && it.rpcAccepted == true && !it.guide }
+
+private data class ActiveAcceptedTurn(
+    val turnId: String,
+    val startMs: Long?,
+    val windowAnchorMs: Long?,
+    val hasAnyMatchingAssistant: Boolean,
+    val matchingStreamingAssistantId: String?,
+)
+
+private fun resolveActiveAcceptedTurn(
     messages: List<SessionMessage>,
     outbox: SessionOutbox.Record?,
     accepted: AcceptedPendingReply?,
-    hasFailure: Boolean = false,
-): Long? {
-    if (hasFailure || assistantTurnFacts(messages).first) return null
-    val activeOutbox = outbox?.takeIf {
-        it.creation == null && it.phase == "sent" && it.rpcAccepted == true && !it.guide
-    }
+    runningTurnId: String? = null,
+): ActiveAcceptedTurn? {
+    val activeOutbox = outbox.activeAccepted()
     val turnId: String
     val fallbackStartMs: Long?
+    val resolvedAcceptedAtMs: Long?
     when {
         activeOutbox != null -> {
             turnId = activeOutbox.turnId
             fallbackStartMs = parseIsoEpochMs(activeOutbox.at)
+            resolvedAcceptedAtMs = activeOutbox.acceptedAtMs
+                ?: accepted?.takeIf { it.turnId == activeOutbox.turnId }?.acceptedAtMs
+                ?: fallbackStartMs
         }
         accepted != null -> {
             turnId = accepted.turnId
             fallbackStartMs = accepted.startedAtMs
+            resolvedAcceptedAtMs = accepted.acceptedAtMs ?: fallbackStartMs
         }
         else -> return null
     }
+    val userIndex = messages.indexOfFirst { it.role == "user" && it.id == turnId }
+    val user = if (userIndex >= 0) {
+        messages[userIndex].also { u ->
+            if (u.status in PendingReplyTerminalUserStatuses || u.guideDelivery != null) return null
+            if (((userIndex + 1) until messages.size).any { messages[it].role == "user" && messages[it].status != "queued" }) {
+                return null
+            }
+            if (hasFailureAtOrAfterIndex(messages, userIndex)) return null
+        }
+    } else {
+        null
+    }
     var precedingUserId: String? = null
+    var hasAnyMatchingAssistant = false
+    var matchingStreamingAssistantId: String? = null
     for (message in messages) {
         when (message.role) {
             "user" -> precedingUserId = message.id
             "assistant" -> {
                 val target = message.userTurnId?.takeIf { it.isNotBlank() } ?: precedingUserId
-                if (target == turnId) return null
+                if (target == turnId) {
+                    hasAnyMatchingAssistant = true
+                    if (runningTurnId != null && message.id == runningTurnId && message.streaming) {
+                        matchingStreamingAssistantId = runningTurnId
+                    }
+                }
             }
         }
     }
-    val userIndex = messages.indexOfFirst { it.role == "user" && it.id == turnId }
-    if (userIndex >= 0) {
-        val user = messages[userIndex]
-        if (user.status in PendingReplyTerminalUserStatuses || user.guideDelivery != null) return null
-        if (((userIndex + 1) until messages.size).any { messages[it].role == "user" && messages[it].status != "queued" }) {
-            return null
-        }
-        return messageStartEpochMs(user) ?: fallbackStartMs
-    }
-    return fallbackStartMs
+    val startMs = user?.let(::messageStartEpochMs) ?: fallbackStartMs
+    val anchorMs = optimisticWorkingAnchorMs(resolvedAcceptedAtMs, startMs) ?: startMs
+    return ActiveAcceptedTurn(
+        turnId = turnId,
+        startMs = startMs,
+        windowAnchorMs = anchorMs,
+        hasAnyMatchingAssistant = hasAnyMatchingAssistant,
+        matchingStreamingAssistantId = matchingStreamingAssistantId,
+    )
+}
+
+/**
+ * Start clock and expiration anchor for a non-guide send already accepted by the daemon
+ * (`rpcAccepted == true`) before the server's first unfinished assistant entry arrives
+ * (iOS `ChatTranscript`). Returns `null` once a matching reply, failure for this turn,
+ * guide delivery notice, or newer turn supersedes it.
+ */
+internal fun pendingReplyTiming(
+    messages: List<SessionMessage>,
+    outbox: SessionOutbox.Record?,
+    accepted: AcceptedPendingReply?,
+    hasFailure: Boolean = false,
+): PendingReplyTiming? {
+    if (hasFailure) return null
+    val active = resolveActiveAcceptedTurn(messages, outbox, accepted) ?: return null
+    if (active.hasAnyMatchingAssistant) return null
+    val startMs = active.startMs ?: return null
+    val anchorMs = active.windowAnchorMs ?: startMs
+    return PendingReplyTiming(turnId = active.turnId, startedAtMs = startMs, windowAnchorMs = anchorMs)
+}
+
+internal fun pendingReplyStartEpochMs(
+    messages: List<SessionMessage>,
+    outbox: SessionOutbox.Record?,
+    accepted: AcceptedPendingReply?,
+    hasFailure: Boolean = false,
+): Long? = pendingReplyTiming(messages, outbox, accepted, hasFailure)?.startedAtMs
+
+/**
+ * Returns the streaming assistant turn ID that should remain `working = true` even while
+ * `snapshot.liveStatus == null`, because it corresponds to an unexpired, RPC-accepted
+ * non-guide local send. Preserves `#310` anti-zombie behavior when no local receipt matches or
+ * the 30s window has expired.
+ */
+internal fun optimisticLiveAssistantTurnId(
+    messages: List<SessionMessage>,
+    runningTurnId: String?,
+    hasLiveStatus: Boolean,
+    outbox: SessionOutbox.Record?,
+    accepted: AcceptedPendingReply?,
+    replyExpired: Boolean,
+): String? {
+    if (runningTurnId == null) return null
+    if (hasLiveStatus) return runningTurnId
+    if (replyExpired) return null
+    return resolveActiveAcceptedTurn(messages, outbox, accepted, runningTurnId)?.matchingStreamingAssistantId
+}
+
+/**
+ * Resolves the 30s expiration window anchor for an active RPC-accepted send across both the
+ * pre-assistant phase (`session#live-status`) and the streaming-assistant phase before
+ * presence arrives, keeping the same anchor so the countdown never resets on assistant arrival.
+ */
+internal fun pendingReplyWindowAnchorMs(
+    messages: List<SessionMessage>,
+    runningTurnId: String?,
+    outbox: SessionOutbox.Record?,
+    accepted: AcceptedPendingReply?,
+): Long? {
+    val active = resolveActiveAcceptedTurn(messages, outbox, accepted, runningTurnId) ?: return null
+    if (active.hasAnyMatchingAssistant && active.matchingStreamingAssistantId == null) return null
+    return active.windowAnchorMs
 }
 
 internal fun pairedTurnStartEpochMs(messages: List<SessionMessage>, index: Int): Long? {
@@ -228,6 +338,8 @@ internal fun MessageCopyButton(text: String) {
     }
 }
 
+private class EditNotSent : Exception()
+
 /** Reads eligibility from the current replica; mutations are never replayed after uncertain delivery. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -242,6 +354,7 @@ internal fun rememberMessageActions(
     onOpen: (String) -> Unit,
     onCopyContextMarkdown: suspend (String) -> Boolean = { false },
     onExplicitSend: (() -> Unit)? = null,
+    confirmed: ConfirmedActions,
 ): MessageActionState {
     val tasks = rememberCoroutineScope()
     var editable by remember(sessionId) { mutableStateOf<String?>(null) }
@@ -265,6 +378,9 @@ internal fun rememberMessageActions(
     var editOutcome by remember(sessionId) { mutableStateOf("") }
     val failed = stringResource(R.string.message_unavailable)
     val unknown = stringResource(R.string.message_unknown)
+    val editAgain = stringResource(R.string.message_edit)
+    // Text of an edit that did not go through; opening that message's editor again restores it.
+    var unsentEdit by remember(sessionId) { mutableStateOf<Pair<String, String>?>(null) }
 
     fun loadEdit(id: String) {
         if (editBusy) return
@@ -273,7 +389,7 @@ internal fun rememberMessageActions(
             try {
                 val result = repository.messageAction(scope, "edit", editPayload(id))
                 editReady = result.optString("state") == "ready"
-                if (editReady) { draft = result.optString("text"); originals = result.optJSONArray("attachments") ?: JSONArray() }
+                if (editReady) { draft = unsentEdit?.takeIf { it.first == id }?.second ?: result.optString("text"); originals = result.optJSONArray("attachments") ?: JSONArray() }
                 else editOutcome = failed
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { editOutcome = failed }
@@ -281,6 +397,7 @@ internal fun rememberMessageActions(
         }
     }
 
+    val resources = androidx.compose.ui.platform.LocalResources.current
     // Fork state
     var forkSheet by remember(sessionId) { mutableStateOf<ForkSheetState?>(null) }
 
@@ -346,7 +463,17 @@ internal fun rememberMessageActions(
             } catch (_: Exception) {
                 ForkSessionResult.Unknown
             }
-            if (forkSheet != sending) return@launch
+            if (forkSheet != sending) {
+                // The sheet was closed meanwhile: the new conversation is in the list, a failure still has to be said.
+                val message = when (outcome) {
+                    ForkSessionResult.Created -> return@launch
+                    is ForkSessionResult.ConfirmationRequired -> R.string.message_fork_worktree_failed
+                    is ForkSessionResult.Rejected -> forkUnavailableMessageRes(outcome.reason)
+                    is ForkSessionResult.Ready, ForkSessionResult.Unknown -> R.string.message_unknown
+                }
+                confirmed.report(resources.getString(message))
+                return@launch
+            }
             when (outcome) {
                 ForkSessionResult.Created -> {
                     forkSheet = null
@@ -390,42 +517,42 @@ internal fun rememberMessageActions(
 
     editing?.let { active ->
         AlertDialog(
-            onDismissRequest = { if (!editBusy) editing = null },
+            onDismissRequest = { editing = null },
             title = { Text(stringResource(R.string.message_edit)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(LodySpacing.md)) {
                     if (editBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (editReady) {
-                        OutlinedTextField(draft, { if (it.length <= 32000) draft = it }, enabled = !editBusy && editOutcome != unknown, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(draft, { if (it.length <= 32000) draft = it }, enabled = !editBusy, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth())
                         if (originals.length() > 0) Text(stringResource(R.string.message_keep_attachments, originals.length()), style = LodyTheme.typography.footnote)
                     }
                     if (editOutcome.isNotEmpty()) Text(editOutcome, color = LodyTheme.colors.textSecondary)
                 }
             },
-            dismissButton = { TextButton(onClick = { editing = null }, enabled = !editBusy) { Text(stringResource(R.string.message_close)) } },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text(stringResource(R.string.message_close)) } },
             confirmButton = {
                 TextButton(
-                    enabled = editReady && !editBusy && editOutcome != unknown && (draft.isNotBlank() || originals.length() > 0),
+                    enabled = editReady && !editBusy && (draft.isNotBlank() || originals.length() > 0),
                     onClick = {
-                        editBusy = true
                         onExplicitSend?.invoke()
+                        val text = draft
                         val request = editPayload(active)
                             .put("action", "send")
                             .put("id", UUID.randomUUID().toString())
-                            .put("text", draft)
+                            .put("text", text)
                             .put("retainedIds", JSONArray((0 until originals.length()).map { originals.getJSONObject(it).getString("editId") }))
-                        tasks.launch {
-                            try {
-                                val result = repository.messageAction(scope, "edit", request).optString("state")
-                                if (result == "accepted") {
-                                    editing = null
-                                } else {
-                                    editOutcome = if (result in setOf("not_sent", "rejected")) failed else unknown
-                                    editReady = false
-                                }
-                            } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { editOutcome = unknown; editReady = false }
-                            finally { editBusy = false }
+                        editing = null
+                        unsentEdit = null
+                        confirmed.run(
+                            failure = { if (it is EditNotSent) failed else unknown },
+                            // Reads the message again before anything can be sent, so a send that did land is never repeated.
+                            action = editAgain,
+                            onAction = { loadEdit(active) },
+                            onFailure = { unsentEdit = active to text },
+                        ) {
+                            val result = repository.messageAction(scope, "edit", request).optString("state")
+                            if (result in setOf("not_sent", "rejected")) throw EditNotSent()
+                            if (result != "accepted") error("edit outcome unknown")
                         }
                     },
                 ) { Text(stringResource(R.string.message_save_resend)) }
@@ -436,7 +563,7 @@ internal fun rememberMessageActions(
     forkSheet?.let { current ->
         ForkMessageSheet(
             state = current,
-            onDismiss = { if (forkSheet !is ForkSheetState.Forking) forkSheet = null },
+            onDismiss = { forkSheet = null },
             onForkToNewTab = { sendFork(ForkDestination.Shared, acknowledgeDirtySource = false) },
             onForkToNewWorktree = { sendFork(ForkDestination.NewWorktree, acknowledgeDirtySource = false) },
             onConfirmDirtyWorktree = { sendFork(ForkDestination.NewWorktree, acknowledgeDirtySource = true) },
@@ -480,11 +607,7 @@ private fun ForkMessageSheet(
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    val isForking by rememberUpdatedState(state is ForkSheetState.Forking)
-    val sheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
-        confirmValueChange = { target -> !isForking || target != SheetValue.Hidden },
-    )
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,

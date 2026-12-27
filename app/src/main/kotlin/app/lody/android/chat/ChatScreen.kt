@@ -135,6 +135,8 @@ data class ChatContext(
     val parents: Map<String, String> = emptyMap(),
     /** Where each pinned row sits, so an Undo after settling a pinned conversation pins it back. */
     val pinPlaces: Map<String, app.lody.android.home.ChatListModel.PinPlace> = emptyMap(),
+    /** The conversations their parent places (`ChatListModel.following`). */
+    val follows: Set<String> = emptySet(),
     /** The member cannot write the workspace (a viewer, from the live member list): no status actions. */
     val readOnly: Boolean = false,
 )
@@ -256,12 +258,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     initialFindQuery: String = "",
 ) {
     var status by remember(id, scope) { mutableStateOf("syncing") }
+    var syncOverflow by remember(id, scope) { mutableStateOf(false) }
     var liveStatus by remember(id, scope) { mutableStateOf<app.lody.android.runtime.LiveSessionStatus?>(null) }
     var sendReady by remember(id, scope) { mutableStateOf(false) }
     var controlReady by remember(id, scope) { mutableStateOf(false) }
     var connectingShown by remember(id, scope) { mutableStateOf(false) }
-    LaunchedEffect(scope, id, status) {
-        if (status == "live") {
+    LaunchedEffect(scope, id, status, syncOverflow) {
+        if (syncOverflow || status == "live") {
             connectingShown = false
         } else if (status in ChatDisconnectedStatuses) {
             connectingShown = true
@@ -457,7 +460,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     files = message.files,
                                     agentCliType = context.session?.cliType,
                                     agentType = context.session?.agentType,
-                                    startedAtMs = if (working) pairedStart else null,
+                                    startedAtMs = if (message.streaming) pairedStart else null,
                                     permissionWaitMs = message.permissionWaitMs,
                                 )
                             }
@@ -503,7 +506,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                         text = "", references = emptyList(), quotes = emptyList(),
                         metadata = emptyMap(), model = null,
                         items = emptyList(), files = emptyList(), attachments = emptyList(),
-                        operations = emptyList(), proposals = emptyList(), notices = emptyList(),
+                        operations = emptyList(), proposals = emptyList(),
+                        notices = m.notices.filterIsInstance<SystemNotice.Failure>(),
                     )
                 }
                 if (nextTimingMessages != timingMessages) timingMessages = nextTimingMessages
@@ -532,6 +536,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 historyHasMore = snapshot.historyHasMore
                 historyLoading = snapshot.historyLoading
                 status = snapshot.status
+                syncOverflow = snapshot.overflow
                 liveStatus = snapshot.liveStatus
                 sendReady = snapshot.sendReady
                 controlReady = snapshot.controlReady
@@ -563,6 +568,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val landedTurnIds = remember(nonQueuedMessageIds, queuedTurnIds) { nonQueuedMessageIds + queuedTurnIds }
     LaunchedEffect(scope, id, landedTurnIds, settledMessages, transcriptLoaded) {
         if (landedTurnIds.isNotEmpty() || transcriptLoaded) {
+            val captured = captureAcceptedPendingReply(
+                record = application.sessionOutbox.record(scope, id),
+                current = acceptedPendingReply,
+                busyNow = liveStatus != null,
+            )
+            if (captured !== acceptedPendingReply) acceptedPendingReply = captured
             application.sessionOutbox.acknowledge(scope, id, landedTurnIds, settledMessages, transcriptLoaded)
         }
     }
@@ -652,7 +663,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     val session = context.session
     var submittingDraft by remember(id, scope) { mutableStateOf(false) }
-    val canEdit = context.session?.isTabClosed != true && context.session?.archived != true && !creationUnconfirmed && session?.cliType != null && session.agentType != null && (!isDraftTab || !context.readOnly)
+    val canEdit = context.session?.isTabClosed != true && context.session?.archived != true && !syncOverflow && !creationUnconfirmed && session?.cliType != null && session.agentType != null && (!isDraftTab || !context.readOnly)
     val outboxSending = outboxRecord?.blocksInput == true
     // The composer's run config (web's mobile run-config chip): the session's provider choices,
     // read once the conversation is live (or immediately for a local draft Tab).
@@ -891,17 +902,14 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val statusRow = context.statusRow
     val statusMenu = statusRow?.takeIf { statusActions != null && it.canManage }?.let { row ->
         val tree = app.lody.android.home.ChatListModel.openedTree(context.relatedSessions, context.parents, row.id)
-        val visibleIds = row.children.map { it.id }
-        val byId = context.relatedSessions.associateBy { it.id }
-        val visibleWorking = visibleIds.count { byId[it]?.status in RunningStatuses }
         val target = app.lody.android.home.StatusTarget(
-            row.id, row.tier, tree.map { it.id }, tree.count { it.status in RunningStatuses }, context.pinPlaces,
-            visibleOpened = visibleIds,
-            visibleWorking = visibleWorking,
+            row.id, row.tier, tree.map { it.id }, tree.filter { it.status in RunningStatuses }.mapTo(mutableSetOf()) { it.id }, context.pinPlaces,
+            visibleOpened = row.children.map { it.id },
+            follows = context.follows,
         )
         val defaultPin = row.tier == app.lody.android.runtime.StatusTier.Pinned && !target.inNamedSection
         StatusMenu(
-            later = !defaultPin,
+            later = row.canSnooze && !defaultPin,
             settle = row.tier != app.lody.android.runtime.StatusTier.Settled,
             focus = target.canMoveToFocus,
             { statusActions!!.later(target) }, { statusActions!!.settle(target) }, { statusActions!!.focus(target) },
@@ -1055,6 +1063,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             false
         }
     }
+    val confirmed = app.lody.android.rememberConfirmedActions(snackbar)
     val messageActions = rememberMessageActions(
         repository = repository,
         scope = scope,
@@ -1066,6 +1075,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         onOpen = onSelectTab,
         onCopyContextMarkdown = { turnId -> copyConversationMarkdown(throughMessageId = turnId) },
         onExplicitSend = { cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId) },
+        confirmed = confirmed,
     )
     val running = liveStatus != null || pending.any { it.delivery == Delivery.Sending || it.delivery == Delivery.Waiting }
     val queuedBehavior = AppPreferences.queuedMessageBehavior(appContext)
@@ -1081,43 +1091,65 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         application.sessionOutbox.setForeground(scope, id, foreground)
     }
     DisposableEffect(scope, id) { onDispose { application.sessionOutbox.leaveForeground(scope, id) } }
-    LaunchedEffect(outboxRecord, timingMessages, hasStreamingAssistant, liveStatus, retryFailure) {
-        val activeSent = outboxRecord?.takeIf {
-            it.creation == null && it.phase == "sent" && it.rpcAccepted == true && !it.guide
+    val replyTiming = remember(timingMessages, outboxRecord, acceptedPendingReply, connectionClosedOrDraft) {
+        if (connectionClosedOrDraft) null
+        else pendingReplyTiming(timingMessages, outboxRecord, acceptedPendingReply)
+    }
+    val windowAnchorMs = remember(timingMessages, runningTurn, outboxRecord, acceptedPendingReply, connectionClosedOrDraft) {
+        if (connectionClosedOrDraft) null
+        else pendingReplyWindowAnchorMs(timingMessages, runningTurn, outboxRecord, acceptedPendingReply)
+    }
+    // Expire even if neither the outbox nor the history emits again. Reopening
+    // the conversation uses the same persisted timestamp, never a fresh window.
+    var replyExpired by remember(id, scope, windowAnchorMs) {
+        mutableStateOf(pendingReplyRemainingMs(windowAnchorMs, System.currentTimeMillis()) == 0L)
+    }
+    LaunchedEffect(id, scope, windowAnchorMs) {
+        if (!replyExpired) {
+            delay(pendingReplyRemainingMs(windowAnchorMs, System.currentTimeMillis()))
+            replyExpired = true
         }
+    }
+    LaunchedEffect(outboxRecord, timingMessages, runningTurn, liveStatus, replyExpired) {
         val busyNow = liveStatus != null
-        var next = acceptedPendingReply
-        if (activeSent != null && next?.turnId != activeSent.turnId) {
-            val startMs = parseIsoEpochMs(activeSent.at) ?: 0L
-            next = AcceptedPendingReply(activeSent.turnId, startMs, sawBusy = busyNow)
-        }
+        val next = captureAcceptedPendingReply(outboxRecord, acceptedPendingReply, busyNow)
         val current = next ?: return@LaunchedEffect
+        val retainForPendingOrStreaming =
+            !replyExpired && (
+                pendingReplyTiming(timingMessages, outboxRecord, current) != null ||
+                    optimisticLiveAssistantTurnId(
+                        messages = timingMessages,
+                        runningTurnId = runningTurn,
+                        hasLiveStatus = busyNow,
+                        outbox = outboxRecord,
+                        accepted = current,
+                        replyExpired = false,
+                    ) != null
+                )
         if (busyNow && !current.sawBusy) {
             acceptedPendingReply = current.copy(sawBusy = true)
         } else if ((current.sawBusy && !busyNow && outboxRecord?.turnId != current.turnId) ||
-            pendingReplyStartEpochMs(timingMessages, outboxRecord, current, hasFailure = retryFailure != null) == null
+            (!retainForPendingOrStreaming && (outboxRecord?.turnId != current.turnId || !replyExpired))
         ) {
             acceptedPendingReply = null
         } else if (next !== acceptedPendingReply) {
             acceptedPendingReply = next
         }
     }
-    val replyStart = remember(timingMessages, outboxRecord, acceptedPendingReply, retryFailure, isDraftTab) {
-        if (isDraftTab) null
-        else pendingReplyStartEpochMs(timingMessages, outboxRecord, acceptedPendingReply, hasFailure = retryFailure != null)
+    val pendingReplyStartMs = replyTiming?.startedAtMs.takeUnless { replyExpired }
+    val optimisticLiveTurnId = remember(
+        timingMessages, runningTurn, liveStatus, outboxRecord, acceptedPendingReply, replyExpired, connectionClosedOrDraft,
+    ) {
+        if (connectionClosedOrDraft || liveStatus != null) null
+        else optimisticLiveAssistantTurnId(
+            messages = timingMessages,
+            runningTurnId = runningTurn,
+            hasLiveStatus = false,
+            outbox = outboxRecord,
+            accepted = acceptedPendingReply,
+            replyExpired = replyExpired,
+        )
     }
-    // Expire even if neither the outbox nor the history emits again. Reopening
-    // the conversation uses the same persisted timestamp, never a fresh window.
-    var replyExpired by remember(id, scope, replyStart) {
-        mutableStateOf(pendingReplyRemainingMs(replyStart, System.currentTimeMillis()) == 0L)
-    }
-    LaunchedEffect(id, scope, replyStart) {
-        if (!replyExpired) {
-            delay(pendingReplyRemainingMs(replyStart, System.currentTimeMillis()))
-            replyExpired = true
-        }
-    }
-    val pendingReplyStartMs = replyStart.takeUnless { replyExpired }
     LaunchedEffect(scope, id) {
         var lastScrolledTurnId: String? = null
         application.sessionOutbox.dispatches.collect { dispatched ->
@@ -1931,7 +1963,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             scope = coroutines,
             call = repository::sessionAutomation,
             resumeCollaborationCall = { s, sid -> repository.setCollaborationStopped(s, sid, false) },
-            onError = { resId -> coroutines.launch { snackbar.showSnackbar(resources.getString(resId)) } },
+            onError = { resId -> confirmed.report(resources.getString(resId)) },
+            writes = (appContext as? app.lody.android.LodyApplication)?.applicationScope ?: coroutines,
         )
     }
     val automationLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -2482,6 +2515,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         selectingForShare = selectingForShare,
         controlReady = controlReady,
         holders = decisionHolders,
+        confirmed = confirmed,
         awaitingUserSince = session?.awaitingUserSince,
         loadDetail = { entryId, itemId -> repository.detail(scope, id, entryId, itemId) },
         respond = { entryId, itemId, requestId, optionId, answers ->
@@ -2653,6 +2687,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     pendingEntries = pendingEntries,
                     forgotten = forgotten,
                     unconfirmedTurnIds = unconfirmedTurnIds,
+                    optimisticLiveTurnId = optimisticLiveTurnId,
                 ) { all ->
                     if (context.session?.isTabClosed == true || all.isEmpty()) {
                         Box(Modifier.fillMaxSize().dismissesKeyboardOnTap(dismissKeyboardOnTap).padding(top = top, bottom = bottomInset), contentAlignment = Alignment.Center) {
@@ -2688,6 +2723,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             ),
                             LocalTranscriptSelection provides transcriptSelection,
                             LocalAnsweredPermissionIds provides decisionHolders.permissionGate.answeredRequestIds,
+                            LocalFailedPermissionAnswer provides decisionHolders.failedAnswer,
                             LocalOnPermissionAnswered provides { reqId ->
                                 val gate = decisionHolders.permissionGate
                                 decisionHolders.permissionGate = if (gate.open && decisionHolders.pendingPermissionTarget?.requestId == reqId) {
@@ -2781,7 +2817,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     }
                 }
             }
-            val connectionSlot = chatConnectionOverlaySlot(closedOrDraft, status, connectingShown)
+            val connectionSlot = chatConnectionOverlaySlot(closedOrDraft, status, connectingShown, overflow = syncOverflow)
             val canShowScrollToLatest = context.session?.isTabClosed != true && (loadedShareEntryIds.isNotEmpty() || pendingEntries.isNotEmpty())
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                 ScopedTranscriptBottomOverlay(
@@ -2890,6 +2926,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 val displayEffort = resolvedConfig.chipEffortLabel
                                 val displayModeId = resolvedConfig.mode.valueOrNull
                                 val displayModeLabel = resolvedConfig.mode.labelOrNull
+                                if (syncOverflow) Text(
+                                    stringResource(R.string.chat_notice_sync_stopped),
+                                    style = LodyTheme.typography.footnote,
+                                    color = LodyTheme.colors.textSecondary,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = LodySpacing.lg, vertical = LodySpacing.xs).testTag("session-sync-stopped-notice"),
+                                )
                                 if (queueRows.isNotEmpty()) {
                                     ChatQueueSheet(
                                         items = queueRows,
@@ -2935,7 +2977,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     plan = resolvedConfig.planOn == true,
                                     fast = resolvedConfig.fastOn == true,
                                     onRunConfig = if (session != null) ({ runConfig = true }) else null,
-                                    stoppable = runningTurn != null && controlReady,
+                                    stoppable = runningTurn != null && controlReady && !syncOverflow,
                                     stopping = stopping,
                                     attachments = attachments,
                                     onPickPhotos = {
@@ -3130,8 +3172,18 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     }
                 }) else null,
                 onDelete = if (canManageMore) ({
-                    if (deleteBlocked) coroutines.launch { snackbar.showSnackbar(resources.getString(R.string.session_delete_busy)) }
-                    else deleteOpen = true
+                    coroutines.launch {
+                        val userId = context.me?.id
+                        fun role() = app.lody.android.auth.WorkspaceRole.parse(members[userId]?.role)
+                        fun allowed() = app.lody.android.home.canPermanentlyDelete(context.relatedSessions, id, userId, role())
+                        // A role not loaded yet, or changed since, must not refuse an admin: read it again first.
+                        if (!allowed()) application.members.observe(scope).collect { members = it }
+                        when {
+                            !allowed() -> snackbar.showSnackbar(resources.getString(if (role() == null) R.string.session_delete_failed else R.string.session_delete_denied))
+                            deleteBlocked -> snackbar.showSnackbar(resources.getString(R.string.session_delete_busy))
+                            else -> deleteOpen = true
+                        }
+                    }
                 }) else null,
             )
             // Drawn after the bottom dock so `ChatHeader` stays above `pageBottomFade()` on cramped viewports.
@@ -3397,6 +3449,24 @@ internal fun creationFailure(reason: String?): Int? = when (reason) {
     else -> null
 }
 
+private fun captureAcceptedPendingReply(
+    record: SessionOutbox.Record?,
+    current: AcceptedPendingReply?,
+    busyNow: Boolean,
+): AcceptedPendingReply? {
+    val activeSent = record?.takeIf {
+        it.creation == null && it.phase == "sent" && it.rpcAccepted == true && !it.guide
+    } ?: return current
+    if (current?.turnId == activeSent.turnId) return current
+    val startMs = parseIsoEpochMs(activeSent.at) ?: 0L
+    return AcceptedPendingReply(
+        turnId = activeSent.turnId,
+        startedAtMs = startMs,
+        acceptedAtMs = activeSent.acceptedAtMs ?: startMs.takeIf { it > 0L },
+        sawBusy = busyNow,
+    )
+}
+
 /**
  * The session does not exist yet: the runtime has not answered `created`. Once it has, the record
  * drops its creation (iOS `dropCreation`) and `Record.blocksInput` alone gates input.
@@ -3439,8 +3509,9 @@ internal fun chatConnectionOverlaySlot(
     closedOrDraft: Boolean,
     status: String,
     connectingShown: Boolean,
+    overflow: Boolean = false,
 ): String? = when {
-    closedOrDraft -> null
+    closedOrDraft || overflow -> null
     status == "live" -> null
     status in ChatDisconnectedStatuses -> "connecting"
     connectingShown -> "connecting"
@@ -3495,16 +3566,16 @@ private fun ChatAutomationAndDeleteDialogs(
                 if (parsed != null) onOpenPullRequest(parsed) else runCatching { browser.openUri(url) }
             },
             onUpdateAutoDeliver = { options ->
-                automationController.setAutoDeliver(
-                    options = options,
-                    onSuccess = if (options == null) ({ onSelectedAutomationNoteIdChange(null) }) else null,
-                )
+                if (options == null) onSelectedAutomationNoteIdChange(null)
+                automationController.setAutoDeliver(options)
             },
             onCancelWait = { waitId ->
-                automationController.cancelWait(waitId) { onSelectedAutomationNoteIdChange(null) }
+                onSelectedAutomationNoteIdChange(null)
+                automationController.cancelWait(waitId)
             },
             onResume = if (automationSupported && !context.readOnly) ({
-                automationController.resumeCollaboration { onSelectedAutomationNoteIdChange(null) }
+                onSelectedAutomationNoteIdChange(null)
+                automationController.resumeCollaboration()
             }) else null,
             onOpenSettings = if (automationSupported) ({
                 onAutomationSettingsOpenChange(true)
@@ -3530,7 +3601,8 @@ private fun ChatAutomationAndDeleteDialogs(
             busy = automationState.busy,
             onDismiss = { onAutoDeliveryStartOpenChange(false) },
             onStart = { options ->
-                automationController.setAutoDeliver(options) { onAutoDeliveryStartOpenChange(false) }
+                onAutoDeliveryStartOpenChange(false)
+                automationController.setAutoDeliver(options)
             },
         )
     }
@@ -3658,10 +3730,11 @@ private fun ScopedTranscriptSlot(
     pendingEntries: List<ChatEntry.User>,
     forgotten: Set<String>,
     unconfirmedTurnIds: Set<String>,
+    optimisticLiveTurnId: String?,
     content: @Composable (List<ChatEntry>) -> Unit,
 ) {
     val entries = entriesProvider()
-    val all = remember(entries, authorsByMessage, members, me, memberLabel, pendingEntries, forgotten, unconfirmedTurnIds) {
+    val all = remember(entries, authorsByMessage, members, me, memberLabel, pendingEntries, forgotten, unconfirmedTurnIds, optimisticLiveTurnId) {
         val base = ArrayList<ChatEntry>(entries.size + pendingEntries.size)
         for (entry in entries) {
             if (entry is ChatEntry.User) {
@@ -3674,6 +3747,9 @@ private fun ScopedTranscriptSlot(
                     senderIdentity(userId, me, members[userId ?: me?.id], memberLabel, entry.who.time)
                 }
                 base += if (who == entry.who && delivery == entry.delivery) entry else entry.copy(who = who, delivery = delivery)
+            } else if (entry is ChatEntry.Assistant) {
+                val effectiveWorking = entry.working || (optimisticLiveTurnId != null && entry.id == optimisticLiveTurnId)
+                base += if (effectiveWorking == entry.working) entry else entry.copy(working = effectiveWorking)
             } else {
                 base += entry
             }

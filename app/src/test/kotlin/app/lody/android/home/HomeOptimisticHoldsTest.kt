@@ -444,6 +444,59 @@ class HomeOptimisticHoldsTest {
         assertTrue(afterAck.reconcile(rev3, workspace).isEmpty)
     }
 
+    @Test fun followingChildMovesWithItsParentAndReturnsToItFromSettled() {
+        val child = row("child", StatusTier.Focus).copy(followsParent = true)
+        val done = row("done", StatusTier.Settled).copy(followsParent = true, placeholderParentId = "parent")
+        val base = baseSnapshot(
+            layout = StatusViewLayout(
+                pinned = listOf(StatusViewPinGroup("work", "Work", emptyList())),
+                focus = listOf(row("woke", StatusTier.Focus, woken = true), row("parent", StatusTier.Focus, children = listOf(child)), row("other", StatusTier.Focus)),
+                settled = listOf(done),
+            ),
+            sessions = listOf(session("woke"), session("parent"), session("child", openedBySessionId = "parent"),
+                session("done", openedBySessionId = "parent", settledAt = 5L), session("other")),
+        )
+        fun held(command: StatusViewCommand, on: CatalogSnapshot) =
+            HomeOptimisticHolds().add(workspace, HoldAction.fromCommand(command)!!, on, StatusViewScope.Mine).first
+        fun apply(command: StatusViewCommand, on: CatalogSnapshot) = held(command, on).apply(on, workspace)!!
+
+        // Moving the parent to a section keeps the child under it: the reported bug.
+        val sectioned = apply(StatusViewCommand.Move("parent", StatusViewTarget.Pinned("work"), null), base)
+        val pinned = sectioned.statusView!!.mine.pinned.single().rows.single()
+        assertEquals("parent" to listOf("child"), pinned.id to pinned.children.map { it.id })
+        assertEquals(StatusTier.Pinned to true, pinned.children.single().let { it.tier to it.followsParent })
+        assertEquals(listOf("woke", "other"), sectioned.statusView!!.mine.focus.map { it.id })
+
+        val later = apply(StatusViewCommand.Snooze("parent", 90_000L, false), sectioned)
+        val asleep = later.statusView!!.mine.later.single()
+        assertEquals("parent" to listOf("child"), asleep.id to asleep.children.map { it.id })
+        assertEquals(90_000L, asleep.children.single().snoozedUntil)
+
+        // A settled parent leaves its open child in Focus, below the woken rows.
+        for (source in listOf(base, sectioned, later)) {
+            val focus = apply(StatusViewCommand.Settle("parent", false), source).statusView!!.mine.focus
+            assertEquals(listOf("woke", "child", "other"), focus.map { it.id })
+            assertFalse(focus[1].followsParent)
+        }
+
+        // The child settles on its own out of a pinned family.
+        val settledChild = apply(StatusViewCommand.Settle("child", false), sectioned)
+        assertEquals("parent", settledChild.statusView!!.mine.settled.first().also { assertEquals("child", it.id) }.placeholderParentId)
+        assertTrue(settledChild.statusView!!.mine.pinned.single().rows.single().children.isEmpty())
+
+        // A restored settled child returns to its parent, wherever that is.
+        for (source in listOf(base, sectioned, later)) {
+            val restore = held(StatusViewCommand.MoveToFocus("done", false), source)
+            val restored = restore.apply(source, workspace)!!
+            val layout = restored.statusView!!.mine
+            val parent = (layout.pinned.flatMap { it.rows } + layout.focus + layout.later).single { it.id == "parent" }
+            assertEquals(listOf("child", "done"), parent.children.map { it.id })
+            assertTrue(layout.settled.isEmpty())
+            assertTrue(restore.reconcile(restored.copy(revision = 9L), workspace).isEmpty)
+            assertFalse(restore.reconcile(source.copy(revision = 9L), workspace).isEmpty)
+        }
+    }
+
     @Test fun moveHoldCarriesOpenerChildrenAndReleasesOnLandingOrTwoMissesAfterAck() {
         val snapshot = baseSnapshot(
             layout = StatusViewLayout(

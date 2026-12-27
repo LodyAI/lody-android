@@ -384,6 +384,7 @@ fun ChatListScreen(
     val snackbar = remember { SnackbarHostState() }
     val notices = androidx.compose.runtime.rememberCoroutineScope()
     val notice = { text: String -> notices.launch { snackbar.showSnackbar(text) }; Unit }
+    val editLabel = stringResource(R.string.settings_agent_edit)
     val activeScheduleList = scheduleList ?: app.lody.android.schedules.rememberSchedulesState(schedules, scope)
     // The screen owns the pill's shown state so the workspace capsule can collapse with it.
     val syncShown = rememberHomeSyncShown(state.sync)
@@ -410,7 +411,8 @@ fun ChatListScreen(
     }
     var grouping by remember { mutableStateOf(HomeGroupings.load(context)) }
     val selectGrouping = { next: HomeGrouping -> grouping = next; HomeGroupings.save(context, next) }
-    var homeScope by remember { mutableStateOf(HomeGroupings.loadScope(context)) }
+    val scopeKey = HomeGroupings.scopeKey(state.userId, state.workspaceId)
+    var homeScope by remember(scopeKey) { mutableStateOf(HomeGroupings.loadScope(context, scopeKey)) }
     // The view menu's Archived switch (iOS `HomeArchive`): in memory, so every launch opens on open chats.
     var archived by remember { mutableStateOf(false) }
     var selectedMachines by remember(state.workspaceId) { mutableStateOf(HomeMachineFilters.load(context, state.workspaceId)) }
@@ -429,7 +431,7 @@ fun ChatListScreen(
     }
     val selectScope = { next: HomeScope ->
         homeScope = next
-        HomeGroupings.saveScope(context, next)
+        HomeGroupings.saveScope(context, scopeKey, next)
         if (selectedOwners.isNotEmpty()) selectedOwners = emptySet()
     }
     var settledExpanded by rememberSaveable { mutableStateOf(false) }
@@ -500,6 +502,9 @@ fun ChatListScreen(
     // A role discovered after the runtime started can revoke an already-open action sheet.
     val readOnly = state.userId?.let { state.members[it] }?.readOnly == true
     val readOnlyNow by androidx.compose.runtime.rememberUpdatedState(readOnly)
+    val roleNow by androidx.compose.runtime.rememberUpdatedState(
+        app.lody.android.auth.WorkspaceRole.parse(state.userId?.let { state.members[it] }?.role),
+    )
     val statusActions = rememberStatusActions(statusView.takeUnless { readOnly }, snackbar, statusList, holds = activeHolds) { snapshotNow?.sessions.orEmpty() }
     val statusFailed = stringResource(R.string.status_write_failed)
     val dropRefused = stringResource(R.string.status_drop_refused)
@@ -592,14 +597,12 @@ fun ChatListScreen(
                     // Where pinned rows sit in this scope's layout, so Undo after Settle pins them back.
                     val layout = snapshotNow?.statusView?.let { if (statusList == app.lody.android.runtime.StatusViewScope.Mine) it.mine else it.team }
                     val visibleIds = ChatListModel.visibleChildIds(layout, chat.id)
-                    val byId = tree.associateBy { it.id }
-                    val visibleWorking = visibleIds.count { id -> byId[id]?.let { ChatListModel.attention(it) == ChatAttention.Running } == true }
                     StatusTarget(
                         chat.id, chat.tier, tree.map { it.id },
-                        tree.count { ChatListModel.attention(it) == ChatAttention.Running },
+                        tree.filter { ChatListModel.attention(it) == ChatAttention.Running }.mapTo(mutableSetOf()) { it.id },
                         ChatListModel.pinPlaces(layout),
                         visibleOpened = visibleIds,
-                        visibleWorking = visibleWorking,
+                        follows = ChatListModel.following(layout),
                     )
                 },
                 pinSections = pinSections,
@@ -697,6 +700,12 @@ fun ChatListScreen(
         app.lody.android.schedules.ScheduleEditorScreen(
             activeScheduleList, editing.scheduleIdOrNull, effectiveSnapshot, creation,
             onClose = { scheduleEditor = null }, onNotice = notice,
+            onSaveFailed = { message ->
+                notices.launch {
+                    val answer = snackbar.showSnackbar(message, editLabel, duration = androidx.compose.material3.SnackbarDuration.Long)
+                    if (answer == androidx.compose.material3.SnackbarResult.ActionPerformed) scheduleEditor = editing
+                }
+            },
             onOpenSession = { scheduleEditor = null; onOpenSession(it) },
         )
         return@SettingsNavigator
@@ -851,7 +860,7 @@ fun ChatListScreen(
                 try {
                     val failed = deleteArchives(plan, {
                         if (currentSelection === archiveEditing && !readOnlyNow) confirmedSnapshotNow?.sessions.orEmpty() else emptyList()
-                    }) { id, ids -> checkNotNull(onDeleteArchive)(checkNotNull(scope), id, ids) }
+                    }, allowed = { canPermanentlyDelete(confirmedSnapshotNow?.sessions.orEmpty(), it, state.userId, roleNow) }) { id, ids -> checkNotNull(onDeleteArchive)(checkNotNull(scope), id, ids) }
                     if (currentSelection !== archiveEditing) return@launch
                     archiveEditing.selected = failed.intersect(archiveEditing.visible)
                     archiveEditing.active = archiveEditing.selected.isNotEmpty()
@@ -947,8 +956,12 @@ fun ChatListScreen(
                 ArchiveSelectionBar(archiveEditing) {
                     val sessions = confirmedSnapshotNow?.sessions.orEmpty()
                     val plan = archiveEditing.selected.associateWith { archiveTargets(sessions, it).orEmpty() }
-                    if (plan.values.any { it.isEmpty() }) notice(archiveResources.getString(R.string.session_delete_busy))
-                    else archiveEditing.confirmation = plan
+                    when {
+                        plan.values.any { it.isEmpty() } -> notice(archiveResources.getString(R.string.session_delete_busy))
+                        plan.keys.any { !canPermanentlyDelete(sessions, it, state.userId, roleNow) } ->
+                            notice(archiveResources.getString(if (roleNow == null) R.string.session_delete_failed else R.string.home_batch_denied))
+                        else -> archiveEditing.confirmation = plan
+                    }
                 }
             } else if (!searching && !(tab == HomeTab.Today && hideBottomBarForToday)) {
                 if (sidebarHost != null) {
@@ -2393,8 +2406,8 @@ internal fun HomeList(
                         if (section.collapsed && activeDrag == null) return@forEachIndexed
                         val chat = slot.chat
                         val allowsSection = StatusMoves.target(section) != null || section.header is HomeSection.Header.Tier
-                        // Children drag on their own, like the desktop sidebar's child rows.
-                        val movable = reorder && allowsSection && (if (section.header is HomeSection.Header.Pinned) chat.canPrefer else chat.canManage || chat.canPrefer)
+                        // A row its parent places moves with that parent.
+                        val movable = reorder && allowsSection && (if (section.header is HomeSection.Header.Pinned) chat.canPrefer else !chat.followsParent && (chat.canManage || chat.canPrefer))
                         item(key = slot.key) {
                             val row = @Composable { press: (() -> Modifier)?, dragging: Boolean, modifier: Modifier ->
                                 ListRow(
@@ -2637,6 +2650,7 @@ internal class RowActions(
     val target: StatusTarget,
     /** Later and the tier-dependent Settle / Move to Focus. */
     val status: Boolean,
+    val later: Boolean,
     val settle: Boolean,
     val focus: Boolean,
     val pin: (() -> Unit)?,
@@ -2675,10 +2689,11 @@ private fun rowActions(
     val settled = tier == app.lody.android.runtime.StatusTier.Settled
     val target = controls?.target?.invoke(chat) ?: StatusTarget(chat.id, tier)
     val pin = controls?.takeIf { chat.canPrefer }?.let { c -> { c.run(app.lody.android.runtime.StatusViewCommand.SetPinned(chat.id, !chat.pinned)) {} } }
+    val later = status && !chat.followsParent
     val trailing = buildList {
         if (status && !settled) {
             add(SwipeAction(labels.settle, LodyIcons.Check, SwipeTone.Success) { actions!!.settle(target) })
-            if (tier != app.lody.android.runtime.StatusTier.Pinned) add(SwipeAction(labels.later, LodyIcons.Clock, SwipeTone.Warning) { actions!!.later(target) })
+            if (later && tier != app.lody.android.runtime.StatusTier.Pinned) add(SwipeAction(labels.later, LodyIcons.Clock, SwipeTone.Warning) { actions!!.later(target) })
         } else if (settled) {
             if (status && tier == app.lody.android.runtime.StatusTier.Settled) {
                 add(SwipeAction(labels.focus, LodyIcons.Undo, SwipeTone.Unread) { actions!!.focus(target) })
@@ -2700,7 +2715,7 @@ private fun rowActions(
     val setParent = parents?.onPickParent?.let { pick -> { pick(chat) } }
     val detach = parents?.takeIf { parentId != null }?.let { c -> { c.run(app.lody.android.runtime.StatusViewCommand.SetParent(chat.id, null)) {} } }
     return RowActions(
-        target, status, settle = status && !settled, focus = status && target.canMoveToFocus, pin, rename, archive, addToToday, leading, trailing,
+        target, status, later, settle = status && !settled, focus = status && target.canMoveToFocus, pin, rename, archive, addToToday, leading, trailing,
         setParent = setParent, detach = detach, hasParent = parentId != null,
     )
 }
@@ -3441,21 +3456,17 @@ private val GroupLabelSize = 16.sp
 private val GroupLabelLineHeight = 22.sp
 
 /**
- * Children curve from the family trunk into their title. Intermediate rows continue the trunk;
- * the final child ends at its branch. Geometry follows the measured title height.
+ * The family trunk runs straight past intermediate children; only the final child curves
+ * into its title and ends it. Geometry follows the measured title height.
  */
 private fun DrawScope.drawRail(color: Color, last: Boolean, turn: Float) {
     val trunk = RailX.toPx()
     val fork = maxOf(0f, turn - LodySpacing.md.toPx())
     val path = Path().apply {
         moveTo(trunk, 0f)
-        lineTo(trunk, fork)
-        cubicTo(trunk, turn - LodyRadius.sm.toPx(), trunk + LodySpacing.xs.toPx(), turn,
+        lineTo(trunk, if (last) fork else size.height)
+        if (last) cubicTo(trunk, turn - LodyRadius.sm.toPx(), trunk + LodySpacing.xs.toPx(), turn,
             (LodyLayout.childIndent - LodySpacing.sm).toPx(), turn)
-        if (!last) {
-            moveTo(trunk, fork)
-            lineTo(trunk, size.height)
-        }
     }
     drawPath(path, color, style = Stroke(width = RailWidth.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
 }

@@ -22,7 +22,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +31,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import app.lody.android.ConfirmedActions
 import app.lody.android.R
 import app.lody.android.designsystem.LodyFormDivider
 import app.lody.android.designsystem.LodyFormNotice
@@ -55,7 +55,6 @@ import app.lody.android.runtime.StepDetail
 import app.lody.android.runtime.ToolPermission
 import app.lody.android.runtime.TurnItem
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 /**
  * The first pending permission or `ask_user_question` extracted from raw (unfiltered)
@@ -158,9 +157,32 @@ internal data class SessionPermissionGate(
         dismissedBeforeReady = dismissedBeforeReady || (cancelled && currentRequestId == null),
     )
 
+    /** The answer did not arrive: the request can be answered again, but no sheet opens by itself. */
+    fun unanswered(requestId: String): SessionPermissionGate = copy(
+        answeredRequestIds = answeredRequestIds - requestId,
+        dismissedRequestIds = dismissedRequestIds + requestId,
+    )
+
     fun markAnswered(requestId: String): SessionPermissionGate = copy(
         answeredRequestIds = answeredRequestIds + requestId,
     )
+}
+
+/** An answer whose delivery failed after the sheet closed: its reason and what was typed or picked. */
+internal data class FailedPermissionAnswer(val requestId: String, val code: String, val drafts: List<QuestionDraft>)
+
+internal val LocalFailedPermissionAnswer = androidx.compose.runtime.compositionLocalOf<FailedPermissionAnswer?> { null }
+
+internal fun questionDrafts(meta: QuestionMeta, restored: List<QuestionDraft>?) = mutableStateListOf<QuestionDraft>().apply {
+    if (restored?.size == meta.questions.size) addAll(restored) else repeat(meta.questions.size) { add(QuestionDraft()) }
+}
+
+private class PermissionAnswerFailure(val code: String) : Exception()
+
+private fun permissionFailureCode(error: Exception): String = when (error) {
+    is PermissionAnswerFailure -> error.code
+    is RuntimeException -> error.fault.code
+    else -> "failed"
 }
 
 /**
@@ -175,6 +197,7 @@ internal fun PermissionSheetHost(
     selectingForShare: Boolean,
     controlReady: Boolean,
     holders: ChatDecisionHolders,
+    confirmed: ConfirmedActions,
     awaitingUserSince: Long?,
     loadDetail: suspend (entryId: String, itemId: String) -> StepDetail,
     respond: PermissionResponder?,
@@ -215,12 +238,38 @@ internal fun PermissionSheetHost(
         }
     }
     if (gate.open) {
+        val resources = androidx.compose.ui.platform.LocalContext.current.resources
+        val again = stringResource(R.string.chat_retry)
         PermissionSheet(
             target = if (controlReady) pendingTarget else null,
             controlReady = controlReady,
             loadDetail = loadDetail,
             respond = if (controlReady && !tabClosed && !selectingForShare) respond else null,
-            onAnswered = { reqId -> holders.permissionGate = gate.closed(answeredRequestId = reqId) },
+            failed = holders.failedAnswer,
+            onAnswer = { target, send, option, answers, drafts ->
+                val requestId = target.requestId
+                holders.failedAnswer = null
+                holders.permissionGate = holders.permissionGate.closed(answeredRequestId = requestId)
+                confirmed.run(
+                    failure = { resources.getString(permissionFailureRes(permissionFailureCode(it))) },
+                    action = again,
+                    onAction = {
+                        if (holders.pendingPermissionTarget?.requestId == requestId) {
+                            holders.permissionGate = holders.permissionGate.opened(automatically = false, requestId = requestId, scope = scope)
+                        }
+                    },
+                    onFailure = {
+                        holders.failedAnswer = FailedPermissionAnswer(requestId, permissionFailureCode(it), drafts)
+                        holders.permissionGate = holders.permissionGate.unanswered(requestId)
+                    },
+                ) {
+                    when (send(target.entryId, target.itemId, requestId, option.optionId, answers)) {
+                        "accepted" -> Unit
+                        "conflict" -> throw PermissionAnswerFailure("conflict")
+                        else -> throw PermissionAnswerFailure("stale")
+                    }
+                }
+            },
             onDismiss = { reqId -> holders.permissionGate = gate.closed(cancelled = true, currentRequestId = reqId) },
         )
     }
@@ -236,16 +285,16 @@ internal fun PermissionSheet(
     controlReady: Boolean,
     loadDetail: (suspend (entryId: String, itemId: String) -> StepDetail)?,
     respond: PermissionResponder?,
-    onAnswered: (String) -> Unit,
+    failed: FailedPermissionAnswer?,
+    onAnswer: (PendingPermissionTarget, PermissionResponder, PermissionOption, Map<String, Any>?, List<QuestionDraft>) -> Unit,
     onDismiss: (currentRequestId: String?) -> Unit,
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val requestId = target?.requestId
-    var busy by remember(requestId) { mutableStateOf<String?>(null) }
-    var failure by remember(requestId) { mutableStateOf<String?>(null) }
+    val restored = failed?.takeIf { it.requestId == requestId }
+    val failure = restored?.code
     var detail by remember(requestId) { mutableStateOf<StepDetail?>(null) }
 
     if (target != null && !target.permission.question && target.hasDetail && controlReady && loadDetail != null) {
@@ -267,7 +316,6 @@ internal fun PermissionSheet(
         title = title,
         closeLabel = stringResource(R.string.message_close),
         onDismiss = { onDismiss(requestId) },
-        dismissEnabled = busy == null,
         closeAtEnd = true,
     ) {
         if (!controlReady || target == null) {
@@ -284,28 +332,10 @@ internal fun PermissionSheet(
             return@LodyGlassFormSheet
         }
 
-        val submit: (PermissionOption, Map<String, Any>?) -> Unit = { option, answers ->
-            if (busy == null && respond != null) {
-                busy = option.optionId
-                failure = null
+        val submit: (PermissionOption, Map<String, Any>?, List<QuestionDraft>) -> Unit = { option, answers, drafts ->
+            if (respond != null) {
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                scope.launch {
-                    try {
-                        when (respond(target.entryId, target.itemId, target.requestId, option.optionId, answers)) {
-                            "accepted" -> onAnswered(target.requestId)
-                            "conflict" -> failure = "conflict"
-                            else -> failure = "stale"
-                        }
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: RuntimeException) {
-                        failure = error.fault.code
-                    } catch (_: Exception) {
-                        failure = "failed"
-                    } finally {
-                        busy = null
-                    }
-                }
+                onAnswer(target, respond, option, answers, drafts)
             }
         }
 
@@ -322,20 +352,18 @@ internal fun PermissionSheet(
                 SheetQuestionForm(
                     requestId = target.requestId,
                     meta = meta,
-                    busy = busy,
-                    submitting = busy == allow.optionId,
-                    enabled = respond != null && busy == null,
+                    restored = restored?.drafts,
+                    enabled = respond != null,
                     failure = failure?.let { permissionFailure(it) },
-                    onSubmit = { answers -> submit(allow, answers) },
+                    onSubmit = { answers, drafts -> submit(allow, answers, drafts) },
                 )
             }
             decline?.let { option ->
                 LodyGlassCapsuleButton(
                     text = option.name,
-                    onClick = { submit(option, null) },
+                    onClick = { submit(option, null, emptyList()) },
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = respond != null && busy == null,
-                    loading = busy == option.optionId,
+                    enabled = respond != null,
                     role = LodyGlassButtonRole.Destructive,
                 )
             }
@@ -384,10 +412,8 @@ internal fun PermissionSheet(
                         val isReject = option.tone.startsWith("reject")
                         LodyGlassCapsuleButton(
                             text = option.name,
-                            onClick = { submit(option, null) },
+                            onClick = { submit(option, null, emptyList()) },
                             modifier = Modifier.fillMaxWidth(),
-                            enabled = busy == null,
-                            loading = busy == option.optionId,
                             role = if (isReject) LodyGlassButtonRole.Destructive else LodyGlassButtonRole.Primary,
                             // Match the inline filled suggestion: the modal's suggested option is the
                             // emphasized accent capsule; refusal options keep their destructive ink.
@@ -404,17 +430,14 @@ internal fun PermissionSheet(
 private fun SheetQuestionForm(
     requestId: String,
     meta: QuestionMeta,
-    busy: String?,
-    submitting: Boolean,
+    restored: List<QuestionDraft>?,
     enabled: Boolean,
     failure: String?,
-    onSubmit: (Map<String, Any>) -> Unit,
+    onSubmit: (Map<String, Any>, List<QuestionDraft>) -> Unit,
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    val drafts = remember(requestId) {
-        mutableStateListOf<QuestionDraft>().apply { repeat(meta.questions.size) { add(QuestionDraft()) } }
-    }
+    val drafts = remember(requestId, restored) { questionDrafts(meta, restored) }
     var page by remember(requestId) { mutableIntStateOf(0) }
     var editing by remember(requestId) { mutableStateOf<Int?>(null) }
     val safePage = page.coerceIn(0, (meta.questions.size - 1).coerceAtLeast(0))
@@ -436,7 +459,7 @@ private fun SheetQuestionForm(
                         .heightIn(min = LodySize.controlSm)
                         .clip(CircleShape)
                         .background(pillColor)
-                        .selectable(selected = isCurrent, enabled = busy == null, role = Role.Tab) { page = index }
+                        .selectable(selected = isCurrent, role = Role.Tab) { page = index }
                         .padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
@@ -469,7 +492,7 @@ private fun SheetQuestionForm(
             QuestionOptionRow(
                 option = option,
                 selected = selectedOption,
-                enabled = enabled && busy == null,
+                enabled = enabled,
                 onClick = choose,
             )
         }
@@ -478,7 +501,7 @@ private fun SheetQuestionForm(
             QuestionCustomRow(
                 title = questionCustomRowTitle(question, draft.text),
                 selected = draft.text.isNotEmpty(),
-                enabled = enabled && busy == null,
+                enabled = enabled,
                 onClick = { editing = safePage },
             )
         }
@@ -489,7 +512,7 @@ private fun SheetQuestionForm(
         QuestionCustomAnswerDialog(
             question = editingQuestion,
             initialText = drafts[index].text,
-            enabled = enabled && busy == null,
+            enabled = enabled,
             onDismiss = { editing = null },
             onConfirm = { answer ->
                 drafts[index] = QuestionDraft(text = answer)
@@ -517,12 +540,12 @@ private fun SheetQuestionForm(
                         }
                         meta.key(index) to value
                     }.toMap(),
+                    drafts.toList(),
                 )
             }
         },
         modifier = Modifier.fillMaxWidth(),
         enabled = enabled && canAdvance,
-        loading = submitting,
         role = LodyGlassButtonRole.Primary,
     )
 }

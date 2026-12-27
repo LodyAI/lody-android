@@ -349,6 +349,8 @@ open class WebViewRuntime internal constructor(
             RuntimeResult.Sent(value.optString("state", "unknown"), value.optString("reason").ifBlank { null }, rpcAccepted)
         }
         is RuntimeCommand.WatchSession -> {
+            val admitted = withContext(Dispatchers.Main.immediate) { backend.noteWatchSession(command.id) }
+            if (!admitted) return RuntimeResult.Accepted
             val args = JSONArray().put(command.id)
             if (command.historyStart != null || command.historyAnchorId != null) {
                 args.put(command.historyStart ?: JSONObject.NULL)
@@ -370,6 +372,8 @@ open class WebViewRuntime internal constructor(
             RuntimeResult.Accepted
         }
         is RuntimeCommand.EnsureSession -> {
+            val quarantined = withContext(Dispatchers.Main.immediate) { backend.isSessionQuarantined(command.id) }
+            if (quarantined) throw RuntimeException(runtimeFault("session_limit"))
             call("ensureSession", JSONArray().put(command.id), CommandDeadline.QUERY)
             RuntimeResult.Accepted
         }
@@ -378,6 +382,7 @@ open class WebViewRuntime internal constructor(
             RuntimeResult.Accepted
         }
         is RuntimeCommand.CloseSession -> {
+            withContext(Dispatchers.Main.immediate) { backend.noteCloseSession(command.id) }
             call("closeSession", JSONArray().put(command.id))
             RuntimeResult.Accepted
         }

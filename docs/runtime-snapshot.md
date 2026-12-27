@@ -6,6 +6,11 @@
 snapshot for changed, added or missing files and symlinks. The drift test modifies
 a disposable copy.
 
+The `longSessionWindow` update mirrors iOS tool summaries and the Loro
+transcript window. Tool output stays in the document until detail is requested.
+When the newest turns fill the 8 MiB window, subsequent updates reuse that
+boundary. Android keeps its IndexedDB storage and existing stream recovery.
+
 The Today cross-day snapshot adds the `moveAcross` command and its optional
 second page result. Both hosts consume the same outline and linked undo;
 the provenance entry `todayCrossDay` records the source revision.
@@ -56,7 +61,9 @@ as `statusView.parents` for native families and sub-conversation counts, marks
 seven-day-quiet rows `idle` without settling them, and adds `setParentConversation`
 (bridged as `setParentConversation(sessionId, parentConversationId)`; Kotlin
 `StatusViewCommand.SetParent`), validated like desktop `validateSetParentConversation`.
-Since that refresh the snapshot also presents `message_quote` spans in history and accepts
+The `statusViewFollowsParent` refresh (lody-ios#499) places a sub-conversation where its parent is, unless
+either is settled: rows carry `followsParent` and `placeholderParentId`, absent from older runtimes and caches.
+Since the desktop-parity refresh the snapshot also presents `message_quote` spans in history and accepts
 `quotes` on sends; Android keeps its own quote adapter in `runtime/src` and strips `quotes`
 before the shared send, so quotes are written once. Android's send hook (`runtime/src/network.mjs`) also does what the shared `sendTurn` handler adds
 around `sendTurn`: `/shortcut:<slug>` tokens expand before references, and a conversation's first

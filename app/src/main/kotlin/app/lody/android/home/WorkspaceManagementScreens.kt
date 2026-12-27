@@ -1,7 +1,6 @@
 package app.lody.android.home
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +29,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.lody.android.ConfirmedActions
+import app.lody.android.rememberConfirmedActions
 import app.lody.android.R
 import app.lody.android.auth.Workspace
 import app.lody.android.auth.WorkspaceContentMode
@@ -39,7 +40,6 @@ import app.lody.android.navigation.BackGestureContent
 import app.lody.android.navigation.pushTransition
 import app.lody.android.navigation.rememberBackGesture
 import app.lody.android.runtime.RuntimeScope
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -80,7 +80,7 @@ internal fun CreateWorkspaceScreen(
         return
     }
     val colors = LodyTheme.colors
-    val tasks = rememberCoroutineScope()
+    val confirmed = rememberConfirmedActions(remember { SnackbarHostState() })
     val initialUserId = remember { userId }
     LaunchedEffect(userId) {
         if (userId != initialUserId) onBack()
@@ -88,6 +88,7 @@ internal fun CreateWorkspaceScreen(
     var name by remember { mutableStateOf("") }
     var availability by remember { mutableStateOf<WorkspaceCreationAvailability?>(null) }
     var submitting by remember { mutableStateOf(false) }
+    val failedMsg = stringResource(R.string.workspace_create_failed)
     var failure by remember { mutableStateOf<WorkspaceMembersFailure?>(null) }
 
     LaunchedEffect(userId, service) {
@@ -98,27 +99,22 @@ internal fun CreateWorkspaceScreen(
     val trimmed = name.trim()
     val canSubmit = !submitting && limit == null && trimmed.isNotEmpty()
 
-    BackHandler(enabled = submitting) { /* Keep page pinned until in-flight creation settles. */ }
-
     fun submit() {
         if (!canSubmit) return
         submitting = true
         failure = null
-        tasks.launch {
-            try {
-                val created = service.createWorkspace(userId, trimmed)
-                onCreated(created)
-                onBack()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: WorkspaceMembersFailure) {
-                failure = error
-            } catch (_: Exception) {
-                failure = WorkspaceMembersFailure("request_failed")
-            } finally {
+        var created: Workspace? = null
+        // Creation finishes even when the page is left; the new workspace then appears in the switcher.
+        confirmed.run(
+            failure = { failedMsg },
+            silent = { true },
+            onFailure = { submitting = false; failure = it as? WorkspaceMembersFailure ?: WorkspaceMembersFailure("request_failed") },
+            onSuccess = {
                 submitting = false
-            }
-        }
+                created?.let(onCreated)
+                onBack()
+            },
+        ) { created = service.createWorkspace(userId, trimmed) }
     }
 
     Scaffold(
@@ -128,7 +124,6 @@ internal fun CreateWorkspaceScreen(
                 title = stringResource(if (limit != null) R.string.workspace_create_limit_title else R.string.workspace_create_title),
                 backLabel = stringResource(R.string.settings_agent_back),
                 onBack = onBack,
-                backEnabled = !submitting,
             )
         },
     ) { padding ->
@@ -221,6 +216,7 @@ internal fun WorkspaceGeneralScreen(
     val context = LocalContext.current
     val tasks = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val confirmed = rememberConfirmedActions(snackbar)
 
     val activeWorkspaceId = workspace?.id
     val initialWorkspaceId = remember(scope?.accountId) { activeWorkspaceId }
@@ -267,43 +263,27 @@ internal fun WorkspaceGeneralScreen(
         val svc = service ?: return
         if (!canSaveName) return
         mutation = GeneralMutation.SavingName
-        tasks.launch {
-            try {
-                svc.renameWorkspace(scope, trimmedName)
-                snackbar.showSnackbar(renameSavedMsg)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                snackbar.showSnackbar(renameFailedMsg)
-            } finally {
-                mutation = GeneralMutation.Idle
-            }
-        }
+        confirmed.run(
+            failure = { renameFailedMsg },
+            onFailure = { mutation = GeneralMutation.Idle },
+            onSuccess = { mutation = GeneralMutation.Idle; tasks.launch { snackbar.showSnackbar(renameSavedMsg) } },
+        ) { svc.renameWorkspace(scope, trimmedName) }
     }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val svc = service ?: return@rememberLauncherForActivityResult
         if (uri == null || busy || !canEdit) return@rememberLauncherForActivityResult
         mutation = GeneralMutation.UploadingIcon
-        tasks.launch {
-            try {
-                val bytes = WorkspaceIconCodec.encodeJpeg(context.contentResolver, uri)
-                svc.uploadWorkspaceIcon(scope, bytes)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: WorkspaceMembersFailure) {
-                snackbar.showSnackbar(if (failure.code == "invalid_icon") iconInvalidMsg else iconFailedMsg)
-            } catch (_: Exception) {
-                snackbar.showSnackbar(iconFailedMsg)
-            } finally {
-                mutation = GeneralMutation.Idle
-            }
-        }
+        confirmed.run(
+            failure = { if ((it as? WorkspaceMembersFailure)?.code == "invalid_icon") iconInvalidMsg else iconFailedMsg },
+            onFailure = { mutation = GeneralMutation.Idle },
+            onSuccess = { mutation = GeneralMutation.Idle },
+        ) { svc.uploadWorkspaceIcon(scope, WorkspaceIconCodec.encodeJpeg(context.contentResolver, uri)) }
     }
     val pickIcon = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 
     val back = rememberBackGesture(
-        enabled = route is GeneralRoute.Delete && mutation !is GeneralMutation.Deleting,
+        enabled = route is GeneralRoute.Delete,
         pages = { route.takeIf { it is GeneralRoute.Delete }?.let { it to GeneralRoute.Root } },
         onBack = { route = GeneralRoute.Root },
     )
@@ -324,7 +304,6 @@ internal fun WorkspaceGeneralScreen(
                         title = stringResource(R.string.settings_workspace_general),
                         backLabel = stringResource(R.string.settings_agent_back),
                         onBack = onBack,
-                        backEnabled = !busy,
                     ) {
                         if (canEdit) {
                             LodyRoundGlassButton(
@@ -420,6 +399,8 @@ internal fun WorkspaceGeneralScreen(
             is GeneralRoute.Delete -> DeleteWorkspaceScreen(
                 workspace = workspace,
                 policy = destination.policy,
+                confirmed = confirmed,
+                onPage = { route is GeneralRoute.Delete },
                 onBack = { route = GeneralRoute.Root },
                 onConfirm = {
                     val svc = service ?: throw WorkspaceMembersFailure("request_failed")
@@ -502,38 +483,31 @@ private fun WorkspaceAvatarPicker(
 internal fun DeleteWorkspaceScreen(
     workspace: Workspace,
     policy: WorkspaceDeletePolicy,
+    /** Owned by General, so deletion settles there when this page is left first. */
+    confirmed: ConfirmedActions,
+    onPage: () -> Boolean,
     onBack: () -> Unit,
     onConfirm: suspend () -> Unit,
     onDeleted: () -> Unit,
 ) {
     val colors = LodyTheme.colors
-    val tasks = rememberCoroutineScope()
     val encrypted = workspace.contentMode == WorkspaceContentMode.E2EE
     var typed by remember { mutableStateOf("") }
+    val failedMsg = stringResource(R.string.workspace_delete_failed)
     var deleting by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<WorkspaceMembersFailure?>(null) }
     val matches = typed == workspace.name
-
-    BackHandler(enabled = deleting) { /* Prevent escaping mid-request. */ }
 
     fun submit() {
         if (deleting || !matches) return
         deleting = true
         failure = null
-        tasks.launch {
-            try {
-                onConfirm()
-                onDeleted()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: WorkspaceMembersFailure) {
-                failure = error
-            } catch (_: Exception) {
-                failure = WorkspaceMembersFailure("request_failed")
-            } finally {
-                deleting = false
-            }
-        }
+        confirmed.run(
+            failure = { failedMsg },
+            silent = onPage,
+            onFailure = { deleting = false; failure = it as? WorkspaceMembersFailure ?: WorkspaceMembersFailure("request_failed") },
+            onSuccess = onDeleted,
+        ) { onConfirm() }
     }
 
     Scaffold(
@@ -543,7 +517,6 @@ internal fun DeleteWorkspaceScreen(
                 title = stringResource(R.string.workspace_delete_button),
                 backLabel = stringResource(R.string.settings_agent_back),
                 onBack = onBack,
-                backEnabled = !deleting,
             )
         },
     ) { padding ->

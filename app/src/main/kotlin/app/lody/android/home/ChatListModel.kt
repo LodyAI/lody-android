@@ -46,8 +46,10 @@ data class ChatItem(
     val idle: Boolean = false,
     /** Later / Settle / Move to Focus / reorder in Focus. */
     val canManage: Boolean = false,
-    /** Pin, unpin and pin placement. */
+    /** Pin, unpin and pin placement; never for a row its parent places. */
     val canPrefer: Boolean = false,
+    /** The parent places this row (the layout's `followsParent`): no Later, pin or order of its own. */
+    val followsParent: Boolean = false,
     /** An open internal Tab has output this person has not read (the layout row knows only the root's). */
     val tabUnread: Boolean = false,
     /** The session's own snooze / settle metadata, for rows the layout carries under a pinned opener. */
@@ -397,12 +399,13 @@ object ChatListModel {
         },
         activityAt = row.activityAt.takeIf { it > 0 } ?: item.activityAt,
         tier = row.tier,
-        pinned = row.tier == StatusTier.Pinned && item.pinSectionId == null && item.pinned,
+        pinned = row.tier == StatusTier.Pinned && !row.followsParent && item.pinSectionId == null && item.pinned,
         snoozedUntil = row.snoozedUntil,
         woken = row.woken,
         idle = row.idle,
         canManage = row.canManage,
-        canPrefer = row.canPrefer,
+        canPrefer = row.canPin,
+        followsParent = row.followsParent,
     )
 
     private fun all(snapshot: CatalogSnapshot) = snapshot.sessions.associateBy { it.id }
@@ -631,6 +634,7 @@ object ChatListModel {
      * again, an explicit settle settled again, anything else (including a snooze that expired since)
      * moved back to Focus. [rootTier] is the root's tier before the action, for an implicit Settled.
      * A row that was pinned (settling unpins it) is then pinned again at its place in [pins].
+     * A row its parent places ([follows]) only has to leave Settled to be back under it.
      */
     fun restore(
         sessions: List<CatalogSession>,
@@ -638,10 +642,12 @@ object ChatListModel {
         rootTier: StatusTier?,
         now: Long,
         pins: Map<String, PinPlace> = emptyMap(),
+        follows: Set<String> = emptySet(),
     ): List<app.lody.android.runtime.StatusViewCommand> {
         val all = sessions.associateBy { it.id }
         return ids.flatMapIndexed { index, id ->
             val session = all[id] ?: return@flatMapIndexed emptyList()
+            if (id in follows) return@flatMapIndexed listOf(app.lody.android.runtime.StatusViewCommand.MoveToFocus(id, false))
             val until = session.snoozedUntil?.takeIf { it > now }
             val tier = when {
                 until != null -> app.lody.android.runtime.StatusViewCommand.Snooze(id, until, false)
@@ -654,6 +660,12 @@ object ChatListModel {
             listOfNotNull(tier, pin)
         }
     }
+
+    /** The unsettled rows of [layout] that go wherever their parent goes. */
+    fun following(layout: StatusViewLayout?): Set<String> = layout?.let {
+        flatten(it.pinned.flatMap { group -> group.rows } + it.focus + it.later)
+            .filter { row -> row.followsParent }.mapTo(mutableSetOf()) { row -> row.id }
+    }.orEmpty()
 
     /** Where each pinned row of [layout] sits, for an Undo that pins it back. */
     fun pinPlaces(layout: StatusViewLayout?): Map<String, PinPlace> = layout?.pinned.orEmpty().flatMap { group ->

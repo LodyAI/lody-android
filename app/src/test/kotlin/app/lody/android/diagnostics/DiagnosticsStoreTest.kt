@@ -267,7 +267,20 @@ class DiagnosticsStoreTest {
         val store = DiagnosticsStore(directory = dir, nowMs = { 1_700_000_000_000L }, environment = ::testEnv)
         Diagnostics.installForTest(store)
 
-        ConnectionTrace.diagnostic(stage = "repo_room_error", stream = "machine-raw-id-42", code = "quota_exceeded")
+        ConnectionTrace.diagnostic(
+            stage = "repo_room_error",
+            stream = "machine-raw-id-42",
+            code = "quota_exceeded",
+            extraFields = mapOf(
+                "failureKind" to "local_crdt",
+                "errorSource" to "crdt",
+                "errorStage" to "crdt_apply",
+                "errorOp" to "join",
+                "retryable" to "false",
+                "errorName" to "RuntimeError",
+                "errorDetail" to "join first sync failed: memory access out of bounds",
+            ),
+        )
         ConnectionTrace.diagnostic(stage = "repo_room_error", stream = "meta", code = "Bearer secret")
         ConnectionTrace.diagnostic(stage = "arbitrary_unlisted", stream = "meta", code = "ok")
         ConnectionTrace.mark("grant_failed", 1500)
@@ -278,11 +291,77 @@ class DiagnosticsStoreTest {
         assertTrue(exported.contains("\"diagnosticStage\":\"repo_room_error\""))
         assertTrue(exported.contains("\"streamKind\":\"machine\""))
         assertTrue(exported.contains("\"syncCode\":\"quota_exceeded\""))
+        assertTrue(exported.contains("\"failureKind\":\"local_crdt\""))
+        assertTrue(exported.contains("\"errorSource\":\"crdt\""))
+        assertTrue(exported.contains("\"errorStage\":\"crdt_apply\""))
+        assertTrue(exported.contains("\"errorOp\":\"join\""))
+        assertTrue(exported.contains("\"retryable\":\"false\""))
+        assertTrue(exported.contains("\"errorName\":\"RuntimeError\""))
+        assertTrue(exported.contains("\"errorDetail\":\"join first sync failed: memory access out of bounds\""))
         assertTrue(exported.contains("\"diagnosticStage\":\"grant_failed\""))
         assertTrue(exported.contains("\"elapsedMs\":\"1500\""))
         assertFalse(exported.contains("machine-raw-id-42"))
         assertFalse(exported.contains("Bearer secret"))
         assertFalse(exported.contains("arbitrary_unlisted"))
+    }
+
+    @Test
+    fun errorDetailAllowlistKeepsSafeDescriptionsAndDropsSecretsUrlsAndPaths() {
+        val dir = tempFolder.newFolder("diag-error-detail")
+        val store = DiagnosticsStore(directory = dir, nowMs = { 1_700_000_000_000L }, environment = ::testEnv)
+
+        store.record(
+            category = "session-sync",
+            event = "read_retry",
+            fields = mapOf(
+                "syncCode" to "internal_error",
+                "failureKind" to "local_crdt",
+                "errorSource" to "snapshot_codec",
+                "errorStage" to "snapshot_decompress",
+                "errorOp" to "bootstrap",
+                "originalCode" to "bad_request",
+                "httpStatus" to "502",
+                "retryable" to "false",
+                "errorName" to "RangeError",
+                "errorDetail" to "fzstd_decompress: Array buffer allocation failed (in=18432100B)",
+            ),
+        )
+        for (unsafe in listOf(
+            "Bearer secret-jwt",
+            "https://streams.lody.ai/ds/lody/ws:meta",
+            "user@example.com failed",
+            "eyJhbGciOiJIUzI1NiJ9.payload.sig",
+            "session 123e4567-e89b-12d3-a456-426614174000 failed",
+            "open /data/user/0/secret.db failed",
+            "token=supersecret",
+            "line1\nline2",
+            "a".repeat(201),
+        )) {
+            store.record(
+                category = "session-sync",
+                event = "read_retry",
+                fields = mapOf(
+                    "syncCode" to "internal_error",
+                    "errorDetail" to unsafe,
+                ),
+            )
+        }
+        store.flush()
+
+        val exported = store.exportText(3600)
+        val lines = exported.lineSequence().filter { it.startsWith("{") }.toList()
+        assertEquals(10, lines.size)
+        assertTrue(lines[0].contains("\"errorSource\":\"snapshot_codec\""))
+        assertTrue(lines[0].contains("\"errorStage\":\"snapshot_decompress\""))
+        assertTrue(lines[0].contains("\"errorName\":\"RangeError\""))
+        assertTrue(lines[0].contains("\"errorDetail\":\"fzstd_decompress: Array buffer allocation failed (in=18432100B)\""))
+        for (line in lines.drop(1)) {
+            assertFalse("Expected unsafe errorDetail to be dropped: $line", line.contains("errorDetail"))
+        }
+        assertFalse(exported.contains("secret-jwt"))
+        assertFalse(exported.contains("streams.lody.ai"))
+        assertFalse(exported.contains("user@example.com"))
+        assertFalse(exported.contains("/data/user/0"))
     }
 
     @Test

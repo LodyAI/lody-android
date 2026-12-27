@@ -63,7 +63,8 @@ internal fun ConversationBranch(depth: Int, continuing: Set<Int>, content: @Comp
         for (i in 1..depth.coerceAtMost(8)) {
             val x = (i - 1) * step + LodySpacing.xs.toPx()
             val path = Path()
-            if (i == depth.coerceAtMost(8)) {
+            // Only the last sibling turns; the others pass one unbroken trunk.
+            if (i == depth.coerceAtMost(8) && i !in continuing) {
                 val fork = maxOf(0f, turn - LodySpacing.md.toPx())
                 path.moveTo(x, 0f)
                 path.lineTo(x, fork)

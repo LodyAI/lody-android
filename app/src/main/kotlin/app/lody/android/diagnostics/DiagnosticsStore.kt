@@ -81,8 +81,9 @@ data class CopyDiagnosticsResult(
 /**
  * Local bounded JSONL diagnostics store mirroring iOS `DiagnosticsStore.swift`.
  *
- * Only strictly allowlisted structured metadata enters diagnostics; never pass chat payloads,
- * credentials, tokens, emails, workspace names, raw IDs, or free-form error messages.
+ * Only strictly allowlisted structured metadata and sanitized bounded error details enter
+ * diagnostics; never pass chat payloads, credentials, tokens, emails, workspace names,
+ * URLs, or raw IDs.
  */
 class DiagnosticsStore(
     val directory: File,
@@ -459,7 +460,31 @@ class DiagnosticsStore(
         private val E2EE_PATH_PATTERN = Regex("^(e2ee|account)[A-Za-z]{1,40}:[A-Za-z]{1,40}$")
         private val E2EE_CODE_PATTERN = Regex("^((e2ee|convex)_[a-z_]{1,56}|http_[0-9]{3}|unauthenticated|unauthorized|credential_changed|invalid_response)$")
         private val CLASS_NAME_PATTERN = Regex("^[A-Za-z0-9_.$]{1,128}$")
+        private val ERROR_NAME_PATTERN = Regex("^[A-Za-z][A-Za-z0-9_.$-]{0,63}$")
         private val STACK_PATTERN = Regex("^[A-Za-z0-9_.\\$():| ,<>-]{1,1600}$")
+        private val EMBEDDED_UUID_PATTERN = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+        private val UNIX_PATH_PATTERN = Regex("(^|[\\s(\\[',:=])/[A-Za-z0-9._~+-]+/[A-Za-z0-9._~+-]+")
+        private val WINDOWS_PATH_PATTERN = Regex("[A-Za-z]:\\\\")
+        private val SECRET_KV_PATTERN = Regex("\\b(token|auth|authorization|secret|password|passwd|cookie|apikey|api_key|access_token|refresh_token)\\s*[:=]")
+
+        private val ALLOWED_FAILURE_KINDS = setOf(
+            "timeout", "network", "server", "local_storage", "local_crdt", "local", "unknown",
+        )
+        private val ALLOWED_ERROR_SOURCES = setOf(
+            "fetch", "http", "auth", "local", "cursor_store", "crdt", "durability_hook",
+            "payload_protection", "deadline", "snapshot_codec", "storage", "websocket", "unknown",
+        )
+        private val ALLOWED_ERROR_STAGES = setOf(
+            "bootstrap", "catch_up", "upload", "cursor_load", "cursor_save", "cursor_delete",
+            "durability_hook", "crdt_apply", "crdt_export", "payload_encode", "payload_decode",
+            "initial_sync", "snapshot_decompress", "unknown",
+        )
+        private val ALLOWED_ERROR_OPS = setOf(
+            "create", "delete", "append", "read_once", "live_ws", "live_sse", "live_long_poll",
+            "head", "bucket_metadata", "append_cas", "read_backward", "bootstrap", "read_snapshot",
+            "put_snapshot", "delete_snapshot", "sync", "join", "catchup", "upload", "snapshot",
+            "live", "unknown",
+        )
 
         private val ALLOWED_STAGES = setOf(
             "image_upload", "file_upload", "multipart_create", "multipart_part", "multipart_complete", "multipart_abort",
@@ -513,7 +538,7 @@ class DiagnosticsStore(
         private val ALLOWED_BOOLEAN_KEYS = setOf(
             "hasToken", "enabled", "identified", "authorized", "current", "configured", "registered", "accepted",
             "hasView", "contractReady", "handshakeDeferred", "converted", "cached", "active", "verified",
-            "foreground", "allowCachedGrant", "networkAvailable", "recoverable",
+            "foreground", "allowCachedGrant", "networkAvailable", "recoverable", "retryable",
         )
         private val ALLOWED_NUMERIC_KEYS = setOf(
             "activeCount", "unread", "serverUpdatedAt", "staleDate", "appState", "observed", "activities",
@@ -540,6 +565,25 @@ class DiagnosticsStore(
         private const val HEX_CHARS = "0123456789abcdef"
 
         fun syncCode(value: String): String? = value.takeIf { SYNC_CODE_PATTERN.matches(it) }
+
+        fun errorName(value: String): String? = value.takeIf { ERROR_NAME_PATTERN.matches(it) }
+
+        fun errorDetail(value: String): String? {
+            val bytes = value.toByteArray(StandardCharsets.UTF_8)
+            if (bytes.isEmpty() || bytes.size > 200) return null
+            if (!bytes.all { (it.toInt() and 0xFF) in 32..126 }) return null
+            val trimmed = value.trim()
+            if (trimmed.isEmpty()) return null
+            val lower = trimmed.lowercase()
+            val forbidden = listOf("bearer ", "basic ", "http://", "https://", "wss://", "ws://", "file://", "@")
+            if (forbidden.any { lower.contains(it) }) return null
+            if (trimmed.contains("eyJ")) return null
+            if (EMBEDDED_UUID_PATTERN.containsMatchIn(trimmed)) return null
+            if (UNIX_PATH_PATTERN.containsMatchIn(trimmed)) return null
+            if (WINDOWS_PATH_PATTERN.containsMatchIn(trimmed)) return null
+            if (SECRET_KV_PATTERN.containsMatchIn(lower)) return null
+            return trimmed
+        }
 
         /**
          * Normalizes a known structured internal fault code (e.g. `runtime_command_failed:not_connected`)
@@ -604,7 +648,13 @@ class DiagnosticsStore(
             "contentMode" -> value in ALLOWED_CONTENT_MODES
             "e2eeState" -> value in ALLOWED_E2EE_STATES
             "pushProvider" -> value in ALLOWED_PUSH_PROVIDERS
-            "syncCode", "runtimeReason", "diagnosticStage", "fileErrorCode", "failureCode", "authCode" -> syncCode(value) == value
+            "syncCode", "runtimeReason", "diagnosticStage", "fileErrorCode", "failureCode", "authCode", "originalCode" -> syncCode(value) == value
+            "failureKind" -> value in ALLOWED_FAILURE_KINDS
+            "errorSource" -> value in ALLOWED_ERROR_SOURCES
+            "errorStage" -> value in ALLOWED_ERROR_STAGES
+            "errorOp" -> value in ALLOWED_ERROR_OPS
+            "errorName" -> errorName(value) == value
+            "errorDetail" -> errorDetail(value) == value
             "streamKind" -> value in ALLOWED_STREAM_KINDS
             "permission" -> value in ALLOWED_PERMISSIONS
             "reason" -> value in ALLOWED_REASONS

@@ -730,10 +730,74 @@ class SessionOutboxTest {
         outbox().submit(record("waiting", "rc-turn").copy(runConfig = expected))
         assertEquals(expected, outbox().record(testScope, "s1")?.runConfig)
 
-        // Legacy persisted record with explicitChoice=false must decode as pure inherit (no overrides).
+        // Legacy persisted record with explicitChoice=false must decode as pure inherit (no overrides)
+        // and null acceptedAtMs for backward compatibility.
         val key = outbox().key(testScope, "s1")
         storage.entries[key] = """{"accountId":"account","workspaceId":"workspace","sessionId":"s1","turnId":"legacy-turn","text":"hi","at":"2026-01-01T00:00:00Z","machineId":"m1","cliType":"builtin","agentType":"claude","modelId":"stale","effort":"low","explicitChoice":false,"phase":"waiting"}"""
-        assertEquals(app.lody.android.runtime.TurnRunConfig(), outbox().record(testScope, "s1")?.runConfig)
+        val legacyRecord = outbox().record(testScope, "s1")
+        assertEquals(app.lody.android.runtime.TurnRunConfig(), legacyRecord?.runConfig)
+        assertNull(legacyRecord?.acceptedAtMs)
+    }
+
+    @Test fun rpcAcceptedSendPersistsAcceptedAtMsAndClearsOnRetryAndReconcile() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val storage = MemoryStorage()
+        val catalog = MutableStateFlow(CatalogState(workspace = Workspace("workspace", "Workspace"), phase = ConnectionPhase.LIVE))
+        var nextSendResult = RuntimeResult.Sent("accepted", rpcAccepted = true)
+        fun outbox() = SessionOutbox(
+            storage = storage,
+            tasks = CoroutineScope(dispatcher),
+            catalog = catalog,
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> nextSendResult },
+            sleep = { },
+        )
+        val instance = outbox()
+        instance.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+        instance.submit(record("waiting", "accepted-turn"))
+        val saved = instance.record(testScope, "s1")!!
+        assertEquals("sent", saved.phase)
+        assertEquals(true, saved.rpcAccepted)
+        assertNotNull(saved.acceptedAtMs)
+        assertEquals(saved.acceptedAtMs, outbox().record(testScope, "s1")?.acceptedAtMs)
+
+        // Reconcile transitions clear acceptedAtMs.
+        val withAnchor = saved.copy(phase = "unknown")
+        assertNull(reconcileOutboxRecord(withAnchor, "accepted")!!.acceptedAtMs)
+        assertNull(reconcileOutboxRecord(withAnchor, "queued")!!.acceptedAtMs)
+        assertNull(reconcileOutboxRecord(withAnchor, "not_saved")!!.acceptedAtMs)
+        assertNull(reconcileOutboxRecord(withAnchor, "terminal") { "fresh-id" }!!.acceptedAtMs)
+
+        // Failure followed by retry() clears acceptedAtMs; a subsequent non-accepted send keeps it null.
+        val failedOutbox = SessionOutbox(
+            storage = storage,
+            tasks = CoroutineScope(dispatcher),
+            catalog = catalog,
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> nextSendResult },
+            sleep = { },
+        )
+        val key = failedOutbox.key(testScope, "s1")
+        // Seed a failed record that still had a stale acceptedAtMs in storage.
+        storage.write(key, org.json.JSONObject(storage.entries[key]!!).put("phase", "failed").toString())
+        val reloadedFailed = SessionOutbox(
+            storage = storage,
+            tasks = CoroutineScope(dispatcher),
+            catalog = catalog,
+            turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> nextSendResult },
+            sleep = { },
+        )
+        assertNotNull(reloadedFailed.record(testScope, "s1")?.acceptedAtMs)
+        nextSendResult = RuntimeResult.Sent("not_sent", reason = "network_error")
+        reloadedFailed.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+        reloadedFailed.retry(testScope, "s1", "accepted-turn")
+        val retriedFailed = reloadedFailed.record(testScope, "s1")!!
+        assertEquals("failed", retriedFailed.phase)
+        assertNull(retriedFailed.acceptedAtMs)
     }
 
     @Test fun quotaFailureMapsOnlyWorkspaceLimitsAndCheckoutPending() {

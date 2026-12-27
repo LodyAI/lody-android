@@ -255,7 +255,8 @@ class ChatAutomationTest {
         assertEquals(true, controller.state.value.settings?.recoverCapacity)
         assertTrue(sleepDelays.contains(47_000L))
 
-        // 2. Switching target mid-mutation resets busy immediately and fences late failure from s-a.
+        // 2. Switching target mid-mutation resets busy immediately; a late failure from s-a is reported
+        //    without touching s-b.
         controller.cancelWait("w-1")
         advanceUntilIdle()
         assertTrue(controller.state.value.busy)
@@ -268,7 +269,8 @@ class ChatAutomationTest {
         cancelGate.complete(SessionAutomationReply(ok = false, error = "late"))
         advanceUntilIdle()
         assertFalse(controller.state.value.busy)
-        assertTrue(errors.isEmpty())
+        assertFalse(controller.state.value.listError)
+        assertEquals(1, errors.size)
 
         // 3. Backgrounding stops timers; returning to foreground triggers a fresh read.
         val beforeBg = listCalls
@@ -277,6 +279,57 @@ class ChatAutomationTest {
         advanceUntilIdle()
         assertEquals(beforeBg + 1, listCalls)
 
+        controller.close()
+    }
+
+    @Test fun configureShowsTheChoiceAtOnceAndRestoresTheConfirmedOneOnFailure() = runTest {
+        val replies = ArrayDeque(listOf(CompletableDeferred<SessionAutomationReply>(), CompletableDeferred()))
+        val pending = replies.toList()
+        val sent = mutableListOf<String>()
+        val errors = mutableListOf<Int>()
+        val controller = SessionAutomationController(
+            scope = this,
+            call = { _, sid, cmd ->
+                when (cmd) {
+                    SessionAutomationCommand.ListWaits -> SessionAutomationReply(ok = true, waits = emptyList())
+                    SessionAutomationCommand.GetSettings ->
+                        SessionAutomationReply(ok = true, settings = AutomationSettings(recoverCapacity = false, autoDeliverEnabled = false))
+                    is SessionAutomationCommand.Configure -> { sent += sid; replies.removeFirst().await() }
+                    is SessionAutomationCommand.Cancel -> SessionAutomationReply(ok = true)
+                }
+            },
+            resumeCollaborationCall = { _, _ -> },
+            nowMs = { 1_000_000L },
+            sleep = { CompletableDeferred<Unit>().await() },
+            onError = { errors.add(it) },
+        )
+        controller.setForeground(true)
+        controller.sync(scope, "s-a", supported = true, autoDelivery = null)
+        advanceUntilIdle()
+
+        // Both choices show while the computer has answered neither.
+        controller.configure(AutomationSettings(autoDeliverEnabled = true))
+        controller.configure(AutomationSettings(recoverCapacity = true))
+        assertEquals(true, controller.state.value.settings?.autoDeliverEnabled)
+        assertEquals(true, controller.state.value.settings?.recoverCapacity)
+
+        // The first fails: only once the second fails too is nothing left to wait for.
+        pending[0].complete(SessionAutomationReply(ok = false, error = "offline"))
+        advanceUntilIdle()
+        assertEquals(true, controller.state.value.settings?.recoverCapacity)
+        pending[1].complete(SessionAutomationReply(ok = false, error = "offline"))
+        advanceUntilIdle()
+        assertEquals(false, controller.state.value.settings?.autoDeliverEnabled)
+        assertEquals(false, controller.state.value.settings?.recoverCapacity)
+        assertEquals(2, errors.size)
+
+        // A choice confirmed just before leaving still reaches its own conversation.
+        replies += CompletableDeferred(SessionAutomationReply(ok = true, settings = AutomationSettings(autoDeliverEnabled = true)))
+        controller.configure(AutomationSettings(autoDeliverEnabled = true))
+        controller.sync(scope, "s-b", supported = true, autoDelivery = null)
+        advanceUntilIdle()
+        assertEquals(listOf("s-a", "s-a", "s-a"), sent)
+        assertEquals(false, controller.state.value.settings?.autoDeliverEnabled)
         controller.close()
     }
 
