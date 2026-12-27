@@ -37,6 +37,81 @@ const LIVE_LIMIT = 48;
 /** Upper bound on encoded nodes per render, so one surface cannot flood the bridge. */
 const ENCODE_LIMIT = 20_000;
 const ENCODE_DEPTH = 64;
+const MAX_LOCAL_COMPONENT_DEPTH = 16;
+
+/** Built-in catalog tags (mirrors Web `GENUI_CATALOG`); anything else may resolve to a local function component. */
+const CATALOG_TAGS = new Set<string>([
+  '#fragment',
+  'Card',
+  'Grid',
+  'Box',
+  'Row',
+  'Column',
+  'Divider',
+  'Spacer',
+  'Text',
+  'Span',
+  'List',
+  'List:Item',
+  'Code',
+  'CodeBlock',
+  'Diff',
+  'Link',
+  'Heading',
+  'Badge',
+  'Progress',
+  'Alert',
+  'Tabs',
+  'Tabs:Panel',
+  'Accordion',
+  'Accordion:Item',
+  'Table',
+  'Table:Row',
+  'Table:Cell',
+  'Stat',
+  'Chart',
+  'BarChart',
+  'Timeline',
+  'Flow',
+  'Flow:Node',
+  'Flow:Arrow',
+  'Flow:Split',
+  'Icon',
+  'Button',
+  'Input',
+  'NumberField',
+  'Textarea',
+  'Checkbox',
+  'Switch',
+  'Select',
+  'SegmentedControl',
+  'RadioGroup',
+  'Radio',
+  'Slider',
+  'Mock',
+  'Mock:Col',
+  'Mock:Row',
+  'Mock:Cell',
+  'Mock:Box',
+  'Mock:Lines',
+  'svg',
+  'defs',
+  'linearGradient',
+  'radialGradient',
+  'stop',
+  'clipPath',
+  'marker',
+  'g',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+  'path',
+  'svg:text',
+  'svg:tspan',
+]);
 
 interface Live {
   source: string;
@@ -52,12 +127,17 @@ const live = new Map<string, Live>();
 let generations = 0;
 /** Prompts `lody.sendPrompt` collected during the current `invoke`; null outside one. */
 let prompts: string[] | null = null;
+/** Clipboard texts `lody.copy` collected during the current `invoke`; null outside one. */
+let copies: string[] | null = null;
 
 const lody = Object.freeze({
   sendPrompt(text: unknown) {
     // Only a user-initiated event may send: a call during render would resend on
     // every state write, so it is dropped.
     if (prompts) prompts.push(String(text ?? ''));
+  },
+  copy(text: unknown) {
+    if (copies) copies.push(String(text ?? ''));
   },
 });
 
@@ -77,6 +157,8 @@ function compile(source: string, streaming: boolean): SurfaceProgram {
     // `splitDirectives` throws on an unclosed directive in a settled fence.
     return {
       declarations: [],
+      derived: [],
+      intervals: [],
       view: { kind: 'text', parts: [] },
       diagnostics: [diagnosticOf(error, 'directives')],
     };
@@ -163,50 +245,101 @@ function walkElement(node: UiElement, walk: Walk): unknown {
 class Encoder {
   count = 0;
   readonly handlers: unknown[] = [];
-  constructor(readonly generation: number) {}
+  constructor(
+    readonly generation: number,
+    readonly walk: Walk,
+  ) {}
 
-  child(child: Child): unknown {
+  child(child: Child, depth = 0, componentDepth = 0): unknown {
     if ('text' in child) return child.text;
-    return this.dynamic(child.value, 0);
+    return this.dynamic(child.value, depth, componentDepth);
   }
 
   /** A value in child position (web `renderDynamicValue`). */
-  dynamic(value: unknown, depth: number): unknown {
+  dynamic(value: unknown, depth: number, componentDepth = 0): unknown {
     if (++this.count > ENCODE_LIMIT || depth > ENCODE_DEPTH) return null;
     if (value === undefined || value === null || typeof value === 'boolean') return null;
     if (typeof value === 'string') return value;
     if (typeof value === 'number') return String(value);
-    if (Array.isArray(value)) return value.map((item) => this.dynamic(item, depth + 1));
+    if (Array.isArray(value))
+      return value.map((item) => this.dynamic(item, depth + 1, componentDepth));
     if (isWalked(value)) {
-      return this.element(
+      return this.resolveElement(
         value.tag,
         value.props,
-        value.children.map((child) => this.child(child)),
+        value.children.map((child) => ('text' in child ? child.text : child.value)),
         depth,
+        componentDepth,
       );
     }
     if (isEvaluatedElement(value)) {
-      return this.element(
-        value.tag,
-        value.props,
-        value.children.map((child) => this.dynamic(child, depth + 1)),
-        depth,
-      );
+      return this.resolveElement(value.tag, value.props, value.children, depth, componentDepth);
     }
     return String(value);
   }
 
-  element(tag: string, props: Record<string, unknown>, children: unknown[], depth: number) {
+  private resolveElement(
+    tag: string,
+    props: Record<string, unknown>,
+    rawChildren: unknown[],
+    depth: number,
+    componentDepth: number,
+  ): unknown {
+    if (!CATALOG_TAGS.has(tag)) {
+      const localComponent = this.walk.scope[tag];
+      if (isInterpretedFunction(localComponent)) {
+        if (componentDepth >= MAX_LOCAL_COMPONENT_DEPTH) {
+          this.walk.diagnostics.push({
+            phase: 'eval',
+            message: `component recursion depth exceeded for '${tag}'`,
+          });
+          return null;
+        }
+        const componentProps: Record<string, unknown> = {};
+        for (const [name, val] of Object.entries(props)) {
+          if (name === 'key') continue;
+          componentProps[name] = val;
+        }
+        if (rawChildren.length === 1) componentProps.children = rawChildren[0];
+        else if (rawChildren.length > 1) componentProps.children = rawChildren;
+        try {
+          const rendered = callValue(localComponent, undefined, [componentProps]);
+          return this.dynamic(rendered, depth + 1, componentDepth + 1);
+        } catch (error) {
+          this.walk.diagnostics.push({
+            phase: 'eval',
+            message: error instanceof Error ? error.message : String(error),
+          });
+          return null;
+        }
+      }
+    }
+    return this.element(
+      tag,
+      props,
+      rawChildren.map((child) => this.dynamic(child, depth + 1, componentDepth)),
+      depth,
+      componentDepth,
+    );
+  }
+
+  element(
+    tag: string,
+    props: Record<string, unknown>,
+    children: unknown[],
+    depth: number,
+    componentDepth = 0,
+  ) {
     const encoded: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(props)) {
       if (name === 'key' || value === undefined) continue;
-      encoded[name] = this.prop(value, depth + 1);
+      encoded[name] = this.prop(value, depth + 1, componentDepth);
     }
     return { e: tag, p: encoded, c: children };
   }
 
   /** A prop value: data keeps its JSON shape, callables become handler references. */
-  prop(value: unknown, depth: number): unknown {
+  prop(value: unknown, depth: number, componentDepth = 0): unknown {
     if (++this.count > ENCODE_LIMIT || depth > ENCODE_DEPTH) return null;
     if (value === undefined || value === null) return null;
     if (typeof value === 'boolean' || typeof value === 'string') return value;
@@ -217,19 +350,24 @@ class Encoder {
       this.handlers.push(value);
       return { f: [this.generation, this.handlers.length - 1] };
     }
-    if (Array.isArray(value)) return value.map((item) => this.prop(item, depth + 1));
-    if (isEvaluatedElement(value)) {
-      return this.element(
+    if (Array.isArray(value))
+      return value.map((item) => this.prop(item, depth + 1, componentDepth));
+    if (isWalked(value)) {
+      return this.resolveElement(
         value.tag,
         value.props,
-        value.children.map((child) => this.dynamic(child, depth + 1)),
+        value.children.map((child) => ('text' in child ? child.text : child.value)),
         depth,
+        componentDepth,
       );
+    }
+    if (isEvaluatedElement(value)) {
+      return this.resolveElement(value.tag, value.props, value.children, depth, componentDepth);
     }
     if (typeof value === 'object') {
       const fields: Record<string, unknown> = {};
       for (const [name, field] of Object.entries(value as Record<string, unknown>)) {
-        if (field !== undefined) fields[name] = this.prop(field, depth + 1);
+        if (field !== undefined) fields[name] = this.prop(field, depth + 1, componentDepth);
       }
       return { o: fields };
     }
@@ -251,12 +389,13 @@ function isWalked(value: unknown): value is Walked {
 // Bridge entry points.
 
 function renderLive(entry: Live) {
+  const derivedDiagnostics: GenuiDiagnostic[] = [];
   const walk: Walk = {
-    scope: surfaceScope(entry.surface, { lody }),
-    diagnostics: [],
+    scope: surfaceScope(entry.surface, { lody }, derivedDiagnostics),
+    diagnostics: derivedDiagnostics,
   };
   const children = walkNode(entry.surface.program.view, walk);
-  const encoder = new Encoder(++generations);
+  const encoder = new Encoder(++generations, walk);
   const nodes = children.map((child) => encoder.child(child));
   entry.generation = encoder.generation;
   entry.handlers = encoder.handlers;
@@ -296,17 +435,18 @@ function runHandler(
   generation: number,
   index: number,
   args: string,
-): { entry: Live | undefined; prompts: string[]; changed: boolean; errored: boolean } {
+): { entry: Live | undefined; prompts: string[]; copies: string[]; changed: boolean; errored: boolean } {
   const entry = live.get(key);
   // A reference from an older render may point at a different callback now.
   if (!entry || entry.generation !== generation || index < 0 || index >= entry.handlers.length) {
-    return { entry: undefined, prompts: [], changed: false, errored: false };
+    return { entry: undefined, prompts: [], copies: [], changed: false, errored: false };
   }
   const handler = entry.handlers[index];
   const version = entry.surface.state.version;
   const values = parseArguments(args);
   let errored = false;
   prompts = [];
+  copies = [];
   try {
     if (isInterpretedFunction(handler)) {
       callValue(handler, undefined, values);
@@ -321,10 +461,13 @@ function runHandler(
     });
   }
   const sent = prompts;
+  const copied = copies;
   prompts = null;
+  copies = null;
   return {
     entry,
     prompts: sent,
+    copies: copied,
     changed: entry.surface.state.version !== version,
     errored,
   };
@@ -332,28 +475,29 @@ function runHandler(
 
 function invoke(key: string, generation: number, index: number, args: string): string {
   const result = runHandler(key, generation, index, args);
-  return JSON.stringify({
+  const payload: Record<string, unknown> = {
     prompts: result.prompts,
     changed: result.changed,
-  });
+  };
+  if (result.copies.length > 0) payload.copies = result.copies;
+  return JSON.stringify(payload);
 }
 
 /** Runs a handler and immediately re-renders in one bridge call when state or diagnostics changed. */
 function invokeAndMount(key: string, generation: number, index: number, args: string): string {
   const result = runHandler(key, generation, index, args);
-  if (!result.entry || (!result.changed && !result.errored)) {
-    return JSON.stringify({
-      prompts: result.prompts,
-      changed: result.changed,
-      tree: null,
-    });
-  }
-  touch(key, result.entry);
-  return JSON.stringify({
+  const payload: Record<string, unknown> = {
     prompts: result.prompts,
     changed: result.changed,
-    tree: renderLive(result.entry),
-  });
+    tree: null,
+  };
+  if (result.copies.length > 0) payload.copies = result.copies;
+  if (!result.entry || (!result.changed && !result.errored)) {
+    return JSON.stringify(payload);
+  }
+  touch(key, result.entry);
+  payload.tree = renderLive(result.entry);
+  return JSON.stringify(payload);
 }
 
 function parseArguments(args: string): unknown[] {
@@ -461,7 +605,7 @@ function lockdown() {
       freeze(descriptor.set);
     }
   };
-  for (const root of [
+  const roots: unknown[] = [
     Math,
     JSON,
     Object,
@@ -469,18 +613,39 @@ function lockdown() {
     String,
     Number,
     Boolean,
+    Date,
+    RegExp,
+    Map,
+    Set,
     isNaN,
     isFinite,
     parseFloat,
     parseInt,
+    encodeURIComponent,
+    decodeURIComponent,
     Object.prototype,
     Array.prototype,
     String.prototype,
     Number.prototype,
     Boolean.prototype,
+    Date.prototype,
+    RegExp.prototype,
+    Map.prototype,
+    Set.prototype,
     Function.prototype,
-  ]) {
-    freeze(root);
+  ];
+  if (typeof globalThis.URLSearchParams === 'function') {
+    roots.push(globalThis.URLSearchParams, globalThis.URLSearchParams.prototype);
+  }
+  if (typeof globalThis.Intl === 'object' && globalThis.Intl !== null) {
+    roots.push(globalThis.Intl);
+  }
+  for (const root of roots) {
+    try {
+      freeze(root);
+    } catch {
+      // Some host runtimes expose non-freezable exotic globals.
+    }
   }
 }
 

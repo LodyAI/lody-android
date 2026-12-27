@@ -43,6 +43,7 @@ internal data class GenuiMountResult(
 internal data class GenuiInvokeResult(
     val prompts: List<String>,
     val changed: Boolean,
+    val copies: List<String> = emptyList(),
 )
 
 @Immutable
@@ -50,6 +51,7 @@ internal data class GenuiInvokeAndMountResult(
     val prompts: List<String>,
     val changed: Boolean,
     val tree: GenuiMountResult?,
+    val copies: List<String> = emptyList(),
 )
 
 @Immutable
@@ -130,6 +132,7 @@ internal object GenuiWireCodec {
         GenuiInvokeResult(
             prompts = decodeStringList(obj.optJSONArray("prompts")),
             changed = obj.optBoolean("changed", false),
+            copies = decodeStringList(obj.optJSONArray("copies")),
         )
     }.getOrDefault(GenuiInvokeResult(emptyList(), changed = false))
 
@@ -140,6 +143,7 @@ internal object GenuiWireCodec {
             prompts = decodeStringList(obj.optJSONArray("prompts")),
             changed = obj.optBoolean("changed", false),
             tree = treeObj?.let(::decodeMountObject),
+            copies = decodeStringList(obj.optJSONArray("copies")),
         )
     }.getOrDefault(GenuiInvokeAndMountResult(emptyList(), changed = false, tree = null))
 
@@ -376,14 +380,26 @@ internal object GenuiCatalog {
         "Divider",
         "Spacer",
         "Text",
+        "Span",
+        "List",
+        "List:Item",
         "Code",
+        "CodeBlock",
+        "Diff",
+        "Link",
         "Heading",
         "Badge",
         "Progress",
         "Alert",
         "Tabs",
         "Tabs:Panel",
+        "Accordion",
+        "Accordion:Item",
+        "Table",
+        "Table:Row",
+        "Table:Cell",
         "Stat",
+        "Chart",
         "BarChart",
         "Timeline",
         "Flow",
@@ -393,9 +409,14 @@ internal object GenuiCatalog {
         "Icon",
         "Button",
         "Input",
+        "NumberField",
+        "Textarea",
         "Checkbox",
         "Switch",
         "Select",
+        "SegmentedControl",
+        "RadioGroup",
+        "Radio",
         "Slider",
     )
 
@@ -406,6 +427,12 @@ internal object GenuiCatalog {
 
     const val SVG_ROOT = "svg"
     val svgChildren: Set<String> = setOf(
+        "defs",
+        "linearGradient",
+        "radialGradient",
+        "stop",
+        "clipPath",
+        "marker",
         "g",
         "rect",
         "circle",
@@ -442,6 +469,12 @@ internal object GenuiCatalog {
         "opacity",
         "transform",
         "vector-effect",
+        "clip-path",
+        "marker-start",
+        "marker-mid",
+        "marker-end",
+        "cursor",
+        "pointer-events",
     )
 
     val svgText: Set<String> = svgPaint + setOf(
@@ -451,6 +484,7 @@ internal object GenuiCatalog {
         "dy",
         "rotate",
         "text-anchor",
+        "dominant-baseline",
         "font-size",
         "font-weight",
         "font-style",
@@ -470,6 +504,18 @@ internal object GenuiCatalog {
         "aria-hidden",
     )
 
+    val svgLinearGradient: Set<String> = setOf(
+        "id", "x1", "y1", "x2", "y2", "gradientUnits", "gradientTransform", "spreadMethod",
+    )
+    val svgRadialGradient: Set<String> = setOf(
+        "id", "cx", "cy", "r", "fx", "fy", "gradientUnits", "gradientTransform", "spreadMethod",
+    )
+    val svgStop: Set<String> = setOf("offset", "stop-color", "stop-opacity")
+    val svgClipPath: Set<String> = setOf("id", "clipPathUnits")
+    val svgMarker: Set<String> = setOf(
+        "id", "viewBox", "refX", "refY", "markerWidth", "markerHeight", "orient", "markerUnits",
+    )
+
     val svgRect: Set<String> = svgPaint + setOf("x", "y", "width", "height", "rx", "ry")
     val svgCircle: Set<String> = svgPaint + setOf("cx", "cy", "r")
     val svgEllipse: Set<String> = svgPaint + setOf("cx", "cy", "rx", "ry")
@@ -479,6 +525,12 @@ internal object GenuiCatalog {
 
     fun svgAllowedAttributes(tag: String): Set<String> = when (tag) {
         "svg" -> svgRootAttributes
+        "defs" -> emptySet()
+        "linearGradient" -> svgLinearGradient
+        "radialGradient" -> svgRadialGradient
+        "stop" -> svgStop
+        "clipPath" -> svgClipPath
+        "marker" -> svgMarker
         "g" -> svgPaint
         "rect" -> svgRect
         "circle" -> svgCircle
