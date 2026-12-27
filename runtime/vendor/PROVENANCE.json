@@ -1450,5 +1450,20 @@
       "src/runtime/index.ts"
     ],
     "note": "Mirrors structured error provenance (failureKind, errorSource, errorStage, errorOp, originalCode, httpStatus, retryable, errorName) and redacted bounded errorDetail capture across SessionTraceEvent, DiagnosticEvent, snapshotCodec decompress failures, and streams-crdt room error logs. contract/runtime-contract.json, session-events.ts, sync.ts, workspace-repo-errors.ts, and native-sqlite-repo-store.ts match verbatim; workspace-repo.ts, session.ts, and index.ts mirror only the error-diagnostics hunks. Dependencies and licenses are unchanged."
+  },
+  "streamsRoutesProbeAndRenewal": {
+    "repository": "LodyAI/lody-ios",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/519",
+    "followUpPullRequest": "https://github.com/LodyAI/lody-ios/pull/524",
+    "commit": "11f127619d94f58f4ab8953ec39893a9cfbf85b3",
+    "commits": [
+      "40b95eb6c231ba175fd5f0058866442d1405896e",
+      "11f127619d94f58f4ab8953ec39893a9cfbf85b3"
+    ],
+    "files": [
+      "src/runtime/streams-routes.ts",
+      "src/runtime/streams-quality.ts"
+    ],
+    "note": "Mirrors merged LodyAI/lody-ios#519 (40b95eb6) and follow-up LodyAI/lody-ios#524 (11f12761) verbatim: removes anonymous WSS /ds/ws probes in favor of stateless GET /readyz (with strict status === 200 && body.trim() === 'ready' captive-portal check); decouples HTTP Retry-After cooldown from lazy business WebSocket pre-open exponential backoff (60s..30m via pickWsRoute) so WS handshake failures never disable working HTTPS; supports two-route direct-to-Tokyo failover on direct HTTP/WS failures, cross-offer and post-online() retained-socket write observation and ACK-timeout retirement scoped to sent.pathId/owner.pathId (PR #524 fix so stale pre-online writes return false without polluting the new path while new writes after online() remain observable and retirable), and preserveIfNoHealthyAlternate across pending/stale probe windows without aborting in-flight probes; adds ±25% routine probe jitter, hard-capped 60m healthy steady-state deferral, 5m same-network resume() cooldown, <=60s all-routes-failed/cooled recovery, and 429/503 Retry-After cooldown across probe(), primary fetch(), and safe-GET retry responses; renews configure() in place across late grant renewals and closes only withdrawn-route sockets on partial revocation. Dependencies, contract, and licenses are unchanged."
   }
 }

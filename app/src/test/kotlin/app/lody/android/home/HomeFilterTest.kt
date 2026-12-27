@@ -526,4 +526,48 @@ class HomeFilterTest {
         compose.onNodeWithTag("home-machine-option:m-gpu").performClick()
         assertEquals(listOf("m-gpu"), toggled)
     }
+
+    @Test
+    fun homeScopeDefaultsToTeamPerWorkspaceAndShowsTeammateTaskInNewWorkspace() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        context.getSharedPreferences("home", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+
+        val wsA = HomeGroupings.scopeKey("u-me", "ws-a")
+        val wsB = HomeGroupings.scopeKey("u-me", "ws-b")
+
+        // Default for any unseen workspace is Team.
+        assertEquals(HomeScope.Team, HomeGroupings.loadScope(context, wsA))
+        assertEquals(HomeScope.Team, HomeGroupings.loadScope(context, wsB))
+
+        // Choosing Mine in workspace A does not leak into newly joined workspace B.
+        HomeGroupings.saveScope(context, wsA, HomeScope.Mine)
+        assertEquals(HomeScope.Mine, HomeGroupings.loadScope(context, wsA))
+        assertEquals(HomeScope.Team, HomeGroupings.loadScope(context, wsB))
+
+        // In workspace B, a teammate's first task is visible by default (distinct mine vs team layouts).
+        val teammateTask = session("s-team", "m1", userId = "u-alice")
+        val statusView = StatusView(
+            mine = StatusViewLayout(focus = emptyList(), later = emptyList(), settled = emptyList()),
+            team = StatusViewLayout(focus = listOf(statusRow("s-team")), later = emptyList(), settled = emptyList()),
+            nowMs = nowMs,
+        )
+        val snapshot = CatalogSnapshot(
+            revision = 1,
+            projects = listOf(CatalogProject("proj-a", "Project A", "m1", "/tmp/a")),
+            machineIds = listOf("m1"),
+            sessions = listOf(teammateTask),
+            statusView = statusView,
+        )
+
+        val scopeB = HomeGroupings.loadScope(context, wsB)
+        val ownerB = "u-me".takeIf { scopeB == HomeScope.Mine }
+        val sectionsB = ChatListModel.home(snapshot, HomeGrouping.Status, owner = ownerB, today = today, zone = zone)
+        assertEquals(listOf("s-team"), sectionsB.flatMap { it.chats }.map { it.id })
+
+        // Returning to workspace A keeps its explicit Mine choice.
+        val scopeA = HomeGroupings.loadScope(context, wsA)
+        val ownerA = "u-me".takeIf { scopeA == HomeScope.Mine }
+        val sectionsA = ChatListModel.home(snapshot, HomeGrouping.Status, owner = ownerA, today = today, zone = zone)
+        assertTrue(sectionsA.flatMap { it.chats }.isEmpty())
+    }
 }

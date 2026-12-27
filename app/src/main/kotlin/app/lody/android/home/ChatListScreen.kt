@@ -411,7 +411,8 @@ fun ChatListScreen(
     }
     var grouping by remember { mutableStateOf(HomeGroupings.load(context)) }
     val selectGrouping = { next: HomeGrouping -> grouping = next; HomeGroupings.save(context, next) }
-    var homeScope by remember { mutableStateOf(HomeGroupings.loadScope(context)) }
+    val scopeKey = HomeGroupings.scopeKey(state.userId, state.workspaceId)
+    var homeScope by remember(scopeKey) { mutableStateOf(HomeGroupings.loadScope(context, scopeKey)) }
     // The view menu's Archived switch (iOS `HomeArchive`): in memory, so every launch opens on open chats.
     var archived by remember { mutableStateOf(false) }
     var selectedMachines by remember(state.workspaceId) { mutableStateOf(HomeMachineFilters.load(context, state.workspaceId)) }
@@ -430,7 +431,7 @@ fun ChatListScreen(
     }
     val selectScope = { next: HomeScope ->
         homeScope = next
-        HomeGroupings.saveScope(context, next)
+        HomeGroupings.saveScope(context, scopeKey, next)
         if (selectedOwners.isNotEmpty()) selectedOwners = emptySet()
     }
     var settledExpanded by rememberSaveable { mutableStateOf(false) }

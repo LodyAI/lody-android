@@ -1,5 +1,6 @@
 package app.lody.android.prs
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -881,6 +882,14 @@ private fun PrRepoGroupHeader(group: PrOverviewGroup, pageColor: Color) {
     }
 }
 
+@get:StringRes
+internal val PrOverviewItem.unmergedBadgeRes: Int?
+    get() = when {
+        !settledButUnmerged -> null
+        allLinkedArchived -> R.string.prs_badge_archived_unmerged
+        else -> R.string.prs_badge_settled_unmerged
+    }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PrOverviewRow(
@@ -986,8 +995,8 @@ private fun PrOverviewRow(
 
                     // Badges row
                     val badges = buildList {
-                        if (item.settledButUnmerged) {
-                            add(Triple(stringResource(R.string.prs_badge_settled_unmerged), colors.warningSubtle, colors.warningOnSubtle))
+                        item.unmergedBadgeRes?.let { label ->
+                            add(Triple(stringResource(label), colors.warningSubtle, colors.warningOnSubtle))
                         }
                         if (item.displayStatus.isOpenLike) {
                             if (item.merge == "d") {

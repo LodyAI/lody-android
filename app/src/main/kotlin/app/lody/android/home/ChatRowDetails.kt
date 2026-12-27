@@ -24,16 +24,27 @@ enum class ChatRowDetail(val key: String, @StringRes val label: Int) {
 object HomeGroupings {
     private const val FILE = "home"
     private const val KEY = "chatGrouping"
-    private const val SCOPE = "chatScope"
+    private const val SCOPE_PREFIX = "chatScope:"
 
-    /** Defaults to My tasks: a new person starts on their own chats. */
-    fun loadScope(context: Context): HomeScope {
-        val stored = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(SCOPE, null)
-        return HomeScope.entries.firstOrNull { it.key == stored } ?: HomeScope.Mine
+    fun scopeKey(userId: String?, workspaceId: String?): String? {
+        val ws = workspaceId?.takeIf { it.isNotBlank() } ?: return null
+        val uid = userId?.takeIf { it.isNotBlank() }
+        return if (uid != null) "$uid:$ws" else ws
     }
 
-    fun saveScope(context: Context, scope: HomeScope) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(SCOPE, scope.key).apply()
+    /**
+     * Per-workspace task scope. Defaults to Team tasks so joining any new workspace shows all
+     * team tasks until narrowed in that workspace.
+     */
+    fun loadScope(context: Context, workspaceKey: String?): HomeScope {
+        val key = workspaceKey?.takeIf { it.isNotBlank() } ?: return HomeScope.Team
+        val stored = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(SCOPE_PREFIX + key, null)
+        return HomeScope.entries.firstOrNull { it.key == stored } ?: HomeScope.Team
+    }
+
+    fun saveScope(context: Context, workspaceKey: String?, scope: HomeScope) {
+        val key = workspaceKey?.takeIf { it.isNotBlank() } ?: return
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(SCOPE_PREFIX + key, scope.key).apply()
     }
 
     /** Defaults to status, so what needs the person leads. */
