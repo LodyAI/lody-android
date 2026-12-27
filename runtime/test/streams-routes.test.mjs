@@ -8,7 +8,8 @@ import {
 import { StreamsQuality } from '../vendor/cloud-runtime/src/runtime/streams-quality.ts';
 import { PATH_WATCH_DEBOUNCE_MS, watchPath } from '../src/streams-pilot.mjs';
 
-const gateway = 'https://api.streams-api-x.loro.dev';
+const gateway = managedGatewayFor('https://write-a.streams-api-x.loro.dev');
+const gatewayWs = gateway.replace('https:', 'wss:') + '/ds/ws';
 const tokyo = 'https://tokyo-streams.lody.ai';
 const gcp = 'https://streams-api.loro.dev';
 
@@ -142,7 +143,7 @@ test('late grant renewal updates expiry in place without killing healthy proxied
   t.after(() => routes.reset());
 
   await routes.configure(gateway, ['tokyo', 'gcp'], now + 60_000, new Set(), null);
-  const socket = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const socket = routes.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(socket.url, 'wss://tokyo-streams.lody.ai/ds/ws');
@@ -174,7 +175,7 @@ test('partial route revocation closes only sockets on withdrawn routes', async (
 
   // Open a Tokyo socket first.
   await routes.configure(gateway, ['tokyo', 'gcp'], now + 3_600_000, new Set(), null);
-  const tokyoSocket = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const tokyoSocket = routes.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(tokyoSocket.url, 'wss://tokyo-streams.lody.ai/ds/ws');
@@ -185,7 +186,7 @@ test('partial route revocation closes only sockets on withdrawn routes', async (
   now += 20 * 60_000;
   routes.pathChanged();
   await routes.refresh();
-  const gcpSocket = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const gcpSocket = routes.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(gcpSocket.url, 'wss://streams-api.loro.dev/ds/ws');
@@ -239,7 +240,7 @@ test('lazy business WS pre-open failure decouples WS backoff (60s..30m) from hea
   await routes.configure(gateway, ['tokyo', 'gcp'], now + 10 * 3_600_000, new Set(), null);
 
   // First business WS on Tokyo fails before open with abnormal code 1006 -> 60s WS backoff.
-  const ws1 = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const ws1 = routes.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(ws1.url, 'wss://tokyo-streams.lody.ai/ds/ws');
@@ -259,21 +260,21 @@ test('lazy business WS pre-open failure decouples WS backoff (60s..30m) from hea
   assert.deepEqual(httpUrls, [`${tokyo}/ds/lody/workspace:meta`], 'pre-open WS failure must keep working HTTPS on Tokyo');
 
   // Next business WS skips backed-off Tokyo and immediately falls back to GCP.
-  const ws2 = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const ws2 = routes.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(ws2.url, 'wss://streams-api.loro.dev/ds/ws', 'must immediately fall back to next fastest WS route');
 
   // At +30s (still within 60s WS backoff), WS still picks GCP.
   advance(30_000);
-  const ws2b = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const ws2b = routes.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(ws2b.url, 'wss://streams-api.loro.dev/ds/ws');
 
   // After 60s WS backoff expires, WS tries Tokyo again; a second pre-open failure (1002) doubles backoff to 120s.
   advance(31_000);
-  const ws3 = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const ws3 = routes.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(ws3.url, 'wss://tokyo-streams.lody.ai/ds/ws');
@@ -281,14 +282,14 @@ test('lazy business WS pre-open failure decouples WS backoff (60s..30m) from hea
 
   // At +90s (within 120s doubled backoff), WS still skips Tokyo for GCP.
   advance(90_000);
-  const ws4 = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const ws4 = routes.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(ws4.url, 'wss://streams-api.loro.dev/ds/ws', 'second pre-open WS failure must double backoff to 120s');
 
   // Physical path change immediately clears WS backoff so Tokyo is tried again.
   await routes.pathChanged();
-  const ws5 = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const ws5 = routes.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(ws5.url, 'wss://tokyo-streams.lody.ai/ds/ws');
@@ -297,7 +298,7 @@ test('lazy business WS pre-open failure decouples WS backoff (60s..30m) from hea
   await routes.configure(gateway, ['gcp'], now + 10 * 3_600_000, new Set(), null);
   assert.deepEqual(ws5.closed, { code: 1000, reason: '' });
   await routes.configure(gateway, ['tokyo', 'gcp'], now + 10 * 3_600_000, new Set(), null);
-  const ws6 = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const ws6 = routes.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(ws6.url, 'wss://tokyo-streams.lody.ai/ds/ws', 'intentional socket closure must not put Tokyo into WS backoff');
@@ -322,13 +323,13 @@ test('two-route direct WS/HTTP failure switches to Tokyo and retained socket ack
   await routes.configure(gateway, ['tokyo'], now + 3_600_000, new Set(), null);
 
   // Pre-open WS failure on direct immediately routes next WS to Tokyo while HTTPS keeps direct.
-  const directWs = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const directWs = routes.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
-  assert.equal(directWs.url, 'wss://api.streams-api-x.loro.dev/ds/ws');
+  assert.equal(directWs.url, gatewayWs);
   directWs.emitClose(1006);
 
-  const switchedWs = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const switchedWs = routes.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(switchedWs.url, 'wss://tokyo-streams.lody.ai/ds/ws', '2-route direct pre-open WS failure must switch WS to Tokyo');
@@ -360,7 +361,7 @@ test('two-route direct WS/HTTP failure switches to Tokyo and retained socket ack
   const routes3 = new StreamsRoutes(async (base) => (base === tokyo ? 20 : 120));
   t.after(() => routes3.reset());
   await routes3.configure(gateway, ['tokyo', 'gcp'], now + 3_600_000, new Set(), null);
-  const retainedTokyo = routes3.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const retainedTokyo = routes3.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(retainedTokyo.url, 'wss://tokyo-streams.lody.ai/ds/ws');
@@ -552,7 +553,7 @@ test('routine probe interval jitters ±25%, healthy steady-state defers up to 60
   assert.equal(probes, initialProbes, 'resume() within 5m of successful race must not re-probe');
 
   // With an open business socket, routine probe at 8m (past 7.5m min jitter) is deferred.
-  const openSocket = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const openSocket = routes.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   openSocket.emitOpen();
@@ -650,7 +651,7 @@ test('sole reachable Tokyo route still retires socket on ack_timeout and preserv
   t.after(() => routesSole.reset());
 
   await routesSole.configure(gateway, ['tokyo', 'gcp'], now + 3_600_000, new Set(), null);
-  const soleSocket = routesSole.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const soleSocket = routesSole.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(soleSocket.url, 'wss://tokyo-streams.lody.ai/ds/ws');
@@ -701,7 +702,7 @@ test('sole reachable Tokyo route still retires socket on ack_timeout and preserv
   t.after(() => routesPending.reset());
 
   await routesPending.configure(gateway, ['tokyo'], now + 4 * 3_600_000, new Set(), null);
-  const wsPending = routesPending.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const wsPending = routesPending.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(wsPending.url, 'wss://tokyo-streams.lody.ai/ds/ws');
@@ -752,7 +753,7 @@ test('retained socket after routes.online() rejects stale pre-online writes and 
   t.after(() => routes.reset());
 
   await routes.configure(gateway, ['tokyo'], now + 3_600_000, new Set(), null);
-  const retained = routes.webSocketFactory(`wss://api.streams-api-x.loro.dev/ds/ws`, {
+  const retained = routes.webSocketFactory(gatewayWs, {
     protocols: ['loro-ds-v1.1'],
   });
   assert.equal(retained.url, 'wss://tokyo-streams.lody.ai/ds/ws');

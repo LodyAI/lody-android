@@ -575,6 +575,7 @@ test('read-access bridge preserves healthy proxied sockets across late grant ren
  const tokyo='https://tokyo-streams.lody.ai';
  const gcp='https://streams-api.loro.dev';
  const gatewayBaseUrl=managedGatewayFor('https://write-a.streams-api-x.loro.dev');
+ const gatewayWs=gatewayBaseUrl.replace('https:','wss:')+'/ds/ws';
  let probeCount=0;
  const routes=new StreamsRoutes(async base=>{
   probeCount++;
@@ -594,7 +595,7 @@ test('read-access bridge preserves healthy proxied sockets across late grant ren
  await routes.refresh();
 
  // Open a proxied GuardedWebSocket and verify open/observer/security boundary passthrough.
- const ws=new access.WebSocket('wss://api.streams-api-x.loro.dev/ds/ws',['loro-ds-v1.1']);
+ const ws=new access.WebSocket(gatewayWs,['loro-ds-v1.1']);
  let sawOpen=false, sawCloseCode;
  ws.onopen=()=>{sawOpen=true;};
  ws.onclose=ev=>{sawCloseCode=ev.code;};
@@ -605,7 +606,7 @@ test('read-access bridge preserves healthy proxied sockets across late grant ren
  // Security boundary remains intact on proxied GuardedWebSocket.
  assert.throws(()=>ws.send('not-binary'),/network_denied/);
  // Re-open a clean proxied socket for late-renewal testing (the invalid frame closed sockets[0]).
- const wsLive=new access.WebSocket('wss://api.streams-api-x.loro.dev/ds/ws',['loro-ds-v1.1']);
+ const wsLive=new access.WebSocket(gatewayWs,['loro-ds-v1.1']);
  sockets[1].open();
 
  // Late renewal after expiry (+70s) preserves the open Tokyo socket.
