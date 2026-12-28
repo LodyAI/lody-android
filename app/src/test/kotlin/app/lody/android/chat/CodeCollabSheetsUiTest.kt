@@ -16,6 +16,7 @@ import app.lody.android.runtime.CodeCollabCoverage
 import app.lody.android.runtime.CodeCollabPaging
 import app.lody.android.runtime.DirectoryEntry
 import app.lody.android.runtime.DirectoryListing
+import app.lody.android.runtime.FileChange
 import app.lody.android.runtime.FileContent
 import app.lody.android.runtime.FileDiff
 import app.lody.android.runtime.RuntimeErrorCategory
@@ -134,8 +135,8 @@ class CodeCollabSheetsUiTest {
                         when (cursor) {
                             null -> FileDiff(
                                 path = path,
-                                oldText = "old-1\n",
-                                newText = "new-1\n",
+                                oldText = "unchanged\n",
+                                newText = "unchanged\n",
                                 base = "current",
                                 nextCursor = "d1",
                                 coverage = CodeCollabCoverage.Partial,
@@ -172,8 +173,10 @@ class CodeCollabSheetsUiTest {
         // Open file diff on demand.
         compose.onNodeWithText("App.kt").performClick()
         compose.waitUntil(5_000) {
-            compose.onAllNodes(androidx.compose.ui.test.hasText("new-1")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(androidx.compose.ui.test.hasText("Showing the loaded part of this diff."))
+                .fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNodeWithText("No line changes.").assertDoesNotExist()
         assertEquals(listOf("src/App.kt" to null), diffRequests)
 
         // Explicitly load next diff window.
@@ -181,7 +184,42 @@ class CodeCollabSheetsUiTest {
         compose.waitUntil(5_000) {
             compose.onAllNodes(androidx.compose.ui.test.hasText("new-2")).fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNodeWithText("old-2").assertIsDisplayed()
+        compose.onNodeWithText("unchanged").assertIsDisplayed()
+        compose.onNodeWithText("Load more").assertDoesNotExist()
         assertEquals(listOf("src/App.kt" to null, "src/App.kt" to "d1"), diffRequests)
+    }
+
+    @Test
+    fun completeDiffWithIdenticalContentsShowsNoLineChanges() {
+        compose.setContent {
+            LodyTheme {
+                FilesSheet(
+                    entryId = "turn",
+                    files = listOf(FileChange("src/Unchanged.kt", 0, 0)),
+                    loadDiff = { _, path, cursor ->
+                        check(cursor == null)
+                        FileDiff(
+                            path = path,
+                            oldText = "same content\n",
+                            newText = "same content\n",
+                            added = 0,
+                            removed = 0,
+                            coverage = CodeCollabCoverage.Complete,
+                        )
+                    },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithText("Unchanged.kt").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(androidx.compose.ui.test.hasText("No line changes."))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("No line changes.").assertIsDisplayed()
+        compose.onNodeWithText("Load more").assertDoesNotExist()
     }
 
     @Test

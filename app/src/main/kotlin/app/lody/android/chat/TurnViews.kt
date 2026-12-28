@@ -1638,7 +1638,15 @@ private fun DiffPage(
                                     }
                                 }
                             } else null
-                        ReadyDiff(activeResult ?: content.result, style, wrap, code, SheetHeaderRowHeight, diffFooter)
+                        ReadyDiff(
+                            activeResult ?: content.result,
+                            style,
+                            wrap,
+                            code,
+                            showNoChanges = canUseFullDiff,
+                            topInset = SheetHeaderRowHeight,
+                            footer = diffFooter,
+                        )
                     }
                 }
             }
@@ -1901,6 +1909,7 @@ private fun ReadyDiff(
     style: DiffStyle,
     wrap: Boolean,
     code: TextStyle,
+    showNoChanges: Boolean,
     topInset: Dp = 0.dp,
     footer: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
 ) {
@@ -1913,7 +1922,7 @@ private fun ReadyDiff(
                 state = listState,
                 contentPadding = PaddingValues(top = topInset, bottom = DiffControlsInset),
             ) {
-                diffRows(result, style, code, wrap = true)
+                diffRows(result, style, code, showNoChanges, wrap = true)
                 footer?.invoke(this)
             }
         }
@@ -1951,7 +1960,7 @@ private fun ReadyDiff(
                         state = splitListState,
                         contentPadding = PaddingValues(top = topInset, bottom = DiffControlsInset),
                     ) {
-                        diffRows(result, style, code, wrap = false, split = SplitScroll(offset))
+                        diffRows(result, style, code, showNoChanges, wrap = false, split = SplitScroll(offset))
                         footer?.invoke(this)
                     }
                 }
@@ -1987,7 +1996,7 @@ private fun ReadyDiff(
                         state = vState,
                         contentPadding = PaddingValues(top = topInset, bottom = DiffControlsInset),
                     ) {
-                        diffRows(result, style, code, wrap = false)
+                        diffRows(result, style, code, showNoChanges, wrap = false)
                         footer?.invoke(this)
                     }
                 }
@@ -2013,6 +2022,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.diffRows(
     result: LineDiff.Result,
     style: DiffStyle,
     code: TextStyle,
+    showNoChanges: Boolean,
     wrap: Boolean,
     split: SplitScroll? = null,
 ) {
@@ -2028,7 +2038,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.diffRows(
         }
     }
     if (result.skippedAfter > 0) item(key = "skip:end") { FoldedLines(result.skippedAfter) }
-    if (result.hunks.isEmpty()) item(key = "same") {
+    if (showNoChanges && result.hunks.isEmpty()) item(key = "same") {
         Text(
             stringResource(R.string.chat_diff_same), style = LodyTheme.typography.subhead, color = LodyTheme.colors.textSecondary,
             modifier = Modifier.padding(horizontal = TranscriptMargin, vertical = LodySpacing.lg),
