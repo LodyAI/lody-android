@@ -127,6 +127,8 @@ test('setting a parent follows desktop validateSetParentConversation',async()=>{
  const meta={flock:new Flock('meta'),client:{async append({part}){written.push(JSON.parse(new TextDecoder().decode(part.body.subarray(4))));return {ok:true};}}};
  const code=async(id,parent,from=src)=>{try{await applyParentConversation(from,meta,id,parent);return 'ok';}catch(error){return error.message;}};
  assert.equal(await code('b',null),'ok');
+ // flock-wasm 0.6.1 (loro-dev/flock#174) keeps explicit "d": null on importJson instead of turning it into a tombstone.
+ assert.equal(meta.flock.get(['m','session-b','parentConversationId']),null);
  // A Tab target resolves to its conversation.
  assert.equal(await code('c','tab'),'ok');
  assert.equal(meta.flock.get(['m','session-c','parentConversationId']),'a');
