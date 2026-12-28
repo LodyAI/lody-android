@@ -363,6 +363,7 @@ data class RuntimeFault(val code: String, val category: RuntimeErrorCategory) {
             "permission_denied",
             "unauthorized",
             "forbidden",
+            "session_archived",
             "not_found",
             "session_not_found",
             "unsupported_protocol",

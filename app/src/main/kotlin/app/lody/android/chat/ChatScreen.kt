@@ -2134,7 +2134,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     val transcriptMediaHost = remember(repository, scope, id, projectImageCachePrefix) {
         TranscriptMediaHost(
-            readFile = { path -> repository.readFile(scope, id, path) },
+            readFile = { path -> repository.readFileContent(scope, id, path) },
             imageCachePrefix = projectImageCachePrefix,
             onOpenFile = { path -> previewFile = path },
             onOpenImage = { path, bytes, key -> inlineImagePreview = Triple(SessionFiles.safeName(path), bytes, key) },

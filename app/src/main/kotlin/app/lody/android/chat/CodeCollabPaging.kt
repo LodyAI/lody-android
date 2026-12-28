@@ -46,6 +46,10 @@ private val permissionDeniedReasons = setOf(
     "unauthorized",
 )
 
+private val sessionArchivedReasons = setOf(
+    "session_archived",
+)
+
 private val trailingCodeTokenRegex = Regex("""([A-Za-z0-9_]+)\s*$""")
 
 private fun extractErrorTokens(error: Throwable): List<String> = buildList {
@@ -78,6 +82,9 @@ internal fun isStaleCodeCollabReason(reason: String?): Boolean =
 internal fun isPermissionDeniedCodeCollabReason(reason: String?): Boolean =
     reason?.trim()?.lowercase()?.let { it in permissionDeniedReasons } == true
 
+internal fun isSessionArchivedCodeCollabReason(reason: String?): Boolean =
+    reason?.trim()?.lowercase()?.let { it in sessionArchivedReasons } == true
+
 internal fun isStaleCodeCollabFailure(error: Throwable): Boolean =
     extractErrorTokens(error).any { it in staleCodeCollabReasons }
 
@@ -86,6 +93,9 @@ internal fun isPermissionDeniedCodeCollabFailure(error: Throwable): Boolean {
     if (fault?.category == RuntimeErrorCategory.AUTH) return true
     return extractErrorTokens(error).any { it in permissionDeniedReasons }
 }
+
+internal fun isSessionArchivedCodeCollabFailure(error: Throwable): Boolean =
+    extractErrorTokens(error).any { it in sessionArchivedReasons }
 
 /**
  * Copy contents, Copy patch, and Preview operate on the full file/diff; refuse them whenever

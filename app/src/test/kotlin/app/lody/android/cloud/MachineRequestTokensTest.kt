@@ -104,10 +104,11 @@ class MachineRequestTokensTest {
         Unit
     }
 
-    @Test fun ordinaryReadsRequireTheTargetMachineOwnerAndScopedIdentity() = runBlocking {
+    @Test fun ordinaryReadsKeepTeammateAndNullContextRowsWithoutV3ContextAndRequireScopedIdentity() = runBlocking {
         val context = JSONObject().put("hostInstance", "a".repeat(32))
         var owner = false
-        var advertised = false
+        var advertised: Any? = null
+        var includeContextField = false
         var subject = "account"
         val tokens = MachineRequestTokens(GitHubHttp { _, url, credential, body ->
             when {
@@ -116,7 +117,7 @@ class MachineRequestTokensTest {
                     assertEquals("native-jwt", credential)
                     assertEquals("machines:listSessionAccess", body?.getString("path"))
                     val row = JSONObject().put("machineId", "machine").put("canManage", owner)
-                    if (advertised) row.put("codeCollabV3StreamsContext", context)
+                    if (includeContextField) row.put("codeCollabV3StreamsContext", advertised ?: JSONObject.NULL)
                     200 to JSONObject().put("status", "success").put("value", JSONArray().put(row)).toString()
                 }
                 else -> {
@@ -131,13 +132,49 @@ class MachineRequestTokensTest {
         suspend fun mint(operation: MachineTokenOperation) =
             (tokens.mint(Credential("native"), scope, operation, intent()) as MachineTokenResult.Token).value
         suspend fun directory() = JSONObject(mint(MachineTokenOperation.RpcContext)).getJSONArray("machines")
-        assertEquals(0, directory().length())
+
+        // Teammate row (canManage == false) stays in directory without v3 context even if server attaches one.
+        owner = false
+        includeContextField = true
+        advertised = context
+        val teammate = directory()
+        assertEquals(1, teammate.length())
+        assertEquals("machine", teammate.getJSONObject(0).getString("machineId"))
+        assertEquals(false, teammate.getJSONObject(0).has("context"))
+
+        // Teammate row with JSONObject.NULL context also succeeds without context.
+        advertised = JSONObject.NULL
+        val teammateNull = directory()
+        assertEquals(1, teammateNull.length())
+        assertEquals("machine", teammateNull.getJSONObject(0).getString("machineId"))
+        assertEquals(false, teammateNull.getJSONObject(0).has("context"))
+
+        // Owner row without context field stays in directory without v3 context.
         owner = true
+        includeContextField = false
         val legacy = directory().getJSONObject(0)
         assertEquals("machine", legacy.getString("machineId"))
         assertEquals(false, legacy.has("context"))
-        advertised = true
+
+        // Owner row with explicit JSONObject.NULL context does not crash and omits context.
+        includeContextField = true
+        advertised = JSONObject.NULL
+        val ownerNull = directory().getJSONObject(0)
+        assertEquals("machine", ownerNull.getString("machineId"))
+        assertEquals(false, ownerNull.has("context"))
+
+        // Owner row with non-object context is rejected as invalid_context.
+        for (invalidValue in listOf<Any>("not-an-object", 42, true, JSONArray().put("x"))) {
+            advertised = invalidValue
+            assertThrows(MachineRequestTokens.Failure::class.java) {
+                runBlocking { directory() }
+            }
+        }
+
+        // Owner row with object context preserves v3 context.
+        advertised = context
         assertEquals(context.toString(), directory().getJSONObject(0).getJSONObject("context").toString())
+
         val identity = JSONObject(mint(MachineTokenOperation.RpcIdentity))
         assertEquals("ephemeral", identity.getString("replyRootKey"))
         assertEquals(false, identity.has("token"))

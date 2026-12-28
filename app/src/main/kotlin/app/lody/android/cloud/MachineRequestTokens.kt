@@ -43,14 +43,18 @@ internal class MachineRequestTokens(private val http: GitHubHttp = GitHubHttpCli
             val seen = mutableSetOf<String>()
             val machines = JSONArray()
             for (index in 0 until rows.length()) {
-                val row = rows.getJSONObject(index)
+                val row = rows.opt(index) as? JSONObject ?: throw Failure("invalid_context")
                 val machine = row.opt("machineId") as? String ?: throw Failure("invalid_context")
                 val owner = row.opt("canManage") as? Boolean ?: throw Failure("invalid_context")
                 if (machine.isBlank() || !seen.add(machine)) throw Failure("invalid_context")
-                if (!owner) continue
                 val item = JSONObject().put("machineId", machine)
-                if (row.has("codeCollabV3StreamsContext")) {
-                    item.put("context", row.getJSONObject("codeCollabV3StreamsContext"))
+                // Match web `streams-code-collab-v3-adapter` and iOS `SessionSharing.projectSessionAccessRows`:
+                // only `canManage` rows receive a v3 Streams context; teammate (`canManage == false`) and
+                // null-context rows remain in the directory without `context` so they can fall back to legacy reads.
+                if (owner && !row.isNull("codeCollabV3StreamsContext")) {
+                    val context = row.opt("codeCollabV3StreamsContext") as? JSONObject
+                        ?: throw Failure("invalid_context")
+                    item.put("context", context)
                 }
                 machines.put(item)
             }

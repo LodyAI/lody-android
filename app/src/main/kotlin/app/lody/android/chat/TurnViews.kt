@@ -1100,6 +1100,8 @@ internal fun WorkspaceChangesSheet(
             when {
                 isPermissionDeniedCodeCollabFailure(failure) ->
                     AutoRefreshOutcome.Failed("permission_denied", retryable = false)
+                isSessionArchivedCodeCollabFailure(failure) ->
+                    AutoRefreshOutcome.Failed("session_archived", retryable = false)
                 isStaleCodeCollabFailure(failure) ->
                     AutoRefreshOutcome.Failed("stale", retryable = false)
                 else -> AutoRefreshOutcome.Failed(null, retryable = failure.isRetryableRead())
@@ -1170,6 +1172,10 @@ internal fun WorkspaceChangesSheet(
             } catch (error: Throwable) {
                 val loadError = when {
                     isPermissionDeniedCodeCollabFailure(error) -> LoadMoreError.PermissionDenied
+                    isSessionArchivedCodeCollabFailure(error) -> LoadMoreError.Failed(
+                        R.string.chat_error_session_archived,
+                        retryable = false,
+                    )
                     isStaleCodeCollabFailure(error) -> LoadMoreError.Stale
                     else -> LoadMoreError.Failed(
                         R.string.code_collab_load_more_failed,
@@ -1444,6 +1450,8 @@ private fun DiffPage(
             when {
                 isPermissionDeniedCodeCollabFailure(failure) ->
                     AutoRefreshOutcome.Failed("permission_denied", retryable = false)
+                isSessionArchivedCodeCollabFailure(failure) ->
+                    AutoRefreshOutcome.Failed("session_archived", retryable = false)
                 isStaleCodeCollabFailure(failure) ->
                     AutoRefreshOutcome.Failed("stale", retryable = false)
                 else -> AutoRefreshOutcome.Failed(null, retryable = failure.isRetryableRead())
@@ -1520,6 +1528,10 @@ private fun DiffPage(
             } catch (error: Throwable) {
                 val loadError = when {
                     isPermissionDeniedCodeCollabFailure(error) -> LoadMoreError.PermissionDenied
+                    isSessionArchivedCodeCollabFailure(error) -> LoadMoreError.Failed(
+                        R.string.chat_error_session_archived,
+                        retryable = false,
+                    )
                     isStaleCodeCollabFailure(error) -> LoadMoreError.Stale
                     else -> LoadMoreError.Failed(
                         R.string.code_collab_diff_load_more_failed,

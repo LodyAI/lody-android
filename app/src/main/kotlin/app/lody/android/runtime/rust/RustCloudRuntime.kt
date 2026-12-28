@@ -2492,6 +2492,7 @@ private val RecoveryBackupActions = setOf(
 )
 private val RUST_PERMISSION_DETAIL_CODES = setOf("permission_denied", "forbidden", "unauthorized")
 private val RUST_STALE_DETAIL_CODES = setOf("stale", "context_mismatch", "handle_expired", "invalid_cursor", "cursor_expired")
+private val RUST_ARCHIVED_DETAIL_CODES = setOf("session_archived")
 private val RUST_TRAILING_TOKEN_REGEX = Regex("""([A-Za-z0-9_]+)\s*$""")
 
 internal fun mapRustClientException(error: Throwable): LodyRuntimeException {
@@ -2501,13 +2502,18 @@ internal fun mapRustClientException(error: Throwable): LodyRuntimeException {
     val trailingToken = mobileError?.message
         ?.let { RUST_TRAILING_TOKEN_REGEX.find(it)?.groupValues?.getOrNull(1)?.lowercase() }
     val resolvedCode = when {
-        rawCode in RUST_PERMISSION_DETAIL_CODES || rawCode in RUST_STALE_DETAIL_CODES -> rawCode
-        trailingToken != null && (trailingToken in RUST_PERMISSION_DETAIL_CODES || trailingToken in RUST_STALE_DETAIL_CODES || trailingToken == "budget_too_small") ->
-            trailingToken
+        rawCode in RUST_PERMISSION_DETAIL_CODES || rawCode in RUST_STALE_DETAIL_CODES || rawCode in RUST_ARCHIVED_DETAIL_CODES -> rawCode
+        trailingToken != null && (
+            trailingToken in RUST_PERMISSION_DETAIL_CODES ||
+                trailingToken in RUST_STALE_DETAIL_CODES ||
+                trailingToken in RUST_ARCHIVED_DETAIL_CODES ||
+                trailingToken == "budget_too_small"
+            ) -> trailingToken
         else -> rawCode
     }
     val category = when {
         resolvedCode in RUST_PERMISSION_DETAIL_CODES -> RuntimeErrorCategory.AUTH
+        resolvedCode in RUST_ARCHIVED_DETAIL_CODES -> RuntimeErrorCategory.BUSINESS
         resolvedCode in RUST_STALE_DETAIL_CODES || rawCode == "conflict" -> RuntimeErrorCategory.CANCELLED
         resolvedCode == "budget_too_small" -> RuntimeErrorCategory.RUNTIME
         rawCode == "capability_unavailable" || rawCode == "unsupported" -> RuntimeErrorCategory.UNSUPPORTED

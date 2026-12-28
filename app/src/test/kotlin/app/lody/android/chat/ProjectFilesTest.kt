@@ -3,16 +3,20 @@ package app.lody.android.chat
 import app.lody.android.R
 import app.lody.android.auth.AuthFailure
 import app.lody.android.runtime.CatalogSession
+import app.lody.android.runtime.FileChunk
 import app.lody.android.runtime.FileContent
 import app.lody.android.runtime.RuntimeErrorCategory
 import app.lody.android.runtime.RuntimeException as CloudRuntimeException
 import app.lody.android.runtime.RuntimeFault
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.SocketTimeoutException
+import java.util.Base64
 
 class ProjectFilesTest {
     private fun session(projectId: String, archived: Boolean = false) =
@@ -68,6 +72,8 @@ class ProjectFilesTest {
             "too_large" to (R.string.files_error_too_large to false),
             "file_not_found" to (R.string.files_error_not_found to false),
             "permission_denied" to (R.string.files_error_permission to false),
+            "forbidden" to (R.string.files_error_permission to false),
+            "session_archived" to (R.string.chat_error_session_archived to false),
             "path_not_allowed" to (R.string.files_error_path to false),
             "decode_error" to (R.string.files_error_decode to false),
             "machine_offline" to (R.string.files_error_machine_offline to true),
@@ -161,5 +167,144 @@ class ProjectFilesTest {
         assertFalse(ProjectFiles.isRetryableCode("paid_plan_required"))
         assertEquals(R.string.files_error_file_changed, ProjectFiles.errorMessage("file_changed"))
         assertFalse(ProjectFiles.isRetryableCode("file_changed"))
+    }
+
+    @Test fun readComputerFileContentFallsBackToChunksAndEnforcesBudgetAndIntegrity() = runBlocking {
+        // 1. Single-shot success does not invoke readFileChunk.
+        var chunkCalls = 0
+        val small = readComputerFileContent(
+            path = "docs/small.txt",
+            readFile = { FileContent.Text(it, "hello", 5) },
+            readFileChunk = { _, _, _ -> chunkCalls += 1; error("must not call chunk") },
+        )
+        assertEquals(FileContent.Text("docs/small.txt", "hello", 5), small)
+        assertEquals(0, chunkCalls)
+
+        // 2. Non-too_large error passes through without chunk fallback.
+        val denied = readComputerFileContent(
+            path = "docs/secret.txt",
+            readFile = { FileContent.Failed(it, "permission_denied") },
+            readFileChunk = { _, _, _ -> error("must not call chunk") },
+        )
+        assertEquals(FileContent.Failed("docs/secret.txt", "permission_denied"), denied)
+
+        // 3. Large UTF-8 JS (> 64 KiB) assembles across chunks and preserves revision/offset sequencing.
+        val scriptText = "const x = '0123456789abcdef';\n".repeat(3000) // ~90 KiB
+        val scriptBytes = scriptText.toByteArray(Charsets.UTF_8)
+        val chunkSize = 65_536
+        val seenOffsets = mutableListOf<Long>()
+        val seenRevisions = mutableListOf<String?>()
+        val assembledScript = readComputerFileContent(
+            path = "assets/app.js",
+            readFile = { FileContent.Failed(it, "too_large") },
+            readFileChunk = { path, offset, revision ->
+                seenOffsets += offset
+                seenRevisions += revision
+                val start = offset.toInt()
+                val end = minOf(scriptBytes.size, start + chunkSize)
+                FileChunk.Ok(
+                    path = path,
+                    revision = "cc3.rev1",
+                    sizeBytes = scriptBytes.size.toLong(),
+                    offset = offset,
+                    data = Base64.getEncoder().encodeToString(scriptBytes.copyOfRange(start, end)),
+                )
+            },
+        )
+        assertTrue(assembledScript is FileContent.Text)
+        assertEquals(scriptText, (assembledScript as FileContent.Text).text)
+        assertEquals(scriptBytes.size.toLong(), assembledScript.bytes)
+        assertEquals(listOf(0L, 65_536L), seenOffsets)
+        assertEquals(listOf(null, "cc3.rev1"), seenRevisions)
+
+        // 4. Large binary PNG (> 64 KiB) assembles as FileContent.Binary with image/png mimeType.
+        val pngHeader = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D)
+        val pngBytes = pngHeader + ByteArray(80_000) { 0xAB.toByte() }
+        val assembledPng = readComputerFileContent(
+            path = "docs/screenshot.png",
+            readFile = { FileContent.Failed(it, "too_large") },
+            readFileChunk = { path, offset, _ ->
+                val start = offset.toInt()
+                val end = minOf(pngBytes.size, start + chunkSize)
+                FileChunk.Ok(
+                    path = path,
+                    revision = "cc3.png1",
+                    sizeBytes = pngBytes.size.toLong(),
+                    offset = offset,
+                    data = Base64.getEncoder().encodeToString(pngBytes.copyOfRange(start, end)),
+                )
+            },
+        )
+        assertTrue(assembledPng is FileContent.Binary)
+        val pngBinary = assembledPng as FileContent.Binary
+        assertEquals("image/png", pngBinary.mimeType)
+        assertEquals(pngBytes.size.toLong(), pngBinary.bytes)
+        assertArrayEquals(pngBytes, Base64.getDecoder().decode(pngBinary.base64))
+
+        // 5. Files exceeding maxBytes fail fast on chunk 0.
+        var overBudgetCalls = 0
+        val overBudget = readComputerFileContent(
+            path = "docs/huge.png",
+            readFile = { FileContent.Failed(it, "too_large") },
+            readFileChunk = { path, offset, _ ->
+                overBudgetCalls += 1
+                FileChunk.Ok(
+                    path = path,
+                    revision = "cc3.huge",
+                    sizeBytes = 250_000L,
+                    offset = offset,
+                    data = Base64.getEncoder().encodeToString(ByteArray(16) { 1 }),
+                )
+            },
+            maxBytes = 100_000L,
+        )
+        assertEquals(FileContent.Failed("docs/huge.png", "too_large"), overBudget)
+        assertEquals(1, overBudgetCalls)
+
+        // 6. unsupported_protocol maps back to too_large; revision drift maps to file_changed; bad offset maps to decode_error.
+        val unsupported = readComputerFileContent(
+            path = "legacy.bin",
+            readFile = { FileContent.Failed(it, "too_large") },
+            readFileChunk = { path, _, _ -> FileChunk.Failed(path, "unsupported_protocol") },
+        )
+        assertEquals(FileContent.Failed("legacy.bin", "too_large"), unsupported)
+
+        val drifted = readComputerFileContent(
+            path = "changing.txt",
+            readFile = { FileContent.Failed(it, "too_large") },
+            readFileChunk = { path, offset, _ ->
+                FileChunk.Ok(
+                    path = path,
+                    revision = if (offset == 0L) "rev-a" else "rev-b",
+                    sizeBytes = 100L,
+                    offset = offset,
+                    data = Base64.getEncoder().encodeToString(ByteArray(50) { 65 }),
+                )
+            },
+        )
+        assertEquals(FileContent.Failed("changing.txt", "file_changed"), drifted)
+
+        val badOffset = readComputerFileContent(
+            path = "bad-offset.txt",
+            readFile = { FileContent.Failed(it, "too_large") },
+            readFileChunk = { path, _, _ ->
+                FileChunk.Ok(
+                    path = path,
+                    revision = "rev-1",
+                    sizeBytes = 100L,
+                    offset = 10L,
+                    data = Base64.getEncoder().encodeToString(ByteArray(10) { 65 }),
+                )
+            },
+        )
+        assertEquals(FileContent.Failed("bad-offset.txt", "decode_error"), badOffset)
+
+        // 7. Missing readFileChunk keeps too_large cleanly.
+        val noChunker = readComputerFileContent(
+            path = "big.txt",
+            readFile = { FileContent.Failed(it, "too_large") },
+            readFileChunk = null,
+        )
+        assertEquals(FileContent.Failed("big.txt", "too_large"), noChunker)
     }
 }

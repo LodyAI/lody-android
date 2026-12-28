@@ -1474,5 +1474,18 @@
       "src/runtime/streams-quality.ts"
     ],
     "note": "Mirrors merged LodyAI/lody-ios#519 (40b95eb6) and follow-up LodyAI/lody-ios#524 (11f12761) verbatim: removes anonymous WSS /ds/ws probes in favor of stateless GET /readyz (with strict status === 200 && body.trim() === 'ready' captive-portal check); decouples HTTP Retry-After cooldown from lazy business WebSocket pre-open exponential backoff (60s..30m via pickWsRoute) so WS handshake failures never disable working HTTPS; supports two-route direct-to-Tokyo failover on direct HTTP/WS failures, cross-offer and post-online() retained-socket write observation and ACK-timeout retirement scoped to sent.pathId/owner.pathId (PR #524 fix so stale pre-online writes return false without polluting the new path while new writes after online() remain observable and retirable), and preserveIfNoHealthyAlternate across pending/stale probe windows without aborting in-flight probes; adds ±25% routine probe jitter, hard-capped 60m healthy steady-state deferral, 5m same-network resume() cooldown, <=60s all-routes-failed/cooled recovery, and 429/503 Retry-After cooldown across probe(), primary fetch(), and safe-GET retry responses; renews configure() in place across late grant renewals and closes only withdrawn-route sockets on partial revocation. Dependencies, contract, and licenses are unchanged."
+  },
+  "codeCollabV3TeammateFallback": {
+    "repository": "LodyAI/lody-ios",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/533",
+    "commit": "6da601453e1da3f80dfb6d053f9c1d5c248f2ffc",
+    "mainCommit": "8238e54e3299ec34dcb3b40e38252db79f581274",
+    "files": [
+      "README.md",
+      "src/runtime/files.ts",
+      "src/runtime/handlers/content.ts",
+      "src/runtime/plain-code-collab.ts"
+    ],
+    "note": "Mirrors merged LodyAI/lody-ios#533 (6da60145, unchanged through main 8238e54e): plain-code-collab.ts accepts null/omitted contexts for visible teammate and non-v3 rows, tracks admittedV3 to prevent silent downgrade after v3 admission, and resolves partial v3 Streams capability subsets (implying browse from files and diffList from diff); files.ts checks hasPlainV3Cap before selecting or refreshing v3; handlers/content.ts checks codeCollabV3StreamsFiles === 1 for cc3. readFileChunk continuations. files.ts, handlers/content.ts, and plain-code-collab.ts are byte-identical to lody-ios main; README.md carries only the Code Collab v3 paragraph hunk. Dependencies, contract, and licenses are unchanged."
   }
 }

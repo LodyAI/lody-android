@@ -302,6 +302,22 @@ class ChatRepository(
     suspend fun readFile(scope: RuntimeScope, sessionId: String, path: String): FileContent =
         owner.use(scope) { (it.execute(RuntimeCommand.ReadFile(sessionId, path)) as RuntimeResult.File).value }
 
+    /**
+     * Reads one computer file with automatic `readFileChunk` fallback up to [maxBytes] (default
+     * 5 MiB) when single-shot `readFile` returns `too_large` (e.g. > 64 KiB over Code Collab v3).
+     */
+    suspend fun readFileContent(
+        scope: RuntimeScope,
+        sessionId: String,
+        path: String,
+        maxBytes: Long = ProjectFiles.MAX_INLINE_CHUNKED_READ_BYTES,
+    ): FileContent = readComputerFileContent(
+        path = path,
+        readFile = { target -> readFile(scope, sessionId, target) },
+        readFileChunk = { target, offset, revision -> readFileChunk(scope, sessionId, target, offset, revision) },
+        maxBytes = maxBytes,
+    )
+
     /** One 512 KiB range of a computer file (paid workspaces up to 100 MiB); a read, safe to retry. */
     suspend fun readFileChunk(
         scope: RuntimeScope,

@@ -2,7 +2,7 @@ package app.lody.android.chat
 
 import app.lody.android.designsystem.LodyIconButton as IconButton
 import android.os.Build
-import android.util.Base64
+import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -11,8 +11,10 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import app.lody.android.runtime.FileChunk
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
@@ -118,6 +120,7 @@ internal object ProjectFiles {
     private val api31ImageExtensions = setOf("avif")
     private val videoExtensions = setOf("mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv")
     private val bareDomainTlds = setOf("com", "org", "net", "io", "dev", "app", "co", "ai", "gov", "edu", "info")
+    internal const val MAX_INLINE_CHUNKED_READ_BYTES = 5L * 1024 * 1024
     internal const val MAX_CHUNKED_DOWNLOAD_BYTES = 100L * 1024 * 1024
 
     /** Only a live local-project conversation can be browsed: `listDir` lists the local project. */
@@ -204,6 +207,8 @@ internal object ProjectFiles {
         "too_large" to FileErrorSpec(R.string.files_error_too_large, retryable = false),
         "file_not_found" to FileErrorSpec(R.string.files_error_not_found, retryable = false),
         "permission_denied" to FileErrorSpec(R.string.files_error_permission, retryable = false),
+        "forbidden" to FileErrorSpec(R.string.files_error_permission, retryable = false),
+        "session_archived" to FileErrorSpec(R.string.chat_error_session_archived, retryable = false),
         "path_not_allowed" to FileErrorSpec(R.string.files_error_path, retryable = false),
         "decode_error" to FileErrorSpec(R.string.files_error_decode, retryable = false),
         "machine_offline" to FileErrorSpec(R.string.files_error_machine_offline, retryable = true),
@@ -258,7 +263,7 @@ internal object ProjectFiles {
 
     /** Whether a thrown project-file read/list failure should auto-retry. */
     fun isRetryable(error: Throwable): Boolean {
-        if (isPermissionDeniedCodeCollabFailure(error) || isStaleCodeCollabFailure(error)) return false
+        if (isPermissionDeniedCodeCollabFailure(error) || isSessionArchivedCodeCollabFailure(error) || isStaleCodeCollabFailure(error)) return false
         if (!error.isRetryableRead()) return false
         for (candidate in errorCandidates(error)) {
             specFor(candidate)?.let { return it.retryable }
@@ -592,6 +597,119 @@ private fun FolderPage(
     }
 }
 
+private val inlineBinaryMimeByExtension = mapOf(
+    "png" to "image/png",
+    "jpg" to "image/jpeg",
+    "jpeg" to "image/jpeg",
+    "gif" to "image/gif",
+    "webp" to "image/webp",
+    "bmp" to "image/bmp",
+    "heic" to "image/heic",
+    "heif" to "image/heif",
+    "avif" to "image/avif",
+    "ico" to "image/x-icon",
+    "pdf" to "application/pdf",
+    "woff" to "font/woff",
+    "woff2" to "font/woff2",
+    "ttf" to "font/ttf",
+    "otf" to "font/otf",
+    "mp4" to "video/mp4",
+    "m4v" to "video/x-m4v",
+    "mov" to "video/quicktime",
+    "webm" to "video/webm",
+    "mkv" to "video/x-matroska",
+    "avi" to "video/x-msvideo",
+    "ogv" to "video/ogg",
+)
+
+private fun inferBinaryMimeType(path: String): String? {
+    val ext = path.substringAfterLast('/').substringAfterLast('.', "").lowercase()
+    if (ext.isEmpty()) return null
+    return inlineBinaryMimeByExtension[ext]
+        ?: runCatching { MimeTypeMap.getSingleton()?.getMimeTypeFromExtension(ext) }.getOrNull()
+}
+
+private fun decodeChunkBase64(data: String): ByteArray? = try {
+    Base64.getDecoder().decode(data)
+} catch (_: IllegalArgumentException) {
+    null
+}
+
+/**
+ * Unified computer file read for in-memory preview consumers (inline Markdown media, HTML
+ * subresources, etc.): tries single-shot `readFile` first (1 RTT) and transparently falls back
+ * to chunked `readFileChunk` up to [maxBytes] (default 5 MiB) when the machine returns
+ * `too_large` (such as any file > 64 KiB over Code Collab v3).
+ */
+internal suspend fun readComputerFileContent(
+    path: String,
+    readFile: suspend (String) -> FileContent,
+    readFileChunk: (suspend (path: String, offset: Long, revision: String?) -> FileChunk)?,
+    maxBytes: Long = ProjectFiles.MAX_INLINE_CHUNKED_READ_BYTES,
+): FileContent {
+    val single = readFile(path)
+    if (single !is FileContent.Failed || single.code != "too_large" || readFileChunk == null) {
+        return single
+    }
+    var offset = 0L
+    var expectedRevision: String? = null
+    var expectedSize: Long? = null
+    val buffer = ByteArrayOutputStream()
+    while (true) {
+        coroutineContext.ensureActive()
+        when (val chunk = readFileChunk(path, offset, expectedRevision)) {
+            is FileChunk.Failed -> {
+                val effective = if (chunk.code == "unsupported_protocol") "too_large" else chunk.code
+                return FileContent.Failed(path, effective)
+            }
+            is FileChunk.Ok -> {
+                if (chunk.sizeBytes < 0L || chunk.sizeBytes > maxBytes) {
+                    return FileContent.Failed(path, "too_large")
+                }
+                if (expectedRevision != null && expectedRevision != chunk.revision) {
+                    return FileContent.Failed(path, "file_changed")
+                }
+                if (expectedSize != null && expectedSize != chunk.sizeBytes) {
+                    return FileContent.Failed(path, "file_changed")
+                }
+                if (chunk.offset != offset) {
+                    return FileContent.Failed(path, "decode_error")
+                }
+                val bytes = decodeChunkBase64(chunk.data)
+                    ?: return FileContent.Failed(path, "decode_error")
+                if (offset + bytes.size > chunk.sizeBytes) {
+                    return FileContent.Failed(path, "file_changed")
+                }
+                if (offset + bytes.size > maxBytes) {
+                    return FileContent.Failed(path, "too_large")
+                }
+                expectedRevision = chunk.revision
+                expectedSize = chunk.sizeBytes
+                if (bytes.isNotEmpty()) {
+                    buffer.write(bytes)
+                    offset += bytes.size
+                }
+                if (offset >= chunk.sizeBytes) break
+                if (bytes.isEmpty()) return FileContent.Failed(path, "file_changed")
+            }
+        }
+    }
+    val bytes = buffer.toByteArray()
+    val forceBinary = ProjectFiles.isImage(path) || ProjectFiles.isVideo(path) || ProjectFiles.isPdf(path)
+    if (!forceBinary && !bytes.contains(0.toByte())) {
+        val text = SessionFiles.text(bytes)
+        if (text != null) {
+            return FileContent.Text(path, text, bytes.size.toLong())
+        }
+    }
+    return FileContent.Binary(
+        path = path,
+        bytes = bytes.size.toLong(),
+        mimeType = inferBinaryMimeType(path),
+        base64 = Base64.getEncoder().encodeToString(bytes),
+    )
+}
+
 private sealed interface ComputerFileDownload {
     data class Ready(val file: File, val textContent: String?, val binaryBytes: ByteArray?, val mimeType: String?) : ComputerFileDownload
     data class Failed(val code: String) : ComputerFileDownload
@@ -620,7 +738,7 @@ private suspend fun downloadComputerFile(
         is FileContent.Binary -> {
             val bytes = withContext(Dispatchers.Default) {
                 try {
-                    Base64.decode(file.base64, Base64.DEFAULT)
+                    android.util.Base64.decode(file.base64, android.util.Base64.DEFAULT)
                 } catch (_: IllegalArgumentException) {
                     null
                 }
@@ -664,7 +782,7 @@ private suspend fun downloadChunkedComputerFile(
                             throw ChunkedDownloadAbort(effective)
                         }
                         is FileChunk.Ok -> {
-                            if (chunk.sizeBytes > ProjectFiles.MAX_CHUNKED_DOWNLOAD_BYTES) {
+                            if (chunk.sizeBytes < 0L || chunk.sizeBytes > ProjectFiles.MAX_CHUNKED_DOWNLOAD_BYTES) {
                                 throw ChunkedDownloadAbort("too_large")
                             }
                             if (expectedRevision != null && expectedRevision != chunk.revision) {
@@ -676,10 +794,10 @@ private suspend fun downloadChunkedComputerFile(
                             if (chunk.offset != offset) {
                                 throw ChunkedDownloadAbort("decode_error")
                             }
-                            val bytes = try {
-                                Base64.decode(chunk.data, Base64.DEFAULT)
-                            } catch (_: IllegalArgumentException) {
-                                throw ChunkedDownloadAbort("decode_error")
+                            val bytes = decodeChunkBase64(chunk.data)
+                                ?: throw ChunkedDownloadAbort("decode_error")
+                            if (offset + bytes.size > chunk.sizeBytes) {
+                                throw ChunkedDownloadAbort("file_changed")
                             }
                             expectedRevision = chunk.revision
                             expectedSize = chunk.sizeBytes
@@ -823,20 +941,29 @@ private fun FilePage(
                     }
                     downloaded.textContent != null -> withContext(Dispatchers.Default) {
                         val text = downloaded.textContent
+                        val readSubresource: suspend (String) -> FileContent = { resourcePath ->
+                            readComputerFileContent(resourcePath, readFile, readFileChunk)
+                        }
                         when {
-                            isHtml -> FilePreviewBody.Html(path, text, text.lines(), HtmlResourceLoader.Project(readFile))
+                            isHtml -> FilePreviewBody.Html(path, text, text.lines(), HtmlResourceLoader.Project(readSubresource))
                             isMarkdown -> FilePreviewBody.Markdown(text, MarkdownBlockSplitter.split(text), text.lines())
                             else -> FilePreviewBody.Text(text, text.lines())
                         }
                     }
                     else -> {
                         val textCandidate = if (disk.length() <= SessionFiles.MAX_TEXT_PREVIEW_BYTES) {
-                            withContext(Dispatchers.IO) { SessionFiles.text(disk.readBytes()) }
+                            withContext(Dispatchers.IO) {
+                                val raw = disk.readBytes()
+                                if (raw.contains(0.toByte())) null else SessionFiles.text(raw)
+                            }
                         } else null
                         if (textCandidate != null) {
                             withContext(Dispatchers.Default) {
+                                val readSubresource: suspend (String) -> FileContent = { resourcePath ->
+                                    readComputerFileContent(resourcePath, readFile, readFileChunk)
+                                }
                                 when {
-                                    isHtml -> FilePreviewBody.Html(path, textCandidate, textCandidate.lines(), HtmlResourceLoader.Project(readFile))
+                                    isHtml -> FilePreviewBody.Html(path, textCandidate, textCandidate.lines(), HtmlResourceLoader.Project(readSubresource))
                                     isMarkdown -> FilePreviewBody.Markdown(textCandidate, MarkdownBlockSplitter.split(textCandidate), textCandidate.lines())
                                     else -> FilePreviewBody.Text(textCandidate, textCandidate.lines())
                                 }

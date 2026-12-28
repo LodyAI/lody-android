@@ -343,6 +343,8 @@ class ChatRepositoryTest {
         assertFalse(RuntimeException(RuntimeFault("already_exists", RuntimeErrorCategory.BUSINESS)).readRetryable)
         assertFalse(RuntimeException(RuntimeFault("scope_changed", RuntimeErrorCategory.CANCELLED)).readRetryable)
         assertFalse(RuntimeException(RuntimeFault("runtime_command_failed:permission_denied", RuntimeErrorCategory.RUNTIME)).readRetryable)
+        assertFalse(RuntimeException(RuntimeFault("runtime_command_failed:forbidden", RuntimeErrorCategory.RUNTIME)).readRetryable)
+        assertFalse(RuntimeException(RuntimeFault("runtime_command_failed:session_archived", RuntimeErrorCategory.RUNTIME)).readRetryable)
         assertFalse(RuntimeException(RuntimeFault("runtime_command_failed:session_not_found", RuntimeErrorCategory.RUNTIME)).readRetryable)
         assertTrue(RuntimeException(RuntimeFault("runtime_suspended", RuntimeErrorCategory.CANCELLED)).readRetryable)
         assertTrue(RuntimeException(RuntimeFault("runtime_replaced", RuntimeErrorCategory.CANCELLED)).readRetryable)

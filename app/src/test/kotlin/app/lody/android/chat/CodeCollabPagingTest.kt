@@ -303,21 +303,54 @@ class CodeCollabPagingTest {
     }
 
     @Test
-    fun failureClassificationDoesNotAutoRetryPermissionDeniedOrStale() {
+    fun failureClassificationDoesNotAutoRetryPermissionDeniedForbiddenSessionArchivedOrStale() {
+        assertEquals(R.string.chat_diff_permission_denied, diffUnavailableMessage("permission_denied"))
+        assertEquals(R.string.chat_diff_permission_denied, diffUnavailableMessage("forbidden"))
+        assertEquals(R.string.chat_error_session_archived, diffUnavailableMessage("session_archived"))
         assertFalse(diffUnavailableRetryable("permission_denied"))
+        assertFalse(diffUnavailableRetryable("forbidden"))
+        assertFalse(diffUnavailableRetryable("session_archived"))
         assertFalse(diffUnavailableRetryable("stale"))
         assertFalse(diffUnavailableRetryable("context_mismatch"))
         assertFalse(diffUnavailableRetryable("handle_expired"))
         assertFalse(diffUnavailableRetryable("budget_too_small"))
         assertTrue(diffUnavailableRetryable("busy"))
 
+        assertEquals(R.string.chat_diff_permission_denied, workspaceUnavailableMessage("permission_denied"))
+        assertEquals(R.string.chat_diff_permission_denied, workspaceUnavailableMessage("forbidden"))
+        assertEquals(R.string.chat_error_session_archived, workspaceUnavailableMessage("session_archived"))
         assertFalse(workspaceUnavailableRetryable("permission_denied"))
+        assertFalse(workspaceUnavailableRetryable("forbidden"))
+        assertFalse(workspaceUnavailableRetryable("session_archived"))
         assertFalse(workspaceUnavailableRetryable("stale"))
         assertTrue(workspaceUnavailableRetryable("busy"))
 
         val authError = LodyRuntimeException(RuntimeFault("permission_denied", RuntimeErrorCategory.AUTH))
         assertTrue(isPermissionDeniedCodeCollabFailure(authError))
+        assertFalse(isSessionArchivedCodeCollabFailure(authError))
         assertFalse(isStaleCodeCollabFailure(authError))
+
+        val forbiddenRuntimeError = LodyRuntimeException(RuntimeFault("runtime_command_failed:forbidden", RuntimeErrorCategory.RUNTIME))
+        assertTrue(isPermissionDeniedCodeCollabFailure(forbiddenRuntimeError))
+        assertFalse(isSessionArchivedCodeCollabFailure(forbiddenRuntimeError))
+        assertFalse(forbiddenRuntimeError.isRetryableRead())
+        assertFalse(ProjectFiles.isRetryable(forbiddenRuntimeError))
+
+        val archivedRuntimeError = LodyRuntimeException(RuntimeFault("runtime_command_failed:session_archived", RuntimeErrorCategory.RUNTIME))
+        assertTrue(isSessionArchivedCodeCollabReason("session_archived"))
+        assertTrue(isSessionArchivedCodeCollabFailure(archivedRuntimeError))
+        assertFalse(isPermissionDeniedCodeCollabFailure(archivedRuntimeError))
+        assertFalse(archivedRuntimeError.isRetryableRead())
+        assertFalse(ProjectFiles.isRetryable(archivedRuntimeError))
+
+        val uniffiArchived = mapRustClientException(
+            MobileClientException("internal", "code-collab/v3-query failed: session_archived"),
+        )
+        assertEquals("session_archived", uniffiArchived.fault.code)
+        assertFalse(uniffiArchived.isRetryableRead())
+        assertFalse(ProjectFiles.isRetryable(uniffiArchived))
+        assertTrue(isSessionArchivedCodeCollabFailure(uniffiArchived))
+        assertFalse(isPermissionDeniedCodeCollabFailure(uniffiArchived))
 
         val staleError = LodyRuntimeException(RuntimeFault("runtime_command_failed:stale", RuntimeErrorCategory.RUNTIME))
         assertTrue(isStaleCodeCollabFailure(staleError))

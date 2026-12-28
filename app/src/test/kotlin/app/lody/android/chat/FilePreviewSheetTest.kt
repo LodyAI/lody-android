@@ -2,7 +2,9 @@ package app.lody.android.chat
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.net.Uri
 import android.util.Base64
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -28,6 +30,9 @@ import app.lody.android.runtime.RuntimeScope
 import java.io.ByteArrayOutputStream
 import java.io.File
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -331,5 +336,104 @@ class FilePreviewSheetTest {
 
         compose.onNodeWithContentDescription(closeLabel).assertDoesNotExist()
         compose.onNodeWithText(fileName).assertIsDisplayed()
+    }
+
+    @Test fun htmlPreviewServerLoadsLargeCssAndImageSubresourcesThroughChunkedFallback() {
+        val cssText = "body { background: url('file:///tmp/bg.png'); }\n" + "/* pad */\n".repeat(7000)
+        val cssBytes = cssText.toByteArray(Charsets.UTF_8)
+        val pngBytes = testPngBytes()
+        val files = mapOf(
+            "docs/style.css" to cssBytes,
+            "docs/hero.png" to pngBytes,
+        )
+        val chunkSize = 32_768
+        val readSubresource: suspend (String) -> FileContent = { path ->
+            readComputerFileContent(
+                path = path,
+                readFile = { FileContent.Failed(it, "too_large") },
+                readFileChunk = { requested, offset, _ ->
+                    val data = files[requested] ?: return@readComputerFileContent FileChunk.Failed(requested, "file_not_found")
+                    val start = offset.toInt()
+                    val end = minOf(data.size, start + chunkSize)
+                    FileChunk.Ok(
+                        path = requested,
+                        revision = "cc3.sub1",
+                        sizeBytes = data.size.toLong(),
+                        offset = offset,
+                        data = java.util.Base64.getEncoder().encodeToString(data.copyOfRange(start, end)),
+                    )
+                },
+            )
+        }
+        val server = HtmlPreviewServer(
+            documentPath = "docs/index.html",
+            html = "<link rel='stylesheet' href='style.css'><img src='hero.png'>",
+            resources = HtmlResourceLoader.Project(readSubresource),
+        )
+        try {
+            val cssResponse = server.intercept(Uri.parse("${server.origin}/__lody_files/docs/style.css"), "GET")
+            assertNotNull(cssResponse)
+            assertEquals(200, cssResponse!!.statusCode)
+            assertEquals("text/css", cssResponse.mimeType)
+            val servedCss = cssResponse.data.readBytes().toString(Charsets.UTF_8)
+            assertTrue("Expected file:// URL in chunked CSS to be rewritten", servedCss.contains("${server.origin}/__lody_fs/tmp/bg.png"))
+
+            val imgResponse = server.intercept(Uri.parse("${server.origin}/__lody_files/docs/hero.png"), "GET")
+            assertNotNull(imgResponse)
+            assertEquals(200, imgResponse!!.statusCode)
+            assertEquals("image/png", imgResponse.mimeType)
+            assertArrayEquals(pngBytes, imgResponse.data.readBytes())
+        } finally {
+            server.release()
+        }
+    }
+
+    @Test fun markdownInlineImageCardRendersViaChunkFallbackWhenSingleShotReturnsTooLarge() {
+        val pngBytes = testPngBytes()
+        val path = "docs/inline_v3.png"
+        val host = TranscriptMediaHost(
+            readFile = { requested ->
+                readComputerFileContent(
+                    path = requested,
+                    readFile = { FileContent.Failed(it, "too_large") },
+                    readFileChunk = { chunkPath, offset, _ ->
+                        val start = offset.toInt()
+                        val end = minOf(pngBytes.size, start + 64)
+                        FileChunk.Ok(
+                            path = chunkPath,
+                            revision = "cc3.inline1",
+                            sizeBytes = pngBytes.size.toLong(),
+                            offset = offset,
+                            data = java.util.Base64.getEncoder().encodeToString(pngBytes.copyOfRange(start, end)),
+                        )
+                    },
+                )
+            },
+            imageCachePrefix = "test-inline-chunked:",
+            onOpenFile = {},
+            onOpenImage = { _, _, _ -> },
+        )
+
+        compose.setContent {
+            LodyTheme {
+                CompositionLocalProvider(LocalTranscriptMediaHost provides host) {
+                    MarkdownInlineMediaCard(
+                        target = InlineMediaTarget(
+                            kind = InlineMediaKind.Image,
+                            path = path,
+                            alt = "Chunked screenshot",
+                            rawDestination = path,
+                        ),
+                    )
+                }
+            }
+        }
+
+        compose.waitUntil(5_000) {
+            runCatching {
+                compose.onNodeWithContentDescription("Chunked screenshot").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
     }
 }
