@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -253,4 +254,404 @@ test('handlers/content readFileChunk checks codeCollabV3StreamsFiles === 1 for c
   const okRes = await readFileChunk({ sessionId: 's1', path: 'a.png', offset: 65536, revision: 'cc3.rev1' });
   assert.equal(okRes.status, 'ok');
   assert.equal(mod.readFileChunkCalls.length, 1);
+});
+
+async function loadFilesRuntime() {
+  const bundle = await build({
+    stdin: {
+      contents: `
+        export { clearDiffCursors, listDirectory, readFile, readFileChunk, fileDiff } from './files.ts';
+        export { registerE2eeRpcHandler } from './machine-rpc.ts';
+      `,
+      resolveDir: path.join(runtimeRoot, 'vendor/cloud-runtime/src/runtime'),
+      loader: 'ts',
+    },
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    write: false,
+  });
+  return import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+}
+
+const filesRuntime = await loadFilesRuntime();
+
+function sha256Digest(bytes) {
+  return 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+}
+
+function makeE2eeFileCtx(overrides = {}) {
+  return {
+    workspaceId: 'w-e2ee-test',
+    machineId: 'm1',
+    ownerSessionId: 's1',
+    userId: 'u1',
+    workspaceMode: 'e2ee',
+    getGrant: async () => ({
+      token: 'tok',
+      gatewayBaseUrl: 'https://streams.test',
+      encrypted: true,
+    }),
+    signal: new AbortController().signal,
+    ...overrides,
+  };
+}
+
+test('E2EE context_mismatch refresh persists across readFileChunk without escalating caps and clears on Meta catch-up or clearDiffCursors', async () => {
+  filesRuntime.clearDiffCursors();
+  const hostA = 'a'.repeat(32);
+  const hostB = 'b'.repeat(32);
+  const hostC = 'c'.repeat(32);
+  const fullData = Buffer.concat([
+    Buffer.alloc(65_536, 0x41),
+    Buffer.alloc(1024, 0x42),
+  ]);
+  const baseCtx = makeE2eeFileCtx({
+    workspaceId: 'w-e2ee-restart',
+    e2eeV3Context: {
+      hostInstance: hostA,
+      capabilityGeneration: 1,
+      capabilities: {
+        codeCollabV3E2eeBrowse: 1,
+        codeCollabV3E2eeFiles: 1,
+      },
+    },
+  });
+  const seenCalls = [];
+  filesRuntime.registerE2eeRpcHandler({
+    isWorkspaceEncrypted: (ws) => ws === 'w-e2ee-restart',
+    supportsMethod: () => true,
+    reset: () => {},
+    send: async ({ method, params }) => {
+      seenCalls.push(`${method}:${params.hostInstance ?? 'legacy'}`);
+      if (method === 'code-collab/v3-query') {
+        if (params.hostInstance === hostA) {
+          return {
+            result: {
+              status: 'error',
+              code: 'context_mismatch',
+              hostInstance: hostB,
+              capabilityGeneration: 2,
+              capabilities: {
+                codeCollabV3E2eeBrowse: 1,
+                codeCollabV3E2eeFiles: 1,
+                // Attempted escalation beyond trusted Meta must be intersected out.
+                codeCollabV3E2eeDiff: 1,
+              },
+            },
+          };
+        }
+        return {
+          result: {
+            status: 'ok',
+            file: {
+              handle: `fh-${params.hostInstance}`,
+              version: 'v1',
+              rawBytes: fullData.length,
+              kind: 'text',
+              blockBytes: 65_536,
+            },
+          },
+        };
+      }
+      if (method === 'code-collab/v3-read') {
+        const slice = fullData.subarray(params.offset, params.offset + params.length);
+        return {
+          result: {
+            status: 'ok',
+            blocks: [
+              {
+                version: 'v1',
+                offset: params.offset,
+                rawLength: slice.length,
+                totalBytes: fullData.length,
+                encoding: 'raw',
+                encodedLength: slice.length,
+                blockDigest: sha256Digest(slice),
+                data: slice.toString('base64'),
+              },
+            ],
+            nextOffset: null,
+          },
+        };
+      }
+      if (method === 'code-collab/open-current-diff') {
+        return {
+          result: {
+            status: 'unavailable',
+            path: params.path,
+            reason: 'not_changed',
+          },
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+  });
+  try {
+    const chunk0 = await filesRuntime.readFileChunk(baseCtx, {
+      sessionId: 's1',
+      path: 'big.txt',
+      offset: 0,
+    });
+    assert.equal(chunk0.status, 'ok');
+    assert.equal(Buffer.from(chunk0.data, 'base64').length, 65_536);
+
+    // Meta still carries stale hostA, yet chunk 1 reuses persisted hostB instead of failing stale.
+    const chunk1 = await filesRuntime.readFileChunk(baseCtx, {
+      sessionId: 's1',
+      path: 'big.txt',
+      offset: 65_536,
+      revision: chunk0.revision,
+    });
+    assert.equal(chunk1.status, 'ok');
+    assert.equal(Buffer.from(chunk1.data, 'base64').length, 1024);
+
+    // Persisted override must NOT escalate codeCollabV3E2eeDiff beyond Meta's Browse/Files caps.
+    const diffRes = await filesRuntime.fileDiff(baseCtx, {
+      sessionId: 's1',
+      path: 'big.txt',
+    });
+    assert.equal(diffRes.status, 'unavailable');
+    assert.equal(diffRes.reason, 'not_changed');
+
+    assert.deepEqual(seenCalls, [
+      `code-collab/v3-query:${hostA}`,
+      `code-collab/v3-query:${hostB}`,
+      `code-collab/v3-read:${hostB}`,
+      `code-collab/v3-read:${hostB}`,
+      'code-collab/open-current-diff:legacy',
+    ]);
+
+    // When Meta catches up to a new hostC/gen3, the stale override for hostA/gen1 is cleared.
+    seenCalls.length = 0;
+    const caughtUpCtx = {
+      ...baseCtx,
+      e2eeV3Context: {
+        hostInstance: hostC,
+        capabilityGeneration: 3,
+        capabilities: {
+          codeCollabV3E2eeBrowse: 1,
+          codeCollabV3E2eeFiles: 1,
+        },
+      },
+    };
+    const chunkC = await filesRuntime.readFileChunk(caughtUpCtx, {
+      sessionId: 's1',
+      path: 'big.txt',
+      offset: 0,
+    });
+    assert.equal(chunkC.status, 'ok');
+    assert.deepEqual(seenCalls, [
+      `code-collab/v3-query:${hostC}`,
+      `code-collab/v3-read:${hostC}`,
+    ]);
+
+    // Calling clearDiffCursors() also drops any persisted context_mismatch override.
+    seenCalls.length = 0;
+    const beforeClear = await filesRuntime.readFileChunk(baseCtx, {
+      sessionId: 's1',
+      path: 'big.txt',
+      offset: 0,
+    });
+    assert.equal(beforeClear.status, 'ok');
+    filesRuntime.clearDiffCursors();
+    seenCalls.length = 0;
+    const afterClear = await filesRuntime.readFileChunk(baseCtx, {
+      sessionId: 's1',
+      path: 'big.txt',
+      offset: 0,
+    });
+    assert.equal(afterClear.status, 'ok');
+    // Must re-probe hostA after clearDiffCursors() rather than reusing old hostB override.
+    assert.equal(seenCalls[0], `code-collab/v3-query:${hostA}`);
+    assert.equal(seenCalls[1], `code-collab/v3-query:${hostB}`);
+  } finally {
+    filesRuntime.clearDiffCursors();
+    filesRuntime.registerE2eeRpcHandler(undefined);
+  }
+});
+
+test('listDirV3 and listDirOnDemand mark symlink/special-filtered directories as coverage limited', async () => {
+  filesRuntime.clearDiffCursors();
+  const hostA = 'd'.repeat(32);
+  let nextEntries = [];
+  filesRuntime.registerE2eeRpcHandler({
+    isWorkspaceEncrypted: (ws) => ws === 'w-e2ee-dir',
+    supportsMethod: () => true,
+    reset: () => {},
+    send: async ({ method }) => {
+      if (method === 'code-collab/v3-query' || method === 'code-collab/list-dir') {
+        return {
+          result: {
+            status: 'ok',
+            entries: nextEntries,
+            nextCursor: null,
+            truncated: false,
+            ...(method === 'code-collab/v3-query' ? { coverage: 'complete' } : {}),
+          },
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+  });
+  try {
+    const v3Ctx = makeE2eeFileCtx({
+      workspaceId: 'w-e2ee-dir',
+      e2eeV3Context: {
+        hostInstance: hostA,
+        capabilityGeneration: 1,
+        capabilities: { codeCollabV3E2eeBrowse: 1 },
+      },
+    });
+    const onDemandCtx = makeE2eeFileCtx({
+      workspaceId: 'w-e2ee-dir',
+      capabilities: { codeCollabOnDemandQueries: 1 },
+    });
+
+    // Symlink/special filtered -> coverage: 'limited' on both v3 and on-demand.
+    nextEntries = [
+      { name: 'src', kind: 'dir' },
+      { name: 'README.md', kind: 'file' },
+      { name: 'link', kind: 'symlink' },
+      { name: 'sock', kind: 'special' },
+    ];
+    const v3Limited = await filesRuntime.listDirectory(v3Ctx, {
+      sessionId: 's1',
+      relativePath: '',
+    });
+    assert.equal(v3Limited.coverage, 'limited');
+    assert.equal(v3Limited.truncated, true);
+    assert.deepEqual(
+      v3Limited.entries.map((e) => `${e.type}:${e.name}`),
+      ['directory:src', 'file:README.md'],
+    );
+
+    const onDemandLimited = await filesRuntime.listDirectory(onDemandCtx, {
+      sessionId: 's1',
+      relativePath: '',
+    });
+    assert.equal(onDemandLimited.coverage, 'limited');
+    assert.equal(onDemandLimited.truncated, true);
+    assert.deepEqual(
+      onDemandLimited.entries.map((e) => `${e.type}:${e.name}`),
+      ['directory:src', 'file:README.md'],
+    );
+
+    // Regular entries only -> coverage: 'complete'.
+    nextEntries = [{ name: 'README.md', kind: 'file' }];
+    const v3Complete = await filesRuntime.listDirectory(v3Ctx, {
+      sessionId: 's1',
+      relativePath: '',
+    });
+    assert.equal(v3Complete.coverage, 'complete');
+    assert.equal(v3Complete.truncated, false);
+  } finally {
+    filesRuntime.clearDiffCursors();
+    filesRuntime.registerE2eeRpcHandler(undefined);
+  }
+});
+
+test('readFileV3 decodes strict UTF-8 with NUL check and preserves raw binary bytes on late invalid UTF-8', async () => {
+  filesRuntime.clearDiffCursors();
+  const hostA = 'e'.repeat(32);
+  // First 9 KiB valid ASCII (past Host 8 KiB prefix probe), followed by invalid UTF-8 bytes.
+  const lateInvalidUtf8 = Buffer.concat([
+    Buffer.alloc(9000, 0x61),
+    Buffer.from([0xff, 0xfe, 0x80]),
+  ]);
+  const nulEmbedded = Buffer.concat([
+    Buffer.from('hello'),
+    Buffer.from([0x00]),
+    Buffer.from('world'),
+  ]);
+  const cleanUtf8 = Buffer.from('hello 世界\n', 'utf8');
+  const payloads = {
+    'late-invalid.bin': lateInvalidUtf8,
+    'nul.bin': nulEmbedded,
+    'clean.txt': cleanUtf8,
+  };
+  filesRuntime.registerE2eeRpcHandler({
+    isWorkspaceEncrypted: (ws) => ws === 'w-e2ee-utf8',
+    supportsMethod: () => true,
+    reset: () => {},
+    send: async ({ method, params }) => {
+      if (method === 'code-collab/v3-query') {
+        const bytes = payloads[params.path];
+        return {
+          result: {
+            status: 'ok',
+            file: {
+              handle: `fh-${params.path}`,
+              version: 'v1',
+              rawBytes: bytes.length,
+              digest: sha256Digest(bytes),
+              // Simulate Host classifying all three as 'text' based on prefix probe.
+              kind: 'text',
+              blockBytes: 65_536,
+            },
+          },
+        };
+      }
+      if (method === 'code-collab/v3-read') {
+        const filePath = params.handle.replace(/^fh-/, '');
+        const bytes = payloads[filePath];
+        return {
+          result: {
+            status: 'ok',
+            blocks: [
+              {
+                version: 'v1',
+                offset: 0,
+                rawLength: bytes.length,
+                totalBytes: bytes.length,
+                encoding: 'raw',
+                encodedLength: bytes.length,
+                blockDigest: sha256Digest(bytes),
+                data: bytes.toString('base64'),
+              },
+            ],
+            nextOffset: null,
+          },
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+  });
+  try {
+    const ctx = makeE2eeFileCtx({
+      workspaceId: 'w-e2ee-utf8',
+      e2eeV3Context: {
+        hostInstance: hostA,
+        capabilityGeneration: 1,
+        capabilities: { codeCollabV3E2eeFiles: 1 },
+      },
+    });
+
+    const invalidRes = await filesRuntime.readFile(ctx, {
+      sessionId: 's1',
+      path: 'late-invalid.bin',
+    });
+    assert.equal(invalidRes.status, 'ok');
+    assert.equal(invalidRes.kind, 'binary');
+    assert.deepEqual(Buffer.from(invalidRes.base64, 'base64'), lateInvalidUtf8);
+
+    const nulRes = await filesRuntime.readFile(ctx, {
+      sessionId: 's1',
+      path: 'nul.bin',
+    });
+    assert.equal(nulRes.status, 'ok');
+    assert.equal(nulRes.kind, 'binary');
+    assert.deepEqual(Buffer.from(nulRes.base64, 'base64'), nulEmbedded);
+
+    const cleanRes = await filesRuntime.readFile(ctx, {
+      sessionId: 's1',
+      path: 'clean.txt',
+    });
+    assert.equal(cleanRes.status, 'ok');
+    assert.equal(cleanRes.kind, 'text');
+    assert.equal(cleanRes.text, 'hello 世界\n');
+  } finally {
+    filesRuntime.clearDiffCursors();
+    filesRuntime.registerE2eeRpcHandler(undefined);
+  }
 });

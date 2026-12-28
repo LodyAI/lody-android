@@ -467,16 +467,23 @@ the account, session owner, root and generation. The native broker preserves
 HTTP 401 and 403 when loading the machine directory or issuing an identity
 so the runtime can signal `permission_denied` and clear the old pages.
 
-The `codeCollabV3TeammateFallback` update at `6da60145` ([lody-ios#533](https://github.com/LodyAI/lody-ios/pull/533),
-unchanged through `main` `8238e54e`) mirrors `src/runtime/plain-code-collab.ts`,
-`src/runtime/files.ts`, and `src/runtime/handlers/content.ts` verbatim (plus the
-Code Collab v3 paragraph in `README.md`): visible teammate (`canManage == false`)
-and null-context machine rows remain in the native directory without a v3 `context`
-so they can fall back to legacy reads, `admittedV3` prevents a previously
-v3-admitted machine from silently downgrading on a later refresh, partial v3
-capability subsets resolve implied `browse`/`diffList` bits, and `files.ts` /
-`handlers/content.ts` verify the required capability bit before selecting v3 or
-continuing `cc3.` `readFileChunk` streams. Dependencies and licenses are unchanged.
+The `codeCollabV3TeammateFallback` update at `6da60145` ([lody-ios#533](https://github.com/LodyAI/lody-ios/pull/533))
+and `14519afc` ([lody-ios#536](https://github.com/LodyAI/lody-ios/pull/536)) mirrors
+`src/runtime/plain-code-collab.ts`, `src/runtime/files.ts`, and
+`src/runtime/handlers/content.ts` verbatim (plus the Code Collab v3 paragraph in
+`README.md`): visible teammate (`canManage == false`) and null-context machine rows
+remain in the native directory without a v3 `context` so they can fall back to legacy
+reads, `admittedV3` prevents a previously v3-admitted machine from silently
+downgrading on a later refresh, partial v3 capability subsets resolve implied
+`browse`/`diffList` bits, `handlers/content.ts` verifies
+`codeCollabV3StreamsFiles === 1` for `cc3.` `readFileChunk` streams, and `files.ts`
+persists authenticated E2EE `context_mismatch` updates across `readFileChunk` (scoped
+to `(epoch, workspaceId, machineId, userId)` and anchored to stale Meta with
+capability intersection so caps never escalate, clearing on Meta catch-up or
+`clearDiffCursors()`), marks `listDirV3`/`listDirOnDemand` as `coverage: 'limited'`
+when `symlink`/`special` entries are filtered out, and decodes single-shot `readFileV3`
+with strict fatal UTF-8 + NUL checks so raw binary bytes are preserved. Dependencies
+and licenses are unchanged.
 
 The `sharedMachineLocalProjectProjection` update mirrors `src/protocol/catalog.ts`
 from the companion `lody-ios` fix so `projectRows` skips deleted local projects

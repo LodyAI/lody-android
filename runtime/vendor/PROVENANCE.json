@@ -1478,14 +1478,19 @@
   "codeCollabV3TeammateFallback": {
     "repository": "LodyAI/lody-ios",
     "pullRequest": "https://github.com/LodyAI/lody-ios/pull/533",
+    "followUpPullRequest": "https://github.com/LodyAI/lody-ios/pull/536",
     "commit": "6da601453e1da3f80dfb6d053f9c1d5c248f2ffc",
-    "mainCommit": "8238e54e3299ec34dcb3b40e38252db79f581274",
+    "mainCommit": "14519afcaeac4519ba68c31e6e790f913fc84397",
+    "commits": [
+      "6da601453e1da3f80dfb6d053f9c1d5c248f2ffc",
+      "14519afcaeac4519ba68c31e6e790f913fc84397"
+    ],
     "files": [
       "README.md",
       "src/runtime/files.ts",
       "src/runtime/handlers/content.ts",
       "src/runtime/plain-code-collab.ts"
     ],
-    "note": "Mirrors merged LodyAI/lody-ios#533 (6da60145, unchanged through main 8238e54e): plain-code-collab.ts accepts null/omitted contexts for visible teammate and non-v3 rows, tracks admittedV3 to prevent silent downgrade after v3 admission, and resolves partial v3 Streams capability subsets (implying browse from files and diffList from diff); files.ts checks hasPlainV3Cap before selecting or refreshing v3; handlers/content.ts checks codeCollabV3StreamsFiles === 1 for cc3. readFileChunk continuations. files.ts, handlers/content.ts, and plain-code-collab.ts are byte-identical to lody-ios main; README.md carries only the Code Collab v3 paragraph hunk. Dependencies, contract, and licenses are unchanged."
+    "note": "Mirrors merged LodyAI/lody-ios#533 (6da60145) and LodyAI/lody-ios#536 (14519afc) verbatim: plain-code-collab.ts accepts null/omitted contexts for visible teammate and non-v3 rows, tracks admittedV3 to prevent silent downgrade after v3 admission, and resolves partial v3 Streams capability subsets (implying browse from files and diffList from diff); handlers/content.ts checks codeCollabV3StreamsFiles === 1 for cc3. readFileChunk continuations; files.ts checks hasPlainV3Cap before selecting or refreshing v3, persists authenticated E2EE context_mismatch updates scoped to (epoch, workspaceId, machineId, userId) anchored to stale Meta (hostInstance, capabilityGeneration) with capability intersection (never escalating) and clearing on Meta catch-up or clearDiffCursors(), marks listDirV3/listDirOnDemand as coverage='limited' when symlink/special entries are filtered out, and decodes single-shot readFileV3 with strict fatal UTF-8 + NUL check to preserve raw binary bytes. files.ts, handlers/content.ts, and plain-code-collab.ts are byte-identical to lody-ios main (14519afc); README.md carries only the Code Collab v3 paragraph hunk. Dependencies, contract, and licenses are unchanged."
   }
 }

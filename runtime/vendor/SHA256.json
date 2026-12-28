@@ -133,7 +133,7 @@
   "src/runtime/edit-session.ts": "22b1aee190ebcd9a5bec3549126b70045a9780d29b42211b82cab102e00f1de6",
   "src/runtime/ephemeral-channel.ts": "1f489ddb022017ac44bf6ebaf29cdf6e881cdab205009e8dab04b1e42888bb94",
   "src/runtime/execution.ts": "448961a2bb45f54ac6e59473ad0dbd0a9b04a03a43c0157fe5f5945080a8e84d",
-  "src/runtime/files.ts": "3b645dec69585b0ccc1dac32b0acf2d0c7536b8aff4f784f305f9906a72b3e52",
+  "src/runtime/files.ts": "eb99b41ea5c2680cf24a6a9df7c4d711c2fee158e5b4d749373fb6d00b84d32c",
   "src/runtime/flock-stage.ts": "3a7f43ea8e480175280e7aaabd2c0b89e62c9d6a622021863df1263eae572351",
   "src/runtime/fork-session.ts": "ff678c3598965ba1c2940f0c9532cc4424ce23c6f6fc4179b91ebca7d8f30b82",
   "src/runtime/generate-session-title.ts": "c81b31f357832dbb48fa1d6184170c2d3a7deeba3271da6e4040b03b9b206c2d",
