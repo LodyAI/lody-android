@@ -3,6 +3,7 @@ package app.lody.android.chat
 import android.app.Instrumentation
 import android.app.UiAutomation
 import android.graphics.Rect
+import android.os.ParcelFileDescriptor.AutoCloseInputStream
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -123,6 +124,64 @@ class ChatTabsMenuTest {
             tapAndWait(instrumentation, ui, history, "Closed child")
             tapAndWait(instrumentation, ui, "Closed child", "Restored child")
             assertNotNull(find(ui, "Restored child"))
+        }
+    }
+
+    @Test fun tappingFindWhileCopyIsOpenOnlyClosesCopy() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val ui = instrumentation.uiAutomation
+        val context = instrumentation.targetContext
+        val more = context.getString(R.string.bar_more)
+        val findLabel = context.getString(R.string.session_action_find)
+        val copyLabel = context.getString(R.string.session_copy_title)
+        val copyPath = context.getString(R.string.session_copy_path)
+        val findInvoked = mutableStateOf(false)
+
+        ActivityScenario.launch(CreateSessionProbeActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    LodyTheme {
+                        Box(Modifier.fillMaxSize()) {
+                            ChatHeader(
+                                title = if (findInvoked.value) "Find invoked" else "Current conversation",
+                                tabs = emptyList(),
+                                closedTabs = emptyList(),
+                                currentId = "root",
+                                creating = false,
+                                busy = null,
+                                onBack = {},
+                                onSelectTab = {},
+                                onNewTab = {},
+                                onChangeTab = { _, _ -> },
+                                actions = MoreActions(onFind = { findInvoked.value = true }, copy = CopyMenu()),
+                            )
+                        }
+                    }
+                }
+            }
+
+            tapAndWait(instrumentation, ui, more, findLabel)
+            val bounds = Rect().also { waitFor(instrumentation, ui, findLabel).getBoundsInScreen(it) }
+            tapAndWait(instrumentation, ui, copyLabel, copyPath)
+
+            // Send a real touch so Android routes it through the submenu popup window.
+            fun tapFind() {
+                val command = "input tap ${bounds.centerX()} ${bounds.centerY()}"
+                AutoCloseInputStream(ui.executeShellCommand(command)).use { it.readBytes() }
+            }
+
+            tapFind()
+            val deadline = SystemClock.uptimeMillis() + 5_000
+            while (find(ui, copyPath) != null && SystemClock.uptimeMillis() < deadline) {
+                SystemClock.sleep(50)
+            }
+            assertNull("The Copy submenu closes", find(ui, copyPath))
+            assertNotNull("The parent menu stays open", find(ui, findLabel))
+            assertNull("The exposed row does not run", find(ui, "Find invoked"))
+
+            // Verify the same coordinate activates Find once the submenu is gone.
+            tapFind()
+            waitFor(instrumentation, ui, "Find invoked")
         }
     }
 

@@ -4128,7 +4128,7 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                     // that row; the rows above stay visible behind the dimmed parent menu.
                     DropdownMenu(
                         expanded = more && page != MorePage.Main,
-                        onDismissRequest = { more = false; page = MorePage.Main },
+                        onDismissRequest = { page = MorePage.Main },
                         modifier = Modifier.width(MenuWideWidth + MenuSubmenuOverhang),
                         // The panel starts at the tapped row's top instead of the menu's header top.
                         offset = DpOffset(0.dp, submenuTop),
