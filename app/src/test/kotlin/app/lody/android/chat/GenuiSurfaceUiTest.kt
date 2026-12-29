@@ -20,6 +20,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import app.lody.android.chat.genui.GenuiBridge
 import app.lody.android.chat.genui.GenuiBlock
+import app.lody.android.chat.genui.GenuiDiagnostic
+import app.lody.android.chat.genui.GenuiErrorView
+import app.lody.android.chat.genui.GenuiHtmlActiveRegistry
+import app.lody.android.chat.genui.GenuiHtmlBlock
 import app.lody.android.chat.genui.LocalGenuiBridge
 import app.lody.android.chat.genui.LocalGenuiSendPrompt
 import app.lody.android.chat.genui.parseSvgPath
@@ -349,5 +353,54 @@ class GenuiSurfaceUiTest {
         } finally {
             bridge.close()
         }
+    }
+
+    @Test
+    fun rendersGenuiHtmlCardStatesErrorCardAndInlineProgress() {
+        val registry = GenuiHtmlActiveRegistry(maxActive = 1)
+        compose.setContent {
+            LodyTheme(darkTheme = false) {
+                val colors = LodyTheme.colors
+                val inlineMap = LinkedHashMap<String, androidx.compose.foundation.text.InlineTextContent>()
+                val annotated = androidx.compose.ui.text.buildAnnotatedString {
+                    app.lody.android.chat.genui.GenuiInlineMarkdown.appendTokenized(
+                        builder = this,
+                        text = """Progress: <Progress value={60} max={100} tone="success" /> done.""",
+                        colors = colors,
+                        inlineContent = inlineMap,
+                        idPrefix = "test-progress",
+                    )
+                }
+                Box(Modifier.width(360.dp).verticalScroll(rememberScrollState())) {
+                    androidx.compose.foundation.layout.Column {
+                        androidx.compose.material3.Text(text = annotated, inlineContent = inlineMap)
+                        GenuiHtmlBlock(
+                            surfaceId = "html-stream#0",
+                            source = "<title>Physics Lab</title>\n<canvas></canvas>",
+                            streaming = true,
+                            registry = registry,
+                        ) {
+                            androidx.compose.material3.Text("HTML_SOURCE_FALLBACK")
+                        }
+                        GenuiErrorView(
+                            diagnostics = listOf(GenuiDiagnostic("eval", "lody.toast can only be called from an event handler")),
+                        )
+                    }
+                }
+            }
+        }
+
+        compose.onNodeWithText("Progress:", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("done.", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Physics Lab").assertIsDisplayed()
+        compose.onNodeWithTag("genui-html-streaming").assertIsDisplayed()
+        compose.onNodeWithTag("genui-error-card").assertIsDisplayed()
+        compose.onNodeWithText("eval: lody.toast can only be called from an event handler").assertIsDisplayed()
+
+        // Toggling Source reveals the fallback code view and Preview switches back.
+        compose.onNodeWithText("Source").performClick()
+        compose.onNodeWithText("HTML_SOURCE_FALLBACK").assertIsDisplayed()
+        compose.onNodeWithText("Preview").performClick()
+        compose.onNodeWithTag("genui-html-streaming").assertIsDisplayed()
     }
 }

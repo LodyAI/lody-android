@@ -37,6 +37,7 @@ internal data class GenuiMountResult(
     val fatal: Boolean,
     val nodes: List<GenuiRenderedNode>,
     val diagnostics: List<GenuiDiagnostic>,
+    val intervals: List<Int?> = emptyList(),
 )
 
 @Immutable
@@ -44,6 +45,7 @@ internal data class GenuiInvokeResult(
     val prompts: List<String>,
     val changed: Boolean,
     val copies: List<String> = emptyList(),
+    val effects: List<GenuiHostEffect> = emptyList(),
 )
 
 @Immutable
@@ -52,6 +54,13 @@ internal data class GenuiInvokeAndMountResult(
     val changed: Boolean,
     val tree: GenuiMountResult?,
     val copies: List<String> = emptyList(),
+    val effects: List<GenuiHostEffect> = emptyList(),
+)
+
+@Immutable
+internal data class GenuiTickResult(
+    val changed: Boolean,
+    val tree: GenuiMountResult?,
 )
 
 @Immutable
@@ -129,23 +138,40 @@ internal object GenuiWireCodec {
 
     fun decodeInvoke(rawJson: String): GenuiInvokeResult = runCatching {
         val obj = JSONObject(rawJson)
+        val prompts = decodeStringList(obj.optJSONArray("prompts"))
+        val copies = decodeStringList(obj.optJSONArray("copies"))
+        val effects = decodeEffects(obj.optJSONArray("effects"), prompts, copies)
         GenuiInvokeResult(
-            prompts = decodeStringList(obj.optJSONArray("prompts")),
+            prompts = prompts,
             changed = obj.optBoolean("changed", false),
-            copies = decodeStringList(obj.optJSONArray("copies")),
+            copies = copies,
+            effects = effects,
         )
     }.getOrDefault(GenuiInvokeResult(emptyList(), changed = false))
 
     fun decodeInvokeAndMount(rawJson: String): GenuiInvokeAndMountResult = runCatching {
         val obj = JSONObject(rawJson)
         val treeObj = obj.optJSONObject("tree")
+        val prompts = decodeStringList(obj.optJSONArray("prompts"))
+        val copies = decodeStringList(obj.optJSONArray("copies"))
+        val effects = decodeEffects(obj.optJSONArray("effects"), prompts, copies)
         GenuiInvokeAndMountResult(
-            prompts = decodeStringList(obj.optJSONArray("prompts")),
+            prompts = prompts,
             changed = obj.optBoolean("changed", false),
             tree = treeObj?.let(::decodeMountObject),
-            copies = decodeStringList(obj.optJSONArray("copies")),
+            copies = copies,
+            effects = effects,
         )
     }.getOrDefault(GenuiInvokeAndMountResult(emptyList(), changed = false, tree = null))
+
+    fun decodeTick(rawJson: String): GenuiTickResult = runCatching {
+        val obj = JSONObject(rawJson)
+        val treeObj = obj.optJSONObject("tree")
+        GenuiTickResult(
+            changed = obj.optBoolean("changed", false),
+            tree = treeObj?.let(::decodeMountObject),
+        )
+    }.getOrDefault(GenuiTickResult(changed = false, tree = null))
 
     fun decodeInlineTag(rawJson: String?): GenuiInlineTag? {
         if (rawJson.isNullOrBlank()) return null
@@ -171,19 +197,27 @@ internal object GenuiWireCodec {
 
     fun encodeArgs(args: List<Any?>): String {
         val array = JSONArray()
-        for (arg in args) {
-            when (arg) {
-                null -> array.put(JSONObject.NULL)
-                is Boolean -> array.put(arg)
-                is Int -> array.put(arg)
-                is Long -> array.put(arg)
-                is Float -> if (arg.isFinite()) array.put(arg.toDouble()) else array.put(JSONObject.NULL)
-                is Double -> if (arg.isFinite()) array.put(arg) else array.put(JSONObject.NULL)
-                is String -> array.put(arg)
-                else -> array.put(arg.toString())
+        for (arg in args) array.put(encodeArgValue(arg))
+        return array.toString()
+    }
+
+    private fun encodeArgValue(arg: Any?): Any = when (arg) {
+        null -> JSONObject.NULL
+        is Boolean -> arg
+        is Int -> arg
+        is Long -> arg
+        is Float -> if (arg.isFinite()) arg.toDouble() else JSONObject.NULL
+        is Double -> if (arg.isFinite()) arg else JSONObject.NULL
+        is String -> arg
+        is Map<*, *> -> JSONObject().apply {
+            for ((k, v) in arg) {
+                if (k is String) put(k, encodeArgValue(v))
             }
         }
-        return array.toString()
+        is Iterable<*> -> JSONArray().apply {
+            for (item in arg) put(encodeArgValue(item))
+        }
+        else -> arg.toString()
     }
 
     private fun decodeMountObject(obj: JSONObject): GenuiMountResult {
@@ -213,7 +247,76 @@ internal object GenuiWireCodec {
             fatal = obj.optBoolean("fatal", false),
             nodes = GenuiRenderedTree.nodes(values),
             diagnostics = diagnostics,
+            intervals = decodeIntervals(obj.optJSONArray("intervals")),
         )
+    }
+
+    private fun decodeIntervals(array: JSONArray?): List<Int?> {
+        if (array == null || array.length() == 0) return emptyList()
+        val out = ArrayList<Int?>(array.length())
+        for (i in 0 until array.length()) {
+            if (array.isNull(i)) {
+                out.add(null)
+            } else {
+                val raw = array.optInt(i, -1)
+                out.add(raw.takeIf { it > 0 })
+            }
+        }
+        return out
+    }
+
+    private fun decodeEffects(
+        array: JSONArray?,
+        fallbackPrompts: List<String>,
+        fallbackCopies: List<String>,
+    ): List<GenuiHostEffect> {
+        if (array == null || array.length() == 0) {
+            if (fallbackPrompts.isEmpty() && fallbackCopies.isEmpty()) return emptyList()
+            val synthetic = ArrayList<GenuiHostEffect>(fallbackPrompts.size + fallbackCopies.size)
+            for (p in fallbackPrompts) synthetic.add(GenuiHostEffect.SendPrompt(p))
+            for (c in fallbackCopies) synthetic.add(GenuiHostEffect.Copy(c))
+            return synthetic
+        }
+        val out = ArrayList<GenuiHostEffect>(array.length())
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            when (item.optString("type")) {
+                "sendPrompt" -> out.add(GenuiHostEffect.SendPrompt(item.optString("prompt", "")))
+                "fillPrompt" -> out.add(GenuiHostEffect.FillPrompt(item.optString("text", "")))
+                "copy" -> out.add(GenuiHostEffect.Copy(item.optString("text", "")))
+                "openFile" -> out.add(
+                    GenuiHostEffect.OpenFile(
+                        path = item.optString("path", ""),
+                        line = if (item.has("line") && !item.isNull("line")) item.optInt("line") else null,
+                        endLine = if (item.has("endLine") && !item.isNull("endLine")) item.optInt("endLine") else null,
+                    ),
+                )
+                "openSession" -> out.add(GenuiHostEffect.OpenSession(item.optString("target", "")))
+                "openToday" -> out.add(
+                    GenuiHostEffect.OpenToday(
+                        target = if (item.has("target") && !item.isNull("target")) item.optString("target") else null,
+                        date = if (item.has("date") && !item.isNull("date")) item.optString("date") else null,
+                        focus = if (item.has("focus") && !item.isNull("focus")) item.optString("focus") else null,
+                        userId = if (item.has("userId") && !item.isNull("userId")) item.optString("userId") else null,
+                    ),
+                )
+                "downloadText" -> out.add(
+                    GenuiHostEffect.DownloadText(
+                        filename = item.optString("filename", ""),
+                        content = item.optString("content", ""),
+                    ),
+                )
+                "toast" -> out.add(
+                    GenuiHostEffect.Toast(
+                        message = item.optString("message", ""),
+                        tone = GenuiToastTone.parse(
+                            if (item.has("tone") && !item.isNull("tone")) item.optString("tone") else null,
+                        ),
+                    ),
+                )
+            }
+        }
+        return out
     }
 
     private fun decodeStringList(array: JSONArray?): List<String> {
@@ -420,7 +523,7 @@ internal object GenuiCatalog {
         "Slider",
     )
 
-    val inlineLeafTags: Set<String> = setOf("Icon", "Badge")
+    val inlineLeafTags: Set<String> = setOf("Icon", "Badge", "Progress")
 
     const val MOCK_ROOT = "Mock"
     val mockChildren: Set<String> = setOf("Mock:Col", "Mock:Row", "Mock:Box", "Mock:Cell", "Mock:Lines")

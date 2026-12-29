@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -58,6 +59,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
@@ -71,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lody.android.chat.clipboardTextTooLarge
 import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodyMonoFontFamily
 import app.lody.android.designsystem.LodyRadius
@@ -121,9 +124,13 @@ internal fun parseGenuiOptions(props: Map<String, GenuiValue>): List<GenuiChoice
     }
 }
 
-internal fun copyTextToClipboard(context: Context, text: String) {
-    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    manager.setPrimaryClip(ClipData.newPlainText("GenUI", text))
+internal fun copyTextToClipboard(context: Context, text: String): Boolean {
+    if (clipboardTextTooLarge(text)) return false
+    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+    return runCatching {
+        manager.setPrimaryClip(ClipData.newPlainText("GenUI", text))
+        true
+    }.getOrDefault(false)
 }
 
 @Composable
@@ -710,67 +717,143 @@ internal fun GenuiTableView(
     val shape = RoundedCornerShape(LodyRadius.md)
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shape)
                 .background(colors.bgRaised)
-                .border(1.dp, colors.borderSubtle, shape)
-                .horizontalScroll(rememberScrollState()),
+                .border(1.dp, colors.borderSubtle, shape),
         ) {
+            val viewportWidthPx = constraints.maxWidth
             val orderedRows = rows.filter { it.header } + rows.filter { !it.header }
-            orderedRows.forEachIndexed { rIdx, row ->
-                if (rIdx > 0) {
-                    HorizontalDivider(thickness = 1.dp, color = colors.borderSubtle)
-                }
-                val rowBg = when {
-                    row.header -> colors.textPrimary.copy(alpha = 0.04f)
-                    row.selected -> colors.accentSubtle
-                    else -> Color.Transparent
-                }
-                val clickableMod = if (!row.header && row.onClick != null) {
-                    Modifier.clickable(role = Role.Button) {
-                        onInvoke(row.onClick, emptyList())
-                    }
-                } else {
-                    Modifier
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(rowBg)
-                        .then(clickableMod),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    for (cIdx in 0 until colCount) {
-                        val cell = row.cells.getOrNull(cIdx)
-                        val isHeaderCell = row.header || cell?.header == true
-                        Box(
-                            modifier = Modifier
-                                .widthIn(min = 84.dp, max = 220.dp)
-                                .padding(horizontal = padH, vertical = padV),
-                            contentAlignment = cell?.align ?: Alignment.CenterStart,
-                        ) {
-                            if (cell != null) {
-                                val textOnly = cell.children.none { it is GenuiRenderedNode.Element }
-                                if (textOnly) {
-                                    Text(
-                                        text = cell.children.joinToString("") { it.plainText },
-                                        style = if (isHeaderCell) {
-                                            type.footnote.copy(fontWeight = FontWeight.SemiBold)
-                                        } else {
-                                            type.footnote
-                                        },
-                                        color = if (isHeaderCell) colors.textSecondary else colors.textPrimary,
+            Box(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                Layout(
+                    content = {
+                        orderedRows.forEachIndexed { rIdx, row ->
+                            val rowBg = when {
+                                row.header -> colors.textPrimary.copy(alpha = 0.04f)
+                                row.selected -> colors.accentSubtle
+                                else -> Color.Transparent
+                            }
+                            val clickableMod = if (!row.header && row.onClick != null) {
+                                Modifier.clickable(role = Role.Button) {
+                                    onInvoke(row.onClick, emptyList())
+                                }
+                            } else {
+                                Modifier
+                            }
+                            // Background + divider strip per row (measured to exact full table width).
+                            Box(
+                                modifier = Modifier
+                                    .background(rowBg)
+                                    .then(clickableMod),
+                            ) {
+                                if (rIdx > 0) {
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = colors.borderSubtle,
+                                        modifier = Modifier.align(Alignment.TopCenter),
                                     )
-                                } else {
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        for (child in cell.children) {
-                                            GenuiNodeView(child, onInvoke)
+                                }
+                            }
+                            for (cIdx in 0 until colCount) {
+                                val cell = row.cells.getOrNull(cIdx)
+                                val isHeaderCell = row.header || cell?.header == true
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = padH, vertical = padV),
+                                    contentAlignment = cell?.align ?: Alignment.CenterStart,
+                                ) {
+                                    if (cell != null) {
+                                        val textOnly = cell.children.none { it is GenuiRenderedNode.Element }
+                                        if (textOnly) {
+                                            Text(
+                                                text = cell.children.joinToString("") { it.plainText },
+                                                style = if (isHeaderCell) {
+                                                    type.footnote.copy(fontWeight = FontWeight.SemiBold)
+                                                } else {
+                                                    type.footnote
+                                                },
+                                                color = if (isHeaderCell) colors.textSecondary else colors.textPrimary,
+                                            )
+                                        } else {
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                for (child in cell.children) {
+                                                    GenuiNodeView(child, onInvoke)
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
+                        }
+                    },
+                ) { measurables, tableConstraints ->
+                    val minColPx = 76.dp.roundToPx()
+                    val maxColPx = 220.dp.roundToPx()
+                    val rowCount = orderedRows.size
+                    val stride = colCount + 1
+                    val colWidths = IntArray(colCount) { minColPx }
+                    for (r in 0 until rowCount) {
+                        val rowBase = r * stride
+                        for (c in 0 until colCount) {
+                            val intrinsic = runCatching {
+                                measurables[rowBase + 1 + c].maxIntrinsicWidth(Int.MAX_VALUE)
+                            }.getOrDefault(minColPx)
+                            colWidths[c] = max(colWidths[c], intrinsic.coerceIn(minColPx, maxColPx))
+                        }
+                    }
+                    var totalW = colWidths.sum()
+                    if (viewportWidthPx > 0 && totalW < viewportWidthPx) {
+                        val extra = viewportWidthPx - totalW
+                        val perCol = extra / colCount
+                        var rem = extra % colCount
+                        for (c in 0 until colCount) {
+                            colWidths[c] += perCol + if (rem > 0) { rem--; 1 } else 0
+                        }
+                        totalW = viewportWidthPx
+                    }
+
+                    val cellPlaceables = ArrayList<List<androidx.compose.ui.layout.Placeable>>(rowCount)
+                    val bgPlaceables = ArrayList<androidx.compose.ui.layout.Placeable>(rowCount)
+                    val rowHeights = IntArray(rowCount)
+                    for (r in 0 until rowCount) {
+                        val rowBase = r * stride
+                        val measuredCells = ArrayList<androidx.compose.ui.layout.Placeable>(colCount)
+                        var rowH = 0
+                        for (c in 0 until colCount) {
+                            val p = measurables[rowBase + 1 + c].measure(
+                                androidx.compose.ui.unit.Constraints(
+                                    minWidth = colWidths[c],
+                                    maxWidth = colWidths[c],
+                                    minHeight = 0,
+                                    maxHeight = tableConstraints.maxHeight,
+                                ),
+                            )
+                            measuredCells.add(p)
+                            rowH = max(rowH, p.height)
+                        }
+                        rowHeights[r] = rowH
+                        cellPlaceables.add(measuredCells)
+                        bgPlaceables.add(
+                            measurables[rowBase].measure(
+                                androidx.compose.ui.unit.Constraints.fixed(totalW, rowH),
+                            ),
+                        )
+                    }
+                    val totalH = rowHeights.sum()
+                    layout(totalW, totalH) {
+                        var y = 0
+                        for (r in 0 until rowCount) {
+                            val rowH = rowHeights[r]
+                            bgPlaceables[r].placeRelative(0, y)
+                            var x = 0
+                            for (c in 0 until colCount) {
+                                val p = cellPlaceables[r][c]
+                                p.placeRelative(x, y + max(0, (rowH - p.height) / 2))
+                                x += colWidths[c]
+                            }
+                            y += rowH
                         }
                     }
                 }

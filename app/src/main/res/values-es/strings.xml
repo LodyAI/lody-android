@@ -2719,4 +2719,19 @@
 
     <string name="e2ee_history_audit_mismatch">Error de coincidencia en la verificación. El historial del servidor no coincide con el estado verificado de este dispositivo.</string>
     <string name="e2ee_history_audit_network_failed">No se pudo conectar con el servidor para verificar el historial. Comprueba tu conexión e inténtalo de nuevo.</string>
+    <string name="genui_error">No se pudo renderizar este bloque.</string>
+    <string name="genui_copy_failed">No se pudo copiar</string>
+    <string name="genui_download_too_large">El contenido de la descarga supera el límite de tamaño</string>
+    <string name="genui_html_title">HTML interactivo</string>
+    <string name="genui_html_reset">Restablecer</string>
+    <string name="genui_html_expand">Expandir</string>
+    <string name="genui_html_collapse">Contraer</string>
+    <string name="genui_html_source">Código</string>
+    <string name="genui_html_preview">Vista previa</string>
+    <string name="genui_html_streaming_title">Generando HTML interactivo…</string>
+    <string name="genui_html_streaming_hint">%1$d líneas recibidas — se montará al finalizar.</string>
+    <string name="genui_html_paused_title">En pausa para ahorrar memoria</string>
+    <string name="genui_html_paused_hint">Reanuda para volver a montar este lienzo interactivo.</string>
+    <string name="genui_html_resume">Reanudar</string>
+    <string name="genui_html_opt_in_title">HTML interactivo en sandbox</string>
 </resources>

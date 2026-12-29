@@ -902,6 +902,9 @@ class HomeActivity : ComponentActivity() {
                                         closingConversationId = currentId,
                                     )
                                 },
+                                onOpenTodayTarget = { currentId, target ->
+                                    openToday(target, closingConversationId = currentId)
+                                },
                                 onOpenSessionLink = { currentId, link ->
                                     if (draftTab?.id == currentId) draftTab = null
                                     app.pendingSessionLinks.value = link
@@ -967,6 +970,7 @@ class HomeActivity : ComponentActivity() {
                                             { app.today.appendSessionToLocalToday(chatScope, id) }
                                         } else null,
                                         onOpenToday = { env.onOpenToday(id, env.user.id) },
+                                        onOpenTodayTarget = { env.onOpenTodayTarget(id, it) },
                                         onOpenSessionLink = { env.onOpenSessionLink(id, it) },
                                         leadingAction = args.leadingAction,
                                         horizontalInsetsSides = args.horizontalSides,
@@ -1639,6 +1643,7 @@ private class ConversationHostEnv(
     val onUpdateDraftTab: (CatalogSession) -> Unit,
     val onSubmitDraftTab: (RuntimeScope, app.lody.android.runtime.CreateRequest) -> Unit,
     val onOpenToday: (String, String) -> Unit,
+    val onOpenTodayTarget: (String, TodayExternalTarget) -> Unit,
     val onOpenSessionLink: (String, SessionAppLink) -> Unit,
     val e2eeState: E2eeWorkspaceState?,
     val onE2eeUnlockRecovery: () -> Unit,

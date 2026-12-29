@@ -11,17 +11,23 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -33,6 +39,7 @@ import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -48,10 +55,33 @@ import kotlin.math.tan
 @Composable
 internal fun GenuiSvgView(
     node: GenuiRenderedNode.Element,
+    onInvoke: GenuiInvokeHandler = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val labelInk = LodyTheme.colors.textPrimary
     val spec = remember(node) { parseSvgSpec(node) }
+    val hitRegions = remember(node) { collectSvgHitRegions(node) }
+    val onPointerDown = node.props.genuiFunction("onPointerDown")
+    val onPointerMove = node.props.genuiFunction("onPointerMove")
+    val onPointerUp = node.props.genuiFunction("onPointerUp")
+    val hasPointerHandlers = onPointerDown != null || onPointerMove != null || onPointerUp != null
+    val hasInteraction = hasPointerHandlers || hitRegions.isNotEmpty()
+    val latestInvoke by rememberUpdatedState(onInvoke)
+    val latestPointerDown by rememberUpdatedState(onPointerDown)
+    val latestPointerMove by rememberUpdatedState(onPointerMove)
+    val latestPointerUp by rememberUpdatedState(onPointerUp)
+    val latestHitRegions by rememberUpdatedState(hitRegions)
+
+    val projection = remember(spec) {
+        SvgViewportProjection(
+            viewBoxX = spec.viewBoxX,
+            viewBoxY = spec.viewBoxY,
+            viewBoxWidth = spec.viewBoxWidth,
+            viewBoxHeight = spec.viewBoxHeight,
+            preserveAspectRatioNone = spec.preserveAspectRatioNone,
+            leftAligned = spec.explicitWidth != null,
+        )
+    }
     val ratio = (spec.aspectWidth / spec.aspectHeight).coerceIn(0.05f, 20f)
     val a11yModifier = if (!spec.ariaLabel.isNullOrBlank()) {
         Modifier.semantics {
@@ -66,17 +96,88 @@ internal fun GenuiSvgView(
     } else {
         Modifier.fillMaxWidth().aspectRatio(ratio)
     }
+    val pointerModifier = if (hasInteraction) {
+        Modifier.pointerInput(projection, hasPointerHandlers) {
+            val touchSlop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val w = size.width.toFloat()
+                val h = size.height.toFloat()
+                val startPos = down.position
+                var lastPos = startPos
+                var dragged = false
+                val downProjected = projection.project(startPos.x, startPos.y, w, h)
+                if (downProjected != null && latestPointerDown != null) {
+                    down.consume()
+                    latestPointerDown?.let { ref ->
+                        latestInvoke(ref, listOf(svgPointerEventArg(downProjected.first, downProjected.second, pressed = true)))
+                    }
+                }
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull() ?: break
+                    lastPos = change.position
+                    val moved = hypot((lastPos.x - startPos.x).toDouble(), (lastPos.y - startPos.y).toDouble())
+                    if (moved > touchSlop) dragged = true
+                    if (!change.pressed) {
+                        val upProjected = projection.project(lastPos.x, lastPos.y, w, h)
+                        if (upProjected != null) {
+                            latestPointerUp?.let { ref ->
+                                change.consume()
+                                latestInvoke(ref, listOf(svgPointerEventArg(upProjected.first, upProjected.second, pressed = false)))
+                            }
+                            if (!dragged && latestHitRegions.isNotEmpty()) {
+                                val hit = hitTestSvgRegions(latestHitRegions, upProjected.first, upProjected.second)
+                                if (hit != null) {
+                                    change.consume()
+                                    latestInvoke(hit, emptyList())
+                                }
+                            }
+                        }
+                        break
+                    }
+                    if (change.positionChanged() && latestPointerMove != null) {
+                        change.consume()
+                        val moveProjected = projection.project(lastPos.x, lastPos.y, w, h)
+                        if (moveProjected != null) {
+                            latestPointerMove?.let { ref ->
+                                latestInvoke(ref, listOf(svgPointerEventArg(moveProjected.first, moveProjected.second, pressed = true)))
+                            }
+                        }
+                    } else if (hasPointerHandlers && dragged) {
+                        change.consume()
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
 
     Canvas(
         modifier = modifier
             .then(sizeModifier)
             .clipToBounds()
+            .then(pointerModifier)
             .then(a11yModifier),
     ) {
         if (size.width <= 0f || size.height <= 0f || spec.viewBoxWidth <= 0f || spec.viewBoxHeight <= 0f) return@Canvas
-        val scale = min(size.width / spec.viewBoxWidth, size.height / spec.viewBoxHeight)
-        val offsetX = if (spec.explicitWidth != null) 0f else (size.width - spec.viewBoxWidth * scale) / 2f
-        val offsetY = (size.height - spec.viewBoxHeight * scale) / 2f
+        val scaleX = if (spec.preserveAspectRatioNone) {
+            size.width / spec.viewBoxWidth
+        } else {
+            min(size.width / spec.viewBoxWidth, size.height / spec.viewBoxHeight)
+        }
+        val scaleY = if (spec.preserveAspectRatioNone) {
+            size.height / spec.viewBoxHeight
+        } else {
+            scaleX
+        }
+        val offsetX = when {
+            spec.preserveAspectRatioNone -> 0f
+            spec.explicitWidth != null -> 0f
+            else -> (size.width - spec.viewBoxWidth * scaleX) / 2f
+        }
+        val offsetY = if (spec.preserveAspectRatioNone) 0f else (size.height - spec.viewBoxHeight * scaleY) / 2f
         val currentColorArgb = labelInk.toArgb()
 
         drawIntoCanvas { composeCanvas ->
@@ -84,7 +185,7 @@ internal fun GenuiSvgView(
             val saved = canvas.save()
             try {
                 canvas.translate(offsetX, offsetY)
-                canvas.scale(scale, scale)
+                canvas.scale(scaleX, scaleY)
                 canvas.translate(-spec.viewBoxX, -spec.viewBoxY)
                 val rootPaint = resolveSvgPaint(spec.rootProps, SvgPaint())
                 val defs = collectSvgDefs(node)
@@ -107,6 +208,7 @@ private data class SvgSpec(
     val explicitHeight: Float?,
     val aspectWidth: Float,
     val aspectHeight: Float,
+    val preserveAspectRatioNone: Boolean,
     val ariaLabel: String?,
     val rootProps: Map<String, GenuiValue>,
 )
@@ -144,6 +246,7 @@ private fun parseSvgSpec(node: GenuiRenderedNode.Element): SvgSpec {
     }
     val aspectW = if (explicitWidth != null && explicitHeight != null) explicitWidth else vw
     val aspectH = if (explicitWidth != null && explicitHeight != null) explicitHeight else vh
+    val par = (svgAttr(props, "preserveAspectRatio") ?: svgAttr(props, "preserve-aspect-ratio"))?.trim()
     return SvgSpec(
         viewBoxX = vx,
         viewBoxY = vy,
@@ -153,6 +256,7 @@ private fun parseSvgSpec(node: GenuiRenderedNode.Element): SvgSpec {
         explicitHeight = explicitHeight,
         aspectWidth = max(1f, aspectW),
         aspectHeight = max(1f, aspectH),
+        preserveAspectRatioNone = par.equals("none", ignoreCase = true),
         ariaLabel = svgAttr(props, "aria-label"),
         rootProps = props,
     )

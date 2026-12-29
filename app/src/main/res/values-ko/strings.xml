@@ -2643,4 +2643,19 @@
 
     <string name="e2ee_history_audit_mismatch">원장 검증이 일치하지 않습니다. 서버 기록이 이 기기의 검증된 상태와 다릅니다.</string>
     <string name="e2ee_history_audit_network_failed">기록을 검증하기 위해 서버에 연결할 수 없습니다. 연결을 확인하고 다시 시도하세요.</string>
+    <string name="genui_error">이 블록을 렌더링할 수 없습니다.</string>
+    <string name="genui_copy_failed">복사할 수 없습니다</string>
+    <string name="genui_download_too_large">다운로드 내용이 크기 제한을 초과했습니다</string>
+    <string name="genui_html_title">대화형 HTML</string>
+    <string name="genui_html_reset">초기화</string>
+    <string name="genui_html_expand">펼치기</string>
+    <string name="genui_html_collapse">접기</string>
+    <string name="genui_html_source">소스</string>
+    <string name="genui_html_preview">미리보기</string>
+    <string name="genui_html_streaming_title">대화형 HTML 생성 중…</string>
+    <string name="genui_html_streaming_hint">%1$d줄 수신됨 — 완료되면 마운트됩니다.</string>
+    <string name="genui_html_paused_title">메모리 절약을 위해 일시 중지됨</string>
+    <string name="genui_html_paused_hint">재개하면 이 대화형 캔버스를 다시 마운트합니다.</string>
+    <string name="genui_html_resume">재개</string>
+    <string name="genui_html_opt_in_title">샌드박스 대화형 HTML</string>
 </resources>

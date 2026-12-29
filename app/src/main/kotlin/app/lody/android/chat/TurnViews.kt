@@ -311,6 +311,12 @@ private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondar
             if (parsedBlocks[i].genuiFence != null) out[i] = ordinal++
         }
     }
+    val genuiHtmlOrdinals = IntArray(parsedBlocks.size) { -1 }.also { out ->
+        var ordinal = 0
+        for (i in parsedBlocks.indices) {
+            if (parsedBlocks[i].genuiHtmlFence != null) out[i] = ordinal++
+        }
+    }
     if (quotable && !markdown.streaming && parsedBlocks.size > 1) {
         val runKey = "$key#0"
         item(key = runKey, contentType = "markdown-run") {
@@ -354,6 +360,7 @@ private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondar
                                 Modifier
                             }
                             val genuiOrd = genuiOrdinals[index]
+                            val genuiHtmlOrd = genuiHtmlOrdinals[index]
                             MarkdownBlock(
                                 parsed,
                                 Modifier
@@ -363,7 +370,11 @@ private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondar
                                     .background(blockHighlightTint, RoundedCornerShape(LodyRadius.sm)),
                                 secondary = secondary,
                                 findBlockKey = blockKey,
-                                genuiSurfaceId = if (genuiOrd >= 0) "$key#genui.$genuiOrd" else null,
+                                genuiSurfaceId = when {
+                                    genuiOrd >= 0 -> "$key#genui.$genuiOrd"
+                                    genuiHtmlOrd >= 0 -> "$key#genui-html.$genuiHtmlOrd"
+                                    else -> null
+                                },
                                 genuiStreaming = false,
                             )
                         }
@@ -399,8 +410,17 @@ private fun LazyListScope.prose(key: String, markdown: MarkdownBlocks?, secondar
                 .padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)
                 .background(highlightTint, RoundedCornerShape(LodyRadius.sm))
             val genuiOrd = genuiOrdinals[index]
-            val genuiSurfaceId = if (genuiOrd >= 0) "$key#genui.$genuiOrd" else null
-            val genuiStreaming = markdown.streaming && (parsed.isStreamingTail || parsed.genuiFence?.closed == false)
+            val genuiHtmlOrd = genuiHtmlOrdinals[index]
+            val genuiSurfaceId = when {
+                genuiOrd >= 0 -> "$key#genui.$genuiOrd"
+                genuiHtmlOrd >= 0 -> "$key#genui-html.$genuiHtmlOrd"
+                else -> null
+            }
+            val genuiStreaming = markdown.streaming && (
+                parsed.isStreamingTail ||
+                    parsed.genuiFence?.closed == false ||
+                    parsed.genuiHtmlFence?.closed == false
+                )
             val rowBody: @Composable () -> Unit = {
                 if (quotable) QuotableSelection(modifier) {
                     MarkdownBlock(

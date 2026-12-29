@@ -2703,4 +2703,20 @@
 
     <string name="e2ee_history_audit_mismatch">Ledger verification mismatch. The server history did not match this device’s verified state.</string>
     <string name="e2ee_history_audit_network_failed">Could not reach the server to verify history. Check your connection and retry.</string>
+
+    <string name="genui_error">This block could not be rendered.</string>
+    <string name="genui_copy_failed">Unable to copy</string>
+    <string name="genui_download_too_large">Download content exceeds size limit</string>
+    <string name="genui_html_title">Interactive HTML</string>
+    <string name="genui_html_reset">Reset</string>
+    <string name="genui_html_expand">Expand</string>
+    <string name="genui_html_collapse">Collapse</string>
+    <string name="genui_html_source">Source</string>
+    <string name="genui_html_preview">Preview</string>
+    <string name="genui_html_streaming_title">Generating interactive HTML…</string>
+    <string name="genui_html_streaming_hint">%1$d lines received — mounts when complete.</string>
+    <string name="genui_html_paused_title">Paused to save memory</string>
+    <string name="genui_html_paused_hint">Resume to re-mount this interactive canvas.</string>
+    <string name="genui_html_resume">Resume</string>
+    <string name="genui_html_opt_in_title">Sandboxed interactive HTML</string>
 </resources>

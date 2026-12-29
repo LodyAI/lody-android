@@ -117,6 +117,35 @@ internal class GenuiBridge(private val loadScript: () -> String) : Closeable {
         }
     }
 
+    /**
+     * Evaluates one registered `useInterval` callback outside event context (`lody.*` stays
+     * blocked) and re-renders [surfaceId] in the same round-trip when state or diagnostics change.
+     */
+    suspend fun tickInterval(
+        surfaceId: String,
+        source: String,
+        streaming: Boolean,
+        generation: Int,
+        index: Int,
+    ): GenuiTickResult {
+        val js = engine() ?: return GenuiTickResult(changed = false, tree = null)
+        return try {
+            val raw = js.evaluate<String>(
+                "lodyGenui.tickInterval(${JSONObject.quote(surfaceId)}, $generation, $index)",
+                "genui-tick.js",
+            )
+            val result = GenuiWireCodec.decodeTick(raw)
+            result.tree?.let { tree ->
+                surfaces.put(surfaceId, CachedSurface(source, streaming, tree))
+            }
+            result
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            GenuiTickResult(changed = false, tree = null)
+        }
+    }
+
     suspend fun renderable(source: String): Boolean {
         if (source.isBlank() || source.toByteArray(Charsets.UTF_8).size > GenuiCatalog.MAX_SOURCE_BYTES) return false
         renderableCache.get(source)?.let { return it }
