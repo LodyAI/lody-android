@@ -287,6 +287,8 @@ export function registerLifecycle(ctx: RuntimeContext) {
         ctx.cancelLocalProjectBrowsers?.();
         state.workspaceReplica = undefined;
         state.pinSections = { sections: [], loaded: false };
+        state.bots = [];
+        state.botAvatarRows = {};
       }
       ctx.e2ee?.onScopeChange(workspaceId, userId, nextMode, genesisHash);
       state.workspace = workspaceId;

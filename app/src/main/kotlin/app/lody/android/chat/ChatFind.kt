@@ -628,7 +628,8 @@ internal object ChatFind {
                     }
                     scanBlocks(entry, layout.visible)
                 }
-                is ChatEntry.Operations, is ChatEntry.SettledCard, is ChatEntry.SettledNotice -> Unit
+                is ChatEntry.BotBubble -> scanProse(entry.id, entry.markdown, quotable = false)
+                is ChatEntry.Operations, is ChatEntry.SettledCard, is ChatEntry.SettledNotice, is ChatEntry.BotCard, is ChatEntry.BotNotice -> Unit
             }
         }
 

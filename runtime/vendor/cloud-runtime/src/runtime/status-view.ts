@@ -1,6 +1,7 @@
 import type { Flock } from '@loro-dev/flock-wasm/base64';
 import type { StreamsClient } from '@loro-dev/streams-client';
 import type { Catalog, Session } from '../models/catalog.ts';
+import { isBotSession } from '../protocol/catalog.ts';
 import type {
   CatalogStatusView,
   PinSection,
@@ -133,7 +134,7 @@ export function statusViewParentOf(
   return resolveStatusViewParentRowId(
     session,
     lookup,
-    (record) => !isTab(record) && !record.archived,
+    (record) => !isTab(record) && !record.archived && !isBotSession(record),
   );
 }
 const createdMs = (session: Session) => {
@@ -187,7 +188,9 @@ function buildStatusViewShared(sources: StatusViewSources) {
     }
   };
   const listed = new Map(
-    catalog.sessions.filter((s) => !isTab(s)).map((s) => [s.id, s]),
+    catalog.sessions
+      .filter((s) => !isTab(s) && !isBotSession(s))
+      .map((s) => [s.id, s]),
   );
   const openerOf = (session: Session) =>
     session.archived

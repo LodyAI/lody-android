@@ -314,6 +314,8 @@ fun ChatListScreen(
     scope: app.lody.android.runtime.RuntimeScope? = null,
     /** Opens a conversation by id (a schedule's last run). */
     onOpenSession: (String) -> Unit = {},
+    /** Opens a Bot row from the Home Bots section (or notices when no teammate session exists yet). */
+    onOpenBot: ((HomeBotRow) -> Unit)? = null,
     /** Today daily outline notes service; null disables the Today canvas. */
     todayService: app.lody.android.today.TodayService? = null,
     /** Marks a conversation read or unread from Today's session mention sheet. */
@@ -673,9 +675,32 @@ fun ChatListScreen(
             )
         }.orEmpty()
     }
+    val homeBots = remember(listSnapshot, state.userId, archived, activeMachineFilter, activeOwnerFilter) {
+        if (archived) HomeBotsSection()
+        else HomeBotsModel.build(
+            snapshot = listSnapshot,
+            currentUserId = state.userId,
+            machineIds = activeMachineFilter,
+            ownerIds = activeOwnerFilter,
+        )
+    }
+    val searchBots = remember(effectiveSnapshot, state.userId, searching, archived, query) {
+        if (!searching || archived) HomeBotsSection()
+        else HomeBotsModel.search(effectiveSnapshot, state.userId, query)
+    }
+    val noBotSessionYet = stringResource(R.string.home_bot_no_session_yet)
+    val openBot: (HomeBotRow) -> Unit = { bot ->
+        if (onOpenBot != null) {
+            onOpenBot(bot)
+        } else {
+            val sid = bot.sessionId
+            if (!sid.isNullOrBlank()) onOpenSession(sid)
+            else notice(noBotSessionYet)
+        }
+    }
     // An empty Chats page has no LazyColumn to emit scroll samples, so expand the bar here.
-    LaunchedEffect(tab, searching, sections.isEmpty()) {
-        if (tab == HomeTab.Chats && !searching && sections.isEmpty()) {
+    LaunchedEffect(tab, searching, sections.isEmpty(), homeBots.isEmpty) {
+        if (tab == HomeTab.Chats && !searching && sections.isEmpty() && homeBots.isEmpty) {
             barScroll.expand()
             barCollapsed = false
         }
@@ -746,7 +771,7 @@ fun ChatListScreen(
     val inOnboardingTab = tab == HomeTab.Chats && !searching && !archived
     // A plaintext workspace has the first-run guide, because its computers register themselves.
     val encryptedGuide = selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE &&
-        effectiveSnapshot?.let { it.machineIds.isEmpty() && it.sessions.isEmpty() } == true
+        effectiveSnapshot?.let { it.machineIds.isEmpty() && it.sessions.isEmpty() && it.bots.isEmpty() } == true
     val showOnboarding = inOnboardingTab && (encryptedGuide || firstRunGuide != null)
     val todayAddedText = stringResource(R.string.today_added_toast)
     val todayOpenAction = stringResource(R.string.today_open_action)
@@ -1128,6 +1153,8 @@ fun ChatListScreen(
                 ChatListModel.searchTimeline(if (archived && tab == HomeTab.Chats) archivedTimeline else openTimeline, query).map { HomeSection("bucket-${it.bucket}", HomeSection.Header.Bucket(it.bucket), it.chats) },
                 details, padding, empty = stringResource(R.string.home_search_empty, query.trim()).takeIf { query.isNotBlank() },
                 pinsLabels = false, onOpenChat = onOpenChat,
+                bots = searchBots,
+                onOpenBot = openBot,
                 onSetArchived = setArchived,
                 onRename = openRenameDialog.takeIf { !(archived && tab == HomeTab.Chats) },
                 onAddToToday = addToTodayAction.takeIf { !(archived && tab == HomeTab.Chats) },
@@ -1153,6 +1180,8 @@ fun ChatListScreen(
                 owners = state.members.takeIf { it.isNotEmpty() },
                 settledExpanded = settledExpanded,
                 onToggleSettled = { settledExpanded = !settledExpanded },
+                bots = homeBots,
+                onOpenBot = openBot,
                 onOpenChat = onOpenChat,
                 onSetArchived = setArchived,
                 onRename = openRenameDialog.takeIf { !archived },
@@ -2238,9 +2267,11 @@ internal fun HomeList(
     status: StatusListControls? = null,
     peekSession: ((String) -> kotlinx.coroutines.flow.Flow<app.lody.android.runtime.SessionSnapshot?>)? = null,
     selectedSessionId: String? = null,
+    bots: HomeBotsSection = HomeBotsSection(),
+    onOpenBot: (HomeBotRow) -> Unit = {},
     onOpenChat: (ChatItem) -> Unit,
 ) {
-    if (sections.isEmpty()) {
+    if (sections.isEmpty() && bots.isEmpty) {
         // The empty page still sits under the floating chrome; mark it or the bar tones flat.
         Box(Modifier.fillMaxSize().lodyBackdropSource(LocalLodyBackdrop.current)) { EmptyText(empty.orEmpty(), padding) }
         return
@@ -2248,6 +2279,8 @@ internal fun HomeList(
     val now = rememberNow()
     // Resolved here: LazyListScope builders are not composable.
     val titles = sections.associate { it.id to it.header.title() }
+    val myBotsTitle = stringResource(R.string.home_bots_my)
+    val teamBotsTitle = stringResource(R.string.home_bots_team)
     val showLess = stringResource(R.string.home_group_show_less)
     val focusDrop = stringResource(R.string.status_focus_drop)
     val hiddenLabels = sections.filter { it.hiddenCount > 0 }.associate { it.id to pluralStringResource(R.plurals.status_section_hidden, it.hiddenCount, it.hiddenCount) }
@@ -2327,9 +2360,13 @@ internal fun HomeList(
         if (listState.isScrollInProgress && openSwipeId != null) openSwipeId = null
     }
     val sectionOrder = shown.mapNotNull { (it.header as? HomeSection.Header.Pinned)?.sectionId }
+    val myBotsCollapsed = pinsLabels && HomeBotsModel.MY_BOTS_COLLAPSE_KEY in collapsedGroups
+    val teamBotsCollapsed = pinsLabels && HomeBotsModel.TEAM_BOTS_COLLAPSE_KEY in collapsedGroups
+    val botItemOffset = homeBotsItemCount(bots, myBotsCollapsed, teamBotsCollapsed)
     // Keep the sticky slot below the app bar; content padding alone scrolls away.
     ProjectIndexList(shown, titles, listState, projectIndex, padding.calculateBottomPadding(),
         Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()), settledExpanded = settledExpanded,
+        leadingItemOffset = botItemOffset,
         onJump = onProjectIndexJump) {
         LazyColumn(
             Modifier.fillMaxSize().lodyVerticalScrollbar(
@@ -2344,6 +2381,20 @@ internal fun HomeList(
                 bottom = padding.calculateBottomPadding(),
             ),
         ) {
+            homeBotsItems(
+                bots = bots,
+                myBotsTitle = myBotsTitle,
+                teamBotsTitle = teamBotsTitle,
+                collapsible = pinsLabels,
+                myBotsCollapsed = myBotsCollapsed,
+                teamBotsCollapsed = teamBotsCollapsed,
+                onToggleMyBots = { toggleGroup(HomeBotsModel.MY_BOTS_COLLAPSE_KEY) },
+                onToggleTeamBots = { toggleGroup(HomeBotsModel.TEAM_BOTS_COLLAPSE_KEY) },
+                now = now,
+                owners = owners,
+                selectedSessionId = selectedSessionId,
+                onOpenBot = onOpenBot,
+            )
             var open: HomeSection? = null
             fun trailer(section: HomeSection) {
                 if (section.folds) item(key = "${section.id}/more") {
@@ -2370,7 +2421,7 @@ internal fun HomeList(
                                 menu = status?.takeIf { reorder && it.manageSections && section.header is HomeSection.Header.Pinned }?.let { controls ->
                                     { close -> SectionMenu(section, sectionOrder, controls, close) }
                                 },
-                                first = index == 0,
+                                first = index == 0 && botItemOffset == 0,
                                 modifier = headerModifier,
                             )
                         }
@@ -3312,6 +3363,14 @@ private fun ChatRow(
                 Spacer(Modifier.width(if (nested) TreeLevel else TreeRootGutter))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(LodySpacing.xxs)) {
                     Row(Modifier.onSizeChanged { titleHeight = it.height.toFloat() }, verticalAlignment = Alignment.CenterVertically) {
+                        if (chat.isLodyAgent) {
+                            AgentMark(
+                                cliType = chat.cliType,
+                                agentType = chat.agentType,
+                                tint = if (LocalArchivedPage.current) colors.textTertiary else colors.iconSecondary,
+                                modifier = Modifier.padding(end = LodySpacing.xs).size(LodyIconSize.sm),
+                            )
+                        }
                         Text(
                             chat.title,
                             style = when {

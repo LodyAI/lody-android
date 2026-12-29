@@ -154,7 +154,18 @@ internal object SessionPreviewTail {
                                         items += PreviewTailItem.Activity("${message.id}:${item.id}", label, isError = item.state == "failed")
                                     }
                                 }
-                                is TurnItem.Compaction, is TurnItem.Checklist, is TurnItem.Proposal -> Unit
+                                is TurnItem.BotMessage -> {
+                                    val preview = item.body.trim().ifEmpty { item.card?.title?.trim().orEmpty() }
+                                    if (preview.isNotEmpty()) {
+                                        items += PreviewTailItem.Assistant("${message.id}:${item.id}", preview)
+                                    }
+                                }
+                                is TurnItem.Compaction,
+                                is TurnItem.Checklist,
+                                is TurnItem.Proposal,
+                                is TurnItem.BotReaction,
+                                is TurnItem.BotStatus,
+                                is TurnItem.BotNotice -> Unit
                             }
                         }
                     } else {

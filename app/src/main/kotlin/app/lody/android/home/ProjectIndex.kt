@@ -41,9 +41,13 @@ import kotlin.math.roundToInt
  * Indices refer to the rendered list: a section's header, its visible family roots, an empty
  * Focus's drop hint, and the "Show all" or hidden-count rows the section ends with.
  */
-internal fun projectIndexTargets(sections: List<HomeSection>, settledExpanded: Boolean = false): List<Int> {
+internal fun projectIndexTargets(
+    sections: List<HomeSection>,
+    settledExpanded: Boolean = false,
+    leadingItemOffset: Int = 0,
+): List<Int> {
     val targets = mutableListOf<Int>()
-    var index = 0
+    var index = leadingItemOffset
     var open: HomeSection? = null
     for (slot in StatusMoves.slots(sections, settledExpanded)) {
         if (slot is ListSlot.Header) {
@@ -107,6 +111,7 @@ internal fun ProjectIndexList(
     bottom: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
     settledExpanded: Boolean = false,
+    leadingItemOffset: Int = 0,
     /** Called immediately before the index scrolls the list to a section. */
     onJump: (() -> Unit)? = null,
     content: @Composable () -> Unit,
@@ -125,7 +130,9 @@ internal fun ProjectIndexList(
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var foreground by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
-    val targets = remember(sections, settledExpanded) { projectIndexTargets(sections, settledExpanded) }
+    val targets = remember(sections, settledExpanded, leadingItemOffset) {
+        projectIndexTargets(sections, settledExpanded, leadingItemOffset)
+    }
     val identities = sections.map { it.id }
     var visibility by remember(identities) { mutableStateOf(ProjectIndexVisibility()) }
     var interaction by remember(identities) { mutableIntStateOf(0) }

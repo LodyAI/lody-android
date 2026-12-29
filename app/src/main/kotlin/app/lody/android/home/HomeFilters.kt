@@ -49,7 +49,7 @@ object HomeFilterModel {
         if (snapshot == null) return emptyList()
         val sessionCounts = mutableMapOf<String, Int>()
         for (session in snapshot.sessions) {
-            if (session.archived != archived || ChatListModel.isTab(session)) continue
+            if (session.archived != archived || ChatListModel.isTab(session) || ChatListModel.isBot(session)) continue
             if (session.machineId.isBlank()) continue
             sessionCounts[session.machineId] = (sessionCounts[session.machineId] ?: 0) + 1
         }
@@ -123,7 +123,7 @@ object HomeFilterModel {
         } else {
             val known = snapshot.machineIds.filterTo(mutableSetOf()) { it.isNotBlank() }
             for (session in snapshot.sessions) {
-                if (!session.archived && !ChatListModel.isTab(session) && session.machineId.isNotBlank()) {
+                if (!session.archived && !ChatListModel.isTab(session) && !ChatListModel.isBot(session) && session.machineId.isNotBlank()) {
                     known += session.machineId
                 }
             }
@@ -160,7 +160,7 @@ object HomeFilterModel {
         val sessionCounts = mutableMapOf<String, Int>()
         if (snapshot != null) {
             for (session in snapshot.sessions) {
-                if (session.archived != archived || ChatListModel.isTab(session)) continue
+                if (session.archived != archived || ChatListModel.isTab(session) || ChatListModel.isBot(session)) continue
                 val uid = session.userId?.takeIf { it.isNotBlank() } ?: continue
                 sessionCounts[uid] = (sessionCounts[uid] ?: 0) + 1
             }

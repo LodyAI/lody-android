@@ -6,6 +6,11 @@ import type {
   Project,
   Session,
   SessionAutoDelivery,
+  SessionBotContextKind,
+  SessionBotMarker,
+  WorkspaceBot,
+  WorkspaceBotKind,
+  WorkspaceBotVisibility,
 } from '../models/catalog.ts';
 
 export type {
@@ -13,6 +18,11 @@ export type {
   Project,
   Session,
   SessionAutoDelivery,
+  SessionBotContextKind,
+  SessionBotMarker,
+  WorkspaceBot,
+  WorkspaceBotKind,
+  WorkspaceBotVisibility,
 } from '../models/catalog.ts';
 
 /** A connected repository can host its first session without a catalog entry. */
@@ -165,6 +175,173 @@ const positiveInt = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isInteger(value) && value > 0
     ? value
     : undefined;
+const BOT_CONTEXT_KINDS = new Set<SessionBotContextKind>([
+  'chat',
+  'trigger',
+  'collab_request',
+  'channel',
+]);
+const BOT_NAME_MAX_CHARS = 120;
+const BOT_DESCRIPTION_MAX_CHARS = 280;
+const BOT_AVATAR_REV_MAX_CHARS = 64;
+const BOT_AVATAR_URL_MAX_CHARS = 24_000;
+const BOT_PENDING_DECISION_TITLE_MAX_CHARS = 80;
+
+const boundedText = (value: unknown, maxChars: number): string | undefined => {
+  const trimmed = text(value).trim();
+  if (!trimmed) return undefined;
+  return trimmed.length <= maxChars ? trimmed : trimmed.slice(0, maxChars);
+};
+
+const sessionBotMarkerOf = (value: unknown): SessionBotMarker | undefined => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const raw = object(value);
+  if (raw.version !== 1) return;
+  const botId = text(raw.botId).trim() || undefined;
+  const rawKind = text(raw.contextKind).trim() as SessionBotContextKind;
+  const contextKind =
+    rawKind && rawKind !== 'chat' && BOT_CONTEXT_KINDS.has(rawKind)
+      ? rawKind
+      : undefined;
+  const contextKey = text(raw.contextKey).trim() || undefined;
+  const rawPendingAt = stamp(raw.pendingDecisionAt);
+  const pendingDecisionAt =
+    rawPendingAt !== undefined && rawPendingAt > 0 ? rawPendingAt : undefined;
+  const pendingDecisionTitle = pendingDecisionAt
+    ? boundedText(
+        raw.pendingDecisionTitle,
+        BOT_PENDING_DECISION_TITLE_MAX_CHARS,
+      )
+    : undefined;
+  return {
+    version: 1,
+    ...(botId ? { botId } : {}),
+    ...(contextKind ? { contextKind } : {}),
+    ...(contextKey ? { contextKey } : {}),
+    ...(pendingDecisionAt !== undefined ? { pendingDecisionAt } : {}),
+    ...(pendingDecisionTitle ? { pendingDecisionTitle } : {}),
+  };
+};
+
+export const isBotSession = (
+  session: Pick<Session, 'bot'> | null | undefined,
+): boolean => session?.bot?.version === 1;
+
+export const isBotBackgroundContextSession = (
+  session: Pick<Session, 'bot'> | null | undefined,
+): boolean =>
+  isBotSession(session) &&
+  session?.bot?.contextKind !== undefined &&
+  session.bot.contextKind !== 'chat';
+
+function verifyWorkspaceBotOwnership(
+  bot: Pick<WorkspaceBot, 'id' | 'kind' | 'ownerUserId'>,
+  workspaceId?: string,
+): boolean {
+  const id = bot.id.trim();
+  if (id.startsWith('bot:primary:')) {
+    if (bot.kind !== 'primary') return false;
+    const rest = id.slice('bot:primary:'.length);
+    const sep = rest.indexOf(':');
+    if (sep <= 0 || sep >= rest.length - 1) return false;
+    const idWorkspace = rest.slice(0, sep).trim();
+    const idOwner = rest.slice(sep + 1).trim();
+    if (!idWorkspace || !idOwner || idOwner !== bot.ownerUserId) return false;
+    if (workspaceId && idWorkspace !== workspaceId.trim()) return false;
+    return true;
+  }
+  if (id.startsWith('bot:specialist:')) {
+    if (bot.kind !== 'specialist') return false;
+    const rest = id.slice('bot:specialist:'.length);
+    const sep = rest.lastIndexOf(':');
+    if (sep <= 0 || sep >= rest.length - 1) return false;
+    const idOwner = rest.slice(0, sep).trim();
+    const nonce = rest.slice(sep + 1).trim();
+    return Boolean(idOwner && nonce && idOwner === bot.ownerUserId);
+  }
+  return false;
+}
+
+/** Valid `['bot', id]` rows from `{workspace}:wf:workspace`. */
+export function workspaceBotRows(
+  rows: readonly Row[],
+  workspaceId?: string,
+): WorkspaceBot[] {
+  const bots: WorkspaceBot[] = [];
+  for (const row of rows) {
+    if (row.key.length !== 2 || row.key[0] !== 'bot') continue;
+    const keyId = text(row.key[1]).trim();
+    const raw = object(row.value);
+    if (!keyId || raw.v !== 1) continue;
+    const id = text(raw.id).trim();
+    if (!id || id !== keyId) continue;
+    const kind =
+      raw.kind === 'primary' || raw.kind === 'specialist'
+        ? (raw.kind as WorkspaceBotKind)
+        : undefined;
+    const ownerUserId = text(raw.ownerUserId).trim();
+    const activeSessionId = text(raw.activeSessionId).trim();
+    const machineId = text(raw.machineId).trim();
+    if (!kind || !ownerUserId || !activeSessionId || !machineId) continue;
+    if (!verifyWorkspaceBotOwnership({ id, kind, ownerUserId }, workspaceId))
+      continue;
+    const visibility: WorkspaceBotVisibility =
+      raw.visibility === 'workspace' ? 'workspace' : 'private';
+    const name = boundedText(raw.name, BOT_NAME_MAX_CHARS) ?? 'Lody';
+    const description = boundedText(raw.description, BOT_DESCRIPTION_MAX_CHARS);
+    const isArchived = raw.isArchived === true;
+    const avatarRev = isArchived
+      ? undefined
+      : boundedText(raw.avatarRev, BOT_AVATAR_REV_MAX_CHARS);
+    const agentConfigId = text(raw.agentConfigId).trim() || undefined;
+    const createdAt = stamp(raw.createdAt) ?? 0;
+    const updatedAt = stamp(raw.updatedAt) ?? createdAt;
+    const revision = positiveInt(raw.revision) ?? 1;
+    bots.push({
+      id,
+      kind,
+      ownerUserId,
+      visibility,
+      name,
+      ...(description ? { description } : {}),
+      ...(avatarRev ? { avatarRev } : {}),
+      activeSessionId,
+      machineId,
+      ...(agentConfigId ? { agentConfigId } : {}),
+      ...(isArchived ? { isArchived: true } : {}),
+      createdAt,
+      updatedAt,
+      revision,
+    });
+  }
+  return bots.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export type BotAvatarEntry = { rev: string; dataUrl: string };
+
+/** Valid `['avatar', botId]` rows from lazy `{workspace}:ba`. */
+export function botAvatarRows(
+  rows: readonly Row[],
+): Record<string, BotAvatarEntry> {
+  const out: Record<string, BotAvatarEntry> = {};
+  for (const row of rows) {
+    if (row.key.length !== 2 || row.key[0] !== 'avatar') continue;
+    const botId = text(row.key[1]).trim();
+    const raw = object(row.value);
+    if (!botId) continue;
+    const rev = boundedText(raw.rev, BOT_AVATAR_REV_MAX_CHARS);
+    const dataUrl = text(raw.dataUrl).trim();
+    if (
+      !rev ||
+      !dataUrl.startsWith('data:image/') ||
+      dataUrl.length > BOT_AVATAR_URL_MAX_CHARS
+    )
+      continue;
+    out[botId] = { rev, dataUrl };
+  }
+  return out;
+}
+
 const autoDeliveryOf = (value: unknown): SessionAutoDelivery | undefined => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
   const raw = object(value);
@@ -350,6 +527,7 @@ export function projectRows(
     const links = pullRequestLinks(value, pullRequests);
     const projectRun = runId ? projectRunOf(run, pullRequests) : undefined;
     const autoDelivery = autoDeliveryOf(value.autoDelivery);
+    const bot = sessionBotMarkerOf(value.bot);
     sessions.push({
       lastModel: modelOf(value.lastModel),
       contextWindowUsage: contextWindowOf(value.contextWindowUsage),
@@ -358,8 +536,10 @@ export function projectRows(
       resume: text(value.acpSessionId),
       id: text(value.id) || id.slice(8),
       openedBySessionId: text(value.openedBySessionId).trim() || undefined,
+      openedByBotId: text(value.openedByBotId).trim() || undefined,
       openedByRootSessionId:
         text(value.openedByRootSessionId).trim() || undefined,
+      ...(bot ? { bot } : {}),
       ...nullableField(
         'parentConversationId',
         value.parentConversationId,

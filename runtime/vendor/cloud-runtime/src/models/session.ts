@@ -14,6 +14,44 @@ export type SessionSettledSourceMeta = {
   sessionId: string;
   title?: string;
 };
+export type MessageAuthorKind = 'human' | 'agent' | 'external' | 'system';
+
+export type BotReplySummary = {
+  targetKind: 'user_turn' | 'bot_bubble';
+  turnId: string;
+  bubbleId?: string;
+  threadRootId: string;
+  author: 'user' | 'bot';
+  previewText: string;
+};
+
+export type BotActionSummary = {
+  id: string;
+  label: string;
+  description?: string;
+  tone?: 'primary' | 'default' | 'danger';
+  icon?: string;
+  intentKind: 'client_command' | 'session_dispatch' | 'bot_prompt';
+  command?: string;
+  sessionId?: string;
+  prompt?: string;
+  mode?: 'send' | 'prefill';
+};
+
+export type BotActionResolutionSummary = {
+  status: 'executed' | 'dismissed';
+  resolvedAt: number;
+  summary?: string;
+};
+
+export type BotProactiveCardSummary = {
+  kind?: 'next_step' | 'decision' | 'review_ready' | 'handoff';
+  title: string;
+  summary?: string;
+  workItemId?: string;
+  actions: BotActionSummary[];
+};
+
 export type SystemNoticeMeta = {
   reason?: string;
   code?: string;
@@ -21,6 +59,36 @@ export type SystemNoticeMeta = {
   targets?: SessionSettledTargetMeta[];
   sourceSession?: SessionSettledSourceMeta;
   sourceTurnId?: string;
+  /** `bot_collab_request` / `bot_trigger_receipt` fields. */
+  requestId?: string;
+  receiptId?: string;
+  triggerId?: string;
+  pluginId?: string;
+  triggerTitle?: string;
+  workItemId?: string;
+  contextSessionId?: string;
+  contextTurnId?: string;
+  outcome?: 'completed' | 'needs_decision' | 'failed';
+  eventCount?: number;
+  summary?: string;
+  detailMarkdown?: string;
+  deliveryError?: string;
+  kind?: 'request' | 'notify';
+  toBotId?: string;
+  toBotName?: string;
+  toOwnerUserId?: string;
+  toOwnerName?: string;
+  direction?: 'outgoing' | 'incoming';
+  fromUserId?: string;
+  fromUserName?: string;
+  prompt?: string;
+  status?: string;
+  replyText?: string;
+  rejectionReason?: string;
+  error?: string;
+  createdAt?: number;
+  card?: BotProactiveCardSummary;
+  actionResolutions?: Record<string, BotActionResolutionSummary>;
 };
 
 export type ItemSummary =
@@ -109,6 +177,7 @@ export type EntrySummary = TurnMetadata & {
   inputRevision?: string;
   inputResult?: string;
   inputTarget?: string;
+  authorKind?: MessageAuthorKind;
   author?: AgentMessageAuthorSummary;
   executionId?: string;
   executionFinished?: boolean;

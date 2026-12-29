@@ -5,7 +5,12 @@ import { Flock } from '@loro-dev/flock-wasm/base64';
 import { StreamsClient } from '@loro-dev/streams-client';
 import { decompress } from 'fzstd';
 import type { Project } from '../models/catalog.ts';
-import { keepRepos, projectRows } from '../protocol/catalog.ts';
+import {
+  botAvatarRows,
+  keepRepos,
+  projectRows,
+  workspaceBotRows,
+} from '../protocol/catalog.ts';
 import { mergeAgentQuotas } from '../protocol/agent-usage.ts';
 import {
   type MarkDispatch,
@@ -380,7 +385,10 @@ const state: RuntimeState = {
   catchingUp: new Map(),
   workspaceReplica: undefined,
   pinSections: { sections: [], loaded: false },
+  bots: [],
+  botAvatarRows: {},
 };
+const BOT_AVATARS_STREAM = '@ba';
 const { machineReplicas, catalogs, unhealthy } = state;
 const WORKSPACE_REPO_STORAGE_COOLDOWN_MS = 60_000;
 const REPO_ERROR_GRACE_MS = 3_000;
@@ -1223,7 +1231,16 @@ function flushPublish() {
 function publishNow() {
   const meta = catalogs.get('meta');
   if (!meta) return;
-  const expected = new Set(['meta', WORKSPACE_STREAM, ...meta.machineIds]);
+  const activeBots = state.bots ?? [];
+  const needsBotAvatars = activeBots.some(
+    (bot) => !bot.isArchived && Boolean(bot.avatarRev),
+  );
+  const expected = new Set([
+    'meta',
+    WORKSPACE_STREAM,
+    ...(needsBotAvatars ? [BOT_AVATARS_STREAM] : []),
+    ...meta.machineIds,
+  ]);
   for (const [id, controller] of watchers)
     if (!expected.has(id)) {
       controller.abort();
@@ -1232,6 +1249,7 @@ function publishNow() {
       machineReplicas.delete(id);
       machineCatalogVersions.delete(id);
       unhealthy.delete(id);
+      if (id === BOT_AVATARS_STREAM) state.botAvatarRows = {};
     }
   const onlineSet =
     state.presence.state === 'live'
@@ -1246,6 +1264,8 @@ function publishNow() {
   for (const machine of orderedMachines)
     if (!watchers.has(machine)) watch(machine);
   if (!watchers.has(WORKSPACE_STREAM)) watch(WORKSPACE_STREAM);
+  if (needsBotAvatars && !watchers.has(BOT_AVATARS_STREAM))
+    watch(BOT_AVATARS_STREAM);
   refreshSessionUsage();
   const nextCreationOptionsSignature = JSON.stringify({
     workspace: state.workspace,
@@ -1308,12 +1328,22 @@ function publishNow() {
   const sources = statusSources();
   const statusView = sources && catalogStatusView(sources);
   scheduleStatusRefresh(statusView ? statusViewNextChangeAt(statusView) : null);
+  const botAvatars: Record<string, string> = {};
+  for (const bot of activeBots) {
+    if (bot.isArchived || !bot.avatarRev) continue;
+    const avatar = state.botAvatarRows?.[bot.id];
+    if (avatar && avatar.rev === bot.avatarRev) {
+      botAvatars[bot.id] = avatar.dataUrl;
+    }
+  }
   const catalogChanged = publication.publish(
     channel,
     {
       ...merged,
       pinSections: state.pinSections.sections,
       statusView: statusView ?? undefined,
+      ...(activeBots.length > 0 ? { bots: activeBots } : {}),
+      ...(Object.keys(botAvatars).length > 0 ? { botAvatars } : {}),
     },
     serverClock.offset(),
     watchers.size,
@@ -1324,13 +1354,16 @@ function publishNow() {
   }
 }
 function watch(mode: string) {
-  // The workspace settings stream only feeds pin sections: its health never
-  // gates machines, files or the catalog (`unhealthy`), and it keeps the last
-  // sections through failures.
+  // The workspace settings and lazy Bot avatar streams only feed auxiliary
+  // catalog views: their health never gates machines, files or the catalog
+  // (`unhealthy`), and they retain their last values through failures.
   const workspaceStream = mode === WORKSPACE_STREAM;
+  const botAvatarsStream = mode === '@ba';
+  const auxiliaryStream = workspaceStream || botAvatarsStream;
   const markUnhealthy = () => {
-    if (workspaceStream) {
-      if (state.workspaceReplica) state.workspaceReplica.synced = false;
+    if (auxiliaryStream) {
+      if (workspaceStream && state.workspaceReplica)
+        state.workspaceReplica.synced = false;
       return;
     }
     unhealthy.add(mode);
@@ -1350,8 +1383,9 @@ function watch(mode: string) {
     state.catchingUp.set(mode, pending);
   };
   const startCatchUp = () => {
-    if (workspaceStream) {
-      if (state.workspaceReplica) state.workspaceReplica.synced = false;
+    if (auxiliaryStream) {
+      if (workspaceStream && state.workspaceReplica)
+        state.workspaceReplica.synced = false;
       return;
     }
     unhealthy.add(mode);
@@ -1366,7 +1400,7 @@ function watch(mode: string) {
   // Track initial error-free meta and machine stream bootstraps without marking
   // unhealthy so read-only creation options and Role listings can wait briefly
   // instead of failing or reporting missing machines right after Home syncs.
-  if (!workspaceStream) trackCatchUp();
+  if (!auxiliaryStream) trackCatchUp();
   const reportError = (
     reason:
       'catalog_limit' | 'stream_closed' | 'stalled_cursor' | 'network_or_auth',
@@ -1390,7 +1424,14 @@ function watch(mode: string) {
     const streamNameFor = () => {
       if (mode === 'meta') return `${state.workspace}:meta`;
       if (workspaceStream) return `${state.workspace}:wf:workspace`;
+      if (botAvatarsStream) return `${state.workspace}:ba`;
       return `${state.workspace}:mf:${mode}`;
+    };
+    const publishBotAvatarsFlock = (flock: Flock) => {
+      state.botAvatarRows = botAvatarRows(
+        flock.scan({ prefix: ['avatar'], includeRaw: false }),
+      );
+      publish();
     };
     const publishWorkspaceFlock = (flock: Flock, client: StreamsClient) => {
       if (state.workspaceReplica?.flock !== flock)
@@ -1405,6 +1446,10 @@ function watch(mode: string) {
         ),
         loaded: true,
       };
+      state.bots = workspaceBotRows(
+        flock.scan({ prefix: ['bot'], includeRaw: false }),
+        state.workspace,
+      );
       const nextRoleSignature = JSON.stringify(
         flock
           .scan({ prefix: ['agentRole'], includeRaw: false })
@@ -1492,6 +1537,8 @@ function watch(mode: string) {
             synced: false,
           };
           state.pinSections = { sections: [], loaded: true };
+          state.bots = [];
+          state.botAvatarRows = {};
           changed = true;
         }
       } else if (
@@ -1500,6 +1547,8 @@ function watch(mode: string) {
       ) {
         state.workspaceReplica.synced = false;
         state.pinSections = { sections: [], loaded: true };
+        state.bots = [];
+        state.botAvatarRows = {};
         changed = true;
       }
       if (roleSignature !== '[]') {
@@ -1646,11 +1695,14 @@ function watch(mode: string) {
             if (workspaceStream) {
               if (stream !== `${state.workspace}:wf:workspace`) return;
               publishWorkspaceFlock(flock, client);
+            } else if (botAvatarsStream) {
+              if (stream !== `${state.workspace}:ba`) return;
+              publishBotAvatarsFlock(flock);
             } else {
               publishCatalogFlock(flock, client, incremental, force);
             }
           };
-          const applyDelayMs = mode === 'meta' || workspaceStream ? 100 : 600;
+          const applyDelayMs = mode === 'meta' || auxiliaryStream ? 100 : 600;
           const scheduleApply = () => {
             if (pendingApply || signal.aborted) return;
             pendingApply = true;
@@ -1867,6 +1919,18 @@ function watch(mode: string) {
             }
             continue;
           }
+          if (isStreamNotFoundError(error) && botAvatarsStream) {
+            if (Object.keys(state.botAvatarRows ?? {}).length > 0) {
+              state.botAvatarRows = {};
+              publish();
+            }
+            try {
+              await delay(30000, signal);
+            } catch {
+              return;
+            }
+            continue;
+          }
           if (isStreamNotFoundError(error) && mode !== 'meta') {
             handleMissingMachine();
             try {
@@ -1976,7 +2040,7 @@ function watch(mode: string) {
                 ),
               )
             : undefined);
-        if (mode !== 'meta' && !workspaceStream)
+        if (mode !== 'meta' && !auxiliaryStream)
           releaseBootstrap = await acquireCatalogBootstrap(
             signal,
             () =>
@@ -2001,6 +2065,14 @@ function watch(mode: string) {
             // first section write creates the stream (`missing`). A replica
             // that has just created it keeps its rows until a read returns them.
             handleMissingWorkspace(() => client);
+            await delay(30000, signal);
+            continue;
+          }
+          if (initial.result.code === 'not_found' && botAvatarsStream) {
+            if (Object.keys(state.botAvatarRows ?? {}).length > 0) {
+              state.botAvatarRows = {};
+              publish();
+            }
             await delay(30000, signal);
             continue;
           }
@@ -2075,6 +2147,17 @@ function watch(mode: string) {
             caughtUp = true;
             await checkpoint();
             publishWorkspaceFlock(flock, client);
+            publishedOnce = true;
+            checkedWindow = false;
+            failures = 0;
+            pages = 0;
+            size = 0;
+          } else if (upToDate && botAvatarsStream) {
+            if (stream !== `${state.workspace}:ba`)
+              throw new Error('workspace_changed');
+            caughtUp = true;
+            await checkpoint();
+            publishBotAvatarsFlock(flock);
             publishedOnce = true;
             checkedWindow = false;
             failures = 0;
@@ -2205,7 +2288,7 @@ function watch(mode: string) {
         if (mode === 'meta') state.metaReplica = undefined;
         else if (workspaceStream && reason !== 'rate_limited')
           state.workspaceReplica = undefined;
-        else if (!workspaceStream) machineReplicas.delete(mode);
+        else if (!auxiliaryStream) machineReplicas.delete(mode);
         markUnhealthy();
         endCatchUp();
         channel.emit('creationOptionsChanged', {});

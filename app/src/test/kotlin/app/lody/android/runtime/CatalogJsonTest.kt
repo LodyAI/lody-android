@@ -51,4 +51,58 @@ class CatalogJsonTest {
         assertEquals(false, legacy.has("agentRoleId"))
         assertNull(CatalogJson.session(legacy).agentRoleId)
     }
+
+    @Test fun `bot session metadata, workspace bots, and bot avatars survive cache round trip`() {
+        val chatMarker = SessionBotMarker(
+            version = 1,
+            botId = "bot:primary:ws1:u1",
+            contextKind = "chat",
+            contextKey = "main",
+            pendingDecisionAt = 1700000000000L,
+            pendingDecisionTitle = "Approve release",
+        )
+        val botSession = session().copy(bot = chatMarker, openedByBotId = "bot:specialist:u1:ops")
+        val savedSession = CatalogJson.putSession(botSession)
+        val restoredChat = CatalogJson.session(JSONObject(savedSession.toString()))
+        // Default "chat" contextKind normalizes to null while preserving all other fields.
+        assertEquals(botSession.copy(bot = chatMarker.copy(contextKind = null)), restoredChat)
+        assertEquals(true, restoredChat.isBot)
+        assertEquals(false, restoredChat.isBotBackgroundContext)
+
+        val triggerMarker = SessionBotMarker(version = 1, botId = "bot:specialist:u1:ops", contextKind = "trigger", contextKey = "tr-1")
+        val triggerSession = session().copy(bot = triggerMarker)
+        val restoredTrigger = CatalogJson.session(JSONObject(CatalogJson.putSession(triggerSession).toString()))
+        assertEquals(triggerSession, restoredTrigger)
+        assertEquals(true, restoredTrigger.isBotBackgroundContext)
+
+        val bot = WorkspaceBot(
+            id = "bot:specialist:u1:ops",
+            kind = "specialist",
+            ownerUserId = "u1",
+            visibility = "workspace",
+            name = "Ops Bot",
+            description = "Deploys releases",
+            avatarRev = "rev-1",
+            activeSessionId = "s-ops",
+            machineId = "m1",
+            agentConfigId = "cfg-1",
+            isArchived = false,
+            createdAt = 100L,
+            updatedAt = 200L,
+            revision = 3,
+        )
+        val avatars = mapOf(bot.id to "data:image/png;base64,iVBORw0KGgo=")
+        val snapshot = CatalogSnapshot(
+            revision = 1L,
+            projects = emptyList(),
+            sessions = listOf(botSession),
+            machineIds = listOf("m1"),
+            bots = listOf(bot),
+            botAvatars = avatars,
+        )
+        val meta = JSONObject(CatalogJson.putMetadata(snapshot).toString())
+        val restored = CatalogJson.snapshot(1L, meta, emptyList(), listOf(botSession))
+        assertEquals(listOf(bot), restored.bots)
+        assertEquals(avatars, restored.botAvatars)
+    }
 }

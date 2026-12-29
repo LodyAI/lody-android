@@ -49,7 +49,13 @@ class FailureActions(
 )
 
 @Composable
-internal fun SystemNoticeCards(notices: List<SystemNotice>, navigate: (String) -> Unit, modifier: Modifier = Modifier, failures: FailureActions? = null) {
+internal fun SystemNoticeCards(
+    notices: List<SystemNotice>,
+    navigate: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    failures: FailureActions? = null,
+    relatedSessions: List<app.lody.android.runtime.CatalogSession> = emptyList(),
+) {
     Column(modifier.fillMaxWidth().padding(horizontal = TranscriptMargin), verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
         notices.forEach { notice ->
             when (notice) {
@@ -106,6 +112,8 @@ internal fun SystemNoticeCards(notices: List<SystemNotice>, navigate: (String) -
                     )
                 }
                 is SystemNotice.Settled -> Unit
+                is SystemNotice.BotCollabRequest,
+                is SystemNotice.BotTriggerReceipt -> BotNoticeCardView(notice, relatedSessions, navigate)
             }
         }
     }

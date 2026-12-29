@@ -726,10 +726,10 @@ internal fun AgentListScreen(
                     val pageCanChange = state?.canChange(pageMachine, readyCloudIds) == true
                     val pageBlock = agentMachineBlock(pageMachine, readyCloudIds)
                     val pageProviders = data?.providers.orEmpty().filter {
-                        it.machineId == pageMachine.id && !(it.cliType == "builtin" && it.agentType == "sorbet")
+                        it.machineId == pageMachine.id
                     }
                     val pageSetups = data?.setups.orEmpty().filter {
-                        it.machineId == pageMachine.id && it.agentType != "sorbet"
+                        it.machineId == pageMachine.id
                     }
                     LazyColumn(
                         Modifier.fillMaxSize(),
@@ -749,7 +749,7 @@ internal fun AgentListScreen(
                             }
                         }
 
-                        // Providers Card (unreleased Lody Agent / sorbet hidden on mobile)
+                        // Providers Card
                         item(key = "providers-card") {
                             ProviderCardGroup(stringResource(R.string.settings_agent_providers)) {
                                 // The machine keeps every launch field itself; say why this device may not change them.

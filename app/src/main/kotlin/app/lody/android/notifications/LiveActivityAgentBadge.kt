@@ -89,5 +89,6 @@ private fun agentBadgeDrawableRes(kind: String): Int? = when (kind) {
     "minimax" -> R.drawable.lody_agent_minimax
     "cursor" -> R.drawable.lody_agent_cursor
     "gemini" -> R.drawable.lody_agent_gemini
+    "sorbet" -> R.drawable.ic_lody_agent
     else -> null
 }

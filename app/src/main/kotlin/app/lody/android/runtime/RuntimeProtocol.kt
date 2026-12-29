@@ -201,6 +201,7 @@ internal object RuntimeProtocol {
                     status = entryStatus,
                     delivered = delivered,
                     userId = (entry.opt("userId") as? String)?.takeIf { it.isNotBlank() },
+                    authorKind = (entry.opt("authorKind") as? String)?.takeIf { it.isNotBlank() },
                     author = entry.optJSONObject("author")?.let(::parseMessageAuthor),
                     startedAt = (entry.opt("startedAt") as? Number)?.toLong(),
                     endedAt = endedAt,
@@ -699,6 +700,60 @@ internal object RuntimeProtocol {
                     encryption = app.lody.android.e2ee.E2eeAttachmentManifest.fromJson(file.optJSONObject("encryption")),
                 )
             }
+            "bot_message" -> {
+                val messageId = (item.opt("id") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: id
+                val body = item.optString("body")
+                val images = item.optJSONArray("images")?.objects().orEmpty().mapNotNull(::turnImage)
+                val files = item.optJSONArray("files")?.objects().orEmpty().mapIndexedNotNull { index, file ->
+                    val fileId = file.optString("id")
+                    if (fileId.isBlank()) return@mapIndexedNotNull null
+                    TurnItem.File(
+                        id = "$id:file:$index",
+                        fileName = file.optString("fileName").ifBlank { "file" },
+                        mimeType = (file.opt("mimeType") as? String)?.takeIf { it.isNotBlank() },
+                        sizeBytes = (file.opt("sizeBytes") as? Number)?.toLong()?.takeIf { it >= 0 },
+                        fileId = fileId,
+                        storageSessionId = (file.opt("storageSessionId") as? String)?.takeIf { it.isNotBlank() },
+                        transport = (file.opt("transport") as? String)?.takeIf { it.isNotBlank() },
+                        encryption = app.lody.android.e2ee.E2eeAttachmentManifest.fromJson(file.optJSONObject("encryption")),
+                    )
+                }
+                val replyTo = item.optJSONObject("replyTo")?.let(::parseBotReply)
+                val linkedSessionIds = item.optJSONArray("linkedSessionIds")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { (arr.opt(it) as? String)?.trim()?.takeIf(String::isNotEmpty) }
+                }.orEmpty()
+                val card = item.optJSONObject("card")?.let(::parseBotCard)
+                val resolutions = parseBotActionResolutions(item.optJSONObject("actionResolutions"))
+                val createdAt = (item.opt("createdAt") as? Number)?.toLong()?.takeIf { it > 0L }
+                TurnItem.BotMessage(
+                    id = id,
+                    messageId = messageId,
+                    body = body,
+                    images = images,
+                    files = files,
+                    replyTo = replyTo,
+                    linkedSessionIds = linkedSessionIds,
+                    card = card,
+                    actionResolutions = resolutions,
+                    createdAt = createdAt,
+                )
+            }
+            "bot_reaction" -> {
+                val emoji = (item.opt("emoji") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+                TurnItem.BotReaction(
+                    id = id,
+                    emoji = emoji,
+                    targetTurnId = (item.opt("targetTurnId") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                    createdAt = (item.opt("createdAt") as? Number)?.toLong()?.takeIf { it > 0L },
+                )
+            }
+            "bot_status" -> {
+                TurnItem.BotStatus(
+                    id = id,
+                    status = item.optString("status").trim(),
+                    updatedAt = (item.opt("updatedAt") as? Number)?.toLong()?.takeIf { it > 0L },
+                )
+            }
             "system_notice" -> {
                 val proposal = entryId.takeIf { it.isNotEmpty() }?.let { ProposalEvents.parse(it, item) }
                 if (proposal != null) {
@@ -708,12 +763,72 @@ internal object RuntimeProtocol {
                     when (val notice = SystemNoticeEvents.parse(item)) {
                         is SystemNotice.Failure -> TurnItem.Notice(id, notice.message ?: notice.reason ?: "chat_failed", failure = true)
                         is SystemNotice.Warning -> TurnItem.Notice(id, notice.message, failure = false)
+                        is SystemNotice.BotCollabRequest, is SystemNotice.BotTriggerReceipt -> TurnItem.BotNotice(id, notice)
                         else -> null
                     }
                 }
             }
             else -> null
         }
+    }
+
+    internal fun parseBotReply(json: JSONObject): BotReplyRef? {
+        val targetKind = (json.opt("targetKind") as? String)?.takeIf { it == "user_turn" || it == "bot_bubble" } ?: return null
+        val turnId = (json.opt("turnId") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val bubbleId = if (targetKind == "bot_bubble") (json.opt("bubbleId") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null else null
+        val threadRootId = (json.opt("threadRootId") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val author = (json.opt("author") as? String)?.takeIf { it == "user" || it == "bot" } ?: return null
+        return BotReplyRef(
+            targetKind = targetKind,
+            turnId = turnId,
+            bubbleId = bubbleId,
+            threadRootId = threadRootId,
+            author = author,
+            previewText = json.optString("previewText"),
+        )
+    }
+
+    internal fun parseBotCard(json: JSONObject): BotProactiveCard? {
+        val title = (json.opt("title") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val actions = json.optJSONArray("actions")?.objects().orEmpty().mapNotNull { action ->
+            val actionId = (action.opt("id") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val label = (action.opt("label") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val intentKind = (action.opt("intentKind") as? String)?.takeIf {
+                it == "client_command" || it == "session_dispatch" || it == "bot_prompt"
+            } ?: return@mapNotNull null
+            BotActionItem(
+                id = actionId,
+                label = label,
+                description = (action.opt("description") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                tone = (action.opt("tone") as? String)?.takeIf { it == "primary" || it == "default" || it == "danger" },
+                icon = (action.opt("icon") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                intentKind = intentKind,
+                command = (action.opt("command") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                sessionId = (action.opt("sessionId") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                prompt = (action.opt("prompt") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                mode = (action.opt("mode") as? String)?.takeIf { it == "send" || it == "prefill" },
+            )
+        }
+        return BotProactiveCard(
+            kind = (json.opt("kind") as? String)?.takeIf { it in setOf("next_step", "decision", "review_ready", "handoff") },
+            title = title,
+            summary = (json.opt("summary") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+            workItemId = (json.opt("workItemId") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+            actions = actions,
+        )
+    }
+
+    internal fun parseBotActionResolutions(json: JSONObject?): Map<String, BotActionResolution> {
+        if (json == null) return emptyMap()
+        val out = LinkedHashMap<String, BotActionResolution>()
+        json.keys().forEach { key ->
+            val entry = json.optJSONObject(key) ?: return@forEach
+            val status = (entry.opt("status") as? String)?.takeIf { it == "executed" || it == "dismissed" } ?: return@forEach
+            val resolvedAt = (entry.opt("resolvedAt") as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+            val summary = (entry.opt("summary") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            out[key] = BotActionResolution(status = status, resolvedAt = resolvedAt, summary = summary)
+        }
+        return out
     }
     /** A tool step's `permission` summary; options without an id or name are dropped. */
     private fun permission(json: JSONObject): ToolPermission? {

@@ -56,7 +56,6 @@ import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodySize
 import app.lody.android.home.AgentLogo
-import app.lody.android.home.AgentLogoDrawables
 import app.lody.android.home.Avatar
 import app.lody.android.runtime.MessageAuthor
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -195,6 +194,40 @@ sealed interface ChatEntry {
         /** Quote blocks in [text], each shown as its snapshot. */
         val quotes: List<app.lody.android.runtime.MessageQuoteBlock> = emptyList(),
         val guideDelivery: String? = null,
+        /** Emoji reaction attached by a Bot (explicit `bot_reaction` or implicit dispatch `🫡`). */
+        val reactionEmoji: String? = null,
+    ) : ChatEntry
+
+    /** User-facing Bot bubble projected from a `bot_message` item. */
+    data class BotBubble(
+        override val id: String,
+        val messageId: String,
+        val body: String,
+        val markdown: MarkdownBlocks,
+        val images: List<app.lody.android.runtime.TurnImage> = emptyList(),
+        val files: List<TurnItem.File> = emptyList(),
+        val replyTo: app.lody.android.runtime.BotReplyRef? = null,
+        val replyPreview: String? = null,
+        val linkedSessionIds: List<String> = emptyList(),
+        val time: String = "",
+        val showAvatar: Boolean = true,
+        val botName: String = "",
+        val botAvatarDataUrl: String? = null,
+    ) : ChatEntry
+
+    /** Proactive action card projected from a `bot_message` item's `card` field. */
+    data class BotCard(
+        override val id: String,
+        val messageId: String,
+        val card: app.lody.android.runtime.BotProactiveCard,
+        val resolutions: Map<String, app.lody.android.runtime.BotActionResolution> = emptyMap(),
+        val time: String = "",
+    ) : ChatEntry
+
+    /** Bot collaboration request or trigger receipt projected inside an assistant turn. */
+    data class BotNotice(
+        override val id: String,
+        val notice: app.lody.android.runtime.SystemNotice,
     ) : ChatEntry
     /**
      * An agent turn laid out like web's: prose, thought / tool groups, and for a finished turn
@@ -387,6 +420,10 @@ fun ChatTranscript(
     onBlankTap: (() -> Unit)? = null,
     /** Optional in-conversation full-text search controller (iOS `LodyChatView+Find`). */
     findController: ChatFindController? = null,
+    /** Sends a Bot proactive card's `bot_prompt` action text in the active Bot chat. */
+    onBotCardPrompt: ((String) -> Unit)? = null,
+    /** Notifies the user when a Bot proactive card action is only available on Desktop. */
+    onBotCardDesktopOnly: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val freezeMarginPx = with(density) { TranscriptStreamDeferral.FREEZE_MARGIN_DP.dp.roundToPx() }
@@ -1052,7 +1089,7 @@ fun ChatTranscript(
                         displayedEntries, open, toggle, details, openTasks, openFiles, actions, currentSessionId,
                         relatedSessions, navigateSession, onForgetPending, onRetryPending, retryablePendingIds, recoveringPendingIds, meId, decideProposal,
                         inspectProposal, openSchedule, proposalReads, failureActions, respondPermission, codexPlanDecision, shareSelection, liveStatusLabel,
-                        quotableEnabled, onPlainTap, onQuoteClick,
+                        quotableEnabled, onPlainTap, onQuoteClick, onBotCardPrompt, onBotCardDesktopOnly,
                     )
                     if ((liveStatusLabel != null || pendingReplyStartMs != null) && displayedEntries.isNotEmpty() && displayedEntries.none { it is ChatEntry.Assistant && it.working }) {
                         item(key = "session#live-status", contentType = "live") {
@@ -1219,6 +1256,8 @@ private fun KeyRecorder.transcriptRows(
     quotableEnabled: Boolean,
     onPlainTap: (() -> Unit)? = null,
     onQuoteClick: (String, String) -> Unit = { _, _ -> },
+    onBotCardPrompt: ((String) -> Unit)? = null,
+    onBotCardDesktopOnly: (() -> Unit)? = null,
 ) {
         entries.forEach { entry ->
             activeStreamingEntryId = (entry as? ChatEntry.Assistant)?.takeIf { it.working }?.id
@@ -1237,7 +1276,13 @@ private fun KeyRecorder.transcriptRows(
                             ProposalCards(entry.proposals, meId, decideProposal, Modifier.padding(bottom = LodySpacing.md), inspectProposal, openSchedule, proposalReads)
                         }
                         if (entry.notices.isNotEmpty()) item(key = "${entry.id}#notices", contentType = "notices") {
-                            SystemNoticeCards(entry.notices, navigateSession, Modifier.padding(top = LodySpacing.sm, bottom = LodySpacing.md), failureActions)
+                            SystemNoticeCards(
+                                entry.notices,
+                                navigateSession,
+                                Modifier.padding(top = LodySpacing.sm, bottom = LodySpacing.md),
+                                failureActions,
+                                relatedSessions = relatedSessions,
+                            )
                         }
                     }
                     is ChatEntry.SettledCard -> item(key = entry.id, contentType = "settledCard") {
@@ -1263,6 +1308,30 @@ private fun KeyRecorder.transcriptRows(
                             navigateSession = navigateSession,
                             onPlainTap = onPlainTap,
                             onQuoteClick = onQuoteClick,
+                        )
+                    }
+                    is ChatEntry.BotBubble -> item(key = entry.id, contentType = "bot-bubble") {
+                        BotBubbleRow(
+                            entry = entry,
+                            relatedSessions = relatedSessions,
+                            navigateSession = navigateSession,
+                            onPlainTap = onPlainTap,
+                        )
+                    }
+                    is ChatEntry.BotCard -> item(key = entry.id, contentType = "bot-card") {
+                        BotProactiveCardView(
+                            entry = entry,
+                            onPromptAction = onBotCardPrompt,
+                            onOpenSession = navigateSession,
+                            onDesktopOnlyAction = { onBotCardDesktopOnly?.invoke() },
+                        )
+                    }
+                    is ChatEntry.BotNotice -> item(key = entry.id, contentType = "bot-notice") {
+                        BotNoticeCardView(
+                            notice = entry.notice,
+                            relatedSessions = relatedSessions,
+                            navigateSession = navigateSession,
+                            modifier = Modifier.padding(horizontal = TranscriptMargin, vertical = LodySpacing.xs),
                         )
                     }
                     is ChatEntry.Assistant -> {
@@ -1717,6 +1786,9 @@ internal fun UserTurn(
                         modifier = Modifier.padding(end = LodySpacing.xs),
                     )
                 }
+                entry.reactionEmoji?.takeIf { it.isNotBlank() }?.let { emoji ->
+                    BotReactionBadge(emoji = emoji, modifier = Modifier.padding(end = LodySpacing.xs))
+                }
             }
             // Beside the bubble's top: past the header line and the gap under it.
             if (agentAuthor != null) {
@@ -1773,12 +1845,24 @@ private fun AgentAuthorAvatar(
         ) {
             when (visual) {
                 is AgentAuthorVisual.Emoji -> Text(visual.emoji, fontSize = 18.sp)
-                is AgentAuthorVisual.Logo -> Icon(
-                    painterResource(AgentLogoDrawables.getValue(visual.name)),
-                    contentDescription = null,
-                    tint = colors.iconPrimary,
-                    modifier = Modifier.size(LodyIconSize.md),
-                )
+                is AgentAuthorVisual.Logo -> {
+                    val resId = AgentLogo.drawableRes(visual.name)
+                    if (resId != null) {
+                        Icon(
+                            painterResource(resId),
+                            contentDescription = null,
+                            tint = colors.iconPrimary,
+                            modifier = Modifier.size(LodyIconSize.md),
+                        )
+                    } else {
+                        Icon(
+                            LodyIcons.Agent,
+                            contentDescription = null,
+                            tint = colors.iconPrimary,
+                            modifier = Modifier.size(LodyIconSize.md),
+                        )
+                    }
+                }
                 AgentAuthorVisual.Terminal -> Icon(
                     LodyIcons.Terminal,
                     contentDescription = null,

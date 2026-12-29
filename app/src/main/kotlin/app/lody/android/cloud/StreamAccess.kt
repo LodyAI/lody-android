@@ -73,6 +73,8 @@ internal class StreamAccess(val workspaceId: String, gateway: String, rawShardHo
             stream.matches(Regex("$workspace:mf:$id")) -> read || method == "POST"
             // Agent Roles: the workspace Flock is read, created when missing and appended by Role edits.
             stream == "$workspaceId:wf:workspace" -> read || method in setOf("PUT", "POST")
+            // Bot custom avatars: lazy read-only Flock (`{workspace}:ba`).
+            stream == "$workspaceId:ba" -> read
             // Prompt shortcuts: workspace-scoped index Flock and body docs.
             stream == "$workspaceId:shortcut-index" -> read || method in setOf("PUT", "POST")
             stream.matches(Regex("$workspace:shortcut:[^:/]{1,600}")) -> read || method in setOf("PUT", "POST")

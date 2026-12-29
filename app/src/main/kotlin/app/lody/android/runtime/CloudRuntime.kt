@@ -618,6 +618,44 @@ data class SessionAutomationReply(
     val status: Int? = null,
 )
 
+/** Slim Workspace Meta link (`SessionMeta.bot`) binding a session to its first-class Bot. */
+data class SessionBotMarker(
+    val version: Int = 1,
+    val botId: String? = null,
+    /** Execution role: null/"chat", "trigger", "collab_request", or "channel". */
+    val contextKind: String? = null,
+    val contextKey: String? = null,
+    val pendingDecisionAt: Long? = null,
+    val pendingDecisionTitle: String? = null,
+) {
+    val isBackgroundContext: Boolean
+        get() = contextKind != null && contextKind != "chat"
+}
+
+/** First-class Bot entity from Workspace Flock (`['bot', botId]`). */
+data class WorkspaceBot(
+    val id: String,
+    /** `"primary"` or `"specialist"`. */
+    val kind: String,
+    val ownerUserId: String,
+    /** `"private"` or `"workspace"`. */
+    val visibility: String,
+    val name: String,
+    val description: String? = null,
+    val avatarRev: String? = null,
+    val activeSessionId: String,
+    val machineId: String,
+    val agentConfigId: String? = null,
+    val isArchived: Boolean = false,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+    val revision: Int = 1,
+) {
+    val isPrimary: Boolean get() = kind == "primary"
+    val isSpecialist: Boolean get() = kind == "specialist"
+    val isShared: Boolean get() = visibility == "workspace"
+}
+
 /** Required identity / state fields first; the rest are optional display fields (times in epoch ms). */
 data class CatalogSession(
     val id: String, val machineId: String, val projectId: String, val title: String, val status: String, val archived: Boolean, val pinned: Boolean, val createdAt: String,
@@ -631,9 +669,12 @@ data class CatalogSession(
     val userId: String? = null,
     /** Opened-by relations (Home nests a chat under the one that opened it) and Tab containment. */
     val openedBySessionId: String? = null,
+    val openedByBotId: String? = null,
     val openedByRootSessionId: String? = null,
     val parentSessionId: String? = null,
     val childSessionPlacement: String? = null,
+    /** Bot conversation marker (`SessionMeta.bot`), present on Bot-owned conversations. */
+    val bot: SessionBotMarker? = null,
     /** The assistant the session runs, needed to send a turn. */
     val cliType: String? = null,
     val agentType: String? = null,
@@ -682,6 +723,8 @@ data class CatalogSession(
     // Derived once per immutable row, including copies. Not part of the wire format or equality.
     val activityAt: Long? = listOfNotNull(lastMessageAt, lastRunningSeen, awaitingUserSince).maxOrNull()
         ?: runCatching { java.time.Instant.parse(createdAt).toEpochMilli() }.getOrNull()
+    val isBot: Boolean get() = bot?.version == 1
+    val isBotBackgroundContext: Boolean get() = isBot && bot?.isBackgroundContext == true
 }
 /** One repository or folder of a Project group conversation, in placement order (iOS `SessionProjectMember`). */
 data class CatalogProjectMember(
@@ -727,6 +770,10 @@ data class CatalogSnapshot(
     val pinSections: List<PinSection> = emptyList(),
     /** Computer id to owner user id (`svc_ws_<workspaceId>` for shared workspace Cloud Machines). */
     val machineOwners: Map<String, String> = emptyMap(),
+    /** First-class Bots from Workspace Flock (`['bot', botId]`). */
+    val bots: List<WorkspaceBot> = emptyList(),
+    /** Resolved Bot custom avatar data URLs (`{workspaceId}:ba`) matching active `avatarRev`. */
+    val botAvatars: Map<String, String> = emptyMap(),
 )
 /**
  * One transcript turn. [timestamp] is ISO-8601; [status] is upstream's (`seen` once the agent
@@ -790,6 +837,8 @@ data class SessionMessage(
     val status: String = "",
     val delivered: Boolean = false,
     val userId: String? = null,
+    /** Sender author kind (`human`, `agent`, `external`, `system`) when present on the history turn. */
+    val authorKind: String? = null,
     val author: MessageAuthor? = null,
     val startedAt: Long? = null,
     val endedAt: Long? = null,
@@ -828,6 +877,46 @@ data class TurnImage(
 ) {
     val isEncrypted: Boolean get() = encryption != null
 }
+
+/** Reply anchor inside a Bot conversation (`bot_message.replyTo`). */
+data class BotReplyRef(
+    val targetKind: String,
+    val turnId: String,
+    val bubbleId: String? = null,
+    val threadRootId: String,
+    val author: String,
+    val previewText: String,
+)
+
+/** Action button on a Bot proactive card (`bot_message.card.actions`). */
+data class BotActionItem(
+    val id: String,
+    val label: String,
+    val description: String? = null,
+    val tone: String? = null,
+    val icon: String? = null,
+    val intentKind: String,
+    val command: String? = null,
+    val sessionId: String? = null,
+    val prompt: String? = null,
+    val mode: String? = null,
+)
+
+/** Persisted resolution state of a Bot proactive card action. */
+data class BotActionResolution(
+    val status: String,
+    val resolvedAt: Long = 0L,
+    val summary: String? = null,
+)
+
+/** Structured proactive action/decision card attached to a Bot bubble or trigger receipt. */
+data class BotProactiveCard(
+    val kind: String? = null,
+    val title: String,
+    val summary: String? = null,
+    val workItemId: String? = null,
+    val actions: List<BotActionItem> = emptyList(),
+)
 
 sealed interface TurnItem {
     val id: String
@@ -893,6 +982,44 @@ sealed interface TurnItem {
     data class Notice(override val id: String, val text: String, val failure: Boolean) : TurnItem
     /** An Agent's Role, schedule or schedule edit proposal carried on an assistant entry; never folded. */
     data class Proposal(override val id: String, val proposal: ProposalCard) : TurnItem
+    /** Explicit Bot bubble / card item in a Bot conversation (`bot_message`). */
+    data class BotMessage(
+        override val id: String,
+        val messageId: String,
+        val body: String,
+        val images: List<TurnImage> = emptyList(),
+        val files: List<TurnItem.File> = emptyList(),
+        val replyTo: BotReplyRef? = null,
+        val linkedSessionIds: List<String> = emptyList(),
+        val card: BotProactiveCard? = null,
+        val actionResolutions: Map<String, BotActionResolution> = emptyMap(),
+        val createdAt: Long? = null,
+    ) : TurnItem {
+        val hasBubbleBody: Boolean
+            get() = body.isNotBlank() || images.isNotEmpty() || files.isNotEmpty()
+    }
+
+    /** Lightweight emoji reaction from a Bot onto a user turn (`bot_reaction`). */
+    data class BotReaction(
+        override val id: String,
+        val emoji: String,
+        val targetTurnId: String? = null,
+        val createdAt: Long? = null,
+    ) : TurnItem
+
+    /** Live status label emitted by a Bot while working (`bot_status`). */
+    data class BotStatus(
+        override val id: String,
+        val status: String,
+        val updatedAt: Long? = null,
+    ) : TurnItem
+
+    /** Structured Bot notice carried on an assistant turn (`bot_collab_request` / `bot_trigger_receipt`). */
+    data class BotNotice(
+        override val id: String,
+        val notice: SystemNotice,
+    ) : TurnItem
+
     /**
      * A background task or sub-agent run (web `subagent_task`). [state]: `pending` / `running` /
      * `completed` / `failed` / `cancelled` / `unknown`; [latest] its latest step while it runs;

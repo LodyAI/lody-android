@@ -70,8 +70,11 @@ data class ChatItem(
     /** Folded children per status (waiting, working, failed), for the opener's description. */
     val childCounts: Map<ChatAttention, Int> = emptyMap(),
     val ownerId: String? = null,
+    val cliType: String? = null,
+    val agentType: String? = null,
 ) {
     val unread: Boolean get() = attention == ChatAttention.Unread
+    val isLodyAgent: Boolean get() = AgentLogo.isLodyAgent(cliType, agentType)
 }
 
 /** Activity buckets, matching iOS `InboxSections.activityBucket`. */
@@ -216,7 +219,8 @@ object ChatListModel {
         ownerIds: Set<String> = emptySet(),
     ): List<HomeSection> {
         val hasExtraFilters = machineIds.isNotEmpty() || ownerIds.isNotEmpty()
-        val allSessions = all(snapshot)
+        val nonBotSnapshot = snapshot.copy(sessions = snapshot.sessions.filterNot(::isBot))
+        val allSessions = all(nonBotSnapshot)
         fun matchesFilters(session: CatalogSession): Boolean =
             (machineIds.isEmpty() || session.machineId in machineIds) &&
                 (ownerIds.isEmpty() || session.userId in ownerIds)
@@ -226,10 +230,10 @@ object ChatListModel {
         // through owner and machine filters; non-Tab conversations filter per session when filters
         // are active, while pure "My tasks" without extra filters keeps complete matching families.
         val baseScoped = if (ownerIds.isEmpty() && owner != null) {
-            val mine = snapshot.sessions.filter { it.userId == owner }.mapTo(mutableSetOf()) { it.id }
-            val included = families(snapshot, archived).filter { family -> family.any { it.id in mine } }.flatten().mapTo(mutableSetOf()) { it.id }
-            snapshot.copy(sessions = snapshot.sessions.filter { conversation(it.id, allSessions) in included })
-        } else snapshot
+            val mine = nonBotSnapshot.sessions.filter { it.userId == owner }.mapTo(mutableSetOf()) { it.id }
+            val included = families(nonBotSnapshot, archived).filter { family -> family.any { it.id in mine } }.flatten().mapTo(mutableSetOf()) { it.id }
+            nonBotSnapshot.copy(sessions = nonBotSnapshot.sessions.filter { conversation(it.id, allSessions) in included })
+        } else nonBotSnapshot
 
         val scoped = if (hasExtraFilters) {
             baseScoped.copy(sessions = baseScoped.sessions.filter { isTab(it) || matchesFilters(it) })
@@ -240,9 +244,9 @@ object ChatListModel {
             .map { HomeSection("bucket-${it.bucket}", HomeSection.Header.Bucket(it.bucket), it.chats) }
 
         // The runtime's layout owns the Pinned area in every grouping and the whole Status view.
-        val layout = snapshot.statusView?.let { if (ownerIds.isEmpty() && owner != null) it.mine else it.team }
+        val layout = nonBotSnapshot.statusView?.let { if (ownerIds.isEmpty() && owner != null) it.mine else it.team }
         if (layout != null) {
-            val items = homeItems(snapshot, today = today, zone = zone).associateBy { it.id }
+            val items = homeItems(nonBotSnapshot, today = today, zone = zone).associateBy { it.id }
             // The default section is shown only while it holds rows or hidden rows; named sections
             // stay so rows can be moved into them.
             val pinned = layout.pinned.mapNotNull { group ->
@@ -267,7 +271,7 @@ object ChatListModel {
                         settled = filterLayoutRows(layout.settled, ::matchesId),
                     )
                 } else layout
-                tiers(filteredLayout, items, pending(snapshot, layout, owner, ownerIds, machineIds, items))
+                tiers(filteredLayout, items, pending(nonBotSnapshot, layout, owner, ownerIds, machineIds, items))
             } else {
                 // Explicitly settled conversations leave their time or project group for one global
                 // Settled group at the end, in the layout's order (newest settle first).
@@ -347,7 +351,7 @@ object ChatListModel {
         val parents = parents(snapshot)
         return snapshot.sessions
             .filter {
-                !it.archived && !isTab(it) && !it.pinned && it.id !in listed && it.id !in parents &&
+                !it.archived && !isTab(it) && !isBot(it) && !it.pinned && it.id !in listed && it.id !in parents &&
                     (machineIds.isEmpty() || it.machineId in machineIds) &&
                     if (ownerIds.isNotEmpty()) it.userId in ownerIds else (owner == null || it.userId == null || it.userId == owner)
             }
@@ -512,7 +516,7 @@ object ChatListModel {
 
         for (id in scopedIds) {
             val session = allSessions[id] ?: continue
-            if (session.archived || session.isAttachedConversation || isTab(session)) continue
+            if (session.archived || session.isAttachedConversation || isTab(session) || isBot(session)) continue
             var conversationUnread = false
 
             for (tab in tabsByOwner[id].orEmpty()) {
@@ -600,7 +604,7 @@ object ChatListModel {
         fun isLiveRecent(id: String, at: Long?): Boolean =
             !archived && id in active && (at == null || at >= recentActiveCutoff)
         return snapshot.sessions
-            .filter { it.archived == archived && !isTab(it) }
+            .filter { it.archived == archived && !isTab(it) && !isBot(it) }
             .map { session ->
                 val unassigned = isChat(session.projectId)
                 val project = projects[session.projectId]?.takeUnless { isChat(it.id) }
@@ -635,6 +639,12 @@ object ChatListModel {
      * (web `sessionListAtom` drops them from the sidebar entirely; iOS `SessionRows.isTab`).
      */
     fun isTab(session: CatalogSession): Boolean = !session.parentSessionId.isNullOrEmpty()
+
+    /**
+     * A Bot session (primary, specialist, or background trigger/collab/channel context) belongs
+     * in the dedicated Bots section, never in ordinary session buckets or trees.
+     */
+    fun isBot(session: CatalogSession): Boolean = session.isBot
 
     /**
      * True while a non-archived session is actively executing or waiting on a user reply/permission.
@@ -758,7 +768,7 @@ object ChatListModel {
     fun openedTree(snapshot: CatalogSnapshot, id: String): List<CatalogSession> = openedTree(snapshot.sessions, parents(snapshot), id)
 
     fun openedTree(sessions: List<CatalogSession>, parents: Map<String, String>, id: String): List<CatalogSession> {
-        val byOpener = sessions.filter { !it.archived && !isTab(it) }.groupBy { parents[it.id] }
+        val byOpener = sessions.filter { !it.archived && !isTab(it) && !isBot(it) }.groupBy { parents[it.id] }
         val out = mutableListOf<CatalogSession>()
         val seen = mutableSetOf(id)
         var frontier = listOf(id)
@@ -793,7 +803,7 @@ object ChatListModel {
      */
     fun parentCandidates(snapshot: CatalogSnapshot, id: String): List<CatalogSession> {
         val excluded = openedTree(snapshot, id).mapTo(mutableSetOf(id)) { it.id }
-        return snapshot.sessions.filter { !it.archived && !isTab(it) && it.id !in excluded }
+        return snapshot.sessions.filter { !it.archived && !isTab(it) && !isBot(it) && it.id !in excluded }
             .sortedByDescending { activityAt(it) ?: Long.MIN_VALUE }
     }
 
@@ -862,7 +872,7 @@ object ChatListModel {
     fun groups(snapshot: CatalogSnapshot): List<ChatGroup> {
         val attention = conversationAttention(snapshot.sessions)
         val activity = conversationActivity(snapshot.sessions)
-        val visible = snapshot.sessions.filter { !it.archived && !isTab(it) }
+        val visible = snapshot.sessions.filter { !it.archived && !isTab(it) && !isBot(it) }
             .sortedByDescending { activity[it.id] ?: activityAt(it) ?: Long.MIN_VALUE }
         val (pinned, rest) = visible.partition { it.pinned }
         val groups = mutableListOf<ChatGroup>()
@@ -1002,5 +1012,7 @@ object ChatListModel {
         pinSectionId = session.pinSectionId,
         ownSnoozedUntil = session.snoozedUntil,
         ownSettled = session.settledAt != null,
+        cliType = session.cliType,
+        agentType = session.agentType,
     )
 }

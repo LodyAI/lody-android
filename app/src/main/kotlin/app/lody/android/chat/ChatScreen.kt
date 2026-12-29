@@ -145,7 +145,11 @@ data class ChatContext(
     val follows: Set<String> = emptySet(),
     /** The member cannot write the workspace (a viewer, from the live member list): no status actions. */
     val readOnly: Boolean = false,
-)
+    /** Resolved Bot identity when this conversation belongs to a Workspace Bot; null for ordinary sessions. */
+    val bot: ChatBotContext? = null,
+) {
+    val isBotConversation: Boolean get() = bot != null || session?.isBot == true
+}
 
 /** The More menu's Remote preview submenu model. */
 internal data class PreviewMenu(
@@ -265,6 +269,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     /** Optional initial full-text search query (iOS `SessionController(findQuery:)`). */
     initialFindQuery: String = "",
 ) {
+    val isBotConversation = context.isBotConversation
+    val latestBotContext by rememberUpdatedState(context.bot)
+    var botLiveStatus by remember(id, scope) { mutableStateOf<String?>(null) }
     var status by remember(id, scope) { mutableStateOf("syncing") }
     var syncOverflow by remember(id, scope) { mutableStateOf(false) }
     var liveStatus by remember(id, scope) { mutableStateOf<app.lody.android.runtime.LiveSessionStatus?>(null) }
@@ -380,7 +387,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val deferObserve = isDraftTab || (creation != null &&
         creation.phase in setOf("creating", "waiting", "sending", "failed"))
     val connectionClosedOrDraft = context.session?.isTabClosed == true || isDraftTab
-    LaunchedEffect(scope, id, deferObserve, connectionClosedOrDraft) {
+    LaunchedEffect(scope, id, deferObserve, connectionClosedOrDraft, isBotConversation) {
         if (deferObserve) return@LaunchedEffect
         val repair = QuickJsMarkdownRepair.fromAssets(appContext)
         val rendered = mutableMapOf<String, Triple<SessionMessage, Long?, ChatEntry>>()
@@ -418,8 +425,27 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 val (nextHasStreamingAssistant, nextRunningTurn) = assistantTurnFacts(snapshot.messages)
                 val paced = pacer.presentation()
                 val prewarmDark = isDarkTheme
+                val currentBotContext = latestBotContext
                 val nextEntries = withContext(Dispatchers.Default) {
                     val transcriptMessages = paced.filterNot { it.role == "user" && it.status == "queued" }
+                    if (isBotConversation) {
+                        val activeKeys = HashSet<String>(transcriptMessages.size)
+                        val projected = BotStreamModel.projectEntries(
+                            transcriptMessages = transcriptMessages,
+                            botContext = currentBotContext,
+                            formatTime = ::turnTime,
+                            parseMarkdown = { cacheKey, text ->
+                                activeKeys += cacheKey
+                                proseCache[cacheKey]?.takeIf { it.first == text && !it.second }?.third
+                                    ?: proseSessions.getOrPut(cacheKey) { StreamingMarkdownSession() }
+                                        .update(text, streaming = false, repair = repair, prewarmCodeDark = prewarmDark)
+                                        .also { proseCache[cacheKey] = Triple(text, false, it) }
+                            },
+                        )
+                        proseCache.keys.retainAll(activeKeys)
+                        proseSessions.keys.retainAll(activeKeys)
+                        projected
+                    } else {
                     // The transcript can retain an unfinished turn after a daemon crash.
                     // Preserve its Stop target, but only animate the live assistant.
                     val liveTurn = nextRunningTurn.takeIf { snapshot.liveStatus != null }
@@ -485,6 +511,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     proseCache.keys.retainAll { key -> key.substringBefore(':') in activeIds }
                     proseSessions.keys.retainAll { key -> key.substringBefore(':') in activeIds }
                     next
+                    }
                 }
                 entriesState.value = nextEntries
                 val nextEntryIds = nextEntries.mapTo(HashSet(nextEntries.size)) { it.id }
@@ -528,6 +555,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 transcriptLoaded = snapMessages.isNotEmpty()
                 hasStreamingAssistant = nextHasStreamingAssistant
                 runningTurn = nextRunningTurn
+                botLiveStatus = if (isBotConversation) BotStreamModel.resolveLiveStatus(snapMessages) else null
                 latestUserTurnId = nextLatestUser
                 lastMessageStreaming = snapMessages.lastOrNull()?.streaming
                 retryFailure = ChatFailures.retryable(snapMessages)
@@ -2049,7 +2077,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     val automationState by automationController.state.collectAsState()
     val canAutoDeliverFromBar = automationState.canAutoDeliverFromBar(automationSupported, context.readOnly)
-    val bar = session?.takeUnless { isDraftTab }?.let {
+    val bar = session?.takeUnless { isDraftTab || (isBotConversation && context.repository.isEmpty()) }?.let {
         mergeObserved // read so a landed merge state recomposes the bar
         SessionInfoBar.of(prUpdates.apply(it), context.repository, busy = running || !canSend, canAutoDeliver = canAutoDeliverFromBar)
     }
@@ -2728,6 +2756,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             )
             val closedOrDraft = context.session?.isTabClosed == true || creationUnconfirmed || isDraftTab
             val liveStatusLabel = if (closedOrDraft) null else rememberLiveStatusLabel(liveStatus)
+            val botWorkingFallback = stringResource(R.string.bot_status_working)
+            val effectiveLiveStatusLabel = when {
+                closedOrDraft -> null
+                isBotConversation -> botLiveStatus ?: liveStatusLabel ?: botWorkingFallback.takeIf { hasStreamingAssistant && liveStatus != null }
+                else -> liveStatusLabel
+            }
+            val botDesktopOnlyText = stringResource(R.string.bot_card_action_desktop_only)
             val findBarRoom = if (findController.open) with(density) { findBarHeightPx.toDp() } else LodySpacing.none
             val top = headerRoom + findBarRoom
             val tabletop = app.lody.android.home.LocalLodyWindowMetrics.current.tabletop
@@ -2753,7 +2788,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 ) { all ->
                     if (context.session?.isTabClosed == true || all.isEmpty()) {
                         Box(Modifier.fillMaxSize().dismissesKeyboardOnTap(dismissKeyboardOnTap).padding(top = top, bottom = bottomInset), contentAlignment = Alignment.Center) {
-                            Text(stringResource(if (context.session?.isTabClosed == true) R.string.chat_tabs_all_closed else if (isDraftTab || status == "live") R.string.chat_empty else if (status == "offline") R.string.chat_offline else R.string.chat_loading), style = LodyTheme.typography.body, color = colors.textSecondary)
+                            val emptyText = when {
+                                context.session?.isTabClosed == true -> stringResource(R.string.chat_tabs_all_closed)
+                                (isDraftTab || status == "live") && isBotConversation && context.bot != null ->
+                                    stringResource(R.string.bot_stream_empty, context.bot.name)
+                                isDraftTab || status == "live" -> stringResource(R.string.chat_empty)
+                                status == "offline" -> stringResource(R.string.chat_offline)
+                                else -> stringResource(R.string.chat_loading)
+                            }
+                            Text(emptyText, style = LodyTheme.typography.body, color = colors.textSecondary)
                         }
                     } else {
                         // The transcript scrolls under the floating header and behind the translucent bottom chrome.
@@ -2919,7 +2962,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 }) else null,
                                 codexPlanDecision = codexPlanDecisionActions,
                                 shareSelection = transcriptShareSelection,
-                                liveStatusLabel = liveStatusLabel,
+                                liveStatusLabel = effectiveLiveStatusLabel,
                                 pendingReplyStartMs = pendingReplyStartMs,
                                 initialUnreadAnchor = enteredUnread && initialFindQuery.isBlank(),
                                 entriesSynchronized = status == "live",
@@ -2940,6 +2983,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 onPlainTap = dismissKeyboardOnTap,
                                 onBlankTap = dismissKeyboardOnTap,
                                 findController = findController,
+                                onBotCardPrompt = if (canSend && !context.readOnly && context.session?.isTabClosed != true && !selectingForShare) {
+                                    { promptText: String ->
+                                        val trimmed = promptText.trim()
+                                        if (trimmed.isNotEmpty()) sendText(trimmed, emptyList(), emptyList())
+                                    }
+                                } else null,
+                                onBotCardDesktopOnly = {
+                                    coroutines.launch { snackbar.showSnackbar(botDesktopOnlyText) }
+                                },
                             ) }
                     }
                 }
@@ -3319,12 +3371,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 onBrowseFiles = if (!isDraftTab && ProjectFiles.browsable(context.session, creationUnconfirmed)) ({ browsingFiles = true }) else null,
                 previews = previewMenu.takeIf { !isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace },
                 onAutomationSettings = if (automationSupported) ({ automationSettingsOpen = true; automationController.refreshNow(includeSettings = true) }) else null,
-                status = statusMenu.takeUnless { isDraftTab },
+                status = statusMenu.takeUnless { isDraftTab || isBotConversation },
                 onShareImage = if (!isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace && !selectingForShare) startShareImage else null,
                 shareBusy = shareLoading,
                 onAddToToday = triggerAddToToday,
                 actions = moreActions,
-                leadingAction = leadingAction)
+                leadingAction = leadingAction,
+                bot = context.bot)
             androidx.compose.animation.AnimatedVisibility(
                 visible = findController.open,
                 enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) +
@@ -4031,7 +4084,7 @@ private enum class PendingHeaderMenu { More, Tabs }
 
 /** Floating header: title over the tappable machine subtitle, with conditional Tabs and More. */
 @Composable
-internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, cloudInfo: CloudMachineDisplayInfo? = null, cloudWakeBusy: Boolean = false, onWakeCloudMachine: (() -> Unit)? = null, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, onAutomationSettings: (() -> Unit)? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null, actions: MoreActions = MoreActions(), leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back) {
+internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, cloudInfo: CloudMachineDisplayInfo? = null, cloudWakeBusy: Boolean = false, onWakeCloudMachine: (() -> Unit)? = null, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, onAutomationSettings: (() -> Unit)? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null, actions: MoreActions = MoreActions(), leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back, bot: ChatBotContext? = null) {
     var expanded by remember(currentId) { mutableStateOf(false) }
     var history by remember(currentId) { mutableStateOf(false) }
     var restoringId by remember(currentId) { mutableStateOf<String?>(null) }
@@ -4098,8 +4151,43 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                 animationSpec = tween(LodyMotion.menuEnterMillis),
                 label = "chat-header-title-alpha",
             )
+            if (bot != null) {
+                app.lody.android.home.BotAvatar(
+                    avatarDataUrl = bot.avatarDataUrl,
+                    size = 28.dp,
+                    active = machineOnline == true,
+                    modifier = Modifier.alpha(headerTitleAlpha),
+                )
+            }
             Column(Modifier.weight(1f).padding(end = BackButtonVisualInset).alpha(headerTitleAlpha)) {
-                key(currentId) { ConversationTitle(title) }
+                if (bot != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+                    ) {
+                        Box(Modifier.weight(1f, fill = false)) {
+                            key(currentId) { ConversationTitle(bot.name.ifBlank { title }) }
+                        }
+                        if (!bot.isOwner && !bot.ownerName.isNullOrBlank()) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(LodyRadius.full))
+                                    .background(colors.fillSecondary)
+                                    .padding(horizontal = LodySpacing.sm, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.bot_header_owner_by, bot.ownerName),
+                                    style = LodyTheme.typography.caption,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    key(currentId) { ConversationTitle(title) }
+                }
                 if (machine.isNotBlank()) MachineItem(machine, machineOnline, loadMachine, cloudInfo, cloudWakeBusy, onWakeCloudMachine)
             }
             Box {

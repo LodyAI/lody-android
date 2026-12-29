@@ -27,6 +27,39 @@ sealed interface SystemNotice {
         val sourceSession: SettledSource?,
         val sourceTurnId: String?,
     ) : SystemNotice
+    /** `bot_collab_request`: cross-member Bot collaboration request / notification card. */
+    data class BotCollabRequest(
+        override val itemId: String,
+        val requestId: String,
+        val kind: String,
+        val toBotId: String?,
+        val toBotName: String,
+        val toOwnerName: String?,
+        val direction: String,
+        val fromUserName: String?,
+        val prompt: String,
+        val status: String?,
+        val replyText: String?,
+        val rejectionReason: String?,
+        val error: String?,
+        val createdAt: Long?,
+    ) : SystemNotice
+    /** `bot_trigger_receipt`: compact receipt for an automated Bot trigger / connector run. */
+    data class BotTriggerReceipt(
+        override val itemId: String,
+        val receiptId: String,
+        val pluginId: String?,
+        val triggerTitle: String,
+        val outcome: String,
+        val eventCount: Int,
+        val summary: String,
+        val detailMarkdown: String?,
+        val contextSessionId: String?,
+        val deliveryError: String?,
+        val card: BotProactiveCard?,
+        val actionResolutions: Map<String, BotActionResolution>,
+        val createdAt: Long?,
+    ) : SystemNotice
 
     data class ScriptStep(val command: String, val status: String, val output: String)
     data class SettledTarget(val sessionId: String, val title: String?, val settledAt: Long?, val deferred: Boolean)
@@ -62,8 +95,59 @@ object SystemNoticeEvents {
             }
             "resume_from_external_chat_history" -> SystemNotice.ResumedHistory(itemId, meta.optBoolean("truncated"))
             "session_settled" -> parseSettled(itemId, meta)
+            "bot_collab_request" -> parseBotCollabRequest(itemId, meta)
+            "bot_trigger_receipt" -> parseBotTriggerReceipt(itemId, meta)
             else -> null
         }
+    }
+
+    private fun parseBotCollabRequest(itemId: String, meta: JSONObject): SystemNotice.BotCollabRequest? {
+        fun text(key: String) = (meta.opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val requestId = text("requestId") ?: return null
+        val prompt = text("prompt") ?: return null
+        val rawStatus = text("status")
+        // Never expose unpublished `draft_ready` drafts to requesters (Web `toRequesterVisibleCollabStatus`).
+        val direction = text("direction")?.takeIf { it == "incoming" || it == "outgoing" } ?: "outgoing"
+        val status = if (direction == "outgoing" && rawStatus == "draft_ready") "running" else rawStatus
+        return SystemNotice.BotCollabRequest(
+            itemId = itemId,
+            requestId = requestId,
+            kind = text("kind")?.takeIf { it == "request" || it == "notify" } ?: "request",
+            toBotId = text("toBotId"),
+            toBotName = text("toBotName") ?: "Lody",
+            toOwnerName = text("toOwnerName"),
+            direction = direction,
+            fromUserName = text("fromUserName"),
+            prompt = prompt,
+            status = status,
+            replyText = text("replyText"),
+            rejectionReason = text("rejectionReason"),
+            error = text("error"),
+            createdAt = (meta.opt("createdAt") as? Number)?.toLong()?.takeIf { it > 0L },
+        )
+    }
+
+    private fun parseBotTriggerReceipt(itemId: String, meta: JSONObject): SystemNotice.BotTriggerReceipt? {
+        fun text(key: String) = (meta.opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val receiptId = text("receiptId") ?: return null
+        val triggerTitle = text("triggerTitle") ?: return null
+        val outcome = text("outcome")?.takeIf { it == "completed" || it == "needs_decision" || it == "failed" } ?: "completed"
+        val eventCount = (meta.opt("eventCount") as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
+        return SystemNotice.BotTriggerReceipt(
+            itemId = itemId,
+            receiptId = receiptId,
+            pluginId = text("pluginId"),
+            triggerTitle = triggerTitle,
+            outcome = outcome,
+            eventCount = eventCount,
+            summary = text("summary").orEmpty(),
+            detailMarkdown = text("detailMarkdown"),
+            contextSessionId = text("contextSessionId"),
+            deliveryError = text("deliveryError"),
+            card = meta.optJSONObject("card")?.let(RuntimeProtocol::parseBotCard),
+            actionResolutions = RuntimeProtocol.parseBotActionResolutions(meta.optJSONObject("actionResolutions")),
+            createdAt = (meta.opt("createdAt") as? Number)?.toLong()?.takeIf { it > 0L },
+        )
     }
 
     private fun parseSettled(itemId: String, meta: JSONObject): SystemNotice.Settled? {
