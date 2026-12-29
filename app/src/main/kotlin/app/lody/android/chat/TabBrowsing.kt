@@ -23,9 +23,10 @@ class TabBrowsing(private val read: (String) -> String?, private val write: (Str
         if (failedId != null && failedId == session.lastHandledUserMsgId) {
             save(key("seen-fail-v1", scope, session.id), failedId)
         }
-        val message = session.lastMessageAt ?: return
+        val expiredSnooze = session.snoozedUntil?.takeIf { it <= System.currentTimeMillis() }
+        val viewedAt = listOfNotNull(session.lastMessageAt, expiredSnooze).maxOrNull() ?: return
         val key = key("view-v1", scope, session.id)
-        if (message > (read(key)?.toLongOrNull() ?: Long.MIN_VALUE)) save(key, message.toString())
+        if (viewedAt > (read(key)?.toLongOrNull() ?: Long.MIN_VALUE)) save(key, viewedAt.toString())
     }
     fun resolve(scope: RuntimeScope, session: CatalogSession, all: List<CatalogSession>): String {
         if (session.parentSessionId != null) return session.id

@@ -602,6 +602,8 @@ data class SessionAutomationReply(
 data class CatalogSession(
     val id: String, val machineId: String, val projectId: String, val title: String, val status: String, val archived: Boolean, val pinned: Boolean, val createdAt: String,
     val branchName: String? = null, val baseBranch: String? = null, val lastMessageAt: Long? = null, val lastReadAt: Long? = null, val awaitingUserSince: Long? = null,
+    /** Tri-state `unreadMessageAt`: absent falls back to [lastMessageAt]; present null means quiet. */
+    val hasUnreadMessageAt: Boolean = false, val unreadMessageAt: Long? = null,
     /** Status view metadata (display only; the runtime's layout decides tiers and order). */
     val orderKey: String? = null, val pinSectionId: String? = null, val snoozedUntil: Long? = null, val settledAt: Long? = null, val focusRestoredAt: Long? = null,
     val pullRequests: List<CatalogPullRequest> = emptyList(),
@@ -651,6 +653,7 @@ data class CatalogSession(
 ) {
     // Derived once per immutable row, including copies. Not part of the wire format or equality.
     val activityAt: Long? = lastMessageAt ?: runCatching { java.time.Instant.parse(createdAt).toEpochMilli() }.getOrNull()
+    val effectiveUnreadAt: Long? get() = if (hasUnreadMessageAt) unreadMessageAt else lastMessageAt
 }
 /** One repository or folder of a Project group conversation, in placement order (iOS `SessionProjectMember`). */
 data class CatalogProjectMember(

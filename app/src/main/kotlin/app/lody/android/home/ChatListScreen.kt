@@ -306,6 +306,7 @@ fun ChatListScreen(
     /** Status view and pin-section writes (runtime `statusViewCommand`); null while no workspace is selected. */
     statusView: StatusViewService? = null,
     onNewChat: () -> Unit,
+    onNewChatInProject: ((String?, Boolean) -> Unit)? = null,
     /** The Schedules tab's list and writes; none leaves the tab loading. */
     schedules: app.lody.android.schedules.ScheduleService? = null,
     /** Optional host-owned Schedules state reused across sidebar and detail panes without duplicate listeners. */
@@ -434,7 +435,24 @@ fun ChatListScreen(
         HomeGroupings.saveScope(context, scopeKey, next)
         if (selectedOwners.isNotEmpty()) selectedOwners = emptySet()
     }
-    var settledExpanded by rememberSaveable { mutableStateOf(false) }
+    val revealedMapSaver = remember {
+        androidx.compose.runtime.saveable.listSaver<Map<String, Int>, String>(
+            save = { map -> map.entries.map { (k, v) -> "$k=$v" } },
+            restore = { entries ->
+                buildMap {
+                    for (entry in entries) {
+                        val split = entry.lastIndexOf('=')
+                        if (split > 0) entry.substring(split + 1).toIntOrNull()?.let { put(entry.substring(0, split), it) }
+                    }
+                }
+            },
+        )
+    }
+    var revealedExtraBySection by rememberSaveable(state.workspaceId, grouping, archived, stateSaver = revealedMapSaver) {
+        mutableStateOf(emptyMap<String, Int>())
+    }
+    var sectionArchiveConfirm by remember(scope) { mutableStateOf<List<String>?>(null) }
+    var archivingBatch by remember(scope) { mutableStateOf(false) }
     val owner = state.userId.takeIf { homeScope == HomeScope.Mine }
     val (activeHolds, effectiveSnapshot) = LocalHomeOptimisticHolds.current?.let { it to state.snapshot }
         ?: rememberHeldCatalogSnapshot(state.userId, state.workspaceId, state.snapshot)
@@ -733,6 +751,95 @@ fun ChatListScreen(
     val currentScope by androidx.compose.runtime.rememberUpdatedState(scope)
     val markAllReadDoneText = stringResource(R.string.home_mark_all_read_done)
     val markAllReadFailedText = stringResource(R.string.home_mark_all_read_failed)
+    val sectionArchiveDoneText = stringResource(R.string.home_section_archive_done)
+    val sectionArchiveFailedText = stringResource(R.string.home_section_archive_failed)
+    val allowsNewChat = !readOnly && (
+        selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT ||
+            (selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE &&
+                e2eeWorkspaceState?.kind == app.lody.android.e2ee.E2eeWorkspaceStateKind.READY)
+        )
+    val sectionMenuCallbacks = remember(
+        archived, e2eeLocked, effectiveSnapshot, scope, onMarkSessionRead, onSetArchived,
+        readOnly, allowsNewChat, onNewChatInProject, owner, activeMachineFilter, activeOwnerFilter,
+        markingAllRead, archivingBatch,
+    ) {
+        if (archived) null else SectionMenuCallbacks(
+            hasUnread = { section ->
+                if (e2eeLocked || effectiveSnapshot == null || scope == null || onMarkSessionRead == null) false
+                else section.chats.any { !it.isPlaceholder && it.unread } ||
+                    !ChatListModel.markAllReadPlan(
+                        snapshot = effectiveSnapshot,
+                        owner = owner,
+                        machineIds = activeMachineFilter,
+                        ownerIds = activeOwnerFilter,
+                        now = StatusClock.now(),
+                        sessionIds = section.chats.asSequence().filter { !it.isPlaceholder }.mapTo(mutableSetOf()) { it.id },
+                    ).isEmpty
+            },
+            onMarkRead = if (!e2eeLocked && effectiveSnapshot != null && scope != null && onMarkSessionRead != null) {
+                { section ->
+                    val activeScope = scope
+                    val ids = section.chats.asSequence().filter { !it.isPlaceholder }.mapTo(mutableSetOf()) { it.id }
+                    val plan = ChatListModel.markAllReadPlan(
+                        snapshot = effectiveSnapshot,
+                        owner = owner,
+                        machineIds = activeMachineFilter,
+                        ownerIds = activeOwnerFilter,
+                        now = StatusClock.now(),
+                        sessionIds = ids,
+                    )
+                    if (!markingAllRead && !plan.isEmpty) {
+                        markingAllRead = true
+                        notices.launch {
+                            var failed = 0
+                            try {
+                                for (receipt in plan.receipts) {
+                                    if (currentScope != activeScope) break
+                                    val lastReadAt = receipt.lastReadAt ?: continue
+                                    try { onMarkSessionRead(activeScope, receipt.sessionId, lastReadAt) }
+                                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                                    catch (_: Exception) { failed += 1 }
+                                }
+                            } finally {
+                                markingAllRead = false
+                            }
+                            if (currentScope == activeScope) notice(if (failed == 0) markAllReadDoneText else markAllReadFailedText)
+                        }
+                    }
+                }
+            } else null,
+            canCreateInProject = { header ->
+                allowsNewChat && onNewChatInProject != null && when (header) {
+                    is HomeSection.Header.Project -> !(selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE && header.projectId.startsWith("github:"))
+                    HomeSection.Header.Chats -> true
+                    else -> false
+                }
+            },
+            onNewChat = { header ->
+                when (header) {
+                    is HomeSection.Header.Project -> onNewChatInProject?.invoke(header.projectId, false)
+                    HomeSection.Header.Chats -> onNewChatInProject?.invoke(null, true)
+                    else -> Unit
+                }
+            },
+            settledTargets = { section, days ->
+                if (readOnly || onSetArchived == null) emptyList()
+                else ChatListModel.settledArchiveTargets(section, snapshotNow?.sessions.orEmpty(), StatusClock.now(), days)
+            },
+            projectTargets = { section ->
+                if (readOnly || onSetArchived == null || section.header !is HomeSection.Header.Project) emptyList()
+                else {
+                    val candidates = section.chats.mapNotNull { chat -> chat.id.takeIf { !chat.isPlaceholder && chat.canManage } }
+                    ChatListModel.safeBatchArchiveTargets(candidates, snapshotNow?.sessions.orEmpty())
+                }
+            },
+            onRequestArchive = { targets ->
+                if (!readOnly && !archivingBatch && targets.isNotEmpty() && onSetArchived != null) {
+                    sectionArchiveConfirm = targets
+                }
+            },
+        )
+    }
     val canSelect = archivedPage && !searching && !readOnly && scope != null && onDeleteArchive != null &&
         selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT
     val selection = remember(scope, canSelect) { if (canSelect) ArchiveSelection() else null }
@@ -814,6 +921,36 @@ fun ChatListScreen(
         )
     }
     CompositionLocalProvider(LocalArchiveSelection provides selection, LocalArchivedPage provides archivedPage, LocalLodyBackdrop provides backdrop, LocalLodyGlassPage provides pageColor, LocalHomeOptimisticHolds provides activeHolds) {
+    sectionArchiveConfirm?.let { targets ->
+        val activeScope = scope
+        if (activeScope == null || onSetArchived == null || readOnly) {
+            sectionArchiveConfirm = null
+        } else {
+            SectionArchiveConfirmation(
+                count = targets.size,
+                dismiss = { sectionArchiveConfirm = null },
+                confirm = {
+                    sectionArchiveConfirm = null
+                    if (archivingBatch || targets.isEmpty()) return@SectionArchiveConfirmation
+                    archivingBatch = true
+                    notices.launch {
+                        val failed = try {
+                            activeHolds.runArchiveBatch(targets, true, snapshotNow?.sessions.orEmpty()) { id ->
+                                if (readOnlyNow || currentScope != activeScope) return@runArchiveBatch false
+                                onSetArchived(id, true)
+                                true
+                            }
+                        } finally {
+                            archivingBatch = false
+                        }
+                        if (currentScope == activeScope) {
+                            notice(if (failed == 0) sectionArchiveDoneText else sectionArchiveFailedText)
+                        }
+                    }
+                },
+            )
+        }
+    }
     markAllReadConfirm?.let { pendingPlan ->
         val activeScope = scope
         if (activeScope == null || onMarkSessionRead == null) {
@@ -1161,8 +1298,15 @@ fun ChatListScreen(
                 projectIndex = !archived && grouping == HomeGrouping.Project,
                 onProjectIndexJump = { barScroll.ignoreJump() },
                 owners = state.members.takeIf { it.isNotEmpty() },
-                settledExpanded = settledExpanded,
-                onToggleSettled = { settledExpanded = !settledExpanded },
+                revealedExtraBySection = revealedExtraBySection,
+                onShowMoreSection = { section ->
+                    val step = section.previewLimit ?: return@HomeList
+                    revealedExtraBySection = revealedExtraBySection + (section.id to ((revealedExtraBySection[section.id] ?: 0) + step))
+                },
+                onShowLessSection = { section ->
+                    revealedExtraBySection = revealedExtraBySection - section.id
+                },
+                sectionMenuCallbacks = sectionMenuCallbacks,
                 onOpenChat = onOpenChat,
                 onSetArchived = setArchived,
                 onRename = openRenameDialog.takeIf { !archived },
@@ -1671,6 +1815,54 @@ private fun MenuActionRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+    }
+}
+
+@Composable
+internal fun SectionArchiveConfirmation(
+    count: Int,
+    dismiss: () -> Unit,
+    confirm: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    androidx.compose.ui.window.Dialog(onDismissRequest = dismiss) {
+        CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides colors.bgBase) {
+            Column(
+                Modifier
+                    .lodyFloatingSurface(shape = RoundedCornerShape(LodyRadius.xl))
+                    .padding(LodySpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(LodySpacing.lg),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+                    Text(
+                        stringResource(R.string.home_section_archive_confirm_title),
+                        style = LodyTheme.typography.headline,
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        stringResource(R.string.home_section_archive_confirm_message, count),
+                        style = LodyTheme.typography.body,
+                        color = colors.textSecondary,
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+                ) {
+                    LodyGlassCapsuleButton(
+                        stringResource(android.R.string.cancel),
+                        onClick = dismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    LodyGlassCapsuleButton(
+                        stringResource(R.string.home_archive),
+                        onClick = confirm,
+                        role = app.lody.android.designsystem.LodyGlassButtonRole.Primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -2231,8 +2423,10 @@ internal fun HomeList(
     padding: PaddingValues,
     empty: String?,
     listState: LazyListState = rememberLazyListState(),
-    settledExpanded: Boolean = false,
-    onToggleSettled: () -> Unit = {},
+    revealedExtraBySection: Map<String, Int> = emptyMap(),
+    onShowMoreSection: (HomeSection) -> Unit = {},
+    onShowLessSection: (HomeSection) -> Unit = {},
+    sectionMenuCallbacks: SectionMenuCallbacks? = null,
     owners: Map<String, WorkspaceMember>? = null,
     pinsLabels: Boolean = true,
     projectIndex: Boolean = false,
@@ -2250,7 +2444,7 @@ internal fun HomeList(
     selectedSessionId: String? = null,
     onOpenChat: (ChatItem) -> Unit,
 ) {
-    if (sections.isEmpty()) {
+    if (sections.isEmpty() || (!empty.isNullOrBlank() && sections.none { it.chats.isNotEmpty() || it.hiddenCount > 0 })) {
         // The empty page still sits under the floating chrome; mark it or the bar tones flat.
         Box(Modifier.fillMaxSize().lodyBackdropSource(LocalLodyBackdrop.current)) { EmptyText(empty.orEmpty(), padding) }
         return
@@ -2258,6 +2452,7 @@ internal fun HomeList(
     val now = rememberNow()
     // Resolved here: LazyListScope builders are not composable.
     val titles = sections.associate { it.id to it.header.title() }
+    val showMore = stringResource(R.string.home_group_show_more)
     val showLess = stringResource(R.string.home_group_show_less)
     val focusDrop = stringResource(R.string.status_focus_drop)
     val hiddenLabels = sections.filter { it.hiddenCount > 0 }.associate { it.id to pluralStringResource(R.plurals.status_section_hidden, it.hiddenCount, it.hiddenCount) }
@@ -2287,9 +2482,9 @@ internal fun HomeList(
     val confirmedArchivedIds = remember(confirmedSnapshot) {
         confirmedSnapshot?.sessions?.asSequence()?.filter { it.archived }?.mapTo(mutableSetOf()) { it.id }
     }
-    LaunchedEffect(shown, archiveSelection, confirmedArchivedIds) {
+    LaunchedEffect(shown, archiveSelection, confirmedArchivedIds, revealedExtraBySection) {
         archiveSelection?.update(
-            shown.flatMap { it.visibleChats(true) }
+            shown.flatMap { it.visibleChats(revealedExtraBySection[it.id] ?: 0) }
                 .mapNotNullTo(mutableSetOf()) { chat ->
                     chat.id.takeIf { confirmedArchivedIds == null || it in confirmedArchivedIds }
                 },
@@ -2298,7 +2493,7 @@ internal fun HomeList(
     val reorder = status != null && pinsLabels && !archivedList && archiveSelection?.active != true
     // Drags reorder [ListSlot]s locally; incoming catalogs stay frozen until release, when
     // [HomeOptimisticHoldController] owns the dropped placement.
-    val computed = remember(shown, settledExpanded) { StatusMoves.slots(shown, settledExpanded) }
+    val computed = remember(shown, revealedExtraBySection) { StatusMoves.slots(shown, revealedExtraBySection) }
     var drag by remember { mutableStateOf<ActiveDrag?>(null) }
     val activeDrag = drag
     val windowInfo = LocalWindowInfo.current
@@ -2339,7 +2534,7 @@ internal fun HomeList(
     val sectionOrder = shown.mapNotNull { (it.header as? HomeSection.Header.Pinned)?.sectionId }
     // Keep the sticky slot below the app bar; content padding alone scrolls away.
     ProjectIndexList(shown, titles, listState, projectIndex, padding.calculateBottomPadding(),
-        Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()), settledExpanded = settledExpanded,
+        Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()), revealedExtraBySection = revealedExtraBySection,
         onJump = onProjectIndexJump) {
         LazyColumn(
             Modifier.fillMaxSize().lodyVerticalScrollbar(
@@ -2356,12 +2551,12 @@ internal fun HomeList(
         ) {
             var open: HomeSection? = null
             fun trailer(section: HomeSection) {
-                if (section.folds) item(key = "${section.id}/more") {
-                    MoreRow(
-                        if (settledExpanded) showLess else pluralStringResource(R.plurals.home_group_show_all, section.rootCount, section.rootCount),
-                        onToggleSettled,
-                        Modifier.animateItem(),
-                    )
+                val revealed = revealedExtraBySection[section.id] ?: 0
+                if (section.hasMore(revealed)) item(key = "${section.id}/more") {
+                    MoreRow(showMore, { onShowMoreSection(section) }, Modifier.animateItem())
+                }
+                if (section.hasLess(revealed)) item(key = "${section.id}/less") {
+                    MoreRow(showLess, { onShowLessSection(section) }, Modifier.animateItem())
                 }
                 if (section.showsHiddenLabel) hiddenLabels[section.id]?.let { label -> item(key = "${section.id}/hidden") { MoreRow(label, {}, Modifier.animateItem(), enabled = false) } }
             }
@@ -2373,13 +2568,15 @@ internal fun HomeList(
                         open = section
                         // Project groups lead their label with the project's logo.
                         val logo = section.repository.takeIf { section.header is HomeSection.Header.Project }
+                        val pinControls = status?.takeIf { reorder && it.manageSections && section.header is HomeSection.Header.Pinned }
+                        val hasMenu = pinsLabels && !archivedList && (pinControls != null || sectionMenuCallbacks?.hasAny(section) == true)
                         val header = @Composable { headerModifier: Modifier ->
                             SectionTitle(
                                 titles[section.id].orEmpty(), logo, collapsed = if (pinsLabels) section.collapsed else null, onToggle = { toggleGroup(section.id) },
-                                count = section.rootCount.takeIf { section.header is HomeSection.Header.Tier || (section.header is HomeSection.Header.Pinned && section.collapsed) },
-                                menu = status?.takeIf { reorder && it.manageSections && section.header is HomeSection.Header.Pinned }?.let { controls ->
-                                    { close -> SectionMenu(section, sectionOrder, controls, close) }
-                                },
+                                count = section.conversationCount.takeIf { section.header is HomeSection.Header.Tier || (section.header is HomeSection.Header.Pinned && section.collapsed) },
+                                menu = if (hasMenu) {
+                                    { close -> SectionMenu(section, sectionOrder, pinControls, sectionMenuCallbacks, close) }
+                                } else null,
                                 first = index == 0,
                                 modifier = headerModifier,
                             )
@@ -2407,7 +2604,7 @@ internal fun HomeList(
                         val chat = slot.chat
                         val allowsSection = StatusMoves.target(section) != null || section.header is HomeSection.Header.Tier
                         // A row its parent places moves with that parent.
-                        val movable = reorder && allowsSection && (if (section.header is HomeSection.Header.Pinned) chat.canPrefer else !chat.followsParent && (chat.canManage || chat.canPrefer))
+                        val movable = reorder && !chat.isPlaceholder && allowsSection && (if (section.header is HomeSection.Header.Pinned) chat.canPrefer else !chat.followsParent && (chat.canManage || chat.canPrefer))
                         item(key = slot.key) {
                             val row = @Composable { press: (() -> Modifier)?, dragging: Boolean, modifier: Modifier ->
                                 ListRow(
@@ -2454,7 +2651,7 @@ internal fun HomeList(
                                             // A header drop becomes the top of that section on release.
                                             val landed = StatusMoves.belowHeader(current.slots, chat.id, current.target)
                                             val moved = current.moved || landed !== current.slots
-                                            val command = if (moved) StatusMoves.drop(landed, current.original, chat.id) else null
+                                            val command = if (moved) StatusMoves.drop(landed, current.original, chat.id, revealedExtraBySection) else null
                                             drag = null
                                             // A cancelled gesture (back swipe, notification shade) never writes or opens the menu;
                                             // a press released without moving opens the menu.
@@ -2535,23 +2732,91 @@ internal class StatusListControls(
     val onPickParent: ((ChatItem) -> Unit)? = null,
 )
 
+internal class SectionMenuCallbacks(
+    val hasUnread: (HomeSection) -> Boolean,
+    val onMarkRead: ((HomeSection) -> Unit)?,
+    val canCreateInProject: (HomeSection.Header) -> Boolean,
+    val onNewChat: (HomeSection.Header) -> Unit,
+    val settledTargets: (HomeSection, Int?) -> List<String>,
+    val projectTargets: (HomeSection) -> List<String>,
+    val onRequestArchive: (List<String>) -> Unit,
+) {
+    fun hasAny(section: HomeSection): Boolean {
+        if (onMarkRead != null) return true
+        if (canCreateInProject(section.header)) return true
+        if ((section.header as? HomeSection.Header.Tier)?.tier == app.lody.android.runtime.StatusTier.Settled && settledTargets(section, null).isNotEmpty()) return true
+        if (section.header is HomeSection.Header.Project && projectTargets(section).isNotEmpty()) return true
+        return false
+    }
+}
+
 @Composable
-private fun SectionMenu(section: HomeSection, order: List<String>, controls: StatusListControls, close: () -> Unit) {
-    val header = section.header as HomeSection.Header.Pinned
+private fun SectionMenu(
+    section: HomeSection,
+    order: List<String>,
+    controls: StatusListControls?,
+    callbacks: SectionMenuCallbacks?,
+    close: () -> Unit,
+) {
     val colors = LodyTheme.colors
-    @Composable fun entry(text: Int, enabled: Boolean = true, onClick: () -> Unit) = DropdownMenuItem(
-        text = { Text(stringResource(text), style = LodyTheme.typography.body, color = if (enabled) colors.textPrimary else colors.textTertiary) },
+    @Composable fun entry(text: String, enabled: Boolean = true, onClick: () -> Unit) = DropdownMenuItem(
+        text = { Text(text, style = LodyTheme.typography.body, color = if (enabled) colors.textPrimary else colors.textTertiary) },
         modifier = Modifier.height(LodyMenuItemHeight),
         enabled = enabled, onClick = { close(); onClick() },
     )
-    entry(R.string.status_section_new) { controls.onNewSection(null) }
-    val id = header.sectionId ?: return
-    entry(R.string.status_section_rename) { controls.onRenameSection(id, header.name.orEmpty()) }
-    val up = StatusMoves.section(order, id, -1)
-    val down = StatusMoves.section(order, id, 1)
-    entry(R.string.status_action_move_up, up != null) { up?.let { controls.run(it) {} } }
-    entry(R.string.status_action_move_down, down != null) { down?.let { controls.run(it) {} } }
-    entry(R.string.status_section_delete) { controls.onDeleteSection(id, header.name.orEmpty()) }
+    var wroteGroup = false
+    if (callbacks != null && callbacks.canCreateInProject(section.header)) {
+        entry(stringResource(R.string.home_new_chat)) { callbacks.onNewChat(section.header) }
+        wroteGroup = true
+    }
+    if (callbacks?.onMarkRead != null) {
+        if (wroteGroup) MenuDivider()
+        val unread = callbacks.hasUnread(section)
+        entry(stringResource(R.string.home_view_mark_all_read), enabled = unread) { callbacks.onMarkRead.invoke(section) }
+        wroteGroup = true
+    }
+    if (controls != null && section.header is HomeSection.Header.Pinned) {
+        if (wroteGroup) MenuDivider()
+        val header = section.header
+        entry(stringResource(R.string.status_section_new)) { controls.onNewSection(null) }
+        val id = header.sectionId
+        if (id != null) {
+            entry(stringResource(R.string.status_section_rename)) { controls.onRenameSection(id, header.name.orEmpty()) }
+            val up = StatusMoves.section(order, id, -1)
+            val down = StatusMoves.section(order, id, 1)
+            entry(stringResource(R.string.status_action_move_up), up != null) { up?.let { controls.run(it) {} } }
+            entry(stringResource(R.string.status_action_move_down), down != null) { down?.let { controls.run(it) {} } }
+            entry(stringResource(R.string.status_section_delete)) { controls.onDeleteSection(id, header.name.orEmpty()) }
+        }
+        wroteGroup = true
+    }
+    if (callbacks != null && (section.header as? HomeSection.Header.Tier)?.tier == app.lody.android.runtime.StatusTier.Settled) {
+        val allTargets = callbacks.settledTargets(section, null)
+        if (allTargets.isNotEmpty()) {
+            if (wroteGroup) MenuDivider()
+            val older30 = callbacks.settledTargets(section, 30)
+            val older7 = callbacks.settledTargets(section, 7)
+            entry(stringResource(R.string.home_section_archive_older, 30), enabled = older30.isNotEmpty()) {
+                callbacks.onRequestArchive(older30)
+            }
+            entry(stringResource(R.string.home_section_archive_older, 7), enabled = older7.isNotEmpty()) {
+                callbacks.onRequestArchive(older7)
+            }
+            MenuDivider()
+            entry(stringResource(R.string.home_section_archive_all)) {
+                callbacks.onRequestArchive(allTargets)
+            }
+        }
+    }
+    if (callbacks != null && section.header is HomeSection.Header.Project) {
+        val targets = callbacks.projectTargets(section)
+        if (targets.isNotEmpty()) {
+            if (wroteGroup) MenuDivider()
+            entry(stringResource(R.string.home_section_archive_chats)) {
+                callbacks.onRequestArchive(targets)
+            }
+        }
+    }
 }
 
 /** One row (an opener or an opened child) with its swipe actions and context menu. */
@@ -2598,6 +2863,27 @@ private fun ListRow(
     val down = status?.takeIf { root }?.let { StatusMoves.by(section, chat, 1) }
     val expanded = chat.treeParent && chat.id !in folded
     val foldLabel = stringResource(if (expanded) R.string.home_tree_collapse else R.string.home_tree_expand)
+    if (chat.isPlaceholder) {
+        val semantics = buildList {
+            if (chat.treeParent) add(CustomAccessibilityAction(foldLabel) { toggleOpener(chat.id); true })
+        }
+        ChatRow(
+            chat = chat,
+            details = emptySet(),
+            now = now,
+            owner = null,
+            expanded = if (chat.treeParent) expanded else null,
+            onToggle = { toggleOpener(chat.id) },
+            onMenu = null,
+            press = null,
+            actions = semantics,
+            treeLine = true,
+            selected = false,
+            modifier = modifier,
+            onClick = { onOpenChat(chat) },
+        )
+        return
+    }
     val semantics = buildList {
         if (chat.treeParent) add(CustomAccessibilityAction(foldLabel) { toggleOpener(chat.id); true })
         if (up != null) add(CustomAccessibilityAction(labels.moveUp) { move(up); true })
@@ -3246,17 +3532,18 @@ private fun ChatRow(
     val type = LodyTheme.typography
     val haptics = LocalHapticFeedback.current
     val editing = LocalArchiveSelection.current?.takeIf { it.active }
-    val selectable = editing != null && chat.id in editing.visible
-    val highlighted = editing?.let { chat.id in it.selected } ?: selected
+    val isPlaceholder = chat.isPlaceholder
+    val selectable = !isPlaceholder && editing != null && chat.id in editing.visible
+    val highlighted = if (isPlaceholder) false else editing?.let { chat.id in it.selected } ?: selected
     val chatPlace = stringResource(R.string.home_row_chat)
     val place = when {
-        ChatRowDetail.Project !in details -> null
+        isPlaceholder || ChatRowDetail.Project !in details -> null
         chat.place.isNotEmpty() -> chat.place
         chat.placeIsChat -> chatPlace
         else -> null
     }
-    val branch = chat.branch.takeIf { ChatRowDetail.Branch in details && it.isNotEmpty() }
-    val pr = chat.prStatus.takeIf { ChatRowDetail.PullRequest in details && it in PrStatuses }
+    val branch = if (isPlaceholder) null else chat.branch.takeIf { ChatRowDetail.Branch in details && it.isNotEmpty() }
+    val pr = if (isPlaceholder) null else chat.prStatus.takeIf { ChatRowDetail.PullRequest in details && it in PrStatuses }
     val twoLine = place != null || branch != null
     val nested = chat.nestedUnder != null
     val rail = colors.borderDefault
@@ -3265,10 +3552,12 @@ private fun ChatRow(
         menu { onMenu(false) }
     }
     // Folded, the opener's status mark stands for its hidden children; TalkBack hears each count.
-    val childSummary = chat.childCounts.takeIf { expanded == false && it.isNotEmpty() }?.let { counts ->
+    val childSummary = chat.childCounts.takeIf { !isPlaceholder && expanded == false && it.isNotEmpty() }?.let { counts ->
         ChatListModel.FOLDED_PRIORITY.mapNotNull { attention -> counts[attention]?.let { foldedCount(attention, it) } }.joinToString(", ")
     }
     val idleLabel = stringResource(R.string.status_idle)
+    val wokenLabel = stringResource(R.string.status_woken)
+    val placeholderNote = if (isPlaceholder) stringResource(R.string.status_placeholder_parent) else ""
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -3307,6 +3596,7 @@ private fun ChatRow(
                             } else Modifier,
                         )
                         .then(if (selectable || selected) Modifier.semantics { this.selected = highlighted } else Modifier)
+                        .then(if (isPlaceholder) Modifier.semantics { contentDescription = "${chat.title}, $placeholderNote" } else Modifier)
                         .then(if (editing == null && actions.isNotEmpty()) Modifier.semantics { customActions = actions } else Modifier)
                         .padding(horizontal = LodyLayout.screenPaddingX)
                         .padding(vertical = if (twoLine) LodySpacing.sm else 0.dp),
@@ -3331,8 +3621,8 @@ private fun ChatRow(
                                 chat.unread -> type.bodyEmphasis
                                 else -> type.body
                             },
-                            // Archived chats read in tertiary ink on the grey page (iOS #2541).
-                            color = if (LocalArchivedPage.current) colors.textTertiary else colors.textPrimary,
+                            // Archived chats and Settled placeholders read in tertiary ink.
+                            color = if (isPlaceholder || LocalArchivedPage.current) colors.textTertiary else colors.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
@@ -3352,7 +3642,7 @@ private fun ChatRow(
                         // On the title line the PR mark appears only when no detail line carries it;
                         // a status mark takes the spot the age would use, as on iOS.
                         if (chat.attention == null && pr != null && !twoLine) PullRequestMark(pr, chat.prCi, Modifier.padding(start = LodySpacing.sm))
-                        val wakes = chat.snoozedUntil?.takeIf { chat.tier == app.lody.android.runtime.StatusTier.Later && it > now }
+                        val wakes = chat.snoozedUntil?.takeIf { chat.tier == app.lody.android.runtime.StatusTier.Later && !chat.followsParent && it > now }
                         if (wakes != null) {
                             // A Later row's wake-up countdown parks at the trailing edge in neutral ink, after
                             // any status mark (an unread or waiting Later row still shows when it returns).
@@ -3364,8 +3654,13 @@ private fun ChatRow(
                                 Text(left, style = type.footnote.copy(fontFeatureSettings = "tnum"), color = colors.textTertiary, maxLines = 1)
                             }
                         }
+                        // Quiet amber alarm clock after a snooze expires (24h, until opened/moved); outranks idle moon.
+                        if (chat.woken && chat.attention == null && wakes == null) {
+                            Glyph(LodyIcons.AlarmClock, colors.warningDefault, LodyIconSize.xs,
+                                Modifier.padding(start = LodySpacing.sm).semantics { contentDescription = wokenLabel })
+                        }
                         // Seven quiet days earn a subtle mark only; the row stays where it is (never settled).
-                        if (chat.idle && chat.attention == null && wakes == null) {
+                        if (chat.idle && !chat.woken && chat.attention == null && wakes == null) {
                             Glyph(LodyIcons.Moon, colors.iconTertiary, LodyIconSize.xs,
                                 Modifier.padding(start = LodySpacing.sm).semantics { contentDescription = idleLabel })
                         }

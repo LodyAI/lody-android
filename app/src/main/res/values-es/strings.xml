@@ -1492,6 +1492,7 @@
     <string name="status_parent_search">Buscar conversaciones</string>
     <string name="status_parent_empty">No hay conversaciones para elegir.</string>
     <string name="status_idle">Inactiva durante 7 días</string>
+    <string name="status_woken">Pospuesto finalizado</string>
     <plurals name="status_folded_waiting">
         <item quantity="one">%d en espera</item>
         <item quantity="many">%d en espera</item>
@@ -2732,4 +2733,13 @@
 
     <string name="e2ee_history_audit_mismatch">Error de coincidencia en la verificación. El historial del servidor no coincide con el estado verificado de este dispositivo.</string>
     <string name="e2ee_history_audit_network_failed">No se pudo conectar con el servidor para verificar el historial. Comprueba tu conexión e inténtalo de nuevo.</string>
+    <string name="home_group_show_more">Mostrar más</string>
+    <string name="status_placeholder_parent">La conversación real aún no está resuelta</string>
+    <string name="home_section_archive_older">Archivar conversaciones de más de %1$d días</string>
+    <string name="home_section_archive_all">Archivar todas las conversaciones</string>
+    <string name="home_section_archive_chats">Archivar chats</string>
+    <string name="home_section_archive_confirm_title">¿Archivar conversaciones?</string>
+    <string name="home_section_archive_confirm_message">¿Archivar %1$d conversaciones? Puedes restaurarlas desde Archivadas.</string>
+    <string name="home_section_archive_done">Conversaciones archivadas</string>
+    <string name="home_section_archive_failed">No se pudieron archivar algunas conversaciones</string>
 </resources>

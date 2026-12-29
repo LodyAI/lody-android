@@ -213,6 +213,19 @@ object LodyIcons {
         )
     }
 
+    /** Lucide `alarm-clock`: quiet mark after a snooze expires. */
+    val AlarmClock: ImageVector by lazy {
+        lodyIcon(
+            "AlarmClock",
+            "M4 13a8 8 0 1 0 16 0a8 8 0 1 0 -16 0Z",
+            "M12 9v4l2 2",
+            "M5 3 2 6",
+            "M22 6l-3-3",
+            "M6.38 18.7 4 21",
+            "M17.64 18.67 20 21",
+        )
+    }
+
     /** Lucide `history`: closed conversations and anything that reopens a past state. */
     val History: ImageVector by lazy {
         lodyIcon(
@@ -1277,6 +1290,7 @@ object LodyIcons {
             "sort" to Sort,
             "plus" to Plus,
             "clock" to Clock,
+            "alarm-clock" to AlarmClock,
             "play" to Play,
             "pause" to Pause,
             "close" to Close,

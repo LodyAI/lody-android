@@ -38,8 +38,8 @@ sealed interface ListSlot {
  */
 object StatusMoves {
     /** Header and row slots (children after their opener), in display order; an expanded, empty Focus gets a [ListSlot.Gap]. */
-    fun slots(sections: List<HomeSection>, settledExpanded: Boolean = false): List<ListSlot> = sections.flatMap { section ->
-        val rows = section.visibleChats(settledExpanded).map { ListSlot.Row(section.id, it) }
+    fun slots(sections: List<HomeSection>, revealedExtraBySection: Map<String, Int> = emptyMap()): List<ListSlot> = sections.flatMap { section ->
+        val rows = section.visibleChats(revealedExtraBySection[section.id] ?: 0).map { ListSlot.Row(section.id, it) }
         val gap = rows.isEmpty() && !section.collapsed && (section.header as? HomeSection.Header.Tier)?.tier == StatusTier.Focus
         listOf(ListSlot.Header(section)) + rows + listOfNotNull(ListSlot.Gap(section).takeIf { gap })
     }
@@ -94,13 +94,18 @@ object StatusMoves {
      * The command a finished drag stands for, or null when it changes nothing or lands where rows
      * cannot be placed (time and project groups, Later, Settled) or the row may not go.
      */
-    fun drop(slots: List<ListSlot>, original: List<ListSlot>, id: String): StatusViewCommand.Move? {
-        val placed = place(slots, id) ?: return null
+    fun drop(
+        slots: List<ListSlot>,
+        original: List<ListSlot>,
+        id: String,
+        revealedExtraBySection: Map<String, Int> = emptyMap(),
+    ): StatusViewCommand.Move? {
+        val placed = place(slots, id, revealedExtraBySection) ?: return null
         val (section, before) = placed
         val chat = (slots.first { it.key == ListSlot.rowKey(id) } as ListSlot.Row).chat
         val target = target(section) ?: return null
         if (!allowed(chat, target)) return null
-        val from = place(original, id)
+        val from = place(original, id, revealedExtraBySection)
         if (from != null && from.first.id == section.id && from.second == before) return null
         return StatusViewCommand.Move(id, target, before)
     }
@@ -110,13 +115,22 @@ object StatusMoves {
      * they have no manual order). Directly under a collapsed
      * header the row goes to the top of that section, as a drop on a header does.
      */
-    fun place(slots: List<ListSlot>, id: String): Pair<HomeSection, String?>? {
+    fun place(
+        slots: List<ListSlot>,
+        id: String,
+        revealedExtraBySection: Map<String, Int> = emptyMap(),
+    ): Pair<HomeSection, String?>? {
         val index = slots.indexOfFirst { it.key == ListSlot.rowKey(id) }
         if (index < 0) return null
         val header = slots.subList(0, index).lastOrNull { it is ListSlot.Header } as? ListSlot.Header ?: return null
         val next = slots.drop(index + 1).firstOrNull { it !is ListSlot.Gap && !(it is ListSlot.Row && it.chat.nestedUnder != null) }
+        val revealed = revealedExtraBySection[header.section.id] ?: 0
         val before = (next as? ListSlot.Row)?.chat?.id
-            ?: roots(header.section).firstOrNull { it.id != id }?.id?.takeIf { header.section.collapsed && slots[index - 1] === header }
+            ?: if (header.section.collapsed && slots[index - 1] === header) {
+                roots(header.section).firstOrNull { it.id != id }?.id
+            } else if (header.section.hasMore(revealed)) {
+                header.section.firstHiddenRootId(revealed)?.takeIf { it != id }
+            } else null
         return header.section to before
     }
 
@@ -134,7 +148,7 @@ object StatusMoves {
         else -> Release.Commit
     }
 
-    private fun roots(section: HomeSection) = section.chats.filter { it.nestedUnder == null }
+    private fun roots(section: HomeSection) = section.chats.filter { it.nestedUnder == null && !it.isPlaceholder }
 
     /** "Move to top" of the row's own manually ordered area; null when already first or not ordered. */
     fun toTop(section: HomeSection, chat: ChatItem): StatusViewCommand.Move? {

@@ -62,7 +62,7 @@ class StickyGroupsProbeActivity : ComponentActivity() {
             ChatItem("list-review-idle", "Native session synchronization", null, place = "Lody", prStatus = "queued", prCi = "s", activityAt = System.currentTimeMillis() - 3_600_000),
             ChatItem("list-review-plain", "A conversation without extra details", null, activityAt = System.currentTimeMillis() - 3_600_000),
         ))) else listOf("Alpha project", "Beta project", "Gamma project").mapIndexed { group, name ->
-            HomeSection("group-$group", HomeSection.Header.Project(name), (1..18).map { row ->
+            HomeSection("group-$group", HomeSection.Header.Project("p-$group", name), (1..18).map { row ->
                 ChatItem("$group-$row", "Conversation ${group + 1}.$row", null)
             })
         }

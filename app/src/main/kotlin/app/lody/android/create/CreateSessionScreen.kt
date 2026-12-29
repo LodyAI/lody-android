@@ -173,6 +173,7 @@ fun CreateSessionScreen(
     persistDraft: Boolean = false,
     initialPrompt: String? = null,
     initialProjectId: String? = null,
+    initialChatOnly: Boolean = false,
     promptSeedKey: Int = 0,
     titleOverride: String? = null,
     headerContent: (@Composable () -> Unit)? = null,
@@ -229,23 +230,27 @@ fun CreateSessionScreen(
         visibility = projectVisibility,
     )
     // A cloud machine may be explicitly selected before the first catalog revision.
-    var target by remember(runtimeScope, initialProjectId) {
+    var target by remember(runtimeScope, initialProjectId, initialChatOnly) {
         val baseTarget = CreateSessionModel.initial(catalog)
-        val seeded = if (!initialProjectId.isNullOrBlank()) {
-            val matchedLocal = catalog.projects.firstOrNull { it.id == initialProjectId }
-            when {
-                matchedLocal != null -> baseTarget.copy(
-                    chat = false,
-                    projectId = matchedLocal.id,
-                    machineId = matchedLocal.machineId.takeIf { it.isNotEmpty() } ?: baseTarget.machineId,
-                )
-                initialProjectId.startsWith("github:") -> baseTarget.copy(
-                    chat = false,
-                    projectId = initialProjectId,
-                )
-                else -> baseTarget
+        val seeded = when {
+            initialChatOnly -> baseTarget.copy(chat = true, projectId = null, worktree = false)
+            !initialProjectId.isNullOrBlank() -> {
+                val matchedLocal = catalog.projects.firstOrNull { it.id == initialProjectId }
+                when {
+                    matchedLocal != null -> baseTarget.copy(
+                        chat = false,
+                        projectId = matchedLocal.id,
+                        machineId = matchedLocal.machineId.takeIf { it.isNotEmpty() } ?: baseTarget.machineId,
+                    )
+                    initialProjectId.startsWith("github:") -> baseTarget.copy(
+                        chat = false,
+                        projectId = initialProjectId,
+                    )
+                    else -> baseTarget
+                }
             }
-        } else baseTarget
+            else -> baseTarget
+        }
         mutableStateOf(seeded)
     }
     val draftContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -398,7 +403,9 @@ fun CreateSessionScreen(
     ) { addAttachments(it, false) }
     var options by remember(runtimeScope) { mutableStateOf<CreationOptions?>(null) }
     var cloudWakeBusy by remember(runtimeScope, target.machineId) { mutableStateOf(false) }
-    var targetChosen by remember(runtimeScope) { mutableStateOf(false) }
+    var targetChosen by remember(runtimeScope, initialProjectId, initialChatOnly) {
+        mutableStateOf(!initialProjectId.isNullOrBlank() || initialChatOnly)
+    }
     var onlineMachines by remember(runtimeScope) { mutableStateOf<Set<String>?>(null) }
     var optionsFresh by remember(runtimeScope) { mutableStateOf(false) }
     var agentId by rememberSaveable { mutableStateOf<String?>(null) }

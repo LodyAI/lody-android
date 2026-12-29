@@ -104,14 +104,56 @@ class StatusViewTest {
         }
     }
 
-    @Test fun otherGroupingsTakeOnlyThePinnedAreaFromTheLayout() {
+    @Test fun otherGroupingsExtractLaterBeforeSettledAndApplyWokenActivity() {
         val sections = home(HomeGrouping.Time)
         assertEquals(listOf("pinned", "pin-maint"), sections.take(2).map { it.id })
-        val rest = sections.drop(2).flatMap { it.chats }
-        // Time buckets keep native newest-first order and never repeat a pinned row.
-        assertEquals(listOf("new", "snoozed", "woke", "old", "kid"), rest.map { it.id })
-        assertTrue(rest.first { it.id == "snoozed" }.canManage)
-        assertEquals(StatusTier.Later, rest.first { it.id == "snoozed" }.tier)
+        assertEquals(listOf("status-later", "status-settled"), sections.takeLast(2).map { it.id })
+        assertEquals(listOf("snoozed"), sections[sections.size - 2].chats.map { it.id })
+        assertEquals(StatusTier.Later, sections[sections.size - 2].chats.single().tier)
+        assertTrue(sections[sections.size - 2].showsPlace)
+        val active = sections.drop(2).dropLast(2).flatMap { it.chats }
+        // Woken snooze rises to the top with its layout wake-up activity and unread state.
+        assertEquals(listOf("woke", "new", "old", "kid"), active.map { it.id })
+        assertEquals(9_000L, active.first().activityAt)
+        assertEquals(ChatAttention.Unread, active.first().attention)
+    }
+
+    @Test fun unreadMessageAtNullSuppressesUnreadAndReadReceipts() {
+        val quiet = session("quiet", 10).copy(hasUnreadMessageAt = true, unreadMessageAt = null)
+        val quietTab = session("quiet-tab", 11).copy(parentSessionId = "new", hasUnreadMessageAt = true, unreadMessageAt = null)
+        val data = snapshot().copy(sessions = snapshot().sessions + listOf(quiet, quietTab))
+        assertFalse(ChatListModel.isUnread(quiet))
+        assertFalse(ChatListModel.isUnread(quietTab))
+        val newRow = ChatListModel.home(data, HomeGrouping.Status).flatMap { it.chats }.first { it.id == "new" }
+        assertNull(newRow.attention)
+        assertEquals(emptyList<ChatListModel.ReadReceipt>(), ChatListModel.readReceipts(data, "quiet", 20_000L))
+        assertEquals(emptyList<ChatListModel.ReadReceipt>(), ChatListModel.markAllReadPlan(data, now = 20_000L).receipts.filter { it.sessionId == "quiet" || it.sessionId == "quiet-tab" })
+        // Round-trip tri-state through CatalogJson.
+        val encoded = JSONObject(CatalogJson.putSession(quiet).toString())
+        assertTrue(encoded.has("unreadMessageAt"))
+        assertTrue(encoded.isNull("unreadMessageAt"))
+        val decoded = CatalogJson.session(session("quiet", 10), encoded)
+        assertTrue(decoded.hasUnreadMessageAt)
+        assertNull(decoded.unreadMessageAt)
+    }
+
+    @Test fun myTasksDoesNotLeakTeammatePinnedOrSettledParentsInTimeOrProject() {
+        val teammatePinned = session("team-pin", 5).copy(userId = "bob", pinned = true)
+        val myChild = session("my-child", 6).copy(userId = "me", openedBySessionId = "team-pin")
+        val teamLayout = JSONObject()
+            .put("pinned", JSONArray().put(JSONObject().put("sectionId", JSONObject.NULL).put("rows", JSONArray().put(row("team-pin", "pinned", "children" to JSONArray().put(row("my-child", "pinned")))))))
+            .put("focus", JSONArray())
+            .put("later", JSONArray())
+            .put("settled", JSONArray())
+        val mineLayout = JSONObject()
+            .put("pinned", JSONArray())
+            .put("focus", JSONArray().put(row("my-child", "focus")))
+            .put("later", JSONArray())
+            .put("settled", JSONArray())
+        val view = StatusViewJson.statusView(JSONObject().put("mine", mineLayout).put("team", teamLayout).put("parents", JSONObject().put("my-child", "team-pin")))
+        val data = CatalogSnapshot(1, listOf(CatalogProject("p", "m", "Lody", "/l")), listOf(teammatePinned, myChild), listOf("m"), statusView = view)
+        val timeIds = ChatListModel.home(data, HomeGrouping.Time, owner = "me", today = LocalDate.parse("2026-11-01"), zone = ZoneOffset.UTC).flatMap { it.chats }.map { it.id }
+        assertEquals(listOf("my-child"), timeIds)
     }
 
     @Test fun withoutALayoutStatusFallsBackToTimeAndNeverClassifiesNatively() {

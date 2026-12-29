@@ -309,6 +309,7 @@ class HomeActivity : ComponentActivity() {
                 var selectedTitle by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf("") }
                 var homeTab by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf(HomeTab.Chats) }
                 var prCreateSeed by remember(user?.id, catalog.workspace?.id) { mutableStateOf<Pair<PrCreateTarget, String>?>(null) }
+                var createProjectSeed by remember(user?.id, catalog.workspace?.id) { mutableStateOf<Pair<String?, Boolean>?>(null) }
                 var compactSettingsPage by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf(SettingsPage.Root) }
                 var activeModal by rememberSaveable(user?.id, catalog.workspace?.id, stateSaver = RegularModal.NullableSaver) {
                     mutableStateOf<RegularModal?>(null)
@@ -842,11 +843,12 @@ class HomeActivity : ComponentActivity() {
                         if (it.contentMode == WorkspaceContentMode.UNKNOWN) app.account.refreshWorkspaceModes()
                     }
                     val onOpenChatRow: (ChatItem) -> Unit = { row ->
-                        val session = catalog.snapshot?.sessions?.firstOrNull { it.id == row.id }
+                        val targetId = row.placeholderForId ?: row.id
+                        val session = catalog.snapshot?.sessions?.firstOrNull { it.id == targetId }
                         val resolved = if (activeScope != null && session != null) {
                             browsing.resolve(activeScope, session, catalog.snapshot?.sessions.orEmpty())
-                        } else row.id
-                        openConversation(resolved, if (resolved == row.id) row.title else "")
+                        } else targetId
+                        openConversation(resolved, if (resolved == targetId) row.title else "")
                     }
                     val sidebarSelectedSessionId = if (layout.isRegular && selectedId != null) {
                         val open = catalog.snapshot?.sessions?.firstOrNull { it.id == selectedId }
@@ -1069,8 +1071,9 @@ class HomeActivity : ComponentActivity() {
                     val renderCreateSession: @Composable (app.lody.android.auth.Workspace) -> Unit = { selectedWorkspace ->
                         val share = sharedDraft
                         val prSeed = prCreateSeed
+                        val projectSeed = createProjectSeed
                         val plaintext = selectedWorkspace.contentMode == WorkspaceContentMode.PLAINTEXT
-                        key(share?.requestId, prSeed?.second) {
+                        key(share?.requestId, prSeed?.second, projectSeed) {
                             CreateSessionScreen(
                                 catalog.snapshot,
                                 creator,
@@ -1078,6 +1081,7 @@ class HomeActivity : ComponentActivity() {
                                 onSubmit = { request ->
                                     sharedDraft = null
                                     prCreateSeed = null
+                                    createProjectSeed = null
                                     app.sessionOutbox.submitCreation(RuntimeScope(user.id, selectedWorkspace.id), request)
                                     openConversation(request.sessionId, request.optimisticTitle.take(200))
                                 },
@@ -1087,11 +1091,14 @@ class HomeActivity : ComponentActivity() {
                                 onBack = {
                                     sharedDraft = null
                                     prCreateSeed = null
+                                    createProjectSeed = null
                                     activeModal = null
                                 },
-                                persistDraft = plaintext && share == null && prSeed == null,
+                                persistDraft = plaintext && share == null && prSeed == null && projectSeed == null,
                                 initialPrompt = share?.prompt ?: prSeed?.second,
-                                initialProjectId = prSeed?.first?.projectId?.takeUnless { !plaintext && it.startsWith("github:") },
+                                initialProjectId = projectSeed?.first?.takeUnless { !plaintext && it.startsWith("github:") }
+                                    ?: prSeed?.first?.projectId?.takeUnless { !plaintext && it.startsWith("github:") },
+                                initialChatOnly = projectSeed?.second == true,
                                 initialShareUris = share?.uris.orEmpty(),
                                 initialShareMimeType = share?.mimeType,
                                 initialShareHasUnsafeUris = share?.droppedUnsafeUris == true,
@@ -1111,7 +1118,14 @@ class HomeActivity : ComponentActivity() {
                                 onSelectWorkspace = onSelectWorkspaceAction,
                                 onSignOut = { app.account.logout() },
                                 onOpenChat = onOpenChatRow,
-                                onNewChat = { overlaySidebarOpen = false; sharedDraft = null; prCreateSeed = null; activeModal = RegularModal.CreateSession },
+                                onNewChat = { overlaySidebarOpen = false; sharedDraft = null; prCreateSeed = null; createProjectSeed = null; activeModal = RegularModal.CreateSession },
+                                onNewChatInProject = { projectId, chatOnly ->
+                                    overlaySidebarOpen = false
+                                    sharedDraft = null
+                                    prCreateSeed = null
+                                    createProjectSeed = projectId to chatOnly
+                                    activeModal = RegularModal.CreateSession
+                                },
                                 schedules = app.schedules,
                                 scheduleList = scheduleList,
                                 settingsDeps = settingsDeps,

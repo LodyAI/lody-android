@@ -1492,6 +1492,7 @@
     <string name="status_parent_search">Rechercher des conversations</string>
     <string name="status_parent_empty">Aucune conversation à choisir.</string>
     <string name="status_idle">Inactive depuis 7 jours</string>
+    <string name="status_woken">Report arrivé à échéance</string>
     <plurals name="status_folded_waiting">
         <item quantity="one">%d en attente</item>
         <item quantity="many">%d en attente</item>
@@ -2732,4 +2733,13 @@
 
     <string name="e2ee_history_audit_mismatch">Incohérence de vérification du registre. L’historique du serveur ne correspond pas à l’état vérifié de cet appareil.</string>
     <string name="e2ee_history_audit_network_failed">Impossible de joindre le serveur pour vérifier l’historique. Vérifiez votre connexion et réessayez.</string>
+    <string name="home_group_show_more">Afficher plus</string>
+    <string name="status_placeholder_parent">La vraie conversation n’est pas encore traitée</string>
+    <string name="home_section_archive_older">Archiver les conversations de plus de %1$d jours</string>
+    <string name="home_section_archive_all">Archiver toutes les conversations</string>
+    <string name="home_section_archive_chats">Archiver les discussions</string>
+    <string name="home_section_archive_confirm_title">Archiver les conversations ?</string>
+    <string name="home_section_archive_confirm_message">Archiver %1$d conversations ? Vous pourrez les restaurer depuis les archives.</string>
+    <string name="home_section_archive_done">Conversations archivées</string>
+    <string name="home_section_archive_failed">Certaines conversations n’ont pas pu être archivées</string>
 </resources>

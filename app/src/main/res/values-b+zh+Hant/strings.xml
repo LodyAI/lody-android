@@ -1436,6 +1436,7 @@
     <string name="status_parent_search">搜尋對話</string>
     <string name="status_parent_empty">沒有可選擇的對話。</string>
     <string name="status_idle">已閒置 7 天</string>
+    <string name="status_woken">延後已到期</string>
     <plurals name="status_folded_waiting">
         <item quantity="other">%d 個等待中</item>
     </plurals>
@@ -2655,4 +2656,13 @@
 
     <string name="e2ee_history_audit_mismatch">加密鏈驗證不符：伺服器回傳的歷史記錄與本裝置已驗證狀態不一致。</string>
     <string name="e2ee_history_audit_network_failed">無法連線伺服器完成驗證，請檢查網路後重試。</string>
+    <string name="home_group_show_more">展開更多</string>
+    <string name="status_placeholder_parent">真正的對話尚未完成</string>
+    <string name="home_section_archive_older">封存超過 %1$d 天的對話</string>
+    <string name="home_section_archive_all">封存所有對話</string>
+    <string name="home_section_archive_chats">封存所有對話</string>
+    <string name="home_section_archive_confirm_title">封存對話？</string>
+    <string name="home_section_archive_confirm_message">封存這 %1$d 個對話？之後可在「已封存」中還原。</string>
+    <string name="home_section_archive_done">已封存對話</string>
+    <string name="home_section_archive_failed">部分對話無法封存</string>
 </resources>

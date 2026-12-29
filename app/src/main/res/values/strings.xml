@@ -1486,6 +1486,7 @@
     <string name="status_parent_search">Search conversations</string>
     <string name="status_parent_empty">No conversations to choose.</string>
     <string name="status_idle">Idle for 7 days</string>
+    <string name="status_woken">Returned from snooze</string>
     <plurals name="status_folded_waiting">
         <item quantity="one">%d waiting</item>
         <item quantity="other">%d waiting</item>
@@ -2716,4 +2717,13 @@
 
     <string name="e2ee_history_audit_mismatch">Ledger verification mismatch. The server history did not match this device’s verified state.</string>
     <string name="e2ee_history_audit_network_failed">Could not reach the server to verify history. Check your connection and retry.</string>
+    <string name="home_group_show_more">Show more</string>
+    <string name="status_placeholder_parent">The real conversation is not settled yet</string>
+    <string name="home_section_archive_older">Archive conversations older than %1$d days</string>
+    <string name="home_section_archive_all">Archive all conversations</string>
+    <string name="home_section_archive_chats">Archive chats</string>
+    <string name="home_section_archive_confirm_title">Archive conversations?</string>
+    <string name="home_section_archive_confirm_message">Archive %1$d conversations? You can restore them from Archived.</string>
+    <string name="home_section_archive_done">Conversations archived</string>
+    <string name="home_section_archive_failed">Some conversations could not be archived</string>
 </resources>

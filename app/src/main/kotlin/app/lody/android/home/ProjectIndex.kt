@@ -41,13 +41,13 @@ import kotlin.math.roundToInt
  * Indices refer to the rendered list: a section's header, its visible family roots, an empty
  * Focus's drop hint, and the "Show all" or hidden-count rows the section ends with.
  */
-internal fun projectIndexTargets(sections: List<HomeSection>, settledExpanded: Boolean = false): List<Int> {
+internal fun projectIndexTargets(sections: List<HomeSection>, revealedExtraBySection: Map<String, Int> = emptyMap()): List<Int> {
     val targets = mutableListOf<Int>()
     var index = 0
     var open: HomeSection? = null
-    for (slot in StatusMoves.slots(sections, settledExpanded)) {
+    for (slot in StatusMoves.slots(sections, revealedExtraBySection)) {
         if (slot is ListSlot.Header) {
-            open?.let { index += it.trailerRows }
+            open?.let { index += it.trailerRows(revealedExtraBySection[it.id] ?: 0) }
             open = slot.section
             targets += index
         }
@@ -106,7 +106,7 @@ internal fun ProjectIndexList(
     enabled: Boolean,
     bottom: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
-    settledExpanded: Boolean = false,
+    revealedExtraBySection: Map<String, Int> = emptyMap(),
     /** Called immediately before the index scrolls the list to a section. */
     onJump: (() -> Unit)? = null,
     content: @Composable () -> Unit,
@@ -125,7 +125,7 @@ internal fun ProjectIndexList(
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var foreground by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
-    val targets = remember(sections, settledExpanded) { projectIndexTargets(sections, settledExpanded) }
+    val targets = remember(sections, revealedExtraBySection) { projectIndexTargets(sections, revealedExtraBySection) }
     val identities = sections.map { it.id }
     var visibility by remember(identities) { mutableStateOf(ProjectIndexVisibility()) }
     var interaction by remember(identities) { mutableIntStateOf(0) }
@@ -265,9 +265,15 @@ internal fun ProjectIndexList(
                                     .background(if (index == highlighted) colors.accentSubtle else androidx.compose.ui.graphics.Color.Transparent, CircleShape),
                                     contentAlignment = Alignment.Center) {
                                     val repository = section.repository
-                                    when (section.header) {
+                                    when (val header = section.header) {
                                         is HomeSection.Header.Pinned -> Icon(LodyIcons.Pin, null, Modifier.size(LodyIconSize.lg), colors.iconSecondary)
                                         HomeSection.Header.Chats -> Icon(LodyIcons.Session, null, Modifier.size(LodyIconSize.lg), colors.iconSecondary)
+                                        is HomeSection.Header.Tier -> when (header.tier) {
+                                            app.lody.android.runtime.StatusTier.Pinned -> Icon(LodyIcons.Pin, null, Modifier.size(LodyIconSize.lg), colors.iconSecondary)
+                                            app.lody.android.runtime.StatusTier.Later -> Icon(LodyIcons.Clock, null, Modifier.size(LodyIconSize.lg), colors.iconSecondary)
+                                            app.lody.android.runtime.StatusTier.Settled -> Icon(LodyMenuIcons.CheckCircle, null, Modifier.size(LodyIconSize.lg), colors.iconSecondary)
+                                            app.lody.android.runtime.StatusTier.Focus -> Icon(LodyIcons.Session, null, Modifier.size(LodyIconSize.lg), colors.iconSecondary)
+                                        }
                                         else -> if (repository != null) RepositoryIcon(repository, LodyIconSize.lg, opacity = 1f)
                                             else if (title.isNotBlank()) Text(title.take(1).uppercase(), style = LodyTheme.typography.caption, color = colors.textSecondary)
                                             else Icon(LodyIcons.Folder, null, Modifier.size(LodyIconSize.lg), colors.iconSecondary)
