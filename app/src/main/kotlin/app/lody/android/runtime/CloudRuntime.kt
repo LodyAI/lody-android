@@ -650,7 +650,8 @@ data class CatalogSession(
     val lastRunningSeen: Long? = null,
 ) {
     // Derived once per immutable row, including copies. Not part of the wire format or equality.
-    val activityAt: Long? = lastMessageAt ?: runCatching { java.time.Instant.parse(createdAt).toEpochMilli() }.getOrNull()
+    val activityAt: Long? = listOfNotNull(lastMessageAt, lastRunningSeen, awaitingUserSince).maxOrNull()
+        ?: runCatching { java.time.Instant.parse(createdAt).toEpochMilli() }.getOrNull()
 }
 /** One repository or folder of a Project group conversation, in placement order (iOS `SessionProjectMember`). */
 data class CatalogProjectMember(

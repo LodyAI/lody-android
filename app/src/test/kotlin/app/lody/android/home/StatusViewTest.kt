@@ -108,8 +108,8 @@ class StatusViewTest {
         val sections = home(HomeGrouping.Time)
         assertEquals(listOf("pinned", "pin-maint"), sections.take(2).map { it.id })
         val rest = sections.drop(2).flatMap { it.chats }
-        // Time buckets keep native newest-first order and never repeat a pinned row.
-        assertEquals(listOf("new", "snoozed", "woke", "old", "kid"), rest.map { it.id })
+        // Time buckets keep native newest-first order (with internal Tab activity rolled up onto its owner) and never repeat a pinned row.
+        assertEquals(listOf("old", "kid", "new", "snoozed", "woke"), rest.map { it.id })
         assertTrue(rest.first { it.id == "snoozed" }.canManage)
         assertEquals(StatusTier.Later, rest.first { it.id == "snoozed" }.tier)
     }

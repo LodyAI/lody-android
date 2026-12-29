@@ -241,7 +241,7 @@ object ChatListModel {
         // The runtime's layout owns the Pinned area in every grouping and the whole Status view.
         val layout = snapshot.statusView?.let { if (ownerIds.isEmpty() && owner != null) it.mine else it.team }
         if (layout != null) {
-            val items = homeItems(snapshot).associateBy { it.id }
+            val items = homeItems(snapshot, today = today, zone = zone).associateBy { it.id }
             // The default section is shown only while it holds rows or hidden rows; named sections
             // stay so rows can be moved into them.
             val pinned = layout.pinned.mapNotNull { group ->
@@ -290,7 +290,7 @@ object ChatListModel {
             return pinned + rest
         }
         val basePinnedIds = baseScoped.sessions.filter { !isTab(it) && it.pinned }.mapTo(mutableSetOf()) { it.id }
-        val basePinned = families(baseScoped).filter { family -> family.any { it.id in basePinnedIds } }.flatten()
+        val basePinned = families(baseScoped, today = today, zone = zone).filter { family -> family.any { it.id in basePinnedIds } }.flatten()
         val lifted = basePinned.mapTo(mutableSetOf()) { it.id }
         val pinned = if (hasExtraFilters) nest(basePinned.filter { matchesId(it.id) }) else basePinned
         val pinnedHidden = (basePinned.size - pinned.size).coerceAtLeast(0)
@@ -307,7 +307,7 @@ object ChatListModel {
     private fun grouped(snapshot: CatalogSnapshot, grouping: HomeGrouping, today: LocalDate, zone: ZoneId): List<HomeSection> =
         when (grouping) {
             HomeGrouping.Time, HomeGrouping.Status -> timeline(snapshot, today, zone).map { HomeSection("bucket-${it.bucket}", HomeSection.Header.Bucket(it.bucket), it.chats) }
-            HomeGrouping.Project -> byProject(snapshot)
+            HomeGrouping.Project -> byProject(snapshot, today, zone)
         }
 
     /** Stable section ids: the default pin section keeps the former Pinned group's id (and its collapse). */
@@ -565,9 +565,9 @@ object ChatListModel {
     }
 
     /** One group per project, most recently active first; unassigned chats form the "Chats" group. */
-    fun byProject(snapshot: CatalogSnapshot): List<HomeSection> {
+    fun byProject(snapshot: CatalogSnapshot, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): List<HomeSection> {
         val projects = snapshot.projects.associateBy { it.id }
-        return families(snapshot)
+        return families(snapshot, today = today, zone = zone)
             .groupBy { family -> family.first().let { if (isChat(it.projectId)) CHATS_ID else it.projectId } }
             .map { (key, chats) ->
                 val header = if (key == CHATS_ID) HomeSection.Header.Chats else HomeSection.Header.Project(projects[key]?.name.orEmpty())
@@ -583,31 +583,96 @@ object ChatListModel {
     const val SETTLED_LIMIT = 20
 
     /** Non-archived (or, with [archived], only archived) rows, newest activity first, carrying their project for the detail line. */
-    private fun homeItems(snapshot: CatalogSnapshot, archived: Boolean = false): List<ChatItem> {
+    private fun homeItems(
+        snapshot: CatalogSnapshot,
+        archived: Boolean = false,
+        today: LocalDate = LocalDate.now(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): List<ChatItem> {
         val projects = snapshot.projects.associateBy { it.id }
         val parents = parents(snapshot)
         val attention = conversationAttention(snapshot.sessions)
+        val activity = if (archived) emptyMap() else conversationActivity(snapshot.sessions)
+        val active = if (archived) emptySet() else conversationActive(snapshot.sessions)
+        val recentActiveCutoff = today.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val tabUnread = tabUnread(snapshot.sessions)
+        fun isLiveRecent(id: String, at: Long?): Boolean =
+            !archived && id in active && (at == null || at >= recentActiveCutoff)
         return snapshot.sessions
             .filter { it.archived == archived && !isTab(it) }
             .map { session ->
                 val unassigned = isChat(session.projectId)
                 val project = projects[session.projectId]?.takeUnless { isChat(it.id) }
-                item(session, project?.name.orEmpty(), project?.repoFullName != null, attention[session.id], placeIsChat = unassigned)
+                val resolvedActivity = activity[session.id] ?: activityAt(session)
+                item(
+                    session,
+                    project?.name.orEmpty(),
+                    project?.repoFullName != null,
+                    attention[session.id],
+                    placeIsChat = unassigned,
+                    resolvedActivityAt = resolvedActivity,
+                )
                     .copy(openerId = parents[session.id], repository = project?.repoFullName, tabUnread = session.id in tabUnread)
             }
-            .sortedByDescending { it.activityAt ?: Long.MIN_VALUE }
+            .sortedWith(
+                compareByDescending<ChatItem> { isLiveRecent(it.id, it.activityAt) }
+                    .thenByDescending { it.activityAt ?: Long.MIN_VALUE }
+            )
     }
 
     /** Build families before any display bucket; only the root participates in grouping. */
-    private fun families(snapshot: CatalogSnapshot, archived: Boolean = false): List<List<ChatItem>> =
-        nest(homeItems(snapshot, archived)).groupBy { it.nestedUnder ?: it.id }.values.toList()
+    private fun families(
+        snapshot: CatalogSnapshot,
+        archived: Boolean = false,
+        today: LocalDate = LocalDate.now(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): List<List<ChatItem>> =
+        nest(homeItems(snapshot, archived, today, zone)).groupBy { it.nestedUnder ?: it.id }.values.toList()
 
     /**
      * A Tab or side chat (`parentSessionId`) belongs to its parent conversation, not the list
      * (web `sessionListAtom` drops them from the sidebar entirely; iOS `SessionRows.isTab`).
      */
     fun isTab(session: CatalogSession): Boolean = !session.parentSessionId.isNullOrEmpty()
+
+    /**
+     * True while a non-archived session is actively executing or waiting on a user reply/permission.
+     * Excludes stalled auto-delivery so PR delivery stalls do not masquerade as live execution.
+     */
+    private fun isActiveExecution(session: CatalogSession): Boolean =
+        !session.archived && (session.awaitingUserSince != null || session.status in running || session.status in waiting)
+
+    /** Effective activity per open conversation, rolling up non-archived internal Tabs on the same machine. */
+    private fun conversationActivity(sessions: List<CatalogSession>): Map<String, Long> {
+        val all = sessions.associateBy { it.id }
+        val result = mutableMapOf<String, Long>()
+        for (tab in sessions) {
+            if (!isTab(tab) || tab.archived || tab.childSessionPlacement == "side-panel") continue
+            val tabAt = activityAt(tab) ?: continue
+            val owner = all[conversation(tab.id, all)] ?: continue
+            if (isTab(owner) || owner.archived || owner.machineId != tab.machineId) continue
+            val baseline = result[owner.id] ?: activityAt(owner) ?: tabAt
+            result[owner.id] = maxOf(baseline, tabAt)
+        }
+        return result
+    }
+
+    /** Open conversations whose own session or non-archived internal Tab is actively running or waiting. */
+    private fun conversationActive(sessions: List<CatalogSession>): Set<String> {
+        val all = sessions.associateBy { it.id }
+        val result = mutableSetOf<String>()
+        for (session in sessions) {
+            if (!isTab(session) && isActiveExecution(session)) result += session.id
+        }
+        for (tab in sessions) {
+            if (!isTab(tab) || tab.archived || tab.childSessionPlacement == "side-panel") continue
+            if (!isActiveExecution(tab)) continue
+            val owner = all[conversation(tab.id, all)] ?: continue
+            if (isTab(owner) || owner.archived || owner.machineId != tab.machineId) continue
+            result += owner.id
+        }
+        return result
+    }
 
     /** Display-only aggregation; closing a Tab suppresses unread and failure alerts, not ongoing work. */
     private fun conversationAttention(sessions: List<CatalogSession>): Map<String, ChatAttention?> {
@@ -794,26 +859,34 @@ object ChatListModel {
 
     fun groups(snapshot: CatalogSnapshot): List<ChatGroup> {
         val attention = conversationAttention(snapshot.sessions)
-        val visible = snapshot.sessions.filter { !it.archived && !isTab(it) }.sortedByDescending { activityAt(it) ?: Long.MIN_VALUE }
+        val activity = conversationActivity(snapshot.sessions)
+        val visible = snapshot.sessions.filter { !it.archived && !isTab(it) }
+            .sortedByDescending { activity[it.id] ?: activityAt(it) ?: Long.MIN_VALUE }
         val (pinned, rest) = visible.partition { it.pinned }
         val groups = mutableListOf<ChatGroup>()
-        if (pinned.isNotEmpty()) groups += ChatGroup(PINNED_ID, "", ChatGroup.Kind.Pinned, pinned.map { item(it, displayAttention = attention[it.id]) })
+        if (pinned.isNotEmpty()) groups += ChatGroup(PINNED_ID, "", ChatGroup.Kind.Pinned, pinned.map { item(it, displayAttention = attention[it.id], resolvedActivityAt = activity[it.id] ?: activityAt(it)) })
         snapshot.projects
             .filterNot { isChat(it.id) }
             .sortedBy { it.name.lowercase() }
             .forEach { project ->
                 val chats = rest.filter { it.projectId == project.id }
-                if (chats.isNotEmpty()) groups += ChatGroup(project.id, project.name, ChatGroup.Kind.Project, chats.map { item(it, displayAttention = attention[it.id]) })
+                if (chats.isNotEmpty()) groups += ChatGroup(project.id, project.name, ChatGroup.Kind.Project, chats.map { item(it, displayAttention = attention[it.id], resolvedActivityAt = activity[it.id] ?: activityAt(it)) })
             }
         val chats = rest.filter { isChat(it.projectId) }
-        if (chats.isNotEmpty()) groups += ChatGroup(CHATS_ID, "", ChatGroup.Kind.Chats, chats.map { item(it, displayAttention = attention[it.id]) })
+        if (chats.isNotEmpty()) groups += ChatGroup(CHATS_ID, "", ChatGroup.Kind.Chats, chats.map { item(it, displayAttention = attention[it.id], resolvedActivityAt = activity[it.id] ?: activityAt(it)) })
         return groups
     }
 
     /** Home "by time": non-archived (or, with [archived], only archived) chats in activity buckets, newest first. */
     fun timeline(snapshot: CatalogSnapshot, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault(), archived: Boolean = false): List<TimeSection> {
-        return families(snapshot, archived)
-            .groupBy { bucket(it.first().activityAt, today, zone) }
+        val active = if (archived) emptySet() else conversationActive(snapshot.sessions)
+        val recentActiveCutoff = today.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        return families(snapshot, archived, today, zone)
+            .groupBy { family ->
+                val root = family.first()
+                val liveRecent = !archived && root.id in active && (root.activityAt == null || root.activityAt >= recentActiveCutoff)
+                if (liveRecent) TimeBucket.Today else bucket(root.activityAt, today, zone)
+            }
             .toSortedMap()
             .map { (bucket, chats) -> TimeSection(bucket, chats.flatten()) }
     }
@@ -908,6 +981,7 @@ object ChatListModel {
         placeIsRepo: Boolean = false,
         displayAttention: ChatAttention? = attention(session),
         placeIsChat: Boolean = false,
+        resolvedActivityAt: Long? = activityAt(session),
     ) = ChatItem(
         id = session.id,
         ownerId = session.userId,
@@ -918,7 +992,7 @@ object ChatListModel {
         placeIsChat = placeIsChat,
         branch = session.branchName.orEmpty(),
         prStatus = session.pullRequests.lastOrNull()?.displayStatus.orEmpty(),
-        activityAt = activityAt(session),
+        activityAt = resolvedActivityAt,
         prCi = ci(session.pullRequests.lastOrNull()?.ci),
         projectId = session.projectId,
         pinned = session.pinned,

@@ -27,6 +27,8 @@ class ChatListModelTest {
         assertEquals(Instant.parse("2026-01-01T00:00:00Z").toEpochMilli(), ChatListModel.activityAt(created))
         val sent = created.copy(lastMessageAt = 42L, createdAt = "invalid")
         assertEquals(42L, ChatListModel.activityAt(sent))
+        assertEquals(99L, ChatListModel.activityAt(sent.copy(lastRunningSeen = 99L)))
+        assertEquals(120L, ChatListModel.activityAt(sent.copy(lastRunningSeen = 99L, awaitingUserSince = 120L)))
         assertNull(ChatListModel.activityAt(sent.copy(lastMessageAt = null)))
     }
 
@@ -237,7 +239,7 @@ class ChatListModelTest {
         assertEquals(ChatAttention.Unread, rows(unread).single().attention)
         assertNull(rows(unread.copy(isTabClosed = true)).single().attention)
         val opened = tab.copy(parentSessionId = null, openedBySessionId = "parent")
-        assertNull(rows(opened).first().attention)
+        assertNull(rows(opened).first { it.id == "parent" }.attention)
         assertEquals(ChatAttention.Running, ChatListModel.groups(snapshot.copy(sessions = listOf(parent, tab))).flatMap { it.chats }.single().attention)
     }
 
@@ -267,7 +269,7 @@ class ChatListModelTest {
     @Test fun childrenAlwaysFollowParentBucketAcrossProjectsDatesAndStatuses() {
         val parent = session("parent", "p-zed", at = "2026-10-01T00:00:00Z")
         val child = session("child", "p-alpha", status = "running", at = "2026-10-06T00:00:00Z").copy(openedBySessionId = "parent")
-        val tab = session("tab", "p-alpha", status = "waiting", at = "2026-10-06T00:00:00Z").copy(parentSessionId = "parent")
+        val tab = session("tab", "p-alpha", status = "waiting", at = "2026-10-01T00:00:00Z").copy(parentSessionId = "parent")
         val data = snapshot.copy(sessions = listOf(child, tab, parent), statusView = parents("child" to "parent"))
         // Tabs belong to their conversation and never list (web `sessionListAtom`).
         val expected = listOf("parent", "child")
@@ -279,6 +281,54 @@ class ChatListModelTest {
         assertEquals(1, projects.size)
         assertEquals(expected, projects.single().chats.map { it.id })
         assertEquals(listOf(null, "parent"), projects.single().chats.map { it.nestedUnder })
+    }
+
+    @Test fun timeGroupingKeepsRunningAndWaitingConversationsFreshAndRollsUpTabs() {
+        val today = LocalDate.parse("2026-10-06")
+        val zone = ZoneOffset.UTC
+        val now = Instant.parse("2026-10-06T12:00:00Z").toEpochMilli()
+        val todayStart = Instant.parse("2026-10-06T00:00:00Z").toEpochMilli()
+        val day = 86_400_000L
+
+        val data = snapshot.copy(
+            sessions = listOf(
+                session("idle-recent", "p-zed", at = "2026-10-01T00:00:00Z").copy(lastMessageAt = now - 300_000L),
+                session("running-resumed", "p-zed", status = "running", at = "2026-10-01T00:00:00Z")
+                    .copy(lastMessageAt = now - 3 * day, lastRunningSeen = now - 1_200_000L),
+                session("running-overnight", "p-zed", status = "running", at = "2026-10-05T23:30:00Z")
+                    .copy(lastMessageAt = todayStart - 1_800_000L, lastRunningSeen = todayStart - 1_800_000L),
+                session("parent-with-tab", "p-zed", at = "2026-10-01T00:00:00Z").copy(lastMessageAt = now - 4 * day),
+                session("running-tab", "p-zed", status = "running", at = "2026-10-01T00:00:00Z")
+                    .copy(parentSessionId = "parent-with-tab", lastRunningSeen = now - 600_000L),
+                session("stale-running", "p-zed", status = "running", at = "2026-10-03T00:00:00Z")
+                    .copy(lastMessageAt = now - 3 * day, lastRunningSeen = now - 3 * day),
+                session("waiting-perm", "p-zed", status = "requestPermission", at = "2026-10-04T00:00:00Z")
+                    .copy(lastMessageAt = now - 2 * day, awaitingUserSince = now - 900_000L),
+            ),
+        )
+
+        val sections = ChatListModel.home(data, HomeGrouping.Time, today = today, zone = zone)
+        val todayChats = sections.first { it.id == "bucket-Today" }.chats
+        val weekChats = sections.first { it.id == "bucket-Week" }.chats
+
+        assertEquals(
+            listOf("parent-with-tab", "waiting-perm", "running-resumed", "running-overnight", "idle-recent"),
+            todayChats.map { it.id },
+        )
+        assertEquals(listOf("stale-running"), weekChats.map { it.id })
+
+        // Once the running conversation completes, it drops back to normal timestamp order.
+        val finished = data.copy(
+            sessions = data.sessions.map {
+                if (it.id == "running-resumed") it.copy(status = "idle", lastMessageAt = now - 60_000L) else it
+            },
+        )
+        val afterFinish = ChatListModel.home(finished, HomeGrouping.Time, today = today, zone = zone)
+            .first { it.id == "bucket-Today" }.chats
+        assertEquals(
+            listOf("parent-with-tab", "waiting-perm", "running-overnight", "running-resumed", "idle-recent"),
+            afterFinish.map { it.id },
+        )
     }
 
     @Test fun settledLimitNeverCutsThroughFamily() {
