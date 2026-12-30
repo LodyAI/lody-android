@@ -134,17 +134,23 @@ internal object GenuiCapabilityValidator {
                     ownerUserId = link.ownerUserId,
                     anchorDate = link.date,
                     focusNodeId = link.focusNodeId,
+                    workspaceId = link.workspaceId,
                 )
             }
             if (currentWorkspaceId.isNullOrBlank() || currentUserId.isNullOrBlank()) return null
             if (TodayDateHelper.isValidDate(rawTarget)) {
-                return TodayExternalTarget(ownerUserId = currentUserId, anchorDate = rawTarget)
+                return TodayExternalTarget(
+                    ownerUserId = currentUserId,
+                    anchorDate = rawTarget,
+                    workspaceId = currentWorkspaceId,
+                )
             }
             if (TodayFocusPattern.matches(rawTarget)) {
                 return TodayExternalTarget(
                     ownerUserId = currentUserId,
                     anchorDate = todayDate(),
                     focusNodeId = rawTarget,
+                    workspaceId = currentWorkspaceId,
                 )
             }
             return null
@@ -161,6 +167,7 @@ internal object GenuiCapabilityValidator {
             ownerUserId = userId,
             anchorDate = date,
             focusNodeId = focus,
+            workspaceId = currentWorkspaceId,
         )
     }
 

@@ -2754,8 +2754,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             },
                             copyText = { text -> copyTextToClipboard(appContext, text) },
                             openFile = { target ->
-                                val parsed = ChatFileLink.parse(target)
-                                previewFile = parsed?.path ?: target.replace(Regex("(?::\\d+(?:-\\d+)?|#L\\d+(?:C\\d+)?(?:-L\\d+(?:C\\d+)?)?)$", RegexOption.IGNORE_CASE), "")
+                                previewFile = resolveGenuiPreviewFilePath(target)
                             },
                             openSession = onOpenSessionLink,
                             openToday = { target ->
@@ -6061,3 +6060,12 @@ internal fun beginPendingRecovery(ids: Set<String>, inputId: String): Pair<Set<S
 /** Removes [inputId] from the in-flight recovery set after the request settles or fails. */
 internal fun finishPendingRecovery(ids: Set<String>, inputId: String): Set<String> =
     ids - inputId
+
+private val GenuiOpenFileLineSuffix = Regex(
+    "(?::\\d+(?:(?:-|:)\\d+)?|:L\\d+(?:C\\d+)?(?:-L?\\d+(?:C\\d+)?)?|#L\\d+(?:C\\d+)?(?:-L?\\d+(?:C\\d+)?)?)$",
+    RegexOption.IGNORE_CASE,
+)
+
+/** Resolves a `lody.openFile` target (including `:line`, `:line-endLine`, and `#L` anchors) to the preview file path. */
+internal fun resolveGenuiPreviewFilePath(target: String): String =
+    ChatFileLink.parse(target)?.path ?: target.replace(GenuiOpenFileLineSuffix, "")

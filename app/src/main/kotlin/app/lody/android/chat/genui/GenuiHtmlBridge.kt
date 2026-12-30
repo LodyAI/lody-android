@@ -38,7 +38,7 @@ internal fun parseGenuiHtmlBridgeMessage(rawJson: String, expectedNonce: String)
             GenuiHtmlBridgeEvent.Capability(
                 action = action,
                 args = args,
-                userActivated = obj.optBoolean("userActivated", true),
+                userActivated = obj.opt("userActivated") as? Boolean ?: false,
             )
         }
         else -> null
@@ -47,24 +47,49 @@ internal fun parseGenuiHtmlBridgeMessage(rawJson: String, expectedNonce: String)
 
 /** Rate-limits and validates `window.lody.*` capability calls arriving from a `genui-html` sandbox. */
 internal class GenuiHtmlBridgeGate(
-    private val nowMs: () -> Long = { System.currentTimeMillis() },
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val activationWindowMs: Long = GenuiHtmlConstants.USER_ACTIVATION_WINDOW_MS,
 ) {
     private var lastActionAt = Long.MIN_VALUE / 2
     private var lastPromptAt = Long.MIN_VALUE / 2
+    @Volatile private var lastUserInteractionAt = Long.MIN_VALUE / 2
+    @Volatile private var hasUserInteraction = false
+
+    /** Records a genuine native user interaction (touch, key, or accessibility click) on this card's WebView. */
+    fun recordUserInteraction() {
+        lastUserInteractionAt = nowMs()
+        hasUserInteraction = true
+    }
+
+    /** Clears transient user activation on lifecycle pause, card release, or consumed prompt actions. */
+    fun clearUserInteraction() {
+        hasUserInteraction = false
+        lastUserInteractionAt = Long.MIN_VALUE / 2
+    }
+
+    fun isUserActivationFresh(now: Long = nowMs()): Boolean {
+        if (!hasUserInteraction) return false
+        val elapsed = now - lastUserInteractionAt
+        return elapsed in 0L..activationWindowMs
+    }
 
     fun accept(event: GenuiHtmlBridgeEvent.Capability): GenuiHostEffect? {
         if (!event.userActivated) return null
+        val now = nowMs()
+        if (!isUserActivationFresh(now)) return null
         if (event.action !in GenuiHtmlConstants.ALLOWED_BRIDGE_ACTIONS) return null
         val first = event.args.firstOrNull()?.trim().orEmpty()
         if (first.isEmpty()) return null
-        val now = nowMs()
         val isPrompt = event.action == "sendPrompt" || event.action == "fillPrompt"
         if (now - lastActionAt < GenuiHtmlConstants.BRIDGE_COOLDOWN_MS) return null
         if (isPrompt && now - lastPromptAt < GenuiHtmlConstants.PROMPT_BRIDGE_COOLDOWN_MS) return null
         val cap = if (isPrompt) GenuiHtmlConstants.MAX_PROMPT_ARG_CHARS else GenuiHtmlConstants.MAX_OTHER_ARG_CHARS
         val capped = first.take(cap)
         lastActionAt = now
-        if (isPrompt) lastPromptAt = now
+        if (isPrompt) {
+            lastPromptAt = now
+            clearUserInteraction()
+        }
         return when (event.action) {
             "copy" -> GenuiHostEffect.Copy(capped)
             "sendPrompt" -> GenuiHostEffect.SendPrompt(capped)

@@ -141,6 +141,8 @@ data class TodayExternalTarget(
     val anchorDate: String? = null,
     /** Opens this node of [anchorDate] in Focus view (a link's `focus`). */
     val focusNodeId: String? = null,
+    /** Target workspace ID when requested via a Today deep link (`workspace=`) or scoped host action. */
+    val workspaceId: String? = null,
     val token: Long = System.nanoTime(),
 )
 

@@ -190,7 +190,11 @@ internal fun GenuiBlock(
                                 generation = latestGeneration,
                                 index = index,
                             )
-                            tick.tree?.let { nextTree -> mounted = nextTree }
+                            tick.tree?.let { nextTree ->
+                                if (mounted == null || nextTree.generation >= (mounted?.generation ?: 0)) {
+                                    mounted = nextTree
+                                }
+                            }
                         }
                     }
                 }

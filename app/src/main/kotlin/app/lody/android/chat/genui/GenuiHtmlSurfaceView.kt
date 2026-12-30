@@ -3,8 +3,13 @@ package app.lody.android.chat.genui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color as AndroidColor
+import android.os.Build
+import android.os.Bundle
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -70,14 +75,100 @@ import app.lody.android.designsystem.LodyTheme
 import java.io.ByteArrayInputStream
 import java.util.UUID
 
-private class GenuiHtmlWebView(context: Context) : WebView(context) {
+internal fun isGenuiHtmlInteractiveKeyEvent(event: KeyEvent): Boolean {
+    if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) return false
+    return when (event.keyCode) {
+        KeyEvent.KEYCODE_BACK,
+        KeyEvent.KEYCODE_HOME,
+        KeyEvent.KEYCODE_APP_SWITCH,
+        KeyEvent.KEYCODE_POWER,
+        KeyEvent.KEYCODE_VOLUME_UP,
+        KeyEvent.KEYCODE_VOLUME_DOWN,
+        KeyEvent.KEYCODE_VOLUME_MUTE,
+        KeyEvent.KEYCODE_HEADSETHOOK,
+        KeyEvent.KEYCODE_CAMERA,
+        KeyEvent.KEYCODE_MENU,
+        -> false
+        else -> true
+    }
+}
+
+internal fun isGenuiHtmlInteractiveAccessibilityAction(action: Int): Boolean =
+    when (action) {
+        AccessibilityNodeInfo.ACTION_CLICK,
+        AccessibilityNodeInfo.ACTION_LONG_CLICK,
+        AccessibilityNodeInfo.ACTION_SET_TEXT,
+        AccessibilityNodeInfo.ACTION_SELECT,
+        AccessibilityNodeInfo.ACTION_PASTE,
+        AccessibilityNodeInfo.ACTION_CUT,
+        -> true
+        else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            action == android.R.id.accessibilityActionImeEnter
+    }
+
+internal class GenuiHtmlWebView @JvmOverloads constructor(
+    context: Context,
+    private val onUserInteraction: () -> Unit = {},
+) : WebView(context) {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> parent?.requestDisallowInterceptTouchEvent(true)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_OUTSIDE ->
+            MotionEvent.ACTION_DOWN -> {
+                onUserInteraction()
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> onUserInteraction()
+            MotionEvent.ACTION_UP -> {
+                onUserInteraction()
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_OUTSIDE ->
                 parent?.requestDisallowInterceptTouchEvent(false)
         }
         return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isGenuiHtmlInteractiveKeyEvent(event)) {
+            onUserInteraction()
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        if (isGenuiHtmlInteractiveAccessibilityAction(action)) {
+            onUserInteraction()
+        }
+        return super.performAccessibilityAction(action, arguments)
+    }
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? {
+        val delegate = super.getAccessibilityNodeProvider() ?: return null
+        return object : AccessibilityNodeProvider() {
+            override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? =
+                delegate.createAccessibilityNodeInfo(virtualViewId)
+
+            override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean {
+                if (isGenuiHtmlInteractiveAccessibilityAction(action)) {
+                    onUserInteraction()
+                }
+                return delegate.performAction(virtualViewId, action, arguments)
+            }
+
+            override fun findAccessibilityNodeInfosByText(text: String?, virtualViewId: Int): List<AccessibilityNodeInfo>? =
+                delegate.findAccessibilityNodeInfosByText(text, virtualViewId)
+
+            override fun findFocus(focus: Int): AccessibilityNodeInfo? =
+                delegate.findFocus(focus)
+
+            override fun addExtraDataToAccessibilityNodeInfo(
+                virtualViewId: Int,
+                info: AccessibilityNodeInfo,
+                extraDataKey: String,
+                arguments: Bundle?,
+            ) {
+                delegate.addExtraDataToAccessibilityNodeInfo(virtualViewId, info, extraDataKey, arguments)
+            }
+        }
     }
 
     override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
@@ -374,17 +465,23 @@ private fun GenuiHtmlSandboxedWebView(
         var activeView by remember { mutableStateOf<WebView?>(null) }
         var replyProxy by remember { mutableStateOf<JavaScriptReplyProxy?>(null) }
 
-        DisposableEffect(lifecycle, activeView) {
+        DisposableEffect(lifecycle, activeView, gate) {
             val view = activeView ?: return@DisposableEffect onDispose {}
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_RESUME -> view.onResume()
-                    Lifecycle.Event.ON_PAUSE -> view.onPause()
+                    Lifecycle.Event.ON_PAUSE -> {
+                        gate.clearUserInteraction()
+                        view.onPause()
+                    }
                     else -> Unit
                 }
             }
             lifecycle.addObserver(observer)
-            onDispose { lifecycle.removeObserver(observer) }
+            onDispose {
+                gate.clearUserInteraction()
+                lifecycle.removeObserver(observer)
+            }
         }
 
         // Re-measure content height when a foldable folds/unfolds or split pane resizes.
@@ -410,7 +507,7 @@ private fun GenuiHtmlSandboxedWebView(
         AndroidView(
             modifier = modifier.fillMaxSize(),
             factory = { context ->
-                GenuiHtmlWebView(context).apply {
+                GenuiHtmlWebView(context, onUserInteraction = gate::recordUserInteraction).apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -484,6 +581,7 @@ private fun GenuiHtmlSandboxedWebView(
                 }
             },
             onRelease = { view ->
+                gate.clearUserInteraction()
                 replyProxy = null
                 activeView = null
                 view.stopLoading()

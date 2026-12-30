@@ -39,6 +39,7 @@ internal object GenuiHtmlConstants {
     const val MAX_BRIDGE_MESSAGE_CHARS = 16 * 1024
     const val BRIDGE_COOLDOWN_MS = 400L
     const val PROMPT_BRIDGE_COOLDOWN_MS = 1_000L
+    const val USER_ACTIVATION_WINDOW_MS = 5_000L
     const val MAX_PROMPT_ARG_CHARS = 2_000
     const val MAX_OTHER_ARG_CHARS = 4_000
     const val DEFAULT_MAX_ACTIVE_SURFACES = 3

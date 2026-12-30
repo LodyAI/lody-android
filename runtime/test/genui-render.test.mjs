@@ -210,6 +210,46 @@ test('runs useInterval timers via tickInterval, clamps delays, and blocks lody.*
   assert.equal(skipped.tree, null);
 });
 
+test('concurrent useInterval ticks from the same generation both run, while recompiled surfaces reject stale ticks', () => {
+  genui.reset();
+  const source = [
+    'const [a, setA] = useState(0)',
+    'const [b, setB] = useState(0)',
+    'useInterval(() => setA((x) => x + 1), 100)',
+    'useInterval(() => setB((x) => x + 1), 100)',
+    '<Text>{`${a}/${b}`}</Text>',
+  ].join('\n');
+
+  const mounted = JSON.parse(genui.mount('dual#genui.0', source, false));
+  const sharedGen = mounted.generation;
+
+  const tick0 = JSON.parse(genui.tickInterval('dual#genui.0', sharedGen, 0));
+  assert.equal(tick0.changed, true);
+  assert.equal(tick0.tree.nodes[0].c[0].c[0], '1/0');
+
+  // Second interval fired in the same frame with the same generation must not be dropped.
+  const tick1 = JSON.parse(genui.tickInterval('dual#genui.0', sharedGen, 1));
+  assert.equal(tick1.changed, true);
+  assert.equal(tick1.tree.nodes[0].c[0].c[0], '1/1');
+
+  // Recompiling the surface with a new program bumps minGeneration and rejects stale ticks.
+  const replacement = [
+    'const [a, setA] = useState(10)',
+    'useInterval(() => setA((x) => x + 1), 100)',
+    '<Text>{`v2:${a}`}</Text>',
+  ].join('\n');
+  const remounted = JSON.parse(genui.mount('dual#genui.0', replacement, false));
+  assert.ok(remounted.generation > tick1.tree.generation);
+  const stale = JSON.parse(genui.tickInterval('dual#genui.0', tick1.tree.generation, 0));
+  assert.equal(stale.changed, false);
+  assert.equal(stale.tree, null);
+
+  // Fresh tick on the new program still works.
+  const fresh = JSON.parse(genui.tickInterval('dual#genui.0', remounted.generation, 0));
+  assert.equal(fresh.changed, true);
+  assert.equal(fresh.tree.nodes[0].c[0].c[0], 'v2:2');
+});
+
 test('retains recent handler generations across rapid pointer-down, pointer-up, and click chains', () => {
   genui.reset();
   const source = [

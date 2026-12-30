@@ -119,6 +119,7 @@ interface Live {
   source: string;
   streaming: boolean;
   surface: Surface;
+  minGeneration: number;
   generation: number;
   handlers: unknown[];
   recentHandlers: Map<number, unknown[]>;
@@ -507,6 +508,9 @@ function renderLive(entry: Live) {
           ? Math.max(50, Math.min(60_000, Math.round(rawDelay)))
           : null;
       });
+  if (entry.minGeneration === 0) {
+    entry.minGeneration = encoder.generation;
+  }
   entry.generation = encoder.generation;
   entry.handlers = encoder.handlers;
   entry.recentHandlers.set(encoder.generation, encoder.handlers);
@@ -539,6 +543,7 @@ function mount(key: string, source: string, streaming: boolean): string {
       source,
       streaming,
       surface: createSurface(key, program, { state: stateFor(key) }),
+      minGeneration: 0,
       generation: 0,
       handlers: [],
       recentHandlers: new Map(),
@@ -638,7 +643,8 @@ function tickInterval(key: string, generation: number, index: number): string {
   if (
     !entry ||
     entry.streaming ||
-    entry.generation !== generation ||
+    generation < entry.minGeneration ||
+    generation > entry.generation ||
     index < 0 ||
     index >= intervals.length ||
     entry.intervalDelays[index] === null

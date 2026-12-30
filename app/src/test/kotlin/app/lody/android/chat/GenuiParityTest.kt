@@ -27,6 +27,9 @@ import app.lody.android.chat.genui.parseGenuiHtmlBridgeMessage
 import app.lody.android.chat.genui.pinViewportHeightUnits
 import app.lody.android.chat.genui.svgPointerEventArg
 import app.lody.android.home.SessionAppLink
+import app.lody.android.home.TodayExternalTargetRoute
+import app.lody.android.home.resolveTodayExternalTargetRoute
+import app.lody.android.today.TodayDeepLink
 import app.lody.android.today.TodayExternalTarget
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -146,10 +149,25 @@ class GenuiParityTest {
             parseGenuiHtmlBridgeMessage("""{"channel":"lody-genui-html","nonce":"n1","type":"resize","height":344.2}""", "n1"),
         )
         assertNull(parseGenuiHtmlBridgeMessage("""{"channel":"lody-genui-html","nonce":"n1","type":"capability","action":"openFile","args":["a"]}""", "n1"))
+        // Omitted or non-boolean userActivated defaults to false (fail-closed).
+        assertEquals(
+            GenuiHtmlBridgeEvent.Capability("copy", listOf("hi"), userActivated = false),
+            parseGenuiHtmlBridgeMessage("""{"channel":"lody-genui-html","nonce":"n1","type":"capability","action":"copy","args":["hi"]}""", "n1"),
+        )
+        assertEquals(
+            GenuiHtmlBridgeEvent.Capability("copy", listOf("hi"), userActivated = false),
+            parseGenuiHtmlBridgeMessage("""{"channel":"lody-genui-html","nonce":"n1","type":"capability","action":"copy","args":["hi"],"userActivated":"true"}""", "n1"),
+        )
 
         var now = 10_000L
         val gate = GenuiHtmlBridgeGate(nowMs = { now })
-        // Rejects non-user-activated calls.
+        val otherCardGate = GenuiHtmlBridgeGate(nowMs = { now })
+        // Rejects calls without native user interaction even when message claims userActivated = true.
+        assertNull(gate.accept(GenuiHtmlBridgeEvent.Capability("copy", listOf("hi"), userActivated = true)))
+        gate.recordUserInteraction()
+        // Interaction on one card never activates a different card.
+        assertNull(otherCardGate.accept(GenuiHtmlBridgeEvent.Capability("copy", listOf("hi"), userActivated = true)))
+        // Rejects non-user-activated calls even after native interaction.
         assertNull(gate.accept(GenuiHtmlBridgeEvent.Capability("copy", listOf("hi"), userActivated = false)))
         assertEquals(
             GenuiHostEffect.Copy("hi"),
@@ -163,24 +181,42 @@ class GenuiParityTest {
             GenuiHostEffect.Toast("msg", GenuiToastTone.Success),
             gate.accept(GenuiHtmlBridgeEvent.Capability("toast", listOf("msg", "success"), userActivated = true)),
         )
-        // Prompt cooldown is 1000 ms.
+        // Prompt cooldown is 1000 ms, and prompt actions consume native activation until the next interaction.
         now += 500L
         assertEquals(
             GenuiHostEffect.SendPrompt("run"),
             gate.accept(GenuiHtmlBridgeEvent.Capability("sendPrompt", listOf("run"), userActivated = true)),
         )
-        now += 600L
-        assertNull(gate.accept(GenuiHtmlBridgeEvent.Capability("fillPrompt", listOf("next"), userActivated = true)))
-        now += 500L
+        now += 1_500L
+        assertNull(gate.accept(GenuiHtmlBridgeEvent.Capability("fillPrompt", listOf("stale"), userActivated = true)))
+        gate.recordUserInteraction()
         assertEquals(
             GenuiHostEffect.FillPrompt("next"),
             gate.accept(GenuiHtmlBridgeEvent.Capability("fillPrompt", listOf("next"), userActivated = true)),
         )
+        // Prompt cooldown still rejects within 1000 ms even with a fresh user interaction.
+        now += 600L
+        gate.recordUserInteraction()
+        assertNull(gate.accept(GenuiHtmlBridgeEvent.Capability("fillPrompt", listOf("too-fast"), userActivated = true)))
+        // Lifecycle pause (clearUserInteraction) and window expiry (> 5000 ms) invalidate activation.
+        now += 500L
+        gate.recordUserInteraction()
+        gate.clearUserInteraction()
+        assertNull(gate.accept(GenuiHtmlBridgeEvent.Capability("copy", listOf("after-pause"), userActivated = true)))
+        gate.recordUserInteraction()
+        now += GenuiHtmlConstants.USER_ACTIVATION_WINDOW_MS + 1L
+        assertNull(gate.accept(GenuiHtmlBridgeEvent.Capability("copy", listOf("expired"), userActivated = true)))
     }
 
     @Test
     fun validatesAndDispatchesExpandedLodyCapabilities() = runBlocking {
         assertEquals("src/app.kt:12-20", GenuiCapabilityValidator.resolveOpenFileTarget("src/app.kt", 12, 20))
+        // Real ChatScreen openFile consumer resolves line+endLine ranges to the clean file path.
+        assertEquals(ChatFileLink("src/main.kt", 12), ChatFileLink.parse("src/main.kt:12-20"))
+        assertEquals("src/main.kt", resolveGenuiPreviewFilePath(checkNotNull(GenuiCapabilityValidator.resolveOpenFileTarget("src/main.kt", 12, 20))))
+        assertEquals("main.kt", resolveGenuiPreviewFilePath(checkNotNull(GenuiCapabilityValidator.resolveOpenFileTarget("main.kt", 12, 20))))
+        assertEquals("/repo/src/main.kt", resolveGenuiPreviewFilePath(checkNotNull(GenuiCapabilityValidator.resolveOpenFileTarget("file:///repo/src/main.kt", 12, 20))))
+        assertEquals("src/main.kt", resolveGenuiPreviewFilePath("src/main.kt#L12-L20"))
         assertEquals("src/app.kt:10", GenuiCapabilityValidator.resolveOpenFileTarget("src/app.kt:10", 99, null))
         assertEquals("C:/work/a.kt:3", GenuiCapabilityValidator.resolveOpenFileTarget("C:/work/a.kt", 3, null))
         assertNull(GenuiCapabilityValidator.resolveOpenFileTarget("https://evil.example/x", null, null))
@@ -194,7 +230,7 @@ class GenuiParityTest {
         assertNull(GenuiCapabilityValidator.resolveOpenSessionTarget("bad session id!", "ws-1"))
 
         assertEquals(
-            TodayExternalTarget(ownerUserId = "u1", anchorDate = "2026-12-29", focusNodeId = "3@42").copy(token = 0),
+            TodayExternalTarget(ownerUserId = "u1", anchorDate = "2026-12-29", focusNodeId = "3@42", workspaceId = "ws-1").copy(token = 0),
             GenuiCapabilityValidator.resolveOpenTodayTarget(
                 GenuiHostEffect.OpenToday(date = "2026-12-29", focus = "3@42"),
                 currentWorkspaceId = "ws-1",
@@ -202,12 +238,38 @@ class GenuiParityTest {
             )?.copy(token = 0),
         )
         assertEquals(
-            TodayExternalTarget(ownerUserId = "u1", anchorDate = "2026-12-28", focusNodeId = null).copy(token = 0),
+            TodayExternalTarget(ownerUserId = "u1", anchorDate = "2026-12-28", focusNodeId = null, workspaceId = "ws-1").copy(token = 0),
             GenuiCapabilityValidator.resolveOpenTodayTarget(
                 GenuiHostEffect.OpenToday(target = "2026-12-28"),
                 currentWorkspaceId = "ws-1",
                 currentUserId = "u1",
             )?.copy(token = 0),
+        )
+        // Cross-workspace Today deep links preserve workspaceId and route through workspace validation/switching.
+        val crossWsTarget = checkNotNull(
+            GenuiCapabilityValidator.resolveOpenTodayTarget(
+                GenuiHostEffect.OpenToday(target = "lody://today/u2/2026-12-29?workspace=ws-2&focus=5@9"),
+                currentWorkspaceId = "ws-1",
+                currentUserId = "u1",
+            ),
+        )
+        assertEquals(
+            TodayExternalTarget(ownerUserId = "u2", anchorDate = "2026-12-29", focusNodeId = "5@9", workspaceId = "ws-2").copy(token = 0),
+            crossWsTarget.copy(token = 0),
+        )
+        assertEquals(
+            TodayExternalTargetRoute.SwitchWorkspace(
+                TodayDeepLink(workspaceId = "ws-2", ownerUserId = "u2", date = "2026-12-29", focusNodeId = "5@9"),
+            ),
+            resolveTodayExternalTargetRoute(crossWsTarget, currentWorkspaceId = "ws-1", availableWorkspaceIds = setOf("ws-1", "ws-2")),
+        )
+        assertEquals(
+            TodayExternalTargetRoute.Unavailable,
+            resolveTodayExternalTargetRoute(crossWsTarget, currentWorkspaceId = "ws-1", availableWorkspaceIds = setOf("ws-1")),
+        )
+        assertTrue(
+            resolveTodayExternalTargetRoute(crossWsTarget, currentWorkspaceId = "ws-2", availableWorkspaceIds = setOf("ws-1", "ws-2"))
+                is TodayExternalTargetRoute.OpenInCurrent,
         )
 
         assertEquals("-report-2026.csv", GenuiCapabilityValidator.sanitizeDownloadFilename("../report/2026.csv"))
@@ -286,6 +348,21 @@ class GenuiParityTest {
             val ticked = bridge.tickInterval("t#genui.0", timerSource, false, mounted.generation, 0)
             assertTrue(ticked.changed)
             assertEquals("Tick 1", checkNotNull(ticked.tree).nodes.single().plainText)
+
+            // Two equal-period intervals firing with the same generation both execute without starvation.
+            val dualSource = """
+                const [a, setA] = useState(0)
+                const [b, setB] = useState(0)
+                useInterval(() => setA((x) => x + 1), 100)
+                useInterval(() => setB((x) => x + 1), 100)
+                <Text>{`${'$'}{a}/${'$'}{b}`}</Text>
+            """.trimIndent()
+            val dualMounted = checkNotNull(bridge.mount("dual#genui.0", dualSource, false))
+            val first = bridge.tickInterval("dual#genui.0", dualSource, false, dualMounted.generation, 0)
+            val second = bridge.tickInterval("dual#genui.0", dualSource, false, dualMounted.generation, 1)
+            assertTrue(first.changed)
+            assertTrue(second.changed)
+            assertEquals("1/1", checkNotNull(second.tree).nodes.single().plainText)
 
             val svgSource = """
                 const [pos, setPos] = useState('none')
@@ -380,6 +457,99 @@ class GenuiParityTest {
         assertEquals(hGroup, hitTestSvgRegions(regions, 120.0, 120.0))
         // Empty space returns null.
         assertNull(hitTestSvgRegions(regions, 195.0, 195.0))
+
+        // Path geometry reuse: relative h/v, absolute H/V, polygon interior vs empty bbox corner,
+        // paint-order fallthrough, transformed relative paths, and stroked open paths.
+        val hUnder = GenuiValue.FunctionRef(2, 0)
+        val hTriangle = GenuiValue.FunctionRef(2, 1)
+        val hRelPath = GenuiValue.FunctionRef(2, 2)
+        val hAbsHvPath = GenuiValue.FunctionRef(2, 3)
+        val hTransformedPath = GenuiValue.FunctionRef(2, 4)
+        val hStrokedOpen = GenuiValue.FunctionRef(2, 5)
+        val pathSvg = GenuiRenderedNode.Element(
+            tag = "svg",
+            props = mapOf("viewBox" to GenuiValue.Text("0 0 300 300")),
+            children = listOf(
+                GenuiRenderedNode.Element(
+                    tag = "rect",
+                    props = mapOf(
+                        "x" to GenuiValue.Number(0.0),
+                        "y" to GenuiValue.Number(0.0),
+                        "width" to GenuiValue.Number(100.0),
+                        "height" to GenuiValue.Number(100.0),
+                        "onClick" to hUnder,
+                    ),
+                    children = emptyList(),
+                ),
+                GenuiRenderedNode.Element(
+                    tag = "polygon",
+                    props = mapOf(
+                        "points" to GenuiValue.Text("0,0 100,0 0,100"),
+                        "onClick" to hTriangle,
+                    ),
+                    children = emptyList(),
+                ),
+                GenuiRenderedNode.Element(
+                    tag = "path",
+                    props = mapOf(
+                        "d" to GenuiValue.Text("M100 100 h40 v40 h-40 z"),
+                        "onClick" to hRelPath,
+                    ),
+                    children = emptyList(),
+                ),
+                GenuiRenderedNode.Element(
+                    tag = "path",
+                    props = mapOf(
+                        "d" to GenuiValue.Text("M160 10 H240 V50 H160 Z"),
+                        "onClick" to hAbsHvPath,
+                    ),
+                    children = emptyList(),
+                ),
+                GenuiRenderedNode.Element(
+                    tag = "g",
+                    props = mapOf(
+                        "transform" to GenuiValue.Text("translate(200, 120) rotate(90)"),
+                        "onClick" to hTransformedPath,
+                    ),
+                    children = listOf(
+                        GenuiRenderedNode.Element(
+                            tag = "path",
+                            props = mapOf("d" to GenuiValue.Text("M0 0 h40 v20 h-40 z")),
+                            children = emptyList(),
+                        ),
+                    ),
+                ),
+                GenuiRenderedNode.Element(
+                    tag = "path",
+                    props = mapOf(
+                        "d" to GenuiValue.Text("M10 200 l40 0 v40"),
+                        "fill" to GenuiValue.Text("none"),
+                        "stroke" to GenuiValue.Text("#ff0000"),
+                        "stroke-width" to GenuiValue.Number(4.0),
+                        "onClick" to hStrokedOpen,
+                    ),
+                    children = emptyList(),
+                ),
+            ),
+        )
+        val pathRegions = collectSvgHitRegions(pathSvg)
+        assertEquals(6, pathRegions.size)
+        // Inside triangle hits top-most triangle; empty corner of triangle bbox falls through to hUnder.
+        assertEquals(hTriangle, hitTestSvgRegions(pathRegions, 20.0, 20.0))
+        assertEquals(hUnder, hitTestSvgRegions(pathRegions, 85.0, 85.0))
+        // Relative h/v square [100..140, 100..140] hits center and misses outside.
+        assertEquals(hRelPath, hitTestSvgRegions(pathRegions, 120.0, 120.0))
+        assertNull(hitTestSvgRegions(pathRegions, 150.0, 120.0))
+        // Absolute H/V rect [160..240, 10..50] hits center and misses below.
+        assertEquals(hAbsHvPath, hitTestSvgRegions(pathRegions, 200.0, 30.0))
+        assertNull(hitTestSvgRegions(pathRegions, 200.0, 65.0))
+        // Translated + rotated 90deg CW rect: local (0..40, 0..20) maps to (180..200, 120..160).
+        assertEquals(hTransformedPath, hitTestSvgRegions(pathRegions, 190.0, 140.0))
+        assertNull(hitTestSvgRegions(pathRegions, 220.0, 130.0))
+        // Stroked open path hits on horizontal & vertical segments, misses enclosed empty area.
+        assertEquals(hStrokedOpen, hitTestSvgRegions(pathRegions, 30.0, 200.0))
+        assertEquals(hStrokedOpen, hitTestSvgRegions(pathRegions, 50.0, 220.0))
+        assertNull(hitTestSvgRegions(pathRegions, 20.0, 230.0))
     }
 
     @Test

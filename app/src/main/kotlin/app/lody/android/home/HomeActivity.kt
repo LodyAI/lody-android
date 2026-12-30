@@ -492,6 +492,7 @@ class HomeActivity : ComponentActivity() {
                             ownerUserId = link.ownerUserId,
                             anchorDate = link.date,
                             focusNodeId = link.focusNodeId,
+                            workspaceId = link.workspaceId,
                         ),
                     )
                     pendingTodayDeepLink = null
@@ -903,7 +904,14 @@ class HomeActivity : ComponentActivity() {
                                     )
                                 },
                                 onOpenTodayTarget = { currentId, target ->
-                                    openToday(target, closingConversationId = currentId)
+                                    val availableIds = user.workspaces.mapTo(mutableSetOf()) { it.id }
+                                    when (val route = resolveTodayExternalTargetRoute(target, catalog.workspace.id, availableIds)) {
+                                        is TodayExternalTargetRoute.OpenInCurrent ->
+                                            openToday(route.target, closingConversationId = currentId)
+                                        is TodayExternalTargetRoute.SwitchWorkspace ->
+                                            pendingTodayDeepLink = route.deepLink
+                                        TodayExternalTargetRoute.Unavailable -> Unit
+                                    }
                                 },
                                 onOpenSessionLink = { currentId, link ->
                                     if (draftTab?.id == currentId) draftTab = null
@@ -1714,4 +1722,39 @@ private data class TodaySlotArgs(
 private class RuntimeStatusViewService(private val repository: ChatRepository, private val scope: RuntimeScope) : StatusViewService {
     override suspend fun run(command: app.lody.android.runtime.StatusViewCommand, list: app.lody.android.runtime.StatusViewScope?) = repository.statusView(scope, command, list)
     override suspend fun presets() = repository.snoozePresets(scope)
+}
+
+internal sealed interface TodayExternalTargetRoute {
+    data class OpenInCurrent(val target: TodayExternalTarget) : TodayExternalTargetRoute
+    data class SwitchWorkspace(val deepLink: TodayDeepLink) : TodayExternalTargetRoute
+    data object Unavailable : TodayExternalTargetRoute
+}
+
+/**
+ * Decides how [HomeActivity] routes a [TodayExternalTarget]: same-workspace targets open directly;
+ * cross-workspace targets validate availability and reuse [TodayDeepLink] workspace switching;
+ * unknown workspaces are ignored rather than opening Today in the current workspace.
+ */
+internal fun resolveTodayExternalTargetRoute(
+    target: TodayExternalTarget,
+    currentWorkspaceId: String?,
+    availableWorkspaceIds: Set<String>,
+): TodayExternalTargetRoute {
+    val requestedWorkspaceId = target.workspaceId?.trim()?.takeIf { it.isNotEmpty() }
+    if (requestedWorkspaceId == null || requestedWorkspaceId == currentWorkspaceId) {
+        return TodayExternalTargetRoute.OpenInCurrent(target)
+    }
+    if (requestedWorkspaceId !in availableWorkspaceIds) {
+        return TodayExternalTargetRoute.Unavailable
+    }
+    val ownerUserId = target.ownerUserId?.takeIf { it.isNotBlank() } ?: return TodayExternalTargetRoute.Unavailable
+    val anchorDate = target.anchorDate?.takeIf { it.isNotBlank() } ?: return TodayExternalTargetRoute.Unavailable
+    return TodayExternalTargetRoute.SwitchWorkspace(
+        TodayDeepLink(
+            workspaceId = requestedWorkspaceId,
+            ownerUserId = ownerUserId,
+            date = anchorDate,
+            focusNodeId = target.focusNodeId,
+        ),
+    )
 }

@@ -40,7 +40,7 @@ import org.intellij.markdown.lexer.MarkdownLexer
 /**
  * A Markdown link that names a file on the session's computer (iOS `ChatFileLink`, web
  * `parseMarkdownAgentFileHref`): a relative or absolute path, optionally with a line anchor
- * (`#L12`, `#L12-L20`, `:L12`, `:12`, `:12:3`). Web links, other schemes, protocol-relative
+ * (`#L12`, `#L12-L20`, `:L12`, `:12`, `:12-20`, `:12:3`). Web links, other schemes, protocol-relative
  * links, fragments and queries are not file links.
  */
 internal data class ChatFileLink(val path: String, val line: Int?) {
@@ -49,7 +49,7 @@ internal data class ChatFileLink(val path: String, val line: Int?) {
 
     companion object {
         private val lineSuffix =
-            Regex("""(?:#L([1-9][0-9]*)(?:C[0-9]+)?(?:-L?[0-9]+(?:C[0-9]+)?)?|:L([1-9][0-9]*)(?:C[0-9]+)?|:([1-9][0-9]*)(?::[0-9]+)?)$""")
+            Regex("""(?:#L([1-9][0-9]*)(?:C[0-9]+)?(?:-L?[0-9]+(?:C[0-9]+)?)?|:L([1-9][0-9]*)(?:C[0-9]+)?(?:-L?[0-9]+(?:C[0-9]+)?)?|:([1-9][0-9]*)(?:-[1-9][0-9]*|:[0-9]+)?)$""")
         private val windowsDrive = Regex("^[A-Za-z]:/")
         private val scheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
         private val fileUrl = Regex("^file://(?:localhost)?/", RegexOption.IGNORE_CASE)
