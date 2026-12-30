@@ -23,7 +23,7 @@ class TabBrowsing(private val read: (String) -> String?, private val write: (Str
         if (failedId != null && failedId == session.lastHandledUserMsgId) {
             save(key("seen-fail-v1", scope, session.id), failedId)
         }
-        val message = session.lastMessageAt ?: return
+        val message = listOfNotNull(session.lastMessageAt, session.bot?.pendingDecisionAt).maxOrNull() ?: return
         val key = key("view-v1", scope, session.id)
         if (message > (read(key)?.toLongOrNull() ?: Long.MIN_VALUE)) save(key, message.toString())
     }

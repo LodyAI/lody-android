@@ -26,13 +26,15 @@ data class HomeBotRow(
     val activityAt: Long? = null,
 ) {
     val unread: Boolean get() = attention == ChatAttention.Unread
-    /** Aggregate attention badge count for this Bot row and the Bots navigation tab (Desktop #5477). */
-    val badgeCount: Int
-        get() = needsYouCount + if (
+    private val directAttentionCount: Int
+        get() = if (
             attention == ChatAttention.Waiting ||
             attention == ChatAttention.Failed ||
             attention == ChatAttention.Unread
         ) 1 else 0
+    /** Aggregate attention badge count for this Bot row and the Bots navigation tab (Desktop #5477). */
+    val badgeCount: Int
+        get() = maxOf(needsYouCount, directAttentionCount)
 }
 
 /** Structured Home Bots section shown in the dedicated Bots tab (Desktop #5477). */
@@ -312,11 +314,25 @@ object HomeBotsModel {
         )
     }
 
+    /**
+     * `SessionMeta.bot.pendingDecisionAt` is a monotonic watermark stamped whenever a Bot sends an
+     * interactive card and is never cleared back to null by the daemon; match Desktop
+     * (`bot-inbox-source.tsx`) by treating it as active only while newer than `lastReadAt`.
+     */
+    internal fun hasUnreadPendingDecision(session: CatalogSession): Boolean {
+        val pendingAt = session.bot?.pendingDecisionAt ?: return false
+        if (pendingAt <= 0L) return false
+        val lastReadAt = session.lastReadAt ?: 0L
+        return pendingAt > lastReadAt
+    }
+
     private fun botSessionAttention(session: CatalogSession): ChatAttention? {
         val base = ChatListModel.attention(session)
         return when {
-            base == ChatAttention.Waiting || base == ChatAttention.Failed -> base
-            session.bot?.pendingDecisionAt != null -> ChatAttention.Waiting
+            base == ChatAttention.Waiting -> ChatAttention.Waiting
+            base == ChatAttention.Running -> ChatAttention.Running
+            base == ChatAttention.Failed -> ChatAttention.Failed
+            hasUnreadPendingDecision(session) -> ChatAttention.Waiting
             else -> base
         }
     }

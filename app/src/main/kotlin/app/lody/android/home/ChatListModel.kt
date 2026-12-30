@@ -561,7 +561,10 @@ object ChatListModel {
         val session = all[id] ?: return emptyList()
         fun woke(target: CatalogSession) = target.snoozedUntil?.takeIf { it <= now }
         fun owedAt(target: CatalogSession, at: Long?) = at?.takeIf { it > (target.lastReadAt ?: Long.MIN_VALUE) }
-        val ownReadAt = owedAt(session, listOfNotNull(session.lastMessageAt, woke(session)).maxOrNull())
+        val ownReadAt = owedAt(
+            session,
+            listOfNotNull(session.lastMessageAt, woke(session), session.bot?.pendingDecisionAt).maxOrNull(),
+        )
         val ownSeenFailed = if (latestTurnFailed(session)) session.lastFailedUserMsgId else null
         val own = if (ownReadAt != null || ownSeenFailed != null) ReadReceipt(session.id, ownReadAt, ownSeenFailed) else null
         val root = all[conversation(session.id, all)]?.takeIf { it.id != session.id }

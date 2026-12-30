@@ -129,7 +129,7 @@ class HomeBotsModelTest {
         assertEquals(ChatAttention.Waiting, section.primary?.attention)
         assertEquals(2, section.primary?.needsYouCount)
         assertEquals(1, section.primary?.workingCount)
-        assertEquals(3, section.primary?.badgeCount)
+        assertEquals(2, section.primary?.badgeCount)
         assertEquals("data:image/png;base64,AAA=", section.primary?.avatarDataUrl)
 
         assertEquals(listOf(mySpecialist.id), section.myBots.map { it.id })
@@ -141,7 +141,91 @@ class HomeBotsModelTest {
         assertEquals(1, section.teamBots[0].badgeCount)
         assertNull(section.teamBots[1].sessionId)
         assertEquals(0, section.teamBots[1].badgeCount)
-        assertEquals(5, section.totalBadgeCount)
+        assertEquals(4, section.totalBadgeCount)
+    }
+
+    @Test fun stalePendingDecisionClearedByLastReadAtAndDoesNotMaskRunning() {
+        val readIdleBot = WorkspaceBot(
+            id = "bot:primary:ws:u1",
+            kind = "primary",
+            ownerUserId = "u1",
+            visibility = "private",
+            name = "Lody",
+            activeSessionId = "s-read-idle",
+            machineId = "m1",
+        )
+        val runningBot = WorkspaceBot(
+            id = "bot:specialist:u1:eval",
+            kind = "specialist",
+            ownerUserId = "u1",
+            visibility = "private",
+            name = "Eval Bot",
+            activeSessionId = "s-running",
+            machineId = "m1",
+        )
+        val unreadDecisionBot = WorkspaceBot(
+            id = "bot:specialist:u1:release",
+            kind = "specialist",
+            ownerUserId = "u1",
+            visibility = "private",
+            name = "Release Bot",
+            activeSessionId = "s-unread-decision",
+            machineId = "m1",
+        )
+        val snapshot = CatalogSnapshot(
+            revision = 1L,
+            projects = emptyList(),
+            sessions = listOf(
+                // Historical pendingDecisionAt already covered by lastReadAt -> must NOT show Waiting
+                session(
+                    "s-read-idle", "Lody", status = "idle",
+                    lastMessageAt = 900L, lastReadAt = 1000L,
+                    bot = SessionBotMarker(botId = readIdleBot.id, contextKind = "chat", pendingDecisionAt = 1000L),
+                ),
+                // Running Bot with even an unread pendingDecisionAt -> Running takes precedence over decision hint
+                session(
+                    "s-running", "Eval Bot", status = "running",
+                    lastMessageAt = 900L, lastReadAt = 800L,
+                    bot = SessionBotMarker(botId = runningBot.id, contextKind = "chat", pendingDecisionAt = 950L),
+                ),
+                // Genuinely unread decision card (pendingDecisionAt > lastReadAt) -> Waiting + badge 1
+                session(
+                    "s-unread-decision", "Release Bot", status = "idle",
+                    lastMessageAt = 1000L, lastReadAt = 900L,
+                    bot = SessionBotMarker(botId = unreadDecisionBot.id, contextKind = "chat", pendingDecisionAt = 1005L),
+                ),
+            ),
+            machineIds = listOf("m1"),
+            bots = listOf(readIdleBot, runningBot, unreadDecisionBot),
+        )
+
+        val section = HomeBotsModel.build(snapshot, currentUserId = "u1")
+        assertNull(section.primary?.attention)
+        assertEquals(0, section.primary?.badgeCount)
+
+        val evalRow = section.myBots.first { it.id == runningBot.id }
+        assertEquals(ChatAttention.Running, evalRow.attention)
+        assertEquals(0, evalRow.badgeCount)
+
+        val releaseRow = section.myBots.first { it.id == unreadDecisionBot.id }
+        assertEquals(ChatAttention.Waiting, releaseRow.attention)
+        assertEquals(1, releaseRow.badgeCount)
+        assertEquals(1, section.totalBadgeCount)
+
+        // Opening the unread decision Bot advances read receipt past pendingDecisionAt even when > lastMessageAt
+        val receipts = ChatListModel.readReceipts(snapshot, "s-unread-decision", now = 2000L)
+        assertEquals(1, receipts.size)
+        assertEquals(1005L, receipts.single().lastReadAt)
+
+        // Local TabBrowsing watermark also covers pendingDecisionAt immediately
+        val store = mutableMapOf<String, String>()
+        val browsing = app.lody.android.chat.TabBrowsing(store::get) { k, v -> store[k] = v }
+        val scope = app.lody.android.runtime.RuntimeScope("u1", "ws")
+        val target = snapshot.sessions.first { it.id == "s-unread-decision" }
+        browsing.visit(scope, target, snapshot.sessions)
+        val viewed = browsing.viewed(scope, target)
+        assertEquals(1005L, viewed.lastReadAt)
+        assertEquals(false, HomeBotsModel.hasUnreadPendingDecision(viewed))
     }
 
     @Test fun botsTabVisibilityGatedOnWorkspaceBots() {

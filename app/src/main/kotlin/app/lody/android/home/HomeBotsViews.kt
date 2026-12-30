@@ -398,12 +398,14 @@ private fun BotListRow(
                 )
             }
         }
-        if (bot.attention != null) {
+        val trailingAttention = bot.attention
+            ?: ChatAttention.Running.takeIf { bot.workingCount > 0 && bot.needsYouCount == 0 }
+        if (trailingAttention != null) {
             Box(
                 modifier = Modifier.padding(start = LodySpacing.sm).size(LodyIconSize.sm),
                 contentAlignment = Alignment.Center,
             ) {
-                AttentionGlyph(bot.attention)
+                AttentionGlyph(trailingAttention)
             }
         } else {
             bot.activityAt?.let { at ->
