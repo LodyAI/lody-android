@@ -137,6 +137,12 @@ sealed interface ProjectSettingsAction {
         val projectName: String? = null,
         val originalRootPath: String? = null,
     ) : ProjectSettingsAction
+
+    data class RenameLocalProject(
+        val machineId: String,
+        val localProjectId: String,
+        val name: String,
+    ) : ProjectSettingsAction
 }
 
 sealed interface ProjectSettingsOutcome {
@@ -161,6 +167,7 @@ sealed interface ProjectSettingsOutcome {
 
     data class HistoryConflictResolved(val provider: ProjectHistoryProviderState) : ProjectSettingsOutcome
     data object Deleted : ProjectSettingsOutcome
+    data class Renamed(val name: String) : ProjectSettingsOutcome
 }
 
 class ProjectSettingsFailure(val code: String) : Exception(code)
@@ -228,6 +235,12 @@ internal object ProjectSettingsJson {
                 action.projectName?.takeIf { it.isNotEmpty() }?.let { put("projectName", it) }
                 action.originalRootPath?.takeIf { it.isNotEmpty() }?.let { put("originalRootPath", it) }
             }
+            is ProjectSettingsAction.RenameLocalProject -> {
+                put("action", "renameLocalProject")
+                put("machineId", action.machineId)
+                put("localProjectId", action.localProjectId)
+                put("name", action.name)
+            }
         }
     }
 
@@ -258,6 +271,7 @@ internal object ProjectSettingsJson {
             )
             "historyConflictResolved" -> ProjectSettingsOutcome.HistoryConflictResolved(historyProvider(json.getJSONObject("provider")))
             "deleted" -> ProjectSettingsOutcome.Deleted
+            "renamed" -> ProjectSettingsOutcome.Renamed(json.getString("name"))
             else -> throw ProjectSettingsFailure("invalid_outcome:$outcome")
         }
     }

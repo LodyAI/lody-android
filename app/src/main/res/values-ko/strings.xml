@@ -1914,6 +1914,8 @@
     <string name="project_settings_delete_confirm_body">Lody는 원본 폴더나 파일을 삭제하지 않습니다.</string>
     <string name="project_settings_delete_requested">삭제 요청됨</string>
     <string name="project_settings_delete_failed">프로젝트를 삭제할 수 없습니다</string>
+    <string name="project_settings_rename_failed">프로젝트 이름을 변경할 수 없습니다</string>
+    <string name="project_settings_rename_title">프로젝트 이름 변경</string>
     <string name="preferences_live_activities">실시간 업데이트</string>
     <string name="preferences_live_activities_promote_hint">상태 표시줄 칩을 표시하려면 시스템 설정에서 실시간 업데이트를 허용하세요</string>
     <string name="live_activity_channel_name">실시간 업데이트</string>

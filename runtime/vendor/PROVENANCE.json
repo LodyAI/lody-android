@@ -1492,5 +1492,17 @@
       "src/runtime/plain-code-collab.ts"
     ],
     "note": "Mirrors merged LodyAI/lody-ios#533 (6da60145) and LodyAI/lody-ios#536 (14519afc) verbatim: plain-code-collab.ts accepts null/omitted contexts for visible teammate and non-v3 rows, tracks admittedV3 to prevent silent downgrade after v3 admission, and resolves partial v3 Streams capability subsets (implying browse from files and diffList from diff); handlers/content.ts checks codeCollabV3StreamsFiles === 1 for cc3. readFileChunk continuations; files.ts checks hasPlainV3Cap before selecting or refreshing v3, persists authenticated E2EE context_mismatch updates scoped to (epoch, workspaceId, machineId, userId) anchored to stale Meta (hostInstance, capabilityGeneration) with capability intersection (never escalating) and clearing on Meta catch-up or clearDiffCursors(), marks listDirV3/listDirOnDemand as coverage='limited' when symlink/special entries are filtered out, and decodes single-shot readFileV3 with strict fatal UTF-8 + NUL check to preserve raw binary bytes. files.ts, handlers/content.ts, and plain-code-collab.ts are byte-identical to lody-ios main (14519afc); README.md carries only the Code Collab v3 paragraph hunk. Dependencies, contract, and licenses are unchanged."
+  },
+  "renameLocalProject": {
+    "repository": "LodyAI/lody-ios",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/542",
+    "commit": "0959d1b3eac86cfda97e346fc9b806f96884998d",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/projects.ts",
+      "src/runtime/handlers/projects.ts",
+      "src/runtime/project-settings.ts"
+    ],
+    "note": "Mirrors the renameLocalProject project settings action from LodyAI/lody-ios#542: it rewrites only the name of an existing Machine Flock localProject row through stageFlockAppend and republishes the catalog. The three source files are byte-identical to that commit; runtime-contract.json carries only this change's hunks."
   }
 }

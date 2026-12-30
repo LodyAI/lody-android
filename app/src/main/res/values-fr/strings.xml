@@ -1990,6 +1990,8 @@
     <string name="project_settings_delete_confirm_body">Lody ne supprime jamais le dossier d’origine ni ses fichiers.</string>
     <string name="project_settings_delete_requested">Suppression demandée</string>
     <string name="project_settings_delete_failed">Impossible de supprimer le projet</string>
+    <string name="project_settings_rename_failed">Impossible de renommer le projet</string>
+    <string name="project_settings_rename_title">Renommer le projet</string>
     <string name="preferences_live_activities">Mises à jour en direct</string>
     <string name="preferences_live_activities_promote_hint">Autorisez les mises à jour en direct dans les paramètres système pour la barre d’état</string>
     <string name="live_activity_channel_name">Mises à jour en direct</string>

@@ -3,7 +3,9 @@ package app.lody.android.home
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +51,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -64,6 +69,10 @@ import app.lody.android.rememberConfirmedActions
 import app.lody.android.R
 import app.lody.android.create.CreationService
 import app.lody.android.designsystem.LocalLodyBackdrop
+import app.lody.android.designsystem.LodyDropdownMenu
+import app.lody.android.designsystem.LodyDropdownMenuItem
+import app.lody.android.designsystem.LodyMenuIcon
+import app.lody.android.designsystem.LodyMenuIcons
 import app.lody.android.designsystem.LodySettingsSwitch
 import app.lody.android.designsystem.LocalLodyGlassPage
 import app.lody.android.designsystem.LodyGlassButtonRole
@@ -102,6 +111,8 @@ import app.lody.android.runtime.WorktreeScriptConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.time.Duration
 
@@ -131,6 +142,8 @@ internal sealed interface ProjectTarget {
         val conversationCount: Int,
     ) : ProjectTarget {
         val canManageResources: Boolean get() = owned || sharedCloud
+        /** The path is empty when the machine's catalog has no such project, so there is no name to write. */
+        val canRename: Boolean get() = canManageResources && rootPath.isNotEmpty()
     }
 
     data class Github(val repo: GitHubProjectItem) : ProjectTarget
@@ -160,7 +173,10 @@ private sealed interface ProjectRoute {
 }
 
 private sealed interface ProjectTargetKey {
-    data class Local(val machineId: String, val localProjectId: String) : ProjectTargetKey
+    data class Local(val machineId: String, val localProjectId: String) : ProjectTargetKey {
+        /** The project's id in the catalog. */
+        val projectId: String get() = "$machineId:local:$localProjectId"
+    }
     data class Github(val repoFullName: String) : ProjectTargetKey
 }
 
@@ -206,6 +222,11 @@ internal object ProjectSettingsHelpers {
         }
     }
 }
+
+/** A name shown before the catalog carries it; a catalog name other than [base] means it moved on. */
+private data class PendingProjectName(val name: String, val base: String, val id: Int, val saved: Boolean = false)
+
+private data class ProjectRenameDraft(val key: ProjectTargetKey.Local, val typed: String? = null)
 
 @Composable
 internal fun ProjectsSettingsHost(
@@ -270,6 +291,54 @@ internal fun ProjectsSettingsHost(
             throw cancelled
         } catch (_: Exception) {
             onlineMachines = null
+        }
+    }
+
+    // Names still being saved show at once in the list and the open project.
+    var pendingNames by remember(scope) { mutableStateOf<Map<ProjectTargetKey.Local, PendingProjectName>>(emptyMap()) }
+    var renaming by remember(scope) { mutableStateOf<ProjectRenameDraft?>(null) }
+    val renameOrder = remember(scope) { Mutex() }
+    var renameCount by remember(scope) { mutableStateOf(0) }
+    val renameFailMsg = stringResource(R.string.project_settings_rename_failed)
+    val renameEditLabel = stringResource(R.string.settings_agent_edit)
+    val catalog = home.snapshot
+    LaunchedEffect(catalog, pendingNames) {
+        if (pendingNames.isEmpty()) return@LaunchedEffect
+        val names = catalog?.projects.orEmpty().associate { it.id to it.name }
+        val left = pendingNames.filter { (key, pending) -> !pending.saved || names[key.projectId] == pending.base }
+        if (left.size != pendingNames.size) pendingNames = left
+    }
+    @Suppress("NAME_SHADOWING")
+    val home = remember(home, pendingNames) {
+        val snapshot = home.snapshot
+        if (snapshot == null || pendingNames.isEmpty()) home
+        else {
+            val names = pendingNames.entries.associate { (key, pending) -> key.projectId to pending.name }
+            home.copy(snapshot = snapshot.copy(projects = snapshot.projects.map { project ->
+                names[project.id]?.let { project.copy(name = it) } ?: project
+            }))
+        }
+    }
+
+    fun rename(key: ProjectTargetKey.Local, name: String) {
+        if (projectSettingsService == null || scope == null) return
+        val id = ++renameCount
+        val base = catalog?.projects?.firstOrNull { it.id == key.projectId }?.name.orEmpty()
+        pendingNames = pendingNames + (key to PendingProjectName(name, base, id))
+        confirmed.run(
+            failure = { renameFailMsg },
+            action = renameEditLabel,
+            onAction = { if (renaming == null) renaming = ProjectRenameDraft(key, name) },
+            // A newer rename of the same project keeps its own name on screen.
+            onFailure = { if (pendingNames[key]?.id == id) pendingNames = pendingNames - key },
+            onSuccess = {
+                pendingNames[key]?.takeIf { it.id == id }?.let { pendingNames = pendingNames + (key to it.copy(saved = true)) }
+            },
+        ) {
+            // Renames are saved in the order they were made.
+            renameOrder.withLock {
+                projectSettingsService.perform(scope, ProjectSettingsAction.RenameLocalProject(key.machineId, key.localProjectId, name))
+            }
         }
     }
 
@@ -370,6 +439,9 @@ internal fun ProjectsSettingsHost(
                     onOpenLocal = { machineId, localId ->
                         route = ProjectRoute.Detail(ProjectTargetKey.Local(machineId, localId))
                     },
+                    onRenameLocal = { machineId, localId ->
+                        renaming = ProjectRenameDraft(ProjectTargetKey.Local(machineId, localId))
+                    },
                     onOpenGithub = { repoFullName ->
                         route = ProjectRoute.Detail(ProjectTargetKey.Github(repoFullName))
                     },
@@ -413,6 +485,7 @@ internal fun ProjectsSettingsHost(
                             confirmed = confirmed,
                             onMcpLoaded = { mcpStateByKey = mcpStateByKey + (current.key to it) },
                             onHistoryLoaded = { historyByKey = historyByKey + (current.key to it) },
+                            onRename = (current.key as? ProjectTargetKey.Local)?.let { key -> { renaming = ProjectRenameDraft(key) } },
                             onOpenWorktree = { route = ProjectRoute.Worktree(current.key) },
                             onOpenDefaultMcp = { route = ProjectRoute.DefaultMcp(current.key) },
                             onOpenHistorySync = {
@@ -494,6 +567,24 @@ internal fun ProjectsSettingsHost(
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = LodySpacing.md),
         )
     }
+
+    renaming?.let { draft ->
+        val target = resolveTarget(draft.key) as? ProjectTarget.Local
+        if (target == null || !target.canRename) {
+            LaunchedEffect(draft) { renaming = null }
+        } else {
+            RenameProjectDialog(
+                current = target.name,
+                rootPath = target.rootPath,
+                typed = draft.typed,
+                onDismiss = { renaming = null },
+                onSave = { name ->
+                    renaming = null
+                    rename(draft.key, name)
+                },
+            )
+        }
+    }
 }
 
 // MARK: - Level 1: Searchable Projects List
@@ -512,6 +603,7 @@ private fun ProjectsListPage(
     onQueryChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onOpenLocal: (machineId: String, localProjectId: String) -> Unit,
+    onRenameLocal: (machineId: String, localProjectId: String) -> Unit,
     onOpenGithub: (repoFullName: String) -> Unit,
     onOpenGroup: (groupId: String) -> Unit,
     onBack: () -> Unit,
@@ -713,6 +805,9 @@ private fun ProjectsListPage(
                                         },
                                         trailingIcon = statusIcon,
                                         trailingTint = colors.iconTertiary,
+                                        onRename = { onRenameLocal(machine.machineId, localId) }
+                                            // A path is present only for the user's own and shared cloud computers.
+                                            .takeIf { item.state != ProjectVisibilityModel.State.Unknown && !item.path.isNullOrEmpty() },
                                         onClick = { onOpenLocal(machine.machineId, localId) },
                                     )
                                     if (idx < machine.items.lastIndex) ProjectCardDivider()
@@ -834,6 +929,7 @@ private fun ProjectDetailPage(
     confirmed: ConfirmedActions,
     onMcpLoaded: (ProjectDefaultMcpState) -> Unit,
     onHistoryLoaded: (List<ProjectHistoryProviderState>) -> Unit,
+    onRename: (() -> Unit)?,
     onOpenWorktree: () -> Unit,
     onOpenDefaultMcp: () -> Unit,
     onOpenHistorySync: () -> Unit,
@@ -849,6 +945,7 @@ private fun ProjectDetailPage(
     val shareFailMsg = stringResource(R.string.project_settings_share_failed)
     val deleteFailMsg = stringResource(R.string.project_settings_delete_failed)
 
+    var menuOpen by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
 
@@ -878,6 +975,22 @@ private fun ProjectDetailPage(
                 backLabel = stringResource(R.string.settings_agent_back),
                 onBack = onBack,
                 pageColor = pageColor,
+                trailing = {
+                    if (onRename != null && target is ProjectTarget.Local && target.canRename && !deleting) {
+                        Box {
+                            LodyRoundGlassButton(
+                                icon = LodyIcons.More,
+                                contentDescription = stringResource(R.string.machines_more),
+                                onClick = { menuOpen = true },
+                                fillAlpha = LodyOpacity.glassControlFill,
+                                modifier = Modifier.testTag("project-more"),
+                            )
+                            LodyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                RenameMenuItem { menuOpen = false; onRename() }
+                            }
+                        }
+                    }
+                },
             )
             Column(
                 Modifier
@@ -2297,6 +2410,17 @@ private fun IconTile(size: androidx.compose.ui.unit.Dp = 32.dp, content: @Compos
 }
 
 @Composable
+private fun RenameMenuItem(onClick: () -> Unit) {
+    LodyDropdownMenuItem(
+        text = { Text(stringResource(R.string.session_action_rename)) },
+        leadingIcon = { LodyMenuIcon(LodyMenuIcons.Pencil) },
+        onClick = onClick,
+        modifier = Modifier.testTag("project-rename"),
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun ProjectNavRow(
     title: String,
     subtitle: String,
@@ -2304,35 +2428,56 @@ private fun ProjectNavRow(
     leading: @Composable () -> Unit,
     trailingIcon: ImageVector? = null,
     trailingTint: Color = LodyTheme.colors.iconTertiary,
+    /** Offered from a long press. */
+    onRename: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val colors = LodyTheme.colors
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
-    ) {
-        leading()
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = LodyTheme.typography.body, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotEmpty()) {
-                Text(
-                    subtitle,
-                    style = LodyTheme.typography.footnote.copy(fontFamily = if (subtitleMono) FontFamily.Monospace else FontFamily.Default),
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.MiddleEllipsis,
+    val haptics = LocalHapticFeedback.current
+    var menuOpen by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .combinedClickable(
+                    role = Role.Button,
+                    onLongClickLabel = stringResource(R.string.session_action_rename).takeIf { onRename != null },
+                    onLongClick = onRename?.let {
+                        {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            menuOpen = true
+                        }
+                    },
+                    onClick = onClick,
                 )
+                .padding(horizontal = LodySpacing.lg, vertical = LodySpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(LodySpacing.md),
+        ) {
+            leading()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = LodyTheme.typography.body, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle.isNotEmpty()) {
+                    Text(
+                        subtitle,
+                        style = LodyTheme.typography.footnote.copy(fontFamily = if (subtitleMono) FontFamily.Monospace else FontFamily.Default),
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.MiddleEllipsis,
+                    )
+                }
+            }
+            if (trailingIcon != null) {
+                Icon(trailingIcon, null, Modifier.size(15.dp), tint = trailingTint)
+            }
+            Icon(LodyIcons.Forward, null, Modifier.size(LodyIconSize.sm), tint = colors.iconTertiary)
+        }
+        if (onRename != null) {
+            LodyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                RenameMenuItem { menuOpen = false; onRename() }
             }
         }
-        if (trailingIcon != null) {
-            Icon(trailingIcon, null, Modifier.size(15.dp), tint = trailingTint)
-        }
-        Icon(LodyIcons.Forward, null, Modifier.size(LodyIconSize.sm), tint = colors.iconTertiary)
     }
 }
 

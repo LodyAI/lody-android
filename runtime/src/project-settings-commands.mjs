@@ -9,6 +9,7 @@ const actions = new Set([
  'importHistory',
  'resolveHistoryConflict',
  'deleteLocalProject',
+ 'renameLocalProject',
 ]);
 
 export function projectSettingsCommands(runtime, identity) {

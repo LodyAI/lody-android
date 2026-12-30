@@ -303,5 +303,6 @@ private class ProbeProjectSettingsFixture : ProjectVisibilityService, ProjectSet
                 ProjectSettingsOutcome.HistoryConflictResolved(updated)
             }
             is ProjectSettingsAction.DeleteLocalProject -> ProjectSettingsOutcome.Deleted
+            is ProjectSettingsAction.RenameLocalProject -> ProjectSettingsOutcome.Renamed(action.name)
         }
 }

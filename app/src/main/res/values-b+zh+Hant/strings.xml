@@ -1914,6 +1914,8 @@
     <string name="project_settings_delete_confirm_body">Lody 不會刪除原始專案資料夾及其檔案。</string>
     <string name="project_settings_delete_requested">已請求移除專案</string>
     <string name="project_settings_delete_failed">無法刪除專案</string>
+    <string name="project_settings_rename_failed">無法重新命名專案</string>
+    <string name="project_settings_rename_title">重新命名專案</string>
     <string name="preferences_live_activities">即時更新</string>
     <string name="preferences_live_activities_promote_hint">在系統設定中開啟即時更新以顯示狀態列膠囊</string>
     <string name="live_activity_channel_name">即時更新</string>

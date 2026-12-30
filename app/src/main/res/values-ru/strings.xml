@@ -2031,6 +2031,8 @@
     <string name="project_settings_delete_confirm_body">Lody никогда не удаляет исходную папку и её файлы.</string>
     <string name="project_settings_delete_requested">Запрос на удаление отправлен</string>
     <string name="project_settings_delete_failed">Не удалось удалить проект</string>
+    <string name="project_settings_rename_failed">Не удалось переименовать проект</string>
+    <string name="project_settings_rename_title">Переименовать проект</string>
     <string name="preferences_live_activities">Живые обновления</string>
     <string name="preferences_live_activities_promote_hint">Разрешите живые обновления в системных настройках для индикатора в строке состояния</string>
     <string name="live_activity_channel_name">Живые обновления</string>

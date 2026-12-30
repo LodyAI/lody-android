@@ -1914,6 +1914,8 @@
     <string name="project_settings_delete_confirm_body">Lody は元のフォルダやファイルを削除しません。</string>
     <string name="project_settings_delete_requested">削除をリクエストしました</string>
     <string name="project_settings_delete_failed">プロジェクトを削除できませんでした</string>
+    <string name="project_settings_rename_failed">プロジェクト名を変更できませんでした</string>
+    <string name="project_settings_rename_title">プロジェクト名を変更</string>
     <string name="preferences_live_activities">ライブアップデート</string>
     <string name="preferences_live_activities_promote_hint">システム設定でライブアップデートを許可してステータスバーに表示</string>
     <string name="live_activity_channel_name">ライブアップデート</string>

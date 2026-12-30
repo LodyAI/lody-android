@@ -5574,6 +5574,25 @@
             "machineId",
             "localProjectId"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "userId": { "type": "string" },
+            "action": { "type": "string", "const": "renameLocalProject" },
+            "machineId": { "type": "string", "minLength": 1 },
+            "localProjectId": { "type": "string", "minLength": 1 },
+            "name": { "type": "string", "minLength": 1 }
+          },
+          "required": [
+            "workspaceId",
+            "userId",
+            "action",
+            "machineId",
+            "localProjectId",
+            "name"
+          ]
         }
       ]
     },
@@ -5646,6 +5665,14 @@
           "type": "object",
           "properties": { "outcome": { "type": "string", "const": "deleted" } },
           "required": ["outcome"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outcome": { "type": "string", "const": "renamed" },
+            "name": { "type": "string" }
+          },
+          "required": ["outcome", "name"]
         }
       ]
     },

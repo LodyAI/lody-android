@@ -55,6 +55,7 @@ open class WebViewRuntime internal constructor(
                 is ProjectSettingsAction.ResolveHistoryConflict -> CommandDeadline.PROVIDER_OPERATION
                 is ProjectSettingsAction.SetWorktree,
                 is ProjectSettingsAction.SetDefaultMcp,
+                is ProjectSettingsAction.RenameLocalProject,
                 is ProjectSettingsAction.DeleteLocalProject -> CommandDeadline.WRITE
                 else -> CommandDeadline.QUERY
             }) as JSONObject))
