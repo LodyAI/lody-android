@@ -4713,24 +4713,8 @@ internal fun ChatComposer(
                         .heightIn(max = maxFieldHeight)
                         .verticalScroll(fieldScrollState, enabled = expanded),
                 ) {
-                    BasicTextField(
-                        value = prompt,
-                        visualTransformation = referencePresentation,
-                        onValueChange = onPromptChange,
-                        onTextLayout = { fieldLayout = it },
-                        enabled = active,
-                        textStyle = type.body.copy(color = colors.textPrimary),
-                        cursorBrush = SolidColor(colors.accentDefault),
-                        minLines = if (editing) 3 else 1,
-                        maxLines = Int.MAX_VALUE,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                            .onFocusChanged { focused = it.isFocused; onFocusChange(it.isFocused) }
-                            .padding(horizontal = LodySpacing.sm)
-                            .semantics { contentDescription = placeholder },
-                        decorationBox = { inner ->
-                            Box {
+                    val decoration: @Composable (@Composable () -> Unit) -> Unit = { inner ->
+                        Box {
                             if (visibleSuggestion != null) {
                                 inner()
                                 val applyLabel = stringResource(R.string.chat_composer_prompt_suggestion_apply)
@@ -4800,8 +4784,34 @@ internal fun ChatComposer(
                                 }
                             }
                         }
-                    },
-                )
+                    }
+                    // Home moves the conversation between compact and split hosts. Compose
+                    // updates a focused field's magnifier while its node is detached on a move.
+                    // Remount just the editor, keeping its TextFieldValue and scroll state above.
+                    key(app.lody.android.home.LocalLodyWindowMetrics.current.layout.isRegular) {
+                        val restoreFocus = remember { focused }
+                        LaunchedEffect(Unit) {
+                            if (restoreFocus && active) focusRequester.requestFocus()
+                        }
+                        BasicTextField(
+                            value = prompt,
+                            visualTransformation = referencePresentation,
+                            onValueChange = onPromptChange,
+                            onTextLayout = { fieldLayout = it },
+                            enabled = active,
+                            textStyle = type.body.copy(color = colors.textPrimary),
+                            cursorBrush = SolidColor(colors.accentDefault),
+                            minLines = if (editing) 3 else 1,
+                            maxLines = Int.MAX_VALUE,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                                .onFocusChanged { focused = it.isFocused; onFocusChange(it.isFocused) }
+                                .padding(horizontal = LodySpacing.sm)
+                                .semantics { contentDescription = placeholder },
+                            decorationBox = decoration,
+                        )
+                    }
                 }
                 androidx.compose.animation.AnimatedVisibility(
                     !expanded,

@@ -5,14 +5,30 @@ import android.graphics.Rect
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.lody.android.R
+import app.lody.android.chat.ChatComposer
+import app.lody.android.designsystem.LodyTheme
 import app.lody.android.diagnostics.ComposerMotionProbeActivity
 import app.lody.android.diagnostics.CreateSessionProbeActivity
+import app.lody.android.home.LocalLodyWindowMetrics
+import app.lody.android.home.LodyWindowMetrics
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -185,6 +201,61 @@ class ComposerAttachmentImeDeviceTest {
             assertTrue("Editor retains focus after Back", awaitEditor().isFocused)
             instrumentation.sendStringSync("ok")
             awaitEditorTextContains("ok")
+        }
+    }
+
+    @Test fun focusedChatComposerSurvivesMovingBetweenCompactAndSplitPanes() {
+        val compact = LodyWindowMetrics(412f, 915f)
+        val split = LodyWindowMetrics(915f, 412f)
+        var metrics by mutableStateOf(compact)
+        ActivityScenario.launch(ComposerMotionProbeActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    LodyTheme {
+                        // As in HomeActivity, keep the same conversation while its parent changes.
+                        val pane = remember {
+                            movableContentOf {
+                                var draft by remember { mutableStateOf(TextFieldValue()) }
+                                ChatComposer(
+                                    prompt = draft, onPromptChange = { draft = it }, onFocusChange = {},
+                                    enabled = true, agentCliType = "builtin", agentType = "codex",
+                                    roleEmoji = null, roleName = null, agentName = "Codex", face = emptyList(),
+                                    mode = null, modeLabel = null, plan = false, fast = false, onRunConfig = {},
+                                    stoppable = false, stopping = false, attachments = emptyList(),
+                                    onPickPhotos = {}, onPickFiles = {}, onRemoveAttachment = {},
+                                    onSend = {}, onStop = {},
+                                )
+                            }
+                        }
+                        CompositionLocalProvider(LocalLodyWindowMetrics provides metrics) {
+                            if (metrics.layout.isRegular) {
+                                Row(Modifier.statusBarsPadding()) { pane() }
+                            } else {
+                                Box(Modifier.statusBarsPadding()) { pane() }
+                            }
+                        }
+                    }
+                }
+            }
+            tap(awaitEditor())
+            awaitImeVisible(scenario)
+            instrumentation.sendStringSync("draft")
+            awaitEditorTextContains("draft")
+
+            fun moveTo(target: LodyWindowMetrics) {
+                scenario.onActivity { metrics = target }
+                // Main-thread idle alone can still expose the previous frame's focused node.
+                instrumentation.uiAutomation.waitForIdle(500, 10_000)
+                assertTrue("Editor lost focus in ${target.layout}", awaitEditor().isFocused)
+                awaitImeVisible(scenario)
+            }
+
+            moveTo(split)
+            instrumentation.sendStringSync("x")
+            awaitEditorTextContains("draftx")
+            moveTo(compact)
+            instrumentation.sendStringSync("y")
+            awaitEditorTextContains("draftxy")
         }
     }
 
