@@ -2812,6 +2812,9 @@
     <string name="bot_card_kind_decision">Decisión</string>
     <string name="bot_card_kind_review_ready">Listo para revisar</string>
     <string name="bot_card_kind_handoff">Traspaso</string>
+    <string name="bot_card_status_selected">Seleccionado</string>
+    <string name="bot_card_status_replied">Respondido</string>
+    <string name="bot_card_status_skipped">Omitido</string>
     <string name="bot_card_action_desktop_only">Esta acción solo está disponible en el escritorio.</string>
     <string name="bot_collab_title">Solicitud de colaboración</string>
     <string name="bot_collab_from_to">%1$s → %2$s</string>

@@ -2757,6 +2757,9 @@
     <string name="bot_card_kind_decision">待确认</string>
     <string name="bot_card_kind_review_ready">待评审</string>
     <string name="bot_card_kind_handoff">交接</string>
+    <string name="bot_card_status_selected">已选择</string>
+    <string name="bot_card_status_replied">已回复</string>
+    <string name="bot_card_status_skipped">已跳过</string>
     <string name="bot_card_action_desktop_only">该操作目前仅支持在桌面端执行。</string>
     <string name="bot_collab_title">协作请求</string>
     <string name="bot_collab_from_to">%1$s → %2$s</string>

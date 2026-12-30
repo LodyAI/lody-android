@@ -2796,6 +2796,9 @@
     <string name="bot_card_kind_decision">Decision</string>
     <string name="bot_card_kind_review_ready">Ready for review</string>
     <string name="bot_card_kind_handoff">Handoff</string>
+    <string name="bot_card_status_selected">Selected</string>
+    <string name="bot_card_status_replied">Replied</string>
+    <string name="bot_card_status_skipped">Skipped</string>
     <string name="bot_card_action_desktop_only">This action is only available on Desktop.</string>
     <string name="bot_collab_title">Collaboration request</string>
     <string name="bot_collab_from_to">%1$s → %2$s</string>

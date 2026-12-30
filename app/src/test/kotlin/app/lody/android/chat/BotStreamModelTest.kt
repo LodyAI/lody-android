@@ -1,6 +1,7 @@
 package app.lody.android.chat
 
 import app.lody.android.runtime.BotActionItem
+import app.lody.android.runtime.BotActionResolution
 import app.lody.android.runtime.BotProactiveCard
 import app.lody.android.runtime.BotReplyRef
 import app.lody.android.runtime.OperationCard
@@ -282,5 +283,56 @@ class BotStreamModelTest {
         assertEquals("Summary", bm.card?.title)
         assertEquals("bot_prompt", bm.card?.actions?.single()?.intentKind)
         assertEquals("executed", bm.actionResolutions["a1"]?.status)
+    }
+
+    @Test fun resolveCardStateDetectsChosenRepliedAndDismissedCards() {
+        val card = BotProactiveCard(
+            kind = "decision",
+            title = "Notify on new PR",
+            actions = listOf(
+                BotActionItem("notify", "Enable trigger (notify-only)", tone = "primary", intentKind = "client_command"),
+                BotActionItem("delegate", "Enable with auto-delegation", tone = "default", intentKind = "client_command"),
+            ),
+        )
+
+        val unresolved = BotStreamModel.resolveCardState(card, emptyMap())
+        assertFalse(unresolved.isResolved)
+        assertNull(unresolved.chosenAction)
+
+        val chosen = BotStreamModel.resolveCardState(
+            card,
+            mapOf("notify" to BotActionResolution("executed", resolvedAt = 1_700_000_000L)),
+        )
+        assertTrue(chosen.isResolved)
+        assertEquals("notify", chosen.chosenAction?.id)
+        assertFalse(chosen.isDismissed)
+
+        val replied = BotStreamModel.resolveCardState(
+            card,
+            mapOf(
+                BotStreamModel.BOT_CUSTOM_FEEDBACK_ACTION_ID to
+                    BotActionResolution("executed", resolvedAt = 1_700_000_000L, summary = "Only notify drafts"),
+            ),
+        )
+        assertTrue(replied.isResolved)
+        assertEquals("Only notify drafts", replied.customFeedbackSummary)
+        assertFalse(replied.isDismissed)
+
+        val cardDismissed = BotStreamModel.resolveCardState(
+            card,
+            mapOf(BotStreamModel.BOT_CARD_DISMISSED_ACTION_ID to BotActionResolution("dismissed")),
+        )
+        assertTrue(cardDismissed.isResolved)
+        assertTrue(cardDismissed.isDismissed)
+
+        val allActionsDismissed = BotStreamModel.resolveCardState(
+            card,
+            mapOf(
+                "notify" to BotActionResolution("dismissed"),
+                "delegate" to BotActionResolution("dismissed"),
+            ),
+        )
+        assertTrue(allActionsDismissed.isResolved)
+        assertTrue(allActionsDismissed.isDismissed)
     }
 }

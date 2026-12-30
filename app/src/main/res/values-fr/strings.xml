@@ -2812,6 +2812,9 @@
     <string name="bot_card_kind_decision">Décision</string>
     <string name="bot_card_kind_review_ready">Prêt pour revue</string>
     <string name="bot_card_kind_handoff">Relais</string>
+    <string name="bot_card_status_selected">Sélectionné</string>
+    <string name="bot_card_status_replied">Répondu</string>
+    <string name="bot_card_status_skipped">Ignoré</string>
     <string name="bot_card_action_desktop_only">Cette action est uniquement disponible sur ordinateur.</string>
     <string name="bot_collab_title">Demande de collaboration</string>
     <string name="bot_collab_from_to">%1$s → %2$s</string>

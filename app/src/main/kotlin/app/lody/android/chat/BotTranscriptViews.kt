@@ -287,6 +287,10 @@ internal fun BotProactiveCardView(
 ) {
     val colors = LodyTheme.colors
     val card = entry.card
+    val cardState = remember(card, entry.resolutions) {
+        BotStreamModel.resolveCardState(card, entry.resolutions)
+    }
+    var expanded by remember(entry.id, cardState.isResolved) { mutableStateOf(!cardState.isResolved) }
     val shape = RoundedCornerShape(LodyRadius.lg)
 
     Column(
@@ -302,30 +306,103 @@ internal fun BotProactiveCardView(
         verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (cardState.isResolved) {
+                        Modifier.clickable(role = Role.Button) { expanded = !expanded }
+                    } else {
+                        Modifier
+                    },
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
         ) {
-            card.kind?.takeIf { it.isNotBlank() }?.let { kind ->
-                val kindLabel = when (kind) {
-                    "next_step" -> stringResource(R.string.bot_card_kind_next_step)
-                    "decision" -> stringResource(R.string.bot_card_kind_decision)
-                    "review_ready" -> stringResource(R.string.bot_card_kind_review_ready)
-                    "handoff" -> stringResource(R.string.bot_card_kind_handoff)
-                    else -> kind
+            when {
+                cardState.chosenAction != null || cardState.chosenResolution != null -> {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(LodyRadius.full))
+                            .background(colors.successSubtle)
+                            .padding(horizontal = LodySpacing.sm, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xxs),
+                    ) {
+                        Icon(
+                            imageVector = LodyIcons.Check,
+                            contentDescription = null,
+                            tint = colors.successDefault,
+                            modifier = Modifier.size(LodyIconSize.xs),
+                        )
+                        Text(
+                            text = stringResource(R.string.bot_card_status_selected),
+                            style = LodyTheme.typography.caption,
+                            color = colors.successDefault,
+                            maxLines = 1,
+                        )
+                    }
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(LodyRadius.full))
-                        .background(colors.accentSubtle)
-                        .padding(horizontal = LodySpacing.sm, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = kindLabel,
-                        style = LodyTheme.typography.caption,
-                        color = colors.accentFg,
-                        maxLines = 1,
-                    )
+                cardState.customFeedbackSummary != null -> {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(LodyRadius.full))
+                            .background(colors.successSubtle)
+                            .padding(horizontal = LodySpacing.sm, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xxs),
+                    ) {
+                        Icon(
+                            imageVector = LodyIcons.Check,
+                            contentDescription = null,
+                            tint = colors.successDefault,
+                            modifier = Modifier.size(LodyIconSize.xs),
+                        )
+                        Text(
+                            text = stringResource(R.string.bot_card_status_replied),
+                            style = LodyTheme.typography.caption,
+                            color = colors.successDefault,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                cardState.isDismissed -> {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(LodyRadius.full))
+                            .background(colors.fillTertiary)
+                            .padding(horizontal = LodySpacing.sm, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.bot_card_status_skipped),
+                            style = LodyTheme.typography.caption,
+                            color = colors.textTertiary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                else -> {
+                    card.kind?.takeIf { it.isNotBlank() }?.let { kind ->
+                        val kindLabel = when (kind) {
+                            "next_step" -> stringResource(R.string.bot_card_kind_next_step)
+                            "decision" -> stringResource(R.string.bot_card_kind_decision)
+                            "review_ready" -> stringResource(R.string.bot_card_kind_review_ready)
+                            "handoff" -> stringResource(R.string.bot_card_kind_handoff)
+                            else -> kind
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(LodyRadius.full))
+                                .background(colors.accentSubtle)
+                                .padding(horizontal = LodySpacing.sm, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = kindLabel,
+                                style = LodyTheme.typography.caption,
+                                color = colors.accentFg,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
             Spacer(Modifier.weight(1f))
@@ -337,32 +414,76 @@ internal fun BotProactiveCardView(
                     maxLines = 1,
                 )
             }
+            if (cardState.isResolved) {
+                Icon(
+                    imageVector = if (expanded) LodyIcons.ChevronDown else LodyIcons.Forward,
+                    contentDescription = null,
+                    tint = colors.iconTertiary,
+                    modifier = Modifier.size(LodyIconSize.xs),
+                )
+            }
         }
 
         if (card.title.isNotBlank()) {
             Text(
                 text = card.title,
                 style = LodyTheme.typography.bodyEmphasis,
-                color = colors.textPrimary,
+                color = if (cardState.isResolved && !expanded) colors.textSecondary else colors.textPrimary,
+                modifier = Modifier.then(
+                    if (cardState.isResolved) Modifier.clickable(role = Role.Button) { expanded = !expanded }
+                    else Modifier,
+                ),
             )
         }
 
-        if (!card.summary.isNullOrBlank()) {
-            MarkdownBlock(
-                text = card.summary,
-                modifier = Modifier.fillMaxWidth(),
-                secondary = true,
-            )
-        }
+        if (cardState.isResolved && !expanded) {
+            val chosenLabel = cardState.chosenResolution?.summary?.trim()?.takeIf { it.isNotEmpty() }
+                ?: cardState.chosenAction?.label
+                ?: cardState.customFeedbackSummary
+            if (!chosenLabel.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(LodyRadius.full))
+                        .background(colors.fillTertiary)
+                        .clickable(role = Role.Button) { expanded = true }
+                        .padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs + 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+                ) {
+                    Icon(
+                        imageVector = LodyIcons.Check,
+                        contentDescription = stringResource(R.string.bot_card_action_done),
+                        tint = colors.successDefault,
+                        modifier = Modifier.size(LodyIconSize.xs),
+                    )
+                    Text(
+                        text = chosenLabel,
+                        style = LodyTheme.typography.subhead,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else {
+            if (!card.summary.isNullOrBlank()) {
+                MarkdownBlock(
+                    text = card.summary,
+                    modifier = Modifier.fillMaxWidth(),
+                    secondary = true,
+                )
+            }
 
-        if (card.actions.isNotEmpty()) {
-            BotCardActionsRow(
-                actions = card.actions,
-                resolutions = entry.resolutions,
-                onPromptAction = onPromptAction,
-                onOpenSession = onOpenSession,
-                onDesktopOnlyAction = onDesktopOnlyAction,
-            )
+            if (card.actions.isNotEmpty()) {
+                BotCardActionsRow(
+                    actions = card.actions,
+                    resolutions = entry.resolutions,
+                    cardResolved = cardState.isResolved,
+                    onPromptAction = onPromptAction,
+                    onOpenSession = onOpenSession,
+                    onDesktopOnlyAction = onDesktopOnlyAction,
+                )
+            }
         }
     }
 }
@@ -372,6 +493,7 @@ internal fun BotProactiveCardView(
 private fun BotCardActionsRow(
     actions: List<BotActionItem>,
     resolutions: Map<String, app.lody.android.runtime.BotActionResolution>,
+    cardResolved: Boolean = false,
     onPromptAction: ((String) -> Unit)?,
     onOpenSession: (String) -> Unit,
     onDesktopOnlyAction: (() -> Unit)?,
@@ -381,11 +503,14 @@ private fun BotCardActionsRow(
         verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
     ) {
         actions.forEach { action ->
-            val resolved = resolutions[action.id] != null
+            val resolution = resolutions[action.id]
+            val chosen = resolution?.status == "executed"
+            val muted = cardResolved || resolution != null
             BotCardActionChip(
                 action = action,
-                resolved = resolved,
-                enabled = !resolved && (onPromptAction != null || !action.sessionId.isNullOrBlank()),
+                chosen = chosen,
+                muted = muted,
+                enabled = !muted && (onPromptAction != null || !action.sessionId.isNullOrBlank()),
                 onClick = {
                     when {
                         action.intentKind == "bot_prompt" && !action.prompt.isNullOrBlank() ->
@@ -404,21 +529,24 @@ private fun BotCardActionsRow(
 @Composable
 private fun BotCardActionChip(
     action: BotActionItem,
-    resolved: Boolean,
+    chosen: Boolean,
+    muted: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = LodyTheme.colors
-    val primary = action.tone == "primary" && !resolved
-    val danger = action.tone == "danger" && !resolved
+    val primary = action.tone == "primary" && !muted
+    val danger = action.tone == "danger" && !muted
     val bg = when {
-        resolved -> colors.fillTertiary
+        chosen -> colors.successSubtle
+        muted -> colors.fillTertiary
         danger -> colors.dangerSubtle
         primary -> colors.accentSubtle
         else -> colors.fillSecondary
     }
     val fg = when {
-        resolved -> colors.textTertiary
+        chosen -> colors.successDefault
+        muted -> colors.textTertiary
         danger -> colors.dangerDefault
         primary -> colors.accentFg
         else -> colors.textPrimary
@@ -432,7 +560,7 @@ private fun BotCardActionChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
     ) {
-        if (resolved) {
+        if (chosen) {
             Icon(
                 imageVector = LodyIcons.Check,
                 contentDescription = stringResource(R.string.bot_card_action_done),
@@ -526,14 +654,24 @@ internal fun BotNoticeCardView(
             val title = notice.triggerTitle.takeIf { it.isNotBlank() }
                 ?: notice.pluginId?.takeIf { it.isNotBlank() }
                 ?: stringResource(R.string.bot_trigger_title)
+            val receiptCard = notice.card
+            val receiptCardState = remember(receiptCard, notice.actionResolutions) {
+                receiptCard?.let { BotStreamModel.resolveCardState(it, notice.actionResolutions) }
+            }
             val (statusLabel, statusTint) = when (notice.outcome) {
                 "completed" -> stringResource(R.string.bot_trigger_status_completed) to colors.successDefault
                 "failed" -> stringResource(R.string.bot_trigger_status_failed) to colors.dangerDefault
-                "needs_decision" -> stringResource(R.string.bot_card_kind_decision) to colors.warningDefault
+                "needs_decision" -> when {
+                    receiptCardState?.isDismissed == true ->
+                        stringResource(R.string.bot_card_status_skipped) to colors.textTertiary
+                    receiptCardState?.isResolved == true ->
+                        stringResource(R.string.bot_card_status_selected) to colors.successDefault
+                    else ->
+                        stringResource(R.string.bot_card_kind_decision) to colors.warningDefault
+                }
                 else -> stringResource(R.string.bot_trigger_status_running) to colors.accentFg
             }
             val targetId = notice.contextSessionId?.takeIf { id -> relatedSessions.any { it.id == id } }
-            val receiptCard = notice.card
             Column(
                 modifier = modifier
                     .fillMaxWidth()
@@ -597,6 +735,7 @@ internal fun BotNoticeCardView(
                     BotCardActionsRow(
                         actions = receiptCard.actions,
                         resolutions = notice.actionResolutions,
+                        cardResolved = receiptCardState?.isResolved == true,
                         onPromptAction = onPromptAction,
                         onOpenSession = navigateSession,
                         onDesktopOnlyAction = onDesktopOnlyAction,

@@ -2735,6 +2735,9 @@
     <string name="bot_card_kind_decision">確認が必要</string>
     <string name="bot_card_kind_review_ready">レビュー準備完了</string>
     <string name="bot_card_kind_handoff">引き継ぎ</string>
+    <string name="bot_card_status_selected">選択済み</string>
+    <string name="bot_card_status_replied">返信済み</string>
+    <string name="bot_card_status_skipped">スキップ済み</string>
     <string name="bot_card_action_desktop_only">この操作はデスクトップでのみ利用できます。</string>
     <string name="bot_collab_title">連携リクエスト</string>
     <string name="bot_collab_from_to">%1$s → %2$s</string>

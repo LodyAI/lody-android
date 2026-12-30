@@ -1,9 +1,23 @@
 package app.lody.android.chat
 
+import app.lody.android.runtime.BotActionItem
+import app.lody.android.runtime.BotActionResolution
+import app.lody.android.runtime.BotProactiveCard
 import app.lody.android.runtime.SessionMessage
 import app.lody.android.runtime.SystemNotice
 import app.lody.android.runtime.TurnItem
 import java.time.Instant
+
+/** Resolved choice/dismissal state of a [BotProactiveCard], mirroring Desktop `resolveBotProactiveCard`. */
+data class BotCardResolutionState(
+    val chosenAction: BotActionItem? = null,
+    val chosenResolution: BotActionResolution? = null,
+    val customFeedbackSummary: String? = null,
+    val isDismissed: Boolean = false,
+) {
+    val isResolved: Boolean
+        get() = chosenAction != null || chosenResolution != null || customFeedbackSummary != null || isDismissed
+}
 
 /** Resolved Bot metadata carried by [ChatContext] when viewing a Bot conversation. */
 data class ChatBotContext(
@@ -38,6 +52,44 @@ object BotStreamModel {
     private const val COLLAB_RESULT_WAKE_OPEN = "<bot_collab_result_wake>"
     private const val DISPATCH_IMPLICIT_REACTION = "\uD83E\uDEE1" // 🫡
     private const val REPLY_PREVIEW_MAX_CHARS = 120
+    const val BOT_CARD_DISMISSED_ACTION_ID = "__card_dismissed__"
+    const val BOT_CUSTOM_FEEDBACK_ACTION_ID = "__custom_feedback__"
+
+    /**
+     * Derives whether a proactive card has already been chosen, custom-replied, or dismissed from
+     * its persisted [resolutions], matching Desktop `bot-action-engine.ts`.
+     */
+    fun resolveCardState(
+        card: BotProactiveCard,
+        resolutions: Map<String, BotActionResolution>,
+    ): BotCardResolutionState {
+        if (resolutions.isEmpty()) return BotCardResolutionState()
+        val chosenPair = card.actions.firstNotNullOfOrNull { action ->
+            resolutions[action.id]?.takeIf { it.status == "executed" }?.let { action to it }
+        }
+        val fallbackExecuted = if (chosenPair == null) {
+            resolutions.entries.firstOrNull { (key, value) ->
+                key != BOT_CUSTOM_FEEDBACK_ACTION_ID && value.status == "executed"
+            }?.value
+        } else {
+            null
+        }
+        val customFeedback = resolutions[BOT_CUSTOM_FEEDBACK_ACTION_ID]
+            ?.takeIf { it.status == "executed" }
+            ?.summary
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        val isDismissed = chosenPair == null && fallbackExecuted == null && customFeedback == null && (
+            resolutions[BOT_CARD_DISMISSED_ACTION_ID]?.status == "dismissed" ||
+                (card.actions.isNotEmpty() && card.actions.all { resolutions[it.id]?.status == "dismissed" })
+            )
+        return BotCardResolutionState(
+            chosenAction = chosenPair?.first,
+            chosenResolution = chosenPair?.second ?: fallbackExecuted,
+            customFeedbackSummary = customFeedback,
+            isDismissed = isDismissed,
+        )
+    }
 
     /** True when a user turn in a Bot session is a synthetic wake or non-human message that must stay hidden. */
     fun isHiddenBotUserTurn(message: SessionMessage): Boolean {
