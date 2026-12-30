@@ -23,6 +23,20 @@ class QueueRemovalTest {
         runBlocking { confirmedQueueRemoval { throw CancellationException() } }
     }
 
+    @Test fun removingARevisionNeverHidesAConcurrentEditOrAnUpgradedRow() {
+        val previous = QueuedMessage("qr1:" + "a".repeat(64), "turn", "old", "old", "old")
+        val edited = previous.copy(cid = "qr1:" + "b".repeat(64), task = "edited")
+        val legacy = previous.copy(cid = "old-list-item")
+        for (confirmed in listOf(false, true)) {
+            val rows = listOf(legacy, previous, edited)
+            val removing = mapOf(previous.cid to (previous.id to confirmed))
+            assertEquals(listOf(legacy, edited), rows.excludingQueueRemovals(removing))
+            val removingLegacy = mapOf(legacy.cid to (legacy.id to confirmed))
+            assertEquals(listOf(previous, edited), rows.excludingQueueRemovals(removingLegacy))
+            assertFalse(edited.matchesQueueVersion(previous.cid, previous.id))
+        }
+    }
+
     @Test fun delayedSnapshotsKeepSurvivorOrderAndRespectOtherPendingDeletes() {
         val queue = listOf("c", "a", "d", "b").map { QueuedMessage("cid-$it", it, it, it, it) }
         val pending = mapOf("cid-b" to ("b" to false))

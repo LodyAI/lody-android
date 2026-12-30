@@ -5,10 +5,15 @@ import app.lody.android.auth.Workspace
 import app.lody.android.catalog.CatalogState
 import app.lody.android.catalog.ConnectionPhase
 import app.lody.android.home.AppPreferences
+import app.lody.android.runtime.MessageAttachment
+import app.lody.android.runtime.MessageQuoteCard
+import app.lody.android.runtime.QueuedMessage
 import app.lody.android.runtime.RoleSend
 import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
 import app.lody.android.runtime.SendTextRequest
+import app.lody.android.runtime.sendResult
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -67,6 +72,352 @@ class SessionOutboxDispatchTest {
             agentConfigId = null,
             persist = true,
         )
+    }
+
+    private val sourceRevision = "qr1:" + "a".repeat(64)
+    private val savedRevision = "qr1:" + "b".repeat(64)
+    private val photo = """{"type":"image","imageId":"new","mimeType":"image/png","sizeBytes":128}"""
+    private fun editedInput(): SessionOutbox.Record {
+        val selected = attachmentRecord("edit-operation")
+        val ref = """{"editId":"kept:1","type":"file","fileName":"report","fileId":"kept","mimeType":"text/plain","sizeBytes":10,"encryption":{"parts":["kept"]}}"""
+        val command = JSONObject().put("sessionId", "s1").put("action", "save").put("itemId", sourceRevision)
+            .put("queueOperationId", selected.turnId).put("text", selected.text)
+            .put("retainedIds", org.json.JSONArray().put("kept:1"))
+            .put("quotes", org.json.JSONArray().put(JSONObject().put("id", "quote").put("text", "excerpt").put("comment", "detail")))
+        return selected.copy(
+            edit = SessionOutbox.QueueEdit("queued", sourceRevision, command.toString(), listOf(ref)),
+            phase = "editing", role = RoleSend.Role("writer"),
+            previews = listOf(MessageAttachment("report", false)) + selected.previews,
+            quotes = listOf(MessageQuoteCard("quote", "excerpt", "detail")),
+        )
+    }
+
+    @Test
+    fun admissionBlocksReconnectAndAStaleCommitCannotClearANewDraftOrResurrectADeletedSession() = runTest {
+        for (action in listOf("decline", "edit", "logout", "delete", "commit")) {
+            val store = MemoryStorage()
+            val gate = CompletableDeferred<Boolean>()
+            val storage = object : OutboxStorage by store {
+                override suspend fun checkpoint(key: String, value: String): Boolean {
+                    val committed = gate.await()
+                    store.write(key, value) // Even a failed commit can update the prefs cache.
+                    return committed
+                }
+            }
+            val box = SessionOutbox(
+                storage, CoroutineScope(UnconfinedTestDispatcher(testScheduler)), MutableStateFlow(CatalogState()),
+                turnQuota = { _, _ -> null },
+                upload = { _, _, _ -> throw AssertionError("text only") },
+                send = { _, req ->
+                    assertEquals("commit", action)
+                    assertEquals("see photo", req.text)
+                    RuntimeResult.Sent("accepted")
+                },
+            )
+            val draft = attachmentRecord("admission").copy(previews = emptyList(), files = emptyList())
+            var composer = draft.text
+            assertTrue(box.submit(draft, draftStillEditable = { composer == draft.text }) { composer = "" })
+            box.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+            assertEquals(Delivery.Sending, box.record(testScope, "s1")!!.delivery(true))
+            assertEquals(draft.text, composer)
+            assertFalse(box.submit(draft.copy(turnId = "double-tap")))
+            when (action) {
+                "edit" -> composer = "new text"
+                "logout" -> box.clear()
+                "delete" -> box.dismiss(testScope, setOf("s1"))
+            }
+            gate.complete(action !in setOf("decline", "edit"))
+            when (action) {
+                "commit" -> {
+                    assertEquals("sent", box.record(testScope, "s1")?.phase)
+                    assertEquals("", composer)
+                }
+                "edit" -> {
+                    assertEquals("new text", composer)
+                    assertEquals("failed", box.record(testScope, "s1")?.phase)
+                    assertEquals(draft.text, box.record(testScope, "s1")?.text)
+                }
+                else -> {
+                    assertTrue(store.readAll().isEmpty())
+                    assertTrue(box.state.value.isEmpty())
+                    assertEquals(draft.text, composer)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun webViewPreparationSurvivesRestartAsTheSameRustRepairRequest() = runTest {
+        val samples = JSONObject(File(System.getProperty("runtime.inputEvents")).readText()).getJSONArray("preparations")
+        val backends = mutableSetOf<String>()
+        for (index in 0 until samples.length()) {
+            val wire = samples.getJSONObject(index)
+            val reply = wire.getJSONObject("reply")
+            val backend = wire.getString("historyBackend")
+            val route = wire.getJSONObject("scope")
+            val scope = RuntimeScope(route.getString("userId"), route.getString("workspaceId"))
+            val id = route.getString("sessionId")
+            val text = wire.getString("text")
+            val target = wire.getString("target")
+            val draft = attachmentRecord(wire.getString("inputId")).copy(
+                scope = scope, sessionId = id, text = text, shownText = text, machineId = route.getString("machineId"),
+                guide = true, queuedAtSubmit = false, steerTarget = target, previews = emptyList(), files = emptyList(),
+            )
+            val store = MemoryStorage()
+            fun open() = SessionOutbox(
+                store, CoroutineScope(UnconfinedTestDispatcher(testScheduler)), MutableStateFlow(CatalogState()),
+                turnQuota = { _, _ -> null }, upload = { _, _, _ -> emptyList() },
+                send = { _, req ->
+                    if (req.ownedRequest == null) reply.sendResult(reply.getString("state"), null) else {
+                        assertEquals(wire.getString("expected"), req.ownedRevision)
+                        assertEquals(reply.getString("ownedRequest"), req.ownedRequest)
+                        backends += backend
+                        throw java.io.IOException("lost owner response")
+                    }
+                },
+            )
+            val box = open()
+            box.setForeground(scope, id, SessionOutbox.Foreground(live = true))
+            assertTrue(box.submit(draft))
+            val row = open().record(scope, id)!!
+            assertEquals("unknown", row.phase)
+            assertEquals(text, row.shownText)
+            val probe = row.inspection()
+            assertEquals(wire.getString("expected"), probe.ownedRevision)
+            assertEquals(reply.getString("ownedRequest"), probe.ownedRequest)
+            assertEquals(backend, JSONObject(probe.ownedRequest!!).getJSONObject("command").getString("historyBackend"))
+            assertEquals(target, probe.steerTarget)
+            assertEquals(draft.turnId, probe.inputId)
+        }
+        assertEquals(setOf("loro", "roost"), backends)
+    }
+
+    @Test
+    fun lostOfferKeepsItsOriginalFilesAcrossRelaunchUntilInspectionAndLandingAgree() = runTest {
+        val store = MemoryStorage()
+        fun open() = SessionOutbox(
+            store, CoroutineScope(UnconfinedTestDispatcher(testScheduler)), MutableStateFlow(CatalogState()),
+            turnQuota = { _, _ -> null }, upload = { _, _, _ -> listOf(JSONObject(photo)) },
+            send = { _, req ->
+                assertTrue(req.queue)
+                val snapshot = JSONObject(store.readAll().values.single())
+                assertEquals("offer", snapshot.getString("binding"))
+                val row = snapshot.getJSONObject("input")
+                assertEquals("sending", row.getString("phase"))
+                assertEquals("new", row.getJSONArray("attachmentBlocks").getJSONObject(0).getString("imageId"))
+                throw java.io.IOException("offer interrupted")
+            },
+        )
+        val first = open()
+        first.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+        assertTrue(first.submit(attachmentRecord("queued").copy(queuedAtSubmit = true)))
+        val restored = open()
+        val row = restored.record(testScope, "s1")!!
+        assertTrue(row.pendingOffer)
+        assertTrue(row.inspection().pendingOffer)
+        assertFalse(row.blocksInput)
+        assertEquals("new", row.attachmentBlocks.single().getString("imageId"))
+        restored.acknowledge(testScope, "s1", setOf("queued"), transcriptLoaded = true)
+        assertEquals("unknown", restored.record(testScope, "s1")?.phase)
+        assertTrue(restored.reconcile(testScope, "s1", "queued", "queued", savedRevision))
+        val saved = QueuedMessage(savedRevision, "queued", "body", "body", "body",
+            userId = testScope.accountId, revision = savedRevision.removePrefix("qr1:"))
+        fun observe(item: QueuedMessage) = restored.acknowledge(testScope, "s1", setOf("queued"),
+            transcriptLoaded = true, visible = SessionInputLandings(queued = listOf(item)))
+        observe(saved.copy(cid = sourceRevision, revision = sourceRevision.removePrefix("qr1:")))
+        assertEquals("see photo", restored.record(testScope, "s1")?.text)
+        observe(saved)
+        assertTrue(store.readAll().isEmpty())
+    }
+
+    @Test
+    fun enqueueRequiresDurableDraftAndCompleteUploadedSelectionBeforeTheFirstCall() = runTest {
+        for (refuseDraft in listOf(true, false)) {
+            val store = MemoryStorage()
+            val storage = object : OutboxStorage by store {
+                override suspend fun checkpoint(key: String, value: String): Boolean {
+                    if (refuseDraft || value.contains("imageId")) return false
+                    return store.checkpoint(key, value)
+                }
+            }
+            val box = SessionOutbox(
+                storage, CoroutineScope(UnconfinedTestDispatcher(testScheduler)), MutableStateFlow(CatalogState()),
+                turnQuota = { _, _ -> null },
+                upload = { _, _, files ->
+                    assertFalse("no upload before the draft is durable", refuseDraft)
+                    assertEquals("photo.png", files.single().name)
+                    listOf(JSONObject(photo))
+                },
+                send = { _, _ -> throw AssertionError("no queue offer before exact local checkpoint") },
+            )
+            box.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+            assertTrue(box.submit(attachmentRecord("enqueue").copy(queuedAtSubmit = true)))
+            val kept = box.record(testScope, "s1")!!
+            assertEquals("failed", kept.phase)
+            assertEquals("storage_quota_exceeded", kept.reason)
+            assertEquals("see photo", kept.text)
+            assertEquals("photo.png", kept.files.single().name)
+            assertEquals(if (refuseDraft) 0 else 1, kept.attachmentBlocks.size)
+        }
+    }
+
+    @Test
+    fun editHasTwoDurableBoundariesAndNeitherFailureCanPublishOrSendPartialContent() = runTest {
+        for (afterUpload in listOf(false, true)) {
+            val store = MemoryStorage()
+            val disk = object : OutboxStorage by store {
+                override suspend fun checkpoint(key: String, value: String): Boolean {
+                    val body = JSONObject(value).getJSONObject("input")
+                    if (body.has("attachmentBlocks") == afterUpload) return false
+                    write(key, value)
+                    return true
+                }
+            }
+            val tasks = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+            val draft = editedInput()
+            var composer = draft.text
+            val outbox = SessionOutbox(
+                disk, tasks, MutableStateFlow(CatalogState()), turnQuota = { _, _ -> null },
+                upload = { _, _, _ ->
+                    val saved = JSONObject(store.readAll().values.single()).getJSONObject("input")
+                    assertEquals(sourceRevision, saved.getJSONObject("edit").getString("cid"))
+                    assertEquals("photo.png", saved.getJSONArray("files").getJSONObject(0).getString("name"))
+                    listOf(JSONObject(photo))
+                },
+                send = { _, _ -> throw AssertionError("no regular send") },
+            )
+            val result = outbox.saveQueuedEdit(draft, { composer = "" }) { throw AssertionError("no mutation") }
+            assertEquals("storage_quota_exceeded", result.reason)
+            if (!afterUpload) {
+                assertEquals(draft.text, composer)
+                assertTrue(store.readAll().isEmpty())
+            } else {
+                assertEquals("", composer)
+                val kept = outbox.state.value.values.single()
+                assertEquals("failed", kept.phase)
+                assertEquals(draft.files.single().uri, kept.files.single().uri)
+                assertTrue(kept.edit?.readyBlocks(kept) == null)
+                assertFalse(outbox.sendEditAsNew(kept))
+                assertEquals(setOf("/tmp/photo.png"), outbox.referencedImports())
+            }
+        }
+    }
+
+    @Test
+    fun lostEditReplyReopensWithBothFilesAndRequiresExplicitNewInput() = runTest {
+        val storage = MemoryStorage()
+        val tasks = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val sent = mutableListOf<SendTextRequest>()
+        fun open() = SessionOutbox(
+            storage, tasks, MutableStateFlow(CatalogState()), turnQuota = { _, _ -> null },
+            upload = { _, _, _ -> listOf(JSONObject(photo)) },
+            send = { _, request -> sent += request; RuntimeResult.Sent("accepted") },
+            inspectInput = { _, _ -> throw AssertionError("a saved edit is not a transfer or dispatch") },
+        )
+        val draft = editedInput()
+        open().saveQueuedEdit(draft, {}) { command ->
+            val recovery = open().state.value.values.single()
+            assertEquals("unknown", recovery.phase)
+            assertEquals("edit-operation", command.getString("queueOperationId"))
+            assertEquals("new", recovery.attachmentBlocks.single().getString("imageId"))
+            assertEquals("new", command.getJSONArray("attachmentBlocks").getJSONObject(0).getString("imageId"))
+            RuntimeResult.QueueManaged("unknown")
+        }
+        val restored = open()
+        restored.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+        restored.retry(testScope, "s1", draft.turnId)
+        restored.acknowledge(testScope, "s1", setOf("queued", draft.turnId), transcriptLoaded = true)
+        val pending = restored.state.value.values.single()
+        assertEquals("unknown", pending.phase)
+        assertTrue(sent.isEmpty())
+        assertTrue(restored.sendEditAsNew(pending))
+        assertFalse(restored.sendEditAsNew(pending))
+        val next = sent.single()
+        assertTrue(next.turnId !in setOf("queued", draft.turnId))
+        assertEquals(draft.text, next.text)
+        assertEquals(draft.quotes, next.quotes)
+        assertEquals(draft.role, next.role)
+        assertEquals(2, next.attachments.size)
+        assertEquals("kept", next.attachments[0].getJSONObject("encryption").getJSONArray("parts").getString(0))
+        assertFalse(next.attachments[0].has("editId"))
+        assertEquals("new", next.attachments[1].getString("imageId"))
+    }
+
+    @Test
+    fun interruptedEditUploadsOnlyOnExplicitResendAndForgettingItWinsWhileUploading() = runTest {
+        for (forget in listOf(false, true)) {
+            val disk = MemoryStorage()
+            val tasks = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+            val original = editedInput()
+            val sent = mutableListOf<SendTextRequest>()
+            val uploading = CompletableDeferred<Unit>()
+            val proceed = CompletableDeferred<Unit>()
+            fun open(interrupted: Boolean) = SessionOutbox(
+                disk, tasks, MutableStateFlow(CatalogState()), turnQuota = { _, _ -> null },
+                upload = { _, _, files ->
+                    if (interrupted) null else {
+                        assertEquals(original.files.single().uri, files.single().uri)
+                        uploading.complete(Unit)
+                        proceed.await()
+                        listOf(JSONObject(photo))
+                    }
+                },
+                send = { _, request -> sent += request; RuntimeResult.Sent("accepted") },
+            )
+            open(true).saveQueuedEdit(original, {}) { throw AssertionError("incomplete upload") }
+            val restored = open(false)
+            val guide = SessionOutbox.Foreground(live = true, streaming = true, steerable = true,
+                queuedBehavior = AppPreferences.GUIDE, activeTurnId = "assistant-A")
+            restored.setForeground(testScope, "s1", guide)
+            val edit = restored.state.value.values.single()
+            assertEquals("failed", edit.phase)
+            assertFalse(uploading.isCompleted)
+            val action = launch { assertEquals(!forget, restored.sendEditAsNew(edit)) }
+            uploading.await()
+            restored.setForeground(testScope, "s1", guide.copy(activeTurnId = "assistant-B"))
+            if (forget) restored.forget(testScope, "s1", edit.turnId)
+            proceed.complete(Unit)
+            action.join()
+            if (forget) {
+                assertTrue(sent.isEmpty())
+                assertTrue(disk.readAll().isEmpty())
+            } else {
+                assertTrue(sent.single().guide)
+                assertEquals("assistant-A", sent.single().steerTarget)
+                assertEquals("kept", sent.single().attachments.first().getString("fileId"))
+                assertEquals("new", sent.single().attachments.last().getString("imageId"))
+                assertEquals("sent", restored.state.value.values.single().phase)
+            }
+        }
+    }
+
+    @Test
+    fun queueEditHandoffNeedsTheNewRevisionAndAuthorAcrossReopen() = runTest {
+        for (receipt in listOf("ok", "gone", "missing-revision")) {
+            val storage = MemoryStorage()
+            val tasks = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+            fun open() = SessionOutbox(
+                storage, tasks, MutableStateFlow(CatalogState()), turnQuota = { _, _ -> null },
+                upload = { _, _, _ -> listOf(JSONObject(photo)) },
+                send = { _, _ -> throw AssertionError("cannot submit on behalf of the user") },
+            )
+            open().saveQueuedEdit(editedInput(), {}) {
+                if (receipt == "gone") RuntimeResult.QueueManaged("gone")
+                else RuntimeResult.QueueManaged("ok", revisionId = savedRevision.takeIf { receipt == "ok" })
+            }
+            val restored = open()
+            val saved = QueuedMessage(savedRevision, "queued", "body", "body", "body",
+                userId = testScope.accountId, revision = savedRevision.removePrefix("qr1:"))
+            fun observe(row: QueuedMessage) = restored.acknowledge(testScope, "s1", setOf("queued"),
+                transcriptLoaded = true, visible = SessionInputLandings(queued = listOf(row)))
+            observe(saved.copy(cid = sourceRevision, revision = sourceRevision.removePrefix("qr1:")))
+            observe(saved.copy(userId = "other"))
+            restored.forgetQueued(testScope, "s1", "queued", sourceRevision)
+            assertEquals("see photo", restored.state.value.values.single().text)
+            observe(saved)
+            if (receipt == "ok") assertTrue(storage.readAll().isEmpty())
+            else assertEquals(if (receipt == "gone") "failed" else "unknown", restored.state.value.values.single().phase)
+        }
     }
 
     @Test
@@ -132,7 +483,7 @@ class SessionOutboxDispatchTest {
         assertTrue(outbox.submit(attachmentRecord("busy-to-idle")))
         assertTrue(dispatched.isEmpty())
         outbox.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true, busy = false, streaming = false))
-        uploadGate.complete(emptyList())
+        uploadGate.complete(listOf(JSONObject(photo)))
 
         assertEquals(1, requests.size)
         assertFalse(requests[0].queue)
@@ -149,7 +500,7 @@ class SessionOutboxDispatchTest {
             "s1",
             SessionOutbox.Foreground(live = true, busy = true, streaming = true, steerable = true, queuedBehavior = AppPreferences.QUEUE),
         )
-        uploadGate.complete(emptyList())
+        uploadGate.complete(listOf(JSONObject(photo)))
 
         assertEquals(2, requests.size)
         assertTrue(requests[1].queue)

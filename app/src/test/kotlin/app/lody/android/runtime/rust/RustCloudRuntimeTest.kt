@@ -303,6 +303,55 @@ class RustCloudRuntimeTest {
     )
 
     @Test
+    fun recoveryOnlyReachesAnSDKThatHonorsThePreparedBodyAndReadOnlyFlag() = runTest {
+        val pins = WorkspaceModePins(File(tempFolder.root, "pins.json"))
+        pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
+        val native = FakeNativeClient()
+        val runtime = attachmentRuntime(pins, E2eeSessionStore(pins), native, StandardTestDispatcher(testScheduler))
+        try {
+            runtime.start()
+            val revision = "qr1:" + "b".repeat(64)
+            val probe = RuntimeCommand.RetryPendingInput(
+                "s1", "t1", ownedRequest = "prepared", ownedRevision = revision, steerTarget = "target", readOnly = true,
+            )
+            val send = RuntimeCommand.SendText(
+                app.lody.android.runtime.SendTextRequest(
+                    sessionId = "s1", turnId = "t1", text = "guide", machineId = "m1",
+                    cliType = "claude", agentType = "claude", guide = true,
+                    ownedRequest = "prepared", ownedRevision = revision, steerTarget = "target",
+                ),
+            )
+            val remove = RuntimeCommand.ManageMessageQueue(
+                JSONObject().put("sessionId", "s1").put("action", "remove").put("itemId", revision),
+            )
+            val beforeProbe = native.lastCommandJson
+            assertEquals(RuntimeResult.PendingInputRetried("pending"), runtime.execute(probe))
+            val offer = RuntimeCommand.RetryPendingInput("s1", "t1", pendingOffer = true)
+            assertEquals(RuntimeResult.PendingInputRetried("pending"), runtime.execute(offer))
+            for (command in listOf(send, remove)) {
+                val failure = runCatching { runtime.execute(command) }.exceptionOrNull()
+                assertEquals("input_owner_unavailable", (failure as LodyRuntimeException).fault.code)
+            }
+            assertEquals(beforeProbe, native.lastCommandJson)
+            native.capabilities = """{"sessionInputProtocol":1}"""
+            assertEquals(RuntimeResult.PendingInputRetried("settled", revision), runtime.execute(probe))
+            val request = JSONObject(native.lastCommandJson!!).getJSONObject("command").getJSONObject("payload")
+            assertTrue(request.getBoolean("readOnly"))
+            assertEquals("target", request.getString("steerTarget"))
+            assertEquals("prepared", request.getString("ownedRequest"))
+            assertEquals(revision, request.getString("ownedRevision"))
+            val sent = runtime.execute(send) as RuntimeResult.Sent
+            assertEquals("uploaded", sent.state)
+            val dispatch = JSONObject(native.lastCommandJson!!).getJSONObject("command").getJSONObject("payload")
+            assertEquals("prepared", dispatch.getString("ownedRequest"))
+            assertEquals(revision, dispatch.getString("ownedRevision"))
+            assertEquals("target", dispatch.getString("steerTarget"))
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    @Test
     fun detachingDuringRefreshDiscardsBothTheResultAndQueuedLookup() = runTest {
         val pins = WorkspaceModePins(File(tempFolder.root, "pins.json"))
         pins.observe("ws-enc", WorkspaceContentMode.E2EE, "genesis-1")
@@ -511,10 +560,20 @@ class RustCloudRuntimeTest {
             return attachmentGrant(forceRefresh)
         }
 
+        var capabilities = """{"protocolVersion":1}"""
+        override fun runtimeCall(method: String, paramsJson: String): String {
+            check(method == "capabilities")
+            return capabilities
+        }
+
         var wiped = false
         override fun executeJson(commandJson: String): String {
             lastCommandJson = commandJson
             val cmd = org.json.JSONObject(commandJson).getJSONObject("command")
+            if (cmd.optString("action") == "retryPendingInput") {
+                val revision = "qr1:" + "b".repeat(64)
+                return """{"schemaVersion":1,"reply":{"kind":"json","data":{"state":"settled","revisionId":"$revision"}}}"""
+            }
             if (cmd.optString("domain") == "e2ee") {
                 val action = cmd.getString("action")
                 val wsId = cmd.optString("workspace_id")

@@ -6,6 +6,11 @@ import org.json.JSONObject
 /** Decode the shared runtime's projection, never carry org.json into feature code. */
 internal object RuntimeProtocol {
     private val ValidEntryRoles = setOf("user", "assistant", "system")
+    private val OwnerRevision = Regex("qr1:[0-9a-f]{64}")
+    private val InputResults = setOf(
+        "settled", "accepted", "steer_applied", "steer_waiting", "steer_confirming",
+        "steer_rejected", "steer_unknown", "delivery_unknown",
+    )
     private val GuideDeliveryStates = setOf("confirming", "waiting", "rejected", "unknown")
     private val ModelInfoMetadataKeys = arrayOf("modelId", "name", "thoughtLevel")
     private val TokenUsageMetadataKeys = arrayOf("inputTokens", "outputTokens", "reasoningOutputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
@@ -163,12 +168,19 @@ internal object RuntimeProtocol {
                 }.orEmpty().distinctBy { it.path }
                 val attachments = if (role != "user") emptyList() else attachments(rawItems)
                 val entryStatus = entry.optString("status")
-                val guideDelivery = if (role == "user") {
+                val versioned = role == "user" && entry.has("inputRevision")
+                val revision = if (versioned) entry.optString("inputRevision") else null
+                val result = if (revision?.matches(OwnerRevision) == true) {
+                    (entry.opt("inputResult") as? String)?.takeIf { it in InputResults }
+                } else null
+                val guideDelivery = if (role == "user" && (!versioned || result != null)) {
                     (entry.opt("delivery") as? String)?.takeIf { it in GuideDeliveryStates }
-                } else {
-                    null
-                }
-                val delivered = role == "user" && (
+                } else null
+                // A linked answer may have been synced ahead of the control
+                // document. Only the runtime's bound proof can deliver a revision.
+                val delivered = if (versioned) {
+                    result in setOf("steer_applied", "settled") && entry.optBoolean("delivered")
+                } else role == "user" && (
                     entry.optBoolean("delivered", false) ||
                     entry.optString("delivery") == "accepted" ||
                     (entryStatus == "pending" && rawEntryId in repliedIds) ||
@@ -221,6 +233,9 @@ internal object RuntimeProtocol {
                     attachments = attachments,
                     userTurnId = (entry.opt("userTurnId") as? String)?.takeIf { it.isNotBlank() },
                     guideDelivery = guideDelivery,
+                    inputRevision = revision,
+                    inputResult = result,
+                    inputTarget = if (result != null) entry.optionalNonBlankString("inputTarget") else null,
                 )
             }
             val composer = envelope.optJSONObject("composer")?.let { value ->
@@ -263,6 +278,7 @@ internal object RuntimeProtocol {
                         storageSessionId = (att.opt("storageSessionId") as? String)?.takeIf { it.isNotBlank() },
                         path = (att.opt("path") as? String)?.takeIf { it.isNotBlank() },
                         lineNumber = (att.opt("lineNumber") as? Number)?.toInt(),
+                        savedReference = att.toString(),
                     )
                 }.orEmpty()
                 val runConfig = item.optJSONObject("runConfig")?.let { rc ->
@@ -285,6 +301,7 @@ internal object RuntimeProtocol {
                 }
                 QueuedMessage(
                     cid = cid,
+                    revision = item.optionalNonBlankString("revision"),
                     id = itemId,
                     task = task,
                     displayText = displayText,
@@ -929,3 +946,28 @@ internal object RuntimeProtocol {
         return StepBlock.Image(mimeType = normalized, bytes = bytes, fileName = "image.$extension")
     }
 }
+
+internal fun JSONObject.withQueueSource(source: QueueSource?, includeId: Boolean = false): JSONObject = apply {
+    source ?: return@apply
+    if (includeId) put("queueSourceId", source.id)
+    put("queueSourceCid", source.cid)
+    put("queueSourceRevision", source.revision)
+    put("queueOperationId", source.operationId)
+}
+
+internal fun RuntimeCommand.RetryPendingInput.options(): JSONObject = JSONObject().apply {
+    put("ownedRequest", ownedRequest)
+    put("ownedRevision", ownedRevision)
+    put("steerTarget", steerTarget)
+    if (readOnly) put("readOnly", true)
+    if (background) put("background", true)
+    withQueueSource(source, includeId = true)
+}
+
+internal fun JSONObject.sendResult(state: String, reason: String?): RuntimeResult.Sent =
+    RuntimeResult.Sent(
+        state, reason, opt("rpcAccepted") as? Boolean,
+        opt("ownedRequest") as? String,
+        opt(if (state == "prepared") "ownedRevision" else "revisionId") as? String,
+        optBoolean("awaitingGuide"),
+    )

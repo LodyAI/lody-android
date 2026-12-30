@@ -572,6 +572,23 @@ internal class RustCloudRuntime internal constructor(
         if (!attached) throw LodyRuntimeException(RuntimeFault("workspace_locked", RuntimeErrorCategory.AUTH))
         val expected = generation
         val commandJson = encodeRuntimeCommand(withBilling(command))
+        // Old SDKs accept the method but ignore the version, target and readOnly flag.
+        // Probe this exact client and recheck the route after returning from native code.
+        if (command.needsInputProtocol()) {
+            val supported = callNative(ioDispatcher) {
+                try {
+                    JSONObject(client.runtimeCall("capabilities", "{}")).opt("sessionInputProtocol") == 1
+                } catch (_: UnsupportedOperationException) {
+                    false
+                } catch (_: org.json.JSONException) {
+                    false
+                }
+            }
+            if (!supported) {
+                if (command is RuntimeCommand.RetryPendingInput) return RuntimeResult.PendingInputRetried("pending")
+                throw LodyRuntimeException(RuntimeFault("input_owner_unavailable", RuntimeErrorCategory.UNSUPPORTED))
+            }
+        }
         if (expected != generation || client !== nativeClient || !attached || epoch != accessEpoch.get()) {
             throw LodyRuntimeException(RuntimeFault("connection_switched", RuntimeErrorCategory.CANCELLED))
         }

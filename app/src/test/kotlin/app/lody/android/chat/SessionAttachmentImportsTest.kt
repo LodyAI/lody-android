@@ -257,21 +257,34 @@ class SessionAttachmentImportsTest {
             upload = upload,
             send = send,
         )
-        outbox(upload = { _, _, _ -> emptyList() }, send = { _, _ -> RuntimeResult.Sent("not_sent", null) })
-            .submit(record(scope).copy(files = files, previews = previews))
+        val blocks = listOf(
+            org.json.JSONObject("""{"type":"image","imageId":"photo","mimeType":"image/jpeg","sizeBytes":42}"""),
+            org.json.JSONObject("""{"type":"file","fileId":"notes","fileName":"notes.pdf","mimeType":"application/pdf","sizeBytes":7}"""),
+        )
+        val sent = mutableListOf<SendTextRequest>()
+        val first = outbox(
+            upload = { _, _, _ -> blocks.take(1) },
+            send = { _, request -> sent += request; RuntimeResult.Sent("accepted") },
+        )
+        first.submit(record(scope).copy(files = files, previews = previews))
+        assertTrue(sent.isEmpty())
+        assertEquals("upload_failed", first.record(scope, "s1")?.reason)
 
         val uploaded = mutableListOf<List<PendingAttachment>>()
-        val sent = mutableListOf<SendTextRequest>()
         val restored = outbox(
-            upload = { _, _, items -> uploaded += items; emptyList() },
+            upload = { _, _, items -> uploaded += items; blocks },
             send = { _, request -> sent += request; RuntimeResult.Sent("accepted", null) },
         )
         restored.retry(scope, "s1", "turn-1")
 
         // Retry re-uploads the restored pictures and files instead of sending the text alone.
         assertEquals(listOf(files), uploaded)
-        assertEquals(1, sent.size)
-        assertEquals("turn-1", sent.single().turnId)
+        val request = sent.single()
+        assertEquals("turn-1", request.turnId)
+        assertEquals(listOf("image", "file"), request.attachments.map { it.getString("type") })
+        assertEquals("photo", request.attachments[0].getString("imageId"))
+        assertEquals("notes", request.attachments[1].getString("fileId"))
+        assertEquals("sent", restored.record(scope, "s1")?.phase)
     }
 
     @Test fun retryFailsInsteadOfSendingWhenNoAttachmentsCanBeRestored() = runTest {

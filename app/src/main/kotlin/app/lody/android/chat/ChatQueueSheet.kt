@@ -62,10 +62,16 @@ internal fun canDeleteQueueEdit(
     return visibleQueuedMessages.any { it.cid == edit.cid && it.id == edit.id && !it.steering }
 }
 
+// Legacy CIDs can change across refreshes. A host revision identifies
+// exactly one body, even when a newer edit retains the same message ID.
+internal fun QueuedMessage.matchesQueueVersion(expectedCid: String, expectedId: String): Boolean {
+    if (expectedCid.startsWith("qr1:") || cid.startsWith("qr1:")) return cid == expectedCid && id == expectedId
+    return cid == expectedCid || id == expectedId
+}
+
 internal fun List<QueuedMessage>.excludingQueueRemovals(removals: Map<String, Pair<String, Boolean>>): List<QueuedMessage> {
     if (removals.isEmpty()) return this
-    val removedIds = removals.values.mapTo(mutableSetOf()) { it.first }
-    return filterNot { it.cid in removals || it.id in removedIds }
+    return filterNot { row -> removals.any { (cid, removed) -> row.matchesQueueVersion(cid, removed.first) } }
 }
 
 internal suspend fun confirmedQueueRemoval(remove: suspend () -> String): Boolean = try {

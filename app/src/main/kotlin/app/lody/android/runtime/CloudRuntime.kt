@@ -126,7 +126,18 @@ sealed interface RuntimeCommand {
     data class EnsureSession(val id: String) : RuntimeCommand
     data class ReleaseReserve(val id: String) : RuntimeCommand
     data class LoadOlderSession(val id: String) : RuntimeCommand
-    data class RetryPendingInput(val sessionId: String, val inputId: String) : RuntimeCommand
+    data class RetryPendingInput(
+        val sessionId: String,
+        val inputId: String,
+        val ownedRequest: String? = null,
+        val ownedRevision: String? = null,
+        val steerTarget: String? = null,
+        val source: QueueSource? = null,
+        val readOnly: Boolean = false,
+        val background: Boolean = false,
+        /** Locally gate inspection even before an enqueue has returned a revision. */
+        val pendingOffer: Boolean = false,
+    ) : RuntimeCommand
     data class ForgetPendingInput(val sessionId: String, val inputId: String) : RuntimeCommand
     data class CloseSession(val id: String) : RuntimeCommand
     /** One step's detail from the watched session (command, output, diff). Read only. */
@@ -208,6 +219,7 @@ sealed interface RuntimeCommand {
         val turnId: String,
         val messageId: String,
         val interrupt: Boolean = false,
+        val source: QueueSource? = null,
     ) : RuntimeCommand
     /** Queue mutations on the watched session (remove, reorder, lock, unlock, save, send). */
     data class ManageMessageQueue(val payload: org.json.JSONObject) : RuntimeCommand
@@ -295,11 +307,18 @@ sealed interface RuntimeResult {
     data class Created(val value: CreationReceipt) : RuntimeResult
     data class Plan(val tier: String?) : RuntimeResult
     /** Upstream send state (`sent` / `queued` / `not_sent` / `unknown`); a machine ACK is delivery only. */
-    data class Sent(val state: String, val reason: String? = null, val rpcAccepted: Boolean? = null) : RuntimeResult
+    data class Sent(
+        val state: String,
+        val reason: String? = null,
+        val rpcAccepted: Boolean? = null,
+        val ownedRequest: String? = null,
+        val revisionId: String? = null,
+        val awaitingGuide: Boolean = false,
+    ) : RuntimeResult
     data class TurnControlled(val state: String, val reason: String? = null) : RuntimeResult
-    data class QueueManaged(val state: String, val reason: String? = null) : RuntimeResult
+    data class QueueManaged(val state: String, val reason: String? = null, val revisionId: String? = null) : RuntimeResult
     /** Authoritative pending-input reconciliation outcome (`pending` / `accepted` / `queued` / `settled` / `not_saved` / `terminal`). */
-    data class PendingInputRetried(val state: String) : RuntimeResult
+    data class PendingInputRetried(val state: String, val revisionId: String? = null) : RuntimeResult
     data object Accepted : RuntimeResult
     data class GeneratedTitle(val value: GeneratedSessionTitleResult) : RuntimeResult
     data class SnoozePresets(val value: List<SnoozePreset>) : RuntimeResult
@@ -778,6 +797,9 @@ data class SessionMessage(
     val notices: List<SystemNotice> = emptyList(),
     val userTurnId: String? = null,
     val guideDelivery: String? = null,
+    val inputRevision: String? = null,
+    val inputResult: String? = null,
+    val inputTarget: String? = null,
 )
 
 /**
@@ -952,6 +974,11 @@ data class SendTextRequest(
     val mcpServerIds: List<String>? = null,
     /** The project's MCP default key for a created session's first turn (absent on later turns). */
     val projectMcpKey: String? = null,
+    /** Bound before uploading. A later active assistant cannot replace it. */
+    val steerTarget: String? = null,
+    /** Opaque canonical request persisted before submitting an owner dispatch. */
+    val ownedRequest: String? = null,
+    val ownedRevision: String? = null,
 )
 /** What a turn says about its Agent Role: inherit the latest turn's, an explicit None, or a Role. */
 sealed interface RoleSend {
@@ -1031,6 +1058,8 @@ data class QueuedAttachment(
     val storageSessionId: String? = null,
     val path: String? = null,
     val lineNumber: Int? = null,
+    /** Normalized runtime reference including the upload manifest, kept locally across edit recovery. */
+    val savedReference: String? = null,
 ) {
     val displayName: String
         get() = fileName?.takeIf { it.isNotBlank() }
@@ -1054,6 +1083,13 @@ data class QueuedRunConfig(
     val agentRoleName: String? = null,
 )
 
+data class QueueSource(
+    val id: String,
+    val cid: String,
+    val revision: String,
+    val operationId: String,
+)
+
 data class QueuedMessage(
     val cid: String,
     val id: String,
@@ -1071,6 +1107,7 @@ data class QueuedMessage(
     val steering: Boolean = false,
     val canSteer: Boolean = true,
     val runConfig: QueuedRunConfig? = null,
+    val revision: String? = null,
 )
 
 /** Ephemeral remote execution phase for an open session (cloning, resuming, starting agent, finalizing). */

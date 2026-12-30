@@ -104,10 +104,8 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             create = { scope, request ->
                 runtimeOwner.use(scope) { (it.execute(RuntimeCommand.CreateSession(request)) as RuntimeResult.Created).value }
             },
-            retryPending = { scope, sessionId, inputId ->
-                runtimeOwner.use(scope) {
-                    (it.execute(RuntimeCommand.RetryPendingInput(sessionId, inputId)) as RuntimeResult.PendingInputRetried).state
-                }
+            inspectInput = { scope, command ->
+                runtimeOwner.use(scope) { it.execute(command) as RuntimeResult.PendingInputRetried }
             },
         )
     }

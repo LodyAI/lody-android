@@ -1671,6 +1671,8 @@
     <string name="chat_queue_interrupt_and_send">Прервать и отправить</string>
     <string name="chat_queue_interrupting">Прерывание текущего ответа…</string>
     <string name="chat_queue_interrupting_short">Прерывание…</string>
+    <string name="chat_input_not_saved">Не удалось сохранить сообщение на устройстве. Проверьте свободное место.</string>
+    <string name="chat_queue_edit_send_new">Отправить как новое сообщение</string>
     <string name="chat_queue_send_now">Отправить сейчас</string>
     <string name="chat_queue_edit">Редактировать</string>
     <string name="chat_queue_move_to_top">В начало</string>

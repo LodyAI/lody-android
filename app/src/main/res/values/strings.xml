@@ -1614,6 +1614,8 @@
     <string name="chat_queue_interrupt_and_send">Interrupt &amp; send</string>
     <string name="chat_queue_interrupting">Interrupting current reply…</string>
     <string name="chat_queue_interrupting_short">Interrupting…</string>
+    <string name="chat_input_not_saved">Could not save this message on this device. Check available storage.</string>
+    <string name="chat_queue_edit_send_new">Send as new message</string>
     <string name="chat_queue_send_now">Send now</string>
     <string name="chat_queue_edit">Edit</string>
     <string name="chat_queue_move_to_top">Move to top</string>

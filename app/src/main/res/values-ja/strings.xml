@@ -1554,6 +1554,8 @@
     <string name="chat_queue_interrupt_and_send">中断して送信</string>
     <string name="chat_queue_interrupting">現在の返信を中断中…</string>
     <string name="chat_queue_interrupting_short">中断中…</string>
+    <string name="chat_input_not_saved">端末にメッセージを保存できませんでした。空き容量を確認してください。</string>
+    <string name="chat_queue_edit_send_new">新しいメッセージとして送信</string>
     <string name="chat_queue_send_now">今すぐ送信</string>
     <string name="chat_queue_edit">編集</string>
     <string name="chat_queue_move_to_top">先頭へ移動</string>

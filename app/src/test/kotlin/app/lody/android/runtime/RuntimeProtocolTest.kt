@@ -540,6 +540,26 @@ class RuntimeProtocolTest {
   )
   assertNull(app.lody.android.chat.resolveLiveStatusCopy(LiveSessionStatus("running")))
  }
+ @Test fun versionedUserInputNeedsItsOwnProofEvenWithAnExplicitReply() {
+  val events = org.json.JSONObject(File(System.getProperty("runtime.inputEvents")).readText()).getJSONArray("events")
+  assertTrue(events.length() > 0)
+  for (i in 0 until events.length()) {
+   val row = events.getJSONObject(i)
+   val name = row.getString("name")
+   val want = row.getJSONObject("want")
+   val snapshot = (RuntimeProtocol.event(row.getJSONObject("event")) as RuntimeEvent.SessionUpdated).snapshot
+   val user = snapshot.messages.first { it.role == "user" }
+   assertEquals(name, user.id, snapshot.messages.last().userTurnId)
+   assertEquals(name, row.getString("inputRevision"), user.inputRevision)
+   assertEquals(name, want.opt("inputResult") as? String, user.inputResult)
+   assertEquals(name, want.getBoolean("delivered"), user.delivered)
+   assertEquals(name, (want.opt("delivery") as? String)?.takeUnless { it == "accepted" }, user.guideDelivery)
+   assertEquals(name, want.opt("status") as? String ?: "pending_apply", user.status)
+   val queue = snapshot.queuedMessages.single()
+   assertEquals(name, row.getString("queueRevision"), queue.cid)
+   assertEquals(name, queue.cid.removePrefix("qr1:"), queue.revision)
+  }
+ }
  @Test fun sessionEntriesPropagateDeliveredOverlayAcceptedSteerAndReplyFallback() {
   val event = RuntimeProtocol.event(JSONObject().put("type", "session").put("sessionId", "s")
    .put("session", """{"v":1,"status":"live","entries":[

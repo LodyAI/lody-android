@@ -346,8 +346,10 @@ open class WebViewRuntime internal constructor(
         is RuntimeCommand.SendText -> {
             val payload = encodeSendTextPayload(command.request, command.billing)
             val value = call("sendText", JSONArray().put(payload), CommandDeadline.WRITE) as JSONObject
-            val rpcAccepted = if (value.has("rpcAccepted") && !value.isNull("rpcAccepted")) value.optBoolean("rpcAccepted") else null
-            RuntimeResult.Sent(value.optString("state", "unknown"), value.optString("reason").ifBlank { null }, rpcAccepted)
+            val needsId = value.optString("state") in setOf("prepared", "accepted", "queued", "uploaded")
+            if ((needsId || value.has("id")) && value.opt("id") != command.request.turnId) {
+                RuntimeResult.Sent("unknown")
+            } else value.sendResult(value.optString("state", "unknown"), value.optString("reason").ifBlank { null })
         }
         is RuntimeCommand.WatchSession -> {
             val admitted = withContext(Dispatchers.Main.immediate) { backend.noteWatchSession(command.id) }
@@ -361,8 +363,8 @@ open class WebViewRuntime internal constructor(
             RuntimeResult.Accepted
         }
         is RuntimeCommand.RetryPendingInput -> {
-            val value = call("retryPendingInput", JSONArray().put(command.sessionId).put(command.inputId), CommandDeadline.WRITE) as? JSONObject
-            RuntimeResult.PendingInputRetried(value?.optString("state")?.ifBlank { null } ?: "pending")
+            val value = call("retryPendingInput", JSONArray().put(command.sessionId).put(command.inputId).put(command.options()), CommandDeadline.WRITE) as? JSONObject
+            RuntimeResult.PendingInputRetried(value?.optString("state")?.ifBlank { null } ?: "pending", value?.opt("revisionId") as? String)
         }
         is RuntimeCommand.ForgetPendingInput -> {
             call("forgetPendingInput", JSONArray().put(command.sessionId).put(command.inputId), CommandDeadline.WRITE)
@@ -434,12 +436,13 @@ open class WebViewRuntime internal constructor(
                 .put("steer")
                 .put(command.messageId)
                 .put(command.interrupt)
+                .put(JSONObject().withQueueSource(command.source))
             val value = call("controlTurn", args, CommandDeadline.WRITE) as? JSONObject ?: JSONObject()
             RuntimeResult.TurnControlled(value.optString("state", "unknown"), value.optString("reason").ifBlank { null })
         }
         is RuntimeCommand.ManageMessageQueue -> {
             val value = call("manageMessageQueue", JSONArray().put(command.payload), CommandDeadline.WRITE) as? JSONObject ?: JSONObject()
-            RuntimeResult.QueueManaged(value.optString("state", "unknown"), value.optString("reason").ifBlank { null })
+            RuntimeResult.QueueManaged(value.optString("state", "unknown"), value.optString("reason").ifBlank { null }, value.opt("revisionId") as? String)
         }
         // The runtime's own 330 s / 100 s budgets end first; these deadlines only fence a lost reply.
         is RuntimeCommand.SessionPreview -> {
@@ -541,6 +544,9 @@ internal fun encodeSendTextPayload(request: SendTextRequest, billing: JSONObject
     JSONObject()
         .put("sessionId", request.sessionId).put("turnId", request.turnId).put("text", request.text)
         .put("machineId", request.machineId).put("cliType", request.cliType).put("agentType", request.agentType)
+        .put("steerTarget", request.steerTarget)
+        .put("ownedRequest", request.ownedRequest)
+        .put("ownedRevision", request.ownedRevision)
         .put("queue", request.queue)
         .put("guide", request.guide)
         .apply {

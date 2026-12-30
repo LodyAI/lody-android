@@ -337,6 +337,9 @@ class ChatRepository(
     suspend fun retryPendingInput(scope: RuntimeScope, sessionId: String, inputId: String): String =
         owner.use(scope) { (it.execute(RuntimeCommand.RetryPendingInput(sessionId, inputId)) as RuntimeResult.PendingInputRetried).state }
 
+    suspend fun inspectInput(scope: RuntimeScope, request: RuntimeCommand.RetryPendingInput): RuntimeResult.PendingInputRetried =
+        owner.use(scope) { it.execute(request) as RuntimeResult.PendingInputRetried }
+
     suspend fun forgetPendingInput(scope: RuntimeScope, sessionId: String, inputId: String) {
         owner.use(scope) { it.execute(RuntimeCommand.ForgetPendingInput(sessionId, inputId)) }
     }
@@ -443,8 +446,9 @@ class ChatRepository(
         turnId: String,
         messageId: String,
         interrupt: Boolean = false,
+        source: app.lody.android.runtime.QueueSource? = null,
     ): RuntimeResult.TurnControlled = owner.use(scope) {
-        it.execute(RuntimeCommand.SteerTurn(sessionId, machineId, turnId, messageId, interrupt)) as RuntimeResult.TurnControlled
+        it.execute(RuntimeCommand.SteerTurn(sessionId, machineId, turnId, messageId, interrupt, source)) as RuntimeResult.TurnControlled
     }
 
     /** Mutates the watched session's message queue (remove, reorder, lock, unlock, save, send). */

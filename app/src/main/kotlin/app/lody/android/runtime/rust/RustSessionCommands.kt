@@ -12,8 +12,24 @@ import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
 import app.lody.android.runtime.ScheduleJson
 import app.lody.android.runtime.encodeSendTextPayload
+import app.lody.android.runtime.options
+import app.lody.android.runtime.sendResult
+import app.lody.android.runtime.withQueueSource
 import org.json.JSONArray
 import org.json.JSONObject
+
+internal fun RuntimeCommand.needsInputProtocol(): Boolean = when (this) {
+    is RuntimeCommand.SendText -> request.ownedRequest != null || request.ownedRevision != null || request.steerTarget != null
+    is RuntimeCommand.RetryPendingInput -> pendingOffer || ownedRequest != null || ownedRevision != null || readOnly || steerTarget != null || source != null
+    is RuntimeCommand.SteerTurn -> source != null
+    is RuntimeCommand.ManageMessageQueue -> {
+        val order = payload.optJSONArray("orderedIds")
+        payload.optString("itemId").startsWith("qr1:") || payload.optString("queueSourceCid").startsWith("qr1:") ||
+            payload.has("queueSourceRevision") || payload.has("queueOperationId") || payload.has("expectedIds") ||
+            (order != null && (0 until order.length()).any { order.optString(it).startsWith("qr1:") })
+    }
+    else -> false
+}
 
 // The legacy session commands do not implement encrypted Roost. The "runtime"
 // namespace invokes the same RPCs as the Swift client, including history selection.
@@ -71,14 +87,14 @@ internal fun sessionCall(
         is RuntimeCommand.CloseSession -> "closeSession" to session(command.id)
         is RuntimeCommand.EnsureSession -> "ensureSession" to session(command.id)
         is RuntimeCommand.ReleaseReserve -> "releaseReserve" to session(command.id)
-        is RuntimeCommand.RetryPendingInput -> "retryPendingInput" to session(command.sessionId).put("inputId", command.inputId)
+        is RuntimeCommand.RetryPendingInput -> "retryPendingInput" to command.options().put("sessionId", command.sessionId).put("inputId", command.inputId)
         is RuntimeCommand.ForgetPendingInput -> "forgetPendingInput" to session(command.sessionId).put("inputId", command.inputId)
         is RuntimeCommand.SessionLiveStatus -> "sessionLiveStatus" to session(command.sessionId).put("machineId", command.machineId)
         is RuntimeCommand.StopTurn -> "controlTurn" to session(command.sessionId)
             .put("machineId", command.machineId).put("turnId", command.turnId).put("action", "stop")
         is RuntimeCommand.SteerTurn -> "controlTurn" to session(command.sessionId)
             .put("machineId", command.machineId).put("turnId", command.turnId).put("action", "steer")
-            .put("messageId", command.messageId).put("interrupt", command.interrupt)
+            .put("messageId", command.messageId).put("interrupt", command.interrupt).withQueueSource(command.source)
         is RuntimeCommand.MessageAction -> {
             val action = when (command.kind) {
                 "edit" -> "editSession"
@@ -138,17 +154,17 @@ internal fun sessionResult(command: RuntimeCommand, data: JSONObject): RuntimeRe
             val state = state()
             val id = data.opt("id")
             if (id != null && id != command.request.turnId) invalid()
-            if (state in setOf("uploaded", "queued", "accepted") && id == null) invalid()
-            RuntimeResult.Sent(state, reason(), data.opt("rpcAccepted") as? Boolean)
+            if (state in setOf("prepared", "uploaded", "queued", "accepted") && id == null) invalid()
+            data.sendResult(state, reason())
         }
         is RuntimeCommand.StopTurn, is RuntimeCommand.SteerTurn -> RuntimeResult.TurnControlled(state(), reason())
-        is RuntimeCommand.ManageMessageQueue -> RuntimeResult.QueueManaged(state(), reason())
+        is RuntimeCommand.ManageMessageQueue -> RuntimeResult.QueueManaged(state(), reason(), data.opt("revisionId") as? String)
         is RuntimeCommand.RespondPermission -> RuntimeResult.PermissionAnswered(state())
         is RuntimeCommand.MessageAction -> RuntimeResult.MessageAction(data)
         is RuntimeCommand.InspectProposal -> RuntimeResult.ProposalInspected(ProposalInspection.parse(data))
         is RuntimeCommand.DecideProposal -> RuntimeResult.ProposalDecided(data.getString("outcome"), data.opt("scheduleId") as? String)
         is RuntimeCommand.SessionLiveStatus -> RuntimeResult.SessionLiveStatus(ScheduleJson.sessionLiveStatus(data, command.sessionId))
-        is RuntimeCommand.RetryPendingInput -> RuntimeResult.PendingInputRetried(state())
+        is RuntimeCommand.RetryPendingInput -> RuntimeResult.PendingInputRetried(state(), data.opt("revisionId") as? String)
         is RuntimeCommand.DeleteSession -> {
             val ids = data.getJSONArray("sessionIds")
             RuntimeResult.Deleted(List(ids.length()) { ids.getString(it) })

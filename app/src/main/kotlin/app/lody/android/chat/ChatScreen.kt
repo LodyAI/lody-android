@@ -349,7 +349,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val application = appContext.applicationContext as app.lody.android.LodyApplication
     // A new chat's first turn lives in the outbox until the transcript proves it written.
     val outboxState by application.sessionOutbox.state.collectAsState()
-    val outboxRecord = outboxState[application.sessionOutbox.key(scope, id)]
+    val outboxRecords = remember(outboxState, scope, id) {
+        outboxState.values.filter { it.scope == scope && it.sessionId == id }
+    }
+    val outboxRecord = outboxRecords.lastOrNull()
     val creation = outboxRecord?.takeIf { it.creation != null }
     // Agent images in this conversation, read with the verified account via Coil 3 (iOS `ChatImageCell`).
     val sessionImageContext = remember(scope, id) { SessionImageContext(scope.accountId, scope.workspaceId, id) }
@@ -425,7 +428,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             "user" -> ChatEntry.User(
                                 message.id, message.text,
                                 TurnIdentity(message.author?.displayName.orEmpty(), time = turnTime(message.timestamp), agent = message.author),
-                                delivery(message.status, delivered = message.delivered),
+                                if (message.inputRevision != null && !message.delivered) {
+                                    if (message.inputResult == "delivery_unknown") Delivery.Unknown else Delivery.Sent
+                                } else delivery(message.status, delivered = message.delivered),
                                 message.attachments,
                                 message.references,
                                 message.quotes,
@@ -523,11 +528,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 decisionHolders.updateFromMessages(snapMessages)
                 queuedMessages = snapshot.queuedMessages
                 if (optimisticQueueRemovals.isNotEmpty()) {
-                    val presentCids = snapshot.queuedMessages.mapTo(mutableSetOf()) { it.cid }
-                    val presentIds = snapshot.queuedMessages.mapTo(mutableSetOf()) { it.id }
                     val pruned = optimisticQueueRemovals.filter { (cid, entry) ->
                         val (turnId, confirmed) = entry
-                        !confirmed || cid in presentCids || turnId in presentIds
+                        !confirmed || snapshot.queuedMessages.any { it.matchesQueueVersion(cid, turnId) }
                     }
                     if (pruned.size != optimisticQueueRemovals.size) {
                         optimisticQueueRemovals = pruned
@@ -569,7 +572,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
     }
     val landedTurnIds = remember(nonQueuedMessageIds, queuedTurnIds) { nonQueuedMessageIds + queuedTurnIds }
-    LaunchedEffect(scope, id, landedTurnIds, settledMessages, transcriptLoaded) {
+    val inputLandings = remember(timingMessages, queuedMessages) { SessionInputLandings(timingMessages, queuedMessages) }
+    LaunchedEffect(scope, id, landedTurnIds, settledMessages, transcriptLoaded, inputLandings, outboxRecords) {
         if (landedTurnIds.isNotEmpty() || transcriptLoaded) {
             val captured = captureAcceptedPendingReply(
                 record = application.sessionOutbox.record(scope, id),
@@ -577,19 +581,22 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 busyNow = liveStatus != null,
             )
             if (captured !== acceptedPendingReply) acceptedPendingReply = captured
-            application.sessionOutbox.acknowledge(scope, id, landedTurnIds, settledMessages, transcriptLoaded)
+            application.sessionOutbox.acknowledge(scope, id, landedTurnIds, settledMessages, transcriptLoaded, inputLandings)
         }
     }
-    val outboxTurn = outboxRecord?.takeUnless { it.turnId in forgotten }?.let {
-        Outgoing(
-            it.turnId, it.text, it.at, it.delivery(status == "live"), it.previews,
-            it.shownText to it.shownReferences, it.quotes,
-            guideDelivery = if (it.guide && it.phase == "uploaded") "confirming" else null,
-        )
-    }
-    val pending = remember(outboxTurn, outgoing, nonQueuedMessageIds, queuedTurnIds) {
-        (listOfNotNull(outboxTurn) + outgoing.filter { o -> o.turnId != outboxTurn?.turnId }).filter { item ->
-            if (item.delivery == Delivery.Unknown || item.delivery == Delivery.Failed) {
+    val pending = remember(outboxRecords, outgoing, nonQueuedMessageIds, queuedTurnIds, inputLandings, forgotten, status) {
+        val local = outboxRecords.filterNot { it.turnId in forgotten }.associateBy { it.turnId }
+        val echoes = local.values.map {
+            Outgoing(
+                it.turnId, it.text, it.at, it.delivery(status == "live"), it.previews,
+                it.shownText to it.shownReferences, it.quotes, guideDelivery = it.localGuideDelivery,
+                revision = it.inputRevision, queueSourceId = it.source?.id,
+            )
+        }
+        (echoes + outgoing.filterNot { it.turnId in local }).filter { item ->
+            val record = local[item.turnId]
+            if (record != null && (record.versioned || record.pendingOffer)) !inputLandings.replaces(record)
+            else if (item.delivery == Delivery.Unknown || item.delivery == Delivery.Failed) {
                 item.turnId !in nonQueuedMessageIds
             } else {
                 item.turnId !in nonQueuedMessageIds && item.turnId !in queuedTurnIds
@@ -598,18 +605,16 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     val pendingTranscript = remember(pending) { pending.filterNot { it.delivery == Delivery.Queued } }
     val pendingQueue = remember(pending) { pending.filter { it.delivery == Delivery.Queued } }
-    val unconfirmedQueuedIds = remember(pending, queuedTurnIds) {
-        pending.asSequence()
-            .filter { (it.delivery == Delivery.Unknown || it.delivery == Delivery.Failed) && it.turnId in queuedTurnIds }
-            .map { it.turnId }
-            .toSet()
-    }
     val visibleQueuedMessages = remember(queuedMessages, optimisticQueueRemovals) {
         queuedMessages.excludingQueueRemovals(optimisticQueueRemovals)
     }
-    val queueRows = remember(visibleQueuedMessages, pendingQueue, unconfirmedQueuedIds) {
-        val visibleQueued = visibleQueuedMessages.filterNot { it.id in unconfirmedQueuedIds }
-        val queuedIds = visibleQueued.map { it.id }.toSet()
+    val queueRows = remember(visibleQueuedMessages, pendingQueue, pendingTranscript) {
+        val visibleQueued = visibleQueuedMessages.filterNot { item ->
+            pendingTranscript.any { local ->
+                (local.delivery == Delivery.Unknown || local.delivery == Delivery.Failed || local.queueSourceId != null) &&
+                    item.matchesQueueVersion(local.revision.orEmpty(), local.queueSourceId ?: local.turnId)
+            }
+        }
         visibleQueued.map { item ->
             ChatQueueRowItem(
                 cid = item.cid,
@@ -624,7 +629,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 isPendingLocal = false,
                 source = item,
             )
-        } + pendingQueue.filter { it.turnId !in queuedIds }.map { draft ->
+        } + pendingQueue.filterNot { draft ->
+            visibleQueued.any { it.matchesQueueVersion(draft.revision.orEmpty(), draft.turnId) }
+        }.map { draft ->
             ChatQueueRowItem(
                 cid = "pending:${draft.turnId}",
                 id = draft.turnId,
@@ -644,9 +651,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // a refused or uncertain first turn is an ordinary outbox turn and only `blocksInput` gates
     // fresh input (iOS `blocksInput`).
     val creationUnconfirmed = creationPending(outboxRecord)
-    val unconfirmedTurnIds = remember(outboxRecord, forgotten) {
+    val unconfirmedTurnIds = remember(outboxRecords, forgotten) {
         buildSet {
-            outboxRecord?.takeIf { it.needsReconcile && it.turnId !in forgotten }?.turnId?.let(::add)
+            for (row in outboxRecords) if (row.needsReconcile && row.turnId !in forgotten) add(row.turnId)
         }
     }
     val pendingEntries = remember(pendingTranscript, members, context.me, memberLabel, mentions.catalogs) {
@@ -667,7 +674,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val session = context.session
     var submittingDraft by remember(id, scope) { mutableStateOf(false) }
     val canEdit = context.session?.isTabClosed != true && context.session?.archived != true && !syncOverflow && !creationUnconfirmed && session?.cliType != null && session.agentType != null && (!isDraftTab || !context.readOnly)
-    val outboxSending = outboxRecord?.blocksInput == true
+    val outboxSending = outboxRecords.any { it.blocksInput }
     // The composer's run config (web's mobile run-config chip): the session's provider choices,
     // read once the conversation is live (or immediately for a local draft Tab).
     var options by remember(id, scope) { mutableStateOf<CreationOptions?>(null) }
@@ -770,7 +777,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         MachinePanelData(details?.ownerUserId?.let { members[it] }, details?.shared, online)
     }
     val capability = turnSession?.let { options?.capability(it.machineId, it.cliType, it.agentType, it.agentConfigId) }
-    val pendingOverride = outboxRecord?.takeIf { requestedId == null && it.runConfig.hasOverrides && it.phase !in setOf("sent", "queued") }?.runConfig
+    val pendingOverride = outboxRecord?.takeIf { it.edit == null && requestedId == null && it.runConfig.hasOverrides && it.phase !in setOf("sent", "queued") }?.runConfig
     val runConfigLabels = app.lody.android.runtime.rememberRunConfigLabels()
     val resolvedConfig = composerConfig.resolve(
         isDraftTab = isDraftTab,
@@ -883,6 +890,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         )
     }
     val failedText = stringResource(R.string.chat_send_failed)
+    val storageFailure = stringResource(R.string.chat_input_not_saved)
     val mentionsFailedText = stringResource(R.string.chat_send_mentions_failed)
     val mcpCatalogErrorText = stringResource(R.string.chat_error_mcp_catalog)
     val mcpConnectionErrorText = stringResource(R.string.chat_error_mcp_connection)
@@ -920,20 +928,47 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     val forgetFailure = stringResource(R.string.chat_forget_failed)
     val recoverFailure = stringResource(R.string.chat_recover_failed)
-    val retryablePendingIds = remember(outboxRecord, creationUnconfirmed) {
+    val retryablePendingIds = remember(outboxRecords, creationUnconfirmed) {
         buildSet {
-            outboxRecord?.takeIf { it.phase == "failed" || it.needsReconcile }?.turnId?.let(::add)
+            for (row in outboxRecords) {
+                if (row.phase == "failed" || row.needsReconcile || (row.edit != null && row.phase == "unknown")) add(row.turnId)
+            }
+        }
+    }
+    var editRecovery by remember(scope, id) { mutableStateOf<SessionOutbox.Record?>(null) }
+    editRecovery?.takeIf { saved -> outboxRecords.any { it === saved } }?.let { saved ->
+        LodyGlassFormSheet(
+            title = stringResource(if (saved.phase == "unknown") R.string.chat_delivery_unknown else R.string.chat_delivery_failed),
+            closeLabel = stringResource(R.string.message_close),
+            onDismiss = { editRecovery = null },
+        ) {
+            if (canSend && saved.machineId == session.machineId && !saved.invalidOwner &&
+                saved.edit?.readyBlocks(saved, allowUpload = true) != null) {
+                LodyFormActionRow(stringResource(R.string.chat_queue_edit_send_new), onClick = {
+                    editRecovery = null
+                    coroutines.launch {
+                        if (!application.sessionOutbox.sendEditAsNew(saved)) snackbar.showSnackbar(recoverFailure)
+                    }
+                })
+            }
+            LodyFormActionRow(stringResource(R.string.chat_forget_action), tint = LodyTheme.colors.dangerDefault,
+                onClick = { editRecovery = null; forgetId = saved.turnId })
         }
     }
     forgetId?.let { inputId ->
-        AlertDialog(onDismissRequest = { forgetId = null },
-            title = { Text(stringResource(R.string.chat_forget_title)) },
-            text = { Text(stringResource(R.string.chat_forget_message)) },
-            confirmButton = { TextButton(onClick = {
+        LodyGlassFormSheet(
+            title = stringResource(R.string.chat_forget_title),
+            closeLabel = stringResource(R.string.message_close),
+            onDismiss = { forgetId = null },
+        ) {
+            Text(stringResource(R.string.chat_forget_message), Modifier.padding(LodySpacing.lg),
+                color = LodyTheme.colors.textPrimary, style = LodyTheme.typography.body)
+            LodyFormActionRow(stringResource(R.string.chat_forget_action), tint = LodyTheme.colors.dangerDefault, onClick = {
                 forgetId = null
                 coroutines.launch {
-                    if (outboxRecord?.turnId == inputId) {
-                        runCatching { repository.forgetPendingInput(scope, id, inputId) }
+                    val saved = outboxRecords.firstOrNull { it.turnId == inputId }
+                    if (saved != null) {
+                        if (!saved.versioned && !saved.pendingOffer) runCatching { repository.forgetPendingInput(scope, id, inputId) }
                         application.sessionOutbox.forget(scope, id, inputId)
                         outgoing = outgoing.filterNot { it.turnId == inputId }
                         forgotten = forgotten + inputId
@@ -946,8 +981,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { snackbar.showSnackbar(forgetFailure) }
                 }
-            }) { Text(stringResource(R.string.chat_forget_action)) } },
-            dismissButton = { TextButton(onClick = { forgetId = null }) { Text(stringResource(R.string.sign_in_cancel)) } })
+            })
+        }
     }
 
     // A new Tab starts as a local draft ("New chat") and creates its session on first send (matching Web).
@@ -1089,6 +1124,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         streaming = hasStreamingAssistant,
         steerable = liveStatus != null && switchTarget == null && capability?.steer == true,
         queuedBehavior = queuedBehavior,
+        activeTurnId = runningTurn,
     )
     LaunchedEffect(scope, id, foreground) {
         application.sessionOutbox.setForeground(scope, id, foreground)
@@ -1175,13 +1211,14 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 val empty = prompt.isEmpty() && attachments.isEmpty() && quotes.isEmpty()
                 if (!empty) return
                 val rec = failure.record
-                // A restored turn can outlive the picker's grant (only copied picks survive), so
-                // hand back the attachments whose bytes are still readable instead of dead chips.
+                if (rec.versioned || rec.attachmentBlocks.isNotEmpty()) return
+                // Only transfer a complete, editable draft. A restored picker grant may have expired.
                 val restorable = if (rec.files.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
                     rec.files.filter { file -> SessionAttachmentUploads.readable(appContext.contentResolver, file.uri) }
                 }
                 // The check above can be stale by the time the reads return: a new draft wins.
                 if (prompt.isNotEmpty() || attachments.isNotEmpty() || quotes.isNotEmpty()) return
+                if (restorable.size != rec.files.size || restorable.size < rec.previews.size) return
                 prompt = rec.text
                 field = androidx.compose.ui.text.input.TextFieldValue(rec.text, androidx.compose.ui.text.TextRange(rec.text.length))
                 attachments = restorable
@@ -1201,6 +1238,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             // A definite reference failure keeps the turn for Retry, which resolves the original
             // tokens again with the same input id, attachments, quotes and turn configuration.
             val reasonText = quota?.let { appContext.getString(it) } ?: when (failure.reason) {
+                "storage_quota_exceeded" -> storageFailure
                 "mention_expansion_failed" -> mentionsFailedText
                 "mcp_catalog_unavailable" -> mcpCatalogErrorText
                 "mcp_connection_missing" -> mcpConnectionErrorText
@@ -1220,10 +1258,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             application.promptSuggestions.observe(scope, machineId, id)
         }
     }.collectAsState(initial = null)
+    val displayedChat by rememberUpdatedState(scope to id)
     fun sendText(
         text: String,
         files: List<PendingAttachment>,
         cards: List<MessageQuoteCard>,
+        draftStillEditable: () -> Boolean = { false },
         onAccepted: () -> Unit = {},
     ) {
         if (!canSend || (text.isEmpty() && files.isEmpty() && cards.isEmpty()) || session == null) return
@@ -1277,7 +1317,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         val destination = turnSession ?: return
         cloudRepo?.ensureAwakeForExplicitAction(scope, session.machineId)
         val sendConfig = composerConfig.buildSendConfig(pendingOverride, capability)
-        val accepted = application.sessionOutbox.submit(
+        val submittedConfig = composerConfig
+        application.sessionOutbox.submit(
             SessionOutbox.Record(
                 scope = scope,
                 sessionId = id,
@@ -1299,14 +1340,19 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 agentConfigId = destination.agentConfigId,
                 mcpServerIds = sendMcpServerIds,
                 persist = persistDraft,
+                guide = foreground.guideTarget != null,
+                steerTarget = foreground.guideTarget,
+                queuedAtSubmit = foreground.enqueueAtSubmit,
             ),
-        )
-        if (!accepted) return
-        promptSuggestion?.let { answered ->
-            application.promptSuggestions.markAnswered(scope, session.machineId, id, answered)
+            draftStillEditable = draftStillEditable,
+        ) {
+            if (!coroutines.isActive || displayedChat != (scope to id)) return@submit
+            promptSuggestion?.let { answered ->
+                application.promptSuggestions.markAnswered(scope, session.machineId, id, answered)
+            }
+            if (composerConfig === submittedConfig) composerConfig = submittedConfig.onSubmitted()
+            onAccepted()
         }
-        composerConfig = composerConfig.onSubmitted()
-        onAccepted()
     }
     // Failure rows (iOS `ChatErrorCell`): Retry continues the latest recoverable failure with
     // one new turn through the ordinary send path; Sign in opens the machine's sign-in flow.
@@ -1383,7 +1429,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         // Quotes are never sent as plain text to a computer that cannot read them: the draft stays.
         if (quotes.isNotEmpty() && !quotesSupported) coroutines.launch { snackbar.showSnackbar(quoteUpgrade) }
         else if (canSend && (text.isNotEmpty() || attachments.isNotEmpty() || quotes.isNotEmpty())) {
-            sendText(text, attachments, quotes) {
+            val submittedPrompt = prompt
+            val submittedFiles = attachments
+            val submittedQuotes = quotes
+            val stillEditing = {
+                coroutines.isActive && displayedChat == (scope to id) && queueEdit == null &&
+                    prompt == submittedPrompt && attachments === submittedFiles && quotes === submittedQuotes
+            }
+            sendText(text, submittedFiles, submittedQuotes, stillEditing) {
+                if (!stillEditing()) return@sendText
                 prompt = ""
                 attachments = emptyList()
                 quotes = emptyList()
@@ -1565,7 +1619,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     LaunchedEffect(sendReady || controlReady, queuedMessages, queueEdit?.cid, queueEdit?.saving) {
         val edit = queueEdit ?: return@LaunchedEffect
         if (!(sendReady || controlReady) || edit.saving) return@LaunchedEffect
-        val stillPresent = queuedMessages.any { it.cid == edit.cid || it.id == edit.id }
+        val stillPresent = queuedMessages.any { it.matchesQueueVersion(edit.cid, edit.id) }
         if (!stillPresent) {
             restoreStashedRunConfig(edit.stashedRunConfig)
             queueEdit = null
@@ -1585,8 +1639,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             ).state
         }
         if (removed) {
-            application.sessionOutbox.forget(scope, id, turnId)
-            optimisticQueueRemovals = if (currentQueuedMessages.any { it.cid == cid || it.id == turnId }) {
+            application.sessionOutbox.forgetQueued(scope, id, turnId, cid)
+            optimisticQueueRemovals = if (currentQueuedMessages.any { it.matchesQueueVersion(cid, turnId) }) {
                 optimisticQueueRemovals + (cid to (turnId to true))
             } else {
                 optimisticQueueRemovals - cid
@@ -1666,9 +1720,12 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         val currentMode = modeId
         val currentOptions = optionValues
         val effortConfigId = capability?.reasoningEffortConfigId
-        queueEdit = edit.copy(saving = true)
+        val savingEdit = edit.copy(saving = true)
+        queueEdit = savingEdit
+        val versioned = edit.cid.startsWith("qr1:")
+        val operationId = java.util.UUID.randomUUID().toString()
         coroutines.launch {
-            val uploadedBlocks = if (newFiles.isEmpty()) emptyList() else try {
+            val uploadedBlocks = if (versioned || newFiles.isEmpty()) emptyList() else try {
                 application.attachments.upload(scope, id, newFiles)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1681,6 +1738,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 put("action", "save")
                 put("sessionId", id)
                 put("itemId", edit.cid)
+                if (versioned) put("queueOperationId", operationId)
                 if (meName.isNotBlank()) put("userName", meName)
                 put("text", resolvedText)
                 put(
@@ -1709,6 +1767,56 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     put("configOptionValues", optJson)
                     if (effortConfigId != null) put("reasoningEffortConfigId", effortConfigId)
                 }
+            }
+            if (versioned) {
+                val owner = session
+                val kept = currentKept.mapNotNull { it.savedReference }
+                if (!persistDraft || owner?.cliType == null || owner.agentType == null ||
+                    owner.machineId.isBlank() || edit.original.userId != scope.accountId ||
+                    edit.original.revision != edit.cid.removePrefix("qr1:") || kept.size != currentKept.size) {
+                    if (queueEdit === savingEdit) queueEdit = edit
+                    snackbar.showSnackbar(queueEditFailed)
+                    return@launch
+                }
+                val draft = SessionOutbox.Record(
+                    scope, id, operationId, resolvedText, resolvedText, emptyList(), currentQuotes, newFiles,
+                    currentKept.map { MessageAttachment(it.displayName, it.type == "image") } + newFiles.map { it.preview() },
+                    at = Instant.now().toString(), machineId = owner.machineId,
+                    cliType = owner.cliType, agentType = owner.agentType, resume = owner.resume,
+                    role = SessionRoles.send(roles != null, activeRole, composerConfig.pickedRole, durableRole),
+                    agentConfigId = owner.agentConfigId,
+                    runConfig = composerConfig.buildSendConfig(pendingOverride, capability),
+                    persist = true, phase = "editing",
+                    edit = SessionOutbox.QueueEdit(edit.id, edit.cid, payload.toString(), kept),
+                )
+                queueBusy = true
+                try {
+                    val result = application.sessionOutbox.saveQueuedEdit(draft, onStored = {
+                        if (queueEdit === savingEdit) {
+                            queueEdit = null
+                            restoreStashedComposer(edit)
+                        }
+                    }) { request ->
+                        awaitPendingQueueRemovals()
+                        repository.manageQueue(scope, request)
+                    }
+                    if (result.state != "ok") {
+                        if (queueEdit === savingEdit) queueEdit = edit
+                        val failure = when {
+                            result.reason == "storage_quota_exceeded" -> storageFailure
+                            result.state == "unknown" -> recoverFailure
+                            else -> queueEditFailed
+                        }
+                        coroutines.launch { snackbar.showSnackbar(failure) }
+                    }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) {
+                    if (queueEdit === savingEdit) queueEdit = edit
+                    coroutines.launch { snackbar.showSnackbar(recoverFailure) }
+                } finally {
+                    queueBusy = false
+                }
+                return@launch
             }
             try {
                 awaitPendingQueueRemovals()
@@ -1817,7 +1925,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     is QueueRowAction.MoveDown -> action.item
                     else -> return@handle
                 }
-                val cids = visibleQueuedMessages.map { it.cid }.toMutableList()
+                val expected = visibleQueuedMessages.map { it.cid }
+                val cids = expected.toMutableList()
                 val idx = cids.indexOf(item.cid)
                 if (idx < 0) return@handle
                 val targetIdx = when (action) {
@@ -1838,6 +1947,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             org.json.JSONObject()
                                 .put("action", "reorder")
                                 .put("sessionId", id)
+                                .apply {
+                                    if (expected.any { it.startsWith("qr1:") }) put("expectedIds", org.json.JSONArray(expected))
+                                }
                                 .put("orderedIds", org.json.JSONArray(cids)),
                         )
                         if (result.state != "ok" && result.state != "gone") {
@@ -1855,9 +1967,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             is QueueRowAction.Remove -> {
                 if (!canMutateQueue || queueBusy) return@handle
                 val item = action.item
-                if (queueEdit?.let { it.cid == item.cid || it.id == item.id } == true) return@handle
-                val alreadyRemoved = item.cid in optimisticQueueRemovals ||
-                    optimisticQueueRemovals.values.any { it.first == item.id }
+                if (queueEdit?.let { item.matchesQueueVersion(it.cid, it.id) } == true) return@handle
+                val alreadyRemoved = optimisticQueueRemovals.any { (cid, entry) -> item.matchesQueueVersion(cid, entry.first) }
                 if (alreadyRemoved) return@handle
                 optimisticQueueRemovals = optimisticQueueRemovals + (item.cid to (item.id to false))
                 pendingQueueRemovalQueue.addLast(item)
@@ -1892,9 +2003,11 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             .put("machineId", machineId)
                             .put("itemId", item.cid)
                         if (meName.isNotBlank()) payload.put("userName", meName)
-                        val result = repository.manageQueue(scope, payload)
-                        if (result.state == "ok" || result.state == "gone") {
-                            application.sessionOutbox.forget(scope, id, item.id)
+                        val state = application.sessionOutbox.moveQueuedInput(scope, id, machineId, item, persistDraft) { source ->
+                            repository.manageQueue(scope, payload.withQueueSource(source)).state
+                        }
+                        if (state == "ok" || state == "gone") {
+                            if (!item.cid.startsWith("qr1:")) application.sessionOutbox.forgetQueued(scope, id, item.id, item.cid)
                         } else {
                             snackbar.showSnackbar(queueSendFailed)
                         }
@@ -1923,16 +2036,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     try {
                         awaitPendingQueueRemovals()
                         if (turnId != runningTurn || !controlReady) return@launch
-                        val result = repository.steer(
-                            scope = scope,
-                            sessionId = id,
-                            machineId = machineId,
-                            turnId = turnId,
-                            messageId = item.id,
-                            interrupt = interrupt,
-                        )
-                        if (result.state == "applied") {
-                            application.sessionOutbox.forget(scope, id, item.id)
+                        val state = application.sessionOutbox.moveQueuedInput(
+                            scope, id, machineId, item, persistDraft, turnId, interrupt,
+                        ) { source ->
+                            if (turnId != runningTurn || !controlReady) "not_applied"
+                            else repository.steer(
+                                scope = scope, sessionId = id, machineId = machineId, turnId = turnId,
+                                messageId = item.id, interrupt = interrupt, source = source,
+                            ).state
+                        }
+                        if (state == "applied" || state == "waiting") {
+                            if (!item.cid.startsWith("qr1:")) application.sessionOutbox.forgetQueued(scope, id, item.id, item.cid)
                         } else {
                             coroutines.launch { snackbar.showSnackbar(failure) }
                         }
@@ -2748,8 +2862,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 onRetryPending = if (selectingForShare) null else ({ inputId ->
                                     if (inputId !in recoveringPendingIds) {
                                         cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId)
-                                        val record = outboxRecord
-                                        if (record?.turnId == inputId && record.creation != null) {
+                                        val record = outboxRecords.firstOrNull { it.turnId == inputId }
+                                        if (record?.edit != null) {
+                                            editRecovery = record
+                                        } else if (record?.turnId == inputId && record.creation != null) {
                                             // The session write is still in doubt; retry that, not a pending input.
                                             application.sessionOutbox.retryCreation(scope, id, inputId)
                                         } else if (record?.turnId == inputId && record.phase == "failed") {
@@ -2760,8 +2876,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                                 recoveringPendingIds = nextIds
                                                 coroutines.launch {
                                                     try {
-                                                        val outcome = repository.retryPendingInput(scope, id, inputId)
-                                                        val reconciled = application.sessionOutbox.reconcile(scope, id, inputId, outcome)
+                                                        val reply = repository.inspectInput(scope, record?.inspection()
+                                                            ?: RuntimeCommand.RetryPendingInput(id, inputId))
+                                                        val outcome = reply.state
+                                                        val reconciled = application.sessionOutbox.reconcile(scope, id, inputId, outcome, reply.revisionId)
                                                         if (reconciled && (outcome == "not_saved" || outcome == "terminal")) {
                                                             snackbar.showSnackbar(failedText)
                                                         }
@@ -3752,6 +3870,9 @@ private fun ScopedTranscriptSlot(
         for (entry in entries) {
             if (entry is ChatEntry.User) {
                 if (entry.delivery == Delivery.Unknown && entry.id in forgotten) continue
+                // A partially synced or older revision must not displace
+                // a local body or create two rows with the same turn key.
+                if (pendingEntries.any { it.id == entry.id }) continue
                 val delivery = if (entry.id in unconfirmedTurnIds && entry.delivery == Delivery.Sent) Delivery.Unknown else entry.delivery
                 val who = if (entry.who.agent != null) {
                     entry.who
@@ -4331,6 +4452,8 @@ private data class Outgoing(
     /** The turn's quote cards, shown after its text as the runtime appends them. */
     val quotes: List<MessageQuoteCard> = emptyList(),
     val guideDelivery: String? = null,
+    val revision: String? = null,
+    val queueSourceId: String? = null,
 )
 
 /** The quote comment sheet's subject: a new passage ([cardId] null) or a card being edited. */

@@ -297,7 +297,24 @@ androidComponents.onVariants { variant ->
     }
 }
 
+val inputEvents = layout.buildDirectory.file("generated/test/session-input-events.json")
+val generateSessionInputEvents = tasks.register<Exec>("generateSessionInputEvents") {
+    workingDir(rootProject.file("runtime"))
+    commandLine(nodeExecutable, "--experimental-strip-types", "test/session-input-events.mjs", inputEvents.get().asFile.absolutePath)
+    inputs.file(rootProject.file("runtime/test/session-input-events.mjs"))
+    inputs.file(rootProject.file("runtime/vendor/cloud-runtime/src/protocol/lody-shared/session-input-vectors.json"))
+    inputs.file(rootProject.file("runtime/vendor/cloud-runtime/src/protocol/lody-shared/session-input-delivery.ts"))
+    inputs.file(rootProject.file("runtime/vendor/cloud-runtime/src/runtime/queue-operations.ts"))
+    inputs.file(rootProject.file("runtime/vendor/cloud-runtime/src/runtime/queue-transfer.ts"))
+    inputs.file(rootProject.file("runtime/vendor/cloud-runtime/src/runtime/loro-history.ts"))
+    inputs.file(rootProject.file("runtime/package-lock.json"))
+    outputs.file(inputEvents)
+}
+
 tasks.withType<Test>().configureEach {
+    dependsOn(generateSessionInputEvents)
+    inputs.file(inputEvents)
+    systemProperty("runtime.inputEvents", inputEvents.get().asFile.absolutePath)
     // Unit tests run the shipped remend bundle in the JVM QuickJS engine.
     dependsOn(generateRuntimeAssets)
     val markdownRepair = layout.buildDirectory.file("generated/runtime/main/markdown/MarkdownRepair.js")
