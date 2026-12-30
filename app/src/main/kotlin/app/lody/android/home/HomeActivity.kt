@@ -943,7 +943,7 @@ class HomeActivity : ComponentActivity() {
                                     val snapshot = env.catalog.snapshot ?: return@remember false
                                     val session = snapshot.sessions.firstOrNull { it.id == id } ?: return@remember false
                                     val effective = browsing.viewed(chatScope, session)
-                                    val rowUnread = !effective.isTabClosed && !effective.archived &&
+                                    val rowUnread = !effective.isAttachedConversation && !effective.isTabClosed && !effective.archived &&
                                         ChatListModel.layoutRow(snapshot, id)?.unread == true
                                     ChatListModel.isUnread(effective) || rowUnread
                                 }
