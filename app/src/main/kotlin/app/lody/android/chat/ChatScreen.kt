@@ -2788,15 +2788,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 ) { all ->
                     if (context.session?.isTabClosed == true || all.isEmpty()) {
                         Box(Modifier.fillMaxSize().dismissesKeyboardOnTap(dismissKeyboardOnTap).padding(top = top, bottom = bottomInset), contentAlignment = Alignment.Center) {
-                            val emptyText = when {
-                                context.session?.isTabClosed == true -> stringResource(R.string.chat_tabs_all_closed)
-                                (isDraftTab || status == "live") && isBotConversation && context.bot != null ->
-                                    stringResource(R.string.bot_stream_empty, context.bot.name)
-                                isDraftTab || status == "live" -> stringResource(R.string.chat_empty)
-                                status == "offline" -> stringResource(R.string.chat_offline)
-                                else -> stringResource(R.string.chat_loading)
+                            if (context.session?.isTabClosed != true && (isDraftTab || status == "live") && isBotConversation && context.bot != null) {
+                                BotEmptyConversationState(bot = context.bot)
+                            } else {
+                                val emptyText = when {
+                                    context.session?.isTabClosed == true -> stringResource(R.string.chat_tabs_all_closed)
+                                    isDraftTab || status == "live" -> stringResource(R.string.chat_empty)
+                                    status == "offline" -> stringResource(R.string.chat_offline)
+                                    else -> stringResource(R.string.chat_loading)
+                                }
+                                Text(emptyText, style = LodyTheme.typography.body, color = colors.textSecondary)
                             }
-                            Text(emptyText, style = LodyTheme.typography.body, color = colors.textSecondary)
                         }
                     } else {
                         // The transcript scrolls under the floating header and behind the translucent bottom chrome.

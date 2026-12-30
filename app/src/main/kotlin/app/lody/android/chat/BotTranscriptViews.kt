@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lody.android.R
@@ -56,6 +57,52 @@ import app.lody.android.runtime.SystemNotice
 import app.lody.android.runtime.TurnItem
 
 private val BotStreamAvatarSize = 28.dp
+
+/** Centered empty-state header for a Bot conversation with avatar, name, and role description. */
+@Composable
+internal fun BotEmptyConversationState(
+    bot: ChatBotContext,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LodyTheme.colors
+    Column(
+        modifier = modifier
+            .padding(horizontal = LodySpacing.xl)
+            .widthIn(max = 320.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+    ) {
+        BotAvatar(
+            avatarDataUrl = bot.avatarDataUrl,
+            size = 56.dp,
+            active = true,
+        )
+        Text(
+            text = bot.name,
+            style = LodyTheme.typography.headline,
+            color = colors.textPrimary,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!bot.description.isNullOrBlank()) {
+            Text(
+                text = bot.description,
+                style = LodyTheme.typography.subhead,
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = stringResource(R.string.bot_stream_empty, bot.name),
+            style = LodyTheme.typography.footnote,
+            color = colors.textTertiary,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
 
 /** Compact emoji reaction badge rendered below a human user bubble in Bot conversations. */
 @Composable
@@ -510,7 +557,7 @@ private fun BotCardActionsRow(
                 action = action,
                 chosen = chosen,
                 muted = muted,
-                enabled = !muted && (onPromptAction != null || !action.sessionId.isNullOrBlank()),
+                enabled = !muted && (onPromptAction != null || !action.sessionId.isNullOrBlank() || onDesktopOnlyAction != null),
                 onClick = {
                     when {
                         action.intentKind == "bot_prompt" && !action.prompt.isNullOrBlank() ->
