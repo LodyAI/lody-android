@@ -6,6 +6,11 @@
 snapshot for changed, added or missing files and symlinks. The drift test modifies
 a disposable copy.
 
+The Session input snapshot shares the WebView receipt reader, operation
+fingerprints and synthetic events with iOS. The JVM tests run the vendored
+reader over Loro and Roost fixtures and decode the results through the native
+runtime protocol. Only the test resources contain the generated scenarios.
+
 The `longSessionWindow` update mirrors iOS tool summaries and the Loro
 transcript window. Tool output stays in the document until detail is requested.
 When the newest turns fill the 8 MiB window, subsequent updates reuse that

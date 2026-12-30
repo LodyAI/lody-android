@@ -22,6 +22,7 @@ its rules. These triggers bind callers outside the owning directory as well.
 - Settings: read [Settings](docs/rules/settings.md).
 - Repository identity, PR marks, the new-chat permission face, creation keyboard handling or the conversation Tab panel: read the [cross-platform rules](../docs/rules/cross-platform.md), shared with iOS.
 
+- Keep each pending input recoverable across runtime changes. Where local storage is permitted, confirm the draft write before clearing the matching composer or uploading attachments. Before a versioned dispatch or queue transfer, persist the [original request or source revision](docs/rules/conversation.md) and freeze the Steer target. Never downgrade a bound attempt.
 - Keep a pending provider switch bound to its computer through queue promotion. Block submission until the target resolves. Never resume or steer the previous provider.
 
 - For [Nightly crash reporting](README.md#nightly-crash-reporting), keep Crashlytics automatic
