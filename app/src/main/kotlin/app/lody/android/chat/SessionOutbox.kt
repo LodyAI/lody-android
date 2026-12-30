@@ -66,7 +66,6 @@ class SessionOutbox internal constructor(
     private val upload: suspend (RuntimeScope, String, List<PendingAttachment>) -> List<JSONObject>?,
     private val send: suspend (RuntimeScope, SendTextRequest) -> RuntimeResult.Sent,
     private val create: (suspend (RuntimeScope, CreateRequest) -> CreationReceipt)? = null,
-    private val retryPending: (suspend (RuntimeScope, String, String) -> String)? = null,
     private val sleep: suspend (Long) -> Unit = { ms -> delay(ms) },
     internal var onExplicitMachineSend: ((RuntimeScope, String) -> Unit)? = null,
     private val inspectInput: (suspend (RuntimeScope, RuntimeCommand.RetryPendingInput) -> RuntimeResult.PendingInputRetried)? = null,
@@ -79,7 +78,6 @@ class SessionOutbox internal constructor(
         upload: suspend (RuntimeScope, String, List<PendingAttachment>) -> List<JSONObject>?,
         send: suspend (RuntimeScope, SendTextRequest) -> RuntimeResult.Sent,
         create: (suspend (RuntimeScope, CreateRequest) -> CreationReceipt)? = null,
-        retryPending: (suspend (RuntimeScope, String, String) -> String)? = null,
         sleep: suspend (Long) -> Unit = { ms -> delay(ms) },
         onExplicitMachineSend: ((RuntimeScope, String) -> Unit)? = null,
         inspectInput: (suspend (RuntimeScope, RuntimeCommand.RetryPendingInput) -> RuntimeResult.PendingInputRetried)? = null,
@@ -91,7 +89,6 @@ class SessionOutbox internal constructor(
         upload = upload,
         send = send,
         create = create,
-        retryPending = retryPending,
         sleep = sleep,
         onExplicitMachineSend = onExplicitMachineSend,
         inspectInput = inspectInput,
@@ -118,10 +115,6 @@ class SessionOutbox internal constructor(
 
         val enqueueAtSubmit: Boolean
             get() = sendsAsQueue || (sendsAsGuide && guideTarget == null)
-
-        /** Resumes tail-following and scrolls to latest on send unless the turn queues. */
-        val scrollsToLatestOnSend: Boolean
-            get() = !sendsAsQueue
     }
 
     /** The create write a record opens, kept until the runtime answers `created` (iOS `send.creation`). */
@@ -319,6 +312,9 @@ class SessionOutbox internal constructor(
 
     private data class ReconcileState(val turnId: String, val count: Int, val waiting: Boolean)
 
+    // Reuse the persisted slot for a bounded, display-only copy. It can never
+    // appear in the worker's pending map, even after a process restart.
+    private val recent = linkedMapOf<String, Record>()
     private val mutable = MutableStateFlow(loadInitial())
     val state: StateFlow<Map<String, Record>> = mutable.asStateFlow()
     private val failureEvents = MutableSharedFlow<Failure>(extraBufferCapacity = 8)
@@ -446,16 +442,23 @@ class SessionOutbox internal constructor(
         }
     }
 
-    private suspend fun persistIfCurrent(k: String, expected: Record, row: Record): Boolean {
+    private suspend fun persistIfCurrent(k: String, expected: Record, row: Record, displayOnly: Boolean = false): Boolean {
         val generation = lifetime
         return withContext(NonCancellable) {
             if (mutable.value[k] !== expected) return@withContext false
-            val saved = try { storage.checkpoint(k, encode(row).toString()) } catch (_: Exception) { false }
+            val saved = try {
+                val value = if (displayOnly) displayCopy(row) else encode(row)
+                storage.checkpoint(k, value.toString())
+            } catch (_: Exception) { false }
             if (generation != lifetime || mutable.value[k] !== expected) {
                 // A dismissal, replacement or logout during disk I/O wins.
                 mutable.value[k]?.let { put(k, it) } ?: storage.remove(k)
                 false
-            } else saved
+            } else {
+                // SharedPreferences can publish to readers even when commit reports a disk failure.
+                if (!saved && displayOnly) storage.write(k, encode(expected).toString())
+                saved
+            }
         }
     }
 
@@ -561,6 +564,7 @@ class SessionOutbox internal constructor(
     /** Deleted sessions: their records can never settle now, and Home must drop the row. */
     fun dismiss(scope: RuntimeScope, sessionIds: Set<String>) {
         if (sessionIds.isEmpty()) return
+        forgetRecent { it.scope == scope && it.sessionId in sessionIds }
         // A deleted session cannot receive its pending turn, and keeping the record would retry a
         // dead session forever; drop it so Home and the transcript leave no ghost behind.
         for ((k, row) in mutable.value) {
@@ -573,6 +577,7 @@ class SessionOutbox internal constructor(
     }
 
     fun forgetQueued(scope: RuntimeScope, sessionId: String, turnId: String, cid: String) {
+        forgetRecent { it.belongsTo(scope, sessionId) && it.phase == "queued" && it.turnId == turnId && it.inputRevision == cid }
         for (current in mutable.value.values) {
             if (!current.belongsTo(scope, sessionId) || current.phase != "queued" ||
                 (current.edit?.inputId ?: current.turnId) != turnId) continue
@@ -705,13 +710,21 @@ class SessionOutbox internal constructor(
         val previousKey = recordKey(scope, sessionId, destination) ?: recordKey(scope, sessionId, item.id)
         val previous = previousKey?.let { mutable.value[it] }
         if (previous != null && (previous.phase != "queued" || previous.inputRevision != item.cid)) return "rejected"
-        val k = previousKey ?: (key(scope, sessionId) + "\u0000" + item.id)
+        // The most recent edit may be stored under its operation ID. Reuse that
+        // slot so a paused resend cannot leave the old queue preview behind.
+        val k = previousKey ?: recent.entries.firstOrNull { (_, row) ->
+            row.belongsTo(scope, sessionId) && row.phase == "queued" && row.turnId == item.id && row.inputRevision == item.cid
+        }?.key ?: (key(scope, sessionId) + "\u0000" + item.id)
         if (mutable.value[k] !== previous || k in inflight || !moving.add(k)) return "rejected"
         val guide = target != null && !interrupt
         val record = Record(
             scope, sessionId, destination, item.editText, item.editText, emptyList(),
             item.quotes.map { MessageQuoteCard(it.id, it.text, it.comment) }, emptyList(),
             item.attachments.map { MessageAttachment(it.displayName, it.type == "image") },
+            attachmentBlocks = item.attachments.map { att ->
+                att.savedReference?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() } ?: JSONObject().put("type", att.type)
+                    .put("imageId", att.imageId).put("fileId", att.fileId).put("storageSessionId", att.storageSessionId)
+            },
             at = item.timestamp ?: Instant.now().toString(), machineId = machineId,
             cliType = "", agentType = "", resume = null, role = RoleSend.Inherit, agentConfigId = null,
             persist = true, phase = "moving", guide = guide, steerTarget = target,
@@ -754,6 +767,7 @@ class SessionOutbox internal constructor(
     }
 
     fun forget(scope: RuntimeScope, sessionId: String, turnId: String) {
+        forgetRecent { it.belongsTo(scope, sessionId) && it.turnId == turnId }
         val k = recordKey(scope, sessionId, turnId) ?: return
         val existing = mutable.value[k] ?: return
         if (existing.turnId != turnId) return
@@ -790,7 +804,39 @@ class SessionOutbox internal constructor(
         return true
     }
 
-    fun acknowledge(
+    internal fun recentInputs(scope: RuntimeScope, sessionId: String): List<Record> =
+        recent.filter { (k, row) -> k !in mutable.value && row.belongsTo(scope, sessionId) }.values.sortedBy { it.at }
+
+    private fun forgetRecent(matches: (Record) -> Boolean) {
+        for (k in recent.filterValues(matches).keys) {
+            recent.remove(k)
+            if (k !in mutable.value) storage.remove(k)
+        }
+    }
+
+    private suspend fun handOff(k: String, row: Record, queued: Boolean) {
+        if (!moving.add(k)) return
+        try {
+            val copy = row.copy(
+                turnId = row.edit?.inputId ?: row.turnId, phase = if (queued) "queued" else "sent",
+                inputResult = if (queued) null else "settled", ownedRequest = null,
+                attachmentBlocks = row.edit?.readyBlocks(row) ?: row.attachmentBlocks,
+                files = emptyList(), edit = null, session = null, creation = null,
+            )
+            if (!persistIfCurrent(k, row, copy, displayOnly = true)) return
+            forgetRecent { it.belongsTo(row.scope, row.sessionId) && it.turnId == copy.turnId }
+            recent[k] = copy
+            mutable.value = mutable.value - k
+            if (recent.size > MAX_RECENT_INPUTS) {
+                val oldest = recent.minBy { it.value.at }.value
+                forgetRecent { it === oldest }
+            }
+        } finally {
+            moving.remove(k)
+        }
+    }
+
+    suspend fun acknowledge(
         scope: RuntimeScope,
         sessionId: String,
         landedTurnIds: Set<String>,
@@ -799,10 +845,11 @@ class SessionOutbox internal constructor(
         visible: SessionInputLandings = SessionInputLandings(),
     ) {
         for ((k, existing) in mutable.value) {
-            if (!existing.belongsTo(scope, sessionId) || existing.invalidOwner ||
+            if (mutable.value[k] !== existing || !existing.belongsTo(scope, sessionId) || existing.invalidOwner ||
                 (k in inflight && k !in reconcilingKeys)) continue
+            val landing = if (existing.versioned || existing.pendingOffer) visible.match(existing) else null
             val written = if (existing.versioned || existing.pendingOffer) {
-                visible.replaces(existing)
+                landing == SessionInputLandings.Match.Queue || landing == SessionInputLandings.Match.Settled
             } else {
                 // Old builds have no revision. Their original bounded-window
                 // policy never authorizes removal of a versioned input.
@@ -818,7 +865,8 @@ class SessionOutbox internal constructor(
                 inflight.remove(k)?.cancel()
             }
             clearReconcileState(k)
-            remove(k)
+            if (landing != null && existing.persist) handOff(k, existing, landing == SessionInputLandings.Match.Queue)
+            else remove(k)
         }
     }
 
@@ -834,6 +882,7 @@ class SessionOutbox internal constructor(
         creationRetryTimers.clear()
         creationRetryStates.clear()
         foregrounds.clear()
+        recent.clear()
         mutable.value = emptyMap()
         storage.clear()
     }
@@ -886,6 +935,7 @@ class SessionOutbox internal constructor(
     }
 
     private fun put(k: String, record: Record) {
+        recent.remove(k)
         // The queue grace starts when the runtime answers `queued`, not when the user submitted:
         // a record can wait for readiness or a free slot long before it is actually queued.
         val stored = if (record.phase == "queued" && record.queuedAt == null) {
@@ -900,7 +950,8 @@ class SessionOutbox internal constructor(
     private fun remove(k: String) {
         if (k !in mutable.value) return
         mutable.value = mutable.value - k
-        storage.remove(k)
+        // A rejected queue move restores the preview, never a dispatchable request.
+        recent[k]?.let { storage.write(k, displayCopy(it).toString()) } ?: storage.remove(k)
     }
 
     private fun schedule() {
@@ -946,7 +997,7 @@ class SessionOutbox internal constructor(
         for ((k, record) in records) {
             if (k in inflight) continue
             val fg = foregrounds[key(record.scope, record.sessionId)]
-            if ((inspectInput != null || (retryPending != null && !record.versioned)) && record.needsReconcile && record.creation == null) {
+            if (inspectInput != null && record.needsReconcile && record.creation == null) {
                 val ready = if (fg != null) fg.live else (catalogLive && record.scope.workspaceId == activeWorkspace && backgroundActive < MAX_BACKGROUND_SENDS)
                 if (ready && canReconcileNow(k, record.turnId)) {
                     if (fg == null) backgroundActive++
@@ -978,8 +1029,7 @@ class SessionOutbox internal constructor(
             var resolved = false
             try {
                 val outcome = try {
-                    inspectInput?.invoke(record.scope, record.inspection(background = true))
-                        ?: RuntimeResult.PendingInputRetried(retryPending?.invoke(record.scope, record.sessionId, turnId) ?: "pending")
+                    checkNotNull(inspectInput)(record.scope, record.inspection(background = true))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -1315,9 +1365,15 @@ class SessionOutbox internal constructor(
         if (stored.isEmpty()) return emptyMap()
         val result = mutableMapOf<String, Record>()
         for ((k, text) in stored) {
-            val decoded = runCatching { decode(JSONObject(text)) }.getOrNull() ?: continue
+            val json = runCatching { JSONObject(text) }.getOrNull() ?: continue
+            val display = json.optJSONObject("landed")
+            val decoded = runCatching { if (display == null) decode(json) else decodeBody(display) }.getOrNull() ?: continue
             val base = key(decoded.scope, decoded.sessionId)
             if (k != base && !k.startsWith(base + "\u0000")) continue
+            if (display != null) {
+                if (decoded.phase in setOf("sent", "queued") && decoded.inputRevision?.matches(RevisionId) == true) recent[k] = decoded
+                continue
+            }
             val restored = when {
                 decoded.invalidOwner ||
                     (decoded.ownedRequest != null && !decoded.matchesPrepared(decoded.ownedRequest, decoded.inputRevision)) ||
@@ -1354,6 +1410,8 @@ class SessionOutbox internal constructor(
             queuedAtSubmit == true && phase in setOf("waiting", "sending", "unknown", "failed") -> "offer"
             else -> null
         }
+
+    private fun displayCopy(row: Record) = JSONObject().put("landed", encodeBody(row))
 
     private fun encode(record: Record): JSONObject {
         val body = encodeBody(record)
@@ -1616,6 +1674,7 @@ class SessionOutbox internal constructor(
 
     companion object {
         private const val FILE = "session-outbox-v1"
+        private const val MAX_RECENT_INPUTS = 24
         private const val MAX_BACKGROUND_SENDS = 8
         internal const val MAX_RECONCILE_ATTEMPTS = 3
         internal val RECONCILE_BACKOFF_MS = longArrayOf(1_000L, 2_000L)
@@ -1654,26 +1713,51 @@ internal fun settledTurnIds(messages: List<SessionMessage>): Set<String> {
     return settled
 }
 
-/** Only the hydrated revision and its bound decision can take over the local row. */
+/** An echo may coalesce before delivery finishes. Only a complete, settled
+ * owner copy (or the exact accepted queue row) can take over recovery. */
 class SessionInputLandings(
     messages: List<SessionMessage> = emptyList(),
     private val queued: List<QueuedMessage> = emptyList(),
 ) {
     private val users = messages.filter { it.role == "user" && it.inputRevision != null }.associateBy { it.id }
 
-    fun replaces(record: SessionOutbox.Record): Boolean {
-        val revision = record.inputRevision?.takeIf { it.matches(RevisionId) } ?: return false
-        if (record.invalidOwner || record.phase in setOf("failed", "waiting", "sending", "moving", "editing")) return false
+    internal enum class Match { Queue, InProgress, Settled }
+
+    internal fun match(record: SessionOutbox.Record): Match? {
+        val revision = record.inputRevision?.takeIf { it.matches(RevisionId) } ?: return null
+        if (record.invalidOwner || record.phase !in setOf("queued", "sent", "uploaded", "unknown")) return null
         val inputId = record.edit?.inputId ?: record.turnId
-        if (record.phase == "queued" && queued.any {
-            it.id == inputId && it.cid == revision && it.revision == revision.removePrefix("qr1:") &&
-                it.userId == record.scope.accountId
-        }) return true
-        val message = users[inputId] ?: return false
-        return message.inputRevision == revision && message.inputResult != null &&
-            message.userId == record.scope.accountId &&
-            (message.inputTarget == record.steerTarget ||
-                (record.source != null && message.inputTarget == null && message.inputResult in setOf("accepted", "settled", "delivery_unknown")))
+        val blocks = if (record.edit == null) record.attachmentBlocks else record.edit.readyBlocks(record) ?: return null
+        if (blocks.size != record.previews.size) return null
+        fun matchesFile(i: Int, image: Boolean, id: String?, storage: String?): Boolean {
+            val block = blocks[i]
+            return !id.isNullOrBlank() && block.opt("type") == (if (image) "image" else "file") &&
+                block.opt(if (image) "imageId" else "fileId") == id &&
+                (block.opt("storageSessionId") ?: record.sessionId) == (storage ?: record.sessionId)
+        }
+        if (record.phase == "queued" && queued.any { item ->
+            item.id == inputId && item.cid == revision && item.revision == revision.removePrefix("qr1:") &&
+                item.userId == record.scope.accountId && item.editText == record.text &&
+                item.quotes.map { MessageQuoteCard(it.id, it.text, it.comment) } == record.quotes &&
+                item.attachments.size == blocks.size && item.attachments.withIndex().all { (i, a) ->
+                    a.type in setOf("image", "file") &&
+                        matchesFile(i, a.type == "image", if (a.type == "image") a.imageId else a.fileId, a.storageSessionId)
+                }
+        }) return Match.Queue
+        val message = users[inputId] ?: return null
+        val result = message.inputResult ?: return null
+        if (message.inputRevision != revision || message.userId != record.scope.accountId ||
+            message.author != null || message.attachments.size != blocks.size ||
+            message.attachments.withIndex().any { (i, a) ->
+                !matchesFile(i, a.image, a.turnImage?.id ?: a.file?.id, a.turnImage?.storageSessionId ?: a.file?.storageSessionId)
+            }) return null
+        // The host may have consumed this revision normally before a Steer tap.
+        if (message.inputTarget != record.steerTarget &&
+            !(record.source != null && message.inputTarget == null && result in setOf("accepted", "settled", "delivery_unknown"))) return null
+        val (text, quotes) = MessageQuotes.compose(record.shownText, record.quotes)
+        if (message.text != text || message.quotes != quotes || message.references != record.shownReferences) return null
+        return if (result == "settled" && message.status in setOf("handled", "failed", "canceled") &&
+            !record.needsReconcile) Match.Settled else Match.InProgress
     }
 }
 

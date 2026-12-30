@@ -5,7 +5,10 @@ import app.lody.android.catalog.CatalogState
 import app.lody.android.catalog.ConnectionPhase
 import app.lody.android.home.AppPreferences
 import app.lody.android.runtime.CatalogSession
+import app.lody.android.runtime.QueuedQuote
 import app.lody.android.runtime.RoleSend
+import app.lody.android.runtime.RuntimeEvent
+import app.lody.android.runtime.RuntimeProtocol
 import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
 import app.lody.android.runtime.SendTextRequest
@@ -111,7 +114,7 @@ class SessionOutboxTest {
         val id = confirmed.turnId
         val exact = SessionMessage(id, "user", "hello", false, userId = "account", inputRevision = proofRevision,
             inputTarget = "assistant-A", inputResult = "steer_confirming")
-        fun update(vararg users: SessionMessage) = restored.acknowledge(
+        suspend fun update(vararg users: SessionMessage) = restored.acknowledge(
             testScope, "s1", setOf(id), setOf(id), transcriptLoaded = true,
             visible = SessionInputLandings(users.toList()),
         )
@@ -123,8 +126,18 @@ class SessionOutboxTest {
         assertEquals(setOf("hello", "second"), restored.state.value.values.map { it.text }.toSet())
         assertEquals(2, storage.entries.size)
         update(exact)
+        assertEquals(SessionInputLandings.Match.InProgress, SessionInputLandings(listOf(exact)).match(confirmed))
+        val landed = exact.copy(inputResult = "settled", status = "handled")
+        update(landed.copy(text = "different"))
+        update(landed.copy(inputTarget = null))
+        update(landed.copy(status = "processing"))
+        assertEquals(setOf("hello", "second"), restored.state.value.values.map { it.text }.toSet())
+        assertEquals(2, storage.entries.size)
+        update(landed)
         assertEquals("turn-2", restored.state.value.values.single().turnId)
-        assertEquals("second", org.json.JSONObject(storage.entries.values.single()).getString("text"))
+        assertEquals("second", restored.record(testScope, "s1")?.text)
+        assertEquals("hello", restored.recentInputs(testScope, "s1").single().text)
+        assertFalse(storage.entries.values.any { it.contains("ownedRequest") })
     }
 
     @Test fun oldSessionSlotAndNewPendingOwnerSurviveAWriteDuringRollback() = runTest {
@@ -249,8 +262,63 @@ class SessionOutboxTest {
         assertEquals(Delivery.Seen, restored.record(testScope, "s1")!!.delivery(true))
         val projected = SessionMessage(recovery.inputId, "user", "body", false, userId = testScope.accountId,
             inputRevision = proofRevision, inputResult = "steer_applied", inputTarget = recovery.steerTarget)
-        restored.acknowledge(testScope, "s1", setOf(recovery.inputId), visible = SessionInputLandings(listOf(projected)))
+        suspend fun observe(entry: SessionMessage) = restored.acknowledge(testScope, "s1", setOf(recovery.inputId),
+            visible = SessionInputLandings(listOf(entry)))
+        observe(projected)
+        assertEquals("body", box().record(testScope, "s1")?.text)
+        observe(projected.copy(status = "handled", inputResult = "settled"))
+        val reopened = box()
+        assertNull(reopened.record(testScope, "s1"))
+        assertEquals("body", reopened.recentInputs(testScope, "s1").single().text)
+        assertTrue(reopened.recentInputs(testScope.copy(accountId = "other"), "s1").isEmpty())
+        reopened.dismiss(testScope, setOf("s1"))
         assertTrue(storage.entries.isEmpty())
+    }
+
+    @Test fun ordinaryWinnerNeedsACommittedDisplayCopyBeforeTheOutboxCanLetGo() = runTest {
+        val disk = MemoryStorage()
+        var full = false
+        val storage = object : OutboxStorage by disk {
+            override suspend fun checkpoint(key: String, value: String): Boolean =
+                disk.checkpoint(key, value) && !full
+        }
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        fun open() = SessionOutbox(
+            storage, CoroutineScope(dispatcher), MutableStateFlow(CatalogState()),
+            turnQuota = { _, _ -> null }, upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> throw AssertionError("a transferred input cannot dispatch") },
+        )
+        val item = app.lody.android.runtime.QueuedMessage(
+            proofRevision, "input", "body", "body\n\nexcerpt\n\ncomment", "body",
+            quotes = listOf(QueuedQuote("q1", "excerpt", "comment")), userId = testScope.accountId,
+            revision = proofRevision.removePrefix("qr1:"),
+        )
+        val box = open()
+        box.moveQueuedInput(testScope, "s1", "m1", item, true, "active") { "unknown" }
+        assertTrue(box.reconcile(testScope, "s1", item.id, "accepted"))
+        val frame = org.json.JSONObject().put("type", "session").put("sessionId", "s1").put("session", """
+            {"v":1,"status":"live","entries":[{"id":"input","role":"user","status":"handled","userId":"account",
+              "inputRevision":"$proofRevision","inputResult":"settled","items":[{"itemId":"i","type":"text",
+                "text":"body\n\nexcerpt\n\ncomment","references":[{"kind":"message_quote","start":6,"end":13,"quote":"excerpt"}]}]}]}
+        """)
+        val ordinary = (RuntimeProtocol.event(frame) as RuntimeEvent.SessionUpdated).snapshot.messages.single()
+        suspend fun land() = box.acknowledge(testScope, "s1", setOf(item.id),
+            visible = SessionInputLandings(listOf(ordinary)))
+        val partial = ordinary.copy(quotes = emptyList())
+        box.acknowledge(testScope, "s1", setOf(item.id), visible = SessionInputLandings(listOf(partial)))
+        assertEquals("excerpt", open().record(testScope, "s1")?.quotes?.single()?.snapshot)
+        full = true
+        land()
+        assertEquals("active", open().record(testScope, "s1")?.steerTarget)
+        assertTrue(box.recentInputs(testScope, "s1").isEmpty())
+        full = false
+        land()
+        val restored = open()
+        assertTrue(restored.state.value.isEmpty())
+        val display = restored.recentInputs(testScope, "s1").single()
+        assertEquals(ordinary.text to ordinary.quotes, MessageQuotes.compose(display.shownText, display.quotes))
+        restored.clear()
+        assertTrue(disk.entries.isEmpty())
     }
 
     @Test fun anUnrelatedReceiptConsumesTheBackoffBudgetAndAQueuedReturnRestoresTheSourceIdentity() = runTest {
@@ -288,6 +356,10 @@ class SessionOutboxTest {
         restored.acknowledge(testScope, "s1", setOf(item.id), visible = SessionInputLandings(queued = listOf(newer)))
         assertEquals(returned, restored.record(testScope, "s1"))
         restored.acknowledge(testScope, "s1", setOf(item.id), visible = SessionInputLandings(queued = listOf(item)))
+        val saved = box()
+        assertNull(saved.record(testScope, "s1"))
+        assertEquals("body", saved.recentInputs(testScope, "s1").single().text)
+        saved.forgetQueued(testScope, "s1", item.id, proofRevision)
         assertTrue(storage.entries.isEmpty())
     }
 
@@ -466,9 +538,9 @@ class SessionOutboxTest {
             turnQuota = { _, _ -> null },
             upload = { _, _, _ -> emptyList() },
             send = { _, req -> sends += req; RuntimeResult.Sent("accepted", null) },
-            retryPending = { _, sessionId, inputId ->
-                reconciles += sessionId to inputId
-                outcome
+            inspectInput = { _, request ->
+                reconciles += request.sessionId to request.inputId
+                RuntimeResult.PendingInputRetried(outcome)
             },
             sleep = { ms -> sleeps += ms },
         )
@@ -674,9 +746,9 @@ class SessionOutboxTest {
                 sentRequests += req
                 RuntimeResult.Sent("uploaded")
             },
-            retryPending = { _, _, _ ->
+            inspectInput = { _, _ ->
                 retryCalls++
-                "settled"
+                RuntimeResult.PendingInputRetried("settled")
             },
             sleep = { },
         )
@@ -710,9 +782,9 @@ class SessionOutboxTest {
                 sentRequests += req
                 RuntimeResult.Sent("accepted")
             },
-            retryPending = { _, _, _ ->
+            inspectInput = { _, _ ->
                 retryCalls++
-                "settled"
+                RuntimeResult.PendingInputRetried("settled")
             },
             sleep = { },
         )
@@ -725,11 +797,10 @@ class SessionOutboxTest {
         assertEquals(1, sentRequests.size)
     }
 
-    @Test fun foregroundGuideQueueAndScrollBehavior() {
+    @Test fun foregroundGuideAndQueueBehavior() {
         val idle = SessionOutbox.Foreground(live = true)
         assertFalse(idle.sendsAsGuide)
         assertFalse(idle.sendsAsQueue)
-        assertTrue(idle.scrollsToLatestOnSend)
 
         val streamingGuide = SessionOutbox.Foreground(
             live = true,
@@ -740,7 +811,6 @@ class SessionOutboxTest {
         )
         assertTrue(streamingGuide.sendsAsGuide)
         assertFalse(streamingGuide.sendsAsQueue)
-        assertTrue(streamingGuide.scrollsToLatestOnSend)
 
         val streamingQueue = SessionOutbox.Foreground(
             live = true,
@@ -751,7 +821,6 @@ class SessionOutboxTest {
         )
         assertFalse(streamingQueue.sendsAsGuide)
         assertTrue(streamingQueue.sendsAsQueue)
-        assertFalse(streamingQueue.scrollsToLatestOnSend)
 
         val unsteerableGuide = SessionOutbox.Foreground(
             live = true,
@@ -762,7 +831,6 @@ class SessionOutboxTest {
         )
         assertFalse(unsteerableGuide.sendsAsGuide)
         assertTrue(unsteerableGuide.sendsAsQueue)
-        assertFalse(unsteerableGuide.scrollsToLatestOnSend)
 
         val busyNotStreamingGuide = SessionOutbox.Foreground(
             live = true,
@@ -773,7 +841,6 @@ class SessionOutboxTest {
         )
         assertFalse(busyNotStreamingGuide.sendsAsGuide)
         assertTrue(busyNotStreamingGuide.sendsAsQueue)
-        assertFalse(busyNotStreamingGuide.scrollsToLatestOnSend)
 
         // Busy (either initializing turn or non-empty queue) before streaming always queues rather than guiding.
         val busyNotStreamingQueue = SessionOutbox.Foreground(
@@ -785,7 +852,6 @@ class SessionOutboxTest {
         )
         assertFalse(busyNotStreamingQueue.sendsAsGuide)
         assertTrue(busyNotStreamingQueue.sendsAsQueue)
-        assertFalse(busyNotStreamingQueue.scrollsToLatestOnSend)
     }
 
     @Test fun submitUsesForegroundGuideAndQueueDecisionsAndRejectsWhenBlocked() = runTest {

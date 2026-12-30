@@ -572,7 +572,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
     }
     val landedTurnIds = remember(nonQueuedMessageIds, queuedTurnIds) { nonQueuedMessageIds + queuedTurnIds }
-    val inputLandings = remember(timingMessages, queuedMessages) { SessionInputLandings(timingMessages, queuedMessages) }
+    val inputLandings = remember(readableSnapshot) {
+        SessionInputLandings(readableSnapshot?.messages.orEmpty(), readableSnapshot?.queuedMessages.orEmpty())
+    }
     LaunchedEffect(scope, id, landedTurnIds, settledMessages, transcriptLoaded, inputLandings, outboxRecords) {
         if (landedTurnIds.isNotEmpty() || transcriptLoaded) {
             val captured = captureAcceptedPendingReply(
@@ -584,68 +586,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             application.sessionOutbox.acknowledge(scope, id, landedTurnIds, settledMessages, transcriptLoaded, inputLandings)
         }
     }
-    val pending = remember(outboxRecords, outgoing, nonQueuedMessageIds, queuedTurnIds, inputLandings, forgotten, status) {
-        val local = outboxRecords.filterNot { it.turnId in forgotten }.associateBy { it.turnId }
-        val echoes = local.values.map {
-            Outgoing(
-                it.turnId, it.text, it.at, it.delivery(status == "live"), it.previews,
-                it.shownText to it.shownReferences, it.quotes, guideDelivery = it.localGuideDelivery,
-                revision = it.inputRevision, queueSourceId = it.source?.id,
-            )
-        }
-        (echoes + outgoing.filterNot { it.turnId in local }).filter { item ->
-            val record = local[item.turnId]
-            if (record != null && (record.versioned || record.pendingOffer)) !inputLandings.replaces(record)
-            else if (item.delivery == Delivery.Unknown || item.delivery == Delivery.Failed) {
-                item.turnId !in nonQueuedMessageIds
-            } else {
-                item.turnId !in nonQueuedMessageIds && item.turnId !in queuedTurnIds
-            }
-        }
-    }
+    val pending = rememberPendingMessages(
+        application.sessionOutbox, scope, id, outboxRecords, outgoing, nonQueuedMessageIds, queuedTurnIds,
+        inputLandings, forgotten, status == "live", readableSnapshot == null,
+    )
     val pendingTranscript = remember(pending) { pending.filterNot { it.delivery == Delivery.Queued } }
-    val pendingQueue = remember(pending) { pending.filter { it.delivery == Delivery.Queued } }
     val visibleQueuedMessages = remember(queuedMessages, optimisticQueueRemovals) {
         queuedMessages.excludingQueueRemovals(optimisticQueueRemovals)
     }
-    val queueRows = remember(visibleQueuedMessages, pendingQueue, pendingTranscript) {
-        val visibleQueued = visibleQueuedMessages.filterNot { item ->
-            pendingTranscript.any { local ->
-                (local.delivery == Delivery.Unknown || local.delivery == Delivery.Failed || local.queueSourceId != null) &&
-                    item.matchesQueueVersion(local.revision.orEmpty(), local.queueSourceId ?: local.turnId)
-            }
-        }
-        visibleQueued.map { item ->
-            ChatQueueRowItem(
-                cid = item.cid,
-                id = item.id,
-                text = item.task,
-                displayText = item.displayText,
-                attachments = item.attachments.map { it.displayName },
-                paused = item.paused,
-                isEditing = item.isEditing,
-                steering = item.steering,
-                canSteer = item.canSteer,
-                isPendingLocal = false,
-                source = item,
-            )
-        } + pendingQueue.filterNot { draft ->
-            visibleQueued.any { it.matchesQueueVersion(draft.revision.orEmpty(), draft.turnId) }
-        }.map { draft ->
-            ChatQueueRowItem(
-                cid = "pending:${draft.turnId}",
-                id = draft.turnId,
-                text = draft.text,
-                displayText = draft.shown?.first ?: draft.text,
-                attachments = draft.attachments.map { it.name },
-                paused = false,
-                isEditing = false,
-                canSteer = false,
-                isPendingLocal = true,
-                source = null,
-            )
-        }
-    }
+    val queueRows = remember(visibleQueuedMessages, pending) { queueRowsForChat(visibleQueuedMessages, pending) }
     // Composer focus / IME animation must not rebuild every sender row in a long chat.
     // The session does not exist yet: the creation write has not answered `created`. Once it has,
     // a refused or uncertain first turn is an ordinary outbox turn and only `blocksInput` gates
@@ -3598,9 +3547,6 @@ private fun captureAcceptedPendingReply(
 internal fun creationPending(record: SessionOutbox.Record?): Boolean =
     record?.creation != null
 
-/** Runtime `not_sent` reason: an earlier Roost input awaits its owner and nothing was written. */
-internal const val PREVIOUS_INPUT_PENDING = "previous_input_pending"
-
 private val RunningStatuses = setOf("running", "initializing", "processing", "in_progress", "queued", "requestPermission", "waiting")
 
 /**
@@ -4443,6 +4389,87 @@ internal fun ConversationTitle(title: String, modifier: Modifier = Modifier) {
         color = LodyTheme.colors.textPrimary,
         modifier = modifier.fillMaxWidth(),
     )
+}
+
+private fun queueRowsForChat(queued: List<QueuedMessage>, pending: List<Outgoing>): List<ChatQueueRowItem> {
+    val pendingQueue = pending.filter { it.delivery == Delivery.Queued }
+    val visibleQueued = queued.filterNot { item ->
+        pending.any { local ->
+            (local.delivery == Delivery.Unknown || local.delivery == Delivery.Failed || local.queueSourceId != null ||
+                (local.delivery == Delivery.Queued && local.revision != null)) &&
+                item.matchesQueueVersion(local.revision.orEmpty(), local.queueSourceId ?: local.turnId)
+        }
+    }
+    return visibleQueued.map { item ->
+        ChatQueueRowItem(
+            cid = item.cid,
+            id = item.id,
+            text = item.task,
+            displayText = item.displayText,
+            attachments = item.attachments.map { it.displayName },
+            paused = item.paused,
+            isEditing = item.isEditing,
+            steering = item.steering,
+            canSteer = item.canSteer,
+            isPendingLocal = false,
+            source = item,
+        )
+    } + pendingQueue.filterNot { draft ->
+        visibleQueued.any { it.matchesQueueVersion(draft.revision.orEmpty(), draft.turnId) }
+    }.map { draft ->
+        ChatQueueRowItem(
+            cid = "pending:${draft.turnId}",
+            id = draft.turnId,
+            text = draft.text,
+            displayText = draft.shown?.first ?: draft.text,
+            attachments = draft.attachments.map { it.name },
+            paused = false,
+            isEditing = false,
+            canSteer = false,
+            isPendingLocal = true,
+            source = null,
+        )
+    }
+}
+
+@Composable
+private fun rememberPendingMessages(
+    outbox: SessionOutbox,
+    scope: RuntimeScope,
+    id: String,
+    outboxRecords: List<SessionOutbox.Record>,
+    outgoing: List<Outgoing>,
+    nonQueuedMessageIds: Set<String>,
+    queuedTurnIds: Set<String>,
+    inputLandings: SessionInputLandings,
+    forgotten: Set<String>,
+    live: Boolean,
+    showRecent: Boolean,
+): List<Outgoing> {
+    val offline = remember(outboxRecords, scope, id, showRecent, nonQueuedMessageIds, queuedTurnIds) {
+        if (showRecent) outbox.recentInputs(scope, id).filterNot {
+            it.turnId in nonQueuedMessageIds || it.turnId in queuedTurnIds
+        } else emptyList()
+    }
+    return remember(outboxRecords, outgoing, nonQueuedMessageIds, queuedTurnIds, inputLandings, forgotten, live, offline) {
+        val local = (offline + outboxRecords).filterNot { it.turnId in forgotten }.associateBy { it.turnId }
+        val echoes = local.values.map {
+            Outgoing(
+                it.turnId, it.text, it.at, it.delivery(live), it.previews,
+                it.shownText to it.shownReferences, it.quotes, guideDelivery = it.localGuideDelivery,
+                revision = it.inputRevision, queueSourceId = it.source?.id ?: it.edit?.inputId,
+            )
+        }
+        (echoes + outgoing.filterNot { it.turnId in local }).filter { item ->
+            val record = local[item.turnId]
+            if (record != null && (record.versioned || record.pendingOffer)) inputLandings.match(record) == null
+            else if (item.delivery == Delivery.Unknown || item.delivery == Delivery.Failed) {
+                item.turnId !in nonQueuedMessageIds
+            } else {
+                item.turnId !in nonQueuedMessageIds && item.turnId !in queuedTurnIds
+            }
+        }
+    }
 }
 
 private data class Outgoing(

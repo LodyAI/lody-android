@@ -7,6 +7,8 @@ import app.lody.android.catalog.ConnectionPhase
 import app.lody.android.home.AppPreferences
 import app.lody.android.runtime.MessageAttachment
 import app.lody.android.runtime.MessageQuoteCard
+import app.lody.android.runtime.QueuedAttachment
+import app.lody.android.runtime.QueuedQuote
 import app.lody.android.runtime.QueuedMessage
 import app.lody.android.runtime.RoleSend
 import app.lody.android.runtime.RuntimeResult
@@ -24,6 +26,7 @@ import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -220,14 +223,20 @@ class SessionOutboxDispatchTest {
         restored.acknowledge(testScope, "s1", setOf("queued"), transcriptLoaded = true)
         assertEquals("unknown", restored.record(testScope, "s1")?.phase)
         assertTrue(restored.reconcile(testScope, "s1", "queued", "queued", savedRevision))
-        val saved = QueuedMessage(savedRevision, "queued", "body", "body", "body",
+        val saved = QueuedMessage(savedRevision, "queued", "see photo", "see photo", "see photo",
+            attachments = listOf(QueuedAttachment("new", "image", imageId = "new")),
             userId = testScope.accountId, revision = savedRevision.removePrefix("qr1:"))
-        fun observe(item: QueuedMessage) = restored.acknowledge(testScope, "s1", setOf("queued"),
+        suspend fun observe(item: QueuedMessage) = restored.acknowledge(testScope, "s1", setOf("queued"),
             transcriptLoaded = true, visible = SessionInputLandings(queued = listOf(item)))
         observe(saved.copy(cid = sourceRevision, revision = sourceRevision.removePrefix("qr1:")))
         assertEquals("see photo", restored.record(testScope, "s1")?.text)
+        observe(saved.copy(attachments = emptyList()))
+        observe(saved.copy(attachments = listOf(saved.attachments.single().copy(imageId = "other"))))
+        assertEquals("see photo", open().record(testScope, "s1")?.text)
         observe(saved)
-        assertTrue(store.readAll().isEmpty())
+        val landed = open()
+        assertNull(landed.record(testScope, "s1"))
+        assertEquals("new", landed.recentInputs(testScope, "s1").single().attachmentBlocks.single().getString("imageId"))
     }
 
     @Test
@@ -406,17 +415,35 @@ class SessionOutboxDispatchTest {
                 else RuntimeResult.QueueManaged("ok", revisionId = savedRevision.takeIf { receipt == "ok" })
             }
             val restored = open()
-            val saved = QueuedMessage(savedRevision, "queued", "body", "body", "body",
+            val saved = QueuedMessage(savedRevision, "queued", "see photo", "see photo", "see photo",
+                quotes = listOf(QueuedQuote("quote", "excerpt", "detail")),
+                attachments = listOf(QueuedAttachment("1", "file", fileId = "kept"), QueuedAttachment("2", "image", imageId = "new")),
                 userId = testScope.accountId, revision = savedRevision.removePrefix("qr1:"))
-            fun observe(row: QueuedMessage) = restored.acknowledge(testScope, "s1", setOf("queued"),
+            suspend fun observe(row: QueuedMessage) = restored.acknowledge(testScope, "s1", setOf("queued"),
                 transcriptLoaded = true, visible = SessionInputLandings(queued = listOf(row)))
             observe(saved.copy(cid = sourceRevision, revision = sourceRevision.removePrefix("qr1:")))
             observe(saved.copy(userId = "other"))
+            observe(saved.copy(quotes = listOf(saved.quotes.single().copy(text = "other"))))
+            observe(saved.copy(attachments = saved.attachments.reversed()))
             restored.forgetQueued(testScope, "s1", "queued", sourceRevision)
             assertEquals("see photo", restored.state.value.values.single().text)
             observe(saved)
-            if (receipt == "ok") assertTrue(storage.readAll().isEmpty())
-            else assertEquals(if (receipt == "gone") "failed" else "unknown", restored.state.value.values.single().phase)
+            if (receipt == "ok") {
+                val reopened = open()
+                assertTrue(reopened.state.value.isEmpty())
+                val cached = reopened.recentInputs(testScope, "s1").single()
+                assertEquals("queued", cached.turnId)
+                assertEquals("excerpt", cached.quotes.single().snapshot)
+                assertEquals(2, cached.attachmentBlocks.size)
+                val resend = saved.copy(paused = true)
+                reopened.moveQueuedInput(testScope, "s1", "m1", resend, true) { "rejected" }
+                val retry = open()
+                assertEquals("queued", retry.recentInputs(testScope, "s1").single().turnId)
+                retry.moveQueuedInput(testScope, "s1", "m1", resend, true) { "unknown" }
+                val moved = open()
+                assertTrue(moved.recentInputs(testScope, "s1").isEmpty())
+                assertEquals("queue-resend:queued", moved.record(testScope, "s1")?.turnId)
+            } else assertEquals(if (receipt == "gone") "failed" else "unknown", restored.state.value.values.single().phase)
         }
     }
 

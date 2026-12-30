@@ -61,7 +61,7 @@ class ChatRepositoryTest {
         job.cancelAndJoin(); owner.clear()
     }
 
-    @Test fun retryPendingInputReturnsAuthoritativeReconciliationStates() = runTest {
+    @Test fun inspectInputReturnsAuthoritativeReconciliationStates() = runTest {
         val scope = RuntimeScope("account", "workspace")
         val fake = Fake(scope)
         val expected = listOf("accepted", "queued", "settled", "not_saved", "terminal", "pending")
@@ -69,7 +69,7 @@ class ChatRepositoryTest {
         val owner = RuntimeOwner({ fake }, StandardTestDispatcher(testScheduler))
         owner.activate(scope); runCurrent()
         val repository = ChatRepository(owner)
-        val actual = expected.map { repository.retryPendingInput(scope, "s", "input-1") }
+        val actual = expected.map { repository.inspectInput(scope, RuntimeCommand.RetryPendingInput("s", "input-1")).state }
         assertEquals(expected, actual)
         owner.clear()
     }

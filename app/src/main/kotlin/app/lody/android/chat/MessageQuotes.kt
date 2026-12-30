@@ -109,11 +109,8 @@ internal object MessageQuotes {
     /** The session's computer accepts quote spans (`protocolCapabilities.messageQuotes` >= 1). */
     fun supported(capabilities: Map<String, Int>) = (capabilities["messageQuotes"] ?: 0) >= 1
 
-    fun format(snapshot: String): String =
-        HEADER + snapshot.replace("\r\n", "\n").replace('\r', '\n').split('\n').joinToString("\n") { "> $it" } + FOOTER
-
     /**
-     * The snapshot inside a wire-format quote block ([format]'s text), or null when [text] is not
+     * The snapshot inside a wire-format quote block, or null when [text] is not
      * such a block. Presented text from older clients keeps only the block, without the span's
      * `quote` field; the block itself then carries the snapshot.
      */
@@ -200,13 +197,13 @@ internal object MessageQuotes {
         }
     }
 
-    /** The turn as the runtime composes it: the main text, then each card's block and comment, joined by blank lines. */
+    /** Match the projected history text. Both runtimes replace wire quote blocks with their snapshots. */
     fun compose(text: String, cards: List<MessageQuoteCard>): Pair<String, List<MessageQuoteBlock>> {
         val out = StringBuilder(text)
         val blocks = cards.map { card ->
             if (out.isNotEmpty()) out.append("\n\n")
             val start = out.length
-            out.append(format(card.snapshot))
+            out.append(card.snapshot)
             val block = MessageQuoteBlock(start, out.length, card.snapshot)
             card.comment.trim().takeIf { it.isNotEmpty() }?.let { out.append("\n\n").append(it) }
             block
