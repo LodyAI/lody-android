@@ -19,6 +19,20 @@ function draftTitle(source, fallback) {
 }
 // `machineRpc` is injected by the bundled adapter (network.mjs): a top-level import of the
 // vendored channel would load TypeScript that Node's strip-only test runner cannot parse.
+// The registered handler owns capability admission, Role expansion and
+// target validation. Quote cards travel separately so their snapshots are
+// never expanded, and explicit null survives the clearable wire fields.
+export function sessionTurnPayload({quoteMain,quotes,projectMcpKey,agentConfigId,...args}) {
+ if(quotes?.length) {
+  args.text=quoteMain;
+  args.quotes=quotes.map(({id,snapshot,comment})=>({id,text:snapshot,comment}));
+ }
+ for(const key of ['modelId','reasoningEffort','agentRoleId']) {
+  if(Object.hasOwn(args,key))args[key]={value:args[key]};
+ }
+ return args;
+}
+
 export function createCommands(runtime, sendTurn, identity, machineRpc) {
  const uuid=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
  const release=sessionId=>{try{void Promise.resolve(runtime.releaseReserve?.({sessionId})).catch(()=>{});}catch{}};
@@ -178,6 +192,12 @@ export function createCommands(runtime, sendTurn, identity, machineRpc) {
    if(!Array.isArray(attachments) || attachments.length>16 || attachments.some(block=>!block || typeof block!=='object' || !['image','file'].includes(block.type)) || JSON.stringify(attachments).length>64000)throw Error('invalid_send');
    // Quote cards (`{id, snapshot, comment}`) follow the main text in the Web wire format; the
    // send hook expands mentions in the main text before it appends them.
+   for(const key of ['steerTarget','ownedRequest','ownedRevision']){
+    if(input[key]!==undefined&&(typeof input[key]!=='string'||!input[key]))throw Error('invalid_send');
+   }
+   if(input.steerTarget!==undefined&&(!input.guide||input.steerTarget.length>256))throw Error('invalid_send');
+   if((input.ownedRequest!==undefined)!==(input.ownedRevision!==undefined)||
+      (input.ownedRequest!==undefined&&(input.queue||!/^qr1:[0-9a-f]{64}$/.test(input.ownedRevision))))throw Error('invalid_send');
    const quotes=quoteCards(input.quotes);
    if(!input.text.trim() && !attachments.length && !quotes.length)throw Error('invalid_send');
    const text=quotes.length ? appendMessageQuotes(input.text.trim(),[],quotes).text : input.text;
@@ -228,8 +248,16 @@ export function createCommands(runtime, sendTurn, identity, machineRpc) {
      signal?.throwIfAborted();
      const budget=AbortSignal.timeout(105000);
      const sendSignal=signal ? AbortSignal.any([signal, budget]) : budget;
-     const sent=await sendTurn({billingEntitlement:billingEntitlement(input.billingEntitlement),id:input.turnId,sessionId:input.sessionId,machineId:input.machineId,userId:scope.userId,text,...(quotes.length?{quotes,quoteMain:input.text.trim()}:{}),cliType:input.cliType,agentType:input.agentType,...choice,...(input.projectMcpKey?{projectMcpKey:input.projectMcpKey}:{}),...(attachments.length?{attachmentBlocks:attachments}:{}),...(input.resume?{resume:input.resume}:{}),...(input.guide===true?{guide:true}:input.queue?{queue:true}:{})}, sendSignal);
-     return {state:sent.state,reason:sent.reason,...(sent.rpcAccepted!==undefined?{rpcAccepted:sent.rpcAccepted}:{})};
+     const current=identity();
+     if(current?.workspaceId!==scope.workspaceId||current?.userId!==scope.userId)return {state:'not_sent',reason:'workspace_changed'};
+     const sent=await sendTurn({...(input.ownedRequest?{ownedRequest:input.ownedRequest,ownedRevision:input.ownedRevision}:{}),...(input.steerTarget?{steerTarget:input.steerTarget}:{}),billingEntitlement:billingEntitlement(input.billingEntitlement),id:input.turnId,sessionId:input.sessionId,machineId:input.machineId,userId:scope.userId,text,...(quotes.length?{quotes,quoteMain:input.text.trim()}:{}),cliType:input.cliType,agentType:input.agentType,...choice,...(input.projectMcpKey?{projectMcpKey:input.projectMcpKey}:{}),...(attachments.length?{attachmentBlocks:attachments}:{}),...(input.resume?{resume:input.resume}:{}),...(input.guide===true?{guide:true}:input.queue?{queue:true}:{})}, sendSignal);
+     if((sent.state!=='not_sent'||sent.id!==undefined) && sent.id!==input.turnId)return {state:'unknown'};
+     if(sent.state==='prepared'){
+      if(input.ownedRequest||typeof sent.ownedRequest!=='string'||!sent.ownedRequest||!/^qr1:[0-9a-f]{64}$/.test(sent.ownedRevision))return {state:'unknown'};
+      return {state:'prepared',id:sent.id,ownedRequest:sent.ownedRequest,ownedRevision:sent.ownedRevision};
+     }
+     return {state:sent.state,reason:sent.reason,...(sent.id?{id:sent.id}:{}),...(sent.rpcAccepted!==undefined?{rpcAccepted:sent.rpcAccepted}:{}),
+      ...(sent.revisionId?{revisionId:sent.revisionId}:{}),...(sent.awaitingGuide?{awaitingGuide:true}:{})};
     } catch {return {state:'unknown'};}
    } finally {
     release(input.sessionId);

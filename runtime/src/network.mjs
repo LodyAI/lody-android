@@ -2,19 +2,16 @@
 // (Chrome 120+) and AbortSignal.timeout (Chrome 103+); the bundles target Chrome 100.
 import '../vendor/cloud-runtime/src/runtime/platform-fallbacks.ts';
 import './abort-signal-timeout.mjs';
-import {expandMentions} from '../vendor/cloud-runtime/src/runtime/mention-expansion.ts';
-import {expandShortcuts} from '../vendor/cloud-runtime/src/runtime/prompt-shortcuts.ts';
 import {sessionMcpSelection} from '../vendor/cloud-runtime/src/runtime/mcp.ts';
 import {sessionMcpSelectionWithCatalogFallback} from './mcp-selection.mjs';
-import {referenceSpans} from '../vendor/cloud-runtime/src/protocol/message-references.ts';
 import {contractBridge} from './contract-bridge.mjs';
 import {machineRpc} from '../vendor/cloud-runtime/src/runtime/machine-rpc.ts';
 import '../vendor/cloud-runtime/src/runtime/index.ts';
 import {createDispatcher,HOST_PROTOCOL,CORE_CAPABILITIES} from './dispatch.mjs';
 import {createReadAccess} from './read-access.mjs';
-import {createCommands,billingEntitlement} from './create-commands.mjs';
-import {itemDetail,respondPermission,sendTurn,sessionDoc,sessionHistory,stopSessions} from '../vendor/cloud-runtime/src/runtime/session.ts';
-import {appendMessageQuotes,quoteSessionEnvelopes} from './message-quotes.mjs';
+import {createCommands,billingEntitlement,sessionTurnPayload} from './create-commands.mjs';
+import {itemDetail,respondPermission,sessionDoc,sessionHistory,stopSessions} from '../vendor/cloud-runtime/src/runtime/session.ts';
+import {quoteSessionEnvelopes} from './message-quotes.mjs';
 import {cloudCommands} from './cloud-commands.mjs';
 import {providerCommands} from './provider-commands.mjs';
 import {roleCommands} from './role-commands.mjs';
@@ -101,8 +98,13 @@ const detail={
  loadOlderSession:sessionId=>runtime.loadOlderSession({sessionId}),
  ensureSession:sessionId=>{if(!identity)throw Error('not_connected');if(typeof sessionId!=='string'||!sessionId)throw Error('invalid_session');return runtime.ensureSession({sessionId});},
  releaseReserve:sessionId=>{if(!identity)throw Error('not_connected');if(typeof sessionId!=='string'||!sessionId)throw Error('invalid_session');return runtime.releaseReserve({sessionId});},
- retryPendingInput:async(sessionId,inputId)=>{
-  try{await runtime.ensureSession({sessionId});return await runtime.retryPendingInput({sessionId,inputId});}
+ retryPendingInput:async(sessionId,inputId,options)=>{
+  const args={sessionId,inputId};
+  for(const field of ['steerTarget','ownedRequest','ownedRevision','background','readOnly','queueSourceId','queueSourceCid','queueSourceRevision','queueOperationId']){
+   if(options&&Object.hasOwn(options,field))args[field]=options[field];
+  }
+  if(args.background===true)return runtime.retryPendingInput(args);
+  try{await runtime.ensureSession({sessionId});return await runtime.retryPendingInput(args);}
   finally{try{void Promise.resolve(runtime.releaseReserve?.({sessionId})).catch(()=>{});}catch{}}
  },
  forgetPendingInput:(sessionId,inputId)=>runtime.forgetPendingInput({sessionId,inputId}),
@@ -123,10 +125,11 @@ const detail={
  iosSimulatorControl:(sessionId,command)=>{const scope=identity;if(!scope)throw Error('not_connected');return runtime.iosSimulatorControl({workspaceId:scope.workspaceId,sessionId,userId:scope.userId,command});},
  androidEmulatorControl:(sessionId,command)=>{const scope=identity;if(!scope)throw Error('not_connected');return runtime.androidEmulatorControl({workspaceId:scope.workspaceId,sessionId,userId:scope.userId,command});},
  // Stops the watched session's running turn or steers a queued item; a write, never retried.
- controlTurn:async(sessionId,machineId,turnId,action,messageId,interrupt)=>{
+ controlTurn:async(sessionId,machineId,turnId,action,messageId,interrupt,source)=>{
   const nextAction=action==='steer'?'steer':'stop';
-  const result=await runtime.controlTurn({action:nextAction,sessionId,machineId,turnId,...(messageId?{messageId}:{}),...(interrupt===true?{interrupt:true}:{})});
-  return {state:result?.state??'unknown',...(result?.reason?{reason:result.reason}:{})};
+  const result=await runtime.controlTurn({action:nextAction,sessionId,machineId,turnId,...(messageId?{messageId}:{}),...(interrupt===true?{interrupt:true}:{}),
+   ...(nextAction==='steer' && source?.queueSourceCid?{queueSourceCid:source.queueSourceCid,queueSourceRevision:source.queueSourceRevision,queueOperationId:source.queueOperationId}:{})});
+  return {state:result?.state??'unknown',...(result?.reason?{reason:result.reason}:{}),...(result?.revisionId?{revisionId:result.revisionId}:{})};
  },
  // Queue mutations (remove, reorder, lock, unlock, save, send) on the watched session.
  manageMessageQueue:async(input)=>{
@@ -149,45 +152,28 @@ const detail={
   try{const result=await respondPermission({sessionId,entryId,itemId,requestId,optionId,...(answers&&typeof answers==='object'&&!Array.isArray(answers)?{answers}:{})});return {state:result.state};}
   catch(error){const code=String(error?.message??'');return {error:['session_not_ready','workspace_changed','invalid_option','invalid_answers','upload_failed'].includes(code)?code:'permission_write_failed'};}
  }};
-// A quoted turn expands mentions in its main text only, then appends the quote blocks and comments
-// (Web order), so a quote's snapshot is never rewritten. `/shortcut:<slug>` tokens (a shortcut
-// chosen before its body was read) expand first, as the shared `sendTurn` handler does.
-const sendWithReferences = ({quotes,quoteMain,projectMcpKey,...args}, signal) => sendTurn(args, async text => {
- const items = [];
- const source = quotes?.length ? quoteMain : text;
- if (!source && quotes?.length) return appendMessageQuotes('', [], quotes);
- const shortcuts={workspaceId:identity.workspaceId,userId:args.userId};
- const expanded = await expandShortcuts(
-  source,
-  async () => (await runtime.promptShortcuts({...shortcuts,action:'list'})).entries,
-  async entry => (await runtime.promptShortcuts({...shortcuts,action:'read',entry})).shortcut,
-  part => expandMentions(part, async category => {
-   const catalog = await runtime.mentionCatalog({workspaceId:identity.workspaceId,sessionId:args.sessionId,machineId:args.machineId,userId:args.userId,cliType:args.cliType,agentType:args.agentType,category});
-   items.push(...catalog.items);
-   return catalog;
-  }),
- );
- const spans = referenceSpans(expanded,items);
- return quotes?.length ? appendMessageQuotes(expanded,spans,quotes) : {text:expanded,spans};
-},
-// A conversation's first turn takes the workspace's default MCP servers; later turns keep their
-// persisted selection, [] included (the shared `sendTurn` handler, iOS #156). As on iOS, a
-// transient settings read falls back to the runtime's synced workspace replica instead of failing
-// the first turn; the shared `mcpCatalog` command performs exactly that replica-backed read.
-persisted => {
- const workspaceId=identity.workspaceId;
- const mcpTimeout=AbortSignal.timeout(15000);
- const mcpGrant=Object.assign(async () => {
-  const value=await runtime.requestGrant();
-  if(identity?.workspaceId!==workspaceId)throw Error('workspace_changed');
-  return value;
- }, {invalidate: failedToken => runtime.invalidateGrant?.(failedToken)});
- return sessionMcpSelectionWithCatalogFallback(
-  () => sessionMcpSelection(workspaceId, mcpGrant, persisted, signal ? AbortSignal.any([signal, mcpTimeout]) : mcpTimeout, undefined, projectMcpKey),
-  () => runtime.mcpCatalog({workspaceId}),
-  persisted,
-  projectMcpKey,
- );
-}, signal);
+// Use the registered owner-aware handler for both phases. Keep the native
+// first-turn project default when its draft precedes the catalog row.
+const sendWithReferences = async (input,signal) => {
+ const {projectMcpKey}=input;
+ const args=sessionTurnPayload(input);
+ const workspaceId=identity?.workspaceId;
+ if(!workspaceId||identity?.userId!==args.userId)throw Error('workspace_changed');
+ if(projectMcpKey && args.mcpServerIds===undefined && !args.ownedRequest){
+  const mcpTimeout=AbortSignal.timeout(15000);
+  const mcpGrant=Object.assign(async () => {
+   const value=await runtime.requestGrant();
+   if(identity?.workspaceId!==workspaceId||identity?.userId!==args.userId)throw Error('workspace_changed');
+   return value;
+  }, {invalidate: failedToken => runtime.invalidateGrant?.(failedToken)});
+  args.mcpServerIds=await sessionMcpSelectionWithCatalogFallback(
+   () => sessionMcpSelection(workspaceId,mcpGrant,undefined,signal?AbortSignal.any([signal,mcpTimeout]):mcpTimeout,undefined,projectMcpKey),
+   () => runtime.mcpCatalog({workspaceId}),undefined,projectMcpKey,
+  );
+ }
+ signal?.throwIfAborted();
+ if(identity?.workspaceId!==workspaceId||identity?.userId!==args.userId)throw Error('workspace_changed');
+ return runtime.sendTurn(args);
+};
 globalThis.androidDispatch=createDispatcher(core,emit,{...cloud,...createCommands(runtime,sendWithReferences,()=>identity,machineRpc),...scheduleCommands(runtime,()=>identity),...proposalCommands(runtime,()=>identity),...providerCommands(runtime,()=>identity),...roleCommands(runtime,()=>identity),...shortcutCommands(runtime,()=>identity),...todayCommands(runtime,()=>identity),...machineCommands(runtime,()=>identity,machineRpc,()=>latestPresence,{openSettings,stageFlockAppend}),...projectSettingsCommands(runtime,()=>identity),...gitHostCommands(runtime,()=>identity),...detail});
 emit({type:'hostReady',protocol:HOST_PROTOCOL,capabilities:[...CORE_CAPABILITIES,'catalogDeltas','requestCatalog','connect','grant','watchSession','closeSession','ensureSession','releaseReserve','loadOlderSession','forgetPendingInput','retryPendingInput','creationOptions','createSession','sendText','turnQuota','itemDetail','createTab','turnDiff','workspaceChanges','fileDiff','listDir','readFile','readFileChunk','conversationShareMessages','controlTurn','manageMessageQueue','respondPermission','agentRoles','mcpCatalog','mentionCatalog','localProjects','projectSettings','shortcutBody','projectGroups','localProjectBranches','messageAction','setTabClosed','setCollaborationStopped','setParentConversation','unlinkPullRequest','archiveSession','renameSession','generateSessionTitle','setSessionOwner','deleteSession','sessionWorkspacePath','conversationMarkdown','statusViewCommand','snoozePresets','markSessionRead','markSessionUnread','schedules','scheduleDetail','scheduleCommand','sessionLiveStatus','decideProposal','inspectProposal','agentProviders','agentProviderDetail','agentProviderProbe','agentProviderAuth','agentProviderOperation','agentRoleSettings','shortcutSettings','machineSettings','gitHosts','sessionPreview','sessionAutomation','iosSimulatorControl','androidEmulatorControl','machineTokenReply','todayListDates','todayOpenPage','todayClosePage','todayCloseAll','todayGetSubtree','todayCommand','todayExtract','todayAppendSession']});

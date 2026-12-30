@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCommands} from '../src/create-commands.mjs';
+import {createCommands,sessionTurnPayload} from '../src/create-commands.mjs';
 const input={sessionId:'11111111-1111-4111-8111-111111111111',turnId:'22222222-2222-4222-8222-222222222222',machineId:'m',agentConfigId:'a',text:'hello'};
 function fixture(state='created',session) {
  const calls=[];const runtime={creationOptions:()=>({agents:[{id:'a',machineId:'m',cliType:'builtin',agentType:'codex'}],capabilities:[]}),createSession:async a=>{calls.push(['create',a]);return {state,...(session?{session}:{})}},ensureSession:async()=>calls.push(['ensure'])};
- const c=createCommands(runtime,async a=>{calls.push(['send',a]);return {state:'accepted'}},()=>({workspaceId:'w',userId:'u'}));return {c,calls};
+ const c=createCommands(runtime,async a=>{calls.push(['send',a]);return {state:'accepted',id:a.id}},()=>({workspaceId:'w',userId:'u'}));return {c,calls};
 }
 test('invalid selection is rejected before any writes',async()=>{const {c,calls}=fixture();assert.equal((await c.createSession({...input,agentConfigId:'wrong'})).state,'rejected');assert.equal(calls.length,0);});
 test('createSession writes the session only and leaves its first turn to the outbox',async()=>{
@@ -132,7 +132,7 @@ test('thought-level choices validate and send without a per-model catalog',async
  let sent;
  const capability={machineId:'m',agentConfigId:'a',models:[],reasoningEfforts:{},configOptions:[{id:'thinking',type:'select',category:'thought_level',options:[{id:'high'}]}],reasoningEffortConfigId:'thinking'};
  const runtime={creationOptions:()=>({agents:[{id:'a',machineId:'m'}],capabilities:[capability]}),createSession:async()=>({state:'created'}),ensureSession:async()=>{}};
- const commands=createCommands(runtime,async value=>{sent=value;return {state:'accepted'}},()=>({userId:'u',workspaceId:'w'}));
+ const commands=createCommands(runtime,async value=>{sent=value;return {state:'accepted',id:value.id}},()=>({userId:'u',workspaceId:'w'}));
  assert.equal((await commands.createSession({...input,effort:'invented'})).state,'rejected');
  assert.equal((await commands.createSession({...input,effort:'high'})).state,'created');
  const turn={sessionId:'s1',turnId:input.turnId,text:'hi',machineId:'m',cliType:'builtin',agentType:'codex'};
@@ -154,7 +154,7 @@ test('a conversation turn carries only the explicit run-config choice',async()=>
 });
 test('a created session first turn forwards its project MCP key',async()=>{
  const sent=[];const runtime={creationOptions:()=>({agents:[{id:'a',machineId:'m',cliType:'builtin',agentType:'codex'}],capabilities:[]}),createSession:async()=>({state:'created'}),ensureSession:async()=>{}};
- const c=createCommands(runtime,async a=>{sent.push(a);return {state:'accepted'}},()=>({workspaceId:'w',userId:'u'}));
+ const c=createCommands(runtime,async a=>{sent.push(a);return {state:'accepted',id:a.id}},()=>({workspaceId:'w',userId:'u'}));
  const turn={sessionId:'s1',turnId:input.turnId,text:'hi',machineId:'m',cliType:'builtin',agentType:'codex'};
  assert.equal((await c.sendText({...turn,projectMcpKey:'github:org/repo'})).state,'accepted');
  assert.equal(sent.at(-1).projectMcpKey,'github:org/repo');
@@ -164,7 +164,7 @@ test('a new chat can start as an Agent Role bound to the chosen agent, with prov
  const calls=[];
  const reviewer={id:'reviewer',revision:4,targets:[{machineId:'m',agentConfigId:'a',state:'configured'}]};
  const runtime={creationOptions:()=>({agents:[{id:'a',machineId:'m',cliType:'builtin',agentType:'codex'}],capabilities:[]}),agentRoles:async args=>{calls.push(['roles',args]);return {roles:[reviewer,{id:'elsewhere',revision:1,targets:[{machineId:'m',agentConfigId:'other',state:'configured'}]}]}},createSession:async a=>{calls.push(['create',a]);return {state:'created'}},ensureSession:async()=>calls.push(['ensure'])};
- const c=createCommands(runtime,async a=>{calls.push(['send',a]);return {state:'accepted'}},()=>({workspaceId:'w',userId:'u'}));
+ const c=createCommands(runtime,async a=>{calls.push(['send',a]);return {state:'accepted',id:a.id}},()=>({workspaceId:'w',userId:'u'}));
  assert.deepEqual((await c.agentRoles()).roles.map(r=>r.id),['reviewer','elsewhere']);
  assert.equal((await c.createSession({...input,agentRoleId:'reviewer',configOptionValues:{plan_mode:true}})).state,'created');
  const create=calls.find(x=>x[0]==='create')[1];
@@ -208,7 +208,7 @@ test('creation the runtime refused unread is rejected; an unanswered write stays
  for(const [code,state] of [['invalid_params','rejected'],['unsupported_method','rejected'],['runtime_timeout','unknown'],['invalid_result','unknown']]) {
   const calls=[];
   const runtime={creationOptions:()=>({agents:[{id:'a',machineId:'m',cliType:'builtin',agentType:'codex'}],capabilities:[]}),createSession:async()=>{calls.push('create');throw Error(code)},ensureSession:async()=>calls.push('ensure')};
-  const c=createCommands(runtime,async()=>{calls.push('send');return {state:'accepted'}},()=>({workspaceId:'w',userId:'u'}));
+  const c=createCommands(runtime,async a=>{calls.push('send');return {state:'accepted',id:a.id}},()=>({workspaceId:'w',userId:'u'}));
   assert.equal((await c.createSession(input)).state,state,code);
   assert.deepEqual(calls,['create'],code);
  }
@@ -240,7 +240,7 @@ test('mcpCatalog reads workspace servers and composer sends preserve explicit mc
   createSession:async a=>{calls.push(['create',a]);return {state:'created'};},
   ensureSession:async()=>{},
  };
- const c=createCommands(runtime,async a=>{calls.push(['send',a]);return {state:'accepted'};},()=>({workspaceId:'w',userId:'u'}));
+ const c=createCommands(runtime,async a=>{calls.push(['send',a]);return {state:'accepted',id:a.id};},()=>({workspaceId:'w',userId:'u'}));
  const catalog=await c.mcpCatalog();
  assert.deepEqual(calls[0],['mcpCatalog',{workspaceId:'w'}]);
  assert.equal(catalog.servers.length,1);
@@ -266,7 +266,7 @@ test('sendText releases session reserves on completion and failure without over-
    ensureSession:async({sessionId})=>{log.push(`ensure:${sessionId}`);if(ensureFail)throw Error('session_not_ready');},
    releaseReserve:async({sessionId})=>{log.push(`release:${sessionId}`);return true;},
   };
-  const commands=createCommands(runtime,async()=>{log.push('send');if(sendFail)throw Error('lost');return {state:'accepted'};},()=>({workspaceId:'w',userId:'u'}));
+  const commands=createCommands(runtime,async a=>{log.push('send');if(sendFail)throw Error('lost');return {state:'accepted',id:a.id};},()=>({workspaceId:'w',userId:'u'}));
   return {commands,log};
  };
  {
@@ -290,12 +290,44 @@ test('sendText releases session reserves on completion and failure without over-
   assert.deepEqual(log,[]);
  }
 });
+test('the registered turn handler gets one frozen request, clearable fields and unexpanded quotes',async()=>{
+ const runtime={ensureSession:async()=>{}};
+ const revision='qr1:'+'c'.repeat(64);
+ const turn={...input,cliType:'builtin',agentType:'codex',guide:true,steerTarget:'A',
+  modelId:null,effort:null,agentRoleId:null,quotes:[{id:'q',snapshot:'@role:quoted',comment:'read'}]};
+ const receipt={state:'prepared',id:turn.turnId,ownedRevision:revision,ownedRequest:'frozen'};
+ const sent=[];
+ const commands=createCommands(runtime,async raw=>{
+  const request=sessionTurnPayload(raw);
+  sent.push(request);
+  return request.ownedRequest?{state:'uploaded',id:request.id,awaitingGuide:true}:receipt;
+ },()=>({workspaceId:'w',userId:'u'}));
+ const prepared=await commands.sendText(turn);
+ assert.deepEqual(prepared,receipt);
+ assert.equal(sent[0].text,'hello');
+ assert.equal(sent[0].steerTarget,'A');
+ assert.deepEqual(sent[0].quotes,[{id:'q',text:'@role:quoted',comment:'read'}]);
+ for(const key of ['modelId','reasoningEffort','agentRoleId'])assert.deepEqual(sent[0][key],{value:null});
+ const done=await commands.sendText({...turn,ownedRequest:prepared.ownedRequest,ownedRevision:prepared.ownedRevision});
+ assert.equal(done.state,'uploaded');
+ assert.equal(done.awaitingGuide,true);
+ assert.equal(sent[1].ownedRequest,'frozen');
+ assert.equal(sent[1].ownedRevision,revision);
+ assert.equal(sent[1].steerTarget,'A');
+ for(const incomplete of [{ownedRequest:'frozen'},{ownedRevision:revision}])
+  await assert.rejects(commands.sendText({...turn,...incomplete}),/invalid_send/);
+ for(const invalid of [{...receipt,id:'someone-else'},{...receipt,ownedRevision:'bad'},{state:'accepted'},{state:'queued',id:'wrong'}]) {
+  const bad=createCommands(runtime,async()=>invalid,()=>({workspaceId:'w',userId:'u'}));
+  assert.deepEqual(await bad.sendText(turn),{state:'unknown'});
+ }
+});
+
 test('sendText forwards rpcAccepted when reported by sendTurn',async()=>{
  const runtime={creationOptions:()=>({agents:[{id:'a',machineId:'m',cliType:'builtin',agentType:'codex'}],capabilities:[]}),createSession:async()=>({state:'created'}),ensureSession:async()=>{}};
- const offlineCommands=createCommands(runtime,async()=>({state:'accepted',rpcAccepted:false}),()=>({workspaceId:'w',userId:'u'}));
+ const offlineCommands=createCommands(runtime,async a=>({state:'accepted',id:a.id,rpcAccepted:false}),()=>({workspaceId:'w',userId:'u'}));
  const turn={sessionId:'s1',turnId:input.turnId,text:'hi',machineId:'m',cliType:'builtin',agentType:'codex'};
- assert.deepEqual(await offlineCommands.sendText(turn),{state:'accepted',reason:undefined,rpcAccepted:false});
- const onlineCommands=createCommands(runtime,async()=>({state:'accepted'}),()=>({workspaceId:'w',userId:'u'}));
+ assert.deepEqual(await offlineCommands.sendText(turn),{state:'accepted',id:input.turnId,reason:undefined,rpcAccepted:false});
+ const onlineCommands=createCommands(runtime,async a=>({state:'accepted',id:a.id}),()=>({workspaceId:'w',userId:'u'}));
  assert.equal('rpcAccepted' in (await onlineCommands.sendText(turn)),false);
 });
 test('sessionMentions excludes self, archived sessions, and tabs under archived parents while sorting active sessions by recency',async()=>{
@@ -352,7 +384,7 @@ test('createSession and switchAgentConfigId pass includeOffline so sleeping clou
   createSession:async a=>{created.push(a);return {state:'created'};},
   ensureSession:async()=>{},
  };
- const c=createCommands(runtime,async a=>{created.push(a);return {state:'accepted'};},()=>({workspaceId:'w',userId:'u'}));
+ const c=createCommands(runtime,async a=>{created.push(a);return {state:'accepted',id:a.id};},()=>({workspaceId:'w',userId:'u'}));
  const cloudInput={...input,machineId:'cloud-1',agentConfigId:'cloud-agent'};
  assert.equal((await c.createSession(cloudInput)).state,'created');
  assert.equal(seen[0].includeOffline,true);

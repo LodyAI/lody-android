@@ -99,8 +99,15 @@ test('contract bridge translates requests, events and native grant replies',asyn
  assert.deepEqual(sent.find(e=>e.method==='start').payload,{workspaceId:'workspace',userId:'user',active:true});
  await bridge.loadOlderSession({sessionId:'s'});
  assert.deepEqual(sent.find(e=>e.method==='loadOlderSession').payload,{sessionId:'s'});
+ const version={ownedRequest:'frozen',ownedRevision:'qr1:'+'a'.repeat(64),steerTarget:'A'};
+ const send={...version,sessionId:'s',machineId:'m',userId:'u',text:'guide',id:'i',guide:true,billingEntitlement:null};
+ await bridge.sendTurn(send);
+ assert.deepEqual(sent.at(-1).payload,send);
  await bridge.retryPendingInput({sessionId:'s',inputId:'i'});
  assert.deepEqual(sent.find(e=>e.method==='retryPendingInput').payload,{sessionId:'s',inputId:'i'});
+ const inspect={sessionId:'s',inputId:'i',...version,readOnly:true,background:true};
+ await bridge.retryPendingInput(inspect);
+ assert.deepEqual(sent.at(-1).payload,inspect);
  await bridge.forgetPendingInput({sessionId:'s',inputId:'i'});
  assert.deepEqual(sent.find(e=>e.method==='forgetPendingInput').payload,{sessionId:'s',inputId:'i'});
  await bridge.workspaceChanges({sessionId:'s'});

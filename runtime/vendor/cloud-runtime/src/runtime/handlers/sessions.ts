@@ -93,6 +93,58 @@ export function registerSessions(
 ) {
   const { channel, state, getGrant } = ctx;
   let creating = false;
+  function queueHost(sessionId: string) {
+    const workspace = state.workspace,
+      userId = state.userId;
+    const owner = (direct = false) => {
+      const flock = state.metaReplica?.flock;
+      if (
+        !flock ||
+        !workspace ||
+        state.workspace !== workspace ||
+        !userId ||
+        state.userId !== userId ||
+        state.workspaceReadOnly ||
+        state.workspaceMode === 'e2ee' ||
+        ctx.e2ee?.isWorkspaceEncrypted(workspace)
+      )
+        return;
+      const meta = metaOf(flock, 'session-' + sessionId);
+      const machineId = meta?.machineId;
+      if (
+        !meta ||
+        meta.isArchived ||
+        meta.userId !== userId ||
+        typeof machineId !== 'string' ||
+        !machineId
+      )
+        return;
+      const caps = machineMeta(flock, machineId).protocolCapabilities as
+        Record<string, unknown> | undefined;
+      if (
+        direct &&
+        !(
+          typeof caps?.sessionInputOwnership === 'number' &&
+          Number.isSafeInteger(caps.sessionInputOwnership) &&
+          caps.sessionInputOwnership >= 1
+        )
+      )
+        return;
+      return typeof caps?.sessionQueueOperations === 'number' &&
+        Number.isSafeInteger(caps.sessionQueueOperations) &&
+        caps.sessionQueueOperations >= 1
+        ? machineId
+        : undefined;
+    };
+    const machineId = owner();
+    if (machineId && userId)
+      return {
+        machineId,
+        userId,
+        current: () => owner() === machineId,
+        ownsInput: () => owner(true) === machineId,
+      };
+  }
   function requireWritableWorkspace(workspaceId: string) {
     if (state.workspaceMode === 'e2ee') {
       ctx.e2ee?.requireUnlocked(workspaceId);
@@ -369,7 +421,20 @@ export function registerSessions(
   });
   channel.handle(
     'retryPendingInput',
-    async ({ sessionId, inputId, readOnly }) => {
+    async ({
+      sessionId,
+      inputId,
+      ownedRequest,
+      ownedRevision,
+      readOnly,
+      background,
+      repairDispatch,
+      steerTarget,
+      queueSourceId,
+      queueSourceCid,
+      queueSourceRevision,
+      queueOperationId,
+    }) => {
       if (!state.workspace || !state.userId)
         throw new Error('workspace_changed');
       const workspace = state.workspace,
@@ -382,7 +447,8 @@ export function registerSessions(
           if (state.workspace !== workspace || state.userId !== userId)
             throw new Error('workspace_changed');
           const replica = state.metaReplica;
-          if (!replica) throw new Error('metadata_not_ready');
+          if (!replica || (background && state.unhealthy?.has('meta')))
+            throw new Error('metadata_not_ready');
           const room = `session-${sessionId}`;
           const meta = sessionActionMeta(
             replica.flock.get(['m', room]),
@@ -401,10 +467,13 @@ export function registerSessions(
           return {
             userId,
             machineId: meta.machineId,
+            queueHost: queueHost(sessionId),
             latestUserMsgId:
               typeof meta.latestUserMsgId === 'string'
                 ? meta.latestUserMsgId
                 : undefined,
+            steerTurnStatuses: meta.steerTurnStatuses,
+            steerOperationLedger: meta.steerOperationLedger,
             missingHistory:
               meta.lastMissingHistoryUserMsgId === inputId ||
               meta.missingHistoryUserMsgIds?.[inputId] === true,
@@ -414,7 +483,28 @@ export function registerSessions(
                 : ('loro' as const),
           };
         },
-        { readOnly },
+        {
+          readOnly,
+          ownedRequest,
+          ownedRevision,
+          background: background
+            ? {
+                workspace,
+                getGrant,
+                markDispatch: ctx.markDispatch,
+                encrypted:
+                  state.workspaceMode === 'e2ee' ||
+                  (ctx.e2ee?.isWorkspaceEncrypted(workspace) ?? false),
+                workspaceReadOnly: state.workspaceReadOnly === true,
+              }
+            : undefined,
+          repairDispatch,
+          steerTarget,
+          queueSourceId,
+          queueSourceCid,
+          queueSourceRevision,
+          queueOperationId,
+        },
       );
     },
   );
@@ -1208,6 +1298,7 @@ export function registerSessions(
       typeof capabilities === 'object' &&
       Number((capabilities as Record<string, unknown>).operationInbox) >= 1;
     return controlTurn(args, {
+      queueHost: queueHost(args.sessionId),
       supportsOperationInbox,
       signTurnIntent,
     });
@@ -1227,6 +1318,7 @@ export function registerSessions(
         undefined,
         undefined,
         wire.action === 'send' ? signTurnIntent : undefined,
+        queueHost(wire.sessionId),
       );
     }
     if (!state.metaReplica) {
@@ -1297,6 +1389,7 @@ export function registerSessions(
           ? state.workspaceReplica
           : undefined,
       signTurnIntent,
+      queueHost(wire.sessionId),
     );
   });
   channel.handle('checkTurnQuota', checkTurnQuota);
@@ -1365,6 +1458,7 @@ export function registerSessions(
       reasoningEffort: cleared(wire.reasoningEffort),
       agentRoleId: cleared(wire.agentRoleId),
       agentConfigId: text(meta.agentConfigId) || undefined,
+      queueHost: queueHost(wire.sessionId),
       signTurnIntent,
     };
     const sourceWorkspace = state.workspace;
