@@ -177,6 +177,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1311,12 +1312,20 @@ fun ChatListScreen(
 
 /** The space the workspace capsule may use: the bar, less its horizontal safe area and the controls' reserve. */
 @Composable
-private fun BoxWithConstraintsScope.workspaceMaxWidth(insetsSides: WindowInsetsSides = WindowInsetsSides.Horizontal): Dp {
+private fun BoxWithConstraintsScope.workspaceMaxWidth(
+    insetsSides: WindowInsetsSides = WindowInsetsSides.Horizontal,
+    hasMenu: Boolean = true,
+): Dp {
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val safe = WindowInsets.safeDrawing.only(insetsSides)
     val horizontal = with(density) { (safe.getLeft(this, layoutDirection) + safe.getRight(this, layoutDirection)).toDp() }
-    return (maxWidth - horizontal - LodyLayout.homeTopBarTrailingReserve).coerceAtLeast(LodySize.touchTarget)
+    val reserve = if (hasMenu) {
+        LodyLayout.homeTopBarTrailingReserve
+    } else {
+        LodyLayout.homeTopBarTrailingReserve - (LodySize.touchTarget + LodySpacing.md + LodySpacing.xxs * 2)
+    }
+    return (maxWidth - horizontal - reserve).coerceAtLeast(LodySize.touchTarget)
 }
 
 /**
@@ -1379,7 +1388,7 @@ internal fun HomeHeader(
             onSearch = onSearch,
             onSelectWorkspace = onSelectWorkspace,
             collapsed = syncShown != null,
-            workspaceMaxWidth = workspaceMaxWidth(insetsSides),
+            workspaceMaxWidth = workspaceMaxWidth(insetsSides, hasMenu = menu != null),
             menuKey = menuKey,
             insetsSides = insetsSides,
             filterActive = filterActive,
@@ -2302,6 +2311,7 @@ private fun InboxPadBar(
                         icon = tab.icon,
                         tint = if (selected) colors.accentFg else colors.iconSecondary,
                         badgeCount = badge,
+                        compact = true,
                     )
                 }
             }
@@ -2337,39 +2347,57 @@ private fun TabIconWithBadge(
     tint: Color,
     badgeCount: Int,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val colors = LodyTheme.colors
-    Box(modifier, contentAlignment = Alignment.Center) {
-        Glyph(icon, tint)
-        if (badgeCount > 0) {
-            val badgeText = if (badgeCount > 99) "99+" else badgeCount.toString()
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 8.dp, y = (-5).dp)
-                    .heightIn(min = 15.dp)
-                    .widthIn(min = 15.dp)
-                    .clip(CircleShape)
-                    .background(colors.accentSolid)
-                    .padding(horizontal = 4.dp)
-                    .clearAndSetSemantics {},
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = badgeText,
-                    style = LodyTheme.typography.label.copy(
-                        fontSize = 9.sp,
-                        lineHeight = 11.sp,
-                        fontWeight = FontWeight.W700,
-                        fontFeatureSettings = "tnum",
+    val badgeText = when {
+        badgeCount <= 0 -> null
+        badgeCount > 99 -> "99+"
+        else -> badgeCount.toString()
+    }
+    val textMeasurer = rememberTextMeasurer()
+    val badgeStyle = LodyTheme.typography.label.copy(
+        fontSize = if (compact) 8.5.sp else 9.sp,
+        lineHeight = if (compact) 10.sp else 11.sp,
+        fontWeight = FontWeight.W700,
+        fontFeatureSettings = "tnum",
+        color = colors.textOnAccent,
+    )
+    val badgeLayout = remember(badgeText, badgeStyle) {
+        badgeText?.let { textMeasurer.measure(it, style = badgeStyle, maxLines = 1, softWrap = false) }
+    }
+    val badgeBg = colors.accentSolid
+    // Draw the numeric badge directly onto the icon canvas rather than mounting a child Text
+    // composable, keeping the parent selectable tab as a single merged accessibility node.
+    Glyph(
+        icon = icon,
+        tint = tint,
+        modifier = modifier.drawWithContent {
+            drawContent()
+            if (badgeLayout != null) {
+                val hPad = (if (compact) 3.dp else 3.5.dp).toPx()
+                val minHeight = (if (compact) 13.dp else 14.5.dp).toPx()
+                val pillHeight = maxOf(minHeight, badgeLayout.size.height + 2.dp.toPx())
+                val pillWidth = maxOf(pillHeight, badgeLayout.size.width + hPad * 2f)
+                val rightEdge = size.width + (if (compact) 4.dp else 5.dp).toPx()
+                val topEdge = -(if (compact) 3.dp else 3.5.dp).toPx()
+                val left = rightEdge - pillWidth
+                drawRoundRect(
+                    color = badgeBg,
+                    topLeft = Offset(left, topEdge),
+                    size = Size(pillWidth, pillHeight),
+                    cornerRadius = CornerRadius(pillHeight / 2f, pillHeight / 2f),
+                )
+                drawText(
+                    textLayoutResult = badgeLayout,
+                    topLeft = Offset(
+                        x = left + (pillWidth - badgeLayout.size.width) / 2f,
+                        y = topEdge + (pillHeight - badgeLayout.size.height) / 2f,
                     ),
-                    color = colors.textOnAccent,
-                    maxLines = 1,
-                    softWrap = false,
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 // MARK: - Lists
