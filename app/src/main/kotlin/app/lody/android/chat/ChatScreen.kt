@@ -3149,7 +3149,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     onRevertSwitch = if (staged == null) null else ({ composerConfig = composerConfig.onAgentSwitched() }),
                                     roleEmoji = activeRole?.role?.emoji,
                                     roleName = activeRole?.role?.name,
-                                    agentName = selectedName.takeIf { it.isNotBlank() },
+                                    agentName = context.bot?.name?.takeIf { it.isNotBlank() } ?: selectedName.takeIf { it.isNotBlank() },
                                     face = listOfNotNull(modelName, displayEffort),
                                     mode = displayModeId,
                                     modeLabel = displayModeLabel,

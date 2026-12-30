@@ -55,6 +55,8 @@ internal fun SystemNoticeCards(
     modifier: Modifier = Modifier,
     failures: FailureActions? = null,
     relatedSessions: List<app.lody.android.runtime.CatalogSession> = emptyList(),
+    onBotCardPrompt: ((String) -> Unit)? = null,
+    onBotCardDesktopOnly: (() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth().padding(horizontal = TranscriptMargin), verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
         notices.forEach { notice ->
@@ -113,7 +115,13 @@ internal fun SystemNoticeCards(
                 }
                 is SystemNotice.Settled -> Unit
                 is SystemNotice.BotCollabRequest,
-                is SystemNotice.BotTriggerReceipt -> BotNoticeCardView(notice, relatedSessions, navigate)
+                is SystemNotice.BotTriggerReceipt -> BotNoticeCardView(
+                    notice = notice,
+                    relatedSessions = relatedSessions,
+                    navigateSession = navigate,
+                    onPromptAction = onBotCardPrompt,
+                    onDesktopOnlyAction = onBotCardDesktopOnly,
+                )
             }
         }
     }

@@ -1282,6 +1282,8 @@ private fun KeyRecorder.transcriptRows(
                                 Modifier.padding(top = LodySpacing.sm, bottom = LodySpacing.md),
                                 failureActions,
                                 relatedSessions = relatedSessions,
+                                onBotCardPrompt = onBotCardPrompt,
+                                onBotCardDesktopOnly = onBotCardDesktopOnly,
                             )
                         }
                     }
@@ -1332,6 +1334,8 @@ private fun KeyRecorder.transcriptRows(
                             relatedSessions = relatedSessions,
                             navigateSession = navigateSession,
                             modifier = Modifier.padding(horizontal = TranscriptMargin, vertical = LodySpacing.xs),
+                            onPromptAction = onBotCardPrompt,
+                            onDesktopOnlyAction = onBotCardDesktopOnly,
                         )
                     }
                     is ChatEntry.Assistant -> {

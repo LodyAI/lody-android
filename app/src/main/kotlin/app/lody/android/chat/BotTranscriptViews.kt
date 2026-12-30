@@ -348,37 +348,55 @@ internal fun BotProactiveCardView(
         }
 
         if (!card.summary.isNullOrBlank()) {
-            Text(
+            MarkdownBlock(
                 text = card.summary,
-                style = LodyTheme.typography.subhead,
-                color = colors.textSecondary,
+                modifier = Modifier.fillMaxWidth(),
+                secondary = true,
             )
         }
 
         if (card.actions.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
-                verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
-            ) {
-                card.actions.forEach { action ->
-                    val resolved = entry.resolutions[action.id] != null
-                    BotCardActionChip(
-                        action = action,
-                        resolved = resolved,
-                        enabled = !resolved && (onPromptAction != null || !action.sessionId.isNullOrBlank()),
-                        onClick = {
-                            when {
-                                action.intentKind == "bot_prompt" && !action.prompt.isNullOrBlank() ->
-                                    onPromptAction?.invoke(action.prompt)
-                                !action.sessionId.isNullOrBlank() ->
-                                    onOpenSession(action.sessionId)
-                                else ->
-                                    onDesktopOnlyAction()
-                            }
-                        },
-                    )
-                }
-            }
+            BotCardActionsRow(
+                actions = card.actions,
+                resolutions = entry.resolutions,
+                onPromptAction = onPromptAction,
+                onOpenSession = onOpenSession,
+                onDesktopOnlyAction = onDesktopOnlyAction,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BotCardActionsRow(
+    actions: List<BotActionItem>,
+    resolutions: Map<String, app.lody.android.runtime.BotActionResolution>,
+    onPromptAction: ((String) -> Unit)?,
+    onOpenSession: (String) -> Unit,
+    onDesktopOnlyAction: (() -> Unit)?,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+        verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+    ) {
+        actions.forEach { action ->
+            val resolved = resolutions[action.id] != null
+            BotCardActionChip(
+                action = action,
+                resolved = resolved,
+                enabled = !resolved && (onPromptAction != null || !action.sessionId.isNullOrBlank()),
+                onClick = {
+                    when {
+                        action.intentKind == "bot_prompt" && !action.prompt.isNullOrBlank() ->
+                            onPromptAction?.invoke(action.prompt)
+                        !action.sessionId.isNullOrBlank() ->
+                            onOpenSession(action.sessionId)
+                        else ->
+                            onDesktopOnlyAction?.invoke()
+                    }
+                },
+            )
         }
     }
 }
@@ -439,6 +457,8 @@ internal fun BotNoticeCardView(
     relatedSessions: List<CatalogSession>,
     navigateSession: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onPromptAction: ((String) -> Unit)? = null,
+    onDesktopOnlyAction: (() -> Unit)? = null,
 ) {
     val colors = LodyTheme.colors
     val shape = RoundedCornerShape(LodyRadius.lg)
@@ -494,12 +514,10 @@ internal fun BotNoticeCardView(
                     )
                 }
                 if (bodyText != null) {
-                    Text(
+                    MarkdownBlock(
                         text = bodyText,
-                        style = LodyTheme.typography.footnote,
-                        color = colors.textSecondary,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
+                        secondary = true,
                     )
                 }
             }
@@ -511,19 +529,19 @@ internal fun BotNoticeCardView(
             val (statusLabel, statusTint) = when (notice.outcome) {
                 "completed" -> stringResource(R.string.bot_trigger_status_completed) to colors.successDefault
                 "failed" -> stringResource(R.string.bot_trigger_status_failed) to colors.dangerDefault
-                "needs_decision" -> stringResource(R.string.bot_collab_status_pending) to colors.warningDefault
+                "needs_decision" -> stringResource(R.string.bot_card_kind_decision) to colors.warningDefault
                 else -> stringResource(R.string.bot_trigger_status_running) to colors.accentFg
             }
             val targetId = notice.contextSessionId?.takeIf { id -> relatedSessions.any { it.id == id } }
+            val receiptCard = notice.card
             Column(
                 modifier = modifier
                     .fillMaxWidth()
                     .clip(shape)
                     .background(colors.bgRaised)
                     .border(LodyStroke.hairline, colors.borderSubtle, shape)
-                    .then(if (targetId != null) Modifier.clickable(role = Role.Button) { navigateSession(targetId) } else Modifier)
                     .padding(LodySpacing.md),
-                verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(LodySpacing.sm),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -546,14 +564,42 @@ internal fun BotNoticeCardView(
                         maxLines = 1,
                     )
                 }
-                val summary = notice.summary.takeIf { it.isNotBlank() } ?: notice.deliveryError?.takeIf { it.isNotBlank() }
-                if (summary != null) {
+                if (receiptCard != null && receiptCard.title.isNotBlank() && receiptCard.title != title && receiptCard.title != notice.summary) {
                     Text(
-                        text = summary,
+                        text = receiptCard.title,
+                        style = LodyTheme.typography.bodyEmphasis,
+                        color = colors.textPrimary,
+                    )
+                }
+                val summaryMarkdown = notice.summary.takeIf { it.isNotBlank() }
+                if (summaryMarkdown != null) {
+                    MarkdownBlock(
+                        text = summaryMarkdown,
+                        modifier = Modifier.fillMaxWidth(),
+                        secondary = true,
+                    )
+                } else if (!notice.deliveryError.isNullOrBlank()) {
+                    Text(
+                        text = notice.deliveryError,
                         style = LodyTheme.typography.footnote,
-                        color = colors.textSecondary,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
+                        color = colors.dangerDefault,
+                    )
+                }
+                val cardSummary = receiptCard?.summary?.takeIf { it.isNotBlank() && it != summaryMarkdown }
+                if (cardSummary != null) {
+                    MarkdownBlock(
+                        text = cardSummary,
+                        modifier = Modifier.fillMaxWidth(),
+                        secondary = true,
+                    )
+                }
+                if (receiptCard != null && receiptCard.actions.isNotEmpty()) {
+                    BotCardActionsRow(
+                        actions = receiptCard.actions,
+                        resolutions = notice.actionResolutions,
+                        onPromptAction = onPromptAction,
+                        onOpenSession = navigateSession,
+                        onDesktopOnlyAction = onDesktopOnlyAction,
                     )
                 }
                 if (targetId != null) {
@@ -562,6 +608,10 @@ internal fun BotNoticeCardView(
                         style = LodyTheme.typography.footnote,
                         color = colors.accentFg,
                         maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(LodyRadius.sm))
+                            .clickable(role = Role.Button) { navigateSession(targetId) }
+                            .padding(vertical = 2.dp),
                     )
                 }
             }
