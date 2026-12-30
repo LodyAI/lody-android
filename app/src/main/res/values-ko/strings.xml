@@ -2738,6 +2738,10 @@
     <string name="bot_card_status_selected">선택됨</string>
     <string name="bot_card_status_replied">답장함</string>
     <string name="bot_card_status_skipped">건너뜀</string>
+    <string name="home_tab_bots">봇</string>
+    <string name="home_bot_waiting_count">%1$d개 대기 중</string>
+    <string name="home_bot_working_count">%1$d개 진행 중</string>
+    <string name="home_bot_status_idle">진행 중인 작업 없음</string>
     <string name="bot_card_action_desktop_only">이 작업은 데스크톱에서만 사용할 수 있습니다.</string>
     <string name="bot_collab_title">협업 요청</string>
     <string name="bot_collab_from_to">%1$s → %2$s</string>

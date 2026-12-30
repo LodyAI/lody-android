@@ -2738,6 +2738,10 @@
     <string name="bot_card_status_selected">選択済み</string>
     <string name="bot_card_status_replied">返信済み</string>
     <string name="bot_card_status_skipped">スキップ済み</string>
+    <string name="home_tab_bots">Bot</string>
+    <string name="home_bot_waiting_count">%1$d 件の対応待ち</string>
+    <string name="home_bot_working_count">%1$d 件が進行中</string>
+    <string name="home_bot_status_idle">進行中のタスクはありません</string>
     <string name="bot_card_action_desktop_only">この操作はデスクトップでのみ利用できます。</string>
     <string name="bot_collab_title">連携リクエスト</string>
     <string name="bot_collab_from_to">%1$s → %2$s</string>

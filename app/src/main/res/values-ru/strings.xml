@@ -2858,6 +2858,10 @@
     <string name="bot_card_status_selected">Выбрано</string>
     <string name="bot_card_status_replied">Отвечено</string>
     <string name="bot_card_status_skipped">Пропущено</string>
+    <string name="home_tab_bots">Боты</string>
+    <string name="home_bot_waiting_count">Ждут ответа: %1$d</string>
+    <string name="home_bot_working_count">В работе: %1$d</string>
+    <string name="home_bot_status_idle">Нет активных задач</string>
     <string name="bot_card_action_desktop_only">Это действие доступно только на компьютере.</string>
     <string name="bot_collab_title">Запрос на сотрудничество</string>
     <string name="bot_collab_from_to">%1$s → %2$s</string>

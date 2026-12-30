@@ -115,6 +115,7 @@ class HomeBotsModelTest {
                 // Child sessions opened by primaryBot
                 session("child-waiting", "Need approval", status = "waiting", openedByBotId = primaryBot.id),
                 session("child-failed", "Build failed", status = "error", openedByBotId = primaryBot.id),
+                session("child-running", "Checking CI", status = "running", openedByBotId = primaryBot.id),
                 session("child-idle", "Done", status = "idle", openedByBotId = primaryBot.id),
             ),
             machineIds = listOf("m1", "m2"),
@@ -127,14 +128,51 @@ class HomeBotsModelTest {
         assertEquals("s-primary", section.primary?.sessionId)
         assertEquals(ChatAttention.Waiting, section.primary?.attention)
         assertEquals(2, section.primary?.needsYouCount)
+        assertEquals(1, section.primary?.workingCount)
+        assertEquals(3, section.primary?.badgeCount)
         assertEquals("data:image/png;base64,AAA=", section.primary?.avatarDataUrl)
 
         assertEquals(listOf(mySpecialist.id), section.myBots.map { it.id })
         assertEquals(ChatAttention.Unread, section.myBots.single().attention)
+        assertEquals(1, section.myBots.single().badgeCount)
 
         assertEquals(listOf(teamSharedWithChat.id, teamSharedNoChat.id), section.teamBots.map { it.id })
         assertEquals("s-u1-ops-chat", section.teamBots[0].sessionId)
+        assertEquals(1, section.teamBots[0].badgeCount)
         assertNull(section.teamBots[1].sessionId)
+        assertEquals(0, section.teamBots[1].badgeCount)
+        assertEquals(5, section.totalBadgeCount)
+    }
+
+    @Test fun botsTabVisibilityGatedOnWorkspaceBots() {
+        assertEquals(
+            listOf(HomeTab.Chats, HomeTab.Today, HomeTab.PullRequests, HomeTab.Schedules, HomeTab.Settings),
+            visibleHomeTabs(hasBots = false),
+        )
+        assertEquals(
+            listOf(HomeTab.Bots, HomeTab.Chats, HomeTab.Today, HomeTab.PullRequests, HomeTab.Schedules, HomeTab.Settings),
+            visibleHomeTabs(hasBots = true),
+        )
+        assertEquals(
+            listOf(
+                RegularDetailDestination.Chats,
+                RegularDetailDestination.Today,
+                RegularDetailDestination.PullRequests,
+                RegularDetailDestination.Schedules,
+            ),
+            visibleRegularDestinations(hasBots = false),
+        )
+        assertEquals(
+            listOf(
+                RegularDetailDestination.Bots,
+                RegularDetailDestination.Chats,
+                RegularDetailDestination.Today,
+                RegularDetailDestination.PullRequests,
+                RegularDetailDestination.Schedules,
+            ),
+            visibleRegularDestinations(hasBots = true),
+        )
+        assertEquals(HomeTab.Bots, RegularDetailDestination.Bots.toHomeTab())
     }
 
     @Test fun surfacesOrphanNonBackgroundBotSessionsAndIgnoresBackgroundContexts() {

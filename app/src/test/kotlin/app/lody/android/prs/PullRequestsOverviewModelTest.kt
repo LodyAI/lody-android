@@ -353,7 +353,7 @@ class PullRequestsOverviewModelTest {
     @Test
     fun `PullRequests is a first-class HomeTab and RegularDetailDestination`() {
         assertEquals(
-            listOf(HomeTab.Chats, HomeTab.Today, HomeTab.PullRequests, HomeTab.Schedules, HomeTab.Settings),
+            listOf(HomeTab.Bots, HomeTab.Chats, HomeTab.Today, HomeTab.PullRequests, HomeTab.Schedules, HomeTab.Settings),
             HomeTab.entries,
         )
         assertEquals(HomeTab.PullRequests, RegularDetailDestination.PullRequests.toHomeTab())

@@ -2815,6 +2815,10 @@
     <string name="bot_card_status_selected">Sélectionné</string>
     <string name="bot_card_status_replied">Répondu</string>
     <string name="bot_card_status_skipped">Ignoré</string>
+    <string name="home_tab_bots">Bots</string>
+    <string name="home_bot_waiting_count">%1$d en attente</string>
+    <string name="home_bot_working_count">%1$d en cours</string>
+    <string name="home_bot_status_idle">Rien en cours</string>
     <string name="bot_card_action_desktop_only">Cette action est uniquement disponible sur ordinateur.</string>
     <string name="bot_collab_title">Demande de collaboration</string>
     <string name="bot_collab_from_to">%1$s → %2$s</string>

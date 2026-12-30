@@ -21,12 +21,21 @@ data class HomeBotRow(
     val attention: ChatAttention? = null,
     /** Count of open child sessions opened by this Bot that currently wait on or failed for the user. */
     val needsYouCount: Int = 0,
+    /** Count of open child sessions opened by this Bot that are currently running. */
+    val workingCount: Int = 0,
     val activityAt: Long? = null,
 ) {
     val unread: Boolean get() = attention == ChatAttention.Unread
+    /** Aggregate attention badge count for this Bot row and the Bots navigation tab (Desktop #5477). */
+    val badgeCount: Int
+        get() = needsYouCount + if (
+            attention == ChatAttention.Waiting ||
+            attention == ChatAttention.Failed ||
+            attention == ChatAttention.Unread
+        ) 1 else 0
 }
 
-/** Structured Home Bots section at the top of the Chats list. */
+/** Structured Home Bots section shown in the dedicated Bots tab (Desktop #5477). */
 data class HomeBotsSection(
     val primary: HomeBotRow? = null,
     val myBots: List<HomeBotRow> = emptyList(),
@@ -34,6 +43,8 @@ data class HomeBotsSection(
 ) {
     val isEmpty: Boolean get() = primary == null && myBots.isEmpty() && teamBots.isEmpty()
     val totalCount: Int get() = (if (primary != null) 1 else 0) + myBots.size + teamBots.size
+    val totalBadgeCount: Int
+        get() = (primary?.badgeCount ?: 0) + myBots.sumOf { it.badgeCount } + teamBots.sumOf { it.badgeCount }
 }
 
 /** Resolved Bot metadata attached to [app.lody.android.chat.ChatContext] when opening a Bot conversation. */
@@ -70,7 +81,7 @@ object HomeBotsModel {
     ): HomeBotsSection {
         if (snapshot == null) return HomeBotsSection()
         val sessionsById = snapshot.sessions.associateBy { it.id }
-        val childNeedsYouByBot = countNeedsYouChildren(snapshot.sessions)
+        val childActivityByBot = countChildActivity(snapshot.sessions)
 
         fun matchesFilters(machineId: String?, ownerId: String?): Boolean {
             if (machineIds.isNotEmpty() && (machineId.isNullOrBlank() || machineId !in machineIds)) return false
@@ -99,7 +110,8 @@ object HomeBotsModel {
                     session = session,
                     avatarDataUrl = snapshot.botAvatars[bot.id],
                     isOwner = true,
-                    needsYouCount = childNeedsYouByBot[bot.id] ?: 0,
+                    needsYouCount = childActivityByBot[bot.id]?.needsYou ?: 0,
+                    workingCount = childActivityByBot[bot.id]?.working ?: 0,
                 )
                 if (primary == null || (candidate.activityAt ?: Long.MIN_VALUE) > (primary.activityAt ?: Long.MIN_VALUE)) {
                     primary = candidate
@@ -117,7 +129,8 @@ object HomeBotsModel {
                     session = session,
                     avatarDataUrl = snapshot.botAvatars[bot.id],
                     isOwner = true,
-                    needsYouCount = childNeedsYouByBot[bot.id] ?: 0,
+                    needsYouCount = childActivityByBot[bot.id]?.needsYou ?: 0,
+                    workingCount = childActivityByBot[bot.id]?.working ?: 0,
                 )
             } else if (bot.isShared) {
                 val memberSession = findMemberChatSession(snapshot.sessions, bot, currentUserId)
@@ -130,6 +143,7 @@ object HomeBotsModel {
                     avatarDataUrl = snapshot.botAvatars[bot.id],
                     isOwner = false,
                     needsYouCount = 0,
+                    workingCount = 0,
                 )
             }
         }
@@ -157,7 +171,8 @@ object HomeBotsModel {
                 ownerId = session.userId,
                 machineId = session.machineId.takeIf { it.isNotBlank() },
                 attention = botSessionAttention(session),
-                needsYouCount = botId?.let { childNeedsYouByBot[it] } ?: 0,
+                needsYouCount = botId?.let { childActivityByBot[it]?.needsYou } ?: 0,
+                workingCount = botId?.let { childActivityByBot[it]?.working } ?: 0,
                 activityAt = ChatListModel.activityAt(session),
             )
             if (inferredPrimary && primary == null) {
@@ -263,12 +278,15 @@ object HomeBotsModel {
             .maxByOrNull { ChatListModel.activityAt(it) ?: Long.MIN_VALUE }
     }
 
+    private data class ChildActivity(val needsYou: Int = 0, val working: Int = 0)
+
     private fun toRow(
         bot: WorkspaceBot,
         session: CatalogSession?,
         avatarDataUrl: String?,
         isOwner: Boolean,
         needsYouCount: Int,
+        workingCount: Int,
     ): HomeBotRow {
         val activityAt = listOfNotNull(
             session?.let { ChatListModel.activityAt(it) },
@@ -289,6 +307,7 @@ object HomeBotsModel {
             machineId = session?.machineId?.takeIf { it.isNotBlank() } ?: bot.machineId,
             attention = session?.let(::botSessionAttention),
             needsYouCount = needsYouCount,
+            workingCount = workingCount,
             activityAt = activityAt,
         )
     }
@@ -296,20 +315,23 @@ object HomeBotsModel {
     private fun botSessionAttention(session: CatalogSession): ChatAttention? {
         val base = ChatListModel.attention(session)
         return when {
-            base == ChatAttention.Waiting || base == ChatAttention.Running -> base
+            base == ChatAttention.Waiting || base == ChatAttention.Failed -> base
             session.bot?.pendingDecisionAt != null -> ChatAttention.Waiting
             else -> base
         }
     }
 
-    private fun countNeedsYouChildren(sessions: List<CatalogSession>): Map<String, Int> {
-        val counts = mutableMapOf<String, Int>()
+    private fun countChildActivity(sessions: List<CatalogSession>): Map<String, ChildActivity> {
+        val counts = mutableMapOf<String, ChildActivity>()
         for (session in sessions) {
             if (session.archived || ChatListModel.isTab(session) || session.isBot) continue
             val botId = session.openedByBotId?.takeIf { it.isNotBlank() } ?: continue
             val attention = ChatListModel.attention(session)
-            if (attention == ChatAttention.Waiting || attention == ChatAttention.Failed) {
-                counts[botId] = (counts[botId] ?: 0) + 1
+            val prev = counts[botId] ?: ChildActivity()
+            when (attention) {
+                ChatAttention.Waiting, ChatAttention.Failed -> counts[botId] = prev.copy(needsYou = prev.needsYou + 1)
+                ChatAttention.Running -> counts[botId] = prev.copy(working = prev.working + 1)
+                else -> Unit
             }
         }
         return counts

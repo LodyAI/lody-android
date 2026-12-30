@@ -415,7 +415,7 @@ class HomeActivity : ComponentActivity() {
                             activeModal = RegularModal.Settings(compactSettingsPage)
                             compactSettingsPage = SettingsPage.Root
                         }
-                        if (selectedId != null) {
+                        if (selectedId != null && homeTab != HomeTab.Bots) {
                             homeTab = HomeTab.Chats
                         } else if (homeTab == HomeTab.Today) {
                             val nextPlan = RegularColumnPlan.resolve(
@@ -458,7 +458,7 @@ class HomeActivity : ComponentActivity() {
                     overlaySidebarOpen = false
                     prCreateSeed = null
                 }
-                fun openConversation(id: String, title: String = "") {
+                fun openConversation(id: String, title: String = "", fromBots: Boolean = false) {
                     if (selectedId != id) inspectorController.closeAll()
                     selectedId = id
                     selectedTitle = title
@@ -466,7 +466,9 @@ class HomeActivity : ComponentActivity() {
                     prCreateSeed = null
                     activeModal = null
                     overlaySidebarOpen = false
-                    if (layout.isRegular) homeTab = HomeTab.Chats
+                    if (layout.isRegular) {
+                        homeTab = if (fromBots) HomeTab.Bots else HomeTab.Chats
+                    }
                 }
                 fun toggleTodayPin() {
                     val next = !todayPinned
@@ -1237,7 +1239,7 @@ class HomeActivity : ComponentActivity() {
                                 onOpenBot = { bot ->
                                     val sid = bot.sessionId
                                     if (!sid.isNullOrBlank()) {
-                                        openConversation(sid, bot.name)
+                                        openConversation(sid, bot.name, fromBots = true)
                                     } else {
                                         activityScope.launch {
                                             routeSnackbar.showSnackbar(getString(R.string.home_bot_no_session_yet))
@@ -1395,6 +1397,7 @@ class HomeActivity : ComponentActivity() {
                             else -> WindowInsetsSides.Horizontal
                         }
                         val sidebarDestination = when {
+                            homeTab == HomeTab.Bots -> RegularDetailDestination.Bots
                             selectedId != null -> RegularDetailDestination.Chats
                             homeTab == HomeTab.Today && !todayShowingPinnedColumn -> RegularDetailDestination.Today
                             homeTab == HomeTab.PullRequests -> RegularDetailDestination.PullRequests
@@ -1407,8 +1410,11 @@ class HomeActivity : ComponentActivity() {
                             onSelectDestination = { dest ->
                                 overlaySidebarOpen = false
                                 when (dest) {
+                                    RegularDetailDestination.Bots -> {
+                                        if (homeTab != HomeTab.Bots) homeTab = HomeTab.Bots
+                                    }
                                     RegularDetailDestination.Chats -> {
-                                        if (selectedId == null && homeTab != HomeTab.Chats) homeTab = HomeTab.Chats
+                                        if (homeTab != HomeTab.Chats) homeTab = HomeTab.Chats
                                     }
                                     RegularDetailDestination.Today -> openToday(
                                         TodayExternalTarget(

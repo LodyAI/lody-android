@@ -8,20 +8,28 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,15 +37,20 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lody.android.R
 import app.lody.android.auth.WorkspaceMember
+import app.lody.android.designsystem.LocalLodyBackdrop
 import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodyLayout
@@ -45,6 +58,8 @@ import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.designsystem.lodyBackdropSource
+import app.lody.android.designsystem.lodyVerticalScrollbar
 import java.time.format.DateTimeFormatter
 
 /**
@@ -211,6 +226,66 @@ internal fun LazyListScope.homeBotsItems(
     }
 }
 
+/**
+ * Standalone Bots list screen for the dedicated `HomeTab.Bots` tab and regular-width sidebar
+ * Bots view (Desktop #5477 `BotNavigationList`). Marks itself as the floating glass backdrop source.
+ */
+@Composable
+internal fun BotsTabList(
+    bots: HomeBotsSection,
+    padding: PaddingValues,
+    empty: String? = null,
+    listState: LazyListState = rememberLazyListState(),
+    collapsible: Boolean = true,
+    owners: Map<String, WorkspaceMember>? = null,
+    selectedSessionId: String? = null,
+    onOpenBot: (HomeBotRow) -> Unit,
+) {
+    val backdrop = LocalLodyBackdrop.current
+    if (bots.isEmpty) {
+        Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+            EmptyText(empty.orEmpty(), padding)
+        }
+        return
+    }
+    val now = rememberNow()
+    val myBotsTitle = stringResource(R.string.home_bots_my)
+    val teamBotsTitle = stringResource(R.string.home_bots_team)
+    val context = LocalContext.current
+    var collapsedGroups by remember { mutableStateOf(CollapsedGroups.load(context)) }
+    val toggleGroup = { key: String ->
+        collapsedGroups = if (key in collapsedGroups) collapsedGroups - key else collapsedGroups + key
+        CollapsedGroups.save(context, collapsedGroups)
+    }
+    val myBotsCollapsed = collapsible && HomeBotsModel.MY_BOTS_COLLAPSE_KEY in collapsedGroups
+    val teamBotsCollapsed = collapsible && HomeBotsModel.TEAM_BOTS_COLLAPSE_KEY in collapsedGroups
+
+    Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .lodyVerticalScrollbar(listState, padding.calculateTopPadding(), padding.calculateBottomPadding()),
+            state = listState,
+            contentPadding = padding,
+        ) {
+            homeBotsItems(
+                bots = bots,
+                myBotsTitle = myBotsTitle,
+                teamBotsTitle = teamBotsTitle,
+                collapsible = collapsible,
+                myBotsCollapsed = myBotsCollapsed,
+                teamBotsCollapsed = teamBotsCollapsed,
+                onToggleMyBots = { toggleGroup(HomeBotsModel.MY_BOTS_COLLAPSE_KEY) },
+                onToggleTeamBots = { toggleGroup(HomeBotsModel.TEAM_BOTS_COLLAPSE_KEY) },
+                now = now,
+                owners = owners,
+                selectedSessionId = selectedSessionId,
+                onOpenBot = onOpenBot,
+            )
+        }
+    }
+}
+
 @Composable
 private fun BotListRow(
     bot: HomeBotRow,
@@ -222,12 +297,11 @@ private fun BotListRow(
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
-    val subtitle = when {
-        !bot.isOwner && owner != null -> owner.name.trim().substringBefore(' ').ifEmpty { owner.name }
-        !bot.description.isNullOrBlank() -> bot.description
-        else -> null
-    }
-    val twoLine = subtitle != null
+    val ownerShort = owner?.name?.trim()?.substringBefore(' ')?.ifEmpty { owner.name }
+    val waitingText = if (bot.needsYouCount > 0) stringResource(R.string.home_bot_waiting_count, bot.needsYouCount) else null
+    val workingText = if (bot.workingCount > 0) stringResource(R.string.home_bot_working_count, bot.workingCount) else null
+    val hasLiveSummary = waitingText != null || workingText != null
+    val idleFallback = bot.description ?: stringResource(R.string.home_bot_status_idle)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -235,14 +309,13 @@ private fun BotListRow(
             .heightIn(min = LodySize.listRow)
             .clickable(role = Role.Button, onClick = onClick)
             .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
-            .padding(horizontal = LodyLayout.screenPaddingX)
-            .padding(vertical = if (twoLine) LodySpacing.sm else 0.dp),
+            .padding(horizontal = LodyLayout.screenPaddingX, vertical = LodySpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BotAvatar(
             avatarDataUrl = bot.avatarDataUrl,
-            size = LodySize.avatarSm + 4.dp,
-            active = selected || bot.attention == ChatAttention.Running,
+            size = LodySize.avatarSm + 6.dp,
+            active = selected || bot.attention == ChatAttention.Running || bot.workingCount > 0,
         )
         Spacer(Modifier.width(LodySpacing.md))
         Column(
@@ -255,7 +328,7 @@ private fun BotListRow(
             ) {
                 Text(
                     text = bot.name,
-                    style = if (bot.unread) type.bodyEmphasis else type.body,
+                    style = if (bot.unread || bot.badgeCount > 0) type.bodyEmphasis else type.body,
                     color = colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -263,6 +336,8 @@ private fun BotListRow(
                 )
                 if (bot.isPrimary) {
                     BotBadgePill(stringResource(R.string.home_bot_badge))
+                } else if (!bot.isOwner && !ownerShort.isNullOrBlank()) {
+                    BotBadgePill(ownerShort)
                 } else if (bot.isShared && bot.isOwner) {
                     Icon(
                         imageVector = LodyIcons.Users,
@@ -272,17 +347,41 @@ private fun BotListRow(
                     )
                 }
             }
-            if (subtitle != null) {
+            if (hasLiveSummary) {
+                val summary = buildAnnotatedString {
+                    if (waitingText != null) {
+                        withStyle(SpanStyle(color = colors.warningDefault)) {
+                            append(waitingText)
+                        }
+                    }
+                    if (waitingText != null && workingText != null) {
+                        withStyle(SpanStyle(color = colors.textTertiary)) {
+                            append(" \u00B7 ")
+                        }
+                    }
+                    if (workingText != null) {
+                        withStyle(SpanStyle(color = colors.textSecondary)) {
+                            append(workingText)
+                        }
+                    }
+                }
                 Text(
-                    text = subtitle,
+                    text = summary,
                     style = type.footnote,
-                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Text(
+                    text = idleFallback,
+                    style = type.footnote,
+                    color = if (bot.description != null) colors.textSecondary else colors.textTertiary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        if (bot.needsYouCount > 0) {
+        if (bot.badgeCount > 0 && (bot.needsYouCount > 0 || bot.badgeCount > 1)) {
             Box(
                 modifier = Modifier
                     .padding(start = LodySpacing.sm)
@@ -292,7 +391,7 @@ private fun BotListRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = bot.needsYouCount.toString(),
+                    text = if (bot.badgeCount > 99) "99+" else bot.badgeCount.toString(),
                     style = type.caption.copy(fontFeatureSettings = "tnum"),
                     color = colors.warningDefault,
                     maxLines = 1,

@@ -2738,6 +2738,10 @@
     <string name="bot_card_status_selected">已選擇</string>
     <string name="bot_card_status_replied">已回覆</string>
     <string name="bot_card_status_skipped">已略過</string>
+    <string name="home_tab_bots">Bot</string>
+    <string name="home_bot_waiting_count">%1$d 個等你處理</string>
+    <string name="home_bot_working_count">%1$d 個進行中</string>
+    <string name="home_bot_status_idle">目前無進行中任務</string>
     <string name="bot_card_action_desktop_only">此操作目前僅支援在桌面端執行。</string>
     <string name="bot_collab_title">協作請求</string>
     <string name="bot_collab_from_to">%1$s → %2$s</string>
