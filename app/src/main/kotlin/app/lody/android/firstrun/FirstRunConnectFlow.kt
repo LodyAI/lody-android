@@ -14,6 +14,8 @@ internal data class FirstRunCatalog(
     val hasChats: Boolean,
     /** The first computer that is both registered in the workspace and online. */
     val onlineMachineId: String?,
+    /** Presence was read, so no [onlineMachineId] means that no computer is online. */
+    val presenceKnown: Boolean = true,
 )
 
 /**
@@ -28,6 +30,8 @@ internal class FirstRunConnectFlow(
     private var later by mutableStateOf(false)
     /** This workspace was seen without a computer, so its first one is worth announcing. */
     private var waiting by mutableStateOf(false)
+    /** The page opened for a workspace just created here, before its first sync confirmed it is empty. */
+    private var assumedEmpty = false
     /** Reported by the open page, which keeps its word even if the computer goes offline again. */
     private var reported by mutableStateOf<String?>(null)
     var pageOpen by mutableStateOf(false)
@@ -39,6 +43,16 @@ internal class FirstRunConnectFlow(
     /** The computer the page reports, and hands over to New Session while it is open. */
     val connectedMachineId: String? get() = reported ?: catalog?.onlineMachineId
 
+    /** Opens the page for a workspace the user just created: it is empty, so there is no sync to wait for. */
+    fun created(key: String) {
+        catalog = FirstRunCatalog(key, synced = false, hasMachines = false, hasChats = false, onlineMachineId = null)
+        later = false
+        waiting = true
+        reported = null
+        assumedEmpty = true
+        pageOpen = true
+    }
+
     /**
      * Applies the latest catalog. [uncovered] is false while another page is over Chats or the app is
      * in the background, which delays the page but never closes it. Returns a computer to announce.
@@ -49,8 +63,17 @@ internal class FirstRunConnectFlow(
             waiting = false
             pageOpen = false
             reported = null
+            assumedEmpty = false
         }
         catalog = next
+        if (assumedEmpty && next.synced) {
+            val hasOnlyOfflineMachines = next.hasMachines && next.onlineMachineId == null
+            if (hasOnlyOfflineMachines && next.presenceKnown) {
+                pageOpen = false
+                waiting = false
+            }
+            assumedEmpty = hasOnlyOfflineMachines && !next.presenceKnown
+        }
         if (!next.hasMachines) reported = null
         when {
             next.key == null -> Unit

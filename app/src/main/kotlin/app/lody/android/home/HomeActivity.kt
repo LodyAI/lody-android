@@ -321,6 +321,16 @@ class HomeActivity : ComponentActivity() {
                     val prefs = getSharedPreferences("first-run-v1" + BackendEnvironment.storageSuffix, MODE_PRIVATE)
                     FirstRunConnectFlow({ prefs.getBoolean("later/$it", false) }) { prefs.edit().putBoolean("later/$it", true).apply() }
                 }
+                // Naming stays up from the tap until the new workspace is selected, so Chats never shows in between.
+                var creatingFirstWorkspace by remember(user?.id) { mutableStateOf(false) }
+                var firstWorkspaceId by remember(user?.id) { mutableStateOf<String?>(null) }
+                LaunchedEffect(firstWorkspaceId, catalog.workspace) {
+                    val selected = catalog.workspace
+                    if (user == null || firstWorkspaceId == null || selected == null) return@LaunchedEffect
+                    if (selected.id == firstWorkspaceId && selected.contentMode == WorkspaceContentMode.PLAINTEXT) connectFlow.created("${user.id}/${selected.id}")
+                    firstWorkspaceId = null
+                    creatingFirstWorkspace = false
+                }
                 // The computer that just finished first run, for the New Session page it opens.
                 var firstMachineId by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf<String?>(null) }
                 LaunchedEffect(activeModal) { if (activeModal != RegularModal.CreateSession) firstMachineId = null }
@@ -764,19 +774,25 @@ class HomeActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize()) {
                     if (user == null) {
                         NativeSignInScreen(account, app.account, this@HomeActivity)
-                    } else if (account.verified && user.hasNoWorkspace && activeE2eeFlow == null && pendingInvite == null && pendingPairing == null) {
+                    } else if (account.verified && (user.hasNoWorkspace || creatingFirstWorkspace) && activeE2eeFlow == null && pendingInvite == null && pendingPairing == null) {
                         // An encrypted invite or pairing brings its own workspace, so it goes first.
                         FirstRunWorkspaceScreen(
                             email = user.email,
                             // The label shown for an account without a name is not one to build on.
                             accountName = user.name.takeUnless { it == stringResource(R.string.auth_unnamed_account) }.orEmpty(),
+                            creating = creatingFirstWorkspace,
                             onCreate = {
+                                creatingFirstWorkspace = true
                                 try {
-                                    settingsDeps.workspace?.createWorkspace(user.id, it)
+                                    val created = settingsDeps.workspace?.createWorkspace(user.id, it)
+                                    // Only a workspace this account now lists gets selected.
+                                    firstWorkspaceId = app.account.state.value.account?.workspaces?.firstOrNull { row -> row.id == created?.id }?.id
                                 } catch (error: Exception) {
                                     // Signed out meanwhile: the next account must not hear about this one's workspace.
                                     if (app.account.state.value.account?.id != user.id) throw kotlinx.coroutines.CancellationException()
                                     throw error
+                                } finally {
+                                    if (firstWorkspaceId == null) creatingFirstWorkspace = false
                                 }
                             },
                             onSignOut = { app.account.logout() },
@@ -854,6 +870,7 @@ class HomeActivity : ComponentActivity() {
                         hasMachines = catalog.snapshot?.machineIds?.isNotEmpty() == true,
                         hasChats = catalog.snapshot?.sessions?.isNotEmpty() == true,
                         onlineMachineId = catalog.snapshot?.machineIds?.firstOrNull { presence.live && it in presence.onlineMachineIds },
+                        presenceKnown = presence.live,
                     )
                     // Nothing covers Chats, or the connect page standing in for it.
                     val homeUncovered = resumed && activeModal == null && activeE2eeFlow == null && selectedId == null &&

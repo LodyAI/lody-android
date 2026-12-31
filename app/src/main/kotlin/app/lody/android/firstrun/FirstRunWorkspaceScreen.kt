@@ -61,11 +61,12 @@ import app.lody.android.rememberConfirmedActions
 
 /**
  * The step after sign-in for an account with no workspace: name one, or take the name suggested by
- * the account. Home shows it until the account has a workspace, however that happened.
+ * the account. Home shows it until the account has a workspace, however that happened, and while
+ * [creating] until the new one is selected.
  */
 @Composable
 internal fun FirstRunWorkspaceScreen(
-    email: String, accountName: String, onCreate: suspend (String) -> Unit, onSignOut: () -> Unit,
+    email: String, accountName: String, creating: Boolean, onCreate: suspend (String) -> Unit, onSignOut: () -> Unit,
 ) {
     val colors = LodyTheme.colors
     val resources = LocalResources.current
@@ -78,7 +79,8 @@ internal fun FirstRunWorkspaceScreen(
         WorkspaceNameSuggestion.make(email, accountName, defaultName) { resources.getString(R.string.first_run_workspace_owned_name, it) }
     }
     var name by rememberSaveable { mutableStateOf("") }
-    var submitting by remember { mutableStateOf(false) }
+    var requested by remember { mutableStateOf(false) }
+    val submitting = requested || creating
     var failure by remember { mutableStateOf<WorkspaceMembersFailure?>(null) }
     // Naming is the only thing to do here, so the keyboard is up from the start.
     val focus = remember { FocusRequester() }
@@ -88,17 +90,17 @@ internal fun FirstRunWorkspaceScreen(
         val wanted = name.trim()
         if (submitting || wanted.isEmpty()) return
         keyboardFocus.clearFocus()
-        submitting = true
+        requested = true
         failure = null
         confirmed.run(
             failure = { failedText },
             silent = { true },
             onFailure = {
-                submitting = false
+                requested = false
                 failure = it as? WorkspaceMembersFailure ?: WorkspaceMembersFailure("request_failed")
                 haptics.performHapticFeedback(HapticFeedbackType.Reject)
             },
-            onSuccess = { submitting = false },
+            onSuccess = { requested = false },
         ) { onCreate(wanted) }
     }
 

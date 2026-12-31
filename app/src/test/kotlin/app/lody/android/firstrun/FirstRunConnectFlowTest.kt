@@ -65,6 +65,38 @@ class FirstRunConnectFlowTest {
         assertFalse(flow.pageOpen)
     }
 
+    @Test fun aWorkspaceJustCreatedOpensThePageBeforeItsFirstSync() {
+        val loading = empty.copy(synced = false)
+        flow.created("user/a")
+        assertTrue(flow.pageOpen)
+        flow.update(loading, uncovered = true)
+        assertTrue(flow.pageOpen)
+        flow.later()
+        assertTrue("Chats shows the guide, not a loading list", flow.showsGuide)
+        flow.open()
+        flow.update(empty, uncovered = true)
+        flow.update(online.copy(onlineMachineId = null), uncovered = true)
+        assertTrue("A computer that registers later is waited for", flow.pageOpen)
+        flow.update(online, uncovered = true)
+        assertEquals("mac", flow.connectedMachineId)
+    }
+
+    @Test fun aFirstSyncThatFindsMoreThanAnEmptyWorkspaceCorrectsThePage() {
+        val offline = online.copy(onlineMachineId = null)
+        flow.created("user/a")
+        flow.update(offline.copy(presenceKnown = false), uncovered = true)
+        assertTrue("The computer may be online", flow.pageOpen)
+        flow.update(offline, uncovered = true)
+        assertFalse(flow.pageOpen)
+        flow.created("user/b")
+        flow.update(online.copy(key = "user/b"), uncovered = true)
+        assertTrue("An online computer hands over to New Session", flow.pageOpen)
+        assertEquals("mac", flow.connectedMachineId)
+        flow.created("user/c")
+        flow.update(offline.copy(key = "user/c", hasChats = true, presenceKnown = false), uncovered = true)
+        assertFalse(flow.pageOpen)
+    }
+
     @Test fun afterLaterTheGuideReopensThePageAndTheComputerIsOnlyAnnounced() {
         flow.update(empty, uncovered = true)
         flow.later()
