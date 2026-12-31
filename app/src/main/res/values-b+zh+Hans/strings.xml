@@ -2730,4 +2730,16 @@
     <string name="genui_html_paused_hint">点击恢复以重新挂载此交互画布。</string>
     <string name="genui_html_resume">恢复</string>
     <string name="genui_html_opt_in_title">沙箱交互 HTML</string>
+
+
+    <string name="chat_video_downloading">正在下载…</string>
+    <string name="chat_video_play">播放视频</string>
+    <string name="chat_video_pause">暂停视频</string>
+    <string name="chat_video_replay">重播视频</string>
+    <string name="chat_video_speed">播放倍速</string>
+    <string name="chat_video_mute">静音</string>
+    <string name="chat_video_unmute">取消静音</string>
+    <string name="chat_video_open_external">外部打开</string>
+    <string name="chat_video_playback_failed">无法播放此视频</string>
+    <string name="chat_video_unsupported_format">此设备不支持该视频格式</string>
 </resources>

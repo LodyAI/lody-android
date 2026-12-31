@@ -360,6 +360,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val sessionImageContext = remember(scope, id) { SessionImageContext(scope.accountId, scope.workspaceId, id) }
     // Files in this conversation, read with the verified account (iOS `openAttachment`).
     val sessionFiles = rememberSessionFileOpener(application.sessionFiles, scope, id)
+    var localVideoPlayer by remember { mutableStateOf<VideoPlayerTarget.Local?>(null) }
     val accountState by application.account.state.collectAsState()
     var members by remember(scope) { mutableStateOf(emptyMap<String, app.lody.android.auth.WorkspaceMember>()) }
     LaunchedEffect(scope, accountState.verified) {
@@ -2786,6 +2787,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             androidx.compose.ui.platform.LocalUriHandler provides transcriptLinks,
                             LocalSessionImageContext provides sessionImageContext,
                             LocalSessionFiles provides sessionFiles,
+                            LocalVideoPlayer provides { localVideoPlayer = it },
                             LocalTranscriptMediaHost provides transcriptMediaHost,
                             LocalMessageQuoter provides quoter.takeIf { context.session?.isTabClosed != true && !selectingForShare },
                             LocalGenuiSendPrompt provides genuiSendPromptAction,
@@ -3357,6 +3359,24 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     sessionFiles.preview?.let { target ->
         key(target.ref) { SessionFileAttachmentSheet(target, sessionFiles) { sessionFiles.preview = null } }
+    }
+    sessionFiles.videoPreview?.let { ref ->
+        key(ref) {
+            SessionVideoPlayer(
+                target = VideoPlayerTarget.Remote(ref),
+                opener = sessionFiles,
+                onDismiss = { sessionFiles.videoPreview = null },
+            )
+        }
+    }
+    localVideoPlayer?.let { target ->
+        key(target) {
+            SessionVideoPlayer(
+                target = target,
+                opener = null,
+                onDismiss = { localVideoPlayer = null },
+            )
+        }
     }
     ChatQueueAndQuoteSheets(
         quoteEditor = quoteEditor,

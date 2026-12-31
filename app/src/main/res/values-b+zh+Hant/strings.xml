@@ -2708,4 +2708,16 @@
     <string name="genui_html_paused_hint">點選繼續以重新掛載此互動畫布。</string>
     <string name="genui_html_resume">繼續</string>
     <string name="genui_html_opt_in_title">沙箱互動 HTML</string>
+
+
+    <string name="chat_video_downloading">正在下載…</string>
+    <string name="chat_video_play">播放影片</string>
+    <string name="chat_video_pause">暫停影片</string>
+    <string name="chat_video_replay">重播影片</string>
+    <string name="chat_video_speed">播放速度</string>
+    <string name="chat_video_mute">靜音</string>
+    <string name="chat_video_unmute">取消靜音</string>
+    <string name="chat_video_open_external">外部開啟</string>
+    <string name="chat_video_playback_failed">無法播放此影片</string>
+    <string name="chat_video_unsupported_format">此裝置不支援該影片格式</string>
 </resources>

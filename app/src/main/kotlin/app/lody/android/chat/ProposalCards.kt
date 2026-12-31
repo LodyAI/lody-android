@@ -340,9 +340,32 @@ fun AgentFileCard(item: TurnItem.File, modifier: Modifier = Modifier) {
         item.sizeBytes?.let { android.text.format.Formatter.formatShortFileSize(context, it) },
     ).joinToString(" · ")
     val ref = item.ref
-    val icon = SessionFiles.icon(ref)
     val files = LocalSessionFiles.current
     val openLabel = androidx.compose.ui.res.stringResource(app.lody.android.R.string.chat_file_open, item.fileName)
+    if (ref.video) {
+        VideoAttachmentCard(
+            fileName = item.fileName,
+            sizeBytes = item.sizeBytes,
+            mimeType = ref.mimeType,
+            remoteCoverKey = files?.videoCoverKey(ref),
+            modifier = modifier
+                .padding(horizontal = TranscriptMargin)
+                .padding(bottom = LodySpacing.md)
+                .clip(shape)
+                .then(
+                    if (files != null) {
+                        Modifier.clickable(
+                            role = androidx.compose.ui.semantics.Role.Button,
+                            onClickLabel = openLabel,
+                        ) { files.open(ref) }
+                    } else {
+                        Modifier
+                    },
+                ),
+        )
+        return
+    }
+    val icon = SessionFiles.icon(ref)
     Row(
         modifier.fillMaxWidth().padding(horizontal = TranscriptMargin).padding(bottom = LodySpacing.md)
             .clip(shape).background(colors.bgRaised, shape).border(LodyStroke.default, colors.borderSubtle, shape)

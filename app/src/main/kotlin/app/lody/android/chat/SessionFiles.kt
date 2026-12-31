@@ -134,14 +134,53 @@ class SessionFileFailure(val error: SessionFileError) : Exception(error.code), R
     override val readRetryable: Boolean get() = error.readRetryable
 }
 
+/** Result of resolving a remote video for [SessionVideoPlayer]. */
+sealed interface ResolvedRemoteVideo {
+    val file: File
+
+    data class Cached(
+        val cacheKey: String,
+        val snapshot: coil3.disk.DiskCache.Snapshot,
+        override val file: File,
+    ) : ResolvedRemoteVideo
+
+    data class Ephemeral(
+        override val file: File,
+        val e2eeCoverKey: String?,
+    ) : ResolvedRemoteVideo
+}
+
+/** Cover key used by [VideoAttachmentCard] to observe backfill for a remote video. */
+sealed interface RemoteVideoCoverKey {
+    val id: String
+
+    data class Plaintext(val cacheKey: String) : RemoteVideoCoverKey {
+        override val id: String get() = cacheKey
+    }
+
+    data class E2ee(val memoryKey: String) : RemoteVideoCoverKey {
+        override val id: String get() = memoryKey
+    }
+}
+
 /** Downloads one session file into [directory] with the verified account. */
 fun interface SessionFileReader {
     suspend fun download(scope: RuntimeScope, sessionId: String, file: SessionFileRef, directory: File): File
+
+    suspend fun downloadVideo(
+        scope: RuntimeScope,
+        sessionId: String,
+        file: SessionFileRef,
+        directory: File,
+    ): ResolvedRemoteVideo = ResolvedRemoteVideo.Ephemeral(download(scope, sessionId, file, directory), null)
+
+    fun videoCoverKey(scope: RuntimeScope, sessionId: String, file: SessionFileRef): RemoteVideoCoverKey? = null
 }
 
 /**
  * Mode-isolated [SessionFileReader] routing:
  * - `PLAINTEXT`: rejects encrypted manifests and downloads via [SessionFileHttp] with the account bearer.
+ *   Videos cache into `media-cache` via [SessionVideoCache] when [context] is provided.
  * - `E2EE`: fails closed unless the workspace is unlocked in [e2eeStore] and [SessionFileRef.encryption]
  *   is valid, then streams & decrypts 4 MiB AES-256-GCM chunks via [EncryptedAttachmentHttp] into the
  *   caller-scoped ephemeral [directory] (never into `noBackupFilesDir` or shared disk caches).
@@ -155,7 +194,111 @@ internal class ModeAwareSessionFileReader(
     private val plaintextTokenProvider: suspend (RuntimeScope) -> String,
     private val plaintextHttp: SessionFileHttp = SessionFileHttp(),
     private val encryptedHttp: app.lody.android.e2ee.EncryptedAttachmentHttp = app.lody.android.e2ee.EncryptedAttachmentHttp(),
+    private val context: Context? = null,
+    private val authSnapshotProvider: () -> app.lody.android.auth.AuthSnapshot? = { null },
 ) : SessionFileReader {
+    override fun videoCoverKey(scope: RuntimeScope, sessionId: String, file: SessionFileRef): RemoteVideoCoverKey? {
+        if (!file.video || !file.downloadable) return null
+        val storageSession = file.storageSessionId ?: sessionId
+        return when (workspaceMode(scope.workspaceId)) {
+            app.lody.android.auth.WorkspaceContentMode.PLAINTEXT ->
+                if (file.isEncrypted) null
+                else RemoteVideoCoverKey.Plaintext(
+                    SessionVideoCache.plaintextVideoKey(scope.accountId, scope.workspaceId, storageSession, file.id),
+                )
+            app.lody.android.auth.WorkspaceContentMode.E2EE ->
+                if (!file.isEncrypted) null
+                else RemoteVideoCoverKey.E2ee(
+                    SessionVideoCache.e2eeCoverMemoryKey(scope.accountId, scope.workspaceId, storageSession, file.id),
+                )
+            app.lody.android.auth.WorkspaceContentMode.UNKNOWN -> null
+        }
+    }
+
+    override suspend fun downloadVideo(
+        scope: RuntimeScope,
+        sessionId: String,
+        file: SessionFileRef,
+        directory: File,
+    ): ResolvedRemoteVideo {
+        val storageSession = file.storageSessionId ?: sessionId
+        return when (workspaceMode(scope.workspaceId)) {
+            app.lody.android.auth.WorkspaceContentMode.PLAINTEXT -> {
+                if (file.encryption != null) throw SessionFileFailure(SessionFileError.Invalid)
+                val before = authSnapshotProvider()
+                if (before == null ||
+                    before.accountId != scope.accountId ||
+                    scope.workspaceId !in before.plaintextWorkspaceIds
+                ) {
+                    throw SessionFileFailure(SessionFileError.Permission)
+                }
+                val appContext = context?.applicationContext
+                if (appContext != null && file.downloadable) {
+                    val cacheKey = SessionVideoCache.plaintextVideoKey(
+                        scope.accountId,
+                        scope.workspaceId,
+                        storageSession,
+                        file.id,
+                    )
+                    SessionVideoCache.openSnapshot(appContext, cacheKey)?.let { snapshot ->
+                        SessionVideoCache.markReady(cacheKey)
+                        return ResolvedRemoteVideo.Cached(cacheKey, snapshot, snapshot.data.toFile())
+                    }
+                    val token = plaintextTokenProvider(scope)
+                    val editor = SessionVideoCache.openEditor(appContext, cacheKey)
+                    if (editor != null) {
+                        var committed = false
+                        try {
+                            plaintextHttp.downloadToFile(token, scope.workspaceId, storageSession, file, editor.data.toFile())
+                            val after = authSnapshotProvider()
+                            if (workspaceMode(scope.workspaceId) != app.lody.android.auth.WorkspaceContentMode.PLAINTEXT ||
+                                after == null ||
+                                after.epoch != before.epoch ||
+                                after.accountId != before.accountId ||
+                                after.token != before.token ||
+                                scope.workspaceId !in after.plaintextWorkspaceIds
+                            ) {
+                                throw SessionFileFailure(SessionFileError.Permission)
+                            }
+                            val snapshot = editor.commitAndOpenSnapshot()
+                            committed = true
+                            if (snapshot != null) {
+                                SessionVideoCache.markReady(cacheKey)
+                                return ResolvedRemoteVideo.Cached(cacheKey, snapshot, snapshot.data.toFile())
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } finally {
+                            if (!committed) runCatching { editor.abort() }
+                        }
+                    }
+                    ResolvedRemoteVideo.Ephemeral(
+                        plaintextHttp.download(token, scope.workspaceId, storageSession, file, directory),
+                        e2eeCoverKey = null,
+                    )
+                } else {
+                    val token = plaintextTokenProvider(scope)
+                    ResolvedRemoteVideo.Ephemeral(
+                        plaintextHttp.download(token, scope.workspaceId, storageSession, file, directory),
+                        e2eeCoverKey = null,
+                    )
+                }
+            }
+            app.lody.android.auth.WorkspaceContentMode.E2EE -> {
+                val downloaded = download(scope, sessionId, file, directory)
+                val coverKey = SessionVideoCache.e2eeCoverMemoryKey(
+                    scope.accountId,
+                    scope.workspaceId,
+                    storageSession,
+                    file.id,
+                )
+                ResolvedRemoteVideo.Ephemeral(downloaded, e2eeCoverKey = coverKey)
+            }
+            app.lody.android.auth.WorkspaceContentMode.UNKNOWN ->
+                throw SessionFileFailure(SessionFileError.Permission)
+        }
+    }
+
     override suspend fun download(scope: RuntimeScope, sessionId: String, file: SessionFileRef, directory: File): File {
         val storageSession = file.storageSessionId ?: sessionId
         return when (workspaceMode(scope.workspaceId)) {
@@ -209,6 +352,17 @@ internal class SessionFileHttp(
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build(),
 ) {
     suspend fun download(token: String, workspace: String, session: String, file: SessionFileRef, directory: File): File {
+        directory.mkdirs()
+        return downloadToFile(token, workspace, session, file, File(directory, SessionFiles.safeName(file.fileName)))
+    }
+
+    suspend fun downloadToFile(
+        token: String,
+        workspace: String,
+        session: String,
+        file: SessionFileRef,
+        target: File,
+    ): File {
         if (!file.downloadable) throw SessionFileFailure(if (file.id.isEmpty()) SessionFileError.Invalid else SessionFileError.Pending)
         val expected = file.sizeBytes
         if (expected != null && (expected <= 0 || expected > LIMIT)) throw SessionFileFailure(SessionFileError.TooLarge)
@@ -243,8 +397,7 @@ internal class SessionFileHttp(
                 }
                 val body = it.body
                 if (body.contentLength() > LIMIT) throw SessionFileFailure(SessionFileError.TooLarge)
-                directory.mkdirs()
-                val target = File(directory, SessionFiles.safeName(file.fileName))
+                target.parentFile?.mkdirs()
                 var count = 0L
                 try {
                     body.byteStream().use { input ->
@@ -402,6 +555,12 @@ internal object SessionFiles {
         return File(root, UUID.randomUUID().toString())
     }
 
+    /** Deletes all downloaded/transited session files under `cacheDir/session-files` and `media-cache`. */
+    fun clearCache(context: Context) {
+        runCatching { File(context.cacheDir, "session-files").deleteRecursively() }
+        SessionVideoCache.clear(context)
+    }
+
     fun uri(context: Context, file: File) = FileProvider.getUriForFile(context, "${context.packageName}.images", file)
 
     fun share(context: Context, file: File, mime: String) {
@@ -427,11 +586,18 @@ class SessionFileOpener internal constructor(
 ) {
     /** The uploaded attachment currently previewed in [SessionFileAttachmentSheet]. */
     internal var preview by mutableStateOf<PreviewableSessionFile?>(null)
+    /** The uploaded video attachment currently opened in [SessionVideoPlayer]. */
+    var videoPreview by mutableStateOf<SessionFileRef?>(null)
     /** Files being downloaded for another app, by id. */
     var busy by mutableStateOf(emptySet<String>())
         private set
 
     fun open(file: SessionFileRef) {
+        if (file.video) {
+            if (!file.downloadable) { toast(SessionFileError.Pending.message); return }
+            videoPreview = file
+            return
+        }
         file.asPreviewable()?.let { preview = it; return }
         if (file.id in busy) return
         if (!file.downloadable) { toast(SessionFileError.Pending.message); return }
@@ -452,6 +618,12 @@ class SessionFileOpener internal constructor(
     }
 
     suspend fun download(file: SessionFileRef, directory: File): File = reader.download(scope, sessionId, file, directory)
+
+    internal suspend fun downloadVideo(file: SessionFileRef, directory: File): ResolvedRemoteVideo =
+        reader.downloadVideo(scope, sessionId, file, directory)
+
+    internal fun videoCoverKey(file: SessionFileRef): RemoteVideoCoverKey? =
+        reader.videoCoverKey(scope, sessionId, file)
 
     private fun toast(text: Int) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 }

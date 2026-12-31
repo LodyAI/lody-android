@@ -979,6 +979,7 @@ data class MessageAttachment(
     val turnImage: TurnImage? = null,
     val file: app.lody.android.chat.SessionFileRef? = null,
     val localUri: String? = null,
+    val mimeType: String? = null,
 )
 /**
  * The latest user turn's run config (runtime session `composer`), what the next turn would use.

@@ -71,10 +71,15 @@ import androidx.core.graphics.scale
 import app.lody.android.R
 import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
+import app.lody.android.designsystem.LodyMenuIcons
+import app.lody.android.designsystem.LodyRadius
+import app.lody.android.designsystem.LodyStroke
 import app.lody.android.designsystem.LodyOpacity
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.images.LocalVideoCoverRequest
+import app.lody.android.images.LocalVideoDurationCache
 import app.lody.android.images.lodyImageLoader
 import app.lody.android.runtime.MessageQuoteCard
 import coil3.compose.AsyncImagePainter
@@ -373,6 +378,7 @@ internal fun ComposerAttachmentStrip(
     val context = LocalContext.current
     val coroutines = rememberCoroutineScope()
     var previewingImageId by remember { mutableStateOf<String?>(null) }
+    var playingVideo by remember { mutableStateOf<VideoPlayerTarget.Local?>(null) }
 
     LazyRow(
         modifier = modifier.fillMaxWidth(),
@@ -386,6 +392,14 @@ internal fun ComposerAttachmentStrip(
                     item = item,
                     removeEnabled = removeEnabled,
                     onPreview = { previewingImageId = item.id },
+                    onRemove = { onRemoveAttachment(item.id) },
+                    modifier = Modifier.animateItem(),
+                )
+            } else if (item.isVideo) {
+                ComposerVideoTile(
+                    item = item,
+                    removeEnabled = removeEnabled,
+                    onOpen = { playingVideo = VideoPlayerTarget.Local(item.uri, item.name, item.mime) },
                     onRemove = { onRemoveAttachment(item.id) },
                     modifier = Modifier.animateItem(),
                 )
@@ -420,6 +434,103 @@ internal fun ComposerAttachmentStrip(
         } else {
             PendingImageViewer(selection.first, selection.second) { previewingImageId = null }
         }
+    }
+    playingVideo?.let { target ->
+        SessionVideoPlayer(target = target, opener = null) { playingVideo = null }
+    }
+}
+
+@Composable
+private fun ComposerVideoTile(
+    item: PendingAttachment,
+    removeEnabled: Boolean,
+    onOpen: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val colors = LodyTheme.colors
+    val tileShape = RoundedCornerShape(AttachmentTileRadius)
+    val previewLabel = stringResource(R.string.chat_attach_preview, item.name)
+    val removeLabel = stringResource(R.string.chat_attach_remove_named, item.name)
+    val request = remember(item.uri, context) {
+        ImageRequest.Builder(context)
+            .data(LocalVideoCoverRequest(item.uri))
+            .diskCachePolicy(CachePolicy.DISABLED)
+            .build()
+    }
+    val painter = rememberAsyncImagePainter(
+        model = request,
+        imageLoader = lodyImageLoader(),
+        contentScale = ContentScale.Crop,
+    )
+    val state by painter.state.collectAsState()
+    if (state is AsyncImagePainter.State.Error) {
+        ComposerFileTile(
+            item = item,
+            removeEnabled = removeEnabled,
+            onOpen = onOpen,
+            onRemove = onRemove,
+            modifier = modifier,
+        )
+        return
+    }
+    val duration = if (state is AsyncImagePainter.State.Success) {
+        LocalVideoDurationCache.get(item.uri.toString())
+    } else {
+        null
+    }
+
+    Box(
+        modifier
+            .size(ComposerAttachmentTileSide)
+            .clip(tileShape)
+            .background(colors.bgSunken)
+            .border(LodyStroke.default, colors.borderSubtle, tileShape)
+            .clickable(onClickLabel = previewLabel, role = Role.Button, onClick = onOpen)
+            .semantics { contentDescription = previewLabel },
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painter,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+        )
+        Box(
+            modifier = Modifier
+                .size(LodySize.controlSm)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.5f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                LodyMenuIcons.PlayFill,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(LodyIconSize.sm),
+            )
+        }
+        if (duration != null && duration > 0L) {
+            Text(
+                text = formatVideoDuration(duration),
+                style = LodyTheme.typography.micro.copy(fontFeatureSettings = "tnum"),
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(LodySpacing.xs)
+                    .clip(RoundedCornerShape(LodyRadius.xs))
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = LodySpacing.xs, vertical = LodySpacing.xxs),
+            )
+        }
+        TileRemoveButton(
+            label = removeLabel,
+            enabled = removeEnabled,
+            badgeAlpha = 0.55f,
+            onRemove = onRemove,
+            modifier = Modifier.align(Alignment.TopEnd),
+        )
     }
 }
 

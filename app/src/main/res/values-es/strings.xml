@@ -2785,4 +2785,16 @@
     <string name="genui_html_paused_hint">Reanuda para volver a montar este lienzo interactivo.</string>
     <string name="genui_html_resume">Reanudar</string>
     <string name="genui_html_opt_in_title">HTML interactivo en sandbox</string>
+
+
+    <string name="chat_video_downloading">Descargando…</string>
+    <string name="chat_video_play">Reproducir vídeo</string>
+    <string name="chat_video_pause">Pausar vídeo</string>
+    <string name="chat_video_replay">Volver a reproducir</string>
+    <string name="chat_video_speed">Velocidad de reproducción</string>
+    <string name="chat_video_mute">Silenciar</string>
+    <string name="chat_video_unmute">Activar sonido</string>
+    <string name="chat_video_open_external">Abrir externamente</string>
+    <string name="chat_video_playback_failed">No se puede reproducir este vídeo</string>
+    <string name="chat_video_unsupported_format">Este dispositivo no admite este formato de vídeo</string>
 </resources>

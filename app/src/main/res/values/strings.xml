@@ -2770,4 +2770,15 @@
     <string name="genui_html_paused_hint">Resume to re-mount this interactive canvas.</string>
     <string name="genui_html_resume">Resume</string>
     <string name="genui_html_opt_in_title">Sandboxed interactive HTML</string>
+
+    <string name="chat_video_downloading">Downloading…</string>
+    <string name="chat_video_play">Play video</string>
+    <string name="chat_video_pause">Pause video</string>
+    <string name="chat_video_replay">Replay video</string>
+    <string name="chat_video_speed">Playback speed</string>
+    <string name="chat_video_mute">Mute</string>
+    <string name="chat_video_unmute">Unmute</string>
+    <string name="chat_video_open_external">Open externally</string>
+    <string name="chat_video_playback_failed">Can’t play this video</string>
+    <string name="chat_video_unsupported_format">This device does not support this video format</string>
 </resources>

@@ -17,6 +17,7 @@ coil = "3.6.3"
 jna = "5.16.0"
 camerax = "1.4.2"
 zxingCore = "3.5.3"
+media3 = "1.11.2"
 
 [libraries]
 rustls-verifier = { module = "org.rustls:rustls-platform-verifier", version = "0.2.0" }
@@ -65,6 +66,8 @@ camerax-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "ca
 camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxingCore" }
+media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
+media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
 reorderable = { module = "sh.calvin.reorderable:reorderable", version.ref = "reorderable" }
 junit = { module = "junit:junit", version = "4.13.2" }
 robolectric = { module = "org.robolectric:robolectric", version = "4.15.1" }

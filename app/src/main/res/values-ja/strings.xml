@@ -2708,4 +2708,16 @@
     <string name="genui_html_paused_hint">再開するとこの対話型キャンバスが再マウントされます。</string>
     <string name="genui_html_resume">再開</string>
     <string name="genui_html_opt_in_title">サンドボックス対話型 HTML</string>
+
+
+    <string name="chat_video_downloading">ダウンロード中…</string>
+    <string name="chat_video_play">動画を再生</string>
+    <string name="chat_video_pause">動画を一時停止</string>
+    <string name="chat_video_replay">動画を再再生</string>
+    <string name="chat_video_speed">再生速度</string>
+    <string name="chat_video_mute">ミュート</string>
+    <string name="chat_video_unmute">ミュート解除</string>
+    <string name="chat_video_open_external">外部アプリで開く</string>
+    <string name="chat_video_playback_failed">この動画を再生できません</string>
+    <string name="chat_video_unsupported_format">この端末はこの動画形式に対応していません</string>
 </resources>

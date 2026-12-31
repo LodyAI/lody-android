@@ -273,11 +273,20 @@ internal object E2eeAttachmentCrypto {
  * - Uses scoped attachment tokens (not the long-lived account bearer).
  * - Disables redirects, cookies, and HTTP caching (`Cache-Control: no-store`).
  */
+/** Caches verified raw E2EE ciphertext chunks (never plaintext or manifest keys). */
+internal interface EncryptedChunkCache {
+    fun chunkKey(workspaceId: String, sessionId: String, kindWire: String, partId: String): String
+    suspend fun read(key: String, expectedBytes: Int): ByteArray?
+    suspend fun write(key: String, sealed: ByteArray)
+    suspend fun remove(key: String)
+}
+
 internal class EncryptedAttachmentHttp(
     private val callFactory: Call.Factory = defaultClient(),
     private val random: SecureRandom = SecureRandom(),
     private val workerBase: String = BackendEnvironment.worker,
     private val chunkBytes: Int = E2eeAttachmentCrypto.CHUNK_BYTES,
+    private val chunkCache: EncryptedChunkCache? = null,
 ) {
     data class EncryptedUploadOutcome(
         val manifest: E2eeAttachmentManifest,
@@ -439,10 +448,6 @@ internal class EncryptedAttachmentHttp(
                 val expectedPlaintext = minOf(chunkBytes.toLong(), manifest.sizeBytes - index.toLong() * chunkBytes).toInt()
                 val expectedSealed = expectedPlaintext + E2eeAttachmentCrypto.TAG_BYTES
                 val url = downloadUrl(workspaceId, sessionId, partId, manifest.kind)
-                val sealed = downloadSealedChunk(url, workspaceId, expectedSealed, pins, tokenProvider)
-                if (sealed.size != expectedSealed) {
-                    throw E2eeAttachmentException("e2ee_attachment_size_mismatch")
-                }
                 val nonce = E2eeAttachmentCrypto.nonceForChunk(index)
                 val aad = E2eeAttachmentCrypto.buildAad(
                     workspaceId = workspaceId,
@@ -455,7 +460,32 @@ internal class EncryptedAttachmentHttp(
                     chunkBytes = chunkBytes,
                     index = index,
                 )
-                val plaintext = E2eeAttachmentCrypto.decryptChunk(secretKey, nonce, aad, sealed)
+                pins?.requireRuntimeAllowed(workspaceId)
+                val cacheKey = chunkCache?.chunkKey(workspaceId, sessionId, manifest.kind.wire, partId)
+                val cachedSealed = if (cacheKey != null) chunkCache.read(cacheKey, expectedSealed) else null
+                val plaintext = if (cachedSealed != null && cacheKey != null) {
+                    try {
+                        E2eeAttachmentCrypto.decryptChunk(secretKey, nonce, aad, cachedSealed)
+                    } catch (error: E2eeAttachmentException) {
+                        if (error.cause !is GeneralSecurityException) throw error
+                        chunkCache.remove(cacheKey)
+                        val fresh = downloadSealedChunk(url, workspaceId, expectedSealed, pins, tokenProvider)
+                        if (fresh.size != expectedSealed) {
+                            throw E2eeAttachmentException("e2ee_attachment_size_mismatch")
+                        }
+                        val decrypted = E2eeAttachmentCrypto.decryptChunk(secretKey, nonce, aad, fresh)
+                        chunkCache.write(cacheKey, fresh)
+                        decrypted
+                    }
+                } else {
+                    val fresh = downloadSealedChunk(url, workspaceId, expectedSealed, pins, tokenProvider)
+                    if (fresh.size != expectedSealed) {
+                        throw E2eeAttachmentException("e2ee_attachment_size_mismatch")
+                    }
+                    val decrypted = E2eeAttachmentCrypto.decryptChunk(secretKey, nonce, aad, fresh)
+                    if (cacheKey != null) chunkCache.write(cacheKey, fresh)
+                    decrypted
+                }
                 output.write(plaintext)
                 written += plaintext.size
                 plaintext.fill(0)

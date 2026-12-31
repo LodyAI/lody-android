@@ -2708,4 +2708,16 @@
     <string name="genui_html_paused_hint">재개하면 이 대화형 캔버스를 다시 마운트합니다.</string>
     <string name="genui_html_resume">재개</string>
     <string name="genui_html_opt_in_title">샌드박스 대화형 HTML</string>
+
+
+    <string name="chat_video_downloading">다운로드 중…</string>
+    <string name="chat_video_play">동영상 재생</string>
+    <string name="chat_video_pause">동영상 일시중지</string>
+    <string name="chat_video_replay">동영상 다시 재생</string>
+    <string name="chat_video_speed">재생 속도</string>
+    <string name="chat_video_mute">음소거</string>
+    <string name="chat_video_unmute">음소거 해제</string>
+    <string name="chat_video_open_external">외부 앱으로 열기</string>
+    <string name="chat_video_playback_failed">이 동영상을 재생할 수 없습니다</string>
+    <string name="chat_video_unsupported_format">이 기기에서 지원하지 않는 동영상 형식입니다</string>
 </resources>

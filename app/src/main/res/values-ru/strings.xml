@@ -2828,4 +2828,16 @@
     <string name="genui_html_paused_hint">Возобновите, чтобы снова смонтировать этот интерактивный холст.</string>
     <string name="genui_html_resume">Возобновить</string>
     <string name="genui_html_opt_in_title">Интерактивный HTML в песочнице</string>
+
+
+    <string name="chat_video_downloading">Загрузка…</string>
+    <string name="chat_video_play">Воспроизвести видео</string>
+    <string name="chat_video_pause">Приостановить видео</string>
+    <string name="chat_video_replay">Повторить видео</string>
+    <string name="chat_video_speed">Скорость воспроизведения</string>
+    <string name="chat_video_mute">Выключить звук</string>
+    <string name="chat_video_unmute">Включить звук</string>
+    <string name="chat_video_open_external">Открыть в другом приложении</string>
+    <string name="chat_video_playback_failed">Не удаётся воспроизвести видео</string>
+    <string name="chat_video_unsupported_format">Это устройство не поддерживает данный формат видео</string>
 </resources>
