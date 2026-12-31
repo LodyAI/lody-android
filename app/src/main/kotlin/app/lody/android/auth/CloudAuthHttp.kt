@@ -93,7 +93,7 @@ internal class CloudAuthHttp(
             val user = JSONObject(session).getJSONObject("user")
             Account(
                 user.text("id"),
-                user.optString("name").ifBlank { unnamedAccount() },
+                user.optString("name").takeUnless { it == "null" }.orEmpty().ifBlank { unnamedAccount() },
                 organizations(workspaces),
                 httpsImage(user.optString("image")),
                 user.optString("email").takeUnless { it == "null" }.orEmpty(),

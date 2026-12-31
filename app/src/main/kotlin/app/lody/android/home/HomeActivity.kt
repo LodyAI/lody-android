@@ -767,7 +767,9 @@ class HomeActivity : ComponentActivity() {
                     } else if (account.verified && user.hasNoWorkspace && activeE2eeFlow == null && pendingInvite == null && pendingPairing == null) {
                         // An encrypted invite or pairing brings its own workspace, so it goes first.
                         FirstRunWorkspaceScreen(
-                            email = user.email, accountName = user.name,
+                            email = user.email,
+                            // The label shown for an account without a name is not one to build on.
+                            accountName = user.name.takeUnless { it == stringResource(R.string.auth_unnamed_account) }.orEmpty(),
                             onCreate = {
                                 try {
                                     settingsDeps.workspace?.createWorkspace(user.id, it)
