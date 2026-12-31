@@ -321,6 +321,9 @@ unavailable targets. A separate View full reply action opens the complete saved
 Markdown in a scrollable, selectable bottom sheet, even when its target is gone.
 Reply text stays separate from failure detail; upstream truncation is identified
 in both the preview and sheet. Lists over five entries can expand.
+For a completed Codex plan, **Execute** sends the localized instruction through
+the chat Outbox with Plan mode turned off. A failed attempt can retry the same
+message. While delivery is uncertain, **Continue discussing** stays available.
 Agent Role and schedule proposals in system entries (`ProposalEvents`) render as
 `ProposalCards` after the entry's receipts: the proposed fields, then Dismiss and
 Save / Create through the `decideProposal` bridge command. Only the requesting member

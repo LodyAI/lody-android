@@ -4,22 +4,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.lody.android.runtime.CreationCapability
-import app.lody.android.runtime.RoleSend
-import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
-import app.lody.android.runtime.SendTextRequest
 import app.lody.android.runtime.SessionMessage
 import app.lody.android.runtime.TurnItem
-import app.lody.android.runtime.TurnRunConfig
-import java.util.UUID
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
-internal data class CodexPlanTarget(
+data class CodexPlanTarget(
     val entryId: String,
     val itemId: String,
     val turnId: String = "",
-)
+) {
+    internal fun matches(other: CodexPlanTarget?): Boolean =
+        other != null && entryId == other.entryId &&
+            if (turnId.isNotEmpty() && other.turnId.isNotEmpty()) turnId == other.turnId else itemId == other.itemId
+}
 
 internal object CodexPlanDecisionExtractor {
     /**
@@ -50,12 +47,6 @@ internal object CodexPlanDecisionExtractor {
     }
 }
 
-internal data class CodexPlanDecisionAttempt(
-    val target: CodexPlanTarget,
-    val sendId: String = "",
-    val phase: String,
-)
-
 data class CodexPlanDecisionUiState(
     val entryId: String,
     val itemId: String,
@@ -66,82 +57,6 @@ data class CodexPlanDecisionUiState(
     /** Continue discussing stays available outside pending, including an unconfirmed (`unknown`) outcome. */
     val discussEnabled: Boolean = enabled,
 )
-
-/**
- * Pure decision state machine for Codex idle `proposed_plan` execution / discussion,
- * aligned with iOS `SessionDecision` (`Kind.plan`).
- */
-internal data class CodexPlanDecisionState(
-    val attempt: CodexPlanDecisionAttempt? = null,
-) {
-    val pending: Boolean get() = attempt?.phase == "pending"
-
-    fun isSame(target: CodexPlanTarget): Boolean {
-        val current = attempt ?: return false
-        if (current.target.entryId != target.entryId) return false
-        return if (current.target.turnId.isNotEmpty() && target.turnId.isNotEmpty()) {
-            current.target.turnId == target.turnId
-        } else {
-            current.target.itemId == target.itemId
-        }
-    }
-
-    fun beginExecute(target: CodexPlanTarget?, enabled: Boolean, sendId: String): CodexPlanDecisionState? {
-        if (target == null || !enabled || pending || sendId.isEmpty()) return null
-        if (isSame(target) && attempt?.phase != "failed") return null
-        return copy(attempt = CodexPlanDecisionAttempt(target = target, sendId = sendId, phase = "pending"))
-    }
-
-    fun finishExecute(sendId: String, resultState: String?): CodexPlanDecisionState {
-        val current = attempt ?: return this
-        if (current.sendId != sendId) return this
-        val phase = when (resultState) {
-            "not_sent" -> "failed"
-            "accepted", "uploaded", "queued" -> "accepted"
-            else -> "unknown"
-        }
-        return copy(attempt = current.copy(phase = phase))
-    }
-
-    fun dismiss(target: CodexPlanTarget?, enabled: Boolean): CodexPlanDecisionState {
-        if (pending) return this
-        val current = attempt
-        // An unconfirmed send has no live decision to execute but still needs a way out: dismiss
-        // the retained attempt even when the plan target is gone or sending is disabled.
-        if (current?.phase == "unknown") {
-            return copy(attempt = current.copy(phase = "dismissed"))
-        }
-        if (target == null || !enabled) return this
-        if (isSame(target) && current?.phase != "failed") return this
-        return copy(attempt = CodexPlanDecisionAttempt(target = target, phase = "dismissed"))
-    }
-
-    fun uiState(
-        target: CodexPlanTarget?,
-        enabled: Boolean,
-        answeredTurnIds: Set<String> = emptySet(),
-    ): CodexPlanDecisionUiState? {
-        val replied = attempt?.sendId?.takeIf { it.isNotEmpty() }?.let { it in answeredTurnIds } ?: false
-        val selected = if (pending || (target == null && attempt?.phase == "unknown" && !replied)) {
-            attempt?.target
-        } else {
-            target
-        } ?: return null
-        val same = isSame(selected)
-        val phase = if (same) attempt?.phase.orEmpty() else ""
-        if (phase == "accepted" || phase == "dismissed") return null
-        if (!enabled && !same) return null
-        return CodexPlanDecisionUiState(
-            entryId = selected.entryId,
-            itemId = selected.itemId,
-            turnId = selected.turnId,
-            pending = pending,
-            enabled = enabled && !(same && phase != "failed") && !pending,
-            phase = phase,
-            discussEnabled = !pending,
-        )
-    }
-}
 
 /**
  * Builds the `configOptionValues` overrides to switch Codex out of Plan mode when executing a
@@ -183,7 +98,7 @@ internal class ChatDecisionHolders(scope: RuntimeScope) {
     var permissionGate by mutableStateOf(SessionPermissionGate(scopeKey = scope))
     var failedAnswer by mutableStateOf<FailedPermissionAnswer?>(null)
     var codexPlanTarget by mutableStateOf<CodexPlanTarget?>(null)
-    var codexPlanState by mutableStateOf(CodexPlanDecisionState())
+    var dismissedPlan by mutableStateOf<CodexPlanTarget?>(null)
     var answeredTurnIds by mutableStateOf<Set<String>>(emptySet())
 
     fun updateFromMessages(messages: List<SessionMessage>) {
@@ -197,80 +112,44 @@ internal class ChatDecisionHolders(scope: RuntimeScope) {
 }
 
 internal fun buildCodexPlanDecisionActions(
-    coroutines: kotlinx.coroutines.CoroutineScope,
-    executePrompt: String,
-    scope: RuntimeScope,
-    sessionId: String,
     holders: ChatDecisionHolders,
     enabled: Boolean,
-    machineId: String?,
-    cliType: String?,
-    agentType: String?,
-    resume: String?,
-    agentConfigId: String?,
-    switchAgent: Boolean,
-    capability: CreationCapability?,
-    composerConfig: SessionComposerConfigState,
-    pendingOverride: TurnRunConfig?,
-    roleSend: RoleSend,
-    mcpServerIds: List<String>?,
-    onBeforeSend: () -> Unit,
-    sendTurn: suspend (RuntimeScope, SendTextRequest) -> RuntimeResult.Sent,
-    onSubmitted: () -> Unit,
+    records: List<SessionOutbox.Record>,
+    submit: (CodexPlanTarget) -> Unit,
+    retry: (String) -> Unit,
 ): CodexPlanDecisionActions {
     val target = holders.codexPlanTarget
-    val state = holders.codexPlanState
-    val answeredTurnIds = holders.answeredTurnIds
-    val uiState = state.uiState(target, enabled, answeredTurnIds)
+    val row = records.lastOrNull { it.plan != null && (target == null || target.matches(it.plan)) }
+    // The Outbox owns execution. Only dismissing a decision belongs to the screen.
+    val selected = target ?: row?.plan
+    val phase = when (row?.delivery(sessionLive = true)) {
+        null -> "".takeIf { enabled }
+        Delivery.Waiting, Delivery.Sending -> "pending"
+        Delivery.Failed -> "failed".takeIf { target != null }
+        Delivery.Unknown -> "unknown".takeUnless { row.phase == "uploaded" || row.turnId in holders.answeredTurnIds }
+        Delivery.Sent, Delivery.Queued, Delivery.Seen -> null
+    }
+    val state = if (selected == null || phase == null || selected.matches(holders.dismissedPlan)) null
+    else CodexPlanDecisionUiState(
+        entryId = selected.entryId,
+        itemId = selected.itemId,
+        turnId = selected.turnId,
+        pending = phase == "pending",
+        enabled = enabled && (phase.isEmpty() || phase == "failed"),
+        phase = phase,
+        discussEnabled = phase != "pending",
+    )
     return CodexPlanDecisionActions(
-        state = uiState,
+        state = state,
         onExecute = {
-            if (target != null && machineId != null && cliType != null && agentType != null) {
-                val sendId = UUID.randomUUID().toString()
-                val next = state.beginExecute(target, enabled, sendId)
-                if (next != null) {
-                    holders.codexPlanState = next
-                    val baseConfig = composerConfig.buildSendConfig(pendingOverride, capability)
-                    val sendConfig = baseConfig.copy(
-                        configOptionValues = disablePlanModeConfig(capability, baseConfig.configOptionValues),
-                    )
-                    onBeforeSend()
-                    coroutines.launch {
-                        val resultState = try {
-                            sendTurn(
-                                scope,
-                                SendTextRequest(
-                                    sessionId = sessionId,
-                                    turnId = sendId,
-                                    text = executePrompt,
-                                    machineId = machineId,
-                                    cliType = cliType,
-                                    agentType = agentType,
-                                    resume = resume,
-                                    queue = false,
-                                    runConfig = sendConfig,
-                                    role = roleSend,
-                                    agentConfigId = agentConfigId,
-                                    switchAgent = switchAgent,
-                                    guide = false,
-                                    mcpServerIds = mcpServerIds,
-                                ),
-                            ).state
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            null
-                        }
-                        holders.codexPlanState = next.finishExecute(sendId, resultState)
-                        if (resultState in setOf("accepted", "uploaded", "queued")) {
-                            onSubmitted()
-                        }
-                    }
-                }
+            if (target != null && state?.enabled == true && target.matches(holders.codexPlanTarget) &&
+                !target.matches(holders.dismissedPlan)
+            ) {
+                if (row == null) submit(target) else retry(row.turnId)
             }
         },
         onDiscuss = {
-            holders.codexPlanState = state.dismiss(target, enabled)
+            if (state?.discussEnabled == true) holders.dismissedPlan = selected
         },
     )
 }

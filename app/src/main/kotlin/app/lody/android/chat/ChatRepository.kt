@@ -474,10 +474,6 @@ class ChatRepository(
         (it.execute(RuntimeCommand.RespondPermission(sessionId, entryId, itemId, requestId, optionId, answers)) as RuntimeResult.PermissionAnswered).state
     }
 
-    /** Sends one text turn on the scope's lease. Never retried: an uncertain write is `unknown`. */
-    suspend fun send(scope: RuntimeScope, request: SendTextRequest): RuntimeResult.Sent =
-        owner.use(scope) { it.execute(RuntimeCommand.SendText(request)) as RuntimeResult.Sent }
-
     /**
      * Observes one conversation over the app's workspace lease and owns all foreground reconnection:
      * lease recovery via [recoverConnection], `WatchSession` startup/backoff retries, and in-place

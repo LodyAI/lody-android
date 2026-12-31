@@ -1165,7 +1165,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 val empty = prompt.isEmpty() && attachments.isEmpty() && quotes.isEmpty()
                 if (!empty) return
                 val rec = failure.record
-                if (rec.versioned || rec.attachmentBlocks.isNotEmpty()) return
+                if (rec.plan != null || rec.versioned || rec.attachmentBlocks.isNotEmpty()) return
                 // Only transfer a complete, editable draft. A restored picker grant may have expired.
                 val restorable = if (rec.files.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
                     rec.files.filter { file -> SessionAttachmentUploads.readable(appContext.contentResolver, file.uri) }
@@ -1218,6 +1218,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         files: List<PendingAttachment>,
         cards: List<MessageQuoteCard>,
         draftStillEditable: () -> Boolean = { false },
+        plan: CodexPlanTarget? = null,
         onAccepted: () -> Unit = {},
     ) {
         if (!canSend || (text.isEmpty() && files.isEmpty() && cards.isEmpty()) || session == null) return
@@ -1270,7 +1271,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         val shown = files.map { it.preview() }
         val destination = turnSession ?: return
         cloudRepo?.ensureAwakeForExplicitAction(scope, session.machineId)
-        val sendConfig = composerConfig.buildSendConfig(pendingOverride, capability)
+        val sendConfig = composerConfig.buildSendConfig(pendingOverride, capability, executePlan = plan != null)
         val submittedConfig = composerConfig
         application.sessionOutbox.submit(
             SessionOutbox.Record(
@@ -1294,14 +1295,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 agentConfigId = destination.agentConfigId,
                 mcpServerIds = sendMcpServerIds,
                 persist = persistDraft,
-                guide = foreground.guideTarget != null,
-                steerTarget = foreground.guideTarget,
-                queuedAtSubmit = foreground.enqueueAtSubmit,
+                plan = plan,
+                guide = plan == null && foreground.guideTarget != null,
+                steerTarget = foreground.guideTarget.takeIf { plan == null },
+                queuedAtSubmit = plan == null && foreground.enqueueAtSubmit,
             ),
             draftStillEditable = draftStillEditable,
         ) {
             if (!coroutines.isActive || displayedChat != (scope to id)) return@submit
-            promptSuggestion?.let { answered ->
+            if (plan == null) promptSuggestion?.let { answered ->
                 application.promptSuggestions.markAnswered(scope, session.machineId, id, answered)
             }
             if (composerConfig === submittedConfig) composerConfig = submittedConfig.onSubmitted()
@@ -1345,28 +1347,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     val codexPlanExecutePrompt = stringResource(R.string.chat_proposed_plan_execute_prompt)
     val codexPlanDecisionActions = buildCodexPlanDecisionActions(
-        coroutines = coroutines,
-        executePrompt = codexPlanExecutePrompt,
-        scope = scope,
-        sessionId = id,
         holders = decisionHolders,
         enabled = canSend && status == "live" && !running &&
             session?.agentType == "codex" && session.status == "idle" &&
             !isDraftTab && !context.readOnly && retriedFailure == null,
-        machineId = session?.machineId,
-        cliType = turnSession?.cliType,
-        agentType = turnSession?.agentType,
-        resume = turnSession?.resume,
-        agentConfigId = turnSession?.agentConfigId,
-        switchAgent = switchTarget != null,
-        capability = capability,
-        composerConfig = composerConfig,
-        pendingOverride = pendingOverride,
-        roleSend = SessionRoles.send(roles != null, activeRole, composerConfig.pickedRole, durableRole),
-        mcpServerIds = sendMcpServerIds,
-        onBeforeSend = { cloudRepo?.ensureAwakeForExplicitAction(scope, session?.machineId) },
-        sendTurn = { s, req -> repository.send(s, req) },
-        onSubmitted = { composerConfig = composerConfig.onSubmitted() },
+        records = outboxRecords,
+        submit = { plan -> sendText(codexPlanExecutePrompt, emptyList(), emptyList(), plan = plan) },
+        retry = { turnId -> application.sessionOutbox.retry(scope, id, turnId) },
     )
     // Native has no schedule subscription: edit proposals read their schedule again on return.
     var proposalReads by remember(scope, id) { mutableIntStateOf(0) }

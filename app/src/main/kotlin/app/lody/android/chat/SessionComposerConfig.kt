@@ -329,7 +329,13 @@ internal data class SessionComposerConfigState(
     fun buildSendConfig(
         pendingOverride: TurnRunConfig?,
         capability: CreationCapability?,
-    ): TurnRunConfig = SessionComposerConfig.buildSendConfig(edits, pendingOverride, capability)
+        executePlan: Boolean = false,
+    ): TurnRunConfig {
+        val config = SessionComposerConfig.buildSendConfig(edits, pendingOverride, capability)
+        return if (executePlan) config.copy(
+            configOptionValues = disablePlanModeConfig(capability, config.configOptionValues),
+        ) else config
+    }
 }
 
 /** Fully resolved conversation composer run-config state for both the chip and RunConfigSheet. */

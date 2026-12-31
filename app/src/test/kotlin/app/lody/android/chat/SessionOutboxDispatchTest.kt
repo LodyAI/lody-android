@@ -5,6 +5,8 @@ import app.lody.android.auth.Workspace
 import app.lody.android.catalog.CatalogState
 import app.lody.android.catalog.ConnectionPhase
 import app.lody.android.home.AppPreferences
+import app.lody.android.runtime.CreationCapability
+import app.lody.android.runtime.CreationConfigOption
 import app.lody.android.runtime.MessageAttachment
 import app.lody.android.runtime.MessageQuoteCard
 import app.lody.android.runtime.QueuedAttachment
@@ -14,6 +16,7 @@ import app.lody.android.runtime.RoleSend
 import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
 import app.lody.android.runtime.SendTextRequest
+import app.lody.android.runtime.TurnRunConfig
 import app.lody.android.runtime.sendResult
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -75,6 +78,132 @@ class SessionOutboxDispatchTest {
             agentConfigId = null,
             persist = true,
         )
+    }
+
+    private fun codexPlanCapability() = CreationCapability(
+        machineId = "machine-1",
+        cliType = "builtin",
+        agentType = "codex",
+        models = emptyList(),
+        modes = emptyList(),
+        efforts = emptyMap(),
+        switches = listOf(
+            CreationConfigOption(
+                id = "collaboration_mode",
+                category = "collaboration_mode",
+                type = "select",
+                currentValue = "plan",
+                options = listOf("default", "plan"),
+                name = "Mode",
+            ),
+        ),
+    )
+
+    @Test
+    fun executePlanReachesTheOwnerAfterPreparation() = runTest {
+        val target = CodexPlanTarget("a-1", "p-1", "turn-1")
+        val command = """{"sessionId":"s1","machineId":"m1","userId":"account","workspaceId":"workspace","operationId":"dispatch:execute","command":{"action":"dispatch","inputId":"execute","historyBackend":"loro","body":{"task":"Execute the plan","acpSessionConfig":{"prompt":"Execute the plan"}}}}"""
+        val config = SessionComposerConfigState().buildSendConfig(
+            TurnRunConfig(configOptionValues = mapOf("collaboration_mode" to "plan")), codexPlanCapability(), executePlan = true,
+        )
+        val draft = attachmentRecord("execute").copy(
+            plan = target, text = "Execute the plan", shownText = "Execute the plan", files = emptyList(), previews = emptyList(),
+            agentType = "codex", resume = "resume-1", agentConfigId = "agent-config-1", switchAgent = true,
+            queuedAtSubmit = false, runConfig = config, role = RoleSend.Role("role-1"), mcpServerIds = listOf("mcp-1"),
+        )
+        for (outcome in listOf("accepted", "uploaded", "queued", "not_sent", "unknown")) {
+            val store = MemoryStorage()
+            val result = CompletableDeferred<String>()
+            val submitted = mutableListOf<SendTextRequest>()
+            val holders = ChatDecisionHolders(testScope).apply { codexPlanTarget = target }
+            fun open() = SessionOutbox(
+                store, CoroutineScope(UnconfinedTestDispatcher(testScheduler)), MutableStateFlow(CatalogState()),
+                turnQuota = { _, _ -> null }, upload = { _, _, _ -> error("no files") },
+                send = { scope, request ->
+                    assertEquals(testScope, scope)
+                    if (outcome == "queued") {
+                        submitted += request
+                        RuntimeResult.Sent(result.await())
+                    } else if (request.ownedRequest == null) {
+                        RuntimeResult.Sent("prepared", ownedRequest = command, revisionId = savedRevision)
+                    } else {
+                        val saved = JSONObject(store.readAll().values.single()).getJSONObject("input")
+                        assertEquals(command, saved.getString("ownedRequest"))
+                        assertEquals(command, request.ownedRequest)
+                        assertEquals(savedRevision, request.ownedRevision)
+                        submitted += request
+                        RuntimeResult.Sent(result.await())
+                    }
+                },
+            )
+            val outbox = open()
+            outbox.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+            fun actions() = buildCodexPlanDecisionActions(
+                holders, true, outbox.state.value.values.toList(),
+                submit = { plan -> assertTrue(outbox.submit(draft.copy(plan = plan))) },
+                retry = { id -> outbox.retry(testScope, "s1", id) },
+            )
+            actions().onExecute()
+            assertFalse(outbox.submit(draft.copy(turnId = "second-tap")))
+            val pending = actions()
+            assertTrue(pending.state!!.pending)
+            assertFalse(pending.state.enabled)
+            assertFalse(pending.state.discussEnabled)
+            pending.onDiscuss()
+            assertNull(holders.dismissedPlan)
+            val request = submitted.single()
+            assertEquals("s1", request.sessionId)
+            assertEquals("execute", request.turnId)
+            assertEquals("Execute the plan", request.text)
+            assertEquals("m1", request.machineId)
+            assertEquals("builtin", request.cliType)
+            assertEquals("codex", request.agentType)
+            assertEquals("resume-1", request.resume)
+            assertEquals("agent-config-1", request.agentConfigId)
+            assertTrue(request.switchAgent)
+            assertFalse(request.queue)
+            assertFalse(request.guide)
+            assertEquals(RoleSend.Role("role-1"), request.role)
+            assertEquals(listOf("mcp-1"), request.mcpServerIds)
+            assertEquals("default", request.runConfig.configOptionValues["collaboration_mode"])
+            result.complete(outcome)
+            val row = outbox.record(testScope, "s1")!!
+            when (outcome) {
+                "not_sent" -> {
+                    assertEquals("failed", actions().state?.phase)
+                    assertTrue(actions().state!!.enabled)
+                    assertTrue(actions().state!!.discussEnabled)
+                    actions().onExecute()
+                    assertEquals(listOf(request, request), submitted)
+                    assertEquals("execute", outbox.state.value.values.single().turnId)
+                }
+                "unknown" -> {
+                    val restored = open().record(testScope, "s1")!!
+                    assertEquals(target, restored.plan)
+                    assertEquals(row.ownedRequest, restored.ownedRequest)
+                    val reopened = ChatDecisionHolders(testScope).apply { codexPlanTarget = target }
+                    fun decision() = buildCodexPlanDecisionActions(
+                        reopened, reopened.codexPlanTarget != null, listOf(restored),
+                        submit = { error("already submitted") }, retry = { error("unconfirmed") },
+                    )
+                    assertEquals("unknown", decision().state?.phase)
+                    assertFalse(decision().state!!.enabled)
+                    decision().onExecute()
+                    reopened.codexPlanTarget = null
+                    assertTrue(decision().state!!.discussEnabled)
+                    reopened.answeredTurnIds = setOf("another-input")
+                    assertEquals("unknown", decision().state?.phase)
+                    reopened.answeredTurnIds = setOf("execute")
+                    assertNull(decision().state)
+                    reopened.answeredTurnIds = emptySet()
+                    decision().onDiscuss()
+                    assertNull(decision().state)
+                    reopened.codexPlanTarget = target.copy(turnId = "next-turn")
+                    assertTrue(decision().state!!.enabled)
+                }
+                else -> assertNull(actions().state)
+            }
+        }
     }
 
     private val sourceRevision = "qr1:" + "a".repeat(64)

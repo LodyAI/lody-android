@@ -225,6 +225,7 @@ class SessionOutbox internal constructor(
         val inputResult: String? = null,
         val source: QueueSource? = null,
         val edit: QueueEdit? = null,
+        val plan: CodexPlanTarget? = null,
     ) {
         val versioned: Boolean
             get() = ownedRequest != null || inputRevision != null || source != null || edit != null
@@ -397,7 +398,8 @@ class SessionOutbox internal constructor(
         val base = key(record.scope, record.sessionId)
         val records = mutable.value.filterValues { it.belongsTo(record.scope, record.sessionId) }
         if (records.any { (k, previous) ->
-            previous.turnId == record.turnId || previous.blocksInput || (k in inflight && k !in reconcilingKeys)
+            previous.turnId == record.turnId || record.plan?.matches(previous.plan) == true ||
+                previous.blocksInput || (k in inflight && k !in reconcilingKeys)
         }) return false
         // Reserve the session-only slot for older writers, including after a rollback.
         val k = base + "\u0000" + record.turnId
@@ -1494,6 +1496,9 @@ class SessionOutbox internal constructor(
         if (record.guide) put("guide", true)
         put("steerTarget", record.steerTarget)
         put("queuedAtSubmit", record.queuedAtSubmit)
+        record.plan?.let { plan ->
+            put("plan", JSONObject().put("entryId", plan.entryId).put("itemId", plan.itemId).put("turnId", plan.turnId))
+        }
         put("ownedRequest", record.ownedRequest)
         put("inputRevision", record.inputRevision)
         put("inputResult", record.inputResult)
@@ -1659,6 +1664,9 @@ class SessionOutbox internal constructor(
             guide = json.optBoolean("guide", false),
             steerTarget = json.opt("steerTarget") as? String,
             queuedAtSubmit = json.opt("queuedAtSubmit") as? Boolean,
+            plan = json.optJSONObject("plan")?.let {
+                CodexPlanTarget(it.getString("entryId"), it.getString("itemId"), it.optString("turnId"))
+            },
             ownedRequest = if (json.has("ownedRequest")) json.opt("ownedRequest") as? String ?: "" else null,
             inputRevision = if (json.has("inputRevision")) json.opt("inputRevision") as? String ?: "" else null,
             inputResult = json.opt("inputResult") as? String,

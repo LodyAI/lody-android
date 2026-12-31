@@ -1090,8 +1090,15 @@ class PermissionAndPlanProposalDeviceTest {
         )
         val target = CodexPlanDecisionExtractor.latestCompleted(listOf(assistant("a-1", completed)))
         assertEquals(CodexPlanTarget("a-1", "p-1", "turn-1"), target)
-        assertNull("Non-idle (disabled) offers no decision", CodexPlanDecisionState().uiState(target, enabled = false))
-        assertNull("No target offers no decision", CodexPlanDecisionState().uiState(null, enabled = true))
+        val holders = ChatDecisionHolders(scope)
+        fun actions(enabled: Boolean) = buildCodexPlanDecisionActions(
+            holders, enabled, emptyList(), submit = { error("unavailable") }, retry = { error("no failed input") },
+        )
+        holders.codexPlanTarget = target
+        assertNull("Non-idle (disabled) offers no decision", actions(false).state)
+        holders.codexPlanTarget = null
+        val history = actions(true)
+        assertNull("No target offers no decision", history.state)
 
         ActivityScenario.launch(CreateSessionProbeActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
@@ -1100,11 +1107,7 @@ class PermissionAndPlanProposalDeviceTest {
                         ChatTranscript(
                             listOf(codexPlanEntry()),
                             Modifier.fillMaxSize(),
-                            codexPlanDecision = CodexPlanDecisionActions(
-                                state = CodexPlanDecisionState().uiState(target = null, enabled = true),
-                                onExecute = {},
-                                onDiscuss = {},
-                            ),
+                            codexPlanDecision = history,
                         )
                     }
                 }
