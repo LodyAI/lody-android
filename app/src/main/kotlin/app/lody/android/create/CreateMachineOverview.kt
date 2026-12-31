@@ -120,8 +120,9 @@ internal data class CreateMachineOverviewState(
     val metrics: List<MachineTelemetryMetric>,
     val agentQuotas: List<MachineAgentQuotaItem>,
 ) {
+    /** Status alone is not worth a card: the computer line below already shows the same icon. */
     val isEmpty: Boolean
-        get() = metrics.isEmpty() && agentQuotas.isEmpty() && osLabel == null && status == MachineOverviewStatus.UNKNOWN
+        get() = metrics.isEmpty() && agentQuotas.isEmpty() && osLabel == null
 
     val minimumHeightDp: Dp
         get() = when {
@@ -521,7 +522,7 @@ private fun DeviceTelemetryCluster(overview: CreateMachineOverviewState) {
                 }
             }
         }
-    } else {
+    } else if (overview.osLabel != null) {
         Row(
             modifier = Modifier
                 .clip(CircleShape)
@@ -540,13 +541,11 @@ private fun DeviceTelemetryCluster(overview: CreateMachineOverviewState) {
                 )
                 MachineStatusDot(overview.status, size = 7.dp, modifier = Modifier.offset(x = 3.dp, y = 2.dp))
             }
-            overview.osLabel?.let { os ->
-                Text(
-                    text = os,
-                    style = LodyTheme.typography.caption.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                    color = colors.textSecondary,
-                )
-            }
+            Text(
+                text = overview.osLabel,
+                style = LodyTheme.typography.caption.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                color = colors.textSecondary,
+            )
         }
     }
 }

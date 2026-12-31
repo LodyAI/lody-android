@@ -881,10 +881,11 @@ fun CreateSessionScreen(
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val showPrompts = starterPrompts && field.text.isEmpty() && attachments.isEmpty() && !attempted &&
                     openContext == null && maxHeight >= STARTER_PROMPTS_ROOM
-                val showOverview = openContext == null &&
+                // Starter prompts take its place on the first session.
+                val showOverview = !starterPrompts && openContext == null &&
                     !imeVisible &&
                     machineOverview != null &&
-                    maxHeight >= machineOverview.minimumHeightDp + if (showPrompts) STARTER_PROMPTS_ROOM else 168.dp
+                    maxHeight >= machineOverview.minimumHeightDp + 168.dp
                 Column(Modifier.fillMaxSize()) {
                     if (showOverview && machineOverview != null) {
                         Box(
