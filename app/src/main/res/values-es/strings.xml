@@ -2799,4 +2799,26 @@
     <string name="chat_video_open_external">Abrir externamente</string>
     <string name="chat_video_playback_failed">No se puede reproducir este vídeo</string>
     <string name="chat_video_unsupported_format">Este dispositivo no admite este formato de vídeo</string>
+    <string name="session_action_outline">Índice de la conversación</string>
+    <string name="chat_outline_title">Índice de la conversación</string>
+    <string name="chat_outline_rail_label">Índice de la conversación</string>
+    <string name="chat_outline_open_directory">Abrir índice de la conversación</string>
+    <string name="chat_outline_round_position">Turno %1$d de %2$d: %3$s</string>
+    <string name="chat_outline_badge_fraction">#%1$d / %2$d</string>
+    <string name="chat_outline_agent_tag">Agente</string>
+    <string name="chat_outline_started_by_agent">Iniciado por el agente.</string>
+    <string name="chat_outline_no_reply_yet">Aún sin respuesta.</string>
+    <string name="chat_outline_untitled_round">Turno %1$d</string>
+    <string name="chat_outline_loading_earlier">Cargando mensajes anteriores…</string>
+    <string name="chat_outline_current_round">Turno actual</string>
+    <plurals name="chat_outline_rounds_header">
+        <item quantity="one">%1$d turno</item>
+        <item quantity="many">%1$d turnos</item>
+        <item quantity="other">%1$d turnos</item>
+    </plurals>
+    <plurals name="chat_outline_loaded_only_footer">
+        <item quantity="one">Mostrando %1$d turno cargado</item>
+        <item quantity="many">Mostrando %1$d turnos cargados</item>
+        <item quantity="other">Mostrando %1$d turnos cargados</item>
+    </plurals>
 </resources>

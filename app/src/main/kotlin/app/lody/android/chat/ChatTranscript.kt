@@ -387,6 +387,10 @@ fun ChatTranscript(
     onBlankTap: (() -> Unit)? = null,
     /** Optional in-conversation full-text search controller (iOS `LodyChatView+Find`). */
     findController: ChatFindController? = null,
+    /** Optional in-conversation round outline controller (right-edge glass rail + sheet). */
+    outlineController: ConversationOutlineController? = null,
+    /** Whether the transient right-edge outline rail replaces the vertical scrollbar when active. */
+    outlineRailEnabled: Boolean = true,
 ) {
     val density = LocalDensity.current
     val freezeMarginPx = with(density) { TranscriptStreamDeferral.FREEZE_MARGIN_DP.dp.roundToPx() }
@@ -993,6 +997,95 @@ fun ChatTranscript(
         }
     }
 
+    val outlineBuilder = remember(outlineController) { ConversationOutlineBuilder() }
+    LaunchedEffect(outlineController, displayedEntries) {
+        if (outlineController == null) return@LaunchedEffect
+        outlineController.updateEntries(outlineBuilder.build(displayedEntries))
+    }
+    LaunchedEffect(state, outlineController, displayedEntries) {
+        if (outlineController == null) return@LaunchedEffect
+        snapshotFlow {
+            val currentEntries = outlineController.entries
+            if (currentEntries.isEmpty()) return@snapshotFlow -1
+            val layout = state.layoutInfo
+            val visibleHeight = layout.viewportEndOffset - layout.afterContentPadding
+            if (visibleHeight <= 0 || layout.totalItemsCount <= 0) return@snapshotFlow -1
+            val anchors = ArrayList<ConversationOutlineAnchor>(currentEntries.size)
+            for (i in currentEntries.indices) {
+                val rowIdx = keys.indexOfEntryStart(currentEntries[i].entryId)
+                if (rowIdx >= 0) anchors += ConversationOutlineAnchor(i, rowIdx)
+            }
+            if (anchors.isEmpty()) return@snapshotFlow -1
+            val visibleRows = layout.visibleItemsInfo.map {
+                OutlineVisibleRow(index = it.index, offsetPx = it.offset, sizePx = it.size)
+            }
+            val distFromBottom = BottomAnchoredTranscriptGeometry.distanceFromBottomPx(
+                canScrollBackward = state.canScrollBackward,
+                totalItemsCount = layout.totalItemsCount,
+                firstVisibleItemIndex = state.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = state.firstVisibleItemScrollOffset,
+                tailItemOffset = layout.visibleItemsInfo.firstOrNull { it.index == 0 }?.offset,
+                endAnchorHeightPx = endAnchorHeightPx,
+            )
+            val isAtBottom = !state.canScrollBackward || distFromBottom <= 2f
+            ConversationOutline.resolveActiveIndex(
+                anchors = anchors,
+                visibleRows = visibleRows,
+                visibleHeightPx = visibleHeight,
+                isAtBottom = isAtBottom,
+            )
+        }.distinctUntilChanged().collect { active ->
+            outlineController.updateActiveIndex(active)
+        }
+    }
+    val outlineJumpSerial = outlineController?.jumpSerial ?: 0
+    LaunchedEffect(state, outlineController, outlineJumpSerial) {
+        if (outlineController == null || outlineJumpSerial == 0) return@LaunchedEffect
+        val targetEntryId = outlineController.jumpTargetEntryId ?: return@LaunchedEffect
+        unreadAnchor.cancel()
+        anchorRestorer.clear()
+        followState.handle(TranscriptFollowState.Event.Pause)
+        following = followState.follows
+        var index = keys.indexOfEntryStart(targetEntryId)
+        if (index < 0) {
+            withFrameNanos { }
+            index = keys.indexOfEntryStart(targetEntryId)
+        }
+        if (index >= 0) {
+            if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+                state.scrollToItem(index, 0)
+            }
+            var layout = state.layoutInfo
+            var row = layout.visibleItemsInfo.firstOrNull { it.index == index }
+            if (row == null || layout.viewportEndOffset <= layout.afterContentPadding) {
+                withFrameNanos { }
+                layout = state.layoutInfo
+                row = layout.visibleItemsInfo.firstOrNull { it.index == index }
+            }
+            if (row != null && layout.viewportEndOffset > layout.afterContentPadding) {
+                val visibleHeight = layout.viewportEndOffset - layout.afterContentPadding
+                val delta = BottomAnchoredTranscriptGeometry.alignTopScrollDeltaPx(
+                    rowOffsetPx = row.offset,
+                    rowSizePx = row.size,
+                    visibleHeightPx = visibleHeight,
+                )
+                if (abs(delta) > 1f) state.scrollBy(delta)
+            }
+            val distFromBottom = BottomAnchoredTranscriptGeometry.distanceFromBottomPx(
+                canScrollBackward = state.canScrollBackward,
+                totalItemsCount = state.layoutInfo.totalItemsCount,
+                firstVisibleItemIndex = state.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = state.firstVisibleItemScrollOffset,
+                tailItemOffset = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }?.offset,
+                endAnchorHeightPx = endAnchorHeightPx,
+            )
+            if (distFromBottom <= 1f) {
+                followState.handle(TranscriptFollowState.Event.ScrollEnded(distFromBottom))
+                following = followState.follows
+            }
+        }
+    }
+
     // Hoist Markdown theme/component locals ONCE above the LazyColumn so individual Markdown
     // blocks never allocate styles or CompositionLocalProviders during fast scrolling.
     val primaryMarkdown = rememberLodyMarkdownStyleBundle(secondary = false)
@@ -1020,11 +1113,13 @@ fun ChatTranscript(
         LocalFindActiveMatchBounds provides findActiveMatchBounds,
     ) {
         ProvideLodyMarkdownLocals(primaryMarkdown) {
+            val hideScrollbarForOutline = outlineRailEnabled && outlineController?.available == true
             LazyColumn(
                 modifier = (if (onBlankTap != null) modifier.dismissesKeyboardOnTap(onBlankTap, tapExclusion) else modifier).lodyVerticalScrollbar(
                     state,
                     topPadding = contentPadding.calculateTopPadding(),
                     bottomPadding = contentPadding.calculateBottomPadding(),
+                    enabled = !hideScrollbarForOutline,
                 ),
                 state = state,
                 contentPadding = contentPadding,
@@ -1110,6 +1205,7 @@ private class PrependGate {
 private class KeyOrder {
     private val keys = ArrayList<Any>()
     private var index = HashMap<Any, Int>()
+    private var entryFirstKey = HashMap<String, Any>()
     private var deferrableEntry = HashMap<Any, String>()
     /** Rows whose permission request waits on the reader, in list order. */
     val pending = ArrayList<Any>()
@@ -1120,12 +1216,17 @@ private class KeyOrder {
     fun reset() {
         keys.clear()
         index = HashMap()
+        entryFirstKey = HashMap()
         deferrableEntry = HashMap()
         pending.clear()
     }
 
     fun finishBuild() {
         generation++
+    }
+
+    fun recordEntryFirstKey(entryId: String, key: Any) {
+        entryFirstKey.putIfAbsent(entryId, key)
     }
 
     /** Returns true if [key] is unique (or null) and was recorded; false if already present. */
@@ -1140,6 +1241,7 @@ private class KeyOrder {
     }
 
     fun indexOf(key: Any): Int = index[key] ?: -1
+    fun indexOfEntryStart(entryId: String): Int = entryFirstKey[entryId]?.let { index[it] } ?: (index[entryId] ?: -1)
     fun deferrableEntryOf(key: Any): String? = deferrableEntry[key]
 }
 
@@ -1157,11 +1259,13 @@ private class BufferedRow(
  */
 private class KeyRecorder(private val scope: LazyListScope, private val keys: KeyOrder) : LazyListScope by scope {
     var activeStreamingEntryId: String? = null
+    var currentEntryId: String? = null
     private val seenKeys = HashSet<Any>()
     private val buffered = ArrayList<BufferedRow>()
 
     override fun item(key: Any?, contentType: Any?, content: @Composable LazyItemScope.() -> Unit) {
         if (key != null && !seenKeys.add(key)) return
+        if (key != null) currentEntryId?.let { keys.recordEntryFirstKey(it, key) }
         val deferrableId = activeStreamingEntryId?.takeIf {
             val type = contentType as? String
             type != null && type.startsWith("md-")
@@ -1221,6 +1325,7 @@ private fun KeyRecorder.transcriptRows(
     onQuoteClick: (String, String) -> Unit = { _, _ -> },
 ) {
         entries.forEach { entry ->
+            currentEntryId = entry.id
             activeStreamingEntryId = (entry as? ChatEntry.Assistant)?.takeIf { it.working }?.id
             val rowScope: LazyListScope = if (shareSelection != null) {
                 val selectable = entry.id in shareSelection.selectableIds
@@ -1307,6 +1412,7 @@ private fun KeyRecorder.transcriptRows(
                 }
             }
             activeStreamingEntryId = null
+            currentEntryId = null
         }
 }
 

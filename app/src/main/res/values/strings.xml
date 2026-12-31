@@ -2783,4 +2783,24 @@
     <string name="chat_video_open_external">Open externally</string>
     <string name="chat_video_playback_failed">Can’t play this video</string>
     <string name="chat_video_unsupported_format">This device does not support this video format</string>
+    <string name="session_action_outline">Conversation outline</string>
+    <string name="chat_outline_title">Conversation outline</string>
+    <string name="chat_outline_rail_label">Conversation outline</string>
+    <string name="chat_outline_open_directory">Open conversation outline</string>
+    <string name="chat_outline_round_position">Round %1$d of %2$d: %3$s</string>
+    <string name="chat_outline_badge_fraction">#%1$d / %2$d</string>
+    <string name="chat_outline_agent_tag">Agent</string>
+    <string name="chat_outline_started_by_agent">Started by the agent.</string>
+    <string name="chat_outline_no_reply_yet">No reply yet.</string>
+    <string name="chat_outline_untitled_round">Round %1$d</string>
+    <string name="chat_outline_loading_earlier">Loading earlier messages…</string>
+    <string name="chat_outline_current_round">Current round</string>
+    <plurals name="chat_outline_rounds_header">
+        <item quantity="one">%1$d round</item>
+        <item quantity="other">%1$d rounds</item>
+    </plurals>
+    <plurals name="chat_outline_loaded_only_footer">
+        <item quantity="one">Showing %1$d loaded round</item>
+        <item quantity="other">Showing %1$d loaded rounds</item>
+    </plurals>
 </resources>

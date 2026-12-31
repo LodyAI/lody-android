@@ -166,6 +166,8 @@ internal data class MoreActions(
     val archived: Boolean = false,
     val onWorkspaceChanges: (() -> Unit)? = null,
     val onFind: (() -> Unit)? = null,
+    val onOutline: (() -> Unit)? = null,
+    val outlineAvailable: () -> Boolean = { false },
     val onRename: (() -> Unit)? = null,
     val owners: List<OwnerChoice> = emptyList(),
     val onChangeOwner: ((String) -> Unit)? = null,
@@ -2583,10 +2585,19 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         },
     )
     val findController = remember(scope, id, initialFindQuery) { ChatFindController(initialFindQuery) }
+    val outlineController = remember(scope, id) { ConversationOutlineController() }
     var findBarHeightPx by remember(scope, id) { mutableIntStateOf(0) }
     LaunchedEffect(findController.open) { if (!findController.open) findBarHeightPx = 0 }
     LaunchedEffect(isDraftTab, context.session?.isTabClosed) {
-        if (isDraftTab || context.session?.isTabClosed == true) findController.close()
+        if (isDraftTab || context.session?.isTabClosed == true) {
+            findController.close()
+            outlineController.closeSheet()
+        }
+    }
+    val openOutline: () -> Unit = {
+        focusManager.clearFocus()
+        dismissKeyboard()
+        outlineController.openSheet()
     }
     val openFind: () -> Unit = {
         if (selectingForShare) {
@@ -2940,10 +2951,33 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 onPlainTap = dismissKeyboardOnTap,
                                 onBlankTap = dismissKeyboardOnTap,
                                 findController = findController,
+                                outlineController = outlineController,
+                                outlineRailEnabled = !selectingForShare && !findController.open && context.session?.isTabClosed != true && !isDraftTab,
                             ) }
                     }
                 }
             }
+            val outlineRailActive = !selectingForShare && !findController.open && context.session?.isTabClosed != true && !isDraftTab
+            ScopedConversationOutlineOverlay(
+                controller = outlineController,
+                listState = listState,
+                enabled = outlineRailActive,
+                topInset = top,
+                bottomInsetProvider = { with(density) { bottomDockHeightPx.toDp() } },
+                overlayCrowdedProvider = { overlayCrowded.value },
+                historyHasMore = historyHasMore,
+                historyLoading = historyLoading,
+                tabletop = tabletop,
+                onLoadEarlier = {
+                    if (!historyLoading) {
+                        coroutines.launch {
+                            try { repository.loadOlder(scope, id) }
+                            catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { }
+                        }
+                    }
+                },
+            )
             val connectionSlot = chatConnectionOverlaySlot(closedOrDraft, status, connectingShown, overflow = syncOverflow)
             val canShowScrollToLatest = context.session?.isTabClosed != true && (loadedShareEntryIds.isNotEmpty() || pendingEntries.isNotEmpty())
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
@@ -3258,6 +3292,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 archived = context.session?.archived == true,
                 onWorkspaceChanges = if (reviewable) ({ workspaceChangesScope = DiffScope.Branch }) else null,
                 onFind = if (!isDraftTab && context.session?.isTabClosed != true) openFind else null,
+                onOutline = if (!isDraftTab && context.session?.isTabClosed != true) openOutline else null,
+                outlineAvailable = { outlineController.available },
                 onRename = if (canManageMore && context.session?.archived != true) ({ renameOpen = true }) else null,
                 owners = owners,
                 onChangeOwner = if (canManageMore && context.session?.archived != true) ({ userId ->
@@ -4199,6 +4235,11 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                         text = { Text(stringResource(R.string.session_action_find)) },
                         leadingIcon = { LodyMenuIcon(LodyIcons.Search) },
                         onClick = { more = false; actions.onFind?.invoke() },
+                    )
+                    if (actions.onOutline != null && actions.outlineAvailable()) MoreMenuItem(
+                        text = { Text(stringResource(R.string.session_action_outline)) },
+                        leadingIcon = { LodyMenuIcon(LodyIcons.Outline) },
+                        onClick = { more = false; actions.onOutline?.invoke() },
                     )
                     if (!creating && busy == null && !actions.archived) {
                         MoreMenuItem(text = { Text(stringResource(R.string.chat_new_tab)) },
