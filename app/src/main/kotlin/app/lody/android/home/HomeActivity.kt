@@ -76,6 +76,7 @@ import app.lody.android.firstrun.FirstRunCatalog
 import app.lody.android.firstrun.FirstRunConnectFlow
 import app.lody.android.firstrun.FirstRunConnectScreen
 import app.lody.android.firstrun.FirstRunGuide
+import app.lody.android.firstrun.FirstRunSyncScreen
 import app.lody.android.firstrun.FirstRunWorkspaceScreen
 import app.lody.android.notifications.NotificationOfferHost
 import app.lody.android.e2ee.E2eePendingInvite
@@ -99,6 +100,8 @@ import app.lody.android.prs.rememberPullRequestsOverviewState
 
 /** Long enough to read that the computer connected before New Session replaces the page. */
 private const val CONNECTED_NOTICE_MILLIS = 800L
+/** How long a slow first sync may keep a new sign-in from Chats. */
+private const val FIRST_SYNC_WAIT_MILLIS = 3_000L
 
 /** Launcher: sign-in when there is no account, otherwise the Home chat list. Reads app-owned state only. */
 class HomeActivity : ComponentActivity() {
@@ -330,6 +333,12 @@ class HomeActivity : ComponentActivity() {
                     if (selected.id == firstWorkspaceId && selected.contentMode == WorkspaceContentMode.PLAINTEXT) connectFlow.created("${user.id}/${selected.id}")
                     firstWorkspaceId = null
                     creatingFirstWorkspace = false
+                }
+                // Only a new sign-in starts verified without a list; a relaunch shows the cached account first.
+                var awaitingFirstSync by remember(user?.id) { mutableStateOf(account.verified && catalog.snapshot == null) }
+                LaunchedEffect(user?.id) {
+                    delay(FIRST_SYNC_WAIT_MILLIS)
+                    awaitingFirstSync = false
                 }
                 // The computer that just finished first run, for the New Session page it opens.
                 var firstMachineId by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf<String?>(null) }
@@ -858,8 +867,11 @@ class HomeActivity : ComponentActivity() {
                     val prBackend = remember(app) { LivePullRequestsOverviewBackend(app.account, app.runtimeOwner) }
                     val prOverviewState = rememberPullRequestsOverviewState(activeScope, prBackend)
                     val memberMap = members + listOfNotNull(user.let { it.id to (members[it.id] ?: WorkspaceMember(it.id, it.name, it.image)) }).toMap()
-                    val homeUiState = uiState(account, effectiveCatalog).copy(
+                    val catalogUiState = uiState(account, effectiveCatalog)
+                    val homeUiState = catalogUiState.copy(
                         members = memberMap,
+                        // On regular widths the list shows behind the connect page, which opens before a new workspace syncs.
+                        placeholder = if (connectFlow.pageOpen && catalog.snapshot == null) stringResource(R.string.home_empty) else catalogUiState.placeholder,
                         onlineMachineIds = presence.onlineMachineIds.takeIf { presence.live },
                     )
                     // Live, not cached: an empty list that is still loading proves nothing.
@@ -877,8 +889,15 @@ class HomeActivity : ComponentActivity() {
                         pendingIncomingShare == null && (layout.isRegular || homeTab == HomeTab.Chats)
                     val connectedMachineId = connectFlow.connectedMachineId
                     val connectedMachine = connectedMachineId?.let { catalog.snapshot?.machineNames?.get(it) ?: it }
-                    LaunchedEffect(connectCatalog, homeUncovered, connectFlow.pageOpen) {
-                        val announced = connectFlow.update(connectCatalog, homeUncovered) ?: return@LaunchedEffect
+                    val firstSyncSettled = catalogSynced || connectCatalog.hasMachines || connectCatalog.hasChats ||
+                        catalog.phase == ConnectionPhase.UNAVAILABLE || catalog.phase == ConnectionPhase.PAUSED ||
+                        (workspace != null && workspace.contentMode != WorkspaceContentMode.PLAINTEXT)
+                    val showsFirstSync = awaitingFirstSync && !connectFlow.pageOpen
+                    LaunchedEffect(connectCatalog, homeUncovered, connectFlow.pageOpen, firstSyncSettled) {
+                        val announced = connectFlow.update(connectCatalog, homeUncovered)
+                        // After the update, so the connect page replaces the wait without Chats in between.
+                        if (firstSyncSettled) awaitingFirstSync = false
+                        if (announced == null) return@LaunchedEffect
                         val name = catalog.snapshot?.machineNames?.get(announced) ?: announced
                         activityScope.launch { routeSnackbar.showSnackbar(getString(R.string.first_run_connect_connected, name)) }
                     }
@@ -890,7 +909,11 @@ class HomeActivity : ComponentActivity() {
                         activeModal = RegularModal.CreateSession
                     }
                     val renderConnect: @Composable () -> Unit = {
-                        FirstRunConnectScreen(user.email, connectedMachine, playing = homeUncovered && connectFlow.pageOpen, onLater = connectFlow::later)
+                        // Kept while the page slides away: a wait that ends in Chats must not turn into the connect page.
+                        var opened by remember { mutableStateOf(connectFlow.pageOpen) }
+                        if (connectFlow.pageOpen && !opened) opened = true
+                        if (!opened) FirstRunSyncScreen()
+                        else FirstRunConnectScreen(user.email, connectedMachine, playing = homeUncovered && connectFlow.pageOpen, onLater = connectFlow::later)
                     }
                     val firstRunGuide: (@Composable (PaddingValues) -> Unit)? = if (!connectFlow.showsGuide) null else { padding ->
                         FirstRunGuide(playing = homeUncovered && !connectFlow.pageOpen, onConnect = connectFlow::open, padding)
@@ -1538,7 +1561,9 @@ class HomeActivity : ComponentActivity() {
                                     )
                                 }
                             }
-                            null -> if (connectFlow.pageOpen && activeE2eeFlow == null) {
+                            null -> if (showsFirstSync && activeE2eeFlow == null && selectedId == null) {
+                                FirstRunSyncScreen()
+                            } else if (connectFlow.pageOpen && activeE2eeFlow == null) {
                                 RegularModalContainer(onDismiss = {}, maxWidth = 540.dp, dismissible = false) { renderConnect() }
                             }
                         }
@@ -1559,7 +1584,7 @@ class HomeActivity : ComponentActivity() {
                             e2eeFlowOpen = activeE2eeFlow != null,
                             creatingSession = activeModal is RegularModal.CreateSession,
                             creatingWorkspace = activeModal is RegularModal.CreateWorkspace,
-                            connecting = connectFlow.pageOpen,
+                            connecting = connectFlow.pageOpen || showsFirstSync,
                         )
                         CompactSessionNavigation(
                             userId = user.id,
@@ -1600,7 +1625,7 @@ class HomeActivity : ComponentActivity() {
                                     onBack = { activeModal = null },
                                 )
                             },
-                            connecting = connectFlow.pageOpen,
+                            connecting = connectFlow.pageOpen || showsFirstSync,
                             connect = renderConnect,
                             home = {
                                 renderChatList(
