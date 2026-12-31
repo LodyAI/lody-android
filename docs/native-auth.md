@@ -26,9 +26,12 @@ are never displayed or logged.
 
 `auth/NativeSignInScreen` stays in step with iOS `OnboardingController` and deliberately differs from
 web `/login` (`packages/components/src/components/login-page.tsx`) in how it offers the methods. The
-jellyfish (`auth/LoginDitherView`, web's WebGL fragment shader on OpenGL ES 2, about 1.5 dp cells of
-whole pixels, magnified without filtering; one still frame when system animations are off) is drawn
-in the title's ink directly on the page. Below it, GitHub / Google / Apple / Discord / email are one
+jellyfish (`auth/LoginJellyfishView`) is iOS `LoginJellyfishView` on OpenGL ES 2: web's jellyfish
+ray-marched once per 5 dp cell, then set in characters, ink at the crown and accent blue down the
+tentacles. Its 0.8 s entrance (`LoginJellyfishBuild`) plays once, when the page first has the window's
+focus: detection frames, three of them named after agents, sweep down the body and uncover the cells
+they close around. Opening the email form skips the rest. With system animations off it is one still
+frame. The text and buttons never move in. Below it, GitHub / Google / Apple / Discord / email are one
 row of equal outlined squares between the title and the legal notice. The method that last installed
 an account (`LastLoginMethod`, SharedPreferences) has an ink edge and says "Last used" to TalkBack;
 the method under way shows a spinner, and Cancel takes the legal notice's place.

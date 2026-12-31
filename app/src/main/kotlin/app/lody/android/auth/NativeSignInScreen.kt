@@ -125,6 +125,7 @@ import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyStroke
 import app.lody.android.designsystem.LodyTheme
 import app.lody.android.designsystem.lodyAnimationsEnabled
+import app.lody.android.designsystem.lodyNight
 import app.lody.android.designsystem.lodyTactilePress
 import app.lody.android.firstrun.FirstRunPrimaryButton
 import kotlinx.coroutines.Job
@@ -248,9 +249,12 @@ internal fun NativeSignInScreen(state: AuthState, account: AccountController, ac
                 if (folded) 0f else 1f, tween(if (animates) LodyMotion.slowMillis else 0, easing = LodyMotion.standard), label = "visual-fold",
             )
             val unfolded by remember { derivedStateOf { fold.value >= 1f } }
-            val visualShown by remember { derivedStateOf { fold.value > 0f } }
-            if (!landscape && visualShown) {
-                LoginVisual(animating = !folded && unfolded, activity = activity, Modifier.fillMaxWidth().height(visualHeight))
+            // The jellyfish builds itself once; on a recreated page it is simply there.
+            var entered by rememberSaveable { mutableStateOf(false) }
+            // Folded, it stays paused under the cover: a new surface would leave a gap on the way back.
+            // It waits for the column's height: resizing it would cut the entrance short.
+            if (!landscape && (columnHeight > 0.dp || emailOpen)) {
+                LoginVisual(animating = !folded && unfolded, skipsEntrance = emailOpen, entrance = !entered, onEntrance = { entered = true }, activity = activity, Modifier.fillMaxWidth().height(visualHeight))
                 Box(Modifier.fillMaxWidth().height(visualHeight).drawBehind { drawRect(colors.bgBase, alpha = 1 - fold.value) })
             }
             // Each view fades in where it lands; the one shown first is simply there.
@@ -353,12 +357,19 @@ private fun problemText(problem: LoginForm.Problem): Int = when (problem) {
 @Composable
 private fun LoginVisual(
     animating: Boolean,
+    skipsEntrance: Boolean,
+    entrance: Boolean,
+    onEntrance: () -> Unit,
     activity: Activity,
     modifier: Modifier,
 ) {
     val colors = LodyTheme.colors
+    val palette = LoginJellyfishView.Palette(
+        page = colors.bgBase.toArgb(), ink = colors.textPrimary.toArgb(),
+        tentacle = (if (lodyNight()) colors.accentDefault else colors.accentSolid).toArgb(), tip = colors.accentDefault.toArgb(),
+    )
     val owner = activity as? LifecycleOwner
-    var surface by remember { mutableStateOf<LoginDitherView?>(null) }
+    var surface by remember { mutableStateOf<LoginJellyfishView?>(null) }
     DisposableEffect(owner, surface) {
         val view = surface ?: return@DisposableEffect onDispose {}
         val observer = LifecycleEventObserver { _, event ->
@@ -373,14 +384,15 @@ private fun LoginVisual(
     }
     AndroidView(
         factory = {
-            LoginDitherView(it).also { view ->
-                view.setColors(page = colors.bgBase.toArgb(), ink = colors.textPrimary.toArgb())
+            LoginJellyfishView(it, entrance, onEntrance).also { view ->
+                view.setPalette(palette)
                 view.setAnimating(animating)
                 surface = view
             }
         },
         update = { view ->
-            view.setColors(page = colors.bgBase.toArgb(), ink = colors.textPrimary.toArgb())
+            view.setPalette(palette)
+            if (skipsEntrance) view.skipEntrance()
             view.setAnimating(animating)
         },
         modifier = modifier,
