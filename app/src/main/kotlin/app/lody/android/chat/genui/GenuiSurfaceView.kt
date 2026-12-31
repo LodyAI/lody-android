@@ -73,6 +73,11 @@ import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import app.lody.android.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -107,6 +112,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** Callback wired by [app.lody.android.chat.ChatScreen] so `lody.sendPrompt` sends a normal turn. */
@@ -134,10 +141,12 @@ internal fun GenuiBlock(
     source: String,
     streaming: Boolean,
     modifier: Modifier = Modifier,
-    fallback: @Composable () -> Unit,
+    fallback: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val bridge = LocalGenuiBridge.current ?: remember(context) { GenuiBridge.get(context) }
+    val hostActions by rememberUpdatedState(LocalGenuiHostActions.current)
     val sendPrompt by rememberUpdatedState(LocalGenuiSendPrompt.current)
     val onInteraction by rememberUpdatedState(LocalGenuiInteraction.current)
     val scope = rememberCoroutineScope()
@@ -164,13 +173,50 @@ internal fun GenuiBlock(
     }
 
     val current = mounted
+    val latestGeneration by rememberUpdatedState(current?.generation ?: 0)
+    val intervalDelays = if (streaming) emptyList() else current?.intervals.orEmpty()
+    LaunchedEffect(bridge, surfaceId, source, streaming, intervalDelays) {
+        if (streaming || intervalDelays.none { it != null }) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            intervalDelays.forEachIndexed { index, delayMs ->
+                if (delayMs != null) {
+                    launch {
+                        while (isActive) {
+                            delay(delayMs.toLong())
+                            val tick = bridge.tickInterval(
+                                surfaceId = surfaceId,
+                                source = source,
+                                streaming = false,
+                                generation = latestGeneration,
+                                index = index,
+                            )
+                            tick.tree?.let { nextTree ->
+                                if (mounted == null || nextTree.generation >= (mounted?.generation ?: 0)) {
+                                    mounted = nextTree
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (mountFailed || (current != null && current.fatal && !streaming)) {
-        fallback()
+        if (fallback != null) {
+            fallback()
+        } else {
+            GenuiErrorView(diagnostics = current?.diagnostics.orEmpty(), modifier = modifier)
+        }
         return
     }
     if (current == null || current.nodes.isEmpty()) {
         if (!streaming) {
-            fallback()
+            if (fallback != null) {
+                fallback()
+            } else {
+                GenuiErrorView(diagnostics = current?.diagnostics.orEmpty(), modifier = modifier)
+            }
         }
         return
     }
@@ -181,22 +227,75 @@ internal fun GenuiBlock(
             scope.launch {
                 val res = bridge.invokeAndMount(surfaceId, source, streaming, ref, args)
                 res.tree?.let { nextTree -> mounted = nextTree }
-                for (promptText in res.prompts) {
-                    val trimmed = promptText.trim()
-                    if (trimmed.isNotEmpty()) sendPrompt?.invoke(trimmed)
-                }
-                for (copyText in res.copies) {
-                    copyTextToClipboard(context, copyText)
-                }
+                dispatchGenuiHostEffects(
+                    effects = res.effects,
+                    host = hostActions,
+                    fallbackSendPrompt = sendPrompt,
+                    fallbackCopyText = { text -> copyTextToClipboard(context, text) },
+                )
             }
         }
     }
 
-    GenuiSurfaceContent(
-        nodes = current.nodes,
-        onInvoke = invokeHandler,
-        modifier = modifier,
-    )
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+        GenuiSurfaceContent(
+            nodes = current.nodes,
+            onInvoke = invokeHandler,
+        )
+        if (fallback == null && current.diagnostics.isNotEmpty()) {
+            GenuiErrorView(diagnostics = current.diagnostics.take(3))
+        }
+    }
+}
+
+/** Structured error card matching desktop PR #5344 (`GenuiErrorView`) for broken surfaces without fallback. */
+@Composable
+internal fun GenuiErrorView(
+    diagnostics: List<GenuiDiagnostic>,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LodyTheme.colors
+    val type = LodyTheme.typography
+    val shape = RoundedCornerShape(LodyRadius.md)
+    val wellBg = colors.dangerDefault.copy(alpha = 0.06f).compositeOver(colors.bgSunken)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(wellBg)
+            .border(1.dp, colors.dangerDefault.copy(alpha = 0.22f), shape)
+            .padding(LodySpacing.md)
+            .testTag("genui-error-card"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = LodyIcons.Alert,
+                contentDescription = null,
+                tint = colors.dangerDefault,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = stringResource(R.string.genui_error),
+                style = type.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = colors.dangerDefault,
+            )
+        }
+        if (diagnostics.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                for (diag in diagnostics) {
+                    Text(
+                        text = "${diag.phase}: ${diag.message}",
+                        style = type.footnote.copy(fontFamily = LodyMonoFontFamily),
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** Pure Compose renderer over an already-evaluated [GenuiRenderedNode] tree (used live and in tests). */
@@ -299,7 +398,7 @@ internal fun GenuiNodeView(
                 "Radio" -> GenuiStandaloneRadioView(node, layoutModifier)
                 "Slider" -> GenuiSliderView(node.props, onInvoke, layoutModifier)
                 "Mock" -> GenuiMockView(node, layoutModifier)
-                "svg" -> GenuiSvgView(node, layoutModifier)
+                "svg" -> GenuiSvgView(node, onInvoke, layoutModifier)
                 else -> GenuiUnknownView(node, onInvoke, layoutModifier)
             }
         }
@@ -720,37 +819,60 @@ private class GenuiGridMeasurePolicy(
         if (measurables.isEmpty()) return layout(constraints.minWidth, constraints.minHeight) {}
         val gapPx = gap.roundToPx().coerceAtLeast(0)
         val maxWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else (360.dp.roundToPx())
-        // Keep columns usable on narrow phones without crushing cards below ~96 dp.
-        val minColPx = 96.dp.roundToPx()
-        val effectiveCols = max(1, min(requestedCols, max(1, (maxWidth + gapPx) / (minColPx + gapPx))))
+        // Keep columns readable on narrow folded outer screens (~312 dp content -> 2 balanced cols)
+        // while allowing 3-4 cols on unfolded split/full foldable screens. Avoid awkward 3+1 orphans
+        // when a 4-column grid with 4 single-span items steps down in a split pane.
+        val minColPx = 132.dp.roundToPx()
+        val rawCols = max(1, min(requestedCols, max(1, (maxWidth + gapPx) / (minColPx + gapPx))))
+        val hasMultiSpan = measurables.any { (it.genuiMeta().span ?: 1) > 1 }
+        val effectiveCols = if (!hasMultiSpan && requestedCols == 4 && rawCols == 3 && measurables.size == 4) {
+            2
+        } else {
+            rawCols
+        }
         val colWidth = max(1, (maxWidth - gapPx * (effectiveCols - 1)) / effectiveCols)
 
+        data class PlannedCell(val measurable: Measurable, val col: Int, val span: Int, val cellWidth: Int)
         data class Cell(val placeable: Placeable, val col: Int, val span: Int)
 
-        val rows = ArrayList<MutableList<Cell>>()
-        var currentRow = ArrayList<Cell>()
+        val plannedRows = ArrayList<MutableList<PlannedCell>>()
+        var currentPlanned = ArrayList<PlannedCell>()
         var cursorCol = 0
 
         for (measurable in measurables) {
             val span = (measurable.genuiMeta().span ?: 1).coerceIn(1, effectiveCols)
-            if (cursorCol + span > effectiveCols && currentRow.isNotEmpty()) {
-                rows.add(currentRow)
-                currentRow = ArrayList()
+            if (cursorCol + span > effectiveCols && currentPlanned.isNotEmpty()) {
+                plannedRows.add(currentPlanned)
+                currentPlanned = ArrayList()
                 cursorCol = 0
             }
             val cellWidth = colWidth * span + gapPx * (span - 1)
-            val placeable = measurable.measure(
-                Constraints(
-                    minWidth = cellWidth,
-                    maxWidth = cellWidth,
-                    minHeight = 0,
-                    maxHeight = constraints.maxHeight,
-                ),
-            )
-            currentRow.add(Cell(placeable, cursorCol, span))
+            currentPlanned.add(PlannedCell(measurable, cursorCol, span, cellWidth))
             cursorCol += span
         }
-        if (currentRow.isNotEmpty()) rows.add(currentRow)
+        if (currentPlanned.isNotEmpty()) plannedRows.add(currentPlanned)
+
+        val rows = plannedRows.map { planned ->
+            val stretchMinH = if (align == "stretch" && planned.size > 1) {
+                val maxIntrinsic = planned.maxOfOrNull { cell ->
+                    runCatching { cell.measurable.maxIntrinsicHeight(cell.cellWidth) }.getOrDefault(0)
+                } ?: 0
+                maxIntrinsic.coerceIn(0, constraints.maxHeight)
+            } else {
+                0
+            }
+            planned.map { cell ->
+                val placeable = cell.measurable.measure(
+                    Constraints(
+                        minWidth = cell.cellWidth,
+                        maxWidth = cell.cellWidth,
+                        minHeight = stretchMinH,
+                        maxHeight = constraints.maxHeight,
+                    ),
+                )
+                Cell(placeable, cell.col, cell.span)
+            }
+        }
 
         val rowHeights = rows.map { row -> row.maxOfOrNull { it.placeable.height } ?: 0 }
         val totalHeight = rowHeights.sum() + gapPx * max(0, rows.size - 1)

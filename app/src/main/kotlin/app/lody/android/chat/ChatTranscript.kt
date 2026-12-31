@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lody.android.R
 import app.lody.android.chat.genui.GenuiBlock
+import app.lody.android.chat.genui.GenuiHtmlBlock
 import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodySize
@@ -2189,6 +2190,7 @@ internal fun MarkdownBlock(
     genuiStreaming: Boolean = false,
 ) {
     val genui = parsed.genuiFence
+    val genuiHtml = parsed.genuiHtmlFence
     val mermaid = parsed.mermaidSource
     when {
         genui != null -> {
@@ -2196,6 +2198,16 @@ internal fun MarkdownBlock(
                 surfaceId = genuiSurfaceId ?: "code:${genui.source}",
                 source = genui.source,
                 streaming = genuiStreaming || !genui.closed,
+                modifier = modifier,
+            ) {
+                MarkdownText(parsed, modifier, secondary)
+            }
+        }
+        genuiHtml != null -> {
+            GenuiHtmlBlock(
+                surfaceId = genuiSurfaceId ?: "html:${genuiHtml.source.hashCode()}",
+                source = genuiHtml.source,
+                streaming = genuiStreaming || !genuiHtml.closed,
                 modifier = modifier,
             ) {
                 MarkdownText(parsed, modifier, secondary)

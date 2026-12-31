@@ -3325,9 +3325,7 @@ private fun ChatRow(
                         Text(
                             chat.title,
                             style = when {
-                                // iOS `ChatRowContent`: only unread children go semibold; unread
-                                // roots use `bodyEmphasis`.
-                                nested -> type.callout.copy(fontWeight = if (chat.unread) FontWeight.W600 else FontWeight.W400)
+                                nested -> type.callout.copy(fontWeight = FontWeight.W400)
                                 chat.unread -> type.bodyEmphasis
                                 else -> type.body
                             },
@@ -3338,7 +3336,7 @@ private fun ChatRow(
                             modifier = Modifier.weight(1f),
                         )
                         // Folded, only the hidden children's most urgent status stays on the opener
-                        // (Waiting > Working > Failed > Unread, as on desktop), with every count described.
+                        // (Waiting > Working > Failed, as on desktop), with every count described.
                         if (expanded == false) chat.childAttention?.let { child ->
                             Box(
                                 Modifier.padding(start = LodySpacing.sm).size(LodyIconSize.sm)

@@ -2778,4 +2778,19 @@
 
     <string name="e2ee_history_audit_mismatch">Несоответствие при проверке цепочки. История сервера не совпадает с проверенным состоянием этого устройства.</string>
     <string name="e2ee_history_audit_network_failed">Не удалось связаться с сервером для проверки истории. Проверьте подключение и повторите попытку.</string>
+    <string name="genui_error">Не удалось отобразить этот блок.</string>
+    <string name="genui_copy_failed">Не удалось скопировать</string>
+    <string name="genui_download_too_large">Содержимое для загрузки превышает ограничение по размеру</string>
+    <string name="genui_html_title">Интерактивный HTML</string>
+    <string name="genui_html_reset">Сбросить</string>
+    <string name="genui_html_expand">Развернуть</string>
+    <string name="genui_html_collapse">Свернуть</string>
+    <string name="genui_html_source">Исходный код</string>
+    <string name="genui_html_preview">Предпросмотр</string>
+    <string name="genui_html_streaming_title">Генерация интерактивного HTML…</string>
+    <string name="genui_html_streaming_hint">Получено строк: %1$d — смонтируется после завершения.</string>
+    <string name="genui_html_paused_title">Приостановлено для экономии памяти</string>
+    <string name="genui_html_paused_hint">Возобновите, чтобы снова смонтировать этот интерактивный холст.</string>
+    <string name="genui_html_resume">Возобновить</string>
+    <string name="genui_html_opt_in_title">Интерактивный HTML в песочнице</string>
 </resources>

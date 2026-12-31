@@ -2658,4 +2658,19 @@
 
     <string name="e2ee_history_audit_mismatch">台帳の検証が一致しません。サーバーの履歴はこのデバイスの検証済み状態と一致しませんでした。</string>
     <string name="e2ee_history_audit_network_failed">履歴を検証するためサーバーに接続できませんでした。接続を確認して再試行してください。</string>
+    <string name="genui_error">このブロックをレンダリングできませんでした。</string>
+    <string name="genui_copy_failed">コピーできませんでした</string>
+    <string name="genui_download_too_large">ダウンロード内容がサイズ上限を超えています</string>
+    <string name="genui_html_title">対話型 HTML</string>
+    <string name="genui_html_reset">リセット</string>
+    <string name="genui_html_expand">展開</string>
+    <string name="genui_html_collapse">折りたたむ</string>
+    <string name="genui_html_source">ソース</string>
+    <string name="genui_html_preview">プレビュー</string>
+    <string name="genui_html_streaming_title">対話型 HTML を生成中…</string>
+    <string name="genui_html_streaming_hint">%1$d 行を受信済み — 完了後にマウントされます。</string>
+    <string name="genui_html_paused_title">メモリ節約のため一時停止中</string>
+    <string name="genui_html_paused_hint">再開するとこの対話型キャンバスが再マウントされます。</string>
+    <string name="genui_html_resume">再開</string>
+    <string name="genui_html_opt_in_title">サンドボックス対話型 HTML</string>
 </resources>

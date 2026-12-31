@@ -1,10 +1,28 @@
 package app.lody.android.chat.genui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.Icon
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -17,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import app.lody.android.designsystem.LodyColors
 import app.lody.android.designsystem.LodyInlinePillStyles
 import app.lody.android.designsystem.withInlinePill
+import kotlin.math.max
 
 /**
  * Pure-Kotlin strict parser for inline leaf GenUI tags (`<Icon ... />` and `<Badge ...>text</Badge>`)
@@ -29,6 +48,12 @@ internal object GenuiInlineMarkdown {
         data class Plain(val text: String) : Segment
         data class InlineIcon(val name: String, val size: Double, val color: String?) : Segment
         data class InlineBadge(val text: String, val tone: GenuiBadgeTone) : Segment
+        data class InlineProgress(
+            val value: Double,
+            val max: Double,
+            val tone: GenuiVisualTone,
+            val indeterminate: Boolean = false,
+        ) : Segment
     }
 
     private val PropPattern = Regex(
@@ -36,7 +61,7 @@ internal object GenuiInlineMarkdown {
     )
 
     fun mayContainInlineTag(text: String): Boolean =
-        text.contains("<Icon") || text.contains("<Badge")
+        text.contains("<Icon") || text.contains("<Badge") || text.contains("<Progress")
 
     /**
      * Parses a single opening or self-closing `<Icon ... />` or `<Badge ...>` tag with strict
@@ -105,7 +130,8 @@ internal object GenuiInlineMarkdown {
             if (lt < 0) break
             val isIcon = text.startsWith("<Icon", lt) && lt + 5 < text.length && (text[lt + 5].isWhitespace() || text[lt + 5] == '/' || text[lt + 5] == '>')
             val isBadge = text.startsWith("<Badge", lt) && lt + 6 < text.length && (text[lt + 6].isWhitespace() || text[lt + 6] == '/' || text[lt + 6] == '>')
-            if (!isIcon && !isBadge) {
+            val isProgress = text.startsWith("<Progress", lt) && lt + 9 < text.length && (text[lt + 9].isWhitespace() || text[lt + 9] == '/' || text[lt + 9] == '>')
+            if (!isIcon && !isBadge && !isProgress) {
                 cursor = lt + 1
                 continue
             }
@@ -133,6 +159,17 @@ internal object GenuiInlineMarkdown {
                     plainStart = cursor
                     continue
                 }
+            } else if (inlineTag.tag == "Progress" && selfClosing) {
+                val maxVal = max(0.0001, inlineTag.props.genuiNumber("max", 100.0))
+                val indeterminate = inlineTag.props.genuiBool("indeterminate", false) ||
+                    !inlineTag.props.containsKey("value")
+                val value = inlineTag.props.genuiNumber("value", 0.0).coerceIn(0.0, maxVal)
+                val tone = GenuiVisualTone.parse(inlineTag.props.genuiOptionalString("tone"), GenuiVisualTone.Accent)
+                flushPlain(lt)
+                out.add(Segment.InlineProgress(value = value, max = maxVal, tone = tone, indeterminate = indeterminate))
+                cursor = gt + 1
+                plainStart = cursor
+                continue
             } else if (inlineTag.tag == "Badge" && !selfClosing) {
                 val closeTag = "</Badge>"
                 val closeIdx = text.indexOf(closeTag, gt + 1)
@@ -179,6 +216,64 @@ internal object GenuiInlineMarkdown {
                         Placeholder(segment.size.sp, segment.size.sp, PlaceholderVerticalAlign.TextCenter),
                     ) {
                         Icon(vector, contentDescription = null, tint = tint, modifier = Modifier.size(segment.size.dp))
+                    }
+                    builder.appendInlineContent(id, " ")
+                }
+                is Segment.InlineProgress -> {
+                    val id = "$idPrefix-${idx++}"
+                    val fraction = (segment.value / max(0.0001, segment.max)).toFloat().coerceIn(0f, 1f)
+                    val fillColor = when (segment.tone) {
+                        GenuiVisualTone.Neutral -> colors.textSecondary
+                        GenuiVisualTone.Success -> colors.successDefault
+                        GenuiVisualTone.Warning -> colors.warningDefault
+                        GenuiVisualTone.Danger -> colors.dangerDefault
+                        GenuiVisualTone.Accent -> colors.accentDefault
+                    }
+                    inlineContent[id] = InlineTextContent(
+                        Placeholder(56.sp, 10.sp, PlaceholderVerticalAlign.TextCenter),
+                    ) {
+                        Box(
+                            modifier = Modifier.width(56.dp).height(10.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(colors.fillSecondary)
+                                    .border(0.5.dp, colors.borderSubtle, RoundedCornerShape(3.dp)),
+                            ) {
+                                if (segment.indeterminate) {
+                                    val transition = rememberInfiniteTransition(label = "inlineProgress")
+                                    val shift by transition.animateFloat(
+                                        initialValue = -0.15f,
+                                        targetValue = 0.72f,
+                                        animationSpec = infiniteRepeatable(
+                                            animation = tween(durationMillis = 1100, easing = LinearEasing),
+                                            repeatMode = RepeatMode.Reverse,
+                                        ),
+                                        label = "inlineProgressShift",
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(x = (56f * shift).dp)
+                                            .fillMaxWidth(0.42f)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .background(fillColor),
+                                    )
+                                } else if (fraction > 0f) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(fraction)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .background(fillColor),
+                                    )
+                                }
+                            }
+                        }
                     }
                     builder.appendInlineContent(id, " ")
                 }

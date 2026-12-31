@@ -372,10 +372,12 @@ fun TodaySessionSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val readLabel = stringResource(if (resolved.isUnread) R.string.today_session_action_read else R.string.today_session_action_unread)
-                    val readIcon = if (resolved.isUnread) LodyIcons.MailOpen else LodyIcons.Mail
-                    SessionQuickTile(readIcon, readLabel, colors, Modifier.weight(1f)) {
-                        onDismiss(); onToggleRead()
+                    if (resolved.canToggleUnread) {
+                        val readLabel = stringResource(if (resolved.isUnread) R.string.today_session_action_read else R.string.today_session_action_unread)
+                        val readIcon = if (resolved.isUnread) LodyIcons.MailOpen else LodyIcons.Mail
+                        SessionQuickTile(readIcon, readLabel, colors, Modifier.weight(1f)) {
+                            onDismiss(); onToggleRead()
+                        }
                     }
                     if (resolved.statusRow?.followsParent != true) {
                         SessionQuickTile(LodyIcons.Clock, stringResource(R.string.status_later), colors, Modifier.weight(1f)) {

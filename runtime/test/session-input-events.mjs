@@ -3,7 +3,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { LoroDoc } from 'loro-crdt';
-import { prepareDispatch } from '../vendor/cloud-runtime/src/runtime/queue-operations.ts';
+import { prepareInput } from '../vendor/cloud-runtime/src/runtime/queue-operations.ts';
 import { inputEvidence, hostQueue } from '../vendor/cloud-runtime/src/protocol/lody-shared/session-input-delivery.ts';
 
 const vectors = JSON.parse(await readFile(new URL('../vendor/cloud-runtime/src/protocol/lody-shared/session-input-vectors.json', import.meta.url)));
@@ -40,9 +40,19 @@ const results = vectors.events.map(e => {
 doc.free();
 await mkdir(dirname(process.argv[2]), {recursive:true});
 const { command, operationId: _, ...scope } = vectors.request;
-const preparations = ['loro', 'roost'].map(historyBackend => ({
-  scope, historyBackend, inputId, target: command.expectedTurnId, text: command.body.acpSessionConfig.prompt,
-  expected: historyBackend === 'loro' ? revisionId : vectors.roostRevision,
-  reply: { id: inputId, state: 'prepared', ...prepareDispatch(scope, { ...command, historyBackend }) },
-}));
+const preparations = ['loro', 'roost'].flatMap(historyBackend => {
+  const route = { ...scope, historyBackend };
+  const common = { scope, historyBackend, inputId, text: command.body.acpSessionConfig.prompt };
+  return [
+    {
+      ...common, target: command.expectedTurnId,
+      expected: historyBackend === 'loro' ? revisionId : vectors.roostRevision,
+      reply: { id: inputId, state: 'prepared', ...prepareInput(route, { ...command, historyBackend }) },
+    },
+    {
+      ...common,
+      reply: { id: inputId, state: 'prepared', ...prepareInput(route, { action:'enqueue', inputId, body:command.body }) },
+    },
+  ];
+});
 await writeFile(process.argv[2], JSON.stringify({ events: results, preparations }));

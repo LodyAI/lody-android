@@ -52,6 +52,7 @@ data class ChatItem(
     val followsParent: Boolean = false,
     /** An open internal Tab has output this person has not read (the layout row knows only the root's). */
     val tabUnread: Boolean = false,
+    val isAttachedConversation: Boolean = false,
     /** The session's own snooze / settle metadata, for rows the layout carries under a pinned opener. */
     val ownSnoozedUntil: Long? = null,
     val ownSettled: Boolean = false,
@@ -66,7 +67,7 @@ data class ChatItem(
     val childCount: Int = 0,
     /** Hidden children only; never replaces the parent row status. */
     val childAttention: ChatAttention? = null,
-    /** Folded children per status (waiting, working, failed, unread), for the opener's description. */
+    /** Folded children per status (waiting, working, failed), for the opener's description. */
     val childCounts: Map<ChatAttention, Int> = emptyMap(),
     val ownerId: String? = null,
 ) {
@@ -393,7 +394,7 @@ object ChatListModel {
      */
     private fun laid(item: ChatItem, row: StatusViewRow): ChatItem = item.copy(
         attention = when {
-            item.attention == null && row.unread -> ChatAttention.Unread
+            item.attention == null && !item.isAttachedConversation && row.unread -> ChatAttention.Unread
             item.attention == ChatAttention.Unread && !row.unread && !item.tabUnread -> null
             else -> item.attention
         },
@@ -511,17 +512,17 @@ object ChatListModel {
 
         for (id in scopedIds) {
             val session = allSessions[id] ?: continue
-            if (session.archived || isTab(session)) continue
+            if (session.archived || session.isAttachedConversation || isTab(session)) continue
             var conversationUnread = false
 
             for (tab in tabsByOwner[id].orEmpty()) {
                 if (!isUnread(tab)) continue
-                val tabAt = tab.lastMessageAt ?: continue
+                val tabAt = tab.unreadAt ?: continue
                 addReceipt(tab.id, tabAt)
                 conversationUnread = true
             }
 
-            var ownWatermark: Long? = if (isUnread(session)) session.lastMessageAt else null
+            var ownWatermark: Long? = if (isUnread(session)) session.unreadAt else null
             val lastRead = session.lastReadAt ?: Long.MIN_VALUE
             val wokeAt = session.snoozedUntil?.takeIf { it <= now && it > lastRead }
             if (wokeAt != null) {
@@ -684,6 +685,7 @@ object ChatListModel {
             val owner = all[conversation(tab.id, all)] ?: continue
             if (isTab(owner) || owner.archived || owner.machineId != tab.machineId) continue
             val candidate = attention(tab) ?: continue
+            if (candidate == ChatAttention.Unread && owner.isAttachedConversation) continue
             val current = result[owner.id]
             if (current == null || priority.indexOf(candidate) < priority.indexOf(current)) result[owner.id] = candidate
         }
@@ -744,7 +746,7 @@ object ChatListModel {
     private fun tabUnread(sessions: List<CatalogSession>): Set<String> {
         val all = sessions.associateBy { it.id }
         return sessions.filter { tab -> isTab(tab) && !tab.archived && tab.childSessionPlacement != "side-panel" && isUnread(tab) }
-            .mapNotNull { tab -> all[conversation(tab.id, all)]?.takeIf { !isTab(it) && !it.archived && it.machineId == tab.machineId }?.id }
+            .mapNotNull { tab -> all[conversation(tab.id, all)]?.takeIf { !isTab(it) && !it.archived && !it.isAttachedConversation && it.machineId == tab.machineId }?.id }
             .toSet()
     }
 
@@ -849,7 +851,7 @@ object ChatListModel {
 
     fun isUnread(session: CatalogSession): Boolean {
         if (session.isTabClosed) return false
-        val message = session.lastMessageAt ?: return false
+        val message = session.unreadAt ?: return false
         return session.lastReadAt?.let { message > it } ?: true
     }
 
@@ -958,8 +960,8 @@ object ChatListModel {
         }
     }
 
-    /** Desktop's folded-parent order: Waiting > Working > Failed > Unread. */
-    val FOLDED_PRIORITY = listOf(ChatAttention.Waiting, ChatAttention.Running, ChatAttention.Failed, ChatAttention.Unread)
+    /** Folded children contribute actionable and live statuses only. */
+    val FOLDED_PRIORITY = listOf(ChatAttention.Waiting, ChatAttention.Running, ChatAttention.Failed)
 
     private fun mostUrgent(chats: List<ChatItem>): ChatAttention? =
         FOLDED_PRIORITY.firstOrNull { wanted -> chats.any { it.attention == wanted } }
@@ -987,6 +989,7 @@ object ChatListModel {
         ownerId = session.userId,
         title = session.title,
         attention = displayAttention,
+        isAttachedConversation = session.isAttachedConversation,
         place = place,
         placeIsRepo = placeIsRepo,
         placeIsChat = placeIsChat,

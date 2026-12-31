@@ -217,6 +217,28 @@ class ChatListModelTest {
         assertEquals(listOf(0, 2, ChatListModel.SETTLED_LIMIT + 5), projectIndexTargets(sections, settledExpanded = true))
     }
 
+    @Test fun logicalChildrenStayQuietAfterCacheAndLayoutUpdates() {
+        val base = session("child", "p-zed", at = "2026-10-01T00:00:00Z")
+            .copy(lastMessageAt = 30, lastReadAt = 10, openedBySessionId = "parent")
+        fun roundTrip(json: JSONObject) = CatalogJson.session(CatalogJson.putSession(CatalogJson.session(json)))
+        val child = roundTrip(CatalogJson.putSession(base).put("unreadMessageAt", 20))
+        val standalone = roundTrip(CatalogJson.putSession(base).put("parentConversationId", JSONObject.NULL))
+        assertTrue(ChatListModel.isUnread(standalone))
+        assertFalse(ChatListModel.isUnread(standalone.copy(unreadQuiet = true)))
+        assertFalse(ChatListModel.isUnread(base.copy(openedBySessionId = null, parentConversationId = "new-parent")))
+        assertFalse(ChatListModel.isUnread(child))
+        val tab = child.copy(id = "tab", parentSessionId = child.id)
+        assertTrue(ChatListModel.isUnread(tab))
+        val layout = StatusViewLayout(focus = listOf(StatusViewRow(child.id, StatusTier.Focus, unread = true)))
+        fun row(tabStatus: String) = ChatListModel.home(
+            snapshot.copy(sessions = listOf(child, tab.copy(status = tabStatus)), statusView = StatusView(layout, layout)),
+            HomeGrouping.Status, today = LocalDate.parse("2026-10-01"), zone = ZoneOffset.UTC,
+        ).flatMap { it.chats }.single()
+        assertNull(row("idle").attention)
+        assertEquals(ChatAttention.Waiting, row("requestPermission").attention)
+        assertEquals(ChatAttention.Failed, row("error").attention)
+    }
+
     @Test fun internalTabsContributeStatusWithoutBecomingRows() {
         val parent = session("parent", "p-zed", at = "2026-10-01T00:00:00Z").copy(userId = "me")
         val tab = parent.copy(id = "tab", parentSessionId = "parent", status = "running", userId = "other")
@@ -636,7 +658,7 @@ class ChatListModelTest {
     }
 
     @Test
-    fun foldedOpenerShowsWaitingThenWorkingThenFailedThenUnreadWithCounts() {
+    fun foldedOpenerCountsWaitingWorkingAndFailuresButIgnoresUnread() {
         val chats = listOf(
             ChatItem("p", "p", null, treeParent = true),
             ChatItem("a", "a", ChatAttention.Failed, nestedUnder = "p"),
@@ -646,7 +668,7 @@ class ChatListModelTest {
         )
         val folded = ChatListModel.fold(chats, setOf("p")).single()
         assertEquals(ChatAttention.Running, folded.childAttention)
-        assertEquals(mapOf(ChatAttention.Running to 1, ChatAttention.Failed to 2, ChatAttention.Unread to 1), folded.childCounts)
+        assertEquals(mapOf(ChatAttention.Running to 1, ChatAttention.Failed to 2), folded.childCounts)
         val waiting = ChatListModel.fold(chats + ChatItem("e", "e", ChatAttention.Waiting, nestedUnder = "p"), setOf("p")).single()
         assertEquals(ChatAttention.Waiting, waiting.childAttention)
         assertEquals(ChatAttention.Failed, ChatListModel.fold(chats.filter { it.attention != ChatAttention.Running }, setOf("p")).single().childAttention)

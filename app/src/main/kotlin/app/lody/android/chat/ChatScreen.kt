@@ -89,7 +89,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import app.lody.android.R
 import app.lody.android.auth.Account
 import app.lody.android.chat.genui.GenuiBridge
+import app.lody.android.chat.genui.GenuiHostActions
+import app.lody.android.chat.genui.LocalGenuiHostActions
 import app.lody.android.chat.genui.LocalGenuiSendPrompt
+import app.lody.android.chat.genui.copyTextToClipboard
 import app.lody.android.cloud.CloudMachineComposerStrip
 import app.lody.android.cloud.CloudMachineDisplayInfo
 import app.lody.android.cloud.CloudMachineDisplayState
@@ -251,6 +254,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     onAddToToday: (suspend () -> Unit)? = null,
     /** Opens Today after the user taps "Open" on the "Added to Today" confirmation. */
     onOpenToday: (() -> Unit)? = null,
+    /** Opens Today at a specific date/focus/member requested by GenUI (`lody.openToday`). */
+    onOpenTodayTarget: ((app.lody.android.today.TodayExternalTarget) -> Unit)? = null,
     /** Routes in-app `https://lody.ai/<ws>/sessions/<id>` and `lody://session/...` links natively. */
     onOpenSessionLink: ((app.lody.android.home.SessionAppLink) -> Unit)? = null,
     /** Leading navigation button in [ChatHeader] (Back on phones, SidebarToggle or None in split layouts). */
@@ -2774,22 +2779,80 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 onToggle = { entryId -> shareSelectedIds = ChatMessageSelection.toggle(shareSelectedIds, entryId) },
                             )
                         }
+                        var pendingGenuiDownload by remember(id) { mutableStateOf<Pair<String, String>?>(null) }
+                        val genuiSavedText = stringResource(R.string.chat_file_saved)
+                        val genuiSaveFailedText = stringResource(R.string.chat_file_save_failed)
+                        val genuiCopiedText = stringResource(R.string.message_copied)
+                        val genuiCopyFailedText = stringResource(R.string.genui_copy_failed)
+                        val genuiDownloadTooLargeText = stringResource(R.string.genui_download_too_large)
+                        val genuiSaveLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                            androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain"),
+                        ) { uri ->
+                            val payload = pendingGenuiDownload ?: return@rememberLauncherForActivityResult
+                            pendingGenuiDownload = null
+                            if (uri == null) return@rememberLauncherForActivityResult
+                            coroutines.launch {
+                                val saved = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                                            out.write(payload.second.toByteArray(Charsets.UTF_8))
+                                        } != null
+                                    }.getOrDefault(false)
+                                }
+                                snackbar.showSnackbar(if (saved) genuiSavedText else genuiSaveFailedText)
+                            }
+                        }
+                        val genuiSendPromptAction: ((String) -> Unit)? =
+                            if (canSend && !context.readOnly && context.session?.isTabClosed != true && !selectingForShare) {
+                                { promptText: String ->
+                                    val trimmed = promptText.trim()
+                                    if (trimmed.isNotEmpty()) sendText(trimmed, emptyList(), emptyList())
+                                }
+                            } else {
+                                null
+                            }
+                        val genuiHostActions = GenuiHostActions(
+                            workspaceId = scope.workspaceId,
+                            currentUserId = context.me?.id ?: scope.accountId,
+                            sendPrompt = genuiSendPromptAction,
+                            fillPrompt = if (canEdit && !context.readOnly && !selectingForShare) {
+                                { text: String -> prompt = text }
+                            } else {
+                                null
+                            },
+                            copyText = { text -> copyTextToClipboard(appContext, text) },
+                            openFile = { target ->
+                                previewFile = resolveGenuiPreviewFilePath(target)
+                            },
+                            openSession = onOpenSessionLink,
+                            openToday = { target ->
+                                when {
+                                    onOpenTodayTarget != null -> onOpenTodayTarget(target)
+                                    onOpenToday != null -> onOpenToday()
+                                }
+                            },
+                            downloadText = { filename, content, _ ->
+                                pendingGenuiDownload = filename to content
+                                runCatching { genuiSaveLauncher.launch(filename) }.onFailure {
+                                    pendingGenuiDownload = null
+                                    coroutines.launch { snackbar.showSnackbar(genuiSaveFailedText) }
+                                }
+                            },
+                            showToast = { message, _ ->
+                                coroutines.launch { snackbar.showSnackbar(message) }
+                            },
+                            copiedLabel = genuiCopiedText,
+                            copyFailedLabel = genuiCopyFailedText,
+                            downloadTooLargeLabel = genuiDownloadTooLargeText,
+                        )
                         CompositionLocalProvider(
                             androidx.compose.ui.platform.LocalUriHandler provides transcriptLinks,
                             LocalSessionImageContext provides sessionImageContext,
                             LocalSessionFiles provides sessionFiles,
                             LocalTranscriptMediaHost provides transcriptMediaHost,
                             LocalMessageQuoter provides quoter.takeIf { context.session?.isTabClosed != true && !selectingForShare },
-                            LocalGenuiSendPrompt provides (
-                                if (canSend && !context.readOnly && context.session?.isTabClosed != true && !selectingForShare) {
-                                    { promptText: String ->
-                                        val trimmed = promptText.trim()
-                                        if (trimmed.isNotEmpty()) sendText(trimmed, emptyList(), emptyList())
-                                    }
-                                } else {
-                                    null
-                                }
-                            ),
+                            LocalGenuiSendPrompt provides genuiSendPromptAction,
+                            LocalGenuiHostActions provides genuiHostActions,
                             LocalTranscriptSelection provides transcriptSelection,
                             LocalAnsweredPermissionIds provides decisionHolders.permissionGate.answeredRequestIds,
                             LocalFailedPermissionAnswer provides decisionHolders.failedAnswer,
@@ -6184,3 +6247,12 @@ internal fun beginPendingRecovery(ids: Set<String>, inputId: String): Pair<Set<S
 /** Removes [inputId] from the in-flight recovery set after the request settles or fails. */
 internal fun finishPendingRecovery(ids: Set<String>, inputId: String): Set<String> =
     ids - inputId
+
+private val GenuiOpenFileLineSuffix = Regex(
+    "(?::\\d+(?:(?:-|:)\\d+)?|:L\\d+(?:C\\d+)?(?:-L?\\d+(?:C\\d+)?)?|#L\\d+(?:C\\d+)?(?:-L?\\d+(?:C\\d+)?)?)$",
+    RegexOption.IGNORE_CASE,
+)
+
+/** Resolves a `lody.openFile` target (including `:line`, `:line-endLine`, and `#L` anchors) to the preview file path. */
+internal fun resolveGenuiPreviewFilePath(target: String): String =
+    ChatFileLink.parse(target)?.path ?: target.replace(GenuiOpenFileLineSuffix, "")

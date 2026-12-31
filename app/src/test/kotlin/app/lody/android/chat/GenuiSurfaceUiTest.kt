@@ -20,12 +20,17 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import app.lody.android.chat.genui.GenuiBridge
 import app.lody.android.chat.genui.GenuiBlock
+import app.lody.android.chat.genui.GenuiDiagnostic
+import app.lody.android.chat.genui.GenuiErrorView
+import app.lody.android.chat.genui.GenuiHtmlActiveRegistry
+import app.lody.android.chat.genui.GenuiHtmlBlock
 import app.lody.android.chat.genui.LocalGenuiBridge
 import app.lody.android.chat.genui.LocalGenuiSendPrompt
 import app.lody.android.chat.genui.parseSvgPath
 import app.lody.android.designsystem.LodyTheme
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -348,6 +353,170 @@ class GenuiSurfaceUiTest {
             }
         } finally {
             bridge.close()
+        }
+    }
+
+    @Test
+    fun rendersGenuiHtmlCardStatesErrorCardAndInlineProgress() {
+        val registry = GenuiHtmlActiveRegistry(maxActive = 1)
+        compose.setContent {
+            LodyTheme(darkTheme = false) {
+                val colors = LodyTheme.colors
+                val inlineMap = LinkedHashMap<String, androidx.compose.foundation.text.InlineTextContent>()
+                val annotated = androidx.compose.ui.text.buildAnnotatedString {
+                    app.lody.android.chat.genui.GenuiInlineMarkdown.appendTokenized(
+                        builder = this,
+                        text = """Progress: <Progress value={60} max={100} tone="success" /> done.""",
+                        colors = colors,
+                        inlineContent = inlineMap,
+                        idPrefix = "test-progress",
+                    )
+                }
+                Box(Modifier.width(360.dp).verticalScroll(rememberScrollState())) {
+                    androidx.compose.foundation.layout.Column {
+                        androidx.compose.material3.Text(text = annotated, inlineContent = inlineMap)
+                        GenuiHtmlBlock(
+                            surfaceId = "html-stream#0",
+                            source = "<title>Physics Lab</title>\n<canvas></canvas>",
+                            streaming = true,
+                            registry = registry,
+                        ) {
+                            androidx.compose.material3.Text("HTML_SOURCE_FALLBACK")
+                        }
+                        GenuiErrorView(
+                            diagnostics = listOf(GenuiDiagnostic("eval", "lody.toast can only be called from an event handler")),
+                        )
+                    }
+                }
+            }
+        }
+
+        compose.onNodeWithText("Progress:", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("done.", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Physics Lab").assertIsDisplayed()
+        compose.onNodeWithTag("genui-html-streaming").assertIsDisplayed()
+        compose.onNodeWithTag("genui-error-card").assertIsDisplayed()
+        compose.onNodeWithText("eval: lody.toast can only be called from an event handler").assertIsDisplayed()
+
+        // Toggling Source reveals the fallback code view and Preview switches back.
+        compose.onNodeWithText("Source").performClick()
+        compose.onNodeWithText("HTML_SOURCE_FALLBACK").assertIsDisplayed()
+        compose.onNodeWithText("Preview").performClick()
+        compose.onNodeWithTag("genui-html-streaming").assertIsDisplayed()
+    }
+
+    @Test
+    fun runsTwoEqualPeriodIntervalsWithoutStarvationAndRespectsLifecyclePause() {
+        val bridge = GenuiBridge { bundle.readText() }
+        val source = """
+            const [a, setA] = useState(0)
+            const [b, setB] = useState(0)
+            useInterval(() => setA((x) => x + 1), 100)
+            useInterval(() => setB((x) => x + 1), 100)
+            <Text>{`${'$'}{a}/${'$'}{b}`}</Text>
+        """.trimIndent()
+        val owner = object : androidx.lifecycle.LifecycleOwner {
+            override val lifecycle = androidx.lifecycle.LifecycleRegistry(this)
+        }
+        owner.lifecycle.currentState = androidx.lifecycle.Lifecycle.State.STARTED
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        try {
+            compose.setContent {
+                LodyTheme(darkTheme = false) {
+                    CompositionLocalProvider(
+                        LocalGenuiBridge provides bridge,
+                        androidx.lifecycle.compose.LocalLifecycleOwner provides owner,
+                    ) {
+                        if (shown.value) GenuiBlock("dual-ui#0", source, streaming = false)
+                    }
+                }
+            }
+            compose.waitUntil(10_000L) { bridge.cachedAny("dual-ui#0") != null }
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+
+            fun readCounts(): Pair<Int, Int> {
+                val text = bridge.cachedAny("dual-ui#0")?.nodes?.firstOrNull()?.plainText.orEmpty()
+                val parts = text.split("/")
+                return (parts.getOrNull(0)?.toIntOrNull() ?: 0) to (parts.getOrNull(1)?.toIntOrNull() ?: 0)
+            }
+
+            // Advance 4 periods while STARTED: both a and b must progress.
+            repeat(4) {
+                compose.mainClock.advanceTimeBy(110L)
+                compose.mainClock.advanceTimeByFrame()
+                compose.waitUntil(5_000L) {
+                    val (a, b) = readCounts()
+                    a > it && b > it
+                }
+            }
+            val (aBeforePause, bBeforePause) = readCounts()
+            assertTrue("Expected first interval to advance, got $aBeforePause/$bBeforePause", aBeforePause >= 4)
+            assertTrue("Expected second interval to advance without starvation, got $aBeforePause/$bBeforePause", bBeforePause >= 4)
+
+            // Moving lifecycle below STARTED pauses both intervals.
+            compose.runOnIdle { owner.lifecycle.currentState = androidx.lifecycle.Lifecycle.State.CREATED }
+            compose.mainClock.advanceTimeByFrame()
+            val pausedSnapshot = readCounts()
+            repeat(3) {
+                compose.mainClock.advanceTimeBy(110L)
+                compose.mainClock.advanceTimeByFrame()
+            }
+            assertEquals(pausedSnapshot, readCounts())
+
+            // Returning to STARTED resumes both intervals.
+            compose.runOnIdle { owner.lifecycle.currentState = androidx.lifecycle.Lifecycle.State.STARTED }
+            compose.mainClock.advanceTimeBy(110L)
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitUntil(5_000L) {
+                val (a, b) = readCounts()
+                a > pausedSnapshot.first && b > pausedSnapshot.second
+            }
+        } finally {
+            shown.value = false
+            compose.mainClock.autoAdvance = true
+            compose.waitForIdle()
+            bridge.close()
+        }
+    }
+
+    @Test
+    fun genuiHtmlWebViewRecordsNativeTouchKeyAndAccessibilityActivation() {
+        var now = 1_000L
+        val gate = app.lody.android.chat.genui.GenuiHtmlBridgeGate(nowMs = { now })
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val webView = app.lody.android.chat.genui.GenuiHtmlWebView(context, onUserInteraction = gate::recordUserInteraction)
+        try {
+            assertFalse(gate.isUserActivationFresh(now))
+
+            // Non-interactive accessibility focus and Back/Volume keys do not activate.
+            webView.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+            webView.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK))
+            webView.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_VOLUME_UP))
+            assertFalse(gate.isUserActivationFresh(now))
+
+            // Touch ACTION_DOWN activates the card gate.
+            val down = android.view.MotionEvent.obtain(0L, 0L, android.view.MotionEvent.ACTION_DOWN, 10f, 10f, 0)
+            try {
+                webView.dispatchTouchEvent(down)
+            } finally {
+                down.recycle()
+            }
+            assertTrue(gate.isUserActivationFresh(now))
+
+            // Clearing (lifecycle pause) resets activation; accessibility ACTION_CLICK re-activates.
+            gate.clearUserInteraction()
+            assertFalse(gate.isUserActivationFresh(now))
+            webView.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null)
+            assertTrue(gate.isUserActivationFresh(now))
+
+            // Clearing and dispatching interactive Enter key re-activates.
+            gate.clearUserInteraction()
+            assertFalse(gate.isUserActivationFresh(now))
+            webView.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER))
+            assertTrue(gate.isUserActivationFresh(now))
+        } finally {
+            webView.destroy()
         }
     }
 }

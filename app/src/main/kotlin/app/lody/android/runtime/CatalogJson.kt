@@ -42,6 +42,10 @@ object CatalogJson {
         baseBranch = json.optText("baseBranch"),
         userId = json.optText("userId"),
         openedBySessionId = json.optText("openedBySessionId"),
+        parentConversationId = json.optText("parentConversationId"),
+        detached = json.has("parentConversationId") && json.isNull("parentConversationId"),
+        unreadMessageAt = json.optMillis("unreadMessageAt"),
+        unreadQuiet = json.has("unreadMessageAt") && json.isNull("unreadMessageAt"),
         openedByRootSessionId = json.optText("openedByRootSessionId"),
         parentSessionId = json.optText("parentSessionId"),
         childSessionPlacement = json.optText("childSessionPlacement"),
@@ -211,6 +215,10 @@ object CatalogJson {
         session.baseBranch?.let { put("baseBranch", it) }
         session.userId?.let { put("userId", it) }
         session.openedBySessionId?.let { put("openedBySessionId", it) }
+        if (session.detached) put("parentConversationId", JSONObject.NULL)
+        else session.parentConversationId?.let { put("parentConversationId", it) }
+        if (session.unreadQuiet) put("unreadMessageAt", JSONObject.NULL)
+        else session.unreadMessageAt?.let { put("unreadMessageAt", it) }
         session.openedByRootSessionId?.let { put("openedByRootSessionId", it) }
         session.parentSessionId?.let { put("parentSessionId", it) }
         session.childSessionPlacement?.let { put("childSessionPlacement", it) }

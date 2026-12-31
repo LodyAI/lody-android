@@ -484,7 +484,7 @@ object PullRequestsOverviewModel {
             return when (statusRow.tier) {
                 StatusTier.Settled -> PrOverviewSessionState.Settled
                 StatusTier.Later -> PrOverviewSessionState.Later
-                StatusTier.Pinned, StatusTier.Focus -> if (statusRow.unread) PrOverviewSessionState.Unread else PrOverviewSessionState.Focus
+                StatusTier.Pinned, StatusTier.Focus -> if (!session.isAttachedConversation && statusRow.unread) PrOverviewSessionState.Unread else PrOverviewSessionState.Focus
             }
         }
 
@@ -498,7 +498,7 @@ object PullRequestsOverviewModel {
                 return PrOverviewSessionState.Settled
             }
         }
-        val lastMessage = session.lastMessageAt
+        val lastMessage = session.unreadAt
         if (lastMessage != null) {
             val readAt = session.lastReadAt ?: Long.MIN_VALUE
             if (lastMessage > readAt) return PrOverviewSessionState.Unread

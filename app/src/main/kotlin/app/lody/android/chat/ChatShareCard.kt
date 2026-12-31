@@ -45,6 +45,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import app.lody.android.R
+import app.lody.android.designsystem.LodyIcons
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
@@ -67,7 +70,9 @@ import androidx.compose.ui.unit.sp
 import app.lody.android.chat.genui.GenuiBridge
 import app.lody.android.chat.genui.GenuiMountResult
 import app.lody.android.chat.genui.GenuiSurfaceContent
+import app.lody.android.chat.genui.extractGenuiHtmlTitle
 import app.lody.android.chat.genui.genuiFenceSource
+import app.lody.android.chat.genui.genuiHtmlFenceSource
 import app.lody.android.designsystem.LodyColors
 import app.lody.android.designsystem.drawInlinePillRanges
 import app.lody.android.designsystem.LodyMonoFontFamily
@@ -649,12 +654,16 @@ private fun ShareAssistantProse(
             val spacing = markdownBlockSpacing(blocks, index, trailingBottomDp = 0)
             val blockModifier = Modifier.padding(top = spacing.topDp.dp, bottom = spacing.bottomDp.dp)
             val genui = remember(block) { genuiFenceSource(block, allowUnclosed = false) }
-            val mermaid = remember(block, genui) { if (genui == null) mermaidSource(block) else null }
+            val genuiHtml = remember(block, genui) { if (genui == null) genuiHtmlFenceSource(block, allowUnclosed = false) else null }
+            val mermaid = remember(block, genui, genuiHtml) { if (genui == null && genuiHtml == null) mermaidSource(block) else null }
             when {
                 genui != null -> Box(blockModifier) {
                     ShareGenuiBlock(genui.source, genuiCache) {
                         ShareMarkdownBlock(block, textColor = textColor)
                     }
+                }
+                genuiHtml != null -> Box(blockModifier) {
+                    ShareGenuiHtmlBlock(genuiHtml.source)
                 }
                 mermaid != null -> Box(blockModifier) {
                     ShareMermaidBlock(mermaid, diagramCache) {
@@ -875,6 +884,48 @@ private fun ShareGenuiBlock(
         return
     }
     GenuiSurfaceContent(nodes = current.nodes)
+}
+
+@Composable
+private fun ShareGenuiHtmlBlock(source: String) {
+    val colors = LodyTheme.colors
+    val type = LodyTheme.typography
+    val defaultTitle = stringResource(R.string.genui_html_title)
+    val title = remember(source, defaultTitle) { extractGenuiHtmlTitle(source) ?: defaultTitle }
+    val shape = RoundedCornerShape(LodyRadius.md)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.bgRaised)
+            .border(1.dp, colors.borderSubtle, shape)
+            .padding(horizontal = LodySpacing.md, vertical = LodySpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+    ) {
+        Icon(
+            imageVector = LodyIcons.FileCode,
+            contentDescription = null,
+            tint = colors.textSecondary,
+            modifier = Modifier.size(16.dp),
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = type.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = stringResource(R.string.genui_html_opt_in_title),
+                style = type.footnote,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 @Composable

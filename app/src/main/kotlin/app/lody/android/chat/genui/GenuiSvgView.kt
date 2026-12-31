@@ -11,17 +11,23 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -30,13 +36,9 @@ import androidx.compose.ui.unit.dp
 import app.lody.android.designsystem.LodyTheme
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.acos
-import kotlin.math.ceil
-import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.math.tan
 
 /**
@@ -48,10 +50,33 @@ import kotlin.math.tan
 @Composable
 internal fun GenuiSvgView(
     node: GenuiRenderedNode.Element,
+    onInvoke: GenuiInvokeHandler = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val labelInk = LodyTheme.colors.textPrimary
     val spec = remember(node) { parseSvgSpec(node) }
+    val hitRegions = remember(node) { collectSvgHitRegions(node) }
+    val onPointerDown = node.props.genuiFunction("onPointerDown")
+    val onPointerMove = node.props.genuiFunction("onPointerMove")
+    val onPointerUp = node.props.genuiFunction("onPointerUp")
+    val hasPointerHandlers = onPointerDown != null || onPointerMove != null || onPointerUp != null
+    val hasInteraction = hasPointerHandlers || hitRegions.isNotEmpty()
+    val latestInvoke by rememberUpdatedState(onInvoke)
+    val latestPointerDown by rememberUpdatedState(onPointerDown)
+    val latestPointerMove by rememberUpdatedState(onPointerMove)
+    val latestPointerUp by rememberUpdatedState(onPointerUp)
+    val latestHitRegions by rememberUpdatedState(hitRegions)
+
+    val projection = remember(spec) {
+        SvgViewportProjection(
+            viewBoxX = spec.viewBoxX,
+            viewBoxY = spec.viewBoxY,
+            viewBoxWidth = spec.viewBoxWidth,
+            viewBoxHeight = spec.viewBoxHeight,
+            preserveAspectRatioNone = spec.preserveAspectRatioNone,
+            leftAligned = spec.explicitWidth != null,
+        )
+    }
     val ratio = (spec.aspectWidth / spec.aspectHeight).coerceIn(0.05f, 20f)
     val a11yModifier = if (!spec.ariaLabel.isNullOrBlank()) {
         Modifier.semantics {
@@ -66,17 +91,88 @@ internal fun GenuiSvgView(
     } else {
         Modifier.fillMaxWidth().aspectRatio(ratio)
     }
+    val pointerModifier = if (hasInteraction) {
+        Modifier.pointerInput(projection, hasPointerHandlers) {
+            val touchSlop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val w = size.width.toFloat()
+                val h = size.height.toFloat()
+                val startPos = down.position
+                var lastPos = startPos
+                var dragged = false
+                val downProjected = projection.project(startPos.x, startPos.y, w, h)
+                if (downProjected != null && latestPointerDown != null) {
+                    down.consume()
+                    latestPointerDown?.let { ref ->
+                        latestInvoke(ref, listOf(svgPointerEventArg(downProjected.first, downProjected.second, pressed = true)))
+                    }
+                }
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull() ?: break
+                    lastPos = change.position
+                    val moved = hypot((lastPos.x - startPos.x).toDouble(), (lastPos.y - startPos.y).toDouble())
+                    if (moved > touchSlop) dragged = true
+                    if (!change.pressed) {
+                        val upProjected = projection.project(lastPos.x, lastPos.y, w, h)
+                        if (upProjected != null) {
+                            latestPointerUp?.let { ref ->
+                                change.consume()
+                                latestInvoke(ref, listOf(svgPointerEventArg(upProjected.first, upProjected.second, pressed = false)))
+                            }
+                            if (!dragged && latestHitRegions.isNotEmpty()) {
+                                val hit = hitTestSvgRegions(latestHitRegions, upProjected.first, upProjected.second)
+                                if (hit != null) {
+                                    change.consume()
+                                    latestInvoke(hit, emptyList())
+                                }
+                            }
+                        }
+                        break
+                    }
+                    if (change.positionChanged() && latestPointerMove != null) {
+                        change.consume()
+                        val moveProjected = projection.project(lastPos.x, lastPos.y, w, h)
+                        if (moveProjected != null) {
+                            latestPointerMove?.let { ref ->
+                                latestInvoke(ref, listOf(svgPointerEventArg(moveProjected.first, moveProjected.second, pressed = true)))
+                            }
+                        }
+                    } else if (hasPointerHandlers && dragged) {
+                        change.consume()
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
 
     Canvas(
         modifier = modifier
             .then(sizeModifier)
             .clipToBounds()
+            .then(pointerModifier)
             .then(a11yModifier),
     ) {
         if (size.width <= 0f || size.height <= 0f || spec.viewBoxWidth <= 0f || spec.viewBoxHeight <= 0f) return@Canvas
-        val scale = min(size.width / spec.viewBoxWidth, size.height / spec.viewBoxHeight)
-        val offsetX = if (spec.explicitWidth != null) 0f else (size.width - spec.viewBoxWidth * scale) / 2f
-        val offsetY = (size.height - spec.viewBoxHeight * scale) / 2f
+        val scaleX = if (spec.preserveAspectRatioNone) {
+            size.width / spec.viewBoxWidth
+        } else {
+            min(size.width / spec.viewBoxWidth, size.height / spec.viewBoxHeight)
+        }
+        val scaleY = if (spec.preserveAspectRatioNone) {
+            size.height / spec.viewBoxHeight
+        } else {
+            scaleX
+        }
+        val offsetX = when {
+            spec.preserveAspectRatioNone -> 0f
+            spec.explicitWidth != null -> 0f
+            else -> (size.width - spec.viewBoxWidth * scaleX) / 2f
+        }
+        val offsetY = if (spec.preserveAspectRatioNone) 0f else (size.height - spec.viewBoxHeight * scaleY) / 2f
         val currentColorArgb = labelInk.toArgb()
 
         drawIntoCanvas { composeCanvas ->
@@ -84,7 +180,7 @@ internal fun GenuiSvgView(
             val saved = canvas.save()
             try {
                 canvas.translate(offsetX, offsetY)
-                canvas.scale(scale, scale)
+                canvas.scale(scaleX, scaleY)
                 canvas.translate(-spec.viewBoxX, -spec.viewBoxY)
                 val rootPaint = resolveSvgPaint(spec.rootProps, SvgPaint())
                 val defs = collectSvgDefs(node)
@@ -107,6 +203,7 @@ private data class SvgSpec(
     val explicitHeight: Float?,
     val aspectWidth: Float,
     val aspectHeight: Float,
+    val preserveAspectRatioNone: Boolean,
     val ariaLabel: String?,
     val rootProps: Map<String, GenuiValue>,
 )
@@ -144,6 +241,7 @@ private fun parseSvgSpec(node: GenuiRenderedNode.Element): SvgSpec {
     }
     val aspectW = if (explicitWidth != null && explicitHeight != null) explicitWidth else vw
     val aspectH = if (explicitWidth != null && explicitHeight != null) explicitHeight else vh
+    val par = (svgAttr(props, "preserveAspectRatio") ?: svgAttr(props, "preserve-aspect-ratio"))?.trim()
     return SvgSpec(
         viewBoxX = vx,
         viewBoxY = vy,
@@ -153,6 +251,7 @@ private fun parseSvgSpec(node: GenuiRenderedNode.Element): SvgSpec {
         explicitHeight = explicitHeight,
         aspectWidth = max(1f, aspectW),
         aspectHeight = max(1f, aspectH),
+        preserveAspectRatioNone = par.equals("none", ignoreCase = true),
         ariaLabel = svgAttr(props, "aria-label"),
         rootProps = props,
     )
@@ -910,283 +1009,17 @@ private fun parseSvgTransform(raw: String): Matrix? {
 /** Parses an SVG path `d` attribute (M/L/H/V/C/S/Q/T/A/Z, absolute & relative) into [NativePath]. */
 internal fun parseSvgPath(raw: String): NativePath? {
     val path = NativePath()
-    val len = raw.length
-    var index = 0
-    var curX = 0f
-    var curY = 0f
-    var startX = 0f
-    var startY = 0f
-    var lastCtrlX: Float? = null
-    var lastCtrlY: Float? = null
-    var lastCommand = ' '
-
-    fun skipSep() {
-        while (index < len && (raw[index].isWhitespace() || raw[index] == ',')) index++
-    }
-
-    fun readNumber(): Float? {
-        skipSep()
-        val start = index
-        if (index < len && (raw[index] == '+' || raw[index] == '-')) index++
-        var seenDot = false
-        while (index < len) {
-            val ch = raw[index]
-            when {
-                ch.isDigit() -> index++
-                ch == '.' && !seenDot -> {
-                    seenDot = true
-                    index++
-                }
-                ch == 'e' || ch == 'E' -> {
-                    index++
-                    if (index < len && (raw[index] == '+' || raw[index] == '-')) index++
-                }
-                else -> break
-            }
-        }
-        if (index == start) return null
-        val value = raw.substring(start, index).toDoubleOrNull() ?: return null
-        return if (value.isFinite()) value.toFloat() else null
-    }
-
-    fun readFlag(): Boolean? {
-        skipSep()
-        if (index >= len) return null
-        val ch = raw[index]
-        if (ch != '0' && ch != '1') return null
-        index++
-        return ch == '1'
-    }
-
-    while (true) {
-        skipSep()
-        if (index >= len) break
-        val ch = raw[index]
-        val isCmd = ch.isLetter()
-        val cmd = if (isCmd) {
-            index++
-            ch
-        } else {
-            if (lastCommand == ' ') return null
-            lastCommand
-        }
-        val rel = cmd.isLowerCase()
-        when (cmd.uppercaseChar()) {
-            'M' -> {
-                val x = readNumber() ?: return null
-                val y = readNumber() ?: return null
-                curX = if (rel) curX + x else x
-                curY = if (rel) curY + y else y
-                path.moveTo(curX, curY)
-                startX = curX
-                startY = curY
-                lastCtrlX = null
-                lastCtrlY = null
-                lastCommand = if (rel) 'l' else 'L'
-                continue
-            }
-            'L' -> {
-                val x = readNumber() ?: return null
-                val y = readNumber() ?: return null
-                curX = if (rel) curX + x else x
-                curY = if (rel) curY + y else y
-                path.lineTo(curX, curY)
-                lastCtrlX = null
-                lastCtrlY = null
-            }
-            'H' -> {
-                val x = readNumber() ?: return null
-                curX = if (rel) curX + x else x
-                path.lineTo(curX, curY)
-                lastCtrlX = null
-                lastCtrlY = null
-            }
-            'V' -> {
-                val y = readNumber() ?: return null
-                curY = if (rel) curY + y else y
-                path.lineTo(curX, curY)
-                lastCtrlX = null
-                lastCtrlY = null
-            }
-            'C' -> {
-                val x1 = readNumber() ?: return null
-                val y1 = readNumber() ?: return null
-                val x2 = readNumber() ?: return null
-                val y2 = readNumber() ?: return null
-                val x = readNumber() ?: return null
-                val y = readNumber() ?: return null
-                val bx = if (rel) curX else 0f
-                val by = if (rel) curY else 0f
-                val c1x = bx + x1
-                val c1y = by + y1
-                val c2x = bx + x2
-                val c2y = by + y2
-                val ex = bx + x
-                val ey = by + y
-                path.cubicTo(c1x, c1y, c2x, c2y, ex, ey)
-                lastCtrlX = c2x
-                lastCtrlY = c2y
-                curX = ex
-                curY = ey
-            }
-            'S' -> {
-                val x2 = readNumber() ?: return null
-                val y2 = readNumber() ?: return null
-                val x = readNumber() ?: return null
-                val y = readNumber() ?: return null
-                val bx = if (rel) curX else 0f
-                val by = if (rel) curY else 0f
-                val c1x = lastCtrlX?.let { 2f * curX - it } ?: curX
-                val c1y = lastCtrlY?.let { 2f * curY - it } ?: curY
-                val c2x = bx + x2
-                val c2y = by + y2
-                val ex = bx + x
-                val ey = by + y
-                path.cubicTo(c1x, c1y, c2x, c2y, ex, ey)
-                lastCtrlX = c2x
-                lastCtrlY = c2y
-                curX = ex
-                curY = ey
-            }
-            'Q' -> {
-                val qx = readNumber() ?: return null
-                val qy = readNumber() ?: return null
-                val x = readNumber() ?: return null
-                val y = readNumber() ?: return null
-                val bx = if (rel) curX else 0f
-                val by = if (rel) curY else 0f
-                val cx = bx + qx
-                val cy = by + qy
-                val ex = bx + x
-                val ey = by + y
-                path.quadTo(cx, cy, ex, ey)
-                lastCtrlX = cx
-                lastCtrlY = cy
-                curX = ex
-                curY = ey
-            }
-            'T' -> {
-                val x = readNumber() ?: return null
-                val y = readNumber() ?: return null
-                val bx = if (rel) curX else 0f
-                val by = if (rel) curY else 0f
-                val cx = lastCtrlX?.let { 2f * curX - it } ?: curX
-                val cy = lastCtrlY?.let { 2f * curY - it } ?: curY
-                val ex = bx + x
-                val ey = by + y
-                path.quadTo(cx, cy, ex, ey)
-                lastCtrlX = cx
-                lastCtrlY = cy
-                curX = ex
-                curY = ey
-            }
-            'A' -> {
-                val rx = readNumber() ?: return null
-                val ry = readNumber() ?: return null
-                val rot = readNumber() ?: return null
-                val largeArc = readFlag() ?: return null
-                val sweep = readFlag() ?: return null
-                val x = readNumber() ?: return null
-                val y = readNumber() ?: return null
-                val ex = if (rel) curX + x else x
-                val ey = if (rel) curY + y else y
-                appendSvgArc(path, curX.toDouble(), curY.toDouble(), ex.toDouble(), ey.toDouble(), rx.toDouble(), ry.toDouble(), rot.toDouble(), largeArc, sweep)
-                curX = ex
-                curY = ey
-                lastCtrlX = null
-                lastCtrlY = null
-            }
-            'Z' -> {
-                path.close()
-                curX = startX
-                curY = startY
-                lastCtrlX = null
-                lastCtrlY = null
-                lastCommand = ' '
-                continue
-            }
-            else -> return null
-        }
-        if (isCmd) lastCommand = cmd
-    }
-    return path
-}
-
-/** Endpoint-to-center arc conversion (SVG 1.1 F.6.5) into cubic Bézier segments. */
-private fun appendSvgArc(
-    path: NativePath,
-    x0: Double,
-    y0: Double,
-    x1: Double,
-    y1: Double,
-    rawRx: Double,
-    rawRy: Double,
-    rotationDeg: Double,
-    largeArc: Boolean,
-    sweep: Boolean,
-) {
-    var rx = abs(rawRx)
-    var ry = abs(rawRy)
-    if (rx == 0.0 || ry == 0.0 || (x0 == x1 && y0 == y1)) {
-        path.lineTo(x1.toFloat(), y1.toFloat())
-        return
-    }
-    val phi = rotationDeg * PI / 180.0
-    val cosPhi = cos(phi)
-    val sinPhi = sin(phi)
-    val dx = (x0 - x1) / 2.0
-    val dy = (y0 - y1) / 2.0
-    val x1p = cosPhi * dx + sinPhi * dy
-    val y1p = -sinPhi * dx + cosPhi * dy
-    val lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
-    if (lambda > 1.0) {
-        val scale = sqrt(lambda)
-        rx *= scale
-        ry *= scale
-    }
-    val num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p
-    val den = rx * rx * y1p * y1p + ry * ry * x1p * x1p
-    val coeff = sqrt(max(0.0, num / max(den, 1e-6))) * if (largeArc == sweep) -1.0 else 1.0
-    val cxp = coeff * rx * y1p / ry
-    val cyp = -coeff * ry * x1p / rx
-    val cx = cosPhi * cxp - sinPhi * cyp + (x0 + x1) / 2.0
-    val cy = sinPhi * cxp + cosPhi * cyp + (y0 + y1) / 2.0
-
-    fun angle(ux: Double, uy: Double, vx: Double, vy: Double): Double {
-        val dot = ux * vx + uy * vy
-        val mag = sqrt((ux * ux + uy * uy) * (vx * vx + vy * vy))
-        val ratio = (dot / max(mag, 1e-6)).coerceIn(-1.0, 1.0)
-        val sign = if (ux * vy - uy * vx < 0.0) -1.0 else 1.0
-        return sign * acos(ratio)
-    }
-
-    val startAngle = angle(1.0, 0.0, (x1p - cxp) / rx, (y1p - cyp) / ry)
-    var delta = angle((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry)
-    if (!sweep && delta > 0.0) delta -= 2.0 * PI
-    if (sweep && delta < 0.0) delta += 2.0 * PI
-    val segments = max(1, ceil(abs(delta) / (PI / 2.0)).toInt())
-    val step = delta / segments
-    var theta = startAngle
-    for (i in 0 until segments) {
-        val next = theta + step
-        val t = tan(step / 2.0)
-        val alpha = sin(step) * (sqrt(4.0 + 3.0 * t * t) - 1.0) / 3.0
-        val p1x = cosPhi * (rx * cos(theta)) - sinPhi * (ry * sin(theta)) + cx
-        val p1y = sinPhi * (rx * cos(theta)) + cosPhi * (ry * sin(theta)) + cy
-        val p2x = cosPhi * (rx * cos(next)) - sinPhi * (ry * sin(next)) + cx
-        val p2y = sinPhi * (rx * cos(next)) + cosPhi * (ry * sin(next)) + cy
-        val d1x = cosPhi * (-rx * sin(theta)) - sinPhi * (ry * cos(theta))
-        val d1y = sinPhi * (-rx * sin(theta)) + cosPhi * (ry * cos(theta))
-        val d2x = cosPhi * (-rx * sin(next)) - sinPhi * (ry * cos(next))
-        val d2y = sinPhi * (-rx * sin(next)) + cosPhi * (ry * cos(next))
-        path.cubicTo(
-            (p1x + alpha * d1x).toFloat(),
-            (p1y + alpha * d1y).toFloat(),
-            (p2x - alpha * d2x).toFloat(),
-            (p2y - alpha * d2y).toFloat(),
-            p2x.toFloat(),
-            p2y.toFloat(),
-        )
-        theta = next
-    }
+    val ok = parseSvgPathCommands(
+        raw = raw,
+        sink = object : SvgPathSink {
+            override fun moveTo(x: Double, y: Double) = path.moveTo(x.toFloat(), y.toFloat())
+            override fun lineTo(x: Double, y: Double) = path.lineTo(x.toFloat(), y.toFloat())
+            override fun quadTo(cx: Double, cy: Double, x: Double, y: Double) =
+                path.quadTo(cx.toFloat(), cy.toFloat(), x.toFloat(), y.toFloat())
+            override fun cubicTo(c1x: Double, c1y: Double, c2x: Double, c2y: Double, x: Double, y: Double) =
+                path.cubicTo(c1x.toFloat(), c1y.toFloat(), c2x.toFloat(), c2y.toFloat(), x.toFloat(), y.toFloat())
+            override fun close() = path.close()
+        },
+    )
+    return if (ok) path else null
 }

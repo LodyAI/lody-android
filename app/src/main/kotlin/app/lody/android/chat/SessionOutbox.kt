@@ -237,6 +237,13 @@ class SessionOutbox internal constructor(
                     source.operationId.isBlank() || source.id.isBlank() || ownedRequest != null ||
                     (turnId != source.id && turnId != "queue-resend:" + source.id)))
 
+        fun acceptsReceipt(state: String, revision: String?): Boolean {
+            if (revision != null && (!revision.matches(RevisionId) || inputRevision != null && inputRevision != revision)) return false
+            if (ownedRequest == null) return true
+            if (queuedAtSubmit == true) return revision != null && (state == "queued" || state == "settled")
+            return state != "queued" && !(guide && state == "accepted")
+        }
+
         val needsReconcile: Boolean
             get() = edit == null && (phase == "unknown" || (phase == "uploaded" && (!guide || versioned || steerTarget != null)))
 
@@ -1086,25 +1093,32 @@ class SessionOutbox internal constructor(
         if (job.isActive) inflight[k] = job
     }
 
-    private fun Record.matchesPrepared(raw: String?, revision: String?): Boolean {
-        if (raw == null || revision?.matches(RevisionId) != true) return false
-        val envelope = runCatching { JSONObject(raw) }.getOrNull() ?: return false
-        val command = envelope.optJSONObject("command") ?: return false
-        val matchesTarget = if (steerTarget == null) !command.has("expectedTurnId")
-            else command.opt("expectedTurnId") == steerTarget
-        return envelope.opt("workspaceId") == scope.workspaceId && envelope.opt("sessionId") == sessionId &&
-            envelope.opt("userId") == scope.accountId && envelope.opt("machineId") == machineId &&
-            envelope.opt("operationId") == "dispatch:$turnId" && command.opt("action") == "dispatch" &&
-            command.opt("inputId") == turnId && matchesTarget &&
-            guide == (steerTarget != null) && command.optString("historyBackend") in setOf("loro", "roost") &&
-            command.optJSONObject("body")?.optJSONObject("acpSessionConfig") != null
+    private fun Record.prepared(raw: String? = ownedRequest, revision: String? = inputRevision): Record? {
+        if (raw == null || revision?.matches(RevisionId) != true) return null
+        val envelope = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val command = envelope.optJSONObject("command") ?: return null
+        val action = command.opt("action")
+        if (envelope.opt("workspaceId") != scope.workspaceId || envelope.opt("sessionId") != sessionId ||
+            envelope.opt("userId") != scope.accountId || envelope.opt("machineId") != machineId ||
+            envelope.opt("operationId") != "$action:$turnId" || command.opt("inputId") != turnId ||
+            command.optJSONObject("body")?.optJSONObject("acpSessionConfig") == null ||
+            guide != (steerTarget != null) || command.opt("expectedTurnId") != steerTarget) return null
+        val enqueue = when (action) {
+            "dispatch" -> if (command.optString("historyBackend") in setOf("loro", "roost") && queuedAtSubmit != true) false else return null
+            "enqueue" -> if (!guide && !command.has("historyBackend")) true else return null
+            else -> return null
+        }
+        // The runtime can observe a busy Session after submission. Once bound,
+        // neither a restart nor a fresh busy hint can change the chosen route.
+        if (ownedRequest != null) return takeIf { enqueue == (queuedAtSubmit == true) }
+        return copy(ownedRequest = raw, inputRevision = revision, queuedAtSubmit = enqueue)
     }
 
     private suspend fun dispatch(k: String, record: Record, fg: Foreground?) {
         val scope = record.scope
         val sessionId = record.sessionId
         if (record.source != null || record.edit != null || record.invalidOwner ||
-            (record.versioned && !record.matchesPrepared(record.ownedRequest, record.inputRevision))) {
+            (record.versioned && record.prepared() == null)) {
             put(k, record.copy(phase = "failed", reason = "invalid_input_owner"))
             return
         }
@@ -1240,37 +1254,32 @@ class SessionOutbox internal constructor(
         )
         var current = record.copy(guide = guide, queuedAtSubmit = queue, attachmentBlocks = request.attachments)
         val result = try {
-            // Enqueue can publish the offer in the first call. Freeze the
-            // complete uploaded selection before entering either runtime.
-            val initial = when {
-                current.ownedRequest != null -> null
-                queue && current.persist && !persistIfCurrent(k, record, current) ->
-                    RuntimeResult.Sent("not_sent", "storage_quota_exceeded")
-                else -> {
-                    currentCoroutineContext().ensureActive()
-                    if (mutable.value[k]?.turnId != record.turnId) return
-                    send(scope, request)
-                }
+            // A legacy writer can publish on its first call. Keep uploaded
+            // references durable there too. An existing command is already frozen.
+            val initial = if (queue && current.ownedRequest == null && current.persist && !persistIfCurrent(k, record, current)) {
+                RuntimeResult.Sent("not_sent", "storage_quota_exceeded")
+            } else {
+                currentCoroutineContext().ensureActive()
+                if (mutable.value[k] !== record) return
+                send(scope, request)
             }
-            if (mutable.value[k]?.turnId != record.turnId) return
-            if (initial?.state == "prepared" || initial == null) {
-                val raw = initial?.ownedRequest ?: current.ownedRequest
-                val revision = initial?.revisionId ?: current.inputRevision
-                if (queue || !current.persist || !current.matchesPrepared(raw, revision)) {
+            if (mutable.value[k] !== record) return
+            if (initial.state != "prepared") initial else {
+                val prepared = current.prepared(initial.ownedRequest, initial.revisionId)
+                if (prepared == null || !current.persist || current.ownedRequest != null) {
                     RuntimeResult.Sent("not_sent", "input_owner_changed")
                 } else {
-                    val prepared = current.copy(ownedRequest = raw, inputRevision = revision)
                     val stored = persistIfCurrent(k, record, prepared)
-                    if (mutable.value[k]?.turnId != record.turnId) return
+                    if (mutable.value[k] !== record) return
                     current = prepared
                     if (!stored) RuntimeResult.Sent("not_sent", "storage_quota_exceeded")
                     else {
                         mutable.value = mutable.value + (k to current)
                         currentCoroutineContext().ensureActive()
-                        send(scope, request.copy(ownedRequest = raw, ownedRevision = revision))
+                        send(scope, request.copy(queue = current.queuedAtSubmit == true, ownedRequest = current.ownedRequest, ownedRevision = current.inputRevision))
                     }
                 }
-            } else initial
+            }
         } catch (cancelled: CancellationException) {
             if (mutable.value[k]?.turnId == record.turnId) put(k, current.copy(phase = "unknown"))
             throw cancelled
@@ -1291,13 +1300,13 @@ class SessionOutbox internal constructor(
             failureEvents.tryEmit(Failure(scope, sessionId, record.turnId, reason, uploadFailed = false, record = failed))
             return
         }
-        val nextPhase = when (state) {
-            "queued" -> if (result.revisionId == null || result.revisionId.matches(RevisionId)) "queued" else "unknown"
+        val nextPhase = if (!current.acceptsReceipt(state, result.revisionId)) "unknown" else when (state) {
+            "queued" -> "queued"
             "uploaded" -> "uploaded"
             "accepted" -> "sent"
             else -> "unknown"
         }
-        val nextRpcAccepted = if (state == "accepted") result.rpcAccepted != false else null
+        val nextRpcAccepted = if (nextPhase == "sent") result.rpcAccepted != false else null
         val nextAcceptedAtMs = if (nextPhase == "sent" && nextRpcAccepted == true) System.currentTimeMillis() else null
         put(
             k,
@@ -1306,7 +1315,7 @@ class SessionOutbox internal constructor(
                 reason = null,
                 rpcAccepted = nextRpcAccepted,
                 guide = guide,
-                inputRevision = current.inputRevision ?: result.revisionId?.takeIf { it.matches(RevisionId) },
+                inputRevision = current.inputRevision ?: result.revisionId?.takeIf { nextPhase == "queued" },
                 inputResult = if (current.versioned && result.awaitingGuide) "steer_confirming" else null,
                 acceptedAtMs = nextAcceptedAtMs,
             ),
@@ -1376,7 +1385,7 @@ class SessionOutbox internal constructor(
             }
             val restored = when {
                 decoded.invalidOwner ||
-                    (decoded.ownedRequest != null && !decoded.matchesPrepared(decoded.ownedRequest, decoded.inputRevision)) ||
+                    (decoded.ownedRequest != null && decoded.prepared() == null) ||
                     (decoded.inputRevision != null && !decoded.inputRevision.matches(RevisionId)) ||
                     (decoded.inputRevision != null && decoded.source == null && decoded.ownedRequest == null &&
                         decoded.phase !in setOf("queued", "sent")) ->
@@ -1404,7 +1413,7 @@ class SessionOutbox internal constructor(
             invalidOwner -> "invalid"
             edit != null -> "edit"
             source != null -> "queue"
-            ownedRequest != null -> "dispatch"
+            ownedRequest != null -> if (queuedAtSubmit == true) "enqueue" else "dispatch"
             inputRevision != null -> "revision"
             steerTarget != null -> "steer"
             queuedAtSubmit == true && phase in setOf("waiting", "sending", "unknown", "failed") -> "offer"
@@ -1736,7 +1745,7 @@ class SessionInputLandings(
                 (block.opt("storageSessionId") ?: record.sessionId) == (storage ?: record.sessionId)
         }
         if (record.phase == "queued" && queued.any { item ->
-            item.id == inputId && item.cid == revision && item.revision == revision.removePrefix("qr1:") &&
+            item.matchesQueueVersion(revision, inputId) && item.revision == revision.removePrefix("qr1:") &&
                 item.userId == record.scope.accountId && item.editText == record.text &&
                 item.quotes.map { MessageQuoteCard(it.id, it.text, it.comment) } == record.quotes &&
                 item.attachments.size == blocks.size && item.attachments.withIndex().all { (i, a) ->
@@ -1781,12 +1790,9 @@ internal fun reconcileOutboxRecord(
     revisionId: String? = null,
     replacementId: () -> String = { UUID.randomUUID().toString() },
 ): SessionOutbox.Record? {
-    if (!record.needsReconcile) return record
-    if (revisionId != null && (!revisionId.matches(RevisionId) ||
-        (record.inputRevision != null && record.inputRevision != revisionId))) return record
+    if (!record.needsReconcile || !record.acceptsReceipt(state, revisionId)) return record
     if (record.versioned || revisionId != null || record.steerTarget != null) {
-        if (record.invalidOwner || (state == "not_saved" && record.versioned) ||
-            (record.ownedRequest != null && state == "accepted" && record.guide)) return record
+        if (record.invalidOwner || (state == "not_saved" && record.versioned)) return record
         return when (state) {
             // A durable decision hands over recovery, not the visible body.
             "settled", "accepted", "steer_confirming", "steer_applied", "steer_waiting",
@@ -1794,7 +1800,7 @@ internal fun reconcileOutboxRecord(
                 phase = "sent", inputResult = state, reason = null, rpcAccepted = false,
                 acceptedAtMs = null, inputRevision = record.inputRevision ?: revisionId,
             )
-            "queued" -> if (record.ownedRequest != null) record else record.copy(
+            "queued" -> record.copy(
                 phase = "queued", inputRevision = revisionId ?: record.inputRevision, reason = null,
                 turnId = record.source?.id ?: record.turnId, guide = false, steerTarget = null,
             )

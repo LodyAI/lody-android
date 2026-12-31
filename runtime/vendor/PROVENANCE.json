@@ -1495,7 +1495,7 @@
   },
   "sessionInputOwnership": {
     "repository": "LodyAI/lody-ios",
-    "commit": "fb49afe67d96efbf18eb47337c1de64ebe0989d8",
+    "commit": "ce38e8641523b98348f09517ef6e1e67cd8b4229",
     "files": [
       "src/contract/session-events.ts",
       "src/contract/sessions.ts",

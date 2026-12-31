@@ -153,6 +153,7 @@ class SessionOutboxDispatchTest {
     fun webViewPreparationSurvivesRestartAsTheSameRustRepairRequest() = runTest {
         val samples = JSONObject(File(System.getProperty("runtime.inputEvents")).readText()).getJSONArray("preparations")
         val backends = mutableSetOf<String>()
+        val enqueues = mutableMapOf<String, String>()
         for (index in 0 until samples.length()) {
             val wire = samples.getJSONObject(index)
             val reply = wire.getJSONObject("reply")
@@ -161,10 +162,12 @@ class SessionOutboxDispatchTest {
             val scope = RuntimeScope(route.getString("userId"), route.getString("workspaceId"))
             val id = route.getString("sessionId")
             val text = wire.getString("text")
-            val target = wire.getString("target")
+            val target = if (wire.has("target")) wire.getString("target") else null
+            val queued = target == null
+            val expected = if (queued) reply.getString("ownedRevision") else wire.getString("expected")
             val draft = attachmentRecord(wire.getString("inputId")).copy(
                 scope = scope, sessionId = id, text = text, shownText = text, machineId = route.getString("machineId"),
-                guide = true, queuedAtSubmit = false, steerTarget = target, previews = emptyList(), files = emptyList(),
+                guide = !queued, queuedAtSubmit = queued, steerTarget = target, previews = emptyList(), files = emptyList(),
             )
             val store = MemoryStorage()
             fun open() = SessionOutbox(
@@ -172,9 +175,10 @@ class SessionOutboxDispatchTest {
                 turnQuota = { _, _ -> null }, upload = { _, _, _ -> emptyList() },
                 send = { _, req ->
                     if (req.ownedRequest == null) reply.sendResult(reply.getString("state"), null) else {
-                        assertEquals(wire.getString("expected"), req.ownedRevision)
+                        assertEquals(expected, req.ownedRevision)
                         assertEquals(reply.getString("ownedRequest"), req.ownedRequest)
-                        backends += backend
+                        assertEquals(queued, req.queue)
+                        if (queued) enqueues[backend] = expected else backends += backend
                         throw java.io.IOException("lost owner response")
                     }
                 },
@@ -186,57 +190,80 @@ class SessionOutboxDispatchTest {
             assertEquals("unknown", row.phase)
             assertEquals(text, row.shownText)
             val probe = row.inspection()
-            assertEquals(wire.getString("expected"), probe.ownedRevision)
+            assertEquals(expected, probe.ownedRevision)
             assertEquals(reply.getString("ownedRequest"), probe.ownedRequest)
-            assertEquals(backend, JSONObject(probe.ownedRequest!!).getJSONObject("command").getString("historyBackend"))
+            val command = JSONObject(probe.ownedRequest!!).getJSONObject("command")
+            assertEquals(if (queued) "enqueue" else "dispatch", command.getString("action"))
+            if (!queued) assertEquals(backend, command.getString("historyBackend"))
+            assertFalse(probe.pendingOffer)
             assertEquals(target, probe.steerTarget)
             assertEquals(draft.turnId, probe.inputId)
         }
         assertEquals(setOf("loro", "roost"), backends)
+        assertEquals(backends, enqueues.keys)
+        assertEquals(2, enqueues.values.toSet().size)
     }
 
     @Test
     fun lostOfferKeepsItsOriginalFilesAcrossRelaunchUntilInspectionAndLandingAgree() = runTest {
-        val store = MemoryStorage()
-        fun open() = SessionOutbox(
-            store, CoroutineScope(UnconfinedTestDispatcher(testScheduler)), MutableStateFlow(CatalogState()),
-            turnQuota = { _, _ -> null }, upload = { _, _, _ -> listOf(JSONObject(photo)) },
-            send = { _, req ->
-                assertTrue(req.queue)
-                val snapshot = JSONObject(store.readAll().values.single())
-                assertEquals("offer", snapshot.getString("binding"))
-                val row = snapshot.getJSONObject("input")
-                assertEquals("sending", row.getString("phase"))
-                assertEquals("new", row.getJSONArray("attachmentBlocks").getJSONObject(0).getString("imageId"))
-                throw java.io.IOException("offer interrupted")
-            },
-        )
-        val first = open()
-        first.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
-        assertTrue(first.submit(attachmentRecord("queued").copy(queuedAtSubmit = true)))
-        val restored = open()
-        val row = restored.record(testScope, "s1")!!
-        assertTrue(row.pendingOffer)
-        assertTrue(row.inspection().pendingOffer)
-        assertFalse(row.blocksInput)
-        assertEquals("new", row.attachmentBlocks.single().getString("imageId"))
-        restored.acknowledge(testScope, "s1", setOf("queued"), transcriptLoaded = true)
-        assertEquals("unknown", restored.record(testScope, "s1")?.phase)
-        assertTrue(restored.reconcile(testScope, "s1", "queued", "queued", savedRevision))
-        val saved = QueuedMessage(savedRevision, "queued", "see photo", "see photo", "see photo",
-            attachments = listOf(QueuedAttachment("new", "image", imageId = "new")),
-            userId = testScope.accountId, revision = savedRevision.removePrefix("qr1:"))
-        suspend fun observe(item: QueuedMessage) = restored.acknowledge(testScope, "s1", setOf("queued"),
-            transcriptLoaded = true, visible = SessionInputLandings(queued = listOf(item)))
-        observe(saved.copy(cid = sourceRevision, revision = sourceRevision.removePrefix("qr1:")))
-        assertEquals("see photo", restored.record(testScope, "s1")?.text)
-        observe(saved.copy(attachments = emptyList()))
-        observe(saved.copy(attachments = listOf(saved.attachments.single().copy(imageId = "other"))))
-        assertEquals("see photo", open().record(testScope, "s1")?.text)
-        observe(saved)
-        val landed = open()
-        assertNull(landed.record(testScope, "s1"))
-        assertEquals("new", landed.recentInputs(testScope, "s1").single().attachmentBlocks.single().getString("imageId"))
+        val command = """{"workspaceId":"workspace","sessionId":"s1","userId":"account","machineId":"m1","operationId":"enqueue:queued","command":{"action":"enqueue","inputId":"queued","body":{"task":"see photo","acpSessionConfig":{"prompt":"see photo","chainDepth":0}}}}"""
+        for (prepared in listOf(false, true)) {
+            val store = MemoryStorage()
+            fun open() = SessionOutbox(
+                store, CoroutineScope(UnconfinedTestDispatcher(testScheduler)), MutableStateFlow(CatalogState()),
+                turnQuota = { _, _ -> null }, upload = { _, _, _ -> listOf(JSONObject(photo)) },
+                send = { _, req ->
+                    assertTrue(req.queue)
+                    val snapshot = JSONObject(store.readAll().values.single())
+                    assertEquals(if (req.ownedRequest == null) "offer" else "enqueue", snapshot.getString("binding"))
+                    val row = snapshot.getJSONObject("input")
+                    assertEquals("sending", row.getString("phase"))
+                    assertEquals("new", row.getJSONArray("attachmentBlocks").getJSONObject(0).getString("imageId"))
+                    if (!prepared) throw java.io.IOException("legacy offer interrupted")
+                    if (req.ownedRequest == null) RuntimeResult.Sent("prepared", ownedRequest = command, revisionId = savedRevision)
+                    else {
+                        assertEquals(command, row.getString("ownedRequest"))
+                        assertEquals(command, req.ownedRequest)
+                        assertEquals(savedRevision, req.ownedRevision)
+                        RuntimeResult.Sent("queued", revisionId = sourceRevision)
+                    }
+                },
+            )
+            val first = open()
+            first.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+            assertTrue(first.submit(attachmentRecord("queued").copy(queuedAtSubmit = true)))
+            val restored = open()
+            val row = restored.record(testScope, "s1")!!
+            assertEquals("unknown", row.phase)
+            assertEquals(!prepared, row.pendingOffer)
+            assertEquals(!prepared, row.inspection().pendingOffer)
+            if (prepared) {
+                assertEquals(command, row.inspection().ownedRequest)
+                assertEquals(savedRevision, row.inspection().ownedRevision)
+                assertFalse(restored.reconcile(testScope, "s1", "queued", "accepted"))
+                assertFalse(restored.reconcile(testScope, "s1", "queued", "queued"))
+                assertFalse(restored.reconcile(testScope, "s1", "queued", "queued", sourceRevision))
+            }
+            assertFalse(row.blocksInput)
+            assertEquals("new", row.attachmentBlocks.single().getString("imageId"))
+            restored.acknowledge(testScope, "s1", setOf("queued"), transcriptLoaded = true)
+            assertEquals("unknown", restored.record(testScope, "s1")?.phase)
+            assertTrue(restored.reconcile(testScope, "s1", "queued", "queued", savedRevision))
+            val saved = QueuedMessage(savedRevision, "queued", "see photo", "see photo", "see photo",
+                attachments = listOf(QueuedAttachment("new", "image", imageId = "new")),
+                userId = testScope.accountId, revision = savedRevision.removePrefix("qr1:"))
+            suspend fun observe(item: QueuedMessage) = restored.acknowledge(testScope, "s1", setOf("queued"),
+                transcriptLoaded = true, visible = SessionInputLandings(queued = listOf(item)))
+            observe(saved.copy(cid = sourceRevision, revision = sourceRevision.removePrefix("qr1:")))
+            assertEquals("see photo", restored.record(testScope, "s1")?.text)
+            observe(saved.copy(attachments = emptyList()))
+            observe(saved.copy(attachments = listOf(saved.attachments.single().copy(imageId = "other"))))
+            assertEquals("see photo", open().record(testScope, "s1")?.text)
+            observe(saved)
+            val landed = open()
+            assertNull(landed.record(testScope, "s1"))
+            assertEquals("new", landed.recentInputs(testScope, "s1").single().attachmentBlocks.single().getString("imageId"))
+        }
     }
 
     @Test

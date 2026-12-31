@@ -778,7 +778,7 @@ private fun AnnotatedString.Builder.appendMarkdownWithInlineGenui(
         val child = children[i]
         val start = child.startOffset
         val isCandidate = (child.type == MarkdownTokenTypes.HTML_TAG || child.type == MarkdownTokenTypes.LT) &&
-            (content.startsWith("<Icon", start) || content.startsWith("<Badge", start))
+            (content.startsWith("<Icon", start) || content.startsWith("<Badge", start) || content.startsWith("<Progress", start))
         if (isCandidate) {
             // Scan forward only across plain/inline-HTML tokens (never crossing code spans or links).
             var j = i

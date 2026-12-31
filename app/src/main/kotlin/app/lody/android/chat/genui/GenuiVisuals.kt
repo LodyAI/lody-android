@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -233,7 +234,7 @@ internal fun GenuiTabsView(
     val defaultValue = node.props.genuiOptionalString("defaultValue")?.takeIf { it.isNotEmpty() } ?: panels.first().value
     var localValue by remember(defaultValue) { mutableStateOf(defaultValue) }
     val active = controlled ?: localValue
-    val onValueChange = node.props.genuiFunction("onValueChange")
+    val onValueChange = node.props.genuiFunction("onChange") ?: node.props.genuiFunction("onValueChange")
     val stretch = node.props.genuiBool("stretch", false)
 
     Column(
@@ -301,7 +302,7 @@ internal fun GenuiStatView(
         is GenuiValue.Number -> GenuiNumberFormat.format(v.value)
         else -> ""
     }
-    val caption = props.genuiOptionalString("caption").orEmpty()
+    val caption = props.genuiOptionalString("caption") ?: props.genuiOptionalString("delta").orEmpty()
     val progress = props.genuiOptionalNumber("progress")
     val maxVal = max(1.0, props.genuiNumber("max", 100.0))
     val progressTone = props.genuiOptionalString("progressTone") ?: when (tone) {
@@ -317,6 +318,8 @@ internal fun GenuiStatView(
                 text = label,
                 style = type.footnote.copy(fontWeight = FontWeight.Medium),
                 color = colors.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         if (valueText.isNotEmpty()) {
@@ -329,6 +332,14 @@ internal fun GenuiStatView(
                     fontFeatureSettings = "tnum",
                 ),
                 color = genuiVisualInkColor(tone),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = 15.sp,
+                    maxFontSize = 24.sp,
+                    stepSize = 1.sp,
+                ),
             )
         }
         if (progress != null) {

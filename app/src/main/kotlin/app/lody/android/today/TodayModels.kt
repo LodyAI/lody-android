@@ -457,6 +457,7 @@ data class TodayResolvedSession(
     val isAccessible: Boolean,
     val isUnread: Boolean,
     val statusRow: StatusViewRow?,
+    val canToggleUnread: Boolean = true,
 )
 
 /**
@@ -482,26 +483,24 @@ object TodaySessionStatusResolver {
             )
         val layoutRow = ChatListModel.layoutRow(snapshot, sessionId)
         val attention = ChatListModel.attention(session)
-        val unread = layoutRow?.unread ?: (attention == ChatAttention.Unread)
+        val canToggleUnread = !session.isAttachedConversation
+        val unread = canToggleUnread && (layoutRow?.unread ?: (attention == ChatAttention.Unread))
+        fun result(status: TodaySessionStatus) = TodayResolvedSession(
+            session.id, session.title, status, isAccessible = true,
+            isUnread = status != TodaySessionStatus.SettledOrArchived && unread,
+            statusRow = layoutRow, canToggleUnread = canToggleUnread,
+        )
 
-        if (attention == ChatAttention.Waiting) {
-            return TodayResolvedSession(session.id, session.title, TodaySessionStatus.Waiting, true, unread, layoutRow)
-        }
-        if (attention == ChatAttention.Running) {
-            return TodayResolvedSession(session.id, session.title, TodaySessionStatus.Running, true, unread, layoutRow)
-        }
+        if (attention == ChatAttention.Waiting) return result(TodaySessionStatus.Waiting)
+        if (attention == ChatAttention.Running) return result(TodaySessionStatus.Running)
         val snoozedUntil = layoutRow?.snoozedUntil ?: session.snoozedUntil
         if (snoozedUntil != null && snoozedUntil > nowMs && (layoutRow == null || layoutRow.tier == StatusTier.Later)) {
-            val countdown = formatCountdown(snoozedUntil, nowMs)
-            return TodayResolvedSession(session.id, session.title, TodaySessionStatus.Later(countdown), true, unread, layoutRow)
+            return result(TodaySessionStatus.Later(formatCountdown(snoozedUntil, nowMs)))
         }
         if (session.archived || layoutRow?.tier == StatusTier.Settled || (layoutRow == null && session.settledAt != null)) {
-            return TodayResolvedSession(session.id, session.title, TodaySessionStatus.SettledOrArchived, true, false, layoutRow)
+            return result(TodaySessionStatus.SettledOrArchived)
         }
-        if (unread) {
-            return TodayResolvedSession(session.id, session.title, TodaySessionStatus.Unread, true, true, layoutRow)
-        }
-        return TodayResolvedSession(session.id, session.title, TodaySessionStatus.Idle, true, false, layoutRow)
+        return result(if (unread) TodaySessionStatus.Unread else TodaySessionStatus.Idle)
     }
 
     internal fun compactCountdown(until: Long, now: Long): String = when (val left = Countdown.of(until, now)) {

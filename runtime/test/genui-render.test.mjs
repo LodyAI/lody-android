@@ -137,3 +137,144 @@ test('supports lody.copy in events and keeps Map.prototype frozen', () => {
     tamper.diagnostics.some((d) => /read only|not extensible/.test(d.message)),
   );
 });
+
+test('collects expanded lody.* host effects only in events and diagnoses passive render calls', () => {
+  genui.reset();
+  const passive = JSON.parse(
+    genui.mount(
+      'passive#genui.0',
+      '<Text>{lody.toast("hi") || "ok"}</Text>',
+      false,
+    ),
+  );
+  assert.ok(
+    passive.diagnostics.some((d) => /lody\.toast can only be called from an event handler/.test(d.message)),
+  );
+
+  const source = [
+    '<Button onClick={() => {',
+    '  lody.fillPrompt("draft text");',
+    '  lody.openFile("src/main.kt", { line: 12, endLine: 20 });',
+    '  lody.openSession("sess-42");',
+    '  lody.openToday({ date: "2026-12-29", focus: "1@2" });',
+    '  lody.downloadText("report.csv", "a,b\\n1,2");',
+    '  lody.toast("Saved", "success");',
+    '}}>Run</Button>',
+  ].join('\n');
+  const mounted = JSON.parse(genui.mount('caps#genui.0', source, false));
+  const ref = mounted.nodes[0].c[0].p.onClick.f;
+  const res = JSON.parse(genui.invokeAndMount('caps#genui.0', ref[0], ref[1], '[]'));
+  assert.deepEqual(res.effects, [
+    { type: 'fillPrompt', text: 'draft text' },
+    { type: 'openFile', path: 'src/main.kt', line: 12, endLine: 20 },
+    { type: 'openSession', target: 'sess-42' },
+    { type: 'openToday', date: '2026-12-29', focus: '1@2' },
+    { type: 'downloadText', filename: 'report.csv', content: 'a,b\n1,2' },
+    { type: 'toast', message: 'Saved', tone: 'success' },
+  ]);
+});
+
+test('runs useInterval timers via tickInterval, clamps delays, and blocks lody.* inside intervals', () => {
+  genui.reset();
+  const source = [
+    'const [ticks, setTicks] = useState(0)',
+    'const [running, setRunning] = useState(true)',
+    'useInterval(() => setTicks((t) => t + 1), running ? 20 : null)',
+    'useInterval(() => lody.toast("blocked"), 500)',
+    '<Column>',
+    '  <Text>{`Ticks: ${ticks}`}</Text>',
+    '  <Button onClick={() => setRunning(false)}>Pause</Button>',
+    '</Column>',
+  ].join('\n');
+
+  const mounted = JSON.parse(genui.mount('timer#genui.0', source, false));
+  assert.deepEqual(mounted.intervals, [50, 500]);
+
+  const tick0 = JSON.parse(genui.tickInterval('timer#genui.0', mounted.generation, 0));
+  assert.equal(tick0.changed, true);
+  assert.equal(tick0.tree.nodes[0].c[0].c[0].c[0], 'Ticks: 1');
+
+  // Interval callbacks must never invoke lody.* host capabilities.
+  const tick1 = JSON.parse(genui.tickInterval('timer#genui.0', tick0.tree.generation, 1));
+  assert.equal(tick1.changed, false);
+  assert.ok(
+    tick1.tree.diagnostics.some((d) => /lody\.toast can only be called from an event handler/.test(d.message)),
+  );
+
+  // Pausing flips the interval delay to null and disables further ticks.
+  const pauseRef = tick1.tree.nodes[0].c[0].c[1].p.onClick.f;
+  const paused = JSON.parse(genui.invokeAndMount('timer#genui.0', pauseRef[0], pauseRef[1], '[]'));
+  assert.deepEqual(paused.tree.intervals, [null, 500]);
+  const skipped = JSON.parse(genui.tickInterval('timer#genui.0', paused.tree.generation, 0));
+  assert.equal(skipped.changed, false);
+  assert.equal(skipped.tree, null);
+});
+
+test('concurrent useInterval ticks from the same generation both run, while recompiled surfaces reject stale ticks', () => {
+  genui.reset();
+  const source = [
+    'const [a, setA] = useState(0)',
+    'const [b, setB] = useState(0)',
+    'useInterval(() => setA((x) => x + 1), 100)',
+    'useInterval(() => setB((x) => x + 1), 100)',
+    '<Text>{`${a}/${b}`}</Text>',
+  ].join('\n');
+
+  const mounted = JSON.parse(genui.mount('dual#genui.0', source, false));
+  const sharedGen = mounted.generation;
+
+  const tick0 = JSON.parse(genui.tickInterval('dual#genui.0', sharedGen, 0));
+  assert.equal(tick0.changed, true);
+  assert.equal(tick0.tree.nodes[0].c[0].c[0], '1/0');
+
+  // Second interval fired in the same frame with the same generation must not be dropped.
+  const tick1 = JSON.parse(genui.tickInterval('dual#genui.0', sharedGen, 1));
+  assert.equal(tick1.changed, true);
+  assert.equal(tick1.tree.nodes[0].c[0].c[0], '1/1');
+
+  // Recompiling the surface with a new program bumps minGeneration and rejects stale ticks.
+  const replacement = [
+    'const [a, setA] = useState(10)',
+    'useInterval(() => setA((x) => x + 1), 100)',
+    '<Text>{`v2:${a}`}</Text>',
+  ].join('\n');
+  const remounted = JSON.parse(genui.mount('dual#genui.0', replacement, false));
+  assert.ok(remounted.generation > tick1.tree.generation);
+  const stale = JSON.parse(genui.tickInterval('dual#genui.0', tick1.tree.generation, 0));
+  assert.equal(stale.changed, false);
+  assert.equal(stale.tree, null);
+
+  // Fresh tick on the new program still works.
+  const fresh = JSON.parse(genui.tickInterval('dual#genui.0', remounted.generation, 0));
+  assert.equal(fresh.changed, true);
+  assert.equal(fresh.tree.nodes[0].c[0].c[0], 'v2:2');
+});
+
+test('retains recent handler generations across rapid pointer-down, pointer-up, and click chains', () => {
+  genui.reset();
+  const source = [
+    'const [state, setState] = useState("idle")',
+    'const [hits, setHits] = useState(0)',
+    '<svg viewBox="0 0 100 100" onPointerDown={() => setState("down")} onPointerUp={() => setState("up")}>',
+    '  <circle cx="50" cy="50" r="20" onClick={() => setHits((h) => h + 1)} />',
+    '</svg>',
+    '<Text>{`${state}:${hits}`}</Text>',
+  ].join('\n');
+
+  const mounted = JSON.parse(genui.mount('svg-chain#genui.0', source, false));
+  const svg = mounted.nodes[0].c.find((n) => n && typeof n === 'object' && n.e === 'svg');
+  const circle = svg.c.find((n) => n && typeof n === 'object' && n.e === 'circle');
+  const downRef = svg.p.onPointerDown.f;
+  const upRef = svg.p.onPointerUp.f;
+  const clickRef = circle.p.onClick.f;
+
+  const readText = (tree) => tree.nodes[0].c.find((n) => n && typeof n === 'object' && n.e === 'Text').c[0];
+
+  // All three handlers captured from the same render generation execute sequentially without dropping.
+  const afterDown = JSON.parse(genui.invokeAndMount('svg-chain#genui.0', downRef[0], downRef[1], '[]'));
+  assert.equal(readText(afterDown.tree), 'down:0');
+  const afterUp = JSON.parse(genui.invokeAndMount('svg-chain#genui.0', upRef[0], upRef[1], '[]'));
+  assert.equal(readText(afterUp.tree), 'up:0');
+  const afterClick = JSON.parse(genui.invokeAndMount('svg-chain#genui.0', clickRef[0], clickRef[1], '[]'));
+  assert.equal(readText(afterClick.tree), 'up:1');
+});

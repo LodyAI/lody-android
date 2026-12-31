@@ -2658,4 +2658,19 @@
 
     <string name="e2ee_history_audit_mismatch">加密鏈驗證不符：伺服器回傳的歷史記錄與本裝置已驗證狀態不一致。</string>
     <string name="e2ee_history_audit_network_failed">無法連線伺服器完成驗證，請檢查網路後重試。</string>
+    <string name="genui_error">無法呈現此區塊。</string>
+    <string name="genui_copy_failed">無法複製</string>
+    <string name="genui_download_too_large">下載內容超過大小限制</string>
+    <string name="genui_html_title">互動 HTML</string>
+    <string name="genui_html_reset">重設</string>
+    <string name="genui_html_expand">展開</string>
+    <string name="genui_html_collapse">收合</string>
+    <string name="genui_html_source">原始碼</string>
+    <string name="genui_html_preview">預覽</string>
+    <string name="genui_html_streaming_title">正在產生互動 HTML…</string>
+    <string name="genui_html_streaming_hint">已接收 %1$d 行，產生完成後掛載。</string>
+    <string name="genui_html_paused_title">已暫停以節省記憶體</string>
+    <string name="genui_html_paused_hint">點選繼續以重新掛載此互動畫布。</string>
+    <string name="genui_html_resume">繼續</string>
+    <string name="genui_html_opt_in_title">沙箱互動 HTML</string>
 </resources>

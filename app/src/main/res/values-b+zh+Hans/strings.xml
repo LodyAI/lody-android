@@ -2680,4 +2680,19 @@
 
     <string name="e2ee_history_audit_mismatch">加密链校验不匹配：服务器返回的历史记录与本设备已验证状态不一致。</string>
     <string name="e2ee_history_audit_network_failed">无法连接服务器完成校验，请检查网络后重试。</string>
+    <string name="genui_error">无法渲染此内容块。</string>
+    <string name="genui_copy_failed">无法复制</string>
+    <string name="genui_download_too_large">下载内容超过大小限制</string>
+    <string name="genui_html_title">交互 HTML</string>
+    <string name="genui_html_reset">重置</string>
+    <string name="genui_html_expand">展开</string>
+    <string name="genui_html_collapse">收起</string>
+    <string name="genui_html_source">源码</string>
+    <string name="genui_html_preview">预览</string>
+    <string name="genui_html_streaming_title">正在生成交互 HTML…</string>
+    <string name="genui_html_streaming_hint">已接收 %1$d 行，生成完成后挂载。</string>
+    <string name="genui_html_paused_title">已暂停以节省内存</string>
+    <string name="genui_html_paused_hint">点击恢复以重新挂载此交互画布。</string>
+    <string name="genui_html_resume">恢复</string>
+    <string name="genui_html_opt_in_title">沙箱交互 HTML</string>
 </resources>

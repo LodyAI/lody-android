@@ -38,6 +38,8 @@ const LIVE_LIMIT = 48;
 const ENCODE_LIMIT = 20_000;
 const ENCODE_DEPTH = 64;
 const MAX_LOCAL_COMPONENT_DEPTH = 16;
+/** Bounded ring of recent handler tables per surface so rapid gesture chains (`onPointerDown` -> `onPointerUp` -> `onClick`) and `useInterval` ticks never drop in-flight clicks. */
+const RECENT_HANDLER_GENERATIONS = 8;
 
 /** Built-in catalog tags (mirrors Web `GENUI_CATALOG`); anything else may resolve to a local function component. */
 const CATALOG_TAGS = new Set<string>([
@@ -117,27 +119,123 @@ interface Live {
   source: string;
   streaming: boolean;
   surface: Surface;
+  minGeneration: number;
   generation: number;
   handlers: unknown[];
+  recentHandlers: Map<number, unknown[]>;
   eventDiagnostics: GenuiDiagnostic[];
+  scope: Record<string, unknown>;
+  intervalDelays: (number | null)[];
+}
+
+type HostEffect =
+  | { type: 'sendPrompt'; prompt: string }
+  | { type: 'fillPrompt'; text: string }
+  | { type: 'copy'; text: string }
+  | { type: 'openFile'; path: string; line?: number; endLine?: number }
+  | { type: 'openSession'; target: string }
+  | { type: 'openToday'; target?: string; date?: string; focus?: string; userId?: string }
+  | { type: 'downloadText'; filename: string; content: string }
+  | { type: 'toast'; message: string; tone?: string };
+
+interface ActiveEventCollector {
+  prompts: string[];
+  copies: string[];
+  effects: HostEffect[];
 }
 
 const states = new Map<string, SurfaceState>();
 const live = new Map<string, Live>();
 let generations = 0;
-/** Prompts `lody.sendPrompt` collected during the current `invoke`; null outside one. */
-let prompts: string[] | null = null;
-/** Clipboard texts `lody.copy` collected during the current `invoke`; null outside one. */
-let copies: string[] | null = null;
+/** Active user-initiated event collector; null during render, state init, and intervals. */
+let activeEvent: ActiveEventCollector | null = null;
+
+function requireEvent(name: string): ActiveEventCollector {
+  if (!activeEvent) {
+    throw new Error(`lody.${name} can only be called from an event handler`);
+  }
+  return activeEvent;
+}
+
+function positiveInt(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  const rounded = Math.floor(value);
+  return rounded >= 1 ? rounded : undefined;
+}
 
 const lody = Object.freeze({
   sendPrompt(text: unknown) {
-    // Only a user-initiated event may send: a call during render would resend on
-    // every state write, so it is dropped.
-    if (prompts) prompts.push(String(text ?? ''));
+    const collector = requireEvent('sendPrompt');
+    if (text === undefined || text === null) return;
+    const value = String(text);
+    collector.prompts.push(value);
+    collector.effects.push({ type: 'sendPrompt', prompt: value });
+  },
+  fillPrompt(text: unknown) {
+    const collector = requireEvent('fillPrompt');
+    if (text === undefined || text === null) return;
+    collector.effects.push({ type: 'fillPrompt', text: String(text) });
   },
   copy(text: unknown) {
-    if (copies) copies.push(String(text ?? ''));
+    const collector = requireEvent('copy');
+    if (text === undefined || text === null) return;
+    const value = String(text);
+    collector.copies.push(value);
+    collector.effects.push({ type: 'copy', text: value });
+  },
+  openFile(path: unknown, options?: unknown) {
+    const collector = requireEvent('openFile');
+    if (typeof path !== 'string') return;
+    const opts = options && typeof options === 'object' ? (options as Record<string, unknown>) : undefined;
+    const line = positiveInt(opts?.line);
+    const endLine = positiveInt(opts?.endLine);
+    collector.effects.push({
+      type: 'openFile',
+      path,
+      ...(line !== undefined ? { line } : {}),
+      ...(endLine !== undefined ? { endLine } : {}),
+    });
+  },
+  openSession(target: unknown) {
+    const collector = requireEvent('openSession');
+    if (typeof target !== 'string') return;
+    collector.effects.push({ type: 'openSession', target });
+  },
+  openToday(target?: unknown) {
+    const collector = requireEvent('openToday');
+    if (typeof target === 'string') {
+      collector.effects.push({ type: 'openToday', target });
+      return;
+    }
+    if (target && typeof target === 'object') {
+      const opts = target as Record<string, unknown>;
+      collector.effects.push({
+        type: 'openToday',
+        ...(typeof opts.date === 'string' ? { date: opts.date } : {}),
+        ...(typeof opts.focus === 'string' ? { focus: opts.focus } : {}),
+        ...(typeof opts.userId === 'string' ? { userId: opts.userId } : {}),
+      });
+      return;
+    }
+    collector.effects.push({ type: 'openToday' });
+  },
+  downloadText(filename: unknown, content: unknown) {
+    const collector = requireEvent('downloadText');
+    if (content === undefined || content === null) return;
+    collector.effects.push({
+      type: 'downloadText',
+      filename: typeof filename === 'string' ? filename : '',
+      content: String(content),
+    });
+  },
+  toast(message: unknown, tone?: unknown) {
+    const collector = requireEvent('toast');
+    if (message === undefined || message === null) return;
+    collector.effects.push({
+      type: 'toast',
+      message: String(message),
+      ...(typeof tone === 'string' ? { tone } : {}),
+    });
   },
 });
 
@@ -397,8 +495,31 @@ function renderLive(entry: Live) {
   const children = walkNode(entry.surface.program.view, walk);
   const encoder = new Encoder(++generations, walk);
   const nodes = children.map((child) => encoder.child(child));
+  const intervals: (number | null)[] = entry.streaming
+    ? []
+    : (entry.surface.program.intervals ?? []).map((spec) => {
+        let rawDelay: unknown = null;
+        try {
+          rawDelay = evaluate(spec.delay, walk.scope);
+        } catch {
+          rawDelay = null;
+        }
+        return typeof rawDelay === 'number' && Number.isFinite(rawDelay) && rawDelay > 0
+          ? Math.max(50, Math.min(60_000, Math.round(rawDelay)))
+          : null;
+      });
+  if (entry.minGeneration === 0) {
+    entry.minGeneration = encoder.generation;
+  }
   entry.generation = encoder.generation;
   entry.handlers = encoder.handlers;
+  entry.recentHandlers.set(encoder.generation, encoder.handlers);
+  while (entry.recentHandlers.size > RECENT_HANDLER_GENERATIONS) {
+    const oldestGen = entry.recentHandlers.keys().next().value as number;
+    entry.recentHandlers.delete(oldestGen);
+  }
+  entry.scope = walk.scope;
+  entry.intervalDelays = intervals;
   const fatal = isEmpty(entry.surface.program.view) && !entry.streaming;
   const diagnostics = [
     ...entry.surface.diagnostics,
@@ -410,6 +531,7 @@ function renderLive(entry: Live) {
     fatal,
     nodes,
     diagnostics,
+    ...(intervals.length > 0 ? { intervals } : {}),
   };
 }
 
@@ -421,9 +543,13 @@ function mount(key: string, source: string, streaming: boolean): string {
       source,
       streaming,
       surface: createSurface(key, program, { state: stateFor(key) }),
+      minGeneration: 0,
       generation: 0,
       handlers: [],
+      recentHandlers: new Map(),
       eventDiagnostics: entry?.eventDiagnostics ?? [],
+      scope: {},
+      intervalDelays: [],
     };
   }
   touch(key, entry);
@@ -435,18 +561,27 @@ function runHandler(
   generation: number,
   index: number,
   args: string,
-): { entry: Live | undefined; prompts: string[]; copies: string[]; changed: boolean; errored: boolean } {
+): {
+  entry: Live | undefined;
+  prompts: string[];
+  copies: string[];
+  effects: HostEffect[];
+  changed: boolean;
+  errored: boolean;
+} {
   const entry = live.get(key);
-  // A reference from an older render may point at a different callback now.
-  if (!entry || entry.generation !== generation || index < 0 || index >= entry.handlers.length) {
-    return { entry: undefined, prompts: [], copies: [], changed: false, errored: false };
+  const table = entry?.recentHandlers.get(generation);
+  // Reject unknown surfaces, evicted/recompiled generations, and out-of-range handler indices.
+  if (!entry || !table || index < 0 || index >= table.length) {
+    return { entry: undefined, prompts: [], copies: [], effects: [], changed: false, errored: false };
   }
-  const handler = entry.handlers[index];
+  const handler = table[index];
   const version = entry.surface.state.version;
   const values = parseArguments(args);
   let errored = false;
-  prompts = [];
-  copies = [];
+  const previousEvent = activeEvent;
+  const collector: ActiveEventCollector = { prompts: [], copies: [], effects: [] };
+  activeEvent = collector;
   try {
     if (isInterpretedFunction(handler)) {
       callValue(handler, undefined, values);
@@ -459,15 +594,14 @@ function runHandler(
       phase: 'eval',
       message: error instanceof Error ? error.message : String(error),
     });
+  } finally {
+    activeEvent = previousEvent;
   }
-  const sent = prompts;
-  const copied = copies;
-  prompts = null;
-  copies = null;
   return {
     entry,
-    prompts: sent,
-    copies: copied,
+    prompts: collector.prompts,
+    copies: collector.copies,
+    effects: collector.effects,
     changed: entry.surface.state.version !== version,
     errored,
   };
@@ -480,6 +614,7 @@ function invoke(key: string, generation: number, index: number, args: string): s
     changed: result.changed,
   };
   if (result.copies.length > 0) payload.copies = result.copies;
+  if (result.effects.length > 0) payload.effects = result.effects;
   return JSON.stringify(payload);
 }
 
@@ -492,12 +627,51 @@ function invokeAndMount(key: string, generation: number, index: number, args: st
     tree: null,
   };
   if (result.copies.length > 0) payload.copies = result.copies;
+  if (result.effects.length > 0) payload.effects = result.effects;
   if (!result.entry || (!result.changed && !result.errored)) {
     return JSON.stringify(payload);
   }
   touch(key, result.entry);
   payload.tree = renderLive(result.entry);
   return JSON.stringify(payload);
+}
+
+/** Runs one `useInterval` callback outside event context (`lody.*` remains blocked). */
+function tickInterval(key: string, generation: number, index: number): string {
+  const entry = live.get(key);
+  const intervals = entry?.surface.program.intervals ?? [];
+  if (
+    !entry ||
+    entry.streaming ||
+    generation < entry.minGeneration ||
+    generation > entry.generation ||
+    index < 0 ||
+    index >= intervals.length ||
+    entry.intervalDelays[index] === null
+  ) {
+    return JSON.stringify({ changed: false, tree: null });
+  }
+  const spec = intervals[index];
+  const version = entry.surface.state.version;
+  let errored = false;
+  try {
+    const cb = evaluate(spec.callback, entry.scope);
+    if (isInterpretedFunction(cb)) {
+      callValue(cb, undefined, []);
+    }
+  } catch (error) {
+    errored = true;
+    entry.eventDiagnostics.push({
+      phase: 'eval',
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+  const changed = entry.surface.state.version !== version;
+  if (!changed && !errored) {
+    return JSON.stringify({ changed: false, tree: null });
+  }
+  touch(key, entry);
+  return JSON.stringify({ changed, tree: renderLive(entry) });
 }
 
 function parseArguments(args: string): unknown[] {
@@ -655,6 +829,7 @@ lockdown();
   mount,
   invoke,
   invokeAndMount,
+  tickInterval,
   renderable,
   inlineTag,
   reset,

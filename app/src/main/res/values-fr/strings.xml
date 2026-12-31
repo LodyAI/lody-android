@@ -2735,4 +2735,19 @@
 
     <string name="e2ee_history_audit_mismatch">Incohérence de vérification du registre. L’historique du serveur ne correspond pas à l’état vérifié de cet appareil.</string>
     <string name="e2ee_history_audit_network_failed">Impossible de joindre le serveur pour vérifier l’historique. Vérifiez votre connexion et réessayez.</string>
+    <string name="genui_error">Ce bloc n’a pas pu être affiché.</string>
+    <string name="genui_copy_failed">Impossible de copier</string>
+    <string name="genui_download_too_large">Le contenu à télécharger dépasse la taille maximale</string>
+    <string name="genui_html_title">HTML interactif</string>
+    <string name="genui_html_reset">Réinitialiser</string>
+    <string name="genui_html_expand">Agrandir</string>
+    <string name="genui_html_collapse">Réduire</string>
+    <string name="genui_html_source">Source</string>
+    <string name="genui_html_preview">Aperçu</string>
+    <string name="genui_html_streaming_title">Génération du HTML interactif…</string>
+    <string name="genui_html_streaming_hint">%1$d lignes reçues — montage une fois terminé.</string>
+    <string name="genui_html_paused_title">Mis en pause pour économiser la mémoire</string>
+    <string name="genui_html_paused_hint">Reprenez pour remonter ce canevas interactif.</string>
+    <string name="genui_html_resume">Reprendre</string>
+    <string name="genui_html_opt_in_title">HTML interactif en bac à sable</string>
 </resources>
