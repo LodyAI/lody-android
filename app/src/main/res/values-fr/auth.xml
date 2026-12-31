@@ -53,7 +53,7 @@
     <string name="login_new_email_account">Vous créez un nouveau compte par e-mail ?</string>
     <string name="login_set_password">Définir ou réinitialiser le mot de passe</string>
     <string name="login_back_to_options">Retour aux options de connexion</string>
-    <string name="login_legal">En continuant, vous acceptez nos %1$s\net notre %2$s.</string>
+    <string name="login_legal">En continuant, vous acceptez nos\n%1$s\net notre %2$s.</string>
     <string name="login_terms">Conditions d\'utilisation</string>
     <string name="login_privacy">Politique de confidentialité</string>
     <string name="login_email_invalid">Veuillez saisir une adresse e-mail valide.</string>

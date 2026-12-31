@@ -53,7 +53,7 @@
     <string name="login_new_email_account">Creating a new email account?</string>
     <string name="login_set_password">Set or reset password</string>
     <string name="login_back_to_options">Back to sign-in options</string>
-    <string name="login_legal">By continuing, you agree to our %1$s\nand %2$s.</string>
+    <string name="login_legal">By continuing, you agree to our\n%1$s and %2$s.</string>
     <string name="login_terms">Terms of Service</string>
     <string name="login_privacy">Privacy Policy</string>
     <string name="login_email_invalid">Please enter a valid email address.</string>

@@ -53,7 +53,7 @@
     <string name="login_new_email_account">새 이메일 계정을 만드시나요?</string>
     <string name="login_set_password">비밀번호 설정 또는 재설정</string>
     <string name="login_back_to_options">로그인 옵션으로 돌아가기</string>
-    <string name="login_legal">계속 진행하면 %1$s\n및 %2$s에 동의하게 됩니다.</string>
+    <string name="login_legal">계속 진행하면 %1$s 및\n%2$s에 동의하게 됩니다.</string>
     <string name="login_terms">이용약관</string>
     <string name="login_privacy">개인정보 처리방침</string>
     <string name="login_email_invalid">올바른 이메일 주소를 입력해 주세요.</string>

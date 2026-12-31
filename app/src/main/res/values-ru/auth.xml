@@ -53,7 +53,7 @@
     <string name="login_new_email_account">Создаёте новый аккаунт по email?</string>
     <string name="login_set_password">Задать или сбросить пароль</string>
     <string name="login_back_to_options">Назад к способам входа</string>
-    <string name="login_legal">Продолжая, вы принимаете %1$s\nи %2$s.</string>
+    <string name="login_legal">Продолжая, вы принимаете\n%1$s\nи %2$s.</string>
     <string name="login_terms">Условия использования</string>
     <string name="login_privacy">Политику конфиденциальности</string>
     <string name="login_email_invalid">Пожалуйста, введите корректный email.</string>

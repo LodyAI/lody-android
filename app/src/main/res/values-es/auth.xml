@@ -54,8 +54,7 @@ Si antes usaste Google, GitHub, Apple o Discord con este correo, inicia sesión 
     <string name="login_new_email_account">¿Estás creando una nueva cuenta de correo electrónico?</string>
     <string name="login_set_password">Establecer o restablecer contraseña</string>
     <string name="login_back_to_options">Volver a las opciones de inicio de sesión</string>
-    <string name="login_legal">Al continuar, aceptas nuestros %1$s
-y nuestra %2$s.</string>
+    <string name="login_legal">Al continuar, aceptas nuestros\n%1$s y %2$s.</string>
     <string name="login_terms">Términos del servicio</string>
     <string name="login_privacy">Política de privacidad</string>
     <string name="login_email_invalid">Ingresa una dirección de correo electrónico válida.</string>
