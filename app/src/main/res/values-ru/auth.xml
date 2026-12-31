@@ -15,8 +15,9 @@
     <string name="auth_browser_pending">Завершите вход в браузере или отмените эту попытку.</string>
     <string name="auth_browser_unavailable">Установите или включите браузер, чтобы использовать этот способ входа.</string>
     <string name="auth_unsupported_local_reset">Сброс пароля не поддерживается для локальных или тестовых серверов. Письмо для сброса не отправлялось.</string>
-    <string name="login_title">Добро пожаловать в Lody AI</string>
-    <string name="login_description">Войдите, чтобы перейти в рабочее пространство.</string>
+    <string name="login_title">Одно пространство\nдля всех ваших агентов</string>
+    <string name="login_description">Codex, Claude Code и другие — на ваших компьютерах.</string>
+    <string name="login_continue_with">Продолжить через</string>
     <string name="login_github">Продолжить через GitHub</string>
     <string name="login_google">Продолжить через Google</string>
     <string name="login_apple">Продолжить через Apple</string>

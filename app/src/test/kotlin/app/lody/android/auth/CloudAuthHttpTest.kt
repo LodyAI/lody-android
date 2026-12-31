@@ -31,6 +31,23 @@ class CloudAuthHttpTest {
   unavailable=true
   assertEquals(rows,api.joinedWorkspaces(Credential("test"),rows))
  }
+ @Test fun anEmptyListIsConfirmedOnlyOnceTheEncryptedDirectoryAnswers()=runTest {
+  var unavailable=true
+  val api=CloudAuthHttp(WorkspaceModePins(), { "Lody account" }) { path,_,_ ->
+   when(path) {
+    "/api/auth/get-session" -> HttpReply(200,"""{"user":{"id":"user","name":"Maya","email":"maya@acme.dev"}}""")
+    "/api/auth/organization/list" -> HttpReply(200,"[]")
+    "/api/auth/convex/token" -> HttpReply(200,"""{"token":"test"}""")
+    else -> if(unavailable) HttpReply(503,"") else HttpReply(200,"""{"status":"success","value":[]}""")
+   }
+  }
+  assertFalse(api.account(Credential("test")).hasNoWorkspace)
+  val failure=runCatching { api.joinedWorkspaces(Credential("test"),emptyList()) }.exceptionOrNull() as AuthFailure
+  assertEquals("workspace_list_unconfirmed",failure.code)
+  unavailable=false
+  assertTrue(api.account(Credential("test")).hasNoWorkspace)
+  assertTrue(api.joinedWorkspaces(Credential("test"),emptyList()).isEmpty())
+ }
  @Test fun legacyAdmissionIsCompatibleButNeverOverridesEncryptedOrPartialDescriptors()=runTest {
   val pins = WorkspaceModePins()
   pins.observe("secret", WorkspaceContentMode.E2EE)

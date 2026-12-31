@@ -15,8 +15,9 @@
     <string name="auth_browser_pending">ブラウザでサインインを完了するか、キャンセルしてこの操作を終了してください。</string>
     <string name="auth_browser_unavailable">このサインイン方法を使用するには、ブラウザをインストールするか有効にしてください。</string>
     <string name="auth_unsupported_local_reset">ローカルまたは非本番環境のバックエンドでは、パスワードのリセットに対応していません。リセットメールは送信されませんでした。</string>
-    <string name="login_title">Lody AIへようこそ</string>
-    <string name="login_description">サインインしてワークスペースに進んでください。</string>
+    <string name="login_title">すべてのコーディングエージェントを\nひとつのワークスペースに</string>
+    <string name="login_description">Codex や Claude Code などを、自分のマシンで。</string>
+    <string name="login_continue_with">続ける方法</string>
     <string name="login_github">GitHubで続行</string>
     <string name="login_google">Googleで続行</string>
     <string name="login_apple">Appleで続行</string>

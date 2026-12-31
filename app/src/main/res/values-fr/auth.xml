@@ -15,8 +15,9 @@
     <string name="auth_browser_pending">Terminez la connexion dans votre navigateur, ou annulez pour abandonner cette tentative.</string>
     <string name="auth_browser_unavailable">Installez ou activez un navigateur pour utiliser cette méthode de connexion.</string>
     <string name="auth_unsupported_local_reset">La réinitialisation du mot de passe n\'est pas prise en charge pour les serveurs locaux ou hors production. Aucun e-mail de réinitialisation n\'a été demandé.</string>
-    <string name="login_title">Bienvenue sur Lody AI</string>
-    <string name="login_description">Connectez-vous pour accéder à votre espace de travail.</string>
+    <string name="login_title">Un espace de travail\npour tous vos agents</string>
+    <string name="login_description">Codex, Claude Code et d’autres, sur vos propres machines.</string>
+    <string name="login_continue_with">Continuer avec</string>
     <string name="login_github">Continuer avec GitHub</string>
     <string name="login_google">Continuer avec Google</string>
     <string name="login_apple">Continuer avec Apple</string>

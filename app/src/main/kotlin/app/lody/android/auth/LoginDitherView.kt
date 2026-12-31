@@ -15,21 +15,21 @@ import javax.microedition.khronos.opengles.GL10
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
- * The sign-in page's inset visual: web `login-dither-visual.tsx` on OpenGL ES 2. The web
- * WebGL fragment shader runs unchanged into a framebuffer of whole dither cells, which is then
- * magnified without filtering, so every cell is exactly [CELL_DP] and the pattern never swims.
- * A SurfaceView ignores Compose clipping and alpha, so the blit pass draws the rounded corners
- * in the page colour and applies the fold-away fade itself. Decoration only: without GL it is
- * the plain page, and with animations off it draws one still frame.
+ * The sign-in page's jellyfish: web `login-dither-visual.tsx` on OpenGL ES 2, drawn straight on the
+ * page and fading out at its edges as on iOS (`LoginDitherView.swift`). The shader runs into a
+ * framebuffer of whole dither cells, which is then magnified without filtering, so every cell is
+ * the same number of pixels and the pattern never swims. A SurfaceView ignores Compose alpha, so
+ * the page covers it while it folds away. Decoration only: without GL it is the plain page, and
+ * with animations off it draws one still frame.
  */
 @SuppressLint("ViewConstructor")
 internal class LoginDitherView(context: Context) : GLSurfaceView(context) {
     private val renderer = DitherRenderer(context.resources.displayMetrics.density)
     private val systemAnimates = animationsEnabled(context)
     private var hasColors = false
-    private var lastPaper = 0
     private var lastInk = 0
     private var lastPage = 0
     private var interactive = true
@@ -42,14 +42,13 @@ internal class LoginDitherView(context: Context) : GLSurfaceView(context) {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
 
-    /** ARGB colours: the surface's paper and ink, and the page around its rounded corners. */
-    fun setColors(paper: Int, ink: Int, page: Int) {
-        if (hasColors && paper == lastPaper && ink == lastInk && page == lastPage) return
+    /** ARGB colours of the page and of the ink on it. */
+    fun setColors(page: Int, ink: Int) {
+        if (hasColors && ink == lastInk && page == lastPage) return
         hasColors = true
-        lastPaper = paper
         lastInk = ink
         lastPage = page
-        renderer.paper = rgb(paper); renderer.ink = rgb(ink); renderer.page = rgb(page)
+        renderer.ink = rgb(ink); renderer.page = rgb(page)
         if (renderMode == RENDERMODE_WHEN_DIRTY) requestRender()
     }
 
@@ -78,7 +77,6 @@ internal class LoginDitherView(context: Context) : GLSurfaceView(context) {
     )
 
     private class DitherRenderer(private val density: Float) : Renderer {
-        @Volatile var paper = floatArrayOf(0.95f, 0.95f, 0.95f)
         @Volatile var ink = floatArrayOf(0f, 0f, 0f)
         @Volatile var page = floatArrayOf(1f, 1f, 1f)
         @Volatile var targetX = 0.5f
@@ -91,17 +89,16 @@ internal class LoginDitherView(context: Context) : GLSurfaceView(context) {
         private var ditherT = -1
         private var ditherR = -1
         private var ditherM = -1
-        private var ditherPaper = -1
         private var ditherInk = -1
+        private var ditherPage = -1
         private var ditherReveal = -1
-        private var ditherClearTo = -1
         private var blitPos = -1
         private var blitImage = -1
         private var blitSize = -1
         private var blitCovered = -1
-        private var blitRadius = -1
-        private var blitPaper = -1
         private var blitPage = -1
+        /** Whole pixels, so magnification keeps every cell the same size. */
+        private val cell = max(2, (CELL_DP * density).roundToInt()).toFloat()
         private var framebuffer = 0
         private var texture = 0
         private var columns = 1
@@ -122,18 +119,15 @@ internal class LoginDitherView(context: Context) : GLSurfaceView(context) {
                 ditherT = GLES20.glGetUniformLocation(dither, "t")
                 ditherR = GLES20.glGetUniformLocation(dither, "r")
                 ditherM = GLES20.glGetUniformLocation(dither, "m")
-                ditherPaper = GLES20.glGetUniformLocation(dither, "paper")
+                ditherPage = GLES20.glGetUniformLocation(dither, "page")
                 ditherInk = GLES20.glGetUniformLocation(dither, "ink")
                 ditherReveal = GLES20.glGetUniformLocation(dither, "reveal")
-                ditherClearTo = GLES20.glGetUniformLocation(dither, "clearTo")
             }
             if (blit != 0) {
                 blitPos = GLES20.glGetAttribLocation(blit, "p")
                 blitImage = GLES20.glGetUniformLocation(blit, "image")
                 blitSize = GLES20.glGetUniformLocation(blit, "size")
                 blitCovered = GLES20.glGetUniformLocation(blit, "covered")
-                blitRadius = GLES20.glGetUniformLocation(blit, "radius")
-                blitPaper = GLES20.glGetUniformLocation(blit, "paper")
                 blitPage = GLES20.glGetUniformLocation(blit, "page")
             }
             val ids = IntArray(1)
@@ -144,7 +138,6 @@ internal class LoginDitherView(context: Context) : GLSurfaceView(context) {
 
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
             this.width = max(1, width); this.height = max(1, height)
-            val cell = CELL_DP * density
             val nextColumns = max(1, floor(width / cell).toInt())
             val nextRows = max(1, floor(height / cell).toInt())
             if (nextColumns == columns && nextRows == rows) return
@@ -169,27 +162,24 @@ internal class LoginDitherView(context: Context) : GLSurfaceView(context) {
             pointerX += (targetX - pointerX) * 0.05f
             pointerY += (targetY - pointerY) * 0.05f
             val reveal = min(1f, (now - startedAt) / REVEAL_MS)
-            val paper = paper; val ink = ink; val page = page
+            val ink = ink; val page = page
             if (dither == 0 || blit == 0) {
-                GLES20.glClearColor(paper[0], paper[1], paper[2], 1f)
+                GLES20.glClearColor(page[0], page[1], page[2], 1f)
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
                 return
             }
-            // Pass 1: web's shader, one fragment per dither cell.
+            // Pass 1: the shader, one fragment per dither cell.
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer)
             GLES20.glViewport(0, 0, columns, rows)
             GLES20.glUseProgram(dither)
             GLES20.glUniform1f(ditherT, (elapsed + 3).toFloat())
             GLES20.glUniform2f(ditherR, columns.toFloat(), rows.toFloat())
             GLES20.glUniform2f(ditherM, pointerX, pointerY)
-            GLES20.glUniform3f(ditherPaper, paper[0], paper[1], paper[2])
+            GLES20.glUniform3f(ditherPage, page[0], page[1], page[2])
             GLES20.glUniform3f(ditherInk, ink[0], ink[1], ink[2])
             GLES20.glUniform1f(ditherReveal, if (animates) reveal else 1f)
-            // Nothing to keep clear: the page has no tagline over the visual.
-            GLES20.glUniform2f(ditherClearTo, -1f, -1f)
             drawTriangle(ditherPos)
-            // Pass 2: whole cells from the top-left, the sliver left over is paper, the
-            // rounded corners and folded-away region are page.
+            // Pass 2: whole cells from the top-left; the sliver left over is page.
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
             GLES20.glClearColor(page[0], page[1], page[2], 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -198,11 +188,8 @@ internal class LoginDitherView(context: Context) : GLSurfaceView(context) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
             GLES20.glUniform1i(blitImage, 0)
-            val cell = CELL_DP * density
             GLES20.glUniform2f(blitSize, width.toFloat(), height.toFloat())
             GLES20.glUniform2f(blitCovered, columns * cell, rows * cell)
-            GLES20.glUniform1f(blitRadius, RADIUS_DP * density)
-            GLES20.glUniform3f(blitPaper, paper[0], paper[1], paper[2])
             GLES20.glUniform3f(blitPage, page[0], page[1], page[2])
             drawTriangle(blitPos)
         }
@@ -239,9 +226,8 @@ internal class LoginDitherView(context: Context) : GLSurfaceView(context) {
     }
 
     companion object {
-        /** dp per dither cell, as web's CSS pixels per cell. */
-        const val CELL_DP = 3f
-        const val RADIUS_DP = 14f
+        /** dp per dither cell. Web's 3 CSS pixels leave a phone too few cells for a clear jellyfish. */
+        const val CELL_DP = 1.5f
         /** The entrance: the dither develops outward from the centre over this long. */
         const val REVEAL_MS = 1600f
 
@@ -255,33 +241,27 @@ precision mediump float;
 uniform sampler2D image;
 uniform vec2 size;
 uniform vec2 covered;
-uniform float radius;
-uniform vec3 paper;
 uniform vec3 page;
 void main(){
   // From the top-left, in pixels.
   vec2 px=vec2(gl_FragCoord.x,size.y-gl_FragCoord.y);
-  vec3 color=paper;
+  vec3 color=page;
   if(px.x<covered.x&&px.y<covered.y){
     color=texture2D(image,vec2(px.x/covered.x,1.-px.y/covered.y)).rgb;
   }
-  vec2 q=abs(px-.5*size)-(.5*size-radius);
-  float outside=length(max(q,0.))+min(max(q.x,q.y),0.)-radius;
-  float inside=1.-smoothstep(-.5,.5,outside);
-  gl_FragColor=vec4(mix(page,color,inside),1.);
+  gl_FragColor=vec4(color,1.);
 }
 """
 
-        // Web `login-dither-visual.tsx`, verbatim.
+        // Web `login-dither-visual.tsx`, framed and faded as iOS `LoginDitherView.swift`.
         private const val FRAGMENT_SHADER = """
 precision highp float;
 uniform float t;
 uniform vec2 r;
 uniform vec2 m;
-uniform vec3 paper;
+uniform vec3 page;
 uniform vec3 ink;
 uniform float reveal;
-uniform vec2 clearTo;
 mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
 float b2(vec2 a){a=floor(a);return fract(a.x*.5+a.y*a.y*.75);}
 float b4(vec2 a){return b2(.5*a)*.25+b2(a);}
@@ -313,12 +293,13 @@ float map(vec3 p){
 }
 void main(){
   vec2 sp=gl_FragCoord.xy/r;
-  vec2 uv=(gl_FragCoord.xy-.5*r)/r.y;
+  // A little smaller than web's, so the bell clears the faded edge.
+  vec2 uv=(gl_FragCoord.xy-.5*r)/r.y*1.24;
   float aspect=r.x/r.y;
   vec3 ro=vec3(-.75*clamp((aspect-1.)/.6,0.,1.),-.95,7.4),rd=normalize(vec3(uv,-1.7));
   float d=0.,hit=0.;
   for(int i=0;i<80;i++){float h=map(ro+rd*d);if(h<.002){hit=1.;break;}d+=h*.8;if(d>13.)break;}
-  float L=.02+.1*(1.-sp.y)+.04*sin(sp.x*9.+t*.4+sin(sp.y*7.-t*.3)*2.);
+  float L=.01+.035*(1.-sp.y)+.02*sin(sp.x*9.+t*.4+sin(sp.y*7.-t*.3)*2.);
   if(hit>.5){
     vec3 p=ro+rd*d;vec2 e=vec2(.003,0.);
     vec3 n=normalize(vec3(map(p+e.xyy)-map(p-e.xyy),map(p+e.yxy)-map(p-e.yxy),map(p+e.yyx)-map(p-e.yyx)));
@@ -326,11 +307,11 @@ void main(){
     float rim=pow(1.-max(dot(n,-rd),0.),2.);
     L=.12+.6*dif+.55*rim;
   }
-  float clear=(1.-smoothstep(clearTo.x,clearTo.x+.15,sp.x))*(1.-smoothstep(clearTo.y,clearTo.y+.12,sp.y));
-  L*=1.-clear;
   L*=smoothstep(0.,1.,reveal*1.8-length(uv)*.8);
   float on=step(b8(gl_FragCoord.xy)+.001,clamp(L,0.,1.));
-  gl_FragColor=vec4(mix(paper,ink,on),1.);
+  // Fading the ink rather than its density keeps the pattern whole, so no row of dots marks an edge.
+  float fade=clamp((1.-length((sp-vec2(.5,.54))/vec2(.56,.52)))/.54,0.,1.)*smoothstep(0.,.1,1.-sp.y);
+  gl_FragColor=vec4(mix(page,ink,on*fade*mix(.22,1.,hit)),1.);
 }
 """
     }

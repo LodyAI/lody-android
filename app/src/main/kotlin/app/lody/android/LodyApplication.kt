@@ -49,8 +49,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -156,8 +154,6 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
     private lateinit var memberCache: WorkspaceMemberStore
     private val machineRequestTokens by lazy { app.lody.android.cloud.MachineRequestTokens() }
     internal val convexCloud by lazy { app.lody.android.cloud.ConvexCloud() }
-    internal lateinit var machinePairing: app.lody.android.home.HomeMachinePairingOwner
-        private set
     internal val workspaceBilling by lazy { app.lody.android.cloud.WorkspaceBilling(convexCloud) }
 
     /**
@@ -335,7 +331,6 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         val credentialStore = KeystoreCredentialStore(this)
         val authApi = CloudAuthHttp(workspaceModePins, { getString(R.string.auth_unnamed_account) }, OkHttpAuthTransport())
         account = AccountController(authApi, credentialStore, applicationScope, cache) { leavingSignedInAccount ->
-            if (::machinePairing.isInitialized) machinePairing.clear()?.join()
             // D3=3A: lock E2EE runtime on logout / account switch / expired auth; NEVER delete KEK or WorkspaceModePins.
             try { e2eeStore.lockAll("account_changed") } catch (c: CancellationException) { throw c } catch (_: Exception) {}
             try { runtimeOwner.lockE2ee(null, "account_changed") } catch (c: CancellationException) { throw c } catch (_: Exception) {}
@@ -411,14 +406,8 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             store = cache,
             allowEncryptedRuntime = { useRustRuntime() },
         ) { scope, grant -> prepared = scope to grant }
-        val pairing = app.lody.android.cloud.MachinePairing(account, app.lody.android.cloud.MachinePairingCloud(convexCloud))
         val processState = ProcessLifecycleOwner.get().lifecycle.currentStateFlow
         account.watchWorkspaces(processState.map { it.isAtLeast(Lifecycle.State.STARTED) }, authApi::membershipChanges)
-        machinePairing = app.lody.android.home.HomeMachinePairingOwner(applicationScope, account.state, cloud.state) { scope, visible ->
-            pairing.connect(scope) {
-                combine(visible, processState) { shown, lifecycle -> shown && lifecycle.isAtLeast(Lifecycle.State.STARTED) }.first { it }
-            }
-        }
         cloudMachines = app.lody.android.cloud.CloudMachinesRepository(
             account = account,
             convex = convexCloud,

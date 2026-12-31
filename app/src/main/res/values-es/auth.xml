@@ -15,8 +15,9 @@
     <string name="auth_browser_pending">Completa el inicio de sesión en tu navegador o cancela para descartar este intento.</string>
     <string name="auth_browser_unavailable">Instala o habilita un navegador para usar este método de inicio de sesión.</string>
     <string name="auth_unsupported_local_reset">El restablecimiento de contraseña no es compatible con backends locales o que no son de producción. No se solicitó ningún correo de restablecimiento.</string>
-    <string name="login_title">Te damos la bienvenida a Lody AI</string>
-    <string name="login_description">Inicia sesión para continuar a tu espacio de trabajo.</string>
+    <string name="login_title">Un espacio de trabajo\npara todos tus agentes</string>
+    <string name="login_description">Codex, Claude Code y más, en tus propias máquinas.</string>
+    <string name="login_continue_with">Continuar con</string>
     <string name="login_github">Continuar con GitHub</string>
     <string name="login_google">Continuar con Google</string>
     <string name="login_apple">Continuar con Apple</string>

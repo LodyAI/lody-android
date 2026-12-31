@@ -150,6 +150,7 @@ import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.firstrun.FirstRunPrompts
 import app.lody.android.runtime.CatalogProject
 import app.lody.android.runtime.CatalogSnapshot
 import kotlinx.coroutines.CoroutineStart
@@ -159,6 +160,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.snapshotFlow
+
+/** Height the starter prompts need together with the computer and project lines under them. */
+private val STARTER_PROMPTS_ROOM = 300.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -173,6 +177,10 @@ fun CreateSessionScreen(
     persistDraft: Boolean = false,
     initialPrompt: String? = null,
     initialProjectId: String? = null,
+    /** Starts on this computer with no project, whatever was used last. */
+    initialMachineId: String? = null,
+    /** The workspace is known to have no conversation yet: offer prompts for the first one. */
+    starterPrompts: Boolean = false,
     promptSeedKey: Int = 0,
     titleOverride: String? = null,
     headerContent: (@Composable () -> Unit)? = null,
@@ -245,6 +253,8 @@ fun CreateSessionScreen(
                 )
                 else -> baseTarget
             }
+        } else if (initialMachineId != null) {
+            baseTarget.copy(chat = true, projectId = null, machineId = initialMachineId, worktree = false)
         } else baseTarget
         mutableStateOf(seeded)
     }
@@ -398,7 +408,7 @@ fun CreateSessionScreen(
     ) { addAttachments(it, false) }
     var options by remember(runtimeScope) { mutableStateOf<CreationOptions?>(null) }
     var cloudWakeBusy by remember(runtimeScope, target.machineId) { mutableStateOf(false) }
-    var targetChosen by remember(runtimeScope) { mutableStateOf(false) }
+    var targetChosen by remember(runtimeScope) { mutableStateOf(initialMachineId != null) }
     var onlineMachines by remember(runtimeScope) { mutableStateOf<Set<String>?>(null) }
     var optionsFresh by remember(runtimeScope) { mutableStateOf(false) }
     var agentId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -867,10 +877,12 @@ fun CreateSessionScreen(
             // panel outgrows the space, scrolls (anchored at its bottom). When resting with
             // enough room, the upper canvas shows the selected computer's telemetry and quotas.
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val showPrompts = starterPrompts && field.text.isEmpty() && attachments.isEmpty() && !attempted &&
+                    openContext == null && maxHeight >= STARTER_PROMPTS_ROOM
                 val showOverview = openContext == null &&
                     !imeVisible &&
                     machineOverview != null &&
-                    maxHeight >= machineOverview.minimumHeightDp + 168.dp
+                    maxHeight >= machineOverview.minimumHeightDp + if (showPrompts) STARTER_PROMPTS_ROOM else 168.dp
                 Column(Modifier.fillMaxSize()) {
                     if (showOverview && machineOverview != null) {
                         Box(
@@ -900,6 +912,11 @@ fun CreateSessionScreen(
                                 .padding(horizontal = LodyLayout.screenPaddingX),
                             verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
                         ) {
+                            if (showPrompts) FirstRunPrompts(
+                                hasProject = !target.chat && target.projectId != null,
+                                onPick = { userEditedPrompt = true; prompt = it },
+                                Modifier.padding(bottom = LodySpacing.md),
+                            )
                             ContextPanel(catalog, target, onSearchFocus = { searchFocused = it }, open = openContext, onOpenChange = { openContext = it },
                                 availableMachines = options?.agents?.map { it.machineId }?.toSet().takeIf { onlineMachines != null },
                                 onlineMachines = onlineMachines,

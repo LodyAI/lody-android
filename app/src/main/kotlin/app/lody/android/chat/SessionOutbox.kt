@@ -207,6 +207,9 @@ class SessionOutbox internal constructor(
     val failures: SharedFlow<Failure> = failureEvents.asSharedFlow()
     private val dispatchEvents = MutableSharedFlow<Dispatched>(extraBufferCapacity = 8)
     val dispatches: SharedFlow<Dispatched> = dispatchEvents.asSharedFlow()
+    private val userSendEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** The user sent a message, in a new or an existing conversation. Retries and restored records are not sends. */
+    val userSends: SharedFlow<Unit> = userSendEvents.asSharedFlow()
 
     private val foregrounds = mutableMapOf<String, Foreground>()
     private val inflight = mutableMapOf<String, Job>()
@@ -262,6 +265,7 @@ class SessionOutbox internal constructor(
         clearReconcileState(k)
         put(k, record.copy(phase = "waiting", reason = null, acceptedAtMs = null))
         onExplicitMachineSend?.invoke(record.scope, record.machineId)
+        userSendEvents.tryEmit(Unit)
         schedule()
         return true
     }
@@ -333,6 +337,7 @@ class SessionOutbox internal constructor(
         clearCreationRetryState(k)
         put(k, record)
         onExplicitMachineSend?.invoke(scope, request.machineId)
+        userSendEvents.tryEmit(Unit)
         // The chat is already on screen and the foreground epoch may be live; start at once.
         schedule()
     }

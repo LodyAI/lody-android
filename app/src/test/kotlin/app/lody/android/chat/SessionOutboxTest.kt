@@ -754,8 +754,11 @@ class SessionOutboxTest {
             sleep = { },
         )
         val instance = outbox()
+        var sends = 0
+        backgroundScope.launch(dispatcher) { instance.userSends.collect { sends++ } }
         instance.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
         instance.submit(record("waiting", "accepted-turn"))
+        assertEquals(1, sends)
         val saved = instance.record(testScope, "s1")!!
         assertEquals("sent", saved.phase)
         assertEquals(true, saved.rpcAccepted)
@@ -794,7 +797,10 @@ class SessionOutboxTest {
         assertNotNull(reloadedFailed.record(testScope, "s1")?.acceptedAtMs)
         nextSendResult = RuntimeResult.Sent("not_sent", reason = "network_error")
         reloadedFailed.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+        var retrySends = 0
+        backgroundScope.launch(dispatcher) { reloadedFailed.userSends.collect { retrySends++ } }
         reloadedFailed.retry(testScope, "s1", "accepted-turn")
+        assertEquals("a retry is not a new message", 0, retrySends)
         val retriedFailed = reloadedFailed.record(testScope, "s1")!!
         assertEquals("failed", retriedFailed.phase)
         assertNull(retriedFailed.acceptedAtMs)

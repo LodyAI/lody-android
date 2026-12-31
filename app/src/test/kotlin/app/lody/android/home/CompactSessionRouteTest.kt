@@ -30,4 +30,17 @@ class CompactSessionRouteTest {
         assertEquals(CompactSessionRoute.HOME, CompactSessionRoute.backTarget(CompactSessionRoute.E2EE_FLOW, null))
         assertEquals(CompactSessionRoute.HOME, CompactSessionRoute.backTarget("s", "s"))
     }
+
+    @Test
+    fun theConnectPageStandsInForHomeAndReturnsAfterAnyPageOverIt() {
+        fun route(selected: String?, creating: Boolean) =
+            CompactSessionRoute.route(selected, e2eeFlowOpen = false, creatingSession = creating, creatingWorkspace = false, connecting = true)
+        assertEquals(CompactSessionRoute.CONNECT, route(null, false))
+        assertEquals(CompactSessionRoute.CREATE, route(null, true))
+        assertNull(CompactSessionRoute.backTarget(CompactSessionRoute.CONNECT, null, connecting = true))
+        assertEquals(CompactSessionRoute.CONNECT, CompactSessionRoute.backTarget(CompactSessionRoute.CREATE, null, connecting = true))
+        assertTrue(CompactSessionRoute.isPop(CompactSessionRoute.CREATE, CompactSessionRoute.CONNECT))
+        assertFalse(CompactSessionRoute.isPop(CompactSessionRoute.HOME, CompactSessionRoute.CONNECT))
+        assertFalse(CompactSessionRoute.isPop(CompactSessionRoute.CONNECT, CompactSessionRoute.CREATE))
+    }
 }

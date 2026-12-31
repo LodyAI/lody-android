@@ -1,19 +1,18 @@
 // First-run guide on the Chats tab; web counterpart: `MobileHomeOnboarding` in `mobile/mobile-home-screen.tsx`.
 //
-// Opens from an empty catalog and keeps an active pairing visible through registration.
+// Encrypted workspaces only: a plaintext one has the first-run connect page (`firstrun/`), because a
+// computer signed in to the same account registers itself there.
 
 package app.lody.android.home
 
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.os.PersistableBundle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,27 +31,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import app.lody.android.R
-import app.lody.android.cloud.MachinePairingState
-import app.lody.android.cloud.ONBOARDING_INSTALL_COMMAND
 import app.lody.android.designsystem.LodyButton
 import app.lody.android.designsystem.LodyIconButton
 import app.lody.android.designsystem.LodyIconSize
@@ -61,32 +54,25 @@ import app.lody.android.designsystem.LodyLayout
 import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
-import app.lody.android.designsystem.LodyTextButton
 import app.lody.android.designsystem.LodyTheme
 import kotlinx.coroutines.delay
 
-internal val LocalMachinePairing = staticCompositionLocalOf<HomeOnboardingPairing?> { null }
-
 private enum class Copied { Command, Link }
 
-// Compatibility key for ClipDescription.EXTRA_IS_SENSITIVE, introduced in API 33.
-private const val SENSITIVE_CLIPBOARD_EXTRA = "android.content.extra.IS_SENSITIVE"
+/** The stable channel of the installer. */
+private const val ONBOARDING_INSTALL_COMMAND = "curl -fsSL 'https://api.lody.ai/install.sh' | sh -s -- --channel 'stable'"
 
 @Composable
-internal fun HomeOnboarding(padding: PaddingValues, pairing: HomeOnboardingPairing?) {
+internal fun HomeOnboarding(padding: PaddingValues) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
     val context = LocalContext.current
     val clipboard = context.getSystemService(ClipboardManager::class.java)
     val downloadUrl = stringResource(R.string.home_onboarding_download_url)
-    var copied by remember(pairing?.attempt) { mutableStateOf<Copied?>(null) }
+    var copied by remember { mutableStateOf<Copied?>(null) }
     LaunchedEffect(copied) { if (copied != null) { delay(2000); copied = null } }
-    fun copy(label: String, text: String, kind: Copied, sensitive: Boolean = false) {
-        val clip = ClipData.newPlainText(label, text)
-        if (sensitive) {
-            clip.description.extras = PersistableBundle().apply { putBoolean(SENSITIVE_CLIPBOARD_EXTRA, true) }
-        }
-        clipboard?.setPrimaryClip(clip)
+    fun copy(label: String, text: String, kind: Copied) {
+        clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
         copied = kind
     }
     fun share(text: String) {
@@ -115,10 +101,9 @@ internal fun HomeOnboarding(padding: PaddingValues, pairing: HomeOnboardingPairi
             }
 
             InstallerCard(
-                pairing = pairing,
                 copied = copied == Copied.Command,
-                onCopy = { label, command, sensitive -> copy(label, command, Copied.Command, sensitive) },
-                onShare = ::share,
+                onCopy = { copy(it, ONBOARDING_INSTALL_COMMAND, Copied.Command) },
+                onShare = { share(ONBOARDING_INSTALL_COMMAND) },
             )
 
             // Path 2: the desktop app, handed to the computer as a link.
@@ -182,100 +167,34 @@ private fun OnboardingCard(icon: ImageVector, title: String, hint: String, conte
 }
 
 @Composable
-private fun InstallerCard(
-    pairing: HomeOnboardingPairing?,
-    copied: Boolean,
-    onCopy: (String, String, Boolean) -> Unit,
-    onShare: (String) -> Unit,
-) {
+private fun InstallerCard(copied: Boolean, onCopy: (String) -> Unit, onShare: () -> Unit) {
     val colors = LodyTheme.colors
-    val state = pairing?.state ?: MachinePairingState.Fallback
-    val waiting = state as? MachinePairingState.Waiting
-    var now by remember(waiting) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(waiting) {
-        if (waiting != null) {
-            while (now < waiting.expiresAt) {
-                delay(minOf(1_000, waiting.expiresAt - now))
-                now = System.currentTimeMillis()
-            }
-        }
-    }
-    val remainingSeconds = waiting?.let { ((it.expiresAt - now).coerceAtLeast(0) + 999) / 1_000 } ?: 0
-    val display = if (waiting != null && remainingSeconds == 0L) MachinePairingState.Expired else state
-    val command = when (display) {
-        is MachinePairingState.Waiting -> display.command
-        MachinePairingState.Fallback -> ONBOARDING_INSTALL_COMMAND
-        else -> null
-    }
-    val status = when (display) {
-        MachinePairingState.Loading -> R.string.home_pairing_loading
-        is MachinePairingState.Waiting -> R.string.home_pairing_waiting
-        MachinePairingState.Claimed -> R.string.home_pairing_signing_in
-        MachinePairingState.Connected -> R.string.home_pairing_connected
-        MachinePairingState.Expired -> R.string.home_pairing_expired
-        MachinePairingState.Fallback -> R.string.home_pairing_fallback
-    }
-    val canGenerate = pairing != null && (display == MachinePairingState.Expired ||
-        display == MachinePairingState.Connected || display == MachinePairingState.Fallback)
-    val canDismiss = pairing != null && (pairing.keepGuide || display == MachinePairingState.Loading)
-
     OnboardingCard(
         LodyIcons.Terminal,
         stringResource(R.string.home_onboarding_command_heading),
         stringResource(R.string.home_onboarding_command_hint),
     ) {
-        if (command != null) {
-            val copyLabel = stringResource(R.string.home_onboarding_copy_command)
-            val shareLabel = stringResource(R.string.home_onboarding_share_command)
-            val copiedLabel = stringResource(R.string.home_onboarding_copied)
-            fun stillUsable() = waiting == null || waiting.expiresAt > System.currentTimeMillis()
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
-                Row(
-                    Modifier.weight(1f).heightIn(min = LodySize.controlLg)
-                        .clip(RoundedCornerShape(LodyRadius.lg)).background(colors.bgSunken)
-                        .clickable(role = Role.Button, onClickLabel = copyLabel) {
-                            if (stillUsable()) onCopy(copyLabel, command, waiting != null)
-                        }
-                        .semantics { contentDescription = if (copied) copiedLabel else copyLabel }
-                        .padding(horizontal = LodySpacing.md, vertical = LodySpacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
-                ) {
-                    Text(command, Modifier.weight(1f), style = LodyTheme.typography.codeSmall, color = colors.textPrimary)
-                    CopyGlyph(copied)
-                }
-                LodyIconButton(
-                    onClick = { if (stillUsable()) onShare(command) },
-                    modifier = Modifier.semantics { contentDescription = shareLabel },
-                ) {
-                    Icon(LodyIcons.Share, null, Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary)
-                }
+        val copyLabel = stringResource(R.string.home_onboarding_copy_command)
+        val shareLabel = stringResource(R.string.home_onboarding_share_command)
+        val copiedLabel = stringResource(R.string.home_onboarding_copied)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+            Row(
+                Modifier.weight(1f).heightIn(min = LodySize.controlLg)
+                    .clip(RoundedCornerShape(LodyRadius.lg)).background(colors.bgSunken)
+                    .clickable(role = Role.Button, onClickLabel = copyLabel) { onCopy(copyLabel) }
+                    .semantics { contentDescription = if (copied) copiedLabel else copyLabel }
+                    .padding(horizontal = LodySpacing.md, vertical = LodySpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+            ) {
+                Text(ONBOARDING_INSTALL_COMMAND, Modifier.weight(1f), style = LodyTheme.typography.codeSmall, color = colors.textPrimary)
+                CopyGlyph(copied)
+            }
+            LodyIconButton(onClick = onShare, modifier = Modifier.semantics { contentDescription = shareLabel }) {
+                Icon(LodyIcons.Share, null, Modifier.size(LodyIconSize.sm), tint = colors.iconSecondary)
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
-            Text(
-                stringResource(status), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                style = LodyTheme.typography.footnote,
-                color = if (display == MachinePairingState.Connected) colors.successDefault else colors.textSecondary,
-            )
-            if (display is MachinePairingState.Waiting) {
-                Text(
-                    stringResource(R.string.home_pairing_countdown, remainingSeconds / 60, remainingSeconds % 60),
-                    style = LodyTheme.typography.caption, color = colors.textTertiary,
-                )
-            }
-        }
-        if (pairing != null && (canGenerate || canDismiss)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
-                if (canGenerate) {
-                    LodyButton(onClick = pairing::generate) { Text(stringResource(R.string.home_pairing_generate)) }
-                }
-                if (canDismiss) {
-                    val label = if (canGenerate) R.string.home_pairing_done else R.string.home_pairing_cancel
-                    LodyTextButton(onClick = pairing::dismiss) { Text(stringResource(label)) }
-                }
-            }
-        }
+        Text(stringResource(R.string.home_pairing_fallback), style = LodyTheme.typography.footnote, color = colors.textSecondary)
     }
 }
 
