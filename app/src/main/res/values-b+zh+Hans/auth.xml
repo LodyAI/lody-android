@@ -15,8 +15,9 @@
     <string name="auth_browser_pending">请在浏览器中完成登录，或取消此次尝试。</string>
     <string name="auth_browser_unavailable">请安装或启用浏览器以使用此登录方式。</string>
     <string name="auth_unsupported_local_reset">本地或非生产后端不支持重置密码。未请求发送重置邮件。</string>
-    <string name="login_title">欢迎使用 Lody AI</string>
-    <string name="login_description">登录以继续访问你的工作区。</string>
+    <string name="login_title">一个工作区\n装下你所有的编程 Agent</string>
+    <string name="login_description">Codex、Claude Code 等，都运行在你自己的电脑上。</string>
+    <string name="login_continue_with">选择登录方式</string>
     <string name="login_github">通过 GitHub 继续</string>
     <string name="login_google">通过 Google 继续</string>
     <string name="login_apple">通过 Apple 继续</string>

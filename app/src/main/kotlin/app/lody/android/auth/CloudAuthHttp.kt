@@ -93,7 +93,7 @@ internal class CloudAuthHttp(
             val user = JSONObject(session).getJSONObject("user")
             Account(
                 user.text("id"),
-                user.optString("name").ifBlank { unnamedAccount() },
+                user.optString("name").takeUnless { it == "null" }.orEmpty().ifBlank { unnamedAccount() },
                 organizations(workspaces),
                 httpsImage(user.optString("image")),
                 user.optString("email").takeUnless { it == "null" }.orEmpty(),
@@ -106,7 +106,10 @@ internal class CloudAuthHttp(
         val rows = resolveWorkspaceModes(credential, account.workspaces, jwtCall)
         val encrypted = memberships.await()?.map(::observeMode)
         jwtCall.cancel()
-        account.copy(workspaces = mergeMemberships(rows, encrypted, previous = emptyList()))
+        account.copy(
+            workspaces = mergeMemberships(rows, encrypted, previous = emptyList()),
+            workspacesConfirmed = encrypted != null,
+        )
     }
     private fun organizations(raw: String): List<Workspace> {
         val list = JSONArray(raw)
@@ -132,6 +135,8 @@ internal class CloudAuthHttp(
         val organizations = decode { organizations(raw) }
         val encrypted = readEncryptedMemberships { request("/api/auth/convex/token", credential) }
         val listed = mergeMemberships(organizations, encrypted, previous)
+        // An account with only encrypted workspaces looks empty here; let the caller retry.
+        if (encrypted == null && listed.isEmpty()) throw AuthFailure("workspace_list_unconfirmed")
 
         // A metadata refresh must not issue a descriptor query for every known workspace.
         val known = previous.associateBy { it.id }

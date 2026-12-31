@@ -248,17 +248,21 @@ class SessionOutboxDispatchTest {
             )
             val draft = attachmentRecord("admission").copy(previews = emptyList(), files = emptyList())
             var composer = draft.text
+            var sent = false
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { box.userSends.collect { sent = true } }
             assertTrue(box.submit(draft, draftStillEditable = { composer == draft.text }) { composer = "" })
             box.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
             assertEquals(Delivery.Sending, box.record(testScope, "s1")!!.delivery(true))
             assertEquals(draft.text, composer)
             assertFalse(box.submit(draft.copy(turnId = "double-tap")))
+            assertFalse(sent)
             when (action) {
                 "edit" -> composer = "new text"
                 "logout" -> box.clear()
                 "delete" -> box.dismiss(testScope, setOf("s1"))
             }
             gate.complete(action !in setOf("decline", "edit"))
+            assertEquals(action == "commit", sent)
             when (action) {
                 "commit" -> {
                     assertEquals("sent", box.record(testScope, "s1")?.phase)

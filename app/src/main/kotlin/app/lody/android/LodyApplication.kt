@@ -49,8 +49,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -63,6 +61,9 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             account = account,
             workspaceModePins = if (::workspaceModePins.isInitialized) workspaceModePins else null,
             e2eeStore = if (::e2eeStore.isInitialized) e2eeStore else null,
+            encryptedHttp = app.lody.android.e2ee.EncryptedAttachmentHttp(
+                chunkCache = app.lody.android.chat.SessionVideoCache.encryptedChunkCache(this),
+            ),
         ).also { initializedImageLoader = it }
 
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -154,8 +155,6 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
     private lateinit var memberCache: WorkspaceMemberStore
     private val machineRequestTokens by lazy { app.lody.android.cloud.MachineRequestTokens() }
     internal val convexCloud by lazy { app.lody.android.cloud.ConvexCloud() }
-    internal lateinit var machinePairing: app.lody.android.home.HomeMachinePairingOwner
-        private set
     internal val workspaceBilling by lazy { app.lody.android.cloud.WorkspaceBilling(convexCloud) }
 
     /**
@@ -319,6 +318,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             )
         }
         sessionFiles = ModeAwareSessionFileReader(
+            context = this,
             workspaceMode = workspaceModePins::mode,
             pins = workspaceModePins,
             e2eeReady = { wsId -> e2eeStore.isReady(wsId) },
@@ -329,11 +329,14 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
                 account.withVerifiedAccount(scope) { credential -> credential.token }
             },
             plaintextHttp = SessionFileHttp(),
+            encryptedHttp = app.lody.android.e2ee.EncryptedAttachmentHttp(
+                chunkCache = app.lody.android.chat.SessionVideoCache.encryptedChunkCache(this),
+            ),
+            authSnapshotProvider = { account.authSnapshot() },
         )
         val credentialStore = KeystoreCredentialStore(this)
         val authApi = CloudAuthHttp(workspaceModePins, { getString(R.string.auth_unnamed_account) }, OkHttpAuthTransport())
         account = AccountController(authApi, credentialStore, applicationScope, cache) { leavingSignedInAccount ->
-            if (::machinePairing.isInitialized) machinePairing.clear()?.join()
             // D3=3A: lock E2EE runtime on logout / account switch / expired auth; NEVER delete KEK or WorkspaceModePins.
             try { e2eeStore.lockAll("account_changed") } catch (c: CancellationException) { throw c } catch (_: Exception) {}
             try { runtimeOwner.lockE2ee(null, "account_changed") } catch (c: CancellationException) { throw c } catch (_: Exception) {}
@@ -347,6 +350,8 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             pendingIncomingShare.value = null
             app.lody.android.chat.ComposerDrafts.clear(this)
             SessionAttachmentUploads.clearImports(this)
+            applicationScope.launch(Dispatchers.IO) { app.lody.android.chat.SessionFiles.clearCache(this@LodyApplication) }
+            app.lody.android.images.LocalVideoDurationCache.clear()
             app.lody.android.chat.ChatShareImageExporter.clearCache(this)
             initializedImageLoader?.memoryCache?.clear()
             app.lody.android.home.AIUsageState.clearCache()
@@ -361,16 +366,22 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
         }
         e2eeStore.onHardLockRequested = { workspaceId, reason ->
             initializedImageLoader?.memoryCache?.clear()
+            app.lody.android.images.LocalVideoDurationCache.clear()
+            applicationScope.launch(Dispatchers.IO) { app.lody.android.chat.SessionFiles.clearCache(this@LodyApplication) }
             runtimeOwner.lockE2ee(workspaceId, reason)
         }
         account.onEncryptedMembershipMissing = { id ->
             try {
                 workspaceModePins.genesisHash(id)?.let { sealedNotificationKeys.remove(it) }
             } finally {
+                initializedImageLoader?.memoryCache?.clear()
+                app.lody.android.images.LocalVideoDurationCache.clear()
+                applicationScope.launch(Dispatchers.IO) { app.lody.android.chat.SessionFiles.clearCache(this@LodyApplication) }
                 e2eeStore.lockWorkspace(id, "membership_unconfirmed")
             }
         }
         account.onClearLocal = {
+            applicationScope.launch(Dispatchers.IO) { app.lody.android.chat.SessionFiles.clearCache(this@LodyApplication) }
             try {
                 app.lody.android.images.clearLodyImageCaches(this)
             } catch (cancelled: CancellationException) {
@@ -383,6 +394,7 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             if (::cloudMachines.isInitialized) cloudMachines.handleWorkspaceModeChanged()
             if (::liveActivities.isInitialized) liveActivities.onWorkspaceModeDegraded()
             initializedImageLoader?.memoryCache?.clear()
+            applicationScope.launch(Dispatchers.IO) { app.lody.android.chat.SessionFiles.clearCache(this@LodyApplication) }
             app.lody.android.images.clearLodyImageCaches(this)
         }
         app.lody.android.chat.ChatShareImageExporter.pruneStaleCache(this)
@@ -409,14 +421,8 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
             store = cache,
             allowEncryptedRuntime = { useRustRuntime() },
         ) { scope, grant -> prepared = scope to grant }
-        val pairing = app.lody.android.cloud.MachinePairing(account, app.lody.android.cloud.MachinePairingCloud(convexCloud))
         val processState = ProcessLifecycleOwner.get().lifecycle.currentStateFlow
         account.watchWorkspaces(processState.map { it.isAtLeast(Lifecycle.State.STARTED) }, authApi::membershipChanges)
-        machinePairing = app.lody.android.home.HomeMachinePairingOwner(applicationScope, account.state, cloud.state) { scope, visible ->
-            pairing.connect(scope) {
-                combine(visible, processState) { shown, lifecycle -> shown && lifecycle.isAtLeast(Lifecycle.State.STARTED) }.first { it }
-            }
-        }
         cloudMachines = app.lody.android.cloud.CloudMachinesRepository(
             account = account,
             convex = convexCloud,

@@ -21,10 +21,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -559,10 +561,13 @@ internal fun DetailPlaceholder(
     sidebarToggle: SidebarToggleAction?,
     modifier: Modifier = Modifier,
     insetsSides: WindowInsetsSides = WindowInsetsSides.Top + WindowInsetsSides.End,
+    /** The first-run guide, while the workspace has no computer. */
+    guide: (@Composable (PaddingValues) -> Unit)? = null,
 ) {
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
     Box(modifier.fillMaxSize().background(colors.bgBase)) {
+        guide?.invoke(WindowInsets.safeDrawing.asPaddingValues())
         if (sidebarToggle != null) {
             Box(
                 Modifier
@@ -573,7 +578,7 @@ internal fun DetailPlaceholder(
                 SidebarToggleButton(sidebarToggle)
             }
         }
-        Column(
+        if (guide == null) Column(
             modifier = Modifier
                 .align(Alignment.Center)
                 .padding(horizontal = LodySpacing.xxxl),

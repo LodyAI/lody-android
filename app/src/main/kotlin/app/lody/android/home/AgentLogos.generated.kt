@@ -52,5 +52,6 @@ internal val AgentLogoDrawables: Map<String, Int> = mapOf(
     "qwen-code" to R.drawable.lody_agent_qwen_code,
     "reasonix" to R.drawable.lody_agent_reasonix,
     "sigit" to R.drawable.lody_agent_sigit,
+    "sorbet" to R.drawable.lody_agent_sorbet,
     "stakpak" to R.drawable.lody_agent_stakpak,
 )

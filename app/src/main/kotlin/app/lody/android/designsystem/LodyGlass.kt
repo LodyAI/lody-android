@@ -72,6 +72,12 @@ class LodyBackdrop internal constructor(internal val layer: GraphicsLayer, inter
     internal var recording = false
     /** Bumped when the source moves, so surfaces re-read their offset into it. */
     internal val moved = mutableIntStateOf(0)
+    /** Bumped when dynamic video/surface content updates, so BackdropSourceNode and GlassNode redraw. */
+    internal val contentVersion = mutableIntStateOf(0)
+
+    fun invalidate() {
+        contentVersion.intValue++
+    }
 }
 
 /** The page floating surfaces sample; null where a screen provides none. */
@@ -228,6 +234,7 @@ private class BackdropSourceNode(var backdrop: LodyBackdrop) :
     override fun onDetach() = release()
 
     override fun ContentDrawScope.draw() {
+        backdrop.contentVersion.intValue
         // A caller can mark a page that already holds a source for the same backdrop. Its content
         // is inside the outer record already; recording the shared layer again would re-enter it.
         if (backdrop.recording) {
@@ -392,6 +399,7 @@ private class GlassNode(
 
     override fun ContentDrawScope.draw() {
         backdrop?.moved?.intValue
+        backdrop?.contentVersion?.intValue
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || size.minDimension <= 0f) {
             drawContent()
             return

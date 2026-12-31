@@ -10,27 +10,34 @@ internal object CompactSessionRoute {
     const val E2EE_FLOW = "e2ee-flow"
     const val CREATE = "create"
     const val CREATE_WORKSPACE = "create-workspace"
+    /** First run: waiting for the first computer. It stands in for Home, so any other page may cover it. */
+    const val CONNECT = "connect"
 
     fun route(
         selectedId: String?,
         e2eeFlowOpen: Boolean,
         creatingSession: Boolean,
         creatingWorkspace: Boolean,
+        connecting: Boolean = false,
     ): String = when {
         e2eeFlowOpen -> E2EE_FLOW
         selectedId != null -> selectedId
         creatingSession -> CREATE
         creatingWorkspace -> CREATE_WORKSPACE
+        connecting -> CONNECT
         else -> HOME
     }
 
-    /** The page a back gesture reveals: an E2EE flow goes back to the open chat (or Home), everything else to Home. */
-    fun backTarget(route: String, selectedId: String?): String? = when (route) {
-        HOME -> null
-        E2EE_FLOW -> selectedId ?: HOME
-        else -> HOME
+    /** The page a back gesture reveals: an E2EE flow goes back to the open chat (or Home), everything else to Home or the page standing in for it. */
+    fun backTarget(route: String, selectedId: String?, connecting: Boolean = false): String? {
+        val root = if (connecting) CONNECT else HOME
+        return when (route) {
+            HOME, CONNECT -> null
+            E2EE_FLOW -> selectedId ?: root
+            else -> root
+        }
     }
 
     /** Leaving a page for the page under it animates as a pop. */
-    fun isPop(from: String, to: String): Boolean = to == HOME || from == E2EE_FLOW
+    fun isPop(from: String, to: String): Boolean = to == HOME || from == E2EE_FLOW || to == CONNECT && from != HOME
 }

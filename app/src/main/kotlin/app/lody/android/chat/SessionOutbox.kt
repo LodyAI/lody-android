@@ -329,6 +329,9 @@ class SessionOutbox internal constructor(
     val failures: SharedFlow<Failure> = failureEvents.asSharedFlow()
     private val dispatchEvents = MutableSharedFlow<Dispatched>(extraBufferCapacity = 8)
     val dispatches: SharedFlow<Dispatched> = dispatchEvents.asSharedFlow()
+    private val userSendEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** The user sent a message, in a new or an existing conversation. Retries and restored records are not sends. */
+    val userSends: SharedFlow<Unit> = userSendEvents.asSharedFlow()
 
     private val foregrounds = mutableMapOf<String, Foreground>()
     private val inflight = mutableMapOf<String, Job>()
@@ -410,7 +413,10 @@ class SessionOutbox internal constructor(
             record.copy(guide = fg.guideTarget != null, queuedAtSubmit = fg.enqueueAtSubmit,
                 steerTarget = fg.guideTarget)
         } else record
-        admit(k, frozen, draftStillEditable, onStored)
+        admit(k, frozen, draftStillEditable) {
+            onStored()
+            userSendEvents.tryEmit(Unit)
+        }
         return true
     }
 
@@ -538,6 +544,7 @@ class SessionOutbox internal constructor(
         clearCreationRetryState(k)
         put(k, record)
         onExplicitMachineSend?.invoke(scope, request.machineId)
+        userSendEvents.tryEmit(Unit)
         // The chat is already on screen and the foreground epoch may be live; start at once.
         schedule()
     }
@@ -1442,6 +1449,7 @@ class SessionOutbox internal constructor(
         put("previews", JSONArray(record.previews.map { preview ->
             JSONObject().put("name", preview.name).put("image", preview.image).apply {
                 preview.localUri?.let { put("localUri", it) }
+                preview.mimeType?.let { put("mimeType", it) }
             }
         }))
         // The picked attachments themselves, so a restored turn can still upload what its bubble shows.
@@ -1546,7 +1554,12 @@ class SessionOutbox internal constructor(
         val previews = (0 until previewsArray.length()).mapNotNull { index ->
             val item = previewsArray.optJSONObject(index) ?: return@mapNotNull null
             val name = item.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            MessageAttachment(name, item.optBoolean("image"), localUri = (item.opt("localUri") as? String)?.takeIf { it.isNotBlank() })
+            MessageAttachment(
+                name,
+                item.optBoolean("image"),
+                localUri = (item.opt("localUri") as? String)?.takeIf { it.isNotBlank() },
+                mimeType = (item.opt("mimeType") as? String)?.takeIf { it.isNotBlank() },
+            )
         }
         val filesArray = json.optJSONArray("files") ?: JSONArray()
         val files = (0 until filesArray.length()).mapNotNull { index ->

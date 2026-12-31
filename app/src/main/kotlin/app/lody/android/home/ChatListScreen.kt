@@ -118,7 +118,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -337,6 +336,8 @@ fun ChatListScreen(
     onE2eeReplaceCheckpoint: () -> Unit = {},
     onE2eeRetry: () -> Unit = {},
     pullRequestsContent: (@Composable (PaddingValues) -> Unit)? = null,
+    /** Replaces an empty Chats list while a plaintext workspace waits for its first computer. */
+    firstRunGuide: (@Composable (PaddingValues) -> Unit)? = null,
 ) {
     val colors = LodyTheme.colors
     val sidebarHost = hostMode as? HomeListHostMode.RegularSidebar
@@ -743,15 +744,10 @@ fun ChatListScreen(
     val pageColor = if (archivedPage) LodyTheme.colors.bgArchived else LodyTheme.colors.bgBase
     val backdrop = rememberLodyBackdrop(pageColor)
     val inOnboardingTab = tab == HomeTab.Chats && !searching && !archived
-    val pairingScope = scope?.takeIf {
-        selectedWorkspace != null && it.workspaceId == selectedWorkspace.id &&
-            selectedWorkspace.contentMode == app.lody.android.auth.WorkspaceContentMode.PLAINTEXT
-    }
-    val onboardingPairing = LocalMachinePairing.current?.takeIf { it.scope == pairingScope }
-    // Start on a loaded, empty catalog. An active flow stays visible when the new machine
-    // enters the catalog, so registration feedback and another command remain available.
-    val emptyCatalog = effectiveSnapshot?.let { it.machineIds.isEmpty() && it.sessions.isEmpty() } == true
-    val showOnboarding = inOnboardingTab && (emptyCatalog || onboardingPairing?.keepGuide == true)
+    // A plaintext workspace has the first-run guide, because its computers register themselves.
+    val encryptedGuide = selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE &&
+        effectiveSnapshot?.let { it.machineIds.isEmpty() && it.sessions.isEmpty() } == true
+    val showOnboarding = inOnboardingTab && (encryptedGuide || firstRunGuide != null)
     val todayAddedText = stringResource(R.string.today_added_toast)
     val todayOpenAction = stringResource(R.string.today_open_action)
     val todayAddFailedText = stringResource(R.string.today_error_add_failed)
@@ -1125,14 +1121,8 @@ fun ChatListScreen(
                     snapshot = effectiveSnapshot,
                 )
             }
-            showOnboarding -> {
-                DisposableEffect(onboardingPairing) {
-                    onboardingPairing?.enterGuide()
-                    onDispose { onboardingPairing?.leaveGuide() }
-                }
-                Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
-                    HomeOnboarding(padding, onboardingPairing)
-                }
+            showOnboarding -> Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+                if (encryptedGuide) HomeOnboarding(padding) else firstRunGuide?.invoke(padding)
             }
             searching -> HomeList(
                 ChatListModel.searchTimeline(if (archived && tab == HomeTab.Chats) archivedTimeline else openTimeline, query).map { HomeSection("bucket-${it.bucket}", HomeSection.Header.Bucket(it.bucket), it.chats) },

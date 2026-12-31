@@ -2,6 +2,7 @@ package app.lody.android.images
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -9,21 +10,26 @@ import app.lody.android.BackendEnvironment
 import app.lody.android.auth.AccountController
 import app.lody.android.auth.AuthSnapshot
 import app.lody.android.chat.SessionAttachmentUploads
+import app.lody.android.chat.SessionVideoCache
+import app.lody.android.chat.scaleDownVideoBitmap
 import app.lody.android.chat.shouldFallbackToOriginal
 import app.lody.android.runtime.TurnImage
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.Uri
 import coil3.annotation.ExperimentalCoilApi
+import coil3.asImage
 import coil3.compose.LocalPlatformContext
 import coil3.decode.DataSource
 import coil3.decode.ImageSource
 import coil3.disk.DiskCache
 import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
+import coil3.fetch.ImageFetchResult
 import coil3.fetch.SourceFetchResult
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
+import coil3.key.Keyer
 import coil3.network.CacheStrategy
 import coil3.network.HttpException
 import coil3.network.NetworkRequest
@@ -671,6 +677,10 @@ internal fun createLodyImageLoader(
     return ImageLoader.Builder(appContext)
         .serviceLoaderEnabled(false)
         .components {
+            add(LocalVideoCoverKeyer())
+            add(LocalVideoFrameFetcher.Factory(appContext))
+            add(CachedVideoCoverKeyer())
+            add(CachedVideoFrameFetcher.Factory(appContext))
             add(
                 EncryptedSessionImageFetcher.Factory(
                     workspaceMode = resolvedMode,
@@ -711,12 +721,170 @@ internal suspend fun clearLodyImageCaches(context: Context) {
     val appContext = context.applicationContext
     imageCacheClearMutex.withLock {
         appThumbnailFailures.clear()
+        LocalVideoDurationCache.clear()
+        SessionVideoCache.clear(appContext)
         withContext(Dispatchers.IO) {
             ProjectImageCache.shared.clear()
             val loader = SingletonImageLoader.get(appContext)
             loader.memoryCache?.clear()
             loader.diskCache?.clear()
         }
+    }
+}
+
+internal data class LocalVideoCoverRequest(
+    val uri: android.net.Uri,
+    val maxSide: Int = 384,
+)
+
+/** Bounded duration-only cache (no Bitmaps) populated by [LocalVideoFrameFetcher]. */
+internal object LocalVideoDurationCache {
+    internal const val MAX_ENTRIES = 64
+
+    private val lock = Any()
+    private val map = object : LinkedHashMap<String, Long>(MAX_ENTRIES, 0.75f, /* accessOrder = */ true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    fun get(uri: String): Long? = synchronized(lock) { map[uri] }
+
+    fun put(uri: String, durationMs: Long) {
+        synchronized(lock) {
+            map[uri] = durationMs
+        }
+    }
+
+    fun clear() {
+        synchronized(lock) { map.clear() }
+    }
+
+    fun size(): Int = synchronized(lock) { map.size }
+}
+
+internal class LocalVideoCoverKeyer : Keyer<LocalVideoCoverRequest> {
+    override fun key(data: LocalVideoCoverRequest, options: Options): String =
+        "local-video-cover:${data.uri}@${data.maxSide}"
+}
+
+internal class LocalVideoFrameFetcher(
+    private val appContext: Context,
+    private val data: LocalVideoCoverRequest,
+    private val options: Options,
+) : Fetcher {
+    override suspend fun fetch(): FetchResult? {
+        if (options.diskCachePolicy.writeEnabled) {
+            throw IllegalStateException("LocalVideoFrameFetcher requires diskCachePolicy.writeEnabled == false")
+        }
+        return withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(appContext, data.uri)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()
+                    ?.takeIf { it > 0L }
+                    ?.let { LocalVideoDurationCache.put(data.uri.toString(), it) }
+                val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, data.maxSide, data.maxSide)
+                        ?: retriever.getScaledFrameAtTime(-1L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, data.maxSide, data.maxSide)
+                } else {
+                    val full = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.getFrameAtTime(-1L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    if (full == null) null
+                    else scaleDownVideoBitmap(full, data.maxSide)?.also { if (it !== full) full.recycle() }
+                }
+                frame?.let {
+                    ImageFetchResult(
+                        image = it.asImage(),
+                        isSampled = true,
+                        dataSource = DataSource.DISK,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+    }
+
+    class Factory(private val appContext: Context) : Fetcher.Factory<LocalVideoCoverRequest> {
+        override fun create(data: LocalVideoCoverRequest, options: Options, imageLoader: ImageLoader): Fetcher =
+            LocalVideoFrameFetcher(appContext, data, options)
+    }
+}
+
+internal data class CachedVideoCoverRequest(
+    val cacheKey: String,
+    val maxSide: Int = 384,
+)
+
+internal data class E2eeMemoryVideoCoverRequest(
+    val memoryKey: String,
+)
+
+internal class CachedVideoCoverKeyer : Keyer<CachedVideoCoverRequest> {
+    override fun key(data: CachedVideoCoverRequest, options: Options): String =
+        "cached-video-cover:${data.cacheKey}@${data.maxSide}"
+}
+
+/**
+ * Zero-network fetcher that decodes a cover frame and duration from an already-cached plaintext
+ * video in [SessionVideoCache]. Returns `null` on cache miss.
+ */
+@OptIn(ExperimentalCoilApi::class)
+internal class CachedVideoFrameFetcher(
+    private val appContext: Context,
+    private val data: CachedVideoCoverRequest,
+    private val options: Options,
+) : Fetcher {
+    override suspend fun fetch(): FetchResult? {
+        if (options.diskCachePolicy.writeEnabled) {
+            throw IllegalStateException("CachedVideoFrameFetcher requires diskCachePolicy.writeEnabled == false")
+        }
+        return withContext(Dispatchers.IO) {
+        SessionVideoCache.openSnapshot(appContext, data.cacheKey)?.use { snapshot ->
+            val file = snapshot.data.toFile()
+            if (!file.isFile || file.length() <= 0L) return@withContext null
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(file.absolutePath)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()
+                    ?.takeIf { it > 0L }
+                    ?.let { LocalVideoDurationCache.put(data.cacheKey, it) }
+                val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, data.maxSide, data.maxSide)
+                        ?: retriever.getScaledFrameAtTime(-1L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, data.maxSide, data.maxSide)
+                } else {
+                    val full = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.getFrameAtTime(-1L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    if (full == null) null
+                    else scaleDownVideoBitmap(full, data.maxSide)?.also { if (it !== full) full.recycle() }
+                }
+                frame?.let {
+                    ImageFetchResult(
+                        image = it.asImage(),
+                        isSampled = true,
+                        dataSource = DataSource.DISK,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+        }
+    }
+
+    class Factory(private val appContext: Context) : Fetcher.Factory<CachedVideoCoverRequest> {
+        override fun create(data: CachedVideoCoverRequest, options: Options, imageLoader: ImageLoader): Fetcher =
+            CachedVideoFrameFetcher(appContext, data, options)
     }
 }
 

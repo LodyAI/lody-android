@@ -45,7 +45,17 @@ data class WorkspaceMember(val id: String, val name: String, val image: String? 
 }
 data class Workspace(val id: String, val name: String, val image: String? = null, val slug: String? = null, val contentMode: WorkspaceContentMode = WorkspaceContentMode.UNKNOWN, val genesisHash: String? = null)
 /** [image] is the user's avatar (HTTPS only), null when they have none. */
-data class Account(val id: String, val name: String, val workspaces: List<Workspace>, val image: String? = null, val email: String = "")
+data class Account(
+    val id: String,
+    val name: String,
+    val workspaces: List<Workspace>,
+    val image: String? = null,
+    val email: String = "",
+    /** False when the encrypted directory could not be read, so an empty [workspaces] proves nothing. */
+    val workspacesConfirmed: Boolean = true,
+) {
+    val hasNoWorkspace: Boolean get() = workspacesConfirmed && workspaces.isEmpty()
+}
 
 internal val WORKSPACE_ID_PATTERN = Regex("[A-Za-z0-9_-]{1,200}")
 

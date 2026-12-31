@@ -15,8 +15,9 @@
     <string name="auth_browser_pending">請在瀏覽器中完成登入，或取消此次嘗試。</string>
     <string name="auth_browser_unavailable">請安裝或啟用瀏覽器以使用此登入方式。</string>
     <string name="auth_unsupported_local_reset">本機或非正式環境後端不支援重設密碼，系統未要求寄送重設郵件。</string>
-    <string name="login_title">歡迎使用 Lody AI</string>
-    <string name="login_description">登入以繼續前往你的工作區。</string>
+    <string name="login_title">一個工作區\n容納你所有的程式 Agent</string>
+    <string name="login_description">Codex、Claude Code 等，都在你自己的電腦上執行。</string>
+    <string name="login_continue_with">選擇登入方式</string>
     <string name="login_github">使用 GitHub 繼續</string>
     <string name="login_google">使用 Google 繼續</string>
     <string name="login_apple">使用 Apple 繼續</string>

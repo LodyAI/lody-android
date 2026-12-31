@@ -31,12 +31,22 @@ import kotlin.coroutines.resumeWithException
 /** A picked attachment waiting in the composer; [image] ones go through the image endpoint. */
 data class PendingAttachment(val id: String, val uri: Uri, val name: String, val mime: String, val size: Long, val image: Boolean)
 
-/** The waiting bubble's attachment: a picked picture keeps its local bytes (iOS `localURI`). */
+/** Whether this pending attachment is a video file. */
+val PendingAttachment.isVideo: Boolean
+    get() = SessionFiles.isVideo(SessionFileRef("", name, mimeType = mime.ifBlank { null }))
+
+/** The waiting bubble's attachment: picked pictures and videos keep their local URI (iOS `localURI`). */
 fun PendingAttachment.preview(): MessageAttachment =
-    MessageAttachment(name, image, localUri = if (image) uri.toString() else null)
+    MessageAttachment(
+        name = name,
+        image = image,
+        localUri = if (image || isVideo) uri.toString() else null,
+        mimeType = mime.ifBlank { null },
+    )
 
 /** A transcript picture still held locally, as the viewer's item; [index] keeps repeated URIs distinct. */
 fun MessageAttachment.localPicture(index: Int): PendingAttachment? {
+    if (!image) return null
     val uri = localUri ?: return null
     val mime = android.webkit.MimeTypeMap.getSingleton()
         .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()).orEmpty()

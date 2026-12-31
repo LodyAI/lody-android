@@ -22,23 +22,26 @@ internal fun CompactSessionNavigation(
     createSession: @Composable (Workspace) -> Unit,
     createWorkspace: @Composable () -> Unit,
     e2eeFlow: @Composable () -> Unit,
+    connecting: Boolean = false,
+    connect: @Composable () -> Unit = {},
 ) {
     // AnimatedContent keeps outgoing pages and a gesture can hold a preview. Drop both
     // on a scope change so a previous session never renders against the new workspace.
     key(userId, workspace?.id) {
         val back = rememberBackGesture(
-            enabled = route != CompactSessionRoute.HOME && !(route == CompactSessionRoute.E2EE_FLOW && e2eeFlowBusy),
-            pages = { CompactSessionRoute.backTarget(route, selectedId)?.let { route to it } },
+            enabled = !isRoot(route) && !(route == CompactSessionRoute.E2EE_FLOW && e2eeFlowBusy),
+            pages = { CompactSessionRoute.backTarget(route, selectedId, connecting)?.let { route to it } },
             onBack = onBack,
         )
         BackGestureContent(
-            route, back, isRoot = { it == CompactSessionRoute.HOME }, modifier = Modifier.fillMaxSize(),
+            route, back, isRoot = ::isRoot, modifier = Modifier.fillMaxSize(),
             transitionSpec = { pushTransition(popping = CompactSessionRoute.isPop(initialState, targetState)) },
             label = "session-navigation",
         ) { destination ->
             // Only Home owns the list's SaveableStateProvider, even with no workspace.
             when (destination) {
                 CompactSessionRoute.HOME -> home()
+                CompactSessionRoute.CONNECT -> connect()
                 CompactSessionRoute.E2EE_FLOW -> e2eeFlow()
                 CompactSessionRoute.CREATE_WORKSPACE -> createWorkspace()
                 CompactSessionRoute.CREATE -> if (workspace != null) createSession(workspace)
@@ -47,3 +50,5 @@ internal fun CompactSessionNavigation(
         }
     }
 }
+
+private fun isRoot(route: String) = route == CompactSessionRoute.HOME || route == CompactSessionRoute.CONNECT

@@ -229,7 +229,8 @@ while a timed-out request remains ambiguous. `notifications.status` reports
 own acknowledgement, not proof that every earlier request has stopped.
 No service credentials persist in the app.
 
-Android 13+ asks notification permission once after verified sign-in. The `lody`
+Android 13+ explains and asks for notification permission once, after the first
+message the user sends. The `lody`
 channel handles direct FCM background alerts; foreground delivery uses the native
 service. The silent `lody_live_activity` channel (`IMPORTANCE_DEFAULT`, sound and
 vibration disabled) renders a custom light/dark `RemoteViews` Live Activity card matching

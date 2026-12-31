@@ -51,6 +51,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -150,6 +151,7 @@ import app.lody.android.designsystem.LodyRadius
 import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyTheme
+import app.lody.android.firstrun.FirstRunPrompts
 import app.lody.android.runtime.CatalogProject
 import app.lody.android.runtime.CatalogSnapshot
 import kotlinx.coroutines.CoroutineStart
@@ -159,6 +161,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.snapshotFlow
+
+/** Height the starter prompts need together with the computer and project lines under them. */
+private val STARTER_PROMPTS_ROOM = 300.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -173,6 +178,10 @@ fun CreateSessionScreen(
     persistDraft: Boolean = false,
     initialPrompt: String? = null,
     initialProjectId: String? = null,
+    /** Starts on this computer with no project, whatever was used last. */
+    initialMachineId: String? = null,
+    /** The workspace is known to have no conversation yet: offer prompts for the first one. */
+    starterPrompts: Boolean = false,
     promptSeedKey: Int = 0,
     titleOverride: String? = null,
     headerContent: (@Composable () -> Unit)? = null,
@@ -245,6 +254,8 @@ fun CreateSessionScreen(
                 )
                 else -> baseTarget
             }
+        } else if (initialMachineId != null) {
+            baseTarget.copy(chat = true, projectId = null, machineId = initialMachineId, worktree = false)
         } else baseTarget
         mutableStateOf(seeded)
     }
@@ -274,6 +285,7 @@ fun CreateSessionScreen(
         if (field.text != prompt) field = androidx.compose.ui.text.input.TextFieldValue(prompt, androidx.compose.ui.text.TextRange(prompt.length))
     }
     var composerFocused by remember { mutableStateOf(false) }
+    val composerFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
     // @ references: the catalogs, the panel's levels, and Role labels to resolve at send.
     val mentions = app.lody.android.chat.rememberMentionState(runtimeScope)
     var runConfig by remember { mutableStateOf(false) }
@@ -398,7 +410,7 @@ fun CreateSessionScreen(
     ) { addAttachments(it, false) }
     var options by remember(runtimeScope) { mutableStateOf<CreationOptions?>(null) }
     var cloudWakeBusy by remember(runtimeScope, target.machineId) { mutableStateOf(false) }
-    var targetChosen by remember(runtimeScope) { mutableStateOf(false) }
+    var targetChosen by remember(runtimeScope) { mutableStateOf(initialMachineId != null) }
     var onlineMachines by remember(runtimeScope) { mutableStateOf<Set<String>?>(null) }
     var optionsFresh by remember(runtimeScope) { mutableStateOf(false) }
     var agentId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -867,10 +879,12 @@ fun CreateSessionScreen(
             // panel outgrows the space, scrolls (anchored at its bottom). When resting with
             // enough room, the upper canvas shows the selected computer's telemetry and quotas.
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val showPrompts = starterPrompts && field.text.isEmpty() && attachments.isEmpty() && !attempted &&
+                    openContext == null && maxHeight >= STARTER_PROMPTS_ROOM
                 val showOverview = openContext == null &&
                     !imeVisible &&
                     machineOverview != null &&
-                    maxHeight >= machineOverview.minimumHeightDp + 168.dp
+                    maxHeight >= machineOverview.minimumHeightDp + if (showPrompts) STARTER_PROMPTS_ROOM else 168.dp
                 Column(Modifier.fillMaxSize()) {
                     if (showOverview && machineOverview != null) {
                         Box(
@@ -900,6 +914,11 @@ fun CreateSessionScreen(
                                 .padding(horizontal = LodyLayout.screenPaddingX),
                             verticalArrangement = Arrangement.spacedBy(LodySpacing.xs),
                         ) {
+                            if (showPrompts) FirstRunPrompts(
+                                hasProject = !target.chat && target.projectId != null,
+                                onPick = { userEditedPrompt = true; prompt = it; composerFocusRequester.requestFocus() },
+                                Modifier.padding(bottom = LodySpacing.md),
+                            )
                             ContextPanel(catalog, target, onSearchFocus = { searchFocused = it }, open = openContext, onOpenChange = { openContext = it },
                                 availableMachines = options?.agents?.map { it.machineId }?.toSet().takeIf { onlineMachines != null },
                                 onlineMachines = onlineMachines,
@@ -1031,6 +1050,7 @@ fun CreateSessionScreen(
                     field,
                     onPromptChange = { if (!attempted && it.text.length <= 32000) { if (it.text != field.text) userEditedPrompt = true; field = app.lody.android.chat.MentionPresentation.edit(field, it); prompt = field.text } },
                     onFocusChange = { composerFocused = it },
+                    focusRequester = composerFocusRequester,
                 referencePresentation = mentions.presentation(LodyTheme.colors.accentOnSubtle, LodyTheme.colors.accentSubtle),
                     attachments = attachments,
                     onRemoveAttachment = { id ->
@@ -1584,6 +1604,7 @@ internal fun Composer(
     prompt: androidx.compose.ui.text.input.TextFieldValue,
     onPromptChange: (androidx.compose.ui.text.input.TextFieldValue) -> Unit,
     onFocusChange: (Boolean) -> Unit,
+    focusRequester: androidx.compose.ui.focus.FocusRequester = remember { androidx.compose.ui.focus.FocusRequester() },
     referencePresentation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
     attachments: List<PendingAttachment>,
     onRemoveAttachment: (String) -> Unit,
@@ -1661,6 +1682,7 @@ internal fun Composer(
                 maxLines = Int.MAX_VALUE,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .focusRequester(focusRequester)
                     .onFocusChanged { focused = it.isFocused; onFocusChange(it.isFocused) }
                     .padding(horizontal = LodySpacing.sm)
                     .semantics { contentDescription = placeholder },

@@ -148,6 +148,39 @@ class AccountControllerTest {
   assertTrue(cancelled)
   assertEquals(0,signals.subscriptionCount.value)
  }
+ @Test fun anUnconfirmedEmptyWorkspaceListKeepsRetryingUntilItIsRead()=runTest {
+  var available=false
+  val api=object:Api(){
+   override suspend fun account(credential:Credential)=Account("user","Name",emptyList(),workspacesConfirmed=false)
+   override suspend fun joinedWorkspaces(credential:Credential,previous:List<Workspace>):List<Workspace> =
+    if(available) emptyList() else throw AuthFailure("network_unavailable")
+  }
+  val controller=AccountController(api,Store(Credential("saved")),backgroundScope)
+  controller.watchWorkspaces(MutableStateFlow(true)) { flow { awaitCancellation() } }
+  controller.restore().join()
+  advanceTimeBy(300000);runCurrent()
+  assertFalse(controller.state.value.account!!.hasNoWorkspace)
+  available=true
+  advanceTimeBy(60001);runCurrent()
+  assertTrue(controller.state.value.account!!.hasNoWorkspace)
+ }
+ @Test fun aFailedReadThatEmptiesTheListIsNotAConfirmation()=runTest {
+  var available=false
+  val api=object:Api(){
+   override suspend fun joinedWorkspaces(credential:Credential,previous:List<Workspace>):List<Workspace> =
+    if(available) emptyList() else throw AuthFailure("workspace_list_unconfirmed")
+  }
+  val controller=AccountController(api,Store(Credential("saved")),backgroundScope)
+  controller.restore().join()
+  assertTrue(controller.state.value.account!!.run { workspacesConfirmed && workspaces.isNotEmpty() })
+  controller.watchWorkspaces(MutableStateFlow(true)) { flow { awaitCancellation() } }
+  advanceTimeBy(300000);runCurrent()
+  assertTrue(controller.state.value.account!!.workspaces.isEmpty())
+  assertFalse(controller.state.value.account!!.hasNoWorkspace)
+  available=true
+  advanceTimeBy(60001);runCurrent()
+  assertTrue(controller.state.value.account!!.hasNoWorkspace)
+ }
  @Test fun missingNativeLibraryRefreshesOncePerForegroundSession()=runTest {
   var reads=0
   val api=object:Api(){

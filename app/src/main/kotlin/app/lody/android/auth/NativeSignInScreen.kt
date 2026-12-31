@@ -5,23 +5,18 @@ import android.content.ActivityNotFoundException
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.browser.customtabs.CustomTabsIntent
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,31 +25,36 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -66,41 +66,33 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -109,9 +101,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
@@ -120,33 +111,50 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import app.lody.android.R
+import app.lody.android.designsystem.LocalLodyBackdrop
+import app.lody.android.designsystem.LocalLodyGlassPage
+import app.lody.android.designsystem.LodyBreakpoint
 import app.lody.android.designsystem.LodyIconSize
 import app.lody.android.designsystem.LodyIcons
-import app.lody.android.designsystem.LodyLoginColors
-import app.lody.android.designsystem.LodyLoginMetrics as M
 import app.lody.android.designsystem.LodyMotion
+import app.lody.android.designsystem.LodyOpacity
 import app.lody.android.designsystem.LodyRadius
+import app.lody.android.designsystem.LodyRoundGlassButton
+import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyStroke
 import app.lody.android.designsystem.LodyTheme
-import app.lody.android.designsystem.login
+import app.lody.android.designsystem.lodyAnimationsEnabled
+import app.lody.android.designsystem.lodyNight
+import app.lody.android.designsystem.lodyTactilePress
+import app.lody.android.firstrun.FirstRunPrimaryButton
 import kotlinx.coroutines.Job
-import kotlin.math.roundToInt
 
 private enum class LoginView { Providers, Email }
 
 /** What the last email request was for, so a sent mail reads as "Next steps" or a reset notice. */
 private enum class MailRequest { None, Verification, Reset }
 
+/** The jellyfish takes up to about half the page, and gives way to the column below it down to its minimum. */
+private const val VISUAL_FRACTION = 0.52f
+private val VisualMin = 200.dp
+private val VisualMax = 440.dp
+/** Below this the email form drops its description, so the submit button stays above the keyboard. */
+private const val SHORT_PAGE_DP = 740
+private val MethodMax = 64.dp
+private val MethodGap = 10.dp
+private val MethodMark = 22.dp
+private val VerificationMark = 48.dp
+
 /**
- * Native sign-in, laid out as web `/login` (`login-page.tsx`) and kept in step with iOS
- * `OnboardingController`: the dithered jellyfish surface on top, then a bottom-anchored column
- * with the title, one group of equal provider buttons, the email entry and the legal notice. The
- * email view slides in beside the providers and folds the visual away.
+ * Native sign-in, kept in step with iOS `OnboardingController`: the jellyfish drawn on the page
+ * itself, then a bottom-anchored column with the title, one row of equal method squares and the
+ * legal notice. Email replaces the row in place, at the top of the page, and folds the visual away.
  */
 @Composable
 internal fun NativeSignInScreen(state: AuthState, account: AccountController, activity: Activity) {
-    val colors = LodyTheme.login
+    val colors = LodyTheme.colors
+    val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     // Passwords are intentionally not saveable: no Bundle, disk, or process restoration.
@@ -173,7 +181,8 @@ internal fun NativeSignInScreen(state: AuthState, account: AccountController, ac
         }
     }
     BackHandler(working) { account.cancel() }
-    BackHandler(!working && view == LoginView.Email) { view = LoginView.Providers; password = ""; problem = null; mail = MailRequest.None }
+    fun leaveEmail() { focus.clearFocus(); view = LoginView.Providers; password = ""; problem = null; mail = MailRequest.None }
+    BackHandler(!working && view == LoginView.Email) { leaveEmail() }
 
     fun browser(provider: BrowserProvider) {
         started = LastLoginMethod.of(provider); problem = null; mail = MailRequest.None
@@ -216,146 +225,119 @@ internal fun NativeSignInScreen(state: AuthState, account: AccountController, ac
         ?: state.failure?.let { stringResource(authError(it)) }
     val notice: String? = if (!verifying && mail == MailRequest.Reset && state.notice == "email_sent") stringResource(R.string.auth_email_sent) else null
 
-    val insets = WindowInsets.safeDrawing.asPaddingValues()
-    Column(
-        Modifier.fillMaxSize().background(colors.page)
-            .padding(top = max(M.pageInset, insets.calculateTopPadding()))
-            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
-    ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-            val landscape = LocalConfiguration.current.screenHeightDp < 600 &&
-                LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
-            val folded = view == LoginView.Email || landscape
-            val targetVisualHeight = min(M.visualMax, max(M.visualMin, maxHeight * M.visualFraction))
-            // Keep the GL surface at its expanded portrait height during the fold so SurfaceView
-            // never triggers per-frame surface resize / GLThread.onWindowResize main-thread waits
-            // (including while IME insets animate during the email transition).
-            var latchedVisualHeight by remember { mutableStateOf(0.dp) }
-            if (!folded && targetVisualHeight > 0.dp) latchedVisualHeight = targetVisualHeight
-            val surfaceHeight = if (latchedVisualHeight > 0.dp) latchedVisualHeight else targetVisualHeight
-            val foldProgress = animateFloatAsState(
-                if (folded) 0f else 1f,
-                tween(M.transitionMillis, easing = M.transitionEasing),
-                label = "visualFold",
+    LaunchedEffect(error) { if (error != null) haptics.performHapticFeedback(HapticFeedbackType.Reject) }
+
+    val configuration = LocalConfiguration.current
+    val landscape = configuration.screenHeightDp < 600 && configuration.screenWidthDp > configuration.screenHeightDp
+    val emailOpen = view == LoginView.Email
+    val folded = emailOpen || landscape
+    val animates = remember { lodyAnimationsEnabled() }
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalLodyBackdrop provides null, LocalLodyGlassPage provides colors.bgBase) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().background(colors.bgBase)
+                .padding(top = max(LodySpacing.md, WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()))
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))),
+        ) {
+            val page = maxHeight
+            // The providers column's own height, so a short page takes from the visual before it scrolls.
+            var columnHeight by remember { mutableStateOf(0.dp) }
+            // Only the column moves during the fold. The surface keeps its size, because resizing a
+            // SurfaceView every frame makes the main thread wait for its GL thread.
+            val visualHeight = min(page * VISUAL_FRACTION, page - columnHeight).coerceIn(VisualMin, VisualMax)
+            val fold = animateFloatAsState(
+                if (folded) 0f else 1f, tween(if (animates) LodyMotion.slowMillis else 0, easing = LodyMotion.standard), label = "visual-fold",
             )
-            val visualActive by remember { derivedStateOf { foldProgress.value > 0f } }
-            val visualSettledExpanded by remember { derivedStateOf { foldProgress.value >= 1f } }
-            val showVisual = !landscape && (!folded || visualActive)
-            val animateGl = !folded && visualSettledExpanded
-            val density = LocalDensity.current
-            val surfaceHeightPx = with(density) { surfaceHeight.roundToPx() }
-            val maxHeightPx = with(density) { maxHeight.roundToPx() }
-            val cornerPath = remember { Path().apply { fillType = PathFillType.EvenOdd } }
-            Box(Modifier.fillMaxSize()) {
-                if (showVisual) {
-                    LoginVisual(
-                        colors = colors,
-                        animating = animateGl,
-                        activity = activity,
-                        modifier = Modifier.align(Alignment.TopCenter)
-                            .padding(horizontal = M.pageInset)
-                            .fillMaxWidth()
-                            .height(surfaceHeight),
-                    )
-                    // Draw the fold fade and bottom rounded corners in Compose during the transition
-                    // so GLThread stays quiet (zero buffer-swap contention with RenderThread).
-                    Box(
-                        Modifier.align(Alignment.TopCenter)
-                            .padding(horizontal = M.pageInset)
-                            .fillMaxWidth()
-                            .height(surfaceHeight)
-                            .drawBehind {
-                                val f = foldProgress.value
-                                if (f >= 0.999f) return@drawBehind
-                                val visH = (size.height * f).coerceIn(0f, size.height)
-                                if (visH <= 0.5f) {
-                                    drawRect(colors.page)
-                                    return@drawBehind
-                                }
-                                drawRect(colors.page, size = Size(size.width, visH), alpha = (1f - f).coerceIn(0f, 1f))
-                                val r = kotlin.math.min(M.visualRadius.toPx(), kotlin.math.min(size.width, visH) * 0.5f)
-                                cornerPath.reset()
-                                cornerPath.addRect(Rect(0f, 0f, size.width, visH))
-                                cornerPath.addRoundRect(RoundRect(0f, 0f, size.width, visH, CornerRadius(r, r)))
-                                drawPath(cornerPath, colors.page)
-                            },
-                    )
-                }
+            val unfolded by remember { derivedStateOf { fold.value >= 1f } }
+            // The jellyfish builds itself once; on a recreated page it is simply there.
+            var entered by rememberSaveable { mutableStateOf(false) }
+            // Folded, it stays paused under the cover: a new surface would leave a gap on the way back.
+            // It waits for the column's height: resizing it would cut the entrance short.
+            if (!landscape && (columnHeight > 0.dp || emailOpen)) {
+                LoginVisual(animating = !folded && unfolded, skipsEntrance = emailOpen, entrance = !entered, onEntrance = { entered = true }, activity = activity, Modifier.fillMaxWidth().height(visualHeight))
+                Box(Modifier.fillMaxWidth().height(visualHeight).drawBehind { drawRect(colors.bgBase, alpha = 1 - fold.value) })
+            }
+            // Each view fades in where it lands; the one shown first is simply there.
+            var arrived by remember { mutableStateOf(view) }
+            val content = remember(view) { Animatable(if (view == arrived || !animates) 1f else 0f) }
+            LaunchedEffect(view) {
+                arrived = view
+                content.animateTo(1f, tween(LodyMotion.slowMillis, easing = LodyMotion.standard))
+            }
+            Column(
+                Modifier.fillMaxWidth().height(if (folded) page else page - visualHeight)
+                    .graphicsLayer { translationY = if (landscape) 0f else visualHeight.toPx() * fold.value }
+                    .background(colors.bgBase)
+                    .then(if (emailOpen) Modifier.imePadding() else Modifier)
+                    .verticalScroll(rememberScrollState()),
+                // An email form stays where it is when the keyboard opens.
+                verticalArrangement = if (emailOpen) Arrangement.Top else Arrangement.Bottom,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Column(
-                    Modifier
-                        .fillMaxSize()
-                        .layout { measurable, constraints ->
-                            val topOffset = if (landscape) 0 else (surfaceHeightPx * foldProgress.value).roundToInt()
-                            val panelH = (constraints.maxHeight - topOffset).coerceAtLeast(0)
-                            val placeable = measurable.measure(
-                                constraints.copy(minHeight = panelH, maxHeight = panelH),
-                            )
-                            layout(constraints.maxWidth, constraints.maxHeight) {
-                                placeable.place(0, topOffset)
-                            }
-                        }
-                        .background(colors.page)
-                        .verticalScroll(rememberScrollState()),
+                    Modifier.widthIn(max = LodyBreakpoint.medium).fillMaxWidth()
+                        .onSizeChanged { if (!emailOpen) columnHeight = with(density) { it.height.toDp() } }
+                        .padding(horizontal = LodySpacing.xxl)
+                        .padding(top = if (emailOpen) LodySpacing.xs else LodySpacing.xxl, bottom = LodySpacing.xxl)
+                        .graphicsLayer { alpha = content.value },
                 ) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .layout { measurable, constraints ->
-                                val topOffset = if (landscape) 0 else (surfaceHeightPx * foldProgress.value).roundToInt()
-                                val minH = (maxHeightPx - topOffset).coerceAtLeast(0).coerceIn(constraints.minHeight, constraints.maxHeight)
-                                val placeable = measurable.measure(constraints.copy(minHeight = minH))
-                                layout(placeable.width, placeable.height) {
-                                    placeable.place(0, 0)
-                                }
-                            }
-                            .padding(start = M.pageInset + M.columnInset, end = M.pageInset + M.columnInset, top = M.columnTop, bottom = M.pageInset * 2),
-                        verticalArrangement = Arrangement.spacedBy(M.sceneGap, Alignment.Bottom),
-                    ) {
-                        Header(view, register, verifying, working, colors) {
-                            view = LoginView.Providers; password = ""; problem = null; mail = MailRequest.None
-                        }
-                        if (error != null) Banner(error, colors.danger, colors.danger.copy(alpha = 0.06f), colors.danger.copy(alpha = 0.3f))
-                        if (notice != null) Banner(notice, colors.secondaryLabel, colors.badgeFill, colors.separator)
-                        AnimatedContent(
-                            modifier = Modifier.clipToBounds(),
-                            targetState = view, label = "panel",
-                            transitionSpec = {
-                                val spec = tween<androidx.compose.ui.unit.IntOffset>(M.transitionMillis, easing = M.transitionEasing)
-                                val forward = targetState == LoginView.Email
-                                slideInHorizontally(spec) { if (forward) it else -it } togetherWith
-                                    slideOutHorizontally(spec) { if (forward) -it else it } using
-                                    SizeTransform(clip = false) { _, _ -> tween(M.transitionMillis, easing = M.transitionEasing) }
-                            },
-                        ) { shown ->
-                            when (shown) {
-                                LoginView.Providers -> ProvidersPanel(
-                                    state, started, lastUsed, colors,
-                                    onGitHub = { browser(BrowserProvider.GitHub) },
-                                    onGoogle = { google() },
-                                    onApple = { browser(BrowserProvider.Apple) },
-                                    onDiscord = { browser(BrowserProvider.Discord) },
-                                    onEmail = { problem = null; mail = MailRequest.None; view = LoginView.Email },
-                                    onCancel = { account.cancel() },
-                                )
-                                LoginView.Email -> if (verifying) {
-                                    VerificationPanel(sentTo, state.busy, colors, onResend = { resend() }, onReset = { reset() }) {
-                                        view = LoginView.Providers; password = ""; mail = MailRequest.None
-                                    }
-                                } else {
-                                    EmailPanel(
-                                        register = register, name = name, email = email, password = password, busy = working,
-                                        submitting = working && started == LastLoginMethod.Email,
-                                        offerResend = !register && state.failure != null && problem == null, colors = colors,
-                                        onName = { name = it.take(200); problem = null },
-                                        onEmail = { email = it.take(254); problem = null },
-                                        onPassword = { password = it.take(128); problem = null },
-                                        onSubmit = { submitEmail() }, onForgot = { reset() }, onResend = { resend() },
-                                        onToggle = { register = !register; password = ""; problem = null },
-                                    )
-                                }
+                    val title = when {
+                        !emailOpen -> R.string.login_title
+                        verifying -> R.string.login_verification_title
+                        register -> R.string.login_create_title
+                        else -> R.string.login_email_title
+                    }
+                    val description = when {
+                        !emailOpen -> R.string.login_description
+                        verifying || configuration.screenHeightDp < SHORT_PAGE_DP -> null
+                        register -> R.string.login_create_description
+                        else -> R.string.login_email_description
+                    }
+                    if (emailOpen) {
+                        LodyRoundGlassButton(
+                            LodyIcons.Back, stringResource(R.string.login_back),
+                            { haptics.performHapticFeedback(HapticFeedbackType.ContextClick); leaveEmail() },
+                            Modifier.offset(x = -LodySpacing.sm).padding(bottom = LodySpacing.lg),
+                            fillAlpha = LodyOpacity.glassControlFill, enabled = !working,
+                        )
+                    }
+                    BasicText(stringResource(title), Modifier.semantics { heading() }, style = LodyTheme.typography.largeTitle.copy(color = colors.textPrimary))
+                    if (description != null) BasicText(
+                        stringResource(description), Modifier.padding(top = LodySpacing.sm),
+                        style = LodyTheme.typography.body.copy(color = colors.textSecondary),
+                    )
+                    Spacer(Modifier.height(LodySpacing.xxl))
+                    if (error != null) Banner(error, colors.dangerDefault, colors.dangerDefault.copy(alpha = 0.06f), colors.dangerDefault.copy(alpha = 0.3f))
+                    if (notice != null) Banner(notice, colors.textSecondary, colors.fillTertiary, colors.borderSubtle)
+                    when {
+                        !emailOpen -> MethodRow(
+                            working, started, lastUsed,
+                        ) { method ->
+                            haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                            when (method) {
+                                LastLoginMethod.GitHub -> browser(BrowserProvider.GitHub)
+                                LastLoginMethod.Google -> google()
+                                LastLoginMethod.Apple -> browser(BrowserProvider.Apple)
+                                LastLoginMethod.Discord -> browser(BrowserProvider.Discord)
+                                LastLoginMethod.Email -> { problem = null; mail = MailRequest.None; view = LoginView.Email }
                             }
                         }
-                        if (!verifying) Legal(colors)
+                        verifying -> VerificationPanel(sentTo, state.busy, onResend = { resend() }, onReset = { reset() }, onBack = { leaveEmail() })
+                        else -> EmailPanel(
+                            register = register, name = name, email = email, password = password, busy = working,
+                            submitting = working && started == LastLoginMethod.Email,
+                            offerResend = !register && state.failure != null && problem == null,
+                            onName = { name = it.take(200); problem = null },
+                            onEmail = { email = it.take(254); problem = null },
+                            onPassword = { password = it.take(128); problem = null },
+                            onSubmit = { submitEmail() }, onForgot = { reset() }, onResend = { resend() },
+                            onToggle = { register = !register; password = ""; problem = null },
+                        )
+                    }
+                    if (!verifying) {
+                        Spacer(Modifier.height(LodySpacing.xxxl))
+                        // The legal notice has done its part once a method is under way.
+                        if (working && !emailOpen) PendingNotice(state.browserPending) { account.cancel() } else Legal()
                     }
                 }
             }
@@ -374,13 +356,20 @@ private fun problemText(problem: LoginForm.Problem): Int = when (problem) {
 
 @Composable
 private fun LoginVisual(
-    colors: LodyLoginColors,
     animating: Boolean,
+    skipsEntrance: Boolean,
+    entrance: Boolean,
+    onEntrance: () -> Unit,
     activity: Activity,
     modifier: Modifier,
 ) {
+    val colors = LodyTheme.colors
+    val palette = LoginJellyfishView.Palette(
+        page = colors.bgBase.toArgb(), ink = colors.textPrimary.toArgb(),
+        tentacle = (if (lodyNight()) colors.accentDefault else colors.accentSolid).toArgb(), tip = colors.accentDefault.toArgb(),
+    )
     val owner = activity as? LifecycleOwner
-    var surface by remember { mutableStateOf<LoginDitherView?>(null) }
+    var surface by remember { mutableStateOf<LoginJellyfishView?>(null) }
     DisposableEffect(owner, surface) {
         val view = surface ?: return@DisposableEffect onDispose {}
         val observer = LifecycleEventObserver { _, event ->
@@ -395,14 +384,15 @@ private fun LoginVisual(
     }
     AndroidView(
         factory = {
-            LoginDitherView(it).also { view ->
-                view.setColors(colors.visualPaper.toArgb(), colors.visualInk.toArgb(), colors.page.toArgb())
+            LoginJellyfishView(it, entrance, onEntrance).also { view ->
+                view.setPalette(palette)
                 view.setAnimating(animating)
                 surface = view
             }
         },
         update = { view ->
-            view.setColors(colors.visualPaper.toArgb(), colors.visualInk.toArgb(), colors.page.toArgb())
+            view.setPalette(palette)
+            if (skipsEntrance) view.skipEntrance()
             view.setAnimating(animating)
         },
         modifier = modifier,
@@ -410,110 +400,95 @@ private fun LoginVisual(
 }
 
 @Composable
-private fun Header(view: LoginView, register: Boolean, verifying: Boolean, busy: Boolean, colors: LodyLoginColors, onBack: () -> Unit) {
-    val title = when {
-        view == LoginView.Providers -> stringResource(R.string.login_title)
-        verifying -> stringResource(R.string.login_verification_title)
-        register -> stringResource(R.string.login_create_title)
-        else -> stringResource(R.string.login_email_title)
-    }
-    val description = when {
-        view == LoginView.Providers -> stringResource(R.string.login_description)
-        verifying -> null
-        register -> stringResource(R.string.login_create_description)
-        else -> stringResource(R.string.login_email_description)
-    }
-    Column(Modifier.fillMaxWidth()) {
-        AnimatedVisibility(view == LoginView.Email, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-            Box(Modifier.padding(bottom = LodySpacing.sm).offset(x = -M.controlInset)) {
-                LoginButton(LoginVariant.Ghost, stringResource(R.string.login_back), rememberVectorPainter(LodyIcons.ArrowLeft), enabled = !busy, colors = colors, onClick = onBack, wrap = true)
-            }
-        }
-        AnimatedContent(title to description, label = "header", transitionSpec = { fadeIn(tween(LodyMotion.baseMillis)) togetherWith fadeOut(tween(LodyMotion.baseMillis)) }) { (heading, detail) ->
-            Column {
-                BasicText(heading, Modifier.semantics { heading() }, style = loginTitle().copy(color = colors.label))
-                if (detail != null) {
-                    Spacer(Modifier.height(LodySpacing.sm))
-                    BasicText(detail, style = LodyTheme.typography.callout.copy(color = colors.secondaryLabel))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun loginTitle(): TextStyle = LodyTheme.typography.largeTitle.copy(fontWeight = FontWeight.W600)
-
-@Composable
-private fun Banner(text: String, ink: androidx.compose.ui.graphics.Color, fill: androidx.compose.ui.graphics.Color, edge: androidx.compose.ui.graphics.Color) {
-    val shape = RoundedCornerShape(M.errorRadius)
+private fun Banner(text: String, ink: Color, fill: Color, edge: Color) {
+    val shape = RoundedCornerShape(LodyRadius.md)
     BasicText(
         text,
-        Modifier.fillMaxWidth().clip(shape).background(fill).border(LodyStroke.default, edge, shape).padding(horizontal = LodySpacing.md, vertical = LodySpacing.sm)
+        Modifier.padding(bottom = LodySpacing.xxl).fillMaxWidth().clip(shape).background(fill).border(LodyStroke.default, edge, shape).padding(horizontal = LodySpacing.md, vertical = LodySpacing.sm)
             .semantics { liveRegion = LiveRegionMode.Polite },
         style = LodyTheme.typography.footnote.copy(color = ink),
     )
 }
 
+/** One row of equal squares: a method is a choice, not a recommendation. */
 @Composable
-private fun ProvidersPanel(
-    state: AuthState, started: LastLoginMethod?, lastUsed: LastLoginMethod?, colors: LodyLoginColors,
-    onGitHub: () -> Unit, onGoogle: () -> Unit, onApple: () -> Unit, onDiscord: () -> Unit, onEmail: () -> Unit, onCancel: () -> Unit,
-) {
-    val working = state.busy || state.browserPending
-    val loading = stringResource(R.string.login_loading)
-    val badge: @Composable () -> Unit = { LastUsedBadge(colors) }
-    // One group of equal buttons: a provider is a choice, not a recommendation, so none is filled.
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(M.methodGap)) {
-        Column(verticalArrangement = Arrangement.spacedBy(M.providerGap)) {
-            val rows = listOf(
-                Triple(LastLoginMethod.GitHub, R.string.login_github, onGitHub),
-                Triple(LastLoginMethod.Google, R.string.login_google, onGoogle),
-                Triple(LastLoginMethod.Apple, R.string.login_apple, onApple),
-                Triple(LastLoginMethod.Discord, R.string.login_discord, onDiscord),
-            )
-            for ((kind, label, action) in rows) {
-                val painter = when (kind) {
-                    LastLoginMethod.GitHub -> rememberVectorPainter(LodyIcons.Github)
-                    LastLoginMethod.Google -> painterResource(R.drawable.lody_login_google)
-                    LastLoginMethod.Apple -> painterResource(R.drawable.lody_login_apple)
-                    else -> painterResource(R.drawable.lody_login_discord)
-                }
-                LoginButton(
-                    LoginVariant.Secondary, if (working && started == kind) loading else stringResource(label), painter,
-                    enabled = !working, colors = colors, onClick = action,
-                    trailing = if (lastUsed == kind) badge else null,
-                )
-            }
-        }
-        LoginButton(
-            LoginVariant.Ghost, stringResource(R.string.login_email), rememberVectorPainter(LodyIcons.Mail),
-            enabled = !working, colors = colors, onClick = onEmail, trailing = if (lastUsed == LastLoginMethod.Email) badge else null,
+private fun MethodRow(working: Boolean, started: LastLoginMethod?, lastUsed: LastLoginMethod?, onPick: (LastLoginMethod) -> Unit) {
+    val colors = LodyTheme.colors
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
+        BasicText(
+            stringResource(if (working) R.string.login_loading else R.string.login_continue_with),
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = LodyTheme.typography.footnote.copy(color = colors.textSecondary),
         )
-        if (working) {
-            if (state.browserPending) BasicText(stringResource(R.string.auth_browser_pending), Modifier.fillMaxWidth(),
-                style = LodyTheme.typography.footnote.copy(color = colors.secondaryLabel, textAlign = TextAlign.Center))
-            LoginButton(LoginVariant.Ghost, stringResource(R.string.sign_in_cancel), null, enabled = true, colors = colors, onClick = onCancel, centered = true)
+        val methods = LastLoginMethod.entries
+        Row(Modifier.widthIn(max = MethodMax * methods.size + MethodGap * (methods.size - 1)), horizontalArrangement = Arrangement.spacedBy(MethodGap)) {
+            for (method in methods) MethodButton(
+                method, Modifier.weight(1f).aspectRatio(1f),
+                enabled = !working, working = working && started == method, lastUsed = method == lastUsed,
+            ) { onPick(method) }
         }
     }
 }
 
+/** An outlined method mark. The one used last time has an ink edge; the one under way shows a spinner. */
 @Composable
-private fun LastUsedBadge(colors: LodyLoginColors) {
-    BasicText(
-        stringResource(R.string.login_last_used),
-        Modifier.heightIn(min = M.badgeHeight).clip(RoundedCornerShape(M.badgeRadius)).background(colors.badgeFill)
-            .padding(horizontal = M.badgeInset, vertical = LodySpacing.xxs),
-        style = LodyTheme.typography.micro.copy(color = colors.label),
-    )
+private fun MethodButton(
+    method: LastLoginMethod, modifier: Modifier, enabled: Boolean, working: Boolean, lastUsed: Boolean, onClick: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val shape = RoundedCornerShape(LodyRadius.lg)
+    val name = stringResource(when (method) {
+        LastLoginMethod.GitHub -> R.string.login_github
+        LastLoginMethod.Google -> R.string.login_google
+        LastLoginMethod.Apple -> R.string.login_apple
+        LastLoginMethod.Discord -> R.string.login_discord
+        LastLoginMethod.Email -> R.string.login_email
+    })
+    val label = if (lastUsed) "$name, ${stringResource(R.string.login_last_used)}" else name
+    Box(
+        modifier.lodyTactilePress(interaction, pressedScale = 0.95f, enabled = enabled)
+            .alpha(if (enabled) 1f else 0.5f).clip(shape)
+            .background(if (pressed) colors.fillPressed else Color.Transparent)
+            .border(if (lastUsed) LodyStroke.strong else LodyStroke.default, if (lastUsed) colors.textPrimary else colors.borderDefault, shape)
+            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (working) CircularProgressIndicator(Modifier.size(LodyIconSize.md), color = colors.textPrimary, strokeWidth = LodyStroke.focus)
+        else Icon(
+            when (method) {
+                LastLoginMethod.GitHub -> rememberVectorPainter(LodyIcons.Github)
+                LastLoginMethod.Google -> painterResource(R.drawable.lody_login_google)
+                LastLoginMethod.Apple -> painterResource(R.drawable.lody_login_apple)
+                LastLoginMethod.Discord -> painterResource(R.drawable.lody_login_discord)
+                LastLoginMethod.Email -> rememberVectorPainter(LodyIcons.Mail)
+            },
+            null, Modifier.size(MethodMark), tint = colors.textPrimary,
+        )
+    }
+}
+
+/** While another app holds the sign-in: what to do there, and the way out. */
+@Composable
+private fun PendingNotice(browserPending: Boolean, onCancel: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LodySpacing.lg)) {
+        BasicText(
+            if (browserPending) stringResource(R.string.auth_browser_pending) else "", Modifier.weight(1f),
+            style = LodyTheme.typography.footnote.copy(color = LodyTheme.colors.textSecondary),
+        )
+        TextAction(stringResource(R.string.sign_in_cancel), strong = true, enabled = true, onClick = onCancel)
+    }
 }
 
 @Composable
 private fun EmailPanel(
     register: Boolean, name: String, email: String, password: String, busy: Boolean, submitting: Boolean, offerResend: Boolean,
-    colors: LodyLoginColors, onName: (String) -> Unit, onEmail: (String) -> Unit, onPassword: (String) -> Unit,
+    onName: (String) -> Unit, onEmail: (String) -> Unit, onPassword: (String) -> Unit,
     onSubmit: () -> Unit, onForgot: () -> Unit, onResend: () -> Unit, onToggle: () -> Unit,
 ) {
+    val colors = LodyTheme.colors
     val emailFocus = remember { FocusRequester() }
     val passwordFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { emailFocus.requestFocus() } }
@@ -521,62 +496,60 @@ private fun EmailPanel(
     Column(Modifier.fillMaxWidth()) {
         AnimatedVisibility(register, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             LoginField(
-                stringResource(R.string.login_name_label), name, onName, stringResource(R.string.login_name_placeholder), !busy, colors,
+                stringResource(R.string.login_name_label), name, onName, stringResource(R.string.login_name_placeholder), !busy,
                 KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Next, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Words),
-                KeyboardActions(onNext = { emailFocus.requestFocus() }), Modifier.padding(bottom = M.fieldGap),
+                KeyboardActions(onNext = { emailFocus.requestFocus() }), Modifier.padding(bottom = LodySpacing.md),
             )
         }
         LoginField(
-            stringResource(R.string.login_email_label), email, onEmail, stringResource(R.string.login_email_placeholder), !busy, colors,
+            stringResource(R.string.login_email_label), email, onEmail, stringResource(R.string.login_email_placeholder), !busy,
             KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next, autoCorrectEnabled = false),
-            KeyboardActions(onNext = { passwordFocus.requestFocus() }), Modifier.padding(bottom = M.fieldGap), focus = emailFocus,
+            KeyboardActions(onNext = { passwordFocus.requestFocus() }), Modifier.padding(bottom = LodySpacing.md), focus = emailFocus,
         )
         LoginField(
             stringResource(R.string.login_password_label), password, onPassword,
-            stringResource(if (register) R.string.login_password_create_placeholder else R.string.login_password_placeholder), !busy, colors,
+            stringResource(if (register) R.string.login_password_create_placeholder else R.string.login_password_placeholder), !busy,
             KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go, autoCorrectEnabled = false),
             KeyboardActions(onGo = { onSubmit() }), focus = passwordFocus,
             transformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
             trailing = {
                 val label = stringResource(if (reveal) R.string.login_hide_password else R.string.login_show_password)
                 Box(
-                    Modifier.size(M.control).clickable(role = Role.Button, onClickLabel = label) { reveal = !reveal }
+                    Modifier.size(LodySize.touchTarget).clickable(role = Role.Button, onClickLabel = label) { reveal = !reveal }
                         .semantics { contentDescription = label },
                     contentAlignment = Alignment.Center,
-                ) { Icon(if (reveal) LodyIcons.EyeOff else LodyIcons.Eye, null, Modifier.size(LodyIconSize.sm), tint = colors.secondaryLabel) }
+                ) { Icon(if (reveal) LodyIcons.EyeOff else LodyIcons.Eye, null, Modifier.size(LodyIconSize.sm), tint = colors.textSecondary) }
             },
         )
         AnimatedVisibility(!register, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                TextAction(stringResource(R.string.login_forgot_password), strong = false, enabled = !busy, colors = colors, onClick = onForgot)
+                TextAction(stringResource(R.string.login_forgot_password), strong = false, enabled = !busy, onClick = onForgot)
             }
         }
-        Spacer(Modifier.height(if (register) M.fieldGap + LodySpacing.xs else LodySpacing.xs))
-        val submitLabel = when {
-            submitting && register -> stringResource(R.string.login_creating_account)
-            submitting -> stringResource(R.string.login_loading)
-            register -> stringResource(R.string.login_create_account)
-            else -> stringResource(R.string.login_sign_in)
-        }
-        LoginButton(
-            LoginVariant.Primary, submitLabel, null, enabled = !busy, colors = colors, onClick = onSubmit, centered = true,
-            leading = if (submitting) ({ CircularProgressIndicator(Modifier.size(LodyIconSize.sm), color = colors.page, strokeWidth = LodyStroke.focus) }) else null,
-            trailing = if (submitting) null else ({ Icon(LodyIcons.ArrowRight, null, Modifier.size(LodyIconSize.xs), tint = colors.page.copy(alpha = 0.8f)) }),
+        Spacer(Modifier.height(if (register) LodySpacing.lg else LodySpacing.xs))
+        FirstRunPrimaryButton(
+            stringResource(when {
+                submitting && register -> R.string.login_creating_account
+                submitting -> R.string.login_loading
+                register -> R.string.login_create_account
+                else -> R.string.login_sign_in
+            }),
+            onSubmit, enabled = !busy, loading = submitting, trailing = LodyIcons.ArrowRight,
         )
         if (offerResend) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                TextAction(stringResource(R.string.login_resend_verification), strong = false, enabled = !busy, colors = colors, onClick = onResend)
+                TextAction(stringResource(R.string.login_resend_verification), strong = false, enabled = !busy, onClick = onResend)
             }
         }
         Spacer(Modifier.height(LodySpacing.sm))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             BasicText(
                 stringResource(if (register) R.string.login_have_account else R.string.login_no_account),
-                style = LodyTheme.typography.footnote.copy(color = colors.secondaryLabel),
+                style = LodyTheme.typography.footnote.copy(color = colors.textSecondary),
             )
             TextAction(
                 stringResource(if (register) R.string.login_sign_in_link else R.string.login_create_account),
-                strong = true, enabled = !busy, colors = colors, onClick = onToggle,
+                strong = true, enabled = !busy, onClick = onToggle,
             )
         }
     }
@@ -584,11 +557,12 @@ private fun EmailPanel(
 
 @Composable
 private fun VerificationPanel(
-    address: String, busy: Boolean, colors: LodyLoginColors, onResend: () -> Unit, onReset: () -> Unit, onBack: () -> Unit,
+    address: String, busy: Boolean, onResend: () -> Unit, onReset: () -> Unit, onBack: () -> Unit,
 ) {
+    val colors = LodyTheme.colors
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(M.verificationMark).clip(CircleShape).background(colors.badgeFill), contentAlignment = Alignment.Center) {
-            Icon(LodyIcons.Mail, null, Modifier.size(LodyIconSize.lg), tint = colors.label)
+        Box(Modifier.size(VerificationMark).clip(CircleShape).background(colors.fillSecondary), contentAlignment = Alignment.Center) {
+            Icon(LodyIcons.Mail, null, Modifier.size(LodyIconSize.lg), tint = colors.textPrimary)
         }
         Spacer(Modifier.height(LodySpacing.md))
         val body = stringResource(R.string.login_verification_body, address)
@@ -596,19 +570,19 @@ private fun VerificationPanel(
         BasicText(
             buildAnnotatedString {
                 append(body)
-                if (address.isNotEmpty() && start >= 0) addStyle(SpanStyle(color = colors.label, fontWeight = FontWeight.W500), start, start + address.length)
+                if (address.isNotEmpty() && start >= 0) addStyle(SpanStyle(color = colors.textPrimary, fontWeight = FontWeight.W500), start, start + address.length)
             },
             Modifier.fillMaxWidth(),
-            style = LodyTheme.typography.callout.copy(color = colors.secondaryLabel, textAlign = TextAlign.Center),
+            style = LodyTheme.typography.callout.copy(color = colors.textSecondary, textAlign = TextAlign.Center),
         )
         Spacer(Modifier.height(LodySpacing.lg))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            BasicText(stringResource(R.string.login_new_email_account), style = LodyTheme.typography.footnote.copy(color = colors.secondaryLabel))
-            TextAction(stringResource(R.string.login_resend), strong = true, enabled = !busy, colors = colors, onClick = onResend)
+            BasicText(stringResource(R.string.login_new_email_account), style = LodyTheme.typography.footnote.copy(color = colors.textSecondary))
+            TextAction(stringResource(R.string.login_resend), strong = true, enabled = !busy, onClick = onResend)
         }
-        TextAction(stringResource(R.string.login_set_password), strong = true, enabled = !busy, colors = colors, onClick = onReset)
-        Box(Modifier.padding(vertical = LodySpacing.xs).width(LodySpacing.xxxl).height(LodyStroke.default).background(colors.separator))
-        TextAction(stringResource(R.string.login_back_to_options), strong = false, enabled = !busy, colors = colors, onClick = onBack)
+        TextAction(stringResource(R.string.login_set_password), strong = true, enabled = !busy, onClick = onReset)
+        Box(Modifier.padding(vertical = LodySpacing.xs).width(LodySpacing.xxxl).height(LodyStroke.default).background(colors.borderSubtle))
+        TextAction(stringResource(R.string.login_back_to_options), strong = false, enabled = !busy, onClick = onBack)
     }
 }
 
@@ -626,12 +600,13 @@ internal fun legalPathPrefix(locale: java.util.Locale): String {
 }
 
 @Composable
-private fun Legal(colors: LodyLoginColors) {
+private fun Legal() {
+    val colors = LodyTheme.colors
     val prefix = legalPathPrefix(LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT)
     val terms = stringResource(R.string.login_terms)
     val privacy = stringResource(R.string.login_privacy)
     val text = stringResource(R.string.login_legal, terms, privacy)
-    val links = TextLinkStyles(SpanStyle(color = colors.secondaryLabel, textDecoration = TextDecoration.Underline))
+    val links = TextLinkStyles(SpanStyle(color = colors.textSecondary, textDecoration = TextDecoration.Underline))
     val uri = LocalUriHandler.current
     val annotated = buildAnnotatedString {
         var cursor = 0
@@ -645,69 +620,15 @@ private fun Legal(colors: LodyLoginColors) {
         }
         append(text.substring(cursor))
     }
-    Column(Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().height(LodyStroke.default).background(colors.separator))
-        Spacer(Modifier.height(LodySpacing.lg))
-        BasicText(annotated, style = LodyTheme.typography.caption.copy(color = colors.tertiaryLabel, fontWeight = FontWeight.W400, lineHeight = LodyTheme.typography.caption.lineHeight * 1.2f))
-    }
-}
-
-private enum class LoginVariant { Primary, Secondary, Ghost }
-
-/**
- * Web `Button` at `size="large"`: `secondary` is a raised surface lit from above, `ghost` has no
- * surface until pressed, `primary` is filled with the page's ink. Method rows lead with an 18 dp
- * mark, then the label, then the badge.
- */
-@Composable
-private fun LoginButton(
-    variant: LoginVariant, label: String, mark: Painter?, enabled: Boolean, colors: LodyLoginColors, onClick: () -> Unit,
-    trailing: (@Composable () -> Unit)? = null, leading: (@Composable () -> Unit)? = null,
-    centered: Boolean = false, wrap: Boolean = false,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(M.controlRadius)
-    val ink = when (variant) {
-        LoginVariant.Primary -> colors.page
-        LoginVariant.Secondary -> colors.label
-        LoginVariant.Ghost -> if (pressed) colors.label else colors.secondaryLabel
-    }
-    val surface = when (variant) {
-        LoginVariant.Primary -> Modifier.background(colors.label.copy(alpha = if (pressed) 0.86f else 1f), shape)
-        LoginVariant.Secondary -> Modifier
-            .background(Brush.verticalGradient(if (pressed) listOf(colors.raisedBottom, colors.raisedBottom) else listOf(colors.raisedTop, colors.raisedBottom)), shape)
-            .border(LodyStroke.default, colors.raisedEdge, shape)
-            .drawBehind {
-                if (!pressed) drawLine(colors.raisedSheen, Offset(M.controlRadius.toPx(), 1f), Offset(size.width - M.controlRadius.toPx(), 1f), LodyStroke.default.toPx())
-            }
-        LoginVariant.Ghost -> if (pressed) Modifier.background(colors.pressedFill, shape) else Modifier
-    }
-    val width = if (wrap) Modifier else Modifier.fillMaxWidth()
-    Row(
-        width.heightIn(min = M.control).clip(shape).then(surface)
-            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = M.controlInset),
-        horizontalArrangement = if (centered) Arrangement.spacedBy(LodySpacing.sm, Alignment.CenterHorizontally) else Arrangement.spacedBy(M.markGap),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val alpha = if (enabled) 1f else 0.5f
-        leading?.invoke()
-        if (mark != null) Icon(mark, null, Modifier.size(M.mark), tint = ink.copy(alpha = ink.alpha * alpha))
-        BasicText(
-            label, if (centered || wrap) Modifier else Modifier.weight(1f),
-            style = LodyTheme.typography.callout.copy(color = ink.copy(alpha = ink.alpha * alpha), fontWeight = FontWeight.W500),
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-        trailing?.invoke()
-    }
+    BasicText(annotated, style = LodyTheme.typography.footnote.copy(color = colors.textSecondary))
 }
 
 /** An inline text action, as web's underline-on-hover text buttons, at least 44 dp tall. */
 @Composable
-private fun TextAction(label: String, strong: Boolean, enabled: Boolean, colors: LodyLoginColors, onClick: () -> Unit) {
+private fun TextAction(label: String, strong: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val colors = LodyTheme.colors
     Box(
-        Modifier.heightIn(min = M.control).clip(RoundedCornerShape(LodyRadius.sm))
+        Modifier.heightIn(min = LodySize.touchTarget).clip(RoundedCornerShape(LodyRadius.sm))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = LodySpacing.xs),
         contentAlignment = Alignment.Center,
     ) {
@@ -715,46 +636,9 @@ private fun TextAction(label: String, strong: Boolean, enabled: Boolean, colors:
         BasicText(
             label,
             style = style.copy(
-                color = (if (strong) colors.label else colors.secondaryLabel).copy(alpha = if (enabled) 1f else 0.5f),
+                color = (if (strong) colors.textPrimary else colors.textSecondary).copy(alpha = if (enabled) 1f else 0.5f),
                 fontWeight = if (strong) FontWeight.W500 else style.fontWeight,
             ),
-        )
-    }
-}
-
-/** Web `Field`: a small label above the one recessed well. */
-@Composable
-private fun LoginField(
-    label: String, value: String, onValue: (String) -> Unit, placeholder: String, enabled: Boolean, colors: LodyLoginColors,
-    keyboard: KeyboardOptions, actions: KeyboardActions, modifier: Modifier = Modifier, focus: FocusRequester? = null,
-    transformation: VisualTransformation = VisualTransformation.None, trailing: (@Composable () -> Unit)? = null,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(M.controlRadius)
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(M.fieldLabelGap)) {
-        BasicText(label, style = LodyTheme.typography.label.copy(color = colors.label))
-        BasicTextField(
-            value, onValue,
-            Modifier.fillMaxWidth().heightIn(min = M.control).then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
-                .semantics { contentDescription = label },
-            enabled = enabled, singleLine = true, textStyle = LodyTheme.typography.body.copy(color = colors.label),
-            keyboardOptions = keyboard, keyboardActions = actions, visualTransformation = transformation,
-            interactionSource = interaction, cursorBrush = SolidColor(colors.label),
-            decorationBox = { inner ->
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = M.control).clip(shape).background(colors.well)
-                        .border(LodyStroke.default, if (focused) colors.secondaryLabel else colors.wellEdge, shape)
-                        .padding(start = LodySpacing.md, end = if (trailing == null) LodySpacing.md else LodySpacing.none),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.weight(1f)) {
-                        if (value.isEmpty()) BasicText(placeholder, style = LodyTheme.typography.body.copy(color = colors.tertiaryLabel), maxLines = 1)
-                        inner()
-                    }
-                    trailing?.invoke()
-                }
-            },
         )
     }
 }

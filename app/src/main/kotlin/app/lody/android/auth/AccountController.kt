@@ -134,14 +134,18 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
                     if (!refreshPending) return@collect
                     refreshPending = false
                     // Retry only a failed invalidation. No timer runs while synchronized.
-                    for (attempt in 0..3) {
-                        if (attempt > 0) delay(1000L shl (attempt - 1))
+                    var attempt = 0
+                    do {
+                        if (attempt > 0) delay(minOf(60_000L, 1000L shl minOf(attempt - 1, 6)))
                         try {
                             refreshMemberships(userId)
                             break
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { /* Keep the last account until the next read. */ }
-                    }
+                        attempt++
+                        // Home has nothing to show until an empty list is confirmed, so keep asking.
+                        val unresolved = state.value.account?.let { it.workspaces.isEmpty() && !it.workspacesConfirmed } == true
+                    } while (attempt <= 3 || unresolved)
                 }
         }
     }
@@ -150,13 +154,29 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
         val captured = state.value.account?.takeIf { it.id == userId } ?: return
         val token = credential ?: return
         val identity = epoch
-        val rows = api.joinedWorkspaces(token, captured.workspaces)
+        var unconfirmed: AuthFailure? = null
+        val rows = try {
+            api.joinedWorkspaces(token, captured.workspaces)
+        } catch (failure: AuthFailure) {
+            if (failure.code != "workspace_list_unconfirmed") throw failure
+            unconfirmed = failure
+            emptyList()
+        }
         currentCoroutineContext().ensureActive()
         // A concurrent create, rename, leave or account switch wins over this read.
         if (identity != epoch || credential !== token || !state.value.verified) return
         if (state.value.account !== captured) throw AuthFailure("workspace_list_changed")
-        if (rows == captured.workspaces) return
-        val updated = captured.copy(workspaces = rows)
+        val confirmed = when {
+            rows.isNotEmpty() -> captured.workspacesConfirmed
+            unconfirmed == null -> true
+            // An earlier confirmation covers a list that was already empty, not one that just became so.
+            else -> captured.workspaces.isEmpty() && captured.workspacesConfirmed
+        }
+        if (rows == captured.workspaces && confirmed == captured.workspacesConfirmed) {
+            unconfirmed?.let { throw it }
+            return
+        }
+        val updated = captured.copy(workspaces = rows, workspacesConfirmed = confirmed)
         val previousPlaintext = snapshot?.plaintextWorkspaceIds.orEmpty()
         val ids = rows.mapTo(mutableSetOf()) { it.id }
         mutable.value = state.value.copy(account = updated)
@@ -174,6 +194,7 @@ class AccountController(private val api: CloudAuthApi, private val store: Creden
             if (degraded && identity == epoch) cache { onWorkspaceModeDegraded() }
             if (identity == epoch && state.value.account === updated) cache { context?.saveAccount(updated) }
         }
+        unconfirmed?.let { throw it }
     }
 
     fun refreshWorkspaceModes(): Job {
