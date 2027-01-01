@@ -1495,7 +1495,7 @@
   },
   "sessionInputOwnership": {
     "repository": "LodyAI/lody-ios",
-    "commit": "7f00e60bf1603409cfd059cd7e07a6a6f5023106",
+    "commit": "5489042563e336ef870d0cda7f1c9b4ad52552d8",
     "files": [
       "src/contract/session-events.ts",
       "src/contract/sessions.ts",
@@ -1511,7 +1511,10 @@
       "src/runtime/queue-transfer.ts",
       "src/runtime/session.ts"
     ],
-    "note": "Mirrors the Session input and queue contracts, handlers, projection and shared event vectors from this iOS commit byte for byte. SHA256.json records the digest of each file."
+    "note": "The 13 listed files match this iOS commit byte for byte. The index.ts update copies markDispatch and its imports to check the current Session and Steer ledger at write time, preserving Android routing. SHA256.json records the resulting snapshot.",
+    "sourceSha256": {
+      "src/runtime/index.ts": "8111c301b7f16192b91f7010b7bcfe5bbeba67facdd33a871d8f66108d306768"
+    }
   },
   "renameLocalProject": {
     "repository": "LodyAI/lody-ios",

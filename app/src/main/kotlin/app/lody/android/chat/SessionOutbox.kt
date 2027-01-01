@@ -248,9 +248,14 @@ class SessionOutbox internal constructor(
         val needsReconcile: Boolean
             get() = edit == null && (phase == "unknown" || (phase == "uploaded" && (!guide || versioned || steerTarget != null)))
 
+        // Only a targeted legacy guide can have a client-owned ordinary fallback.
+        val checkingGuide: Boolean
+            get() = needsReconcile && guide && !steerTarget.isNullOrBlank() &&
+                !versioned && !pendingOffer && !invalidOwner
+
         val blocksInput: Boolean
             get() = phase == "storing" || phase == "creating" || phase == "waiting" ||
-                phase == "sending" || (needsReconcile && !versioned && !pendingOffer)
+                phase == "sending" || (needsReconcile && !versioned && !pendingOffer && !checkingGuide)
 
         // An enqueue interrupted before its receipt may already belong to the
         // host. Until inspection resolves it, an ID or a reply alone proves nothing.
@@ -261,8 +266,8 @@ class SessionOutbox internal constructor(
             sessionId, turnId, ownedRequest = ownedRequest, ownedRevision = inputRevision.takeIf { ownedRequest != null },
             steerTarget = steerTarget, source = source,
             readOnly = source != null || invalidOwner || (ownedRequest != null && phase != "unknown") ||
-                (ownedRequest == null && (guide || inputRevision != null)),
-            background = background, pendingOffer = pendingOffer,
+                (ownedRequest == null && ((guide && !checkingGuide) || inputRevision != null)),
+            background = background, pendingOffer = pendingOffer, repairDispatch = checkingGuide,
         )
 
         val localGuideDelivery: String?
@@ -1781,13 +1786,19 @@ class SessionInputLandings(
             message.attachments.withIndex().any { (i, a) ->
                 !matchesFile(i, a.image, a.turnImage?.id ?: a.file?.id, a.turnImage?.storageSessionId ?: a.file?.storageSessionId)
             }) return null
-        // The host may have consumed this revision normally before a Steer tap.
-        if (message.inputTarget != record.steerTarget &&
-            !(record.source != null && message.inputTarget == null && result in setOf("accepted", "settled", "delivery_unknown"))) return null
+        val settled = result == "settled" && message.status in setOf("handled", "failed", "canceled") &&
+            !record.needsReconcile
+        if (message.inputTarget != record.steerTarget) {
+            // A competing Steer may retire our Send only after it settles on this queue revision.
+            val ordinaryWon = record.source != null && message.inputTarget == null &&
+                result in setOf("accepted", "settled", "delivery_unknown")
+            val steerWon = settled && record.steerTarget == null && !message.inputTarget.isNullOrBlank() &&
+                (record.source != null || record.phase == "queued" || record.queuedAtSubmit == true)
+            if (!ordinaryWon && !steerWon) return null
+        }
         val (text, quotes) = MessageQuotes.compose(record.shownText, record.quotes)
         if (message.text != text || message.quotes != quotes || message.references != record.shownReferences) return null
-        return if (result == "settled" && message.status in setOf("handled", "failed", "canceled") &&
-            !record.needsReconcile) Match.Settled else Match.InProgress
+        return if (settled) Match.Settled else Match.InProgress
     }
 }
 
@@ -1812,6 +1823,14 @@ internal fun reconcileOutboxRecord(
     replacementId: () -> String = { UUID.randomUUID().toString() },
 ): SessionOutbox.Record? {
     if (!record.needsReconcile || !record.acceptsReceipt(state, revisionId)) return record
+    // The control reply can arrive before a delegated promotion has written its pointer.
+    // A transcript load alone must not release the only record that can repair it.
+    if (record.checkingGuide && revisionId == null) {
+        when (state) {
+            "steer_confirming" -> return record.copy(inputResult = state)
+            "steer_unknown", "steer_rejected" -> return record.copy(phase = "unknown", inputResult = state)
+        }
+    }
     if (record.versioned || revisionId != null || record.steerTarget != null) {
         if (record.invalidOwner || (state == "not_saved" && record.versioned)) return record
         return when (state) {

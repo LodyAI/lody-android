@@ -40,7 +40,8 @@ Email replaces the row in place with a top-aligned form that does not move when 
 and folds the visual away. Only the column moves during the fold: the SurfaceView keeps its size,
 because resizing it every frame blocks the main thread on its GL thread. The form follows web's
 sign-in / create-account form (`LoginForm`, `LoginFormTest`: create account applies web's
-letters-and-digits, 8-character rule), and a sent verification link shows web's "Next steps" panel.
+letters-and-digits, 8-character rule) without its description lines, and a sent verification link
+shows web's "Next steps" text and its two actions.
 Colours are the app's own tokens, so the first-run pages after it match. Glass is only on Back;
 methods, fields and the submit button are outlined or solid.
 

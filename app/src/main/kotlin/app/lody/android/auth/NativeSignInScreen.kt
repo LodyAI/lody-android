@@ -41,11 +41,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardActions
@@ -99,7 +97,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.coerceIn
@@ -139,12 +136,9 @@ private enum class MailRequest { None, Verification, Reset }
 private const val VISUAL_FRACTION = 0.52f
 private val VisualMin = 200.dp
 private val VisualMax = 440.dp
-/** Below this the email form drops its description, so the submit button stays above the keyboard. */
-private const val SHORT_PAGE_DP = 740
 private val MethodMax = 64.dp
 private val MethodGap = 10.dp
 private val MethodMark = 22.dp
-private val VerificationMark = 48.dp
 
 /**
  * Native sign-in, kept in step with iOS `OnboardingController`: the jellyfish drawn on the page
@@ -245,6 +239,8 @@ internal fun NativeSignInScreen(state: AuthState, account: AccountController, ac
             // Only the column moves during the fold. The surface keeps its size, because resizing a
             // SurfaceView every frame makes the main thread wait for its GL thread.
             val visualHeight = min(page * VISUAL_FRACTION, page - columnHeight).coerceIn(VisualMin, VisualMax)
+            // A tall page leaves room between the jellyfish and the title; centre it there.
+            val visualTop = if (columnHeight > 0.dp) max(0.dp, page - visualHeight - columnHeight) / 2 else 0.dp
             val fold = animateFloatAsState(
                 if (folded) 0f else 1f, tween(if (animates) LodyMotion.slowMillis else 0, easing = LodyMotion.standard), label = "visual-fold",
             )
@@ -254,8 +250,8 @@ internal fun NativeSignInScreen(state: AuthState, account: AccountController, ac
             // Folded, it stays paused under the cover: a new surface would leave a gap on the way back.
             // It waits for the column's height: resizing it would cut the entrance short.
             if (!landscape && (columnHeight > 0.dp || emailOpen)) {
-                LoginVisual(animating = !folded && unfolded, skipsEntrance = emailOpen, entrance = !entered, onEntrance = { entered = true }, activity = activity, Modifier.fillMaxWidth().height(visualHeight))
-                Box(Modifier.fillMaxWidth().height(visualHeight).drawBehind { drawRect(colors.bgBase, alpha = 1 - fold.value) })
+                LoginVisual(animating = !folded && unfolded, skipsEntrance = emailOpen, entrance = !entered, onEntrance = { entered = true }, activity = activity, Modifier.offset(y = visualTop).fillMaxWidth().height(visualHeight))
+                Box(Modifier.offset(y = visualTop).fillMaxWidth().height(visualHeight).drawBehind { drawRect(colors.bgBase, alpha = 1 - fold.value) })
             }
             // Each view fades in where it lands; the one shown first is simply there.
             var arrived by remember { mutableStateOf(view) }
@@ -265,8 +261,8 @@ internal fun NativeSignInScreen(state: AuthState, account: AccountController, ac
                 content.animateTo(1f, tween(LodyMotion.slowMillis, easing = LodyMotion.standard))
             }
             Column(
-                Modifier.fillMaxWidth().height(if (folded) page else page - visualHeight)
-                    .graphicsLayer { translationY = if (landscape) 0f else visualHeight.toPx() * fold.value }
+                Modifier.fillMaxWidth().height(if (folded) page else page - visualTop - visualHeight)
+                    .graphicsLayer { translationY = if (landscape) 0f else (visualTop + visualHeight).toPx() * fold.value }
                     .background(colors.bgBase)
                     .then(if (emailOpen) Modifier.imePadding() else Modifier)
                     .verticalScroll(rememberScrollState()),
@@ -287,12 +283,6 @@ internal fun NativeSignInScreen(state: AuthState, account: AccountController, ac
                         register -> R.string.login_create_title
                         else -> R.string.login_email_title
                     }
-                    val description = when {
-                        !emailOpen -> R.string.login_description
-                        verifying || configuration.screenHeightDp < SHORT_PAGE_DP -> null
-                        register -> R.string.login_create_description
-                        else -> R.string.login_email_description
-                    }
                     if (emailOpen) {
                         LodyRoundGlassButton(
                             LodyIcons.Back, stringResource(R.string.login_back),
@@ -302,8 +292,8 @@ internal fun NativeSignInScreen(state: AuthState, account: AccountController, ac
                         )
                     }
                     BasicText(stringResource(title), Modifier.semantics { heading() }, style = LodyTheme.typography.largeTitle.copy(color = colors.textPrimary))
-                    if (description != null) BasicText(
-                        stringResource(description), Modifier.padding(top = LodySpacing.sm),
+                    if (!emailOpen) BasicText(
+                        stringResource(R.string.login_description), Modifier.padding(top = LodySpacing.sm),
                         style = LodyTheme.typography.body.copy(color = colors.textSecondary),
                     )
                     Spacer(Modifier.height(LodySpacing.xxl))
@@ -322,7 +312,7 @@ internal fun NativeSignInScreen(state: AuthState, account: AccountController, ac
                                 LastLoginMethod.Email -> { problem = null; mail = MailRequest.None; view = LoginView.Email }
                             }
                         }
-                        verifying -> VerificationPanel(sentTo, state.busy, onResend = { resend() }, onReset = { reset() }, onBack = { leaveEmail() })
+                        verifying -> VerificationPanel(sentTo, state.busy, onResend = { resend() }, onReset = { reset() })
                         else -> EmailPanel(
                             register = register, name = name, email = email, password = password, busy = working,
                             submitting = working && started == LastLoginMethod.Email,
@@ -498,17 +488,17 @@ private fun EmailPanel(
             LoginField(
                 stringResource(R.string.login_name_label), name, onName, stringResource(R.string.login_name_placeholder), !busy,
                 KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Next, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Words),
-                KeyboardActions(onNext = { emailFocus.requestFocus() }), Modifier.padding(bottom = LodySpacing.md),
+                KeyboardActions(onNext = { emailFocus.requestFocus() }), Modifier.padding(bottom = LodySpacing.xl),
             )
         }
         LoginField(
             stringResource(R.string.login_email_label), email, onEmail, stringResource(R.string.login_email_placeholder), !busy,
             KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next, autoCorrectEnabled = false),
-            KeyboardActions(onNext = { passwordFocus.requestFocus() }), Modifier.padding(bottom = LodySpacing.md), focus = emailFocus,
+            KeyboardActions(onNext = { passwordFocus.requestFocus() }), Modifier.padding(bottom = LodySpacing.xl), focus = emailFocus,
         )
         LoginField(
             stringResource(R.string.login_password_label), password, onPassword,
-            stringResource(if (register) R.string.login_password_create_placeholder else R.string.login_password_placeholder), !busy,
+            if (register) stringResource(R.string.login_password_create_placeholder) else "", !busy,
             KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go, autoCorrectEnabled = false),
             KeyboardActions(onGo = { onSubmit() }), focus = passwordFocus,
             transformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
@@ -522,11 +512,11 @@ private fun EmailPanel(
             },
         )
         AnimatedVisibility(!register, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.fillMaxWidth().offset(x = LodySpacing.xs), contentAlignment = Alignment.CenterEnd) {
                 TextAction(stringResource(R.string.login_forgot_password), strong = false, enabled = !busy, onClick = onForgot)
             }
         }
-        Spacer(Modifier.height(if (register) LodySpacing.lg else LodySpacing.xs))
+        Spacer(Modifier.height(if (register) LodySpacing.xxl else LodySpacing.xs))
         FirstRunPrimaryButton(
             stringResource(when {
                 submitting && register -> R.string.login_creating_account
@@ -534,7 +524,7 @@ private fun EmailPanel(
                 register -> R.string.login_create_account
                 else -> R.string.login_sign_in
             }),
-            onSubmit, enabled = !busy, loading = submitting, trailing = LodyIcons.ArrowRight,
+            onSubmit, enabled = !busy, loading = submitting,
         )
         if (offerResend) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -548,7 +538,7 @@ private fun EmailPanel(
                 style = LodyTheme.typography.footnote.copy(color = colors.textSecondary),
             )
             TextAction(
-                stringResource(if (register) R.string.login_sign_in_link else R.string.login_create_account),
+                stringResource(if (register) R.string.login_sign_in else R.string.login_create_account),
                 strong = true, enabled = !busy, onClick = onToggle,
             )
         }
@@ -556,33 +546,26 @@ private fun EmailPanel(
 }
 
 @Composable
-private fun VerificationPanel(
-    address: String, busy: Boolean, onResend: () -> Unit, onReset: () -> Unit, onBack: () -> Unit,
-) {
+private fun VerificationPanel(address: String, busy: Boolean, onResend: () -> Unit, onReset: () -> Unit) {
     val colors = LodyTheme.colors
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(VerificationMark).clip(CircleShape).background(colors.fillSecondary), contentAlignment = Alignment.Center) {
-            Icon(LodyIcons.Mail, null, Modifier.size(LodyIconSize.lg), tint = colors.textPrimary)
+    Column(Modifier.fillMaxWidth()) {
+        // One paragraph for a new account, one for an existing one.
+        for (paragraph in stringResource(R.string.login_verification_body, address).split('\n')) {
+            val start = paragraph.indexOf(address)
+            BasicText(
+                buildAnnotatedString {
+                    append(paragraph)
+                    if (address.isNotEmpty() && start >= 0) addStyle(SpanStyle(color = colors.textPrimary, fontWeight = FontWeight.W500), start, start + address.length)
+                },
+                Modifier.padding(bottom = LodySpacing.md),
+                style = LodyTheme.typography.body.copy(color = colors.textSecondary),
+            )
         }
-        Spacer(Modifier.height(LodySpacing.md))
-        val body = stringResource(R.string.login_verification_body, address)
-        val start = body.indexOf(address)
-        BasicText(
-            buildAnnotatedString {
-                append(body)
-                if (address.isNotEmpty() && start >= 0) addStyle(SpanStyle(color = colors.textPrimary, fontWeight = FontWeight.W500), start, start + address.length)
-            },
-            Modifier.fillMaxWidth(),
-            style = LodyTheme.typography.callout.copy(color = colors.textSecondary, textAlign = TextAlign.Center),
-        )
-        Spacer(Modifier.height(LodySpacing.lg))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BasicText(stringResource(R.string.login_new_email_account), style = LodyTheme.typography.footnote.copy(color = colors.textSecondary))
-            TextAction(stringResource(R.string.login_resend), strong = true, enabled = !busy, onClick = onResend)
+        // Flush with the text above.
+        Column(Modifier.offset(x = -LodySpacing.xs)) {
+            TextAction(stringResource(R.string.login_resend_verification), strong = true, enabled = !busy, onClick = onResend)
+            TextAction(stringResource(R.string.login_set_password), strong = true, enabled = !busy, onClick = onReset)
         }
-        TextAction(stringResource(R.string.login_set_password), strong = true, enabled = !busy, onClick = onReset)
-        Box(Modifier.padding(vertical = LodySpacing.xs).width(LodySpacing.xxxl).height(LodyStroke.default).background(colors.borderSubtle))
-        TextAction(stringResource(R.string.login_back_to_options), strong = false, enabled = !busy, onClick = onBack)
     }
 }
 

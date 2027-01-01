@@ -100,7 +100,7 @@ const detail={
  releaseReserve:sessionId=>{if(!identity)throw Error('not_connected');if(typeof sessionId!=='string'||!sessionId)throw Error('invalid_session');return runtime.releaseReserve({sessionId});},
  retryPendingInput:async(sessionId,inputId,options)=>{
   const args={sessionId,inputId};
-  for(const field of ['steerTarget','ownedRequest','ownedRevision','background','readOnly','queueSourceId','queueSourceCid','queueSourceRevision','queueOperationId']){
+  for(const field of ['steerTarget','ownedRequest','ownedRevision','background','readOnly','repairDispatch','queueSourceId','queueSourceCid','queueSourceRevision','queueOperationId']){
    if(options&&Object.hasOwn(options,field))args[field]=options[field];
   }
   if(args.background===true)return runtime.retryPendingInput(args);

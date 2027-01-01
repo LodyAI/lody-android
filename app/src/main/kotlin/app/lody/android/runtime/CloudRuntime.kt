@@ -137,6 +137,7 @@ sealed interface RuntimeCommand {
         val background: Boolean = false,
         /** Locally gate inspection even before an enqueue has returned a revision. */
         val pendingOffer: Boolean = false,
+        val repairDispatch: Boolean = false,
     ) : RuntimeCommand
     data class ForgetPendingInput(val sessionId: String, val inputId: String) : RuntimeCommand
     data class CloseSession(val id: String) : RuntimeCommand

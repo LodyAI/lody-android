@@ -12,7 +12,9 @@ reader over Loro and Roost fixtures and decode the results through the native
 runtime protocol. Legacy queue moves reuse the stored timestamp. Unpaused
 inputs also keep the original sender’s stored name, so Send and Steer match
 the desktop history entry on Roost. Only the test resources contain the
-generated scenarios.
+generated scenarios. The Session input update copies the iOS `markDispatch`
+function into the Android entry point so the current ledger and machine
+are checked in the same serialized write as the dispatch pointer.
 
 The `longSessionWindow` update mirrors iOS tool summaries and the Loro
 transcript window. Tool output stays in the document until detail is requested.

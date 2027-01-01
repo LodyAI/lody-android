@@ -39,6 +39,19 @@ class CreateMachineOverviewTest {
     }
 
     @Test
+    fun machineThatReportedNothingYetShowsNoOverview() {
+        for (online in listOf(setOf("mac"), emptySet())) {
+            fun overview(os: String?) = CreateMachineOverviewModel.build(
+                machineId = "mac", machineName = "Office Mac", os = os,
+                presence = MachinePresenceInfo(live = true, onlineMachineIds = online),
+                onlineMachineIdsFallback = null, agentUsage = null, activeAgentConfigId = null,
+            )
+            assertNull(overview(os = null))
+            assertEquals("macOS", overview(os = "darwin")?.osLabel)
+        }
+    }
+
+    @Test
     fun offlineMachineHidesStaleResourcesButKeepsStatusAndUsedQuotas() {
         val presence = MachinePresenceInfo(
             live = true,

@@ -78,7 +78,7 @@ private val pages = listOf(
 )
 
 /** Picture, heading, text: all leave at once, and each takes a little longer to settle. */
-private val settleStiffness = listOf(221f, 164f, 126f)
+private val settleStiffness = listOf(884f, 656f, 504f)
 
 private val TextWidth = 264.dp
 private val TextRoom = 96.dp

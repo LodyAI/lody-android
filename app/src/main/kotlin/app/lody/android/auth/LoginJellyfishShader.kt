@@ -60,13 +60,14 @@ float map(vec3 p){
   float tail=clamp(-p.y,0.,3.);p.x-=(.07+.03*sin(t*1.2-tail))*tail*tail;
   p.xz=rot((m.x-.5)*1.4+.3*sin(t*.4))*p.xz;
   p.yz=rot(.24+(m.y-.5)*.6)*p.yz;
-  return min(bell(p),tent(p));
+  // The bell is 15% larger than web's; the tentacles keep their size.
+  return min(bell(p/1.15)*1.15,tent(p));
 }
 void main(){
   vec2 frag=vec2(gl_FragCoord.x,r.y-gl_FragCoord.y);
   vec2 sp=frag/r;
   vec2 uv=(frag-.5*r)/r.y*1.24;
-  vec3 ro=vec3(0.,-.95,7.4),rd=normalize(vec3(uv,-1.7));
+  vec3 ro=vec3(0.,-.5,7.4),rd=normalize(vec3(uv,-1.7));
   float d=0.,hit=0.;
   for(int i=0;i<110;i++){float h=map(ro+rd*d);if(h<.002){hit=1.;break;}d+=h*.6;if(d>13.)break;}
   float L=.01+.035*(1.-sp.y)+.02*sin(sp.x*9.+t*.4+sin(sp.y*7.-t*.3)*2.);

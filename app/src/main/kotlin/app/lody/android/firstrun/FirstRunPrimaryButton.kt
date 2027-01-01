@@ -7,11 +7,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import app.lody.android.designsystem.LodyButton
@@ -25,7 +23,6 @@ import app.lody.android.designsystem.LodyTheme
 @Composable
 internal fun FirstRunPrimaryButton(
     text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, loading: Boolean = false,
-    trailing: ImageVector? = null,
 ) {
     val colors = LodyTheme.colors
     val haptics = LocalHapticFeedback.current
@@ -44,6 +41,5 @@ internal fun FirstRunPrimaryButton(
             Modifier.padding(end = LodySpacing.sm).size(LodyIconSize.sm), color = colors.textTertiary, strokeWidth = LodyStroke.focus,
         )
         Text(text, style = LodyTheme.typography.bodyEmphasis)
-        if (trailing != null && !loading) Icon(trailing, null, Modifier.padding(start = LodySpacing.sm).size(LodyIconSize.sm))
     }
 }

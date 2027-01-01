@@ -75,7 +75,7 @@ import app.lody.android.designsystem.LodyTheme
 import app.lody.android.firstrun.FirstRunCatalog
 import app.lody.android.firstrun.FirstRunConnectFlow
 import app.lody.android.firstrun.FirstRunConnectScreen
-import app.lody.android.firstrun.FirstRunGuide
+import app.lody.android.firstrun.FirstRunEmptyChats
 import app.lody.android.firstrun.FirstRunSyncScreen
 import app.lody.android.firstrun.FirstRunWorkspaceScreen
 import app.lody.android.notifications.NotificationOfferHost
@@ -916,7 +916,7 @@ class HomeActivity : ComponentActivity() {
                         else FirstRunConnectScreen(user.email, connectedMachine, playing = homeUncovered && connectFlow.pageOpen, onLater = connectFlow::later)
                     }
                     val firstRunGuide: (@Composable (PaddingValues) -> Unit)? = if (!connectFlow.showsGuide) null else { padding ->
-                        FirstRunGuide(playing = homeUncovered && !connectFlow.pageOpen, onConnect = connectFlow::open, padding)
+                        FirstRunEmptyChats(onConnect = connectFlow::open, padding)
                     }
                     val readOnly = members[user.id]?.readOnly == true
                     val regularTodayStatusActions = rememberStatusActions(

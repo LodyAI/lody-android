@@ -960,6 +960,7 @@ internal fun RuntimeCommand.RetryPendingInput.options(): JSONObject = JSONObject
     put("ownedRevision", ownedRevision)
     put("steerTarget", steerTarget)
     if (readOnly) put("readOnly", true)
+    if (repairDispatch && !readOnly && !steerTarget.isNullOrBlank()) put("repairDispatch", true)
     if (background) put("background", true)
     withQueueSource(source, includeId = true)
 }

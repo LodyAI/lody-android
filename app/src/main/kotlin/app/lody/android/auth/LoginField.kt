@@ -42,8 +42,8 @@ internal fun LoginField(
 ) {
     val colors = LodyTheme.colors
     var focused by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(LodySpacing.sm)) {
-        BasicText(label, style = LodyTheme.typography.bodySmall.copy(color = colors.textSecondary))
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(LodySpacing.xs)) {
+        BasicText(label, style = LodyTheme.typography.footnote.copy(color = colors.textSecondary))
         BasicTextField(
             value, onValue,
             Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier)

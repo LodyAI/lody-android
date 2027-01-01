@@ -13,6 +13,7 @@ import app.lody.android.runtime.RuntimeResult
 import app.lody.android.runtime.RuntimeScope
 import app.lody.android.runtime.SendTextRequest
 import app.lody.android.runtime.SessionMessage
+import app.lody.android.runtime.options
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -275,7 +276,7 @@ class SessionOutboxTest {
         assertTrue(storage.entries.isEmpty())
     }
 
-    @Test fun ordinaryWinnerNeedsACommittedDisplayCopyBeforeTheOutboxCanLetGo() = runTest {
+    @Test fun competingQueueWinnersNeedACommittedDisplayCopyBeforeTheOutboxCanLetGo() = runTest {
         val disk = MemoryStorage()
         var full = false
         val storage = object : OutboxStorage by disk {
@@ -319,6 +320,25 @@ class SessionOutboxTest {
         assertEquals(ordinary.text to ordinary.quotes, MessageQuotes.compose(display.shownText, display.quotes))
         restored.clear()
         assertTrue(disk.entries.isEmpty())
+
+        // A concurrent Steer can win against our ordinary Send on the same revision.
+        val sender = open()
+        sender.moveQueuedInput(testScope, "s1", "m1", item, true) { "unknown" }
+        val steer = ordinary.copy(inputTarget = "active")
+        suspend fun observe(message: SessionMessage) = sender.acknowledge(testScope, "s1", setOf(item.id),
+            visible = SessionInputLandings(listOf(message)))
+        observe(steer)
+        assertEquals("unknown", open().record(testScope, "s1")?.phase)
+        assertTrue(sender.reconcile(testScope, "s1", item.id, "settled"))
+        observe(steer.copy(inputResult = "steer_applied", status = "processing"))
+        observe(steer.copy(inputTarget = ""))
+        observe(steer.copy(inputRevision = "qr1:" + "b".repeat(64)))
+        observe(steer.copy(quotes = emptyList()))
+        assertEquals("body", open().record(testScope, "s1")?.text)
+        observe(steer)
+        val after = open()
+        assertNull(after.record(testScope, "s1"))
+        assertEquals("excerpt", after.recentInputs(testScope, "s1").single().quotes.single().snapshot)
     }
 
     @Test fun anUnrelatedReceiptConsumesTheBackoffBudgetAndAQueuedReturnRestoresTheSourceIdentity() = runTest {
@@ -457,6 +477,45 @@ class SessionOutboxTest {
         assertTrue(uploaded.blocksInput)
         assertEquals(Delivery.Unknown, uploaded.delivery(sessionLive = true))
         assertEquals("sent", reconcileOutboxRecord(uploaded, "accepted")!!.phase)
+    }
+
+    @Test fun aTargetedGuideKeepsItsRecoveryThroughAnEarlyReceiptWithoutBlockingNewInput() = runTest {
+        val targeted = record("uploaded", guide = true).copy(steerTarget = "assistant-A")
+        for (background in listOf(false, true)) {
+            val probe = targeted.inspection(background).options()
+            assertEquals("assistant-A", probe.getString("steerTarget"))
+            assertTrue(probe.optBoolean("repairDispatch"))
+            assertFalse(probe.optBoolean("readOnly"))
+        }
+        for (frozen in listOf(
+            targeted.copy(steerTarget = null), targeted.copy(reason = "invalid_input_owner"),
+            targeted.copy(ownedRequest = prepared, inputRevision = proofRevision),
+        )) {
+            assertFalse(frozen.inspection().options().has("repairDispatch"))
+        }
+        val storage = MemoryStorage()
+        fun open() = SessionOutbox(
+            storage, CoroutineScope(UnconfinedTestDispatcher(testScheduler)), MutableStateFlow(CatalogState()),
+            turnQuota = { _, _ -> null }, upload = { _, _, _ -> emptyList() },
+            send = { _, _ -> RuntimeResult.Sent("uploaded", awaitingGuide = true) },
+            inspectInput = { _, probe ->
+                assertTrue(probe.options().optBoolean("repairDispatch"))
+                RuntimeResult.PendingInputRetried("steer_confirming")
+            },
+        )
+        val sender = open()
+        sender.setForeground(testScope, "s1", SessionOutbox.Foreground(live = true))
+        assertTrue(sender.submit(targeted.copy(phase = "waiting", queuedAtSubmit = false)))
+        sender.acknowledge(testScope, "s1", setOf(targeted.turnId), emptySet(), transcriptLoaded = true)
+        val restored = open()
+        val confirming = restored.record(testScope, "s1")!!
+        assertTrue(confirming.needsReconcile)
+        assertFalse(confirming.blocksInput)
+        assertEquals("assistant-A", confirming.inspection().steerTarget)
+        assertTrue(restored.reconcile(testScope, "s1", targeted.turnId, "steer_waiting"))
+        val waiting = open().record(testScope, "s1")!!
+        assertFalse(waiting.needsReconcile)
+        assertEquals("waiting", waiting.localGuideDelivery)
     }
 
     @Test fun aGuideTurnIsDeliveredWithoutBlockingOrReconciling() {
