@@ -272,7 +272,7 @@ internal fun formatWorkDuration(
 }
 
 /** Exhaustive mapping from [ForkRejectReason] to localized fallback copy (never asking to refresh). */
-private fun forkUnavailableMessageRes(reason: ForkRejectReason): Int = when (reason) {
+internal fun forkUnavailableMessageRes(reason: ForkRejectReason): Int = when (reason) {
     ForkRejectReason.UnsupportedProvider -> R.string.message_fork_unsupported_provider
     ForkRejectReason.Archived -> R.string.message_fork_archived
     ForkRejectReason.ReadOnly -> R.string.message_fork_read_only

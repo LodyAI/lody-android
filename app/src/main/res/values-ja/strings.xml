@@ -441,6 +441,9 @@
     <string name="create_no_available_agents">このコンピューターに利用可能なアシスタントがありません。別のコンピューターを選択してください。</string>
     <string name="create_waiting_agents">アシスタントの同期を待機中…</string>
     <string name="chat_new_tab">新しいセッション</string>
+    <string name="chat_side_chat">サイドチャット</string>
+    <string name="chat_side_chat_opening">サイドチャットを開いています…</string>
+    <string name="chat_side_chat_stop_failed">サイドチャットは閉じましたが、エージェントはまだ動作している可能性があります。</string>
     <string name="chat_current_tab">現在の会話</string>
     <string name="chat_tab_creation_failed">タブの会話を作成できませんでした。</string>
     <string name="chat_tab_creation_unknown">作成結果が不明です。もう一度タップして会話を開いてください。</string>

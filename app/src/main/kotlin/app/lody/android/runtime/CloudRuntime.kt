@@ -232,6 +232,8 @@ sealed interface RuntimeCommand {
         val targetSessionId: String? = null,
         val destination: ForkDestination = ForkDestination.Shared,
         val acknowledgeDirtySource: Boolean = false,
+        /** Creates a Side Chat of the source conversation; only for [ForkDestination.Shared]. */
+        val sideChat: Boolean = false,
     ) : RuntimeCommand
     /** The workspace's schedules and the zones their rules are authored in. Read only. */
     data object ListSchedules : RuntimeCommand
@@ -285,6 +287,8 @@ sealed interface RuntimeResult {
     data class ProjectSettings(val value: ProjectSettingsOutcome) : RuntimeResult
     data class MessageAction(val value: org.json.JSONObject) : RuntimeResult
     data class ForkSession(val value: ForkSessionResult) : RuntimeResult
+    /** [agentStopped] is false when a closed Side Chat was saved but its agent may still be running. */
+    data class TabClosed(val agentStopped: Boolean = true) : RuntimeResult
     data class Options(val value: CreationOptions) : RuntimeResult
     data class Roles(val value: List<AgentRole>) : RuntimeResult
     data class McpCatalog(val value: app.lody.android.runtime.McpCatalog) : RuntimeResult
@@ -676,6 +680,12 @@ data class CatalogSession(
 ) {
     val isAttachedConversation: Boolean
         get() = parentSessionId == null && !detached && (parentConversationId ?: openedBySessionId) != null
+
+    /** A Side Chat of the conversation that contains it: no list row and no Tab. */
+    val isSideChat: Boolean get() = childSessionPlacement == "side-panel"
+
+    /** The conversation this one sits under, by the same rule as [isAttachedConversation]. */
+    val logicalParentId: String? get() = if (detached) null else parentConversationId ?: openedBySessionId
     val unreadAt: Long?
         get() = if (isAttachedConversation || unreadQuiet) null else unreadMessageAt ?: lastMessageAt
 

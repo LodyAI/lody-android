@@ -17,8 +17,9 @@ class TabBrowsing(private val read: (String) -> String?, private val write: (Str
         changes.value++
     }
     fun visit(scope: RuntimeScope, session: CatalogSession, all: List<CatalogSession>) {
-        if (DirectoryTabs.sessions(session, all).none { it.id == session.id }) return
-        save(key("tab-v1", scope, DirectoryTabs.root(session, all)), session.id)
+        if (session.archived || session.isTabClosed) return
+        // A Side Chat is viewed like a Tab, but its conversation never reopens on it.
+        if (!session.isSideChat) save(key("tab-v1", scope, DirectoryTabs.root(session, all)), session.id)
         val failedId = session.lastFailedUserMsgId
         if (failedId != null && failedId == session.lastHandledUserMsgId) {
             save(key("seen-fail-v1", scope, session.id), failedId)

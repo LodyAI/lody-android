@@ -24,18 +24,21 @@ internal fun CompactSessionNavigation(
     e2eeFlow: @Composable () -> Unit,
     connecting: Boolean = false,
     connect: @Composable () -> Unit = {},
+    /** The chat under the open one, and the chat a return just left ([ConversationStack]). */
+    coveredId: String? = null,
+    returnedFrom: String? = null,
 ) {
     // AnimatedContent keeps outgoing pages and a gesture can hold a preview. Drop both
     // on a scope change so a previous session never renders against the new workspace.
     key(userId, workspace?.id) {
         val back = rememberBackGesture(
             enabled = !isRoot(route) && !(route == CompactSessionRoute.E2EE_FLOW && e2eeFlowBusy),
-            pages = { CompactSessionRoute.backTarget(route, selectedId, connecting)?.let { route to it } },
+            pages = { CompactSessionRoute.backTarget(route, selectedId, connecting, coveredId)?.let { route to it } },
             onBack = onBack,
         )
         BackGestureContent(
             route, back, isRoot = ::isRoot, modifier = Modifier.fillMaxSize(),
-            transitionSpec = { pushTransition(popping = CompactSessionRoute.isPop(initialState, targetState)) },
+            transitionSpec = { pushTransition(popping = CompactSessionRoute.isPop(initialState, targetState, returnedFrom)) },
             label = "session-navigation",
         ) { destination ->
             // Only Home owns the list's SaveableStateProvider, even with no workspace.

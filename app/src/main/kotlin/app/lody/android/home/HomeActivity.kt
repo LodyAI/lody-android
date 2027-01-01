@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.browser.customtabs.CustomTabsIntent
@@ -46,7 +47,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import app.lody.android.chat.DirectoryTabs
+import app.lody.android.chat.SessionRelations
 import app.lody.android.chat.TabBrowsing
+import androidx.compose.ui.platform.LocalFocusManager
 import app.lody.android.runtime.StatusClock
 import app.lody.android.chat.ChatRepository
 import app.lody.android.chat.ChatScreen
@@ -311,7 +315,9 @@ class HomeActivity : ComponentActivity() {
                         pushIntent = null
                     }
                 }
-                var selectedId by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf<String?>(null) }
+                val conversations = rememberSaveable(user?.id, catalog.workspace?.id, saver = ConversationStack.Saver) { ConversationStack() }
+                var selectedId by conversations::selected
+                val focusManager = LocalFocusManager.current
                 var selectedTitle by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf("") }
                 var homeTab by rememberSaveable(user?.id, catalog.workspace?.id) { mutableStateOf(HomeTab.Chats) }
                 var prCreateSeed by remember(user?.id, catalog.workspace?.id) { mutableStateOf<Pair<PrCreateTarget, String>?>(null) }
@@ -458,9 +464,20 @@ class HomeActivity : ComponentActivity() {
                     overlaySidebarOpen = false
                     prCreateSeed = null
                 }
-                fun openConversation(id: String, title: String = "") {
+                fun openConversation(id: String, title: String = "", over: Boolean = false) {
                     if (selectedId != id) inspectorController.closeAll()
-                    selectedId = id
+                    if (over) {
+                        // The covered composer must not reclaim the keyboard on return.
+                        focusManager.clearFocus()
+                        conversations.openOver(id)
+                    } else if (selectedId != id) {
+                        selectedId = id
+                        // A Side Chat opened from a link has its conversation underneath, where Back leads.
+                        val sessions = catalog.snapshot?.sessions.orEmpty()
+                        sessions.firstOrNull { it.id == id && it.isSideChat }?.let { DirectoryTabs.root(it, sessions) }
+                            ?.takeIf { root -> sessions.any { it.id == root && !it.archived } }
+                            ?.let(conversations::cover)
+                    }
                     selectedTitle = title
                     sharedDraft = null
                     prCreateSeed = null
@@ -973,15 +990,19 @@ class HomeActivity : ComponentActivity() {
                                 statusView = statusView,
                                 draftTab = draftTab,
                                 selectedTitle = selectedTitle,
-                                onOpenConversation = ::openConversation,
+                                onOpenConversation = { id, title -> openConversation(id, title) },
                                 onClearSelection = { closingId ->
                                     inspectorController.closeAll()
                                     if (draftTab?.id == closingId) draftTab = null
-                                    selectedId = null
+                                    conversations.back()
                                 },
                                 onSelectTab = { currentId, nextTabId ->
+                                    val sessions = catalog.snapshot?.sessions.orEmpty()
+                                    val current = sessions.firstOrNull { it.id == currentId }.takeUnless { draftTab?.id == currentId }
                                     if (draftTab?.id == currentId) draftTab = null
-                                    openConversation(nextTabId)
+                                    // Sibling Tabs and parents take this page's place; anything else opens over it.
+                                    openConversation(nextTabId, over = current != null && selectedId == currentId &&
+                                        sessions.any { it.id == nextTabId } && nextTabId != conversations.covered && !SessionRelations.switchesPlace(current, nextTabId, sessions))
                                 },
                                 onNewTab = { draft ->
                                     inspectorController.closeAll()
@@ -1085,6 +1106,10 @@ class HomeActivity : ComponentActivity() {
                                         onOpenSessionLink = { env.onOpenSessionLink(id, it) },
                                         leadingAction = args.leadingAction,
                                         horizontalInsetsSides = args.horizontalSides,
+                                        active = conversations.selected.let { it == null || it == id },
+                                        retained = conversations.retained(id),
+                                        onRetain = conversations::retain,
+                                        onReleaseRetained = { conversations.release(id) },
                                     )
                                     openSchedule?.let { editing ->
                                         val editorOverlay: @Composable () -> Unit = {
@@ -1430,6 +1455,8 @@ class HomeActivity : ComponentActivity() {
                             },
                         )
 
+                        // Registered before the panes, so anything open inside them closes first.
+                        BackHandler(enabled = selectedId != null && conversations.covered != null) { conversations.back() }
                         AdaptiveSplitLayout(
                             metrics = windowMetrics,
                             plan = columnPlan,
@@ -1459,7 +1486,8 @@ class HomeActivity : ComponentActivity() {
                                             openId != null && workspace != null -> conversationPane(
                                                 ConversationSlotArgs(
                                                     id = openId,
-                                                    leadingAction = mainSidebarToggle?.let { ChatLeadingAction.SidebarToggle(it) } ?: ChatLeadingAction.None,
+                                                    leadingAction = if (conversations.covered != null) ChatLeadingAction.Back
+                                                        else mainSidebarToggle?.let { ChatLeadingAction.SidebarToggle(it) } ?: ChatLeadingAction.None,
                                                     horizontalSides = mainHorizontalSides,
                                                 ),
                                             )
@@ -1591,6 +1619,8 @@ class HomeActivity : ComponentActivity() {
                             workspace = workspace,
                             route = route,
                             selectedId = selectedId,
+                            coveredId = conversations.covered,
+                            returnedFrom = conversations.returnedFrom,
                             e2eeFlowBusy = e2eeFlowBusy,
                             onBack = {
                                 val open = selectedId
@@ -1598,7 +1628,7 @@ class HomeActivity : ComponentActivity() {
                                     if (!e2eeFlowBusy) activeE2eeFlow = null
                                 } else if (open != null) {
                                     if (draftTab?.id == open) draftTab = null
-                                    selectedId = null
+                                    conversations.back()
                                 } else {
                                     sharedDraft = null
                                     prCreateSeed = null
@@ -1725,6 +1755,9 @@ private fun chatContext(catalog: CatalogState, id: String, title: String, user: 
         relatedSessions = snapshot?.sessions.orEmpty(),
         closedTabs = session?.let { app.lody.android.chat.DirectoryTabs.closed(it, allSessions) }.orEmpty(),
         tabs = session?.let { app.lody.android.chat.DirectoryTabs.sessions(it, allSessions) }.orEmpty(),
+        sideChats = session?.let { app.lody.android.chat.DirectoryTabs.sideChats(it, allSessions) }.orEmpty(),
+        sideChatOwner = session?.takeIf { it.isSideChat }?.let { app.lody.android.chat.DirectoryTabs.root(it, allSessions) }
+            ?.let { root -> allSessions.firstOrNull { it.id == root }?.title }.orEmpty(),
         repository = repository.orEmpty(),
         repositories = (listOfNotNull(repository?.takeIf { it.isNotEmpty() }) + project?.repositories.orEmpty()).distinctBy { it.lowercase() },
         machineName = session?.let { snapshot?.machineNames?.get(it.machineId) }.orEmpty(),

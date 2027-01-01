@@ -19,6 +19,24 @@ object SessionRelations {
         return null
     }
 
+    /**
+     * Sibling Tabs and the conversations above [current] take its place when opened from it;
+     * Side Chats and everything else open over it.
+     */
+    fun switchesPlace(current: CatalogSession, id: String, sessions: List<CatalogSession>): Boolean {
+        val byId = sessions.associateBy { it.id }
+        val target = byId[id]?.takeUnless { it.isSideChat } ?: return false
+        val owner = DirectoryTabs.root(target, sessions)
+        var root = DirectoryTabs.root(current, sessions)
+        val seen = mutableSetOf<String>()
+        while (seen.add(root)) {
+            if (root == owner) return true
+            val parent = byId[root]?.logicalParentId?.let(byId::get) ?: return false
+            root = DirectoryTabs.root(parent, sessions)
+        }
+        return false
+    }
+
     /** Where deleting [session] lands: its containing conversation for a Tab, or null for Home. */
     fun afterDelete(session: CatalogSession?, sessions: List<CatalogSession>): CatalogSession? =
         session?.parentSessionId?.let { target(it, sessions) }

@@ -73,6 +73,7 @@ open class WebViewRuntime internal constructor(
                         put("targetSessionId", it)
                         put("destination", command.destination.wire)
                         if (command.acknowledgeDirtySource) put("acknowledgeDirtySource", true)
+                        if (command.sideChat) put("targetPlacement", "side-panel")
                     }
                 }
             val value = call("messageAction", JSONArray().put("fork").put(payload), CommandDeadline.WRITE) as? JSONObject
@@ -85,8 +86,8 @@ open class WebViewRuntime internal constructor(
             RuntimeResult.Sent(value.optString("state", "allowed"), value.optString("reason").ifBlank { null })
         }
         is RuntimeCommand.SetTabClosed -> {
-            call("setTabClosed", JSONArray().put(command.id).put(command.closed), CommandDeadline.WRITE)
-            RuntimeResult.Accepted
+            val value = call("setTabClosed", JSONArray().put(command.id).put(command.closed), CommandDeadline.WRITE) as? JSONObject
+            RuntimeResult.TabClosed(agentStopped = value?.opt("agentStopped") != false)
         }
         is RuntimeCommand.SetCollaborationStopped -> {
             call("setCollaborationStopped", JSONArray().put(command.id).put(command.stopped), CommandDeadline.WRITE)

@@ -1527,5 +1527,17 @@
       "src/runtime/project-settings.ts"
     ],
     "note": "Mirrors the renameLocalProject project settings action from LodyAI/lody-ios#542: it rewrites only the name of an existing Machine Flock localProject row through stageFlockAppend and republishes the catalog. The three source files are byte-identical to that commit; runtime-contract.json carries only this change's hunks."
+  },
+  "sideChats": {
+    "repository": "LodyAI/lody-ios",
+    "pullRequest": "https://github.com/LodyAI/lody-ios/pull/552",
+    "commit": "310fab32bef4a713c31ec1f432b27056a0f3d921",
+    "files": [
+      "contract/runtime-contract.json",
+      "src/contract/methods.ts",
+      "src/contract/sessions.ts",
+      "src/runtime/handlers/sessions.ts"
+    ],
+    "note": "Mirrors the iOS Side Chat change: forkSession takes targetPlacement ('side-panel', shared forks only), and setTabClosed stops a closed Side Chat's agent and returns agentStopped. Only this change's hunks are applied."
   }
 }

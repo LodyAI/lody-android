@@ -8,7 +8,10 @@ object DirectoryTabs {
     fun hasBackgroundUnread(sessions: List<CatalogSession>, currentId: String): Boolean =
         sessions.any { it.id != currentId && ChatListModel.isUnread(it) }
 
-    fun sessions(current: CatalogSession, all: List<CatalogSession>) = family(current, all).filter { !it.isTabClosed }
+    fun sessions(current: CatalogSession, all: List<CatalogSession>) = family(current, all).filter { !it.isTabClosed && !it.isSideChat }
+    /** Open Side Chats of the conversation, listed apart from its Tabs. */
+    fun sideChats(current: CatalogSession, all: List<CatalogSession>) = family(current, all).filter { !it.isTabClosed && it.isSideChat }
+    /** Closed Tabs and Side Chats; restoring either brings it back where it was. */
     fun closed(current: CatalogSession, all: List<CatalogSession>) = family(current, all).filter { it.isTabClosed }
     fun root(current: CatalogSession, all: List<CatalogSession>): String = root(current, all.associateBy { it.id })
     private fun root(current: CatalogSession, byId: Map<String, CatalogSession>): String {
@@ -23,7 +26,7 @@ object DirectoryTabs {
     private fun family(current: CatalogSession, all: List<CatalogSession>): List<CatalogSession> {
         val byId = all.associateBy { it.id }
         val owner = root(current, byId)
-        return all.filter { !it.archived && it.childSessionPlacement != "side-panel" && it.machineId == current.machineId && root(it, byId) == owner }
+        return all.filter { !it.archived && it.machineId == current.machineId && root(it, byId) == owner }
             .sortedWith(compareBy<CatalogSession> { if (it.id == owner) 0 else 1 }.thenBy { it.createdAt }.thenBy { it.id })
     }
     fun attention(sessions: List<CatalogSession>): ChatAttention? = listOf(ChatAttention.Waiting, ChatAttention.Failed, ChatAttention.Running, ChatAttention.Unread)

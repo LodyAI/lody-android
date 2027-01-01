@@ -477,6 +477,9 @@
     <string name="create_no_available_agents">На этом компьютере нет доступных ассистентов. Выберите другой компьютер.</string>
     <string name="create_waiting_agents">Ожидание синхронизации ассистентов…</string>
     <string name="chat_new_tab">Новая сессия</string>
+    <string name="chat_side_chat">Боковой чат</string>
+    <string name="chat_side_chat_opening">Открываем боковой чат…</string>
+    <string name="chat_side_chat_stop_failed">Боковой чат закрыт, но его агент, возможно, ещё работает.</string>
     <string name="chat_current_tab">Текущий чат</string>
     <string name="chat_tab_creation_failed">Не удалось создать вкладку чата.</string>
     <string name="chat_tab_creation_unknown">Результат создания неизвестен. Нажмите ещё раз, чтобы открыть чат.</string>
