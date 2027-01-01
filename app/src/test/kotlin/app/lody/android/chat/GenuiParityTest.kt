@@ -227,7 +227,31 @@ class GenuiParityTest {
         assertNotNull(resolvedSession)
         assertEquals("ws-1", resolvedSession!!.workspace)
         assertEquals("sess-9", resolvedSession.sessionId)
+        val crossWsSession = checkNotNull(
+            GenuiCapabilityValidator.resolveOpenSessionTarget("lody://session/sess-99?workspace=ws-2", "ws-1"),
+        )
+        assertEquals("ws-2", crossWsSession.workspace)
+        assertEquals("sess-99", crossWsSession.sessionId)
+        val tabSession = checkNotNull(
+            GenuiCapabilityValidator.resolveOpenSessionTarget("lody://session/root-1?workspace=ws-2&tab=child-3", "ws-1"),
+        )
+        assertEquals("ws-2", tabSession.workspace)
+        assertEquals("child-3", tabSession.sessionId)
+        val workspacelessSession = checkNotNull(
+            GenuiCapabilityValidator.resolveOpenSessionTarget("lody://session/sess-88", "ws-1"),
+        )
+        assertEquals("ws-1", workspacelessSession.workspace)
+        assertEquals("sess-88", workspacelessSession.sessionId)
+        val legacySession = checkNotNull(
+            GenuiCapabilityValidator.resolveOpenSessionTarget("session://legacy-7", "ws-1"),
+        )
+        assertEquals("ws-1", legacySession.workspace)
+        assertEquals("legacy-7", legacySession.sessionId)
         assertNull(GenuiCapabilityValidator.resolveOpenSessionTarget("bad session id!", "ws-1"))
+        assertNull(GenuiCapabilityValidator.resolveOpenSessionTarget("", "ws-1"))
+        assertNull(GenuiCapabilityValidator.resolveOpenSessionTarget("..", "ws-1"))
+        assertNull(GenuiCapabilityValidator.resolveOpenSessionTarget("lody://debug", "ws-1"))
+        assertNull(GenuiCapabilityValidator.resolveOpenSessionTarget("lody://pair/12345678", "ws-1"))
 
         assertEquals(
             TodayExternalTarget(ownerUserId = "u1", anchorDate = "2026-12-29", focusNodeId = "3@42", workspaceId = "ws-1").copy(token = 0),
@@ -333,6 +357,38 @@ class GenuiParityTest {
             ),
         )
         assertEquals(listOf("Too big"), oversizedToasts)
+
+        // Invalid targets and unsupported hosts surface a danger toast instead of silently failing.
+        val openSessionFailureToasts = mutableListOf<Pair<String, GenuiToastTone>>()
+        dispatchGenuiHostEffects(
+            effects = listOf(
+                GenuiHostEffect.OpenSession(""),
+                GenuiHostEffect.OpenSession("bad session/id"),
+            ),
+            host = GenuiHostActions(
+                workspaceId = "ws-1",
+                openSession = { error("invalid target must not navigate") },
+                showToast = { msg, tone -> openSessionFailureToasts += msg to tone },
+                sessionUnavailableLabel = "Session unavailable",
+            ),
+        )
+        dispatchGenuiHostEffects(
+            effects = listOf(GenuiHostEffect.OpenSession("sess-77")),
+            host = GenuiHostActions(
+                workspaceId = "ws-1",
+                openSession = null,
+                showToast = { msg, tone -> openSessionFailureToasts += msg to tone },
+                sessionUnavailableLabel = "Session unavailable",
+            ),
+        )
+        assertEquals(
+            listOf(
+                "Session unavailable" to GenuiToastTone.Danger,
+                "Session unavailable" to GenuiToastTone.Danger,
+                "Session unavailable" to GenuiToastTone.Danger,
+            ),
+            openSessionFailureToasts,
+        )
     }
 
     @Test

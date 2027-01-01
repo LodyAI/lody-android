@@ -63,12 +63,14 @@ internal data class GenuiHostActions(
     val copiedLabel: String = "Copied",
     val copyFailedLabel: String = "Unable to copy",
     val downloadTooLargeLabel: String = "Download content exceeds size limit",
+    val sessionUnavailableLabel: String = "This conversation is no longer available",
 )
 
 internal val LocalGenuiHostActions = staticCompositionLocalOf<GenuiHostActions?> { null }
 
 internal object GenuiCapabilityValidator {
     private val BareSessionIdPattern = Regex("^[A-Za-z0-9_.:-]+$")
+    private val LegacySessionSchemePattern = Regex("^session://([A-Za-z0-9_-]+)/?$")
     private val ExistingLineSuffixPattern = Regex("(?::\\d+(?:-\\d+)?|#L\\d+(?:C\\d+)?(?:-L\\d+(?:C\\d+)?)?)$", RegexOption.IGNORE_CASE)
     private val UriSchemePattern = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
     private val FileSchemePrefix = Regex("^file://", RegexOption.IGNORE_CASE)
@@ -109,15 +111,21 @@ internal object GenuiCapabilityValidator {
     /** Resolve a session URL, deeplink, or bare session ID for `lody.openSession`. */
     fun resolveOpenSessionTarget(rawTarget: String?, currentWorkspaceId: String?): SessionAppLink? {
         val trimmed = rawTarget?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val scopedWorkspace = currentWorkspaceId?.trim()?.takeIf { it.isNotEmpty() }
         SessionAppLinks.parse(trimmed)?.let { parsed ->
-            return if (parsed.workspace == null && !currentWorkspaceId.isNullOrBlank()) {
-                parsed.copy(workspace = currentWorkspaceId)
+            return if (parsed.workspace == null && scopedWorkspace != null) {
+                parsed.copy(workspace = scopedWorkspace)
             } else {
                 parsed
             }
         }
-        if (!BareSessionIdPattern.matches(trimmed)) return null
-        return SessionAppLink(workspace = currentWorkspaceId, sessionId = trimmed)
+        LegacySessionSchemePattern.matchEntire(trimmed)?.let { match ->
+            return SessionAppLink(workspace = scopedWorkspace, sessionId = match.groupValues[1])
+        }
+        if (trimmed.length > 200 || trimmed == "." || trimmed == ".." || !BareSessionIdPattern.matches(trimmed)) {
+            return null
+        }
+        return SessionAppLink(workspace = scopedWorkspace, sessionId = trimmed)
     }
 
     /** Resolve a Today deeplink, date string, focus token, or options object for `lody.openToday`. */
@@ -223,6 +231,7 @@ internal fun dispatchGenuiHostEffects(
     val copiedLabel = host?.copiedLabel ?: "Copied"
     val copyFailedLabel = host?.copyFailedLabel ?: "Unable to copy"
     val downloadTooLargeLabel = host?.downloadTooLargeLabel ?: "Download content exceeds size limit"
+    val sessionUnavailableLabel = host?.sessionUnavailableLabel ?: "This conversation is no longer available"
     for (effect in effects) {
         when (effect) {
             is GenuiHostEffect.SendPrompt -> {
@@ -255,7 +264,12 @@ internal fun dispatchGenuiHostEffects(
                     rawTarget = effect.target,
                     currentWorkspaceId = host?.workspaceId,
                 )
-                if (link != null) host?.openSession?.invoke(link)
+                val openSession = host?.openSession
+                if (link != null && openSession != null) {
+                    openSession.invoke(link)
+                } else {
+                    showToast?.invoke(sessionUnavailableLabel, GenuiToastTone.Danger)
+                }
             }
             is GenuiHostEffect.OpenToday -> {
                 val target = GenuiCapabilityValidator.resolveOpenTodayTarget(

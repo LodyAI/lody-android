@@ -198,8 +198,7 @@ const lody = Object.freeze({
   },
   openSession(target: unknown) {
     const collector = requireEvent('openSession');
-    if (typeof target !== 'string') return;
-    collector.effects.push({ type: 'openSession', target });
+    collector.effects.push({ type: 'openSession', target: typeof target === 'string' ? target : '' });
   },
   openToday(target?: unknown) {
     const collector = requireEvent('openToday');

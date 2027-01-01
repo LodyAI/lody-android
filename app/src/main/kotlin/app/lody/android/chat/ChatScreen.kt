@@ -2773,6 +2773,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                         val genuiCopiedText = stringResource(R.string.message_copied)
                         val genuiCopyFailedText = stringResource(R.string.genui_copy_failed)
                         val genuiDownloadTooLargeText = stringResource(R.string.genui_download_too_large)
+                        val genuiSessionUnavailableText = stringResource(R.string.session_link_unavailable)
                         val genuiSaveLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                             androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain"),
                         ) { uri ->
@@ -2832,6 +2833,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                             copiedLabel = genuiCopiedText,
                             copyFailedLabel = genuiCopyFailedText,
                             downloadTooLargeLabel = genuiDownloadTooLargeText,
+                            sessionUnavailableLabel = genuiSessionUnavailableText,
                         )
                         CompositionLocalProvider(
                             androidx.compose.ui.platform.LocalUriHandler provides transcriptLinks,

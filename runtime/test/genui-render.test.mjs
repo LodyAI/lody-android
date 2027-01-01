@@ -278,3 +278,23 @@ test('retains recent handler generations across rapid pointer-down, pointer-up, 
   const afterClick = JSON.parse(genui.invokeAndMount('svg-chain#genui.0', clickRef[0], clickRef[1], '[]'));
   assert.equal(readText(afterClick.tree), 'up:1');
 });
+
+test('emits openSession effects for bare IDs, workspace links, and non-string failures without silent drop', () => {
+  genui.reset();
+  const source = [
+    '<Column>',
+    '  <Button onClick={() => lody.openSession("sess-42")}>Bare</Button>',
+    '  <Button onClick={() => lody.openSession("lody://session/sess-99?workspace=ws-2")}>Full</Button>',
+    '  <Button onClick={() => lody.openSession(null)}>Invalid</Button>',
+    '</Column>',
+  ].join('\n');
+  const mounted = JSON.parse(genui.mount('open-session#genui.0', source, false));
+  const buttons = mounted.nodes[0].c[0].c.filter((n) => n && typeof n === 'object' && n.e === 'Button');
+  const bare = JSON.parse(genui.invoke('open-session#genui.0', buttons[0].p.onClick.f[0], buttons[0].p.onClick.f[1], '[]'));
+  const full = JSON.parse(genui.invoke('open-session#genui.0', buttons[1].p.onClick.f[0], buttons[1].p.onClick.f[1], '[]'));
+  const invalid = JSON.parse(genui.invoke('open-session#genui.0', buttons[2].p.onClick.f[0], buttons[2].p.onClick.f[1], '[]'));
+
+  assert.deepEqual(bare.effects, [{ type: 'openSession', target: 'sess-42' }]);
+  assert.deepEqual(full.effects, [{ type: 'openSession', target: 'lody://session/sess-99?workspace=ws-2' }]);
+  assert.deepEqual(invalid.effects, [{ type: 'openSession', target: '' }]);
+});
