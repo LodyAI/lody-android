@@ -113,7 +113,7 @@ internal fun FirstRunBuildArt(time: FloatState) {
             val listY = 16 + 32f * index
             val gridY = if (index < 2) 19f else 83f
             val nameX = if (left) 0f else 106 * spread + 14 * settle
-            val listX = if (counts[index] < 10) 199f else 190f
+            val listX = 208 - 0.64f * countTexts[index].width
             val countX = if (left) listX - 109 * spread - 90 * settle else listX + (120 - listX) * settle
             nameTexts[index].draw(this, 76 + nameX, top + listY + (gridY - listY) * stack)
             countTexts[index].draw(this, 76 + countX, top + listY + (gridY + 23 - listY) * stack, scale = 0.64f + 0.36f * settle)
