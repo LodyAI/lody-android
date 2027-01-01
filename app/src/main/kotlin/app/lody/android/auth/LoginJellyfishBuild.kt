@@ -164,7 +164,7 @@ internal class LoginJellyfishBuild(private val columns: Int, private val rows: I
         val scale = 1.7 / 7.4 / 1.24 * rows
         return Pair(
             columns / 2.0 + (cos(angle) * x - sin(angle) * y - 0.6) * scale,
-            rows / 2.0 - (sin(angle) * x + cos(angle) * y - 0.2 + 0.95) * scale,
+            rows / 2.0 - (sin(angle) * x + cos(angle) * y - 0.2 + 0.5) * scale,
         )
     }
 
