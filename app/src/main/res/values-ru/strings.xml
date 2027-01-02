@@ -160,6 +160,8 @@
     <string name="chat_table_open">На весь экран</string>
     <string name="chat_table_close">Закрыть таблицу</string>
     <string name="chat_code_copy">Копировать код</string>
+    <string name="chat_code_open">Открыть код</string>
+    <string name="chat_code_close">Закрыть код</string>
     <string name="chat_image_share">Поделиться</string>
     <string name="chat_image_copy">Копировать</string>
     <string name="chat_image_save">Сохранить в галерею</string>

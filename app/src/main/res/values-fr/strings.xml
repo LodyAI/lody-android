@@ -159,6 +159,8 @@
     <string name="chat_table_open">Afficher en plein écran</string>
     <string name="chat_table_close">Fermer le tableau</string>
     <string name="chat_code_copy">Copier le code</string>
+    <string name="chat_code_open">Afficher le code</string>
+    <string name="chat_code_close">Fermer le code</string>
     <string name="chat_image_share">Partager</string>
     <string name="chat_image_copy">Copier</string>
     <string name="chat_image_save">Enregistrer dans la galerie</string>

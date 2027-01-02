@@ -157,6 +157,8 @@
     <string name="chat_table_open">全画面で表示</string>
     <string name="chat_table_close">表を閉じる</string>
     <string name="chat_code_copy">コードをコピー</string>
+    <string name="chat_code_open">コードを表示</string>
+    <string name="chat_code_close">コードを閉じる</string>
     <string name="chat_image_share">共有</string>
     <string name="chat_image_copy">コピー</string>
     <string name="chat_image_save">ギャラリーに保存</string>

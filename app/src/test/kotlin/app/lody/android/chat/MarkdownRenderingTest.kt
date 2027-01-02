@@ -12,6 +12,7 @@ import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.flavours.gfm.GFMElementTypes
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
 import org.junit.Assert.assertArrayEquals
@@ -252,6 +253,36 @@ class MarkdownRenderingTest {
     }
 
     @Test
+    fun codeLineCountAndLineNumbersMatchDisplayedLines() {
+        assertEquals(1, codeLineCount(""))
+        assertEquals(1, codeLineCount("val x = 1"))
+        assertEquals(3, codeLineCount("a\nb\nc"))
+        assertEquals(3, codeLineCount("a\nb\n"))
+        assertEquals("1", buildCodeLineNumbers(1))
+        assertEquals("1\n2\n3", buildCodeLineNumbers(3))
+    }
+
+    @Test
+    fun isMarkdownCheckboxCheckedRecognizesUpperAndLowercaseMarkers() {
+        val md = """
+            - [ ] Todo item
+            - [x] Done lower
+            - [X] Done upper
+        """.trimIndent()
+        val root = parseGfm(md)
+        val checkboxes = mutableListOf<ASTNode>()
+        fun collect(node: ASTNode) {
+            if (node.type == GFMTokenTypes.CHECK_BOX) checkboxes.add(node)
+            for (child in node.children) collect(child)
+        }
+        collect(root)
+        assertEquals(3, checkboxes.size)
+        assertFalse(isMarkdownCheckboxChecked(md, checkboxes[0]))
+        assertTrue(isMarkdownCheckboxChecked(md, checkboxes[1]))
+        assertTrue(isMarkdownCheckboxChecked(md, checkboxes[2]))
+    }
+
+    @Test
     fun newMarkdownStringKeysMatchAcrossAllSupportedLocales() {
         val expectedKeys = setOf(
             "chat_markdown_table",
@@ -260,6 +291,8 @@ class MarkdownRenderingTest {
             "chat_table_open",
             "chat_table_close",
             "chat_code_copy",
+            "chat_code_open",
+            "chat_code_close",
         )
         val locales = listOf(
             "values",

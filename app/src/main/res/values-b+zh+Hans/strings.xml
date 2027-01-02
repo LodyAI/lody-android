@@ -173,6 +173,8 @@
     <string name="chat_table_open">全屏查看</string>
     <string name="chat_table_close">关闭表格</string>
     <string name="chat_code_copy">复制代码</string>
+    <string name="chat_code_open">展开代码</string>
+    <string name="chat_code_close">关闭代码</string>
     <string name="chat_image_share">分享</string>
     <string name="chat_image_copy">复制</string>
     <string name="chat_image_save">保存到相册</string>

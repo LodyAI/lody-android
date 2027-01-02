@@ -5,6 +5,7 @@ import app.lody.android.designsystem.addInlinePill
 import app.lody.android.designsystem.drawInlineTextPills
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,7 +13,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,8 +30,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -65,6 +71,7 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CollectionInfo
 import androidx.compose.ui.semantics.CollectionItemInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.semantics.heading
@@ -97,6 +104,7 @@ import app.lody.android.designsystem.LodyIcons
 import app.lody.android.designsystem.LodyLightColors
 import app.lody.android.designsystem.LodyMonoFontFamily
 import app.lody.android.designsystem.LodyRadius
+import app.lody.android.designsystem.LodySize
 import app.lody.android.designsystem.LodySpacing
 import app.lody.android.designsystem.LodyStroke
 import app.lody.android.designsystem.LodyTheme
@@ -515,8 +523,8 @@ internal fun lodyMarkdownPadding(): MarkdownPadding = markdownPadding(
 @Composable
 internal fun lodyMarkdownDimens(): MarkdownDimens = markdownDimens(
     blockQuoteThickness = 3.dp,
-    codeBackgroundCornerSize = LodyRadius.lg,
-    tableCornerSize = LodyRadius.lg,
+    codeBackgroundCornerSize = LodyRadius.md,
+    tableCornerSize = LodyRadius.md,
 )
 
 @Composable
@@ -876,6 +884,7 @@ internal fun lodyMarkdownComponents(secondary: Boolean): MarkdownComponents = ma
     },
     orderedList = { model -> LodyMarkdownOrderedList(model, secondary = secondary) },
     unorderedList = { model -> LodyMarkdownBulletList(model, secondary = secondary) },
+    checkbox = { model -> LodyMarkdownCheckbox(model, secondary = secondary) },
     image = { model ->
         val media = remember(model.content, model.node) { classifyMarkdownImage(model.content, model.node) }
         if (media != null) {
@@ -1122,7 +1131,7 @@ internal fun LodyMarkdownTable(
     } ?: return
     val rawMarkdown = remember(content, node) { content.substring(node.startOffset, node.endOffset).trim() }
     val colors = LodyTheme.colors
-    val shape = RoundedCornerShape(LodyRadius.lg)
+    val shape = RoundedCornerShape(LodyRadius.md)
     val density = LocalDensity.current
     val containerWidthPx = remember(containerWidth, density) {
         containerWidth?.let { with(density) { it.roundToPx() } }
@@ -1142,7 +1151,7 @@ internal fun LodyMarkdownTable(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(colors.fillTertiary)
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = LodySize.controlSm)
                         .padding(start = LodySpacing.md, end = LodySpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1157,8 +1166,9 @@ internal fun LodyMarkdownTable(
                     MarkdownCopyIconButton(
                         text = rawMarkdown,
                         copyLabel = stringResource(R.string.chat_table_copy),
+                        compact = true,
                     )
-                    LodyIconButton(onClick = { viewerOpen = true }) {
+                    MarkdownCompactIconButton(onClick = { viewerOpen = true }) {
                         Icon(
                             imageVector = LodyIcons.Maximize,
                             contentDescription = stringResource(R.string.chat_table_open),
@@ -1547,7 +1557,7 @@ private fun MarkdownTableViewerDialog(
     val colors = LodyTheme.colors
     val type = LodyTheme.typography
     val density = LocalDensity.current
-    val shape = RoundedCornerShape(LodyRadius.lg)
+    val shape = RoundedCornerShape(LodyRadius.md)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1619,6 +1629,23 @@ private fun MarkdownTableViewerDialog(
     }
 }
 
+internal fun codeLineCount(code: String): Int {
+    if (code.isEmpty()) return 1
+    var count = 1
+    for (ch in code) {
+        if (ch == '\n') count++
+    }
+    return count
+}
+
+internal fun buildCodeLineNumbers(lineCount: Int): String =
+    buildString(lineCount * 3) {
+        for (line in 1..lineCount.coerceAtLeast(1)) {
+            if (line > 1) append('\n')
+            append(line)
+        }
+    }
+
 @Composable
 internal fun LodyMarkdownCodeCard(
     code: String,
@@ -1632,22 +1659,24 @@ internal fun LodyMarkdownCodeCard(
     val type = LodyTheme.typography
     val isDark = colors.bgBase.luminance() < 0.5f
     val highlighted = precomputedHighlight ?: produceCodeHighlights(code = code, language = language, isDark = isDark, theme = theme).value
-    val shape = RoundedCornerShape(LodyRadius.lg)
+    val shape = RoundedCornerShape(LodyRadius.md)
     val label = language?.trim()?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.chat_markdown_code)
+    val lineNumbersText = remember(code) { buildCodeLineNumbers(codeLineCount(code)) }
+    val codeTextStyle = style.merge(color = colors.codeText)
+    val lineNumberStyle = style.merge(color = colors.codeGutter, textAlign = TextAlign.End)
+    var viewerOpen by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(colors.codeBg)
-            .border(LodyStroke.default, colors.codeBorder, shape),
+            .background(colors.codeBg),
     ) {
         DisableSelection {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.fillTertiary)
-                    .heightIn(min = 38.dp)
+                    .heightIn(min = LodySize.controlSm)
                     .padding(start = LodySpacing.md, end = LodySpacing.xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1662,41 +1691,166 @@ internal fun LodyMarkdownCodeCard(
                 MarkdownCopyIconButton(
                     text = code,
                     copyLabel = stringResource(R.string.chat_code_copy),
+                    compact = true,
+                )
+                MarkdownCompactIconButton(onClick = { viewerOpen = true }) {
+                    Icon(
+                        imageVector = LodyIcons.Maximize,
+                        contentDescription = stringResource(R.string.chat_code_open),
+                        tint = colors.iconSecondary,
+                        modifier = Modifier.size(LodyIconSize.sm),
+                    )
+                }
+            }
+        }
+        val codeScroll = rememberScrollState()
+        val findCtx = LocalBlockFindContext.current
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = LodySpacing.xs, bottom = LodySpacing.sm),
+            verticalAlignment = Alignment.Top,
+        ) {
+            DisableSelection {
+                androidx.compose.foundation.text.BasicText(
+                    text = lineNumbersText,
+                    style = lineNumberStyle,
+                    softWrap = false,
+                    modifier = Modifier.padding(start = LodySpacing.md, end = LodySpacing.sm),
+                )
+            }
+            if (findCtx != null) {
+                var codeLayout by remember(highlighted) { mutableStateOf<TextLayoutResult?>(null) }
+                val findHighlight = rememberLeafFindHighlight(
+                    text = highlighted,
+                    leafKey = leafKey,
+                    layout = codeLayout,
+                    horizontalScroll = codeScroll,
+                )
+                androidx.compose.foundation.text.BasicText(
+                    text = highlighted,
+                    style = codeTextStyle,
+                    softWrap = false,
+                    onTextLayout = { codeLayout = it },
+                    modifier = Modifier
+                        .weight(1f)
+                        .lodyHorizontalScrollbar(codeScroll)
+                        .horizontalScroll(codeScroll)
+                        .padding(end = LodySpacing.md)
+                        .then(findHighlight.drawModifier(codeLayout)),
+                )
+            } else {
+                androidx.compose.foundation.text.BasicText(
+                    text = highlighted,
+                    style = codeTextStyle,
+                    softWrap = false,
+                    modifier = Modifier
+                        .weight(1f)
+                        .lodyHorizontalScrollbar(codeScroll)
+                        .horizontalScroll(codeScroll)
+                        .padding(end = LodySpacing.md),
                 )
             }
         }
-        Box(Modifier.fillMaxWidth().height(LodyStroke.default).background(colors.codeBorder))
-        val codeScroll = rememberScrollState()
-        val findCtx = LocalBlockFindContext.current
-        if (findCtx != null) {
-            var codeLayout by remember(highlighted) { mutableStateOf<TextLayoutResult?>(null) }
-            val findHighlight = rememberLeafFindHighlight(
-                text = highlighted,
-                leafKey = leafKey,
-                layout = codeLayout,
-                horizontalScroll = codeScroll,
-            )
-            androidx.compose.foundation.text.BasicText(
-                text = highlighted,
-                style = style.merge(color = colors.codeText),
-                onTextLayout = { codeLayout = it },
+    }
+
+    if (viewerOpen) {
+        MarkdownCodeViewerSheet(
+            code = code,
+            highlighted = highlighted,
+            label = label,
+            style = style,
+            onDismiss = { viewerOpen = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MarkdownCodeViewerSheet(
+    code: String,
+    highlighted: AnnotatedString,
+    label: String,
+    style: TextStyle,
+    onDismiss: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val type = LodyTheme.typography
+    val lineNumbersText = remember(code) { buildCodeLineNumbers(codeLineCount(code)) }
+    val codeTextStyle = style.merge(color = colors.codeText)
+    val lineNumberStyle = style.merge(color = colors.codeGutter, textAlign = TextAlign.End)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.bgBase,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+    ) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).navigationBarsPadding()) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .lodyHorizontalScrollbar(codeScroll)
-                    .horizontalScroll(codeScroll)
-                    .padding(horizontal = LodySpacing.md, vertical = LodySpacing.sm)
-                    .then(findHighlight.drawModifier(codeLayout)),
-            )
-        } else {
-            androidx.compose.foundation.text.BasicText(
-                text = highlighted,
-                style = style.merge(color = colors.codeText),
+                    .padding(start = LodySpacing.lg, end = LodySpacing.xs, bottom = LodySpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = label,
+                    style = type.headline,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                MarkdownCopyIconButton(
+                    text = code,
+                    copyLabel = stringResource(R.string.chat_code_copy),
+                )
+                LodyIconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = LodyIcons.Close,
+                        contentDescription = stringResource(R.string.chat_code_close),
+                        tint = colors.iconPrimary,
+                        modifier = Modifier.size(LodyIconSize.md),
+                    )
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(LodyStroke.default).background(colors.borderSubtle))
+            val codeVScroll = rememberScrollState()
+            val codeHScroll = rememberScrollState()
+            SelectionContainer(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .lodyHorizontalScrollbar(codeScroll)
-                    .horizontalScroll(codeScroll)
-                    .padding(horizontal = LodySpacing.md, vertical = LodySpacing.sm),
-            )
+                    .lodyVerticalScrollbar(codeVScroll)
+                    .verticalScroll(codeVScroll),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = LodySpacing.md),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    DisableSelection {
+                        androidx.compose.foundation.text.BasicText(
+                            text = lineNumbersText,
+                            style = lineNumberStyle,
+                            softWrap = false,
+                            modifier = Modifier.padding(start = LodySpacing.lg, end = LodySpacing.md),
+                        )
+                    }
+                    androidx.compose.foundation.text.BasicText(
+                        text = highlighted,
+                        style = codeTextStyle,
+                        softWrap = false,
+                        modifier = Modifier
+                            .weight(1f)
+                            .lodyHorizontalScrollbar(codeHScroll)
+                            .horizontalScroll(codeHScroll)
+                            .padding(end = LodySpacing.lg),
+                    )
+                }
+            }
         }
     }
 }
@@ -1854,7 +2008,28 @@ internal fun AnnotatedString.Builder.highlightGoLiteralsAndComments(
 }
 
 @Composable
-private fun MarkdownCopyIconButton(text: String, copyLabel: String) {
+private fun MarkdownCompactIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .size(LodySize.controlSm)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun MarkdownCopyIconButton(
+    text: String,
+    copyLabel: String,
+    compact: Boolean = false,
+) {
     val colors = LodyTheme.colors
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -1870,23 +2045,67 @@ private fun MarkdownCopyIconButton(text: String, copyLabel: String) {
             copied = false
         }
     }
-    LodyIconButton(
-        onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-            if (clipboardTextTooLarge(text)) {
-                Toast.makeText(context, R.string.chat_diff_copy_too_large, Toast.LENGTH_SHORT).show()
-            } else {
-                clipboard.setText(AnnotatedString(text))
-                copyCount++
-            }
-        },
-    ) {
+    val onClick: () -> Unit = {
+        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+        if (clipboardTextTooLarge(text)) {
+            Toast.makeText(context, R.string.chat_diff_copy_too_large, Toast.LENGTH_SHORT).show()
+        } else {
+            clipboard.setText(AnnotatedString(text))
+            copyCount++
+        }
+    }
+    val icon: @Composable () -> Unit = {
         Icon(
             imageVector = if (copied) LodyIcons.Check else LodyIcons.Copy,
             contentDescription = if (copied) stringResource(R.string.message_copied) else copyLabel,
             tint = if (copied) colors.successDefault else colors.iconSecondary,
             modifier = Modifier.size(LodyIconSize.sm),
         )
+    }
+    if (compact) {
+        MarkdownCompactIconButton(onClick = onClick, content = icon)
+    } else {
+        LodyIconButton(onClick = onClick, content = icon)
+    }
+}
+
+internal fun isMarkdownCheckboxChecked(content: String, node: ASTNode): Boolean =
+    node.getTextInNode(content).contains("[x]", ignoreCase = true)
+
+@Composable
+internal fun LodyMarkdownCheckbox(
+    model: MarkdownComponentModel,
+    secondary: Boolean,
+) {
+    val colors = LodyTheme.colors
+    val checked = remember(model.content, model.node) {
+        isMarkdownCheckboxChecked(model.content, model.node)
+    }
+    val shape = RoundedCornerShape(LodyRadius.xs)
+    DisableSelection {
+        Box(
+            modifier = Modifier
+                .padding(top = if (secondary) 3.dp else 4.dp, end = LodySpacing.sm)
+                .size(16.dp)
+                .clip(shape)
+                .then(
+                    if (checked) {
+                        Modifier.background(colors.accentDefault)
+                    } else {
+                        Modifier.border(LodyStroke.strong, colors.borderStrong, shape)
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = LodyIcons.Check,
+                    contentDescription = null,
+                    tint = colors.textOnAccentDefault,
+                    modifier = Modifier.size(LodyIconSize.xs),
+                )
+            }
+        }
     }
 }
 

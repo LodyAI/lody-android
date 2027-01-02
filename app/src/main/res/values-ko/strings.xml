@@ -157,6 +157,8 @@
     <string name="chat_table_open">전체 화면으로 보기</string>
     <string name="chat_table_close">표 닫기</string>
     <string name="chat_code_copy">코드 복사</string>
+    <string name="chat_code_open">코드 보기</string>
+    <string name="chat_code_close">코드 닫기</string>
     <string name="chat_image_share">공유</string>
     <string name="chat_image_copy">복사</string>
     <string name="chat_image_save">갤러리에 저장</string>
