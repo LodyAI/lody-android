@@ -97,6 +97,24 @@
     <string name="home_tree_collapse">Скрыть открытые чаты</string>
     <string name="home_tree_expanded">Развёрнуто</string>
     <string name="home_tree_collapsed">Свёрнуто</string>
+    <plurals name="home_tree_expanded_count">
+        <item quantity="one">%1$d дочерний чат</item>
+        <item quantity="few">%1$d дочерних чата</item>
+        <item quantity="many">%1$d дочерних чатов</item>
+        <item quantity="other">%1$d дочерних чатов</item>
+    </plurals>
+    <plurals name="home_tree_folded_count">
+        <item quantity="one">%1$d чат</item>
+        <item quantity="few">%1$d чата</item>
+        <item quantity="many">%1$d чатов</item>
+        <item quantity="other">%1$d чатов</item>
+    </plurals>
+    <plurals name="home_tree_folded_unread">
+        <item quantity="one">%1$d/%2$d непрочитанный</item>
+        <item quantity="few">%1$d/%2$d непрочитанных</item>
+        <item quantity="many">%1$d/%2$d непрочитанных</item>
+        <item quantity="other">%1$d/%2$d непрочитанных</item>
+    </plurals>
     <string name="home_view_scope">Показывать</string>
     <string name="home_scope_mine">Мои задачи</string>
     <string name="home_scope_team">Задачи команды</string>

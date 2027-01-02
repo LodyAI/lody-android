@@ -97,6 +97,21 @@
     <string name="home_tree_collapse">Ocultar chats abiertos</string>
     <string name="home_tree_expanded">Expandido</string>
     <string name="home_tree_collapsed">Contraído</string>
+    <plurals name="home_tree_expanded_count">
+        <item quantity="one">%1$d subchat</item>
+        <item quantity="many">%1$d subchats</item>
+        <item quantity="other">%1$d subchats</item>
+    </plurals>
+    <plurals name="home_tree_folded_count">
+        <item quantity="one">%1$d chat</item>
+        <item quantity="many">%1$d chats</item>
+        <item quantity="other">%1$d chats</item>
+    </plurals>
+    <plurals name="home_tree_folded_unread">
+        <item quantity="one">%1$d/%2$d sin leer</item>
+        <item quantity="many">%1$d/%2$d sin leer</item>
+        <item quantity="other">%1$d/%2$d sin leer</item>
+    </plurals>
     <string name="home_view_scope">Mostrar</string>
     <string name="home_scope_mine">Mis tareas</string>
     <string name="home_scope_team">Tareas del equipo</string>

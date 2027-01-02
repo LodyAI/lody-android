@@ -598,14 +598,42 @@ class ChatListModelTest {
         // The family takes its freshest member's (#5) place; the Tab itself never lists.
         assertEquals(listOf("2", "5", "1"), zed.map { it.id })
         assertEquals(listOf(null, "2", "2"), zed.map { it.nestedUnder })
+        assertEquals(listOf(false, true, false), zed.map { it.firstChild })
         assertEquals(listOf(false, false, true), zed.map { it.lastChild })
         // Children drop a project that repeats their opener's.
         assertEquals(listOf("zed", "", ""), zed.map { it.place })
         assertTrue(zed[0].treeParent)
         assertEquals(listOf(2, 0, 0), zed.map { it.childCount })
+        // A single-child family marks that child as both firstChild and lastChild while standalone roots stay false.
+        val singleChild = snapshot.copy(statusView = parents("5" to "2"))
+        val singleZed = ChatListModel.byProject(singleChild).first { it.header == HomeSection.Header.Project("zed") }.chats
+        assertEquals(listOf("2", "5", "1"), singleZed.map { it.id })
+        assertEquals(listOf(false, true, false), singleZed.map { it.firstChild })
+        assertEquals(listOf(false, true, false), singleZed.map { it.lastChild })
+        // Status view rows() sets firstChild/lastChild identically for roots, single-child, and multi-child families.
+        val statusLayout = StatusViewLayout(
+            focus = listOf(
+                StatusViewRow("2", StatusTier.Focus, listOf(StatusViewRow("5", StatusTier.Focus), StatusViewRow("1", StatusTier.Focus))),
+                StatusViewRow("3", StatusTier.Focus, listOf(StatusViewRow("4", StatusTier.Focus))),
+                StatusViewRow("6", StatusTier.Focus),
+            ),
+        )
+        val statusData = snapshot.copy(
+            sessions = snapshot.sessions + session("4", "p-alpha", at = "2026-10-02T00:00:00Z"),
+            statusView = StatusView(statusLayout, statusLayout),
+        )
+        val statusFocus = ChatListModel.home(statusData, HomeGrouping.Status)
+            .first { it.header == HomeSection.Header.Tier(StatusTier.Focus) }.chats
+        assertEquals(listOf("2", "5", "1", "3", "4", "6"), statusFocus.map { it.id })
+        assertEquals(listOf(false, true, false, false, true, false), statusFocus.map { it.firstChild })
+        assertEquals(listOf(false, false, true, false, true, false), statusFocus.map { it.lastChild })
         // A child from a different project follows its parent and retains its project label.
         val other = opened.copy(statusView = parents("1" to "2", "5" to "2", "3" to "2"))
-        val crossProject = ChatListModel.byProject(other).first { it.header == HomeSection.Header.Project("zed") }.chats.first { it.id == "3" }
+        val otherZed = ChatListModel.byProject(other).first { it.header == HomeSection.Header.Project("zed") }.chats
+        assertEquals(listOf("2", "5", "3", "1"), otherZed.map { it.id })
+        assertEquals(listOf(false, true, false, false), otherZed.map { it.firstChild })
+        assertEquals(listOf(false, false, false, true), otherZed.map { it.lastChild })
+        val crossProject = otherZed.first { it.id == "3" }
         assertEquals("2", crossProject.nestedUnder)
         assertEquals("Alpha", crossProject.place)
     }
@@ -627,6 +655,33 @@ class ChatListModelTest {
         val separate = ChatListModel.fold(runningParent, setOf("p"))[0]
         assertEquals(ChatAttention.Failed, separate.attention)
         assertEquals(ChatAttention.Waiting, separate.childAttention)
+
+        // While keepingChildren holds the opener, its children stay in the list for the drawer collapse
+        // while the folded opener already receives its childAttention/childCounts/childPreview summary.
+        val keeping = ChatListModel.fold(chats, setOf("p"), keepingChildren = setOf("p"))
+        assertEquals(listOf("p", "a", "b", "q"), keeping.map { it.id })
+        assertEquals(ChatAttention.Waiting, keeping[0].childAttention)
+        assertEquals(mapOf(ChatAttention.Running to 1, ChatAttention.Waiting to 1), keeping[0].childCounts)
+        assertEquals(FoldedChildPreview("b", ChatAttention.Waiting), keeping[0].childPreview)
+        // Dropping keepingChildren removes the nested children cleanly.
+        assertEquals(listOf("p", "q"), ChatListModel.fold(chats, setOf("p")).map { it.id })
+
+        // Multiple folded parents with only one in keepingChildren: only the kept parent retains its children.
+        val twoFamilies = listOf(
+            ChatItem("p1", "p1", null, treeParent = true),
+            ChatItem("a1", "a1", ChatAttention.Running, nestedUnder = "p1", firstChild = true, lastChild = true),
+            ChatItem("p2", "p2", null, treeParent = true),
+            ChatItem("a2", "a2", ChatAttention.Waiting, nestedUnder = "p2", firstChild = true, lastChild = true),
+        )
+        val keepOne = ChatListModel.fold(twoFamilies, setOf("p1", "p2"), keepingChildren = setOf("p1"))
+        assertEquals(listOf("p1", "a1", "p2"), keepOne.map { it.id })
+        assertEquals(ChatAttention.Running, keepOne[0].childAttention)
+        assertEquals(ChatAttention.Waiting, keepOne[2].childAttention)
+
+        // keepingChildren containing an unfolded parent is a no-op for that parent.
+        val keepUnfolded = ChatListModel.fold(twoFamilies, setOf("p1"), keepingChildren = setOf("p2"))
+        assertEquals(listOf("p1", "p2", "a2"), keepUnfolded.map { it.id })
+        assertEquals(null, keepUnfolded[1].childAttention)
     }
     @Test
     fun explicitlySettledConversationsCollectInOneSettledGroupAtTheEndOfTimeAndProjectGroupings() {
@@ -669,9 +724,49 @@ class ChatListModelTest {
         val folded = ChatListModel.fold(chats, setOf("p")).single()
         assertEquals(ChatAttention.Running, folded.childAttention)
         assertEquals(mapOf(ChatAttention.Running to 1, ChatAttention.Failed to 2), folded.childCounts)
+        assertEquals(FoldedChildPreview("b", ChatAttention.Running), folded.childPreview)
         val waiting = ChatListModel.fold(chats + ChatItem("e", "e", ChatAttention.Waiting, nestedUnder = "p"), setOf("p")).single()
         assertEquals(ChatAttention.Waiting, waiting.childAttention)
-        assertEquals(ChatAttention.Failed, ChatListModel.fold(chats.filter { it.attention != ChatAttention.Running }, setOf("p")).single().childAttention)
+        assertNull(waiting.childCounts[ChatAttention.Unread])
+        assertEquals(FoldedChildPreview("e", ChatAttention.Waiting), waiting.childPreview)
+        val noRunning = ChatListModel.fold(chats.filter { it.attention != ChatAttention.Running }, setOf("p")).single()
+        assertEquals(ChatAttention.Failed, noRunning.childAttention)
+        assertEquals(FoldedChildPreview("a", ChatAttention.Failed), noRunning.childPreview)
+    }
+
+    @Test
+    fun foldedOpenerFallsBackToFirstChildPreviewWhenNoChildHasUrgentStatus() {
+        val single = listOf(
+            ChatItem("p", "Parent", null, treeParent = true, childCount = 1),
+            ChatItem("c1", "First PR child", null, prStatus = "open", prCi = "pass", nestedUnder = "p", lastChild = true),
+        )
+        val foldedSingle = ChatListModel.fold(single, setOf("p")).single()
+        assertNull(foldedSingle.childAttention)
+        assertTrue(foldedSingle.childCounts.isEmpty())
+        assertEquals(FoldedChildPreview("First PR child", null, prStatus = "open", prCi = "pass"), foldedSingle.childPreview)
+
+        val multi = listOf(
+            ChatItem("p", "Parent", null, treeParent = true, childCount = 2),
+            ChatItem("c1", "Newest idle child", null, nestedUnder = "p"),
+            ChatItem("c2", "Older idle child", null, nestedUnder = "p", lastChild = true),
+        )
+        val foldedMulti = ChatListModel.fold(multi, setOf("p")).single()
+        assertEquals(FoldedChildPreview("Newest idle child", null), foldedMulti.childPreview)
+
+        val unreadAfterPr = listOf(
+            ChatItem("p", "Parent", null, treeParent = true, childCount = 2),
+            ChatItem("c1", "Idle PR child", null, prStatus = "open", prCi = "pass", nestedUnder = "p"),
+            ChatItem("c2", "Unread child", ChatAttention.Unread, nestedUnder = "p", lastChild = true),
+        )
+        val foldedUnread = ChatListModel.fold(unreadAfterPr, setOf("p")).single()
+        assertNull(foldedUnread.childAttention)
+        assertEquals(FoldedChildPreview("Idle PR child", null, prStatus = "open", prCi = "pass"), foldedUnread.childPreview)
+
+        val emptyKids = listOf(ChatItem("p", "Parent", null, treeParent = true, childCount = 0))
+        val foldedEmpty = ChatListModel.fold(emptyKids, setOf("p")).single()
+        assertNull(foldedEmpty.childAttention)
+        assertTrue(foldedEmpty.childCounts.isEmpty())
+        assertNull(foldedEmpty.childPreview)
     }
 
     @Test

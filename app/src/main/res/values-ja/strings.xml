@@ -97,6 +97,15 @@
     <string name="home_tree_collapse">開いたチャットを非表示</string>
     <string name="home_tree_expanded">展開済み</string>
     <string name="home_tree_collapsed">折りたたみ済み</string>
+    <plurals name="home_tree_expanded_count">
+        <item quantity="other">サブチャット %1$d 件</item>
+    </plurals>
+    <plurals name="home_tree_folded_count">
+        <item quantity="other">計 %1$d 件</item>
+    </plurals>
+    <plurals name="home_tree_folded_unread">
+        <item quantity="other">未読 %1$d/%2$d</item>
+    </plurals>
     <string name="home_view_scope">表示対象</string>
     <string name="home_scope_mine">自分のタスク</string>
     <string name="home_scope_team">チームのタスク</string>

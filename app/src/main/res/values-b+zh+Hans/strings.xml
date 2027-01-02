@@ -103,6 +103,15 @@
     <string name="home_tree_collapse">收起子对话</string>
     <string name="home_tree_expanded">已展开</string>
     <string name="home_tree_collapsed">已收起</string>
+    <plurals name="home_tree_expanded_count">
+        <item quantity="other">%1$d 条子会话</item>
+    </plurals>
+    <plurals name="home_tree_folded_count">
+        <item quantity="other">共 %1$d 条</item>
+    </plurals>
+    <plurals name="home_tree_folded_unread">
+        <item quantity="other">%1$d/%2$d 未读</item>
+    </plurals>
     <string name="home_view_scope">范围</string>
     <string name="home_scope_mine">我的任务</string>
     <string name="home_scope_team">团队任务</string>

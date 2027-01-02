@@ -11,6 +11,17 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
+/**
+ * Minimal preview of the highest-priority (or first) hidden child shown inside a folded
+ * opener's summary bar.
+ */
+data class FoldedChildPreview(
+    val title: String,
+    val attention: ChatAttention? = null,
+    val prStatus: String = "",
+    val prCi: String = "",
+)
+
 /** What a chat (or a collapsed group) wants from the user, if anything. Web `SessionRowStatusIndicator` order. */
 enum class ChatAttention { Running, Waiting, Failed, Unread }
 
@@ -60,6 +71,7 @@ data class ChatItem(
     val openerId: String? = null,
     /** Set by [ChatListModel.nest]: shown nested under this row id. */
     val nestedUnder: String? = null,
+    val firstChild: Boolean = false,
     val lastChild: Boolean = false,
     /** Has nested rows right below it (the family toggle's row). */
     val treeParent: Boolean = false,
@@ -69,6 +81,8 @@ data class ChatItem(
     val childAttention: ChatAttention? = null,
     /** Folded children per status (waiting, working, failed), for the opener's description. */
     val childCounts: Map<ChatAttention, Int> = emptyMap(),
+    /** Highest-priority (or first) hidden child's preview for the folded summary bar. */
+    val childPreview: FoldedChildPreview? = null,
     val ownerId: String? = null,
 ) {
     val unread: Boolean get() = attention == ChatAttention.Unread
@@ -351,7 +365,7 @@ object ChatListModel {
                     (machineIds.isEmpty() || it.machineId in machineIds) &&
                     if (ownerIds.isNotEmpty()) it.userId in ownerIds else (owner == null || it.userId == null || it.userId == owner)
             }
-            .mapNotNull { items[it.id]?.copy(tier = StatusTier.Focus, nestedUnder = null, treeParent = false, childCount = 0) }
+            .mapNotNull { items[it.id]?.copy(tier = StatusTier.Focus, nestedUnder = null, firstChild = false, lastChild = false, treeParent = false, childCount = 0) }
     }
 
     /**
@@ -375,11 +389,11 @@ object ChatListModel {
     private fun rows(rows: List<StatusViewRow>, items: Map<String, ChatItem>): List<ChatItem> = rows.flatMap { row ->
         val root = items[row.id] ?: return@flatMap emptyList()
         val kids = row.children.flatMap { listOf(it) + flatten(it.children) }.mapNotNull { kid -> items[kid.id]?.let { kid to it } }
-        listOf(laid(root, row).copy(nestedUnder = null, lastChild = false, treeParent = kids.isNotEmpty(), childCount = kids.size)) +
+        listOf(laid(root, row).copy(nestedUnder = null, firstChild = false, lastChild = false, treeParent = kids.isNotEmpty(), childCount = kids.size)) +
             kids.mapIndexed { index, (kid, item) ->
                 val samePlace = item.place == root.place && item.placeIsChat == root.placeIsChat
                 laid(item, kid).copy(
-                    nestedUnder = root.id, lastChild = index == kids.lastIndex, treeParent = false, childCount = 0,
+                    nestedUnder = root.id, firstChild = index == 0, lastChild = index == kids.lastIndex, treeParent = false, childCount = 0,
                     place = item.place.takeUnless { samePlace }.orEmpty(),
                     placeIsChat = item.placeIsChat && !samePlace,
                 )
@@ -839,12 +853,12 @@ object ChatListModel {
         return order.flatMap { id ->
             val opener = byId.getValue(id)
             val kids = children.getValue(id)
-            listOf(opener.copy(treeParent = kids.isNotEmpty(), childCount = kids.size, nestedUnder = null, lastChild = false)) +
+            listOf(opener.copy(treeParent = kids.isNotEmpty(), childCount = kids.size, nestedUnder = null, firstChild = false, lastChild = false)) +
                 kids.mapIndexed { index, kid ->
                     // A child almost always shares its opener's project: show it only when it differs.
                     val samePlace = kid.place == opener.place && kid.placeIsChat == opener.placeIsChat
                     val place = kid.place.takeUnless { samePlace }.orEmpty()
-                    kid.copy(nestedUnder = id, lastChild = index == kids.lastIndex, treeParent = false, childCount = 0, place = place, placeIsChat = kid.placeIsChat && !samePlace)
+                    kid.copy(nestedUnder = id, firstChild = index == 0, lastChild = index == kids.lastIndex, treeParent = false, childCount = 0, place = place, placeIsChat = kid.placeIsChat && !samePlace)
                 }
         }
     }
@@ -944,16 +958,27 @@ object ChatListModel {
     }
 
     /**
-     * Hides the nested chats of [folded] openers and summarizes children separately.
+     * Hides the nested chats of [folded] openers (except those in [keepingChildren] during
+     * collapse animations) and summarizes children separately.
      */
-    fun fold(chats: List<ChatItem>, folded: Set<String>): List<ChatItem> {
+    fun fold(
+        chats: List<ChatItem>,
+        folded: Set<String>,
+        keepingChildren: Set<String> = emptySet(),
+    ): List<ChatItem> {
         if (folded.isEmpty()) return chats
         val family = chats.filter { it.nestedUnder in folded }.groupBy { it.nestedUnder }
         return chats.mapNotNull { chat ->
             when {
-                chat.nestedUnder in folded -> null
+                chat.nestedUnder in folded && chat.nestedUnder !in keepingChildren -> null
                 chat.treeParent && chat.id in folded -> family[chat.id].orEmpty().let { kids ->
-                    chat.copy(childAttention = mostUrgent(kids), childCounts = FOLDED_PRIORITY.associateWith { wanted -> kids.count { it.attention == wanted } }.filterValues { it > 0 })
+                    val lead = FOLDED_PRIORITY.firstNotNullOfOrNull { wanted -> kids.firstOrNull { it.attention == wanted } }
+                        ?: kids.firstOrNull()
+                    chat.copy(
+                        childAttention = lead?.attention,
+                        childCounts = FOLDED_PRIORITY.associateWith { wanted -> kids.count { it.attention == wanted } }.filterValues { it > 0 },
+                        childPreview = lead?.let { FoldedChildPreview(it.title, it.attention, it.prStatus, it.prCi) },
+                    )
                 }
                 else -> chat
             }
@@ -962,9 +987,6 @@ object ChatListModel {
 
     /** Folded children contribute actionable and live statuses only. */
     val FOLDED_PRIORITY = listOf(ChatAttention.Waiting, ChatAttention.Running, ChatAttention.Failed)
-
-    private fun mostUrgent(chats: List<ChatItem>): ChatAttention? =
-        FOLDED_PRIORITY.firstOrNull { wanted -> chats.any { it.attention == wanted } }
 
     /** Keeps only matching chats; groups without matches drop out. */
     fun search(groups: List<ChatGroup>, query: String): List<ChatGroup> {

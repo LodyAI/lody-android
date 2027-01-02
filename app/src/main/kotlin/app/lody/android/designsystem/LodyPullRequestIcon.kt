@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -40,13 +41,16 @@ fun LodyPullRequestIcon(status: String, ci: String? = null, modifier: Modifier =
         else -> ""
     }
     Box(modifier.size(size)) {
-        Box(Modifier.size(size).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
-            drawContent()
-            if (verdict.isNotEmpty()) {
-                val unit = this.size.width / 16
-                drawCircle(Color.Black, (if (verdict == "pending") 3.75f else 5f) * unit, Offset(12 * unit, 12 * unit), blendMode = BlendMode.Clear)
-            }
-        }) {
+        Box(
+            Modifier.size(size).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+                drawContent()
+                if (verdict.isNotEmpty()) {
+                    val unit = this.size.width / 16
+                    drawCircle(Color.Black, (if (verdict == "pending") 3.75f else 5f) * unit, Offset(12 * unit, 12 * unit), blendMode = BlendMode.Clear)
+                }
+            },
+            contentAlignment = if (verdict.isEmpty()) Alignment.Center else Alignment.TopStart,
+        ) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(size * 14 / 16))
         }
         Canvas(Modifier.size(size)) {

@@ -97,6 +97,21 @@
     <string name="home_tree_collapse">Masquer les discussions ouvertes</string>
     <string name="home_tree_expanded">Développé</string>
     <string name="home_tree_collapsed">Réduit</string>
+    <plurals name="home_tree_expanded_count">
+        <item quantity="one">%1$d sous-discussion</item>
+        <item quantity="many">%1$d sous-discussions</item>
+        <item quantity="other">%1$d sous-discussions</item>
+    </plurals>
+    <plurals name="home_tree_folded_count">
+        <item quantity="one">%1$d discussion</item>
+        <item quantity="many">%1$d discussions</item>
+        <item quantity="other">%1$d discussions</item>
+    </plurals>
+    <plurals name="home_tree_folded_unread">
+        <item quantity="one">%1$d/%2$d non lue</item>
+        <item quantity="many">%1$d/%2$d non lues</item>
+        <item quantity="other">%1$d/%2$d non lues</item>
+    </plurals>
     <string name="home_view_scope">Afficher</string>
     <string name="home_scope_mine">Mes tâches</string>
     <string name="home_scope_team">Tâches de l’équipe</string>

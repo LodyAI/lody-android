@@ -55,8 +55,8 @@ class StickyGroupsProbeActivity : ComponentActivity() {
             ), app.lody.android.home.HomeGrouping.Status)
         } else if (listReview) listOf(HomeSection("list-review", HomeSection.Header.Bucket(app.lody.android.home.TimeBucket.Today), listOf(
             ChatItem("list-review-unread", "Lody E2E improvements", ChatAttention.Unread, place = "Lody", prStatus = "merged", activityAt = System.currentTimeMillis() - 3_600_000),
-            ChatItem("list-review-parent", "Local-first attachments", ChatAttention.Running, place = "Lody", prStatus = "open", prCi = "s", activityAt = System.currentTimeMillis() - 3_600_000, treeParent = true, childCount = 3, childAttention = ChatAttention.Waiting),
-            ChatItem("list-review-child-idle", "Review attachments PR", null, prStatus = "merged", activityAt = System.currentTimeMillis() - 3_600_000, nestedUnder = "list-review-parent"),
+            ChatItem("list-review-parent", "Local-first attachments", ChatAttention.Running, place = "Lody", prStatus = "open", prCi = "s", activityAt = System.currentTimeMillis() - 3_600_000, treeParent = true, childCount = 3, childAttention = ChatAttention.Waiting, childPreview = app.lody.android.home.FoldedChildPreview("Confirm storage changes", ChatAttention.Waiting, prStatus = "open", prCi = "s")),
+            ChatItem("list-review-child-idle", "Review attachments PR", null, prStatus = "merged", activityAt = System.currentTimeMillis() - 3_600_000, nestedUnder = "list-review-parent", firstChild = true),
             ChatItem("list-review-child-waiting", "Confirm storage changes", ChatAttention.Waiting, place = "Loro", prStatus = "open", prCi = "s", activityAt = System.currentTimeMillis() - 3_600_000, nestedUnder = "list-review-parent"),
             ChatItem("list-review-child-failed", "Retry integration tests", ChatAttention.Failed, activityAt = System.currentTimeMillis() - 3_600_000, nestedUnder = "list-review-parent", lastChild = true),
             ChatItem("list-review-idle", "Native session synchronization", null, place = "Lody", prStatus = "queued", prCi = "s", activityAt = System.currentTimeMillis() - 3_600_000),

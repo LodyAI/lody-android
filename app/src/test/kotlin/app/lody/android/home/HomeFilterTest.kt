@@ -397,6 +397,7 @@ class HomeFilterTest {
         assertTrue(statusFocus[0].treeParent)
         assertEquals(1, statusFocus[0].childCount)
         assertEquals("p1", statusFocus[1].nestedUnder)
+        assertTrue(statusFocus[1].firstChild)
         assertTrue(statusFocus[1].lastChild)
         // c2-promoted promotes cleanly to top-level root and keeps its internal Tab's Waiting attention!
         assertNull(statusFocus[2].nestedUnder)

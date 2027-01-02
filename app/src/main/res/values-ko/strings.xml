@@ -97,6 +97,15 @@
     <string name="home_tree_collapse">열린 채팅 숨기기</string>
     <string name="home_tree_expanded">펼쳐짐</string>
     <string name="home_tree_collapsed">접힘</string>
+    <plurals name="home_tree_expanded_count">
+        <item quantity="other">하위 채팅 %1$d개</item>
+    </plurals>
+    <plurals name="home_tree_folded_count">
+        <item quantity="other">총 %1$d개</item>
+    </plurals>
+    <plurals name="home_tree_folded_unread">
+        <item quantity="other">읽지 않음 %1$d/%2$d</item>
+    </plurals>
     <string name="home_view_scope">표시 대상</string>
     <string name="home_scope_mine">내 작업</string>
     <string name="home_scope_team">팀 작업</string>
