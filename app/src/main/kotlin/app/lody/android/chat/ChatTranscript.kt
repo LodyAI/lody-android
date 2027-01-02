@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.heightIn
 import app.lody.android.designsystem.LodyWorkingGrid
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -2216,7 +2215,6 @@ internal fun DeliveryMark(delivery: Delivery) {
             Delivery.Unknown -> R.string.chat_delivery_unknown
         },
     )
-    val mark = Modifier.size(size).semantics { contentDescription = label }
     when (delivery) {
         Delivery.Waiting, Delivery.Sending -> app.lody.android.designsystem.LodyLoadingIndicator(
             Modifier.size(liveSize).semantics { contentDescription = label },
@@ -2225,7 +2223,7 @@ internal fun DeliveryMark(delivery: Delivery) {
         Delivery.Unknown -> Icon(LodyIcons.Alert, contentDescription = label, tint = colors.iconSecondary, modifier = Modifier.size(size))
         Delivery.Failed -> Icon(LodyIcons.Alert, contentDescription = label, tint = colors.iconSecondary, modifier = Modifier.size(size))
         Delivery.Queued -> Icon(LodyIcons.StateWaiting, contentDescription = label, tint = colors.iconSecondary, modifier = Modifier.size(size))
-        Delivery.Sent -> Box(mark.padding(LodySpacing.xxs).border(LodyStroke.default, colors.iconSecondary, CircleShape))
+        Delivery.Sent -> Icon(LodyIcons.Circle, contentDescription = label, tint = colors.iconSecondary, modifier = Modifier.size(size))
     }
 }
 

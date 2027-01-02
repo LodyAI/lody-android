@@ -1021,6 +1021,13 @@ object LodyIcons {
         )
     }
 
+    val Circle: ImageVector by lazy {
+        lodyIcon(
+            "Circle",
+            "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z",
+        )
+    }
+
     val StateDone: ImageVector by lazy {
         lodyIcon(
             "StateDone",
@@ -1339,6 +1346,7 @@ object LodyIcons {
             "stateIdle" to StateIdle,
             "stateRunning" to StateRunning,
             "stateWaiting" to StateWaiting,
+            "circle" to Circle,
             "stateDone" to StateDone,
             "stateFailed" to StateFailed,
             "alert" to Alert,

@@ -1,6 +1,9 @@
 package app.lody.android.chat
 
+import androidx.compose.ui.graphics.vector.VectorPath
+import app.lody.android.designsystem.LodyIcons
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class DeliveryTest {
@@ -26,5 +29,23 @@ class DeliveryTest {
         assertEquals(Delivery.Unknown, delivery("delivery_unknown", delivered = true))
         assertEquals(Delivery.Queued, delivery("queued", delivered = true))
         assertEquals(Delivery.Failed, delivery("not_sent", delivered = true))
+    }
+
+    @Test fun circleIconMatchesStateDoneOuterRingSpecAndRegistry() {
+        val circle = LodyIcons.Circle
+        val stateDone = LodyIcons.StateDone
+
+        assertSame(circle, LodyIcons.all.firstOrNull { it.first == "circle" }?.second)
+        assertEquals(stateDone.defaultWidth, circle.defaultWidth)
+        assertEquals(stateDone.defaultHeight, circle.defaultHeight)
+        assertEquals(stateDone.viewportWidth, circle.viewportWidth)
+        assertEquals(stateDone.viewportHeight, circle.viewportHeight)
+
+        val circlePath = circle.root.single() as VectorPath
+        val stateDoneOuterPath = stateDone.root.first() as VectorPath
+        assertEquals(stateDoneOuterPath.pathData, circlePath.pathData)
+        assertEquals(stateDoneOuterPath.strokeLineWidth, circlePath.strokeLineWidth)
+        assertEquals(stateDoneOuterPath.strokeLineCap, circlePath.strokeLineCap)
+        assertEquals(stateDoneOuterPath.strokeLineJoin, circlePath.strokeLineJoin)
     }
 }
