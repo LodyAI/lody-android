@@ -2724,4 +2724,22 @@
     <string name="chat_video_open_external">外部開啟</string>
     <string name="chat_video_playback_failed">無法播放此影片</string>
     <string name="chat_video_unsupported_format">此裝置不支援該影片格式</string>
+    <string name="session_action_outline">對話目錄</string>
+    <string name="chat_outline_title">對話目錄</string>
+    <string name="chat_outline_rail_label">對話目錄軌道</string>
+    <string name="chat_outline_open_directory">開啟對話目錄</string>
+    <string name="chat_outline_round_position">第 %1$d / %2$d 輪：%3$s</string>
+    <string name="chat_outline_badge_fraction">#%1$d / %2$d</string>
+    <string name="chat_outline_agent_tag">助手發起</string>
+    <string name="chat_outline_started_by_agent">由助手發起。</string>
+    <string name="chat_outline_no_reply_yet">尚無回覆。</string>
+    <string name="chat_outline_untitled_round">第 %1$d 輪</string>
+    <string name="chat_outline_loading_earlier">正在載入較早的訊息…</string>
+    <string name="chat_outline_current_round">目前輪次</string>
+    <plurals name="chat_outline_rounds_header">
+        <item quantity="other">共 %1$d 輪對話</item>
+    </plurals>
+    <plurals name="chat_outline_loaded_only_footer">
+        <item quantity="other">目前僅顯示已載入的 %1$d 輪</item>
+    </plurals>
 </resources>

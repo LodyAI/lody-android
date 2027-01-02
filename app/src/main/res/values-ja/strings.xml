@@ -2724,4 +2724,22 @@
     <string name="chat_video_open_external">外部アプリで開く</string>
     <string name="chat_video_playback_failed">この動画を再生できません</string>
     <string name="chat_video_unsupported_format">この端末はこの動画形式に対応していません</string>
+    <string name="session_action_outline">会話の目次</string>
+    <string name="chat_outline_title">会話の目次</string>
+    <string name="chat_outline_rail_label">会話の目次レール</string>
+    <string name="chat_outline_open_directory">会話の目次を開く</string>
+    <string name="chat_outline_round_position">%1$d / %2$d ターン目: %3$s</string>
+    <string name="chat_outline_badge_fraction">#%1$d / %2$d</string>
+    <string name="chat_outline_agent_tag">エージェント</string>
+    <string name="chat_outline_started_by_agent">エージェントから開始されました。</string>
+    <string name="chat_outline_no_reply_yet">まだ返信はありません。</string>
+    <string name="chat_outline_untitled_round">%1$d ターン目</string>
+    <string name="chat_outline_loading_earlier">以前のメッセージを読み込み中…</string>
+    <string name="chat_outline_current_round">現在のターン</string>
+    <plurals name="chat_outline_rounds_header">
+        <item quantity="other">%1$d ターン</item>
+    </plurals>
+    <plurals name="chat_outline_loaded_only_footer">
+        <item quantity="other">読み込み済みの %1$d ターンのみ表示</item>
+    </plurals>
 </resources>

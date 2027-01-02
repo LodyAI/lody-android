@@ -2724,4 +2724,22 @@
     <string name="chat_video_open_external">외부 앱으로 열기</string>
     <string name="chat_video_playback_failed">이 동영상을 재생할 수 없습니다</string>
     <string name="chat_video_unsupported_format">이 기기에서 지원하지 않는 동영상 형식입니다</string>
+    <string name="session_action_outline">대화 목차</string>
+    <string name="chat_outline_title">대화 목차</string>
+    <string name="chat_outline_rail_label">대화 목차 레일</string>
+    <string name="chat_outline_open_directory">대화 목차 열기</string>
+    <string name="chat_outline_round_position">%1$d / %2$d 턴: %3$s</string>
+    <string name="chat_outline_badge_fraction">#%1$d / %2$d</string>
+    <string name="chat_outline_agent_tag">에이전트</string>
+    <string name="chat_outline_started_by_agent">에이전트가 시작했습니다.</string>
+    <string name="chat_outline_no_reply_yet">아직 응답이 없습니다.</string>
+    <string name="chat_outline_untitled_round">%1$d번째 턴</string>
+    <string name="chat_outline_loading_earlier">이전 메시지 불러오는 중…</string>
+    <string name="chat_outline_current_round">현재 턴</string>
+    <plurals name="chat_outline_rounds_header">
+        <item quantity="other">총 %1$d개 턴</item>
+    </plurals>
+    <plurals name="chat_outline_loaded_only_footer">
+        <item quantity="other">불러온 %1$d개 턴만 표시됨</item>
+    </plurals>
 </resources>

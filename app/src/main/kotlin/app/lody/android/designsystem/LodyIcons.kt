@@ -1263,6 +1263,19 @@ object LodyIcons {
         )
     }
 
+    /** Lucide `table-of-contents`: Conversation outline. */
+    val Outline: ImageVector by lazy {
+        lodyIcon(
+            "Outline",
+            "M16 5H3",
+            "M16 12H3",
+            "M11 19H3",
+            "M21 5h.01",
+            "M21 12h.01",
+            "M21 19h.01",
+        )
+    }
+
     val all: List<Pair<String, ImageVector>> by lazy {
         listOf(
             "inbox" to Inbox,
@@ -1370,6 +1383,7 @@ object LodyIcons {
             "listChecks" to ListChecks,
             "ban" to Ban,
             "mailOpen" to MailOpen,
+            "outline" to Outline,
         )
     }
 }
