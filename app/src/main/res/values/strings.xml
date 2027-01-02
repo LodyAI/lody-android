@@ -2821,4 +2821,11 @@
     <string name="bot_status_working">Working…</string>
     <string name="bot_stream_empty">Send a message to start chatting with %1$s.</string>
     <string name="bot_reaction_content_description">Bot reacted with %1$s</string>
+    <string name="home_bot_hosted_show_more">Show %1$d more</string>
+    <string name="home_bot_hosted_show_less">Show fewer</string>
+    <string name="home_bot_hosted_toggle_expand">Show %1$d sessions</string>
+    <string name="home_bot_hosted_toggle_collapse">Hide %1$d sessions</string>
+    <string name="home_bot_hosted_untitled">Untitled session</string>
+    <string name="bot_header_hosted_sessions">Bot sessions</string>
+    <string name="bot_header_back_to_bot">Back to %1$s</string>
 </resources>

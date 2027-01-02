@@ -2,6 +2,7 @@ package app.lody.android.home
 
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -40,6 +42,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -141,7 +144,8 @@ internal fun homeBotsItemCount(
 
 /**
  * Prepends the Home Bots section (Primary Bot + collapsible My Bots / Team Bots groups) into
- * [HomeList]'s `LazyColumn`, kept strictly outside session `ReorderableItem` slots.
+ * [LazyColumn], with optional collapsible Bot-hosted session rows directly under each Bot
+ * (mirroring Desktop `BotNavigationList`).
  */
 internal fun LazyListScope.homeBotsItems(
     bots: HomeBotsSection,
@@ -156,21 +160,98 @@ internal fun LazyListScope.homeBotsItems(
     owners: Map<String, WorkspaceMember>?,
     selectedSessionId: String?,
     onOpenBot: (HomeBotRow) -> Unit,
+    collapsedHostedBots: Set<String> = emptySet(),
+    expandedHostedBots: Set<String> = emptySet(),
+    onToggleHostedCollapsed: ((String) -> Unit)? = null,
+    onToggleHostedExpanded: ((String) -> Unit)? = null,
+    onOpenHostedSession: ((HomeBotRow, HomeBotHostedSession) -> Unit)? = null,
 ) {
     if (bots.isEmpty) return
     var emittedAny = false
 
-    bots.primary?.let { primary ->
-        item(key = "bot:primary:${primary.id}", contentType = "bot-row") {
+    fun emitBot(
+        prefix: String,
+        bot: HomeBotRow,
+        owner: WorkspaceMember?,
+        rowModifier: Modifier = Modifier,
+    ) {
+        val hasHosted = bot.hostedSessions.isNotEmpty() && onOpenHostedSession != null
+        val selectedInHosted = selectedSessionId != null && bot.hostedSessions.any { it.id == selectedSessionId }
+        val hostedCollapsed = collapsible &&
+            hasHosted &&
+            !selectedInHosted &&
+            HomeBotsModel.hostedCollapseKey(bot.id) in collapsedHostedBots
+
+        item(key = "$prefix:${bot.id}", contentType = "bot-row") {
             BotListRow(
-                bot = primary,
+                bot = bot,
                 now = now,
-                owner = null,
-                selected = selectedSessionId != null && primary.sessionId == selectedSessionId,
-                onClick = { onOpenBot(primary) },
-                modifier = Modifier.padding(top = LodySpacing.xs),
+                owner = owner,
+                selected = selectedSessionId != null && bot.sessionId == selectedSessionId,
+                hostedCount = if (hasHosted) bot.hostedSessions.size else 0,
+                hostedCollapsed = hostedCollapsed,
+                onToggleHosted = if (hasHosted && collapsible && onToggleHostedCollapsed != null) {
+                    { onToggleHostedCollapsed(bot.id) }
+                } else null,
+                onClick = { onOpenBot(bot) },
+                modifier = rowModifier,
             )
         }
+
+        if (hasHosted && !hostedCollapsed) {
+            val showAll = !collapsible ||
+                bot.id in expandedHostedBots ||
+                bot.hostedSessions.size <= HomeBotsModel.VISIBLE_HOSTED_SESSIONS
+            val visibleHosted = if (showAll) {
+                bot.hostedSessions
+            } else {
+                val head = bot.hostedSessions.take(HomeBotsModel.VISIBLE_HOSTED_SESSIONS)
+                val selectedExtra = selectedSessionId?.let { sid ->
+                    bot.hostedSessions.firstOrNull { it.id == sid && head.none { h -> h.id == sid } }
+                }
+                if (selectedExtra != null) head + selectedExtra else head
+            }
+            visibleHosted.forEach { hosted ->
+                item(key = "$prefix:hosted:${bot.id}:${hosted.id}", contentType = "bot-hosted-row") {
+                    BotHostedSessionRow(
+                        hosted = hosted,
+                        now = now,
+                        selected = selectedSessionId != null && hosted.id == selectedSessionId,
+                        onClick = { onOpenHostedSession.invoke(bot, hosted) },
+                    )
+                }
+            }
+            val hiddenCount = (bot.hostedSessions.size - visibleHosted.size).coerceAtLeast(0)
+            if (hiddenCount > 0 && onToggleHostedExpanded != null) {
+                item(key = "$prefix:hosted:more:${bot.id}", contentType = "bot-hosted-toggle") {
+                    BotHostedOverflowRow(
+                        text = stringResource(R.string.home_bot_hosted_show_more, hiddenCount),
+                        onClick = { onToggleHostedExpanded(bot.id) },
+                    )
+                }
+            } else if (
+                collapsible &&
+                bot.id in expandedHostedBots &&
+                bot.hostedSessions.size > HomeBotsModel.VISIBLE_HOSTED_SESSIONS &&
+                onToggleHostedExpanded != null
+            ) {
+                item(key = "$prefix:hosted:less:${bot.id}", contentType = "bot-hosted-toggle") {
+                    BotHostedOverflowRow(
+                        text = stringResource(R.string.home_bot_hosted_show_less),
+                        onClick = { onToggleHostedExpanded(bot.id) },
+                    )
+                }
+            }
+        }
+    }
+
+    bots.primary?.let { primary ->
+        emitBot(
+            prefix = "bot:primary",
+            bot = primary,
+            owner = null,
+            rowModifier = Modifier.padding(top = LodySpacing.xs),
+        )
         emittedAny = true
     }
 
@@ -187,15 +268,7 @@ internal fun LazyListScope.homeBotsItems(
         emittedAny = true
         if (!collapsible || !myBotsCollapsed) {
             bots.myBots.forEach { bot ->
-                item(key = "bot:my:${bot.id}", contentType = "bot-row") {
-                    BotListRow(
-                        bot = bot,
-                        now = now,
-                        owner = null,
-                        selected = selectedSessionId != null && bot.sessionId == selectedSessionId,
-                        onClick = { onOpenBot(bot) },
-                    )
-                }
+                emitBot(prefix = "bot:my", bot = bot, owner = null)
             }
         }
     }
@@ -212,15 +285,11 @@ internal fun LazyListScope.homeBotsItems(
         }
         if (!collapsible || !teamBotsCollapsed) {
             bots.teamBots.forEach { bot ->
-                item(key = "bot:team:${bot.id}", contentType = "bot-row") {
-                    BotListRow(
-                        bot = bot,
-                        now = now,
-                        owner = bot.ownerId?.let { owners?.get(it) },
-                        selected = selectedSessionId != null && bot.sessionId == selectedSessionId,
-                        onClick = { onOpenBot(bot) },
-                    )
-                }
+                emitBot(
+                    prefix = "bot:team",
+                    bot = bot,
+                    owner = bot.ownerId?.let { owners?.get(it) },
+                )
             }
         }
     }
@@ -240,6 +309,7 @@ internal fun BotsTabList(
     owners: Map<String, WorkspaceMember>? = null,
     selectedSessionId: String? = null,
     onOpenBot: (HomeBotRow) -> Unit,
+    onOpenHostedSession: ((HomeBotRow, HomeBotHostedSession) -> Unit)? = null,
 ) {
     val backdrop = LocalLodyBackdrop.current
     if (bots.isEmpty) {
@@ -253,9 +323,13 @@ internal fun BotsTabList(
     val teamBotsTitle = stringResource(R.string.home_bots_team)
     val context = LocalContext.current
     var collapsedGroups by remember { mutableStateOf(CollapsedGroups.load(context)) }
+    var expandedHostedBots by remember { mutableStateOf(emptySet<String>()) }
     val toggleGroup = { key: String ->
         collapsedGroups = if (key in collapsedGroups) collapsedGroups - key else collapsedGroups + key
         CollapsedGroups.save(context, collapsedGroups)
+    }
+    val toggleHostedExpanded = { botId: String ->
+        expandedHostedBots = if (botId in expandedHostedBots) expandedHostedBots - botId else expandedHostedBots + botId
     }
     val myBotsCollapsed = collapsible && HomeBotsModel.MY_BOTS_COLLAPSE_KEY in collapsedGroups
     val teamBotsCollapsed = collapsible && HomeBotsModel.TEAM_BOTS_COLLAPSE_KEY in collapsedGroups
@@ -281,6 +355,11 @@ internal fun BotsTabList(
                 owners = owners,
                 selectedSessionId = selectedSessionId,
                 onOpenBot = onOpenBot,
+                collapsedHostedBots = collapsedGroups,
+                expandedHostedBots = expandedHostedBots,
+                onToggleHostedCollapsed = { botId -> toggleGroup(HomeBotsModel.hostedCollapseKey(botId)) },
+                onToggleHostedExpanded = toggleHostedExpanded,
+                onOpenHostedSession = onOpenHostedSession,
             )
         }
     }
@@ -292,6 +371,9 @@ private fun BotListRow(
     now: Long,
     owner: WorkspaceMember?,
     selected: Boolean,
+    hostedCount: Int = 0,
+    hostedCollapsed: Boolean = false,
+    onToggleHosted: (() -> Unit)? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -381,6 +463,40 @@ private fun BotListRow(
                 )
             }
         }
+        if (hostedCount > 0 && onToggleHosted != null) {
+            val chevronAngle by animateFloatAsState(
+                targetValue = if (hostedCollapsed) -90f else 0f,
+                label = "bot-hosted-chevron",
+            )
+            val toggleDescription = stringResource(
+                if (hostedCollapsed) R.string.home_bot_hosted_toggle_expand else R.string.home_bot_hosted_toggle_collapse,
+                hostedCount,
+            )
+            Row(
+                modifier = Modifier
+                    .padding(start = LodySpacing.sm)
+                    .clip(RoundedCornerShape(LodyRadius.full))
+                    .background(colors.fillSecondary)
+                    .clickable(role = Role.Button, onClick = onToggleHosted)
+                    .semantics { contentDescription = toggleDescription }
+                    .padding(horizontal = LodySpacing.sm, vertical = LodySpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = hostedCount.toString(),
+                    style = type.caption.copy(fontFeatureSettings = "tnum"),
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                )
+                Icon(
+                    imageVector = LodyIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = colors.iconSecondary,
+                    modifier = Modifier.size(12.dp).rotate(chevronAngle),
+                )
+            }
+        }
         if (bot.badgeCount > 0 && (bot.needsYouCount > 0 || bot.badgeCount > 1)) {
             Box(
                 modifier = Modifier
@@ -426,6 +542,117 @@ private fun BotListRow(
                 Modifier.padding(start = LodySpacing.sm),
             )
         }
+    }
+}
+
+private val BotHostedStartIndent: Dp = LodyLayout.screenPaddingX + LodySize.avatarSm + 6.dp + LodySpacing.md
+
+@Composable
+internal fun BotHostedBucketDot(bucket: HomeBotHostedBucket, modifier: Modifier = Modifier) {
+    val colors = LodyTheme.colors
+    val dotColor = when (bucket) {
+        HomeBotHostedBucket.NeedsYou -> colors.warningDefault
+        HomeBotHostedBucket.Working -> colors.accentDefault
+        HomeBotHostedBucket.Review -> colors.successDefault
+        HomeBotHostedBucket.Done -> colors.iconTertiary.copy(alpha = 0.55f)
+    }
+    Box(
+        modifier = modifier
+            .size(7.dp)
+            .clip(CircleShape)
+            .background(dotColor),
+    )
+}
+
+@Composable
+private fun BotHostedSessionRow(
+    hosted: HomeBotHostedSession,
+    now: Long,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    val type = LodyTheme.typography
+    val label = hosted.title.ifBlank { hosted.place }.ifBlank { stringResource(R.string.home_bot_hosted_untitled) }
+    val active = selected || hosted.bucket != HomeBotHostedBucket.Done
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (selected) Modifier.background(colors.fillSelected) else Modifier)
+            .heightIn(min = 38.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
+            .padding(
+                start = BotHostedStartIndent,
+                end = LodyLayout.screenPaddingX,
+                top = LodySpacing.xs,
+                bottom = LodySpacing.xs,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(LodySpacing.sm),
+    ) {
+        BotHostedBucketDot(hosted.bucket)
+        Text(
+            text = label,
+            style = if (hosted.bucket == HomeBotHostedBucket.Review || hosted.bucket == HomeBotHostedBucket.NeedsYou) {
+                type.subhead.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+            } else {
+                type.subhead
+            },
+            color = if (active) colors.textPrimary else colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        val liveGlyph = hosted.attention?.takeIf {
+            it == ChatAttention.Waiting || it == ChatAttention.Running || it == ChatAttention.Failed
+        }
+        if (liveGlyph != null) {
+            Box(
+                modifier = Modifier.size(LodyIconSize.sm),
+                contentAlignment = Alignment.Center,
+            ) {
+                AttentionGlyph(liveGlyph)
+            }
+        } else {
+            hosted.activityAt?.let { at ->
+                Text(
+                    text = botAgeText(at, now),
+                    style = type.caption.copy(fontFeatureSettings = "tnum"),
+                    color = colors.textTertiary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotHostedOverflowRow(
+    text: String,
+    onClick: () -> Unit,
+) {
+    val colors = LodyTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 34.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(
+                start = BotHostedStartIndent,
+                end = LodyLayout.screenPaddingX,
+                top = LodySpacing.xs,
+                bottom = LodySpacing.xs,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            style = LodyTheme.typography.footnote,
+            color = colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

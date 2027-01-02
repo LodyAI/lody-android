@@ -2760,4 +2760,11 @@
     <string name="bot_status_working">작업 중…</string>
     <string name="bot_stream_empty">메시지를 보내 %1$s와 대화를 시작해 보세요.</string>
     <string name="bot_reaction_content_description">봇이 %1$s로 반응했습니다</string>
+    <string name="home_bot_hosted_show_more">%1$d개 더 보기</string>
+    <string name="home_bot_hosted_show_less">간략히 보기</string>
+    <string name="home_bot_hosted_toggle_expand">세션 %1$d개 펼치기</string>
+    <string name="home_bot_hosted_toggle_collapse">세션 %1$d개 접기</string>
+    <string name="home_bot_hosted_untitled">제목 없는 세션</string>
+    <string name="bot_header_hosted_sessions">봇 세션</string>
+    <string name="bot_header_back_to_bot">%1$s로 돌아가기</string>
 </resources>

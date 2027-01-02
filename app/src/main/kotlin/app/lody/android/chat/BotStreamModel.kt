@@ -19,7 +19,7 @@ data class BotCardResolutionState(
         get() = chosenAction != null || chosenResolution != null || customFeedbackSummary != null || isDismissed
 }
 
-/** Resolved Bot metadata carried by [ChatContext] when viewing a Bot conversation. */
+/** Resolved Bot metadata carried by [ChatContext] when viewing a Bot or Bot-hosted conversation. */
 data class ChatBotContext(
     val botId: String?,
     val name: String,
@@ -29,6 +29,8 @@ data class ChatBotContext(
     val isShared: Boolean = false,
     val isOwner: Boolean = true,
     val ownerName: String? = null,
+    /** Safe navigable Bot chat session id (used by Host Bot crumb to jump back to the Bot). */
+    val sessionId: String? = null,
 )
 
 /**

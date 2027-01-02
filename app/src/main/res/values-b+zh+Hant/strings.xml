@@ -2760,4 +2760,11 @@
     <string name="bot_status_working">處理中…</string>
     <string name="bot_stream_empty">傳送訊息開始與 %1$s 對話。</string>
     <string name="bot_reaction_content_description">Bot 回應了 %1$s</string>
+    <string name="home_bot_hosted_show_more">顯示其餘 %1$d 個</string>
+    <string name="home_bot_hosted_show_less">收合</string>
+    <string name="home_bot_hosted_toggle_expand">展開 %1$d 個工作階段</string>
+    <string name="home_bot_hosted_toggle_collapse">收合 %1$d 個工作階段</string>
+    <string name="home_bot_hosted_untitled">未命名工作階段</string>
+    <string name="bot_header_hosted_sessions">Bot 工作階段</string>
+    <string name="bot_header_back_to_bot">返回 %1$s</string>
 </resources>

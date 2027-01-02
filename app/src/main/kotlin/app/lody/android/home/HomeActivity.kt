@@ -467,7 +467,15 @@ class HomeActivity : ComponentActivity() {
                     activeModal = null
                     overlaySidebarOpen = false
                     if (layout.isRegular) {
-                        homeTab = if (fromBots) HomeTab.Bots else HomeTab.Chats
+                        val snap = catalog.snapshot
+                        val session = snap?.sessions?.firstOrNull { it.id == id }
+                        val rootId = session?.parentSessionId?.takeIf { it.isNotBlank() } ?: id
+                        val hasBots = snap != null && !HomeBotsModel.build(snap, user?.id).isEmpty
+                        val isBotSurface = fromBots ||
+                            session?.isBot == true ||
+                            snap?.bots?.any { !it.isArchived && it.activeSessionId == rootId } == true ||
+                            HomeBotsModel.resolveBotHostedSessions(snap, user?.id).containsKey(rootId)
+                        homeTab = if (isBotSurface && hasBots) HomeTab.Bots else HomeTab.Chats
                     }
                 }
                 fun toggleTodayPin() {
@@ -1085,6 +1093,7 @@ class HomeActivity : ComponentActivity() {
                                         onOpenToday = { env.onOpenToday(id, env.user.id) },
                                         onOpenTodayTarget = { env.onOpenTodayTarget(id, it) },
                                         onOpenSessionLink = { env.onOpenSessionLink(id, it) },
+                                        onOpenHostedSession = { targetId -> env.onOpenConversation(targetId, "") },
                                         leadingAction = args.leadingAction,
                                         horizontalInsetsSides = args.horizontalSides,
                                     )
@@ -1245,6 +1254,13 @@ class HomeActivity : ComponentActivity() {
                                             routeSnackbar.showSnackbar(getString(R.string.home_bot_no_session_yet))
                                         }
                                     }
+                                },
+                                onOpenBotHostedSession = { _, hosted ->
+                                    val session = catalog.snapshot?.sessions?.firstOrNull { it.id == hosted.id }
+                                    val resolved = if (activeScope != null && session != null) {
+                                        browsing.resolve(activeScope, session, catalog.snapshot?.sessions.orEmpty())
+                                    } else hosted.id
+                                    openConversation(resolved, if (resolved == hosted.id) hosted.title else "", fromBots = true)
                                 },
                                 statusView = statusView,
                                 onDeleteArchive = { scope, id, ids ->
@@ -1743,12 +1759,12 @@ private fun chatContext(
     val project = snapshot?.projects?.firstOrNull { it.id == session?.projectId && !it.id.endsWith(":unassigned") }
     val subtitle = listOfNotNull(project?.name, session?.branchName).joinToString(" · ")
     val repository = project?.repoFullName ?: session?.projectId?.removePrefix("github:")?.takeIf { session.projectId.startsWith("github:") }
-    val resolvedBot = HomeBotsModel.resolveBotForSession(snapshot, id, user.id)?.let { resolved ->
+    fun toChatBotContext(resolved: ResolvedBotSession): app.lody.android.chat.ChatBotContext {
         val ownerName = resolved.ownerId?.let { uid ->
             members[uid]?.name?.trim()?.substringBefore(' ')?.takeIf { it.isNotEmpty() }
                 ?: members[uid]?.name?.takeIf { it.isNotBlank() }
         }
-        app.lody.android.chat.ChatBotContext(
+        return app.lody.android.chat.ChatBotContext(
             botId = resolved.botId,
             name = resolved.name,
             description = resolved.description,
@@ -1757,8 +1773,18 @@ private fun chatContext(
             isShared = resolved.isShared,
             isOwner = resolved.isOwner,
             ownerName = ownerName,
+            sessionId = resolved.sessionId,
         )
     }
+    val resolvedBot = HomeBotsModel.resolveBotForSession(snapshot, id, user.id)?.let(::toChatBotContext)
+    val resolvedHostBot = if (resolvedBot == null) {
+        HomeBotsModel.resolveHostBotForSession(snapshot, id, user.id)?.let(::toChatBotContext)
+    } else null
+    val hostedForBot = if (resolvedBot?.botId != null) {
+        val section = HomeBotsModel.build(snapshot, user.id)
+        val allBotRows = listOfNotNull(section.primary) + section.myBots + section.teamBots
+        allBotRows.firstOrNull { it.botId == resolvedBot.botId }?.hostedSessions.orEmpty()
+    } else emptyList()
     return app.lody.android.chat.ChatContext(
         resolvedBot?.name ?: session?.title?.ifBlank { null } ?: title, subtitle, session, user,
         relatedSessions = snapshot?.sessions.orEmpty(),
@@ -1784,6 +1810,8 @@ private fun chatContext(
         pinPlaces = ChatListModel.pinPlaces(snapshot?.statusView?.team),
         follows = ChatListModel.following(snapshot?.statusView?.team),
         bot = resolvedBot,
+        hostBot = resolvedHostBot,
+        botHostedSessions = hostedForBot,
     )
 }
 

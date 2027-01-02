@@ -15,26 +15,35 @@ class HomeBotsModelTest {
         title: String = id,
         userId: String? = "u1",
         machineId: String = "m1",
+        projectId: String = "ws:unassigned",
+        branchName: String? = null,
         status: String = "idle",
         archived: Boolean = false,
         bot: SessionBotMarker? = null,
         openedByBotId: String? = null,
+        openedBySessionId: String? = null,
+        openedByRootSessionId: String? = null,
+        parentSessionId: String? = null,
         lastMessageAt: Long? = null,
         lastReadAt: Long? = null,
     ) = CatalogSession(
         id = id,
         machineId = machineId,
-        projectId = "ws:unassigned",
+        projectId = projectId,
         title = title,
         status = status,
         archived = archived,
         pinned = false,
         createdAt = "2026-06-01T10:00:00Z",
+        branchName = branchName,
         lastMessageAt = lastMessageAt,
         lastReadAt = lastReadAt,
         userId = userId,
         bot = bot,
         openedByBotId = openedByBotId,
+        openedBySessionId = openedBySessionId,
+        openedByRootSessionId = openedByRootSessionId,
+        parentSessionId = parentSessionId,
     )
 
     @Test fun splitsPrimaryMyBotsAndTeamBotsAndProtectsOwnerActiveSession() {
@@ -112,11 +121,13 @@ class HomeBotsModelTest {
                 session("s-u1-ops-trigger", "Trigger", userId = "u1", machineId = "m2", bot = SessionBotMarker(botId = teamSharedWithChat.id, contextKind = "trigger"), lastMessageAt = 1000L),
                 // Owner's private session for Design Bot — u1 has no member chat yet
                 session("s-u2-design-private", "Design Bot", userId = "u2", machineId = "m2", bot = SessionBotMarker(botId = teamSharedNoChat.id, contextKind = "chat")),
-                // Child sessions opened by primaryBot
-                session("child-waiting", "Need approval", status = "waiting", openedByBotId = primaryBot.id),
-                session("child-failed", "Build failed", status = "error", openedByBotId = primaryBot.id),
-                session("child-running", "Checking CI", status = "running", openedByBotId = primaryBot.id),
-                session("child-idle", "Done", status = "idle", openedByBotId = primaryBot.id),
+                // Child sessions started by primaryBot (carry openedBySessionId = s-primary)
+                session("child-waiting", "Need approval", status = "waiting", openedByBotId = primaryBot.id, openedBySessionId = "s-primary", lastMessageAt = 100L),
+                session("child-failed", "Build failed", status = "error", openedByBotId = primaryBot.id, openedBySessionId = "s-primary", lastMessageAt = 200L),
+                session("child-running", "Checking CI", status = "running", openedByBotId = primaryBot.id, openedBySessionId = "s-primary", lastMessageAt = 300L),
+                session("child-idle", "Done", status = "idle", openedByBotId = primaryBot.id, openedBySessionId = "s-primary", lastMessageAt = 400L, lastReadAt = 400L),
+                // User-started session handed over to primaryBot (no openedBySessionId) — stays in Chats, not counted on Bot
+                session("user-handed", "Handed task", status = "waiting", openedByBotId = primaryBot.id),
             ),
             machineIds = listOf("m1", "m2"),
             bots = listOf(primaryBot, mySpecialist, teamSharedWithChat, teamSharedNoChat, teammatePrivate, archivedBot),
@@ -130,6 +141,10 @@ class HomeBotsModelTest {
         assertEquals(2, section.primary?.needsYouCount)
         assertEquals(1, section.primary?.workingCount)
         assertEquals(2, section.primary?.badgeCount)
+        assertEquals(
+            listOf("child-failed", "child-waiting", "child-running", "child-idle"),
+            section.primary?.hostedSessions?.map { it.id },
+        )
         assertEquals("data:image/png;base64,AAA=", section.primary?.avatarDataUrl)
 
         assertEquals(listOf(mySpecialist.id), section.myBots.map { it.id })
@@ -318,5 +333,166 @@ class HomeBotsModelTest {
             HomeSection("b", HomeSection.Header.Project("Beta"), listOf(ChatItem("2", "Two", null))),
         )
         assertEquals(listOf(2, 4), projectIndexTargets(homeSections, settledExpanded = false, leadingItemOffset = 2))
+    }
+
+    @Test fun resolveBotHostedSessionsMatchesDesktopContract() {
+        fun botChat(id: String, botId: String, contextKind: String? = null) = session(
+            id = id,
+            userId = "me",
+            bot = SessionBotMarker(botId = botId, contextKind = contextKind),
+        )
+        val own = BotSessionHost(botId = "atlas", chatSessionId = "atlas-chat", access = BotSessionHostAccess.OwnPrivate)
+
+        // 1. Places what a Bot opened, transitive children, and sessions opened from a Tab (excluding Tabs & Bot chat itself).
+        assertEquals(
+            mapOf("child" to "atlas", "grandchild" to "atlas", "from-tab" to "atlas"),
+            HomeBotsModel.resolveBotHostedSessions(
+                listOf(
+                    botChat("atlas-chat", "atlas"),
+                    session("child", userId = "me", openedByBotId = "atlas", openedBySessionId = "atlas-chat"),
+                    session("grandchild", userId = "me", openedBySessionId = "child"),
+                    session("tab", userId = "me", parentSessionId = "child"),
+                    session("from-tab", userId = "me", openedBySessionId = "tab", openedByRootSessionId = "child"),
+                ),
+                listOf(own),
+                "me",
+            ),
+        )
+
+        // 2. Places background channel contexts with their owner's Bot, but not the direct Bot chat.
+        assertEquals(
+            mapOf("discord" to "atlas"),
+            HomeBotsModel.resolveBotHostedSessions(
+                listOf(botChat("atlas-chat", "atlas"), botChat("discord", "atlas", "channel")),
+                listOf(own),
+                "me",
+            ),
+        )
+
+        // 3. Leaves user-started conversations (even handed to a Bot with openedByBotId) in Chats.
+        assertEquals(
+            emptyMap<String, String>(),
+            HomeBotsModel.resolveBotHostedSessions(
+                listOf(
+                    botChat("atlas-chat", "atlas"),
+                    session("mine", userId = "me", openedByBotId = "atlas"),
+                    session("opened-by-mine", userId = "me", openedBySessionId = "mine"),
+                    session("opened-by-mine-then-handed", userId = "me", openedBySessionId = "mine", openedByBotId = "atlas"),
+                ),
+                listOf(own),
+                "me",
+            ),
+        )
+
+        // 4. Keeps children with their Bot after opener reset, archive, or deletion.
+        assertEquals(
+            mapOf("before-reset" to "atlas", "opener-deleted" to "atlas", "after-archived-mid" to "atlas"),
+            HomeBotsModel.resolveBotHostedSessions(
+                listOf(
+                    botChat("atlas-old-chat", "atlas"),
+                    session("before-reset", userId = "me", openedByBotId = "atlas", openedBySessionId = "atlas-old-chat"),
+                    session("opener-deleted", userId = "me", openedByBotId = "atlas", openedBySessionId = "deleted-chat"),
+                    session("archived-mid", userId = "me", archived = true, openedByBotId = "atlas", openedBySessionId = "atlas-chat"),
+                    session("after-archived-mid", userId = "me", openedBySessionId = "archived-mid"),
+                ),
+                listOf(own),
+                "me",
+            ).filterKeys { it != "archived-mid" },
+        )
+
+        // 5. Returns conversations to Chats when their Bot is invisible or there are no hosts.
+        val orphanChild = session("child", userId = "me", openedByBotId = "gone", openedBySessionId = "gone-chat")
+        assertEquals(emptyMap<String, String>(), HomeBotsModel.resolveBotHostedSessions(listOf(botChat("gone-chat", "gone"), orphanChild), listOf(own), "me"))
+        assertEquals(emptyMap<String, String>(), HomeBotsModel.resolveBotHostedSessions(listOf(botChat("gone-chat", "gone"), orphanChild), emptyList(), "me"))
+
+        // 6. Team Bots: shared-team hosts team conversations while keeping owner background contexts and children owner-only.
+        val sharedTeam = BotSessionHost("team", "team-shared-chat", BotSessionHostAccess.SharedTeam)
+        val ownTeam = BotSessionHost("team", "team-shared-chat", BotSessionHostAccess.OwnTeam)
+        val teamSessions = listOf(
+            botChat("team-shared-chat", "team"),
+            botChat("team-old-chat", "team"),
+            session("for-me", userId = "me", openedByBotId = "team", openedBySessionId = "team-shared-chat"),
+            session("for-them", userId = "them", openedByBotId = "team", openedBySessionId = "team-shared-chat"),
+            session("grandchild", userId = "third", openedBySessionId = "for-them"),
+            session("before-reset", userId = "them", openedByBotId = "team", openedBySessionId = "team-old-chat"),
+            session("handed-theirs", userId = "them", openedByBotId = "team"),
+            session("unrelated-theirs", userId = "them"),
+            botChat("their-channel", "team", "channel"),
+            session("channel-child", userId = "them", openedByBotId = "team", openedBySessionId = "their-channel"),
+        )
+        assertEquals(
+            mapOf("for-me" to "team", "for-them" to "team", "grandchild" to "team", "before-reset" to "team"),
+            HomeBotsModel.resolveBotHostedSessions(teamSessions, listOf(sharedTeam), "me"),
+        )
+        assertEquals(
+            mapOf(
+                "for-me" to "team",
+                "for-them" to "team",
+                "grandchild" to "team",
+                "before-reset" to "team",
+                "their-channel" to "team",
+                "channel-child" to "team",
+            ),
+            HomeBotsModel.resolveBotHostedSessions(teamSessions, listOf(ownTeam), "me"),
+        )
+
+        // 7. Survives a cycle of openers without throwing or hanging.
+        assertEquals(
+            emptyMap<String, String>(),
+            HomeBotsModel.resolveBotHostedSessions(
+                listOf(
+                    session("a", userId = "me", openedBySessionId = "b"),
+                    session("b", userId = "me", openedBySessionId = "a"),
+                ),
+                listOf(own),
+                "me",
+            ),
+        )
+    }
+
+    @Test fun searchMatchesHostedSessionsAndResolveHostBotHandlesTabs() {
+        val bot = WorkspaceBot(
+            id = "bot:specialist:u1:qa",
+            kind = "specialist",
+            ownerUserId = "u1",
+            visibility = "private",
+            name = "QA Bot",
+            activeSessionId = "s-qa",
+            machineId = "m1",
+        )
+        val snapshot = CatalogSnapshot(
+            revision = 1L,
+            projects = listOf(app.lody.android.runtime.CatalogProject("p1", "m1", "payments-api", "/work/payments")),
+            sessions = listOf(
+                session("s-qa", "QA Bot", userId = "u1", bot = SessionBotMarker(botId = bot.id)),
+                session("h-stripe", "Fix Stripe webhook retry", userId = "u1", projectId = "p1", branchName = "fix/webhook", openedByBotId = bot.id, openedBySessionId = "s-qa"),
+                session("h-stripe-tab", "Logs", userId = "u1", projectId = "p1", parentSessionId = "h-stripe"),
+                session("h-other", "Bump gradle", userId = "u1", openedByBotId = bot.id, openedBySessionId = "s-qa"),
+                session("ordinary", "Regular chat", userId = "u1"),
+            ),
+            machineIds = listOf("m1"),
+            bots = listOf(bot),
+        )
+
+        // Search by hosted session title narrows hostedSessions to matches under the Bot.
+        val byTitle = HomeBotsModel.search(snapshot, "u1", "stripe")
+        assertEquals(1, byTitle.myBots.size)
+        assertEquals(listOf("h-stripe"), byTitle.myBots.single().hostedSessions.map { it.id })
+
+        // Search by hosted session branch also matches.
+        val byBranch = HomeBotsModel.search(snapshot, "u1", "fix/webhook")
+        assertEquals(listOf("h-stripe"), byBranch.myBots.single().hostedSessions.map { it.id })
+
+        // resolveHostBotForSession resolves hosted conversations and their Tabs, not direct Bot chats or ordinary sessions.
+        val hostOfHosted = HomeBotsModel.resolveHostBotForSession(snapshot, "h-stripe", "u1")
+        assertEquals(bot.id, hostOfHosted?.botId)
+        assertEquals("s-qa", hostOfHosted?.sessionId)
+
+        val hostOfTab = HomeBotsModel.resolveHostBotForSession(snapshot, "h-stripe-tab", "u1")
+        assertEquals(bot.id, hostOfTab?.botId)
+        assertEquals("s-qa", hostOfTab?.sessionId)
+
+        assertNull(HomeBotsModel.resolveHostBotForSession(snapshot, "s-qa", "u1"))
+        assertNull(HomeBotsModel.resolveHostBotForSession(snapshot, "ordinary", "u1"))
     }
 }

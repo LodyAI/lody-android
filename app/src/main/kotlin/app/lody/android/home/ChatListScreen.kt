@@ -330,6 +330,8 @@ fun ChatListScreen(
     onOpenSession: (String) -> Unit = {},
     /** Opens a Bot row from the Home Bots section (or notices when no teammate session exists yet). */
     onOpenBot: ((HomeBotRow) -> Unit)? = null,
+    /** Opens a Bot-hosted conversation listed under its host Bot in the Bots tab. */
+    onOpenBotHostedSession: ((HomeBotRow, HomeBotHostedSession) -> Unit)? = null,
     /** Today daily outline notes service; null disables the Today canvas. */
     todayService: app.lody.android.today.TodayService? = null,
     /** Marks a conversation read or unread from Today's session mention sheet. */
@@ -364,6 +366,9 @@ fun ChatListScreen(
         ?: rememberHeldCatalogSnapshot(state.userId, state.workspaceId, state.snapshot)
     val allHomeBots = remember(effectiveSnapshot, state.userId) {
         HomeBotsModel.build(snapshot = effectiveSnapshot, currentUserId = state.userId)
+    }
+    val botHostedSessionIds = remember(allHomeBots) {
+        allHomeBots.hostedSessionsBySessionId.keys
     }
     val hasBots = !allHomeBots.isEmpty
     val botBadgeCount = allHomeBots.totalBadgeCount
@@ -498,15 +503,16 @@ fun ChatListScreen(
     }
     var settledExpanded by rememberSaveable { mutableStateOf(false) }
     val owner = state.userId.takeIf { homeScope == HomeScope.Mine }
-    val machineCandidates = remember(effectiveSnapshot, state.onlineMachineIds, archived) {
-        HomeFilterModel.machineCandidates(effectiveSnapshot, state.onlineMachineIds, archived)
+    val activeExcludedSessionIds = if (archived) emptySet() else botHostedSessionIds
+    val machineCandidates = remember(effectiveSnapshot, state.onlineMachineIds, archived, activeExcludedSessionIds) {
+        HomeFilterModel.machineCandidates(effectiveSnapshot, state.onlineMachineIds, archived, activeExcludedSessionIds)
     }
-    val ownerCandidates = remember(effectiveSnapshot, state.members, state.userId, archived) {
-        HomeFilterModel.ownerCandidates(effectiveSnapshot, state.members, state.userId, archived)
+    val ownerCandidates = remember(effectiveSnapshot, state.members, state.userId, archived, activeExcludedSessionIds) {
+        HomeFilterModel.ownerCandidates(effectiveSnapshot, state.members, state.userId, archived, activeExcludedSessionIds)
     }
-    LaunchedEffect(state.workspaceId, effectiveSnapshot, state.onlineMachineIds, archived) {
+    LaunchedEffect(state.workspaceId, effectiveSnapshot, state.onlineMachineIds, archived, botHostedSessionIds) {
         if (!archived && effectiveSnapshot != null) {
-            val pruned = HomeFilterModel.prunePersistedMachines(selectedMachines, effectiveSnapshot, state.onlineMachineIds)
+            val pruned = HomeFilterModel.prunePersistedMachines(selectedMachines, effectiveSnapshot, state.onlineMachineIds, botHostedSessionIds)
             if (pruned != selectedMachines) {
                 selectedMachines = pruned
                 HomeMachineFilters.save(context, state.workspaceId, pruned)
@@ -673,10 +679,10 @@ fun ChatListScreen(
         if (readOnly) { sectionDialog = null; deleting = null; parentFor = null }
     }
     parentFor.takeUnless { readOnly }?.let { chat ->
-        val candidates = remember(chat.id, effectiveSnapshot) {
+        val candidates = remember(chat.id, effectiveSnapshot, botHostedSessionIds) {
             effectiveSnapshot?.let { snapshot ->
                 val projects = snapshot.projects.associateBy { it.id }
-                ChatListModel.parentCandidates(snapshot, chat.id).map { session ->
+                ChatListModel.parentCandidates(snapshot, chat.id, excludedSessionIds = botHostedSessionIds).map { session ->
                     ParentCandidate(session.id, session.title, projects[session.projectId]?.name.orEmpty())
                 }
             }.orEmpty()
@@ -720,7 +726,10 @@ fun ChatListScreen(
             grouping, owner, activeMachineFilter, activeOwnerFilter,
         ) { rememberListSnapshot(effectiveSnapshot) }
     }
-    val sections = remember(listSnapshot, grouping, owner, archived, activeMachineFilter, activeOwnerFilter) {
+    val listExcludedSessionIds = remember(listSnapshot, state.userId, archived) {
+        if (archived) emptySet() else HomeBotsModel.resolveBotHostedSessions(listSnapshot, state.userId).keys
+    }
+    val sections = remember(listSnapshot, grouping, owner, archived, activeMachineFilter, activeOwnerFilter, listExcludedSessionIds) {
         listSnapshot?.let {
             ChatListModel.home(
                 snapshot = it,
@@ -729,6 +738,7 @@ fun ChatListScreen(
                 archived = archived,
                 machineIds = activeMachineFilter,
                 ownerIds = activeOwnerFilter,
+                excludedSessionIds = listExcludedSessionIds,
             )
         }.orEmpty()
     }
@@ -746,6 +756,13 @@ fun ChatListScreen(
             else notice(noBotSessionYet)
         }
     }
+    val openBotHostedSession: (HomeBotRow, HomeBotHostedSession) -> Unit = { bot, hosted ->
+        if (onOpenBotHostedSession != null) {
+            onOpenBotHostedSession(bot, hosted)
+        } else {
+            onOpenSession(hosted.id)
+        }
+    }
     // An empty list page has no LazyColumn to emit scroll samples, so expand the bar here.
     LaunchedEffect(tab, searching, sections.isEmpty(), allHomeBots.isEmpty) {
         if (!searching && ((tab == HomeTab.Chats && sections.isEmpty()) || (tab == HomeTab.Bots && allHomeBots.isEmpty))) {
@@ -754,8 +771,8 @@ fun ChatListScreen(
         }
     }
     val archivedTimeline = remember(effectiveSnapshot, archived) { if (archived) effectiveSnapshot?.let { ChatListModel.timeline(it, archived = true) }.orEmpty() else emptyList() }
-    val openTimeline = remember(effectiveSnapshot, searching, archived) {
-        if (searching && !archived) effectiveSnapshot?.let { ChatListModel.timeline(it) }.orEmpty() else emptyList()
+    val openTimeline = remember(effectiveSnapshot, searching, archived, botHostedSessionIds) {
+        if (searching && !archived) effectiveSnapshot?.let { ChatListModel.timeline(it, excludedSessionIds = botHostedSessionIds) }.orEmpty() else emptyList()
     }
 
     BackHandler(enabled = searching) { closeSearch() }
@@ -789,7 +806,7 @@ fun ChatListScreen(
     val selectedWorkspace = state.workspaces.firstOrNull { it.id == state.workspaceId }
     val e2eeLocked = selectedWorkspace?.contentMode == app.lody.android.auth.WorkspaceContentMode.E2EE &&
         e2eeWorkspaceState?.kind?.allowsContent != true
-    val markAllReadPlan = remember(effectiveSnapshot, archived, owner, activeMachineFilter, activeOwnerFilter, scope, onMarkSessionRead, e2eeLocked) {
+    val markAllReadPlan = remember(effectiveSnapshot, archived, owner, activeMachineFilter, activeOwnerFilter, scope, onMarkSessionRead, e2eeLocked, botHostedSessionIds) {
         if (archived || e2eeLocked || effectiveSnapshot == null || scope == null || onMarkSessionRead == null) {
             ChatListModel.MarkAllReadPlan()
         } else {
@@ -799,6 +816,7 @@ fun ChatListScreen(
                 machineIds = activeMachineFilter,
                 ownerIds = activeOwnerFilter,
                 now = StatusClock.now(),
+                excludedSessionIds = botHostedSessionIds,
             )
         }
     }
@@ -1210,6 +1228,7 @@ fun ChatListScreen(
                 owners = state.members.takeIf { it.isNotEmpty() },
                 selectedSessionId = selectedSessionId,
                 onOpenBot = openBot,
+                onOpenHostedSession = openBotHostedSession,
             )
             searching -> HomeList(
                 ChatListModel.searchTimeline(if (archived && tab == HomeTab.Chats) archivedTimeline else openTimeline, query).map { HomeSection("bucket-${it.bucket}", HomeSection.Header.Bucket(it.bucket), it.chats) },
@@ -1231,6 +1250,7 @@ fun ChatListScreen(
                 owners = state.members.takeIf { it.isNotEmpty() },
                 selectedSessionId = selectedSessionId,
                 onOpenBot = openBot,
+                onOpenHostedSession = openBotHostedSession,
             )
             // A project header already names the project, so rows drop it from their detail line.
             tab == HomeTab.Chats -> HomeList(

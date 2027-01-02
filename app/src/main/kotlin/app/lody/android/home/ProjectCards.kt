@@ -72,10 +72,18 @@ object ProjectCards {
      * name, repository, path and computer.
      */
     fun build(
-        snapshot: CatalogSnapshot, owner: String?, source: ProjectSource, hideEmpty: Boolean, query: String = "",
+        snapshot: CatalogSnapshot,
+        owner: String?,
+        source: ProjectSource,
+        hideEmpty: Boolean,
+        query: String = "",
+        excludedSessionIds: Set<String> = emptySet(),
     ): List<ProjectCard> {
-        // Tabs belong to their parent conversation and Bots live in their own section.
-        val live = snapshot.sessions.filter { !it.archived && !ChatListModel.isTab(it) && !ChatListModel.isBot(it) && (owner == null || it.userId == owner) }
+        // Tabs belong to their parent conversation and Bots + Bot-hosted sessions live in their own section.
+        val live = snapshot.sessions.filter {
+            !it.archived && !ChatListModel.isTab(it) && !ChatListModel.isBot(it) && it.id !in excludedSessionIds &&
+                (owner == null || it.userId == owner)
+        }
         val byProject = live.groupBy { it.projectId }
         val term = query.trim()
         return snapshot.projects.asSequence()

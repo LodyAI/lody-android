@@ -2837,4 +2837,11 @@
     <string name="bot_status_working">Trabajando…</string>
     <string name="bot_stream_empty">Envía un mensaje para empezar a hablar con %1$s.</string>
     <string name="bot_reaction_content_description">El Bot reaccionó con %1$s</string>
+    <string name="home_bot_hosted_show_more">Mostrar %1$d más</string>
+    <string name="home_bot_hosted_show_less">Mostrar menos</string>
+    <string name="home_bot_hosted_toggle_expand">Mostrar %1$d sesiones</string>
+    <string name="home_bot_hosted_toggle_collapse">Ocultar %1$d sesiones</string>
+    <string name="home_bot_hosted_untitled">Sesión sin título</string>
+    <string name="bot_header_hosted_sessions">Sesiones del Bot</string>
+    <string name="bot_header_back_to_bot">Volver a %1$s</string>
 </resources>

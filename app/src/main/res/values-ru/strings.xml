@@ -2880,4 +2880,11 @@
     <string name="bot_status_working">В работе…</string>
     <string name="bot_stream_empty">Отправьте сообщение, чтобы начать чат с %1$s.</string>
     <string name="bot_reaction_content_description">Бот отреагировал: %1$s</string>
+    <string name="home_bot_hosted_show_more">Показать ещё %1$d</string>
+    <string name="home_bot_hosted_show_less">Свернуть</string>
+    <string name="home_bot_hosted_toggle_expand">Показать сессии (%1$d)</string>
+    <string name="home_bot_hosted_toggle_collapse">Скрыть сессии (%1$d)</string>
+    <string name="home_bot_hosted_untitled">Сессия без названия</string>
+    <string name="bot_header_hosted_sessions">Сессии бота</string>
+    <string name="bot_header_back_to_bot">Назад к %1$s</string>
 </resources>
