@@ -14,6 +14,8 @@ data class OperationEvent(
     val deliveryUnknown: Boolean = false,
     /** Live progress of messages sent to existing Sessions; their replies arrive in a later receipt. */
     val sentMessages: Boolean = false,
+    /** True when projected from `operation_completion` or `operation_completion_batch` (hidden in Bot streams). */
+    val isCompletion: Boolean = false,
 )
 data class OperationCard(
     val sessionId: String?,
@@ -28,16 +30,18 @@ data class OperationCard(
 /** Decodes the shared runtime's OperationPresentation, which owns receipt visibility. */
 internal object OperationEvents {
     fun parse(item: JSONObject): List<OperationEvent> {
-        if (item.optString("type") !in setOf("operation_progress", "operation_completion", "operation_completion_batch")) return emptyList()
+        val itemType = item.optString("type")
+        if (itemType !in setOf("operation_progress", "operation_completion", "operation_completion_batch")) return emptyList()
+        val isCompletion = itemType != "operation_progress"
         val presentation = item.optJSONObject("operation") ?: return emptyList()
         val id = item.optString("itemId")
         val notices = presentation.optJSONArray("notices").objects().mapIndexedNotNull { index, notice ->
             val kind = notice.optString("kind")
             when (kind) {
                 "batch", "batchUnknown" -> OperationEvent("$id:notice:$index", false,
-                    memberCount = notice.optInt("count"), deliveryUnknown = kind == "batchUnknown")
+                    memberCount = notice.optInt("count"), deliveryUnknown = kind == "batchUnknown", isCompletion = isCompletion)
                 "failed", "cancelled", "partial" -> OperationEvent("$id:notice:$index", false,
-                    outcome = kind, error = notice.text("detail"))
+                    outcome = kind, error = notice.text("detail"), isCompletion = isCompletion)
                 else -> null
             }
         }
@@ -53,7 +57,8 @@ internal object OperationEvents {
                 }
                 if (decoded.isEmpty()) null else OperationEvent(
                     "$id:$kind", kind == "created", decoded,
-                    sentMessages = kind == "reply" && item.optString("type") == "operation_progress",
+                    sentMessages = kind == "reply" && itemType == "operation_progress",
+                    isCompletion = isCompletion,
                 )
             }
         return notices + cards

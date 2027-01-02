@@ -232,7 +232,18 @@ private fun LazyListScope.content(
             else step(entry, value, block.key, entry.working && value.status == "in_progress", open, toggle, details, respond)
         is TurnItem.Thought -> prose(block.key, entry.prose[value.id], secondary = true)
         is TurnItem.Compaction -> item(key = block.key, contentType = "compaction") { Compaction(value, entry.working && value.active) }
-        is TurnItem.Task -> Unit
+        is TurnItem.Task,
+        is TurnItem.BotMessage,
+        is TurnItem.BotReaction,
+        is TurnItem.BotStatus -> Unit
+        is TurnItem.BotNotice -> item(key = block.key, contentType = "bot-notice") {
+            BotNoticeCardView(
+                notice = value.notice,
+                relatedSessions = emptyList(),
+                navigateSession = {},
+                modifier = Modifier.padding(horizontal = TranscriptMargin, vertical = LodySpacing.xs),
+            )
+        }
     }
 }
 

@@ -49,7 +49,7 @@ internal class ArchiveSelection {
 
 internal fun archiveTargets(sessions: List<CatalogSession>, id: String): Set<String>? {
     val targets = sessions.filter { it.id == id || it.parentSessionId == id }
-    if (targets.none { it.id == id && it.archived && !ChatListModel.isTab(it) }) return null
+    if (targets.none { it.id == id && it.archived && !ChatListModel.isTab(it) && !ChatListModel.isBot(it) }) return null
     if (targets.any { !it.archived && it.status !in setOf("idle", "pending", "completed", "error") }) return null
     return targets.mapTo(mutableSetOf()) { it.id }
 }

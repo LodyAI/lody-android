@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import app.lody.android.R
 import app.lody.android.designsystem.LodyIcons
 
 /**
@@ -27,6 +28,7 @@ object AgentLogo {
         "kimi-code" to "kimi",
         "grok-build" to "grok",
         "pi" to "pi-acp",
+        "lody-agent" to "sorbet",
     )
 
     /** Display names matching iOS `LodyAgentIcon.displayNames`. */
@@ -78,12 +80,24 @@ object AgentLogo {
         "sorbet" to "Lody Agent",
     )
 
+    /** Android-owned marks outside the iOS-generated `AgentLogoDrawables` table (such as Lody Agent). */
+    private val customDrawables: Map<String, Int> = mapOf(
+        "sorbet" to R.drawable.ic_lody_agent,
+    )
+
+    /** Resolves a [Mark.Logo] asset name to its drawable resource, or null if unknown. */
+    fun drawableRes(name: String): Int? = customDrawables[name] ?: AgentLogoDrawables[name]
+
     fun mark(cliType: String?, agentType: String?): Mark {
         if (cliType == "custom") return Mark.Terminal
         val type = agentType.orEmpty().trim().lowercase()
         val name = aliases[type] ?: type
-        return if (name in AgentLogoDrawables) Mark.Logo(name) else Mark.Generic
+        return if (drawableRes(name) != null) Mark.Logo(name) else Mark.Generic
     }
+
+    /** True when the session/provider runs Lody's built-in Lody Agent (`sorbet`). */
+    fun isLodyAgent(cliType: String?, agentType: String?): Boolean =
+        cliType != "custom" && agentType.orEmpty().trim().lowercase() in setOf("sorbet", "lody-agent")
 
     /** Display name for an agent, aligned with iOS `LodyAgentIcon.displayName`. */
     fun displayName(cliType: String?, agentType: String?, customLabel: String? = null): String {
@@ -106,7 +120,14 @@ object AgentLogo {
 @Composable
 fun AgentMark(cliType: String?, agentType: String?, tint: Color, modifier: Modifier = Modifier) {
     when (val mark = AgentLogo.mark(cliType, agentType)) {
-        is AgentLogo.Mark.Logo -> Icon(painterResource(AgentLogoDrawables.getValue(mark.name)), contentDescription = null, tint = tint, modifier = modifier)
+        is AgentLogo.Mark.Logo -> {
+            val resId = AgentLogo.drawableRes(mark.name)
+            if (resId != null) {
+                Icon(painterResource(resId), contentDescription = null, tint = tint, modifier = modifier)
+            } else {
+                Icon(LodyIcons.Agent, contentDescription = null, tint = tint, modifier = modifier)
+            }
+        }
         AgentLogo.Mark.Terminal -> Icon(LodyIcons.Terminal, contentDescription = null, tint = tint, modifier = modifier)
         AgentLogo.Mark.Generic -> Icon(LodyIcons.Agent, contentDescription = null, tint = tint, modifier = modifier)
     }

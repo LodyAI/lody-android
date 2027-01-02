@@ -77,7 +77,12 @@ import {
   samePermissionOutcome,
 } from '../protocol/permissionQuestions.ts';
 import type {
+  BotActionResolutionSummary,
+  BotActionSummary,
+  BotProactiveCardSummary,
+  BotReplySummary,
   LiveSessionStatus,
+  MessageAuthorKind,
   QuestionMeta,
   QueuedAttachmentSummary,
   QueuedMessageSummary,
@@ -114,7 +119,212 @@ export type SystemNoticeMeta = {
   targets?: SessionSettledTargetMeta[];
   sourceSession?: SessionSettledSourceMeta;
   sourceTurnId?: string;
+  requestId?: string;
+  receiptId?: string;
+  triggerId?: string;
+  pluginId?: string;
+  triggerTitle?: string;
+  workItemId?: string;
+  contextSessionId?: string;
+  contextTurnId?: string;
+  outcome?: 'completed' | 'needs_decision' | 'failed';
+  eventCount?: number;
+  summary?: string;
+  detailMarkdown?: string;
+  deliveryError?: string;
+  kind?: 'request' | 'notify';
+  toBotId?: string;
+  toBotName?: string;
+  toOwnerUserId?: string;
+  toOwnerName?: string;
+  direction?: 'outgoing' | 'incoming';
+  fromUserId?: string;
+  fromUserName?: string;
+  prompt?: string;
+  status?: string;
+  replyText?: string;
+  rejectionReason?: string;
+  error?: string;
+  createdAt?: number;
+  card?: BotProactiveCardSummary;
+  actionResolutions?: Record<string, BotActionResolutionSummary>;
 };
+
+const MESSAGE_AUTHOR_KINDS = new Set<MessageAuthorKind>([
+  'human',
+  'agent',
+  'external',
+  'system',
+]);
+
+function readMessageAuthorKind(value: unknown): MessageAuthorKind | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const kind = (value as Record<string, unknown>).kind;
+  return typeof kind === 'string' &&
+    MESSAGE_AUTHOR_KINDS.has(kind as MessageAuthorKind)
+    ? (kind as MessageAuthorKind)
+    : undefined;
+}
+
+function summarizeBotReply(raw: unknown): BotReplySummary | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const target =
+    obj.target && typeof obj.target === 'object' && !Array.isArray(obj.target)
+      ? (obj.target as Record<string, unknown>)
+      : undefined;
+  const targetKind =
+    target?.kind === 'user_turn' || target?.kind === 'bot_bubble'
+      ? target.kind
+      : undefined;
+  const turnId = typeof target?.turnId === 'string' ? target.turnId.trim() : '';
+  const bubbleId =
+    targetKind === 'bot_bubble' && typeof target?.bubbleId === 'string'
+      ? target.bubbleId.trim()
+      : undefined;
+  const threadRootId =
+    typeof obj.threadRootId === 'string' ? obj.threadRootId.trim() : '';
+  const author =
+    obj.author === 'user' || obj.author === 'bot' ? obj.author : undefined;
+  const previewText =
+    typeof obj.previewText === 'string' ? obj.previewText : '';
+  if (
+    !targetKind ||
+    !turnId ||
+    (targetKind === 'bot_bubble' && !bubbleId) ||
+    !threadRootId ||
+    !author
+  ) {
+    return undefined;
+  }
+  return {
+    targetKind,
+    turnId,
+    ...(bubbleId ? { bubbleId } : {}),
+    threadRootId,
+    author,
+    previewText,
+  };
+}
+
+function summarizeBotAction(raw: unknown): BotActionSummary | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+  const label = typeof obj.label === 'string' ? obj.label.trim() : '';
+  const intent =
+    obj.intent && typeof obj.intent === 'object' && !Array.isArray(obj.intent)
+      ? (obj.intent as Record<string, unknown>)
+      : undefined;
+  const intentKind =
+    intent?.kind === 'client_command' ||
+    intent?.kind === 'session_dispatch' ||
+    intent?.kind === 'bot_prompt'
+      ? intent.kind
+      : undefined;
+  if (!id || !label || !intentKind) return undefined;
+  const description =
+    typeof obj.description === 'string' && obj.description.trim()
+      ? obj.description.trim()
+      : undefined;
+  const tone =
+    obj.tone === 'primary' || obj.tone === 'default' || obj.tone === 'danger'
+      ? obj.tone
+      : undefined;
+  const icon =
+    typeof obj.icon === 'string' && obj.icon.trim()
+      ? obj.icon.trim()
+      : undefined;
+  const command =
+    intentKind === 'client_command' && typeof intent?.command === 'string'
+      ? intent.command.trim() || undefined
+      : undefined;
+  const sessionId =
+    intentKind === 'session_dispatch' && typeof intent?.sessionId === 'string'
+      ? intent.sessionId.trim() || undefined
+      : undefined;
+  const prompt =
+    (intentKind === 'session_dispatch' || intentKind === 'bot_prompt') &&
+    typeof intent?.prompt === 'string'
+      ? intent.prompt.trim() || undefined
+      : undefined;
+  const mode =
+    intent?.mode === 'send' || intent?.mode === 'prefill'
+      ? intent.mode
+      : undefined;
+  return {
+    id,
+    label,
+    ...(description ? { description } : {}),
+    ...(tone ? { tone } : {}),
+    ...(icon ? { icon } : {}),
+    intentKind,
+    ...(command ? { command } : {}),
+    ...(sessionId ? { sessionId } : {}),
+    ...(prompt ? { prompt } : {}),
+    ...(mode ? { mode } : {}),
+  };
+}
+
+function summarizeBotCard(raw: unknown): BotProactiveCardSummary | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+  if (!title) return undefined;
+  const actions = (Array.isArray(obj.actions) ? obj.actions : [])
+    .map(summarizeBotAction)
+    .filter((entry): entry is BotActionSummary => Boolean(entry))
+    .slice(0, 6);
+  const kind =
+    obj.kind === 'next_step' ||
+    obj.kind === 'decision' ||
+    obj.kind === 'review_ready' ||
+    obj.kind === 'handoff'
+      ? obj.kind
+      : undefined;
+  const summary =
+    typeof obj.summary === 'string' && obj.summary.trim()
+      ? obj.summary.trim()
+      : undefined;
+  const workItemId =
+    typeof obj.workItemId === 'string' && obj.workItemId.trim()
+      ? obj.workItemId.trim()
+      : undefined;
+  return {
+    ...(kind ? { kind } : {}),
+    title,
+    ...(summary ? { summary } : {}),
+    ...(workItemId ? { workItemId } : {}),
+    actions,
+  };
+}
+
+function summarizeBotActionResolutions(
+  raw: unknown,
+): Record<string, BotActionResolutionSummary> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, BotActionResolutionSummary> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!key || !value || typeof value !== 'object' || Array.isArray(value))
+      continue;
+    const obj = value as Record<string, unknown>;
+    if (obj.status !== 'executed' && obj.status !== 'dismissed') continue;
+    const resolvedAt =
+      typeof obj.resolvedAt === 'number' && Number.isFinite(obj.resolvedAt)
+        ? obj.resolvedAt
+        : 0;
+    const summary =
+      typeof obj.summary === 'string' && obj.summary.trim()
+        ? obj.summary.trim()
+        : undefined;
+    out[key] = {
+      status: obj.status,
+      resolvedAt,
+      ...(summary ? { summary } : {}),
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 /** Web `WorktreeScriptNoticeView` reads at most this much of a step's output. */
 const WORKTREE_OUTPUT_TAIL = 8000;
@@ -238,6 +448,7 @@ export type EntrySummary = TurnMetadata & {
   inputRevision?: string;
   inputResult?: string;
   inputTarget?: string;
+  authorKind?: MessageAuthorKind;
   author?: AgentMessageAuthorSummary;
   executionId?: string;
   executionFinished?: boolean;
@@ -648,6 +859,91 @@ function summarizeItem(
       const sourceTurnId = string('sourceTurnId')?.trim();
       if (sourceTurnId) meta.sourceTurnId = sourceTurnId;
     }
+    if (
+      name === 'bot_collab_request' &&
+      raw.meta &&
+      typeof raw.meta === 'object'
+    ) {
+      for (const field of [
+        'requestId',
+        'toBotId',
+        'toBotName',
+        'toOwnerUserId',
+        'toOwnerName',
+        'fromUserId',
+        'fromUserName',
+        'prompt',
+        'status',
+        'replyText',
+        'rejectionReason',
+        'error',
+      ] as const) {
+        const value = string(field)?.trim();
+        if (value) (meta as Record<string, unknown>)[field] = value;
+      }
+      if (raw.meta.kind === 'request' || raw.meta.kind === 'notify') {
+        meta.kind = raw.meta.kind;
+      }
+      if (
+        raw.meta.direction === 'outgoing' ||
+        raw.meta.direction === 'incoming'
+      ) {
+        meta.direction = raw.meta.direction;
+      }
+      if (
+        typeof raw.meta.createdAt === 'number' &&
+        Number.isFinite(raw.meta.createdAt)
+      ) {
+        meta.createdAt = raw.meta.createdAt;
+      }
+    }
+    if (
+      name === 'bot_trigger_receipt' &&
+      raw.meta &&
+      typeof raw.meta === 'object'
+    ) {
+      for (const field of [
+        'receiptId',
+        'triggerId',
+        'pluginId',
+        'triggerTitle',
+        'workItemId',
+        'contextSessionId',
+        'contextTurnId',
+        'summary',
+        'detailMarkdown',
+        'deliveryError',
+      ] as const) {
+        const value = string(field)?.trim();
+        if (value) (meta as Record<string, unknown>)[field] = value;
+      }
+      if (
+        raw.meta.outcome === 'completed' ||
+        raw.meta.outcome === 'needs_decision' ||
+        raw.meta.outcome === 'failed'
+      ) {
+        meta.outcome = raw.meta.outcome;
+      }
+      if (
+        typeof raw.meta.eventCount === 'number' &&
+        Number.isFinite(raw.meta.eventCount) &&
+        raw.meta.eventCount >= 0
+      ) {
+        meta.eventCount = Math.floor(raw.meta.eventCount);
+      }
+      if (
+        typeof raw.meta.createdAt === 'number' &&
+        Number.isFinite(raw.meta.createdAt)
+      ) {
+        meta.createdAt = raw.meta.createdAt;
+      }
+      const card = summarizeBotCard(raw.meta.card);
+      if (card) meta.card = card;
+      const actionResolutions = summarizeBotActionResolutions(
+        raw.meta.actionResolutions,
+      );
+      if (actionResolutions) meta.actionResolutions = actionResolutions;
+    }
     const proposal = proposalOf(name, raw.meta);
     return {
       itemId,
@@ -956,6 +1252,126 @@ function summarizeItem(
     return summary as ItemSummary;
   }
 
+  if (type === 'bot_message') {
+    const id =
+      typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : itemId;
+    const body = typeof raw.body === 'string' ? raw.body : '';
+    const images = (Array.isArray(raw.images) ? raw.images : [])
+      .filter(
+        (image: any) =>
+          typeof image?.imageId === 'string' && image.imageId.length > 0,
+      )
+      .map((image: any) => ({
+        id: String(image.imageId),
+        fileName: String(image.fileName ?? '图片'),
+        storageSessionId:
+          typeof image.storageSessionId === 'string'
+            ? image.storageSessionId
+            : undefined,
+        width:
+          typeof image.width === 'number' && image.width > 0
+            ? image.width
+            : undefined,
+        height:
+          typeof image.height === 'number' && image.height > 0
+            ? image.height
+            : undefined,
+        ...(normalizeAttachmentEncryption(image.encryption)
+          ? { encryption: normalizeAttachmentEncryption(image.encryption) }
+          : {}),
+      }));
+    const files = (Array.isArray(raw.files) ? raw.files : [])
+      .filter(
+        (file: any) =>
+          typeof file?.fileId === 'string' && file.fileId.length > 0,
+      )
+      .map((file: any) => ({
+        id: String(file.fileId),
+        fileName: String(file.fileName ?? '附件'),
+        mimeType:
+          typeof file.mimeType === 'string' && file.mimeType.length <= 255
+            ? file.mimeType
+            : undefined,
+        transport:
+          typeof file.transport === 'string' ? file.transport : undefined,
+        sizeBytes: Number.isSafeInteger(file.sizeBytes)
+          ? file.sizeBytes
+          : undefined,
+        storageSessionId:
+          typeof file.storageSessionId === 'string'
+            ? file.storageSessionId
+            : undefined,
+        ...(normalizeAttachmentEncryption(file.encryption)
+          ? { encryption: normalizeAttachmentEncryption(file.encryption) }
+          : {}),
+      }));
+    const replyTo = summarizeBotReply(raw.replyTo);
+    const linkedSessionIds = (
+      Array.isArray(raw.linkedSessionIds) ? raw.linkedSessionIds : []
+    )
+      .filter((entry: unknown): entry is string => typeof entry === 'string')
+      .map((entry: string) => entry.trim())
+      .filter(Boolean)
+      .slice(0, 16);
+    const card = summarizeBotCard(raw.card);
+    const actionResolutions = summarizeBotActionResolutions(
+      raw.actionResolutions,
+    );
+    const createdAt = finiteNumberOrUndefined(raw.createdAt);
+    const payload = {
+      id,
+      body,
+      ...(images.length > 0 ? { images } : {}),
+      ...(files.length > 0 ? { files } : {}),
+      ...(replyTo ? { replyTo } : {}),
+      ...(linkedSessionIds.length > 0 ? { linkedSessionIds } : {}),
+      ...(card ? { card } : {}),
+      ...(actionResolutions ? { actionResolutions } : {}),
+      ...(createdAt !== undefined ? { createdAt } : {}),
+    };
+    return {
+      itemId,
+      rev: bump(projection, key, JSON.stringify(payload)),
+      type,
+      ...payload,
+    } as ItemSummary;
+  }
+
+  if (type === 'bot_reaction') {
+    const emoji = typeof raw.emoji === 'string' ? raw.emoji.trim() : '';
+    const targetTurnId =
+      typeof raw.targetTurnId === 'string' && raw.targetTurnId.trim()
+        ? raw.targetTurnId.trim()
+        : undefined;
+    const createdAt = finiteNumberOrUndefined(raw.createdAt);
+    const payload = {
+      emoji,
+      ...(targetTurnId ? { targetTurnId } : {}),
+      ...(createdAt !== undefined ? { createdAt } : {}),
+    };
+    return {
+      itemId,
+      rev: bump(projection, key, JSON.stringify(payload)),
+      type,
+      ...payload,
+    } as ItemSummary;
+  }
+
+  if (type === 'bot_status') {
+    const status = typeof raw.status === 'string' ? raw.status.trim() : '';
+    const updatedAt = finiteNumberOrUndefined(raw.updatedAt);
+    const payload = {
+      status,
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
+    };
+    return {
+      itemId,
+      rev: bump(projection, key, JSON.stringify(payload)),
+      type,
+      ...payload,
+    } as ItemSummary;
+  }
+
   return { itemId, rev: bump(projection, key, type), type } as ItemSummary;
 }
 
@@ -1056,6 +1472,7 @@ function summarizeEntry(
         : undefined,
   };
   const metadata = readTurnMetadata(entry);
+  const authorKind = readMessageAuthorKind(entry?.author);
   const author = readAgentMessageAuthor(entry?.author);
   const value = {
     ...metadata,
@@ -1064,7 +1481,7 @@ function summarizeEntry(
       projection,
       `entry/${id}`,
       summarizedItems.map((i) => `${i.itemId}:${i.rev}`).join(',') +
-        `|${entry?.queueRevisionId}|${entry?.status}|${entry?.finished}|${JSON.stringify(fileDiffs)}|${JSON.stringify(modelInfo)}|${JSON.stringify(metadata)}|${JSON.stringify(author)}`,
+        `|${entry?.queueRevisionId}|${entry?.status}|${entry?.finished}|${JSON.stringify(fileDiffs)}|${JSON.stringify(modelInfo)}|${JSON.stringify(metadata)}|${authorKind ?? ''}|${JSON.stringify(author)}`,
     ),
     role: String(entry?.role ?? 'assistant'),
     status: String(entry?.status ?? (entry?.read ? 'seen' : 'pending')),
@@ -1084,6 +1501,7 @@ function summarizeEntry(
       : {}),
     // Who sent a user turn, for its avatar and name.
     userId: typeof entry?.userId === 'string' ? entry.userId : undefined,
+    ...(authorKind ? { authorKind } : {}),
     ...(author ? { author } : {}),
     items: summarizedItems,
     ...(fileDiffs.length ? { fileDiffs } : {}),
@@ -1599,10 +2017,13 @@ function summarizeLoroEntry(
     inputConfig: shallowInput,
   });
   const rawAuthor = container.get('author');
+  const rawAuthorValue =
+    rawAuthor === undefined ? undefined : readContainerValue(rawAuthor);
+  const authorKind = readMessageAuthorKind(rawAuthorValue);
   const author =
-    rawAuthor === undefined
+    rawAuthorValue === undefined
       ? undefined
-      : readAgentMessageAuthor(readContainerValue(rawAuthor));
+      : readAgentMessageAuthor(rawAuthorValue);
 
   const inputRevision =
     role === 'user' ? container.get('queueRevisionId') : undefined;
@@ -1614,7 +2035,7 @@ function summarizeLoroEntry(
       projection,
       `entry/${id}`,
       summarizedItems.map((i) => `${i.itemId}:${i.rev}`).join(',') +
-        `|${inputRevision}|${rawStatus}|${finished}|${JSON.stringify(fileDiffs)}|${JSON.stringify(modelInfo)}|${JSON.stringify(metadata)}|${JSON.stringify(author)}`,
+        `|${inputRevision}|${rawStatus}|${finished}|${JSON.stringify(fileDiffs)}|${JSON.stringify(modelInfo)}|${JSON.stringify(metadata)}|${authorKind ?? ''}|${JSON.stringify(author)}`,
     ),
     role,
     status,
@@ -1626,6 +2047,7 @@ function summarizeLoroEntry(
     modelInfo: modelInfo.name || modelInfo.modelId ? modelInfo : undefined,
     userTurnId,
     userId,
+    ...(authorKind ? { authorKind } : {}),
     ...(author ? { author } : {}),
     items: summarizedItems,
     ...(fileDiffs.length ? { fileDiffs } : {}),

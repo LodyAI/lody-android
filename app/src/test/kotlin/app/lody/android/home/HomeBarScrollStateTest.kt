@@ -131,4 +131,25 @@ class HomeBarScrollStateTest {
         state.move(0, 140, direction = DOWN)
         assertTrue(state.collapsed)
     }
+
+    @Test fun resetClearsBaselineAcrossTabSwitchesSoBotsTabCollapsesCleanly() {
+        val state = HomeBarScrollState()
+        // Chats tab scrolled far down and collapsed the bar.
+        state.move(0, 0, direction = 0)
+        state.move(10, 80, direction = DOWN)
+        assertTrue(state.collapsed)
+
+        // Switching to Bots tab resets both collapsed state and the previous tab's index baseline.
+        state.reset()
+        assertFalse(state.collapsed)
+
+        // Bots tab was previously resting at index 2, offset 10; first sample sets the new baseline.
+        state.move(2, 10, direction = 0, scrolling = false)
+        assertFalse(state.collapsed)
+        // Small downward nudge stays expanded; crossing threshold collapses the bar on Bots too.
+        state.move(2, 20, direction = DOWN)
+        assertFalse(state.collapsed)
+        state.move(2, 40, direction = DOWN)
+        assertTrue(state.collapsed)
+    }
 }

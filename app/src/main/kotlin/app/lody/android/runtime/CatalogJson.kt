@@ -11,7 +11,7 @@ object CatalogJson {
             stringMap(json, "machineNames"), stringMap(json, "machineOs"), ProviderUsageJson.parse(json),
             machineSimulators(json), machineEmulators(json), machineCapabilities(json),
             StatusViewJson.statusView(json.optJSONObject("statusView")), StatusViewJson.pinSections(json.optJSONArray("pinSections")),
-            stringMap(json, "machineOwners"))
+            stringMap(json, "machineOwners"), bots(json.optJSONArray("bots")), stringMap(json, "botAvatars"))
     }
 
     fun project(json: JSONObject) = CatalogProject(
@@ -46,9 +46,11 @@ object CatalogJson {
         detached = json.has("parentConversationId") && json.isNull("parentConversationId"),
         unreadMessageAt = json.optMillis("unreadMessageAt"),
         unreadQuiet = json.has("unreadMessageAt") && json.isNull("unreadMessageAt"),
+        openedByBotId = json.optText("openedByBotId"),
         openedByRootSessionId = json.optText("openedByRootSessionId"),
         parentSessionId = json.optText("parentSessionId"),
         childSessionPlacement = json.optText("childSessionPlacement"),
+        bot = json.optJSONObject("bot")?.let(::sessionBotMarker),
         cliType = json.optText("cliType"),
         agentType = json.optText("agentType"),
         resume = json.optText("resume"),
@@ -181,7 +183,11 @@ object CatalogJson {
             .put("machineEmulators", JSONObject(snapshot.machineEmulators))
             .put("machineCapabilities", putMachineCapabilities(snapshot.machineCapabilities))
             .put("pinSections", StatusViewJson.putPinSections(snapshot.pinSections))
-            .apply { snapshot.statusView?.let { put("statusView", StatusViewJson.putStatusView(it)) } }
+            .apply {
+                snapshot.statusView?.let { put("statusView", StatusViewJson.putStatusView(it)) }
+                if (snapshot.bots.isNotEmpty()) put("bots", JSONArray(snapshot.bots.map(::putWorkspaceBot)))
+                if (snapshot.botAvatars.isNotEmpty()) put("botAvatars", JSONObject(snapshot.botAvatars))
+            }
 
     fun putProject(project: CatalogProject) = JSONObject().apply {
         put("id", project.id)
@@ -219,9 +225,11 @@ object CatalogJson {
         else session.parentConversationId?.let { put("parentConversationId", it) }
         if (session.unreadQuiet) put("unreadMessageAt", JSONObject.NULL)
         else session.unreadMessageAt?.let { put("unreadMessageAt", it) }
+        session.openedByBotId?.let { put("openedByBotId", it) }
         session.openedByRootSessionId?.let { put("openedByRootSessionId", it) }
         session.parentSessionId?.let { put("parentSessionId", it) }
         session.childSessionPlacement?.let { put("childSessionPlacement", it) }
+        session.bot?.let { put("bot", putSessionBotMarker(it)) }
         session.cliType?.let { put("cliType", it) }
         session.agentType?.let { put("agentType", it) }
         session.resume?.let { put("resume", it) }
@@ -255,6 +263,82 @@ object CatalogJson {
         if (session.workspaceUnpushed) put("workspaceUnpushed", true)
         session.autoDelivery?.let { put("autoDelivery", putAutoDelivery(it)) }
         session.lastRunningSeen?.let { put("lastRunningSeen", it) }
+    }
+
+    private fun sessionBotMarker(json: JSONObject): SessionBotMarker? {
+        val version = (json.opt("version") as? Number)?.toInt() ?: return null
+        if (version != 1) return null
+        val contextKind = json.optText("contextKind")?.takeIf {
+            it == "chat" || it == "trigger" || it == "collab_request" || it == "channel"
+        }?.takeUnless { it == "chat" }
+        val pendingAt = json.optMillis("pendingDecisionAt")?.takeIf { it > 0L }
+        return SessionBotMarker(
+            version = 1,
+            botId = json.optText("botId"),
+            contextKind = contextKind,
+            contextKey = json.optText("contextKey"),
+            pendingDecisionAt = pendingAt,
+            pendingDecisionTitle = if (pendingAt != null) json.optText("pendingDecisionTitle") else null,
+        )
+    }
+
+    private fun putSessionBotMarker(marker: SessionBotMarker): JSONObject =
+        JSONObject().put("version", marker.version).apply {
+            marker.botId?.let { put("botId", it) }
+            marker.contextKind?.let { put("contextKind", it) }
+            marker.contextKey?.let { put("contextKey", it) }
+            marker.pendingDecisionAt?.let { put("pendingDecisionAt", it) }
+            marker.pendingDecisionTitle?.let { put("pendingDecisionTitle", it) }
+        }
+
+    private fun bots(array: JSONArray?): List<WorkspaceBot> {
+        if (array == null) return emptyList()
+        return (0 until array.length()).mapNotNull { index ->
+            array.optJSONObject(index)?.let(::workspaceBot)
+        }
+    }
+
+    private fun workspaceBot(json: JSONObject): WorkspaceBot? {
+        val id = json.optText("id") ?: return null
+        val kind = json.optText("kind")?.takeIf { it == "primary" || it == "specialist" } ?: return null
+        val ownerUserId = json.optText("ownerUserId") ?: return null
+        val activeSessionId = json.optText("activeSessionId") ?: return null
+        val machineId = json.optText("machineId") ?: return null
+        val visibility = json.optText("visibility")?.takeIf { it == "private" || it == "workspace" } ?: "private"
+        val isArchived = json.opt("isArchived") == true
+        return WorkspaceBot(
+            id = id,
+            kind = kind,
+            ownerUserId = ownerUserId,
+            visibility = visibility,
+            name = json.optText("name") ?: "Lody",
+            description = json.optText("description"),
+            avatarRev = if (isArchived) null else json.optText("avatarRev"),
+            activeSessionId = activeSessionId,
+            machineId = machineId,
+            agentConfigId = json.optText("agentConfigId"),
+            isArchived = isArchived,
+            createdAt = json.optMillis("createdAt") ?: 0L,
+            updatedAt = json.optMillis("updatedAt") ?: 0L,
+            revision = json.optCount("revision")?.takeIf { it > 0 } ?: 1,
+        )
+    }
+
+    private fun putWorkspaceBot(bot: WorkspaceBot): JSONObject = JSONObject().apply {
+        put("id", bot.id)
+        put("kind", bot.kind)
+        put("ownerUserId", bot.ownerUserId)
+        put("visibility", bot.visibility)
+        put("name", bot.name)
+        bot.description?.let { put("description", it) }
+        if (!bot.isArchived) bot.avatarRev?.let { put("avatarRev", it) }
+        put("activeSessionId", bot.activeSessionId)
+        put("machineId", bot.machineId)
+        bot.agentConfigId?.let { put("agentConfigId", it) }
+        if (bot.isArchived) put("isArchived", true)
+        put("createdAt", bot.createdAt)
+        put("updatedAt", bot.updatedAt)
+        put("revision", bot.revision)
     }
 
     private fun autoDelivery(json: JSONObject): CatalogAutoDelivery? {

@@ -374,12 +374,14 @@ sealed interface ChatLeadingAction {
 
 /** Destinations selectable in `InboxPadBar` (Settings is always a modal sheet, never a detail destination). */
 enum class RegularDetailDestination {
+    Bots,
     Chats,
     Today,
     PullRequests,
     Schedules;
 
     fun toHomeTab(): HomeTab = when (this) {
+        Bots -> HomeTab.Bots
         Chats -> HomeTab.Chats
         Today -> HomeTab.Today
         PullRequests -> HomeTab.PullRequests

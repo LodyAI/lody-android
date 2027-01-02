@@ -54,6 +54,44 @@ export type SessionAutoDelivery = {
   updatedAt: number;
 };
 
+/** Execution context role of a Bot session (`SessionMeta.bot.contextKind`). */
+export type SessionBotContextKind =
+  | 'chat'
+  | 'trigger'
+  | 'collab_request'
+  | 'channel';
+
+/** Slim Workspace Meta link (`SessionMeta.bot`) binding a session to its WorkspaceBot. */
+export type SessionBotMarker = {
+  version: 1;
+  botId?: string;
+  contextKind?: SessionBotContextKind;
+  contextKey?: string;
+  pendingDecisionAt?: number;
+  pendingDecisionTitle?: string;
+};
+
+export type WorkspaceBotKind = 'primary' | 'specialist';
+export type WorkspaceBotVisibility = 'private' | 'workspace';
+
+/** First-class Bot entity stored in Workspace Flock (`['bot', botId]`). */
+export type WorkspaceBot = {
+  id: string;
+  kind: WorkspaceBotKind;
+  ownerUserId: string;
+  visibility: WorkspaceBotVisibility;
+  name: string;
+  description?: string;
+  avatarRev?: string;
+  activeSessionId: string;
+  machineId: string;
+  agentConfigId?: string;
+  isArchived?: boolean;
+  createdAt: number;
+  updatedAt: number;
+  revision: number;
+};
+
 export type Session = {
   lastModel?: { modelId?: string; name?: string } | null;
   /** Session meta `contextWindowUsage`, written by the owner CLI (web composer usage). */
@@ -65,7 +103,10 @@ export type Session = {
   machineId: string;
   title: string;
   openedBySessionId?: string;
+  openedByBotId?: string;
   openedByRootSessionId?: string;
+  /** Bot conversation marker (`SessionMeta.bot`), present on Bot-owned conversations. */
+  bot?: SessionBotMarker;
   /**
    * Mutable logical parent (session meta `parentConversationId`): a conversation id,
    * `null` when explicitly standalone, absent to fall back to `openedBySessionId`.
@@ -153,6 +194,10 @@ export type Catalog = {
   pinSections?: import('../contract/status-view.ts').PinSection[];
   /** Status view layouts computed by the shared planner; native clients only render them. */
   statusView?: import('../contract/status-view.ts').CatalogStatusView;
+  /** First-class Bots from Workspace Flock (`['bot', botId]`). */
+  bots?: WorkspaceBot[];
+  /** Resolved Bot custom avatar data URLs (`{workspaceId}:ba`) matching active `avatarRev`. */
+  botAvatars?: Record<string, string>;
 };
 export type SavedCatalog = { catalog: Catalog; syncedAt: number };
 export type Connection = {

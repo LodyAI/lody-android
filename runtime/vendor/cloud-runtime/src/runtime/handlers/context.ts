@@ -1,6 +1,7 @@
 import type { ExportBundle, Flock } from '@loro-dev/flock-wasm/base64';
 import type { StreamsClient } from '@loro-dev/streams-client';
-import type { Catalog, Project } from '../../models/catalog.ts';
+import type { Catalog, Project, WorkspaceBot } from '../../models/catalog.ts';
+import type { BotAvatarEntry } from '../../protocol/catalog.ts';
 import type { MachinePresence } from '../../models/machines.ts';
 import type { PinSection } from '../../contract/status-view.ts';
 import type { Grant, SessionRuntimeEvent } from '../../contract/methods.ts';
@@ -58,6 +59,10 @@ export type RuntimeState = {
     (MetaReplica & { missing?: boolean; synced?: boolean }) | undefined;
   /** Last read `pinSection` rows; `loaded` is false until the first read. */
   pinSections: { sections: PinSection[]; loaded: boolean };
+  /** Last read `bot` rows from `${workspace}:wf:workspace`. */
+  bots: WorkspaceBot[];
+  /** Last read `avatar` rows from lazy `${workspace}:ba`. */
+  botAvatarRows: Record<string, BotAvatarEntry>;
 };
 
 export type MetaObserverBatch = {

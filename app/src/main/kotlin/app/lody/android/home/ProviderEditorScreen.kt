@@ -114,6 +114,14 @@ internal fun ProviderEditorScreen(
                 onQuotaTap = onOpenUsage,
             )
 
+            if (AgentLogo.isLodyAgent(draft.cliType, draft.agentType)) {
+                LodyFormNotice(
+                    lines = listOf(stringResource(R.string.settings_agent_sorbet_unavailable)),
+                    tone = LodyNoticeTone.Warning,
+                    modifier = Modifier.padding(horizontal = LodyLayout.screenPaddingX),
+                )
+            }
+
             if (error != null) {
                 Text(
                     providerError(error),

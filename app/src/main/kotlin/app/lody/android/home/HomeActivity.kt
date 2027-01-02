@@ -415,7 +415,7 @@ class HomeActivity : ComponentActivity() {
                             activeModal = RegularModal.Settings(compactSettingsPage)
                             compactSettingsPage = SettingsPage.Root
                         }
-                        if (selectedId != null) {
+                        if (selectedId != null && homeTab != HomeTab.Bots) {
                             homeTab = HomeTab.Chats
                         } else if (homeTab == HomeTab.Today) {
                             val nextPlan = RegularColumnPlan.resolve(
@@ -458,7 +458,7 @@ class HomeActivity : ComponentActivity() {
                     overlaySidebarOpen = false
                     prCreateSeed = null
                 }
-                fun openConversation(id: String, title: String = "") {
+                fun openConversation(id: String, title: String = "", fromBots: Boolean = false) {
                     if (selectedId != id) inspectorController.closeAll()
                     selectedId = id
                     selectedTitle = title
@@ -466,7 +466,17 @@ class HomeActivity : ComponentActivity() {
                     prCreateSeed = null
                     activeModal = null
                     overlaySidebarOpen = false
-                    if (layout.isRegular) homeTab = HomeTab.Chats
+                    if (layout.isRegular) {
+                        val snap = catalog.snapshot
+                        val session = snap?.sessions?.firstOrNull { it.id == id }
+                        val rootId = session?.parentSessionId?.takeIf { it.isNotBlank() } ?: id
+                        val hasBots = snap != null && !HomeBotsModel.build(snap, user?.id).isEmpty
+                        val isBotSurface = fromBots ||
+                            session?.isBot == true ||
+                            snap?.bots?.any { !it.isArchived && it.activeSessionId == rootId } == true ||
+                            HomeBotsModel.resolveBotHostedSessions(snap, user?.id).containsKey(rootId)
+                        homeTab = if (isBotSurface && hasBots) HomeTab.Bots else HomeTab.Chats
+                    }
                 }
                 fun toggleTodayPin() {
                     val next = !todayPinned
@@ -1065,7 +1075,7 @@ class HomeActivity : ComponentActivity() {
                                 Box(Modifier.fillMaxSize()) {
                                     ChatScreen(
                                         repository, chatScope, id,
-                                        chatContext(env.catalog, id, env.selectedTitle, env.user, activeDraft).copy(readOnly = env.members[env.user.id]?.readOnly == true),
+                                        chatContext(env.catalog, id, env.selectedTitle, env.user, activeDraft, env.members).copy(readOnly = env.members[env.user.id]?.readOnly == true),
                                         onBack = { env.onClearSelection(id) },
                                         onSelectTab = { env.onSelectTab(id, it) },
                                         persistDraft = env.workspace.contentMode == WorkspaceContentMode.PLAINTEXT,
@@ -1083,6 +1093,7 @@ class HomeActivity : ComponentActivity() {
                                         onOpenToday = { env.onOpenToday(id, env.user.id) },
                                         onOpenTodayTarget = { env.onOpenTodayTarget(id, it) },
                                         onOpenSessionLink = { env.onOpenSessionLink(id, it) },
+                                        onOpenHostedSession = { targetId -> env.onOpenConversation(targetId, "") },
                                         leadingAction = args.leadingAction,
                                         horizontalInsetsSides = args.horizontalSides,
                                     )
@@ -1234,6 +1245,23 @@ class HomeActivity : ComponentActivity() {
                                 settingsDeps = settingsDeps,
                                 scope = workspace?.let { RuntimeScope(user.id, it.id) },
                                 onOpenSession = { id -> openConversation(id) },
+                                onOpenBot = { bot ->
+                                    val sid = bot.sessionId
+                                    if (!sid.isNullOrBlank()) {
+                                        openConversation(sid, bot.name, fromBots = true)
+                                    } else {
+                                        activityScope.launch {
+                                            routeSnackbar.showSnackbar(getString(R.string.home_bot_no_session_yet))
+                                        }
+                                    }
+                                },
+                                onOpenBotHostedSession = { _, hosted ->
+                                    val session = catalog.snapshot?.sessions?.firstOrNull { it.id == hosted.id }
+                                    val resolved = if (activeScope != null && session != null) {
+                                        browsing.resolve(activeScope, session, catalog.snapshot?.sessions.orEmpty())
+                                    } else hosted.id
+                                    openConversation(resolved, if (resolved == hosted.id) hosted.title else "", fromBots = true)
+                                },
                                 statusView = statusView,
                                 onDeleteArchive = { scope, id, ids ->
                                     val removed = repository.delete(scope, id, ids)
@@ -1385,6 +1413,7 @@ class HomeActivity : ComponentActivity() {
                             else -> WindowInsetsSides.Horizontal
                         }
                         val sidebarDestination = when {
+                            homeTab == HomeTab.Bots -> RegularDetailDestination.Bots
                             selectedId != null -> RegularDetailDestination.Chats
                             homeTab == HomeTab.Today && !todayShowingPinnedColumn -> RegularDetailDestination.Today
                             homeTab == HomeTab.PullRequests -> RegularDetailDestination.PullRequests
@@ -1397,8 +1426,11 @@ class HomeActivity : ComponentActivity() {
                             onSelectDestination = { dest ->
                                 overlaySidebarOpen = false
                                 when (dest) {
+                                    RegularDetailDestination.Bots -> {
+                                        if (homeTab != HomeTab.Bots) homeTab = HomeTab.Bots
+                                    }
                                     RegularDetailDestination.Chats -> {
-                                        if (selectedId == null && homeTab != HomeTab.Chats) homeTab = HomeTab.Chats
+                                        if (homeTab != HomeTab.Chats) homeTab = HomeTab.Chats
                                     }
                                     RegularDetailDestination.Today -> openToday(
                                         TodayExternalTarget(
@@ -1713,15 +1745,48 @@ private fun uiState(auth: AuthState, catalog: CatalogState): ChatListUiState {
 }
 
 /** The conversation's header and sending context from the catalog (title, project · branch). */
-private fun chatContext(catalog: CatalogState, id: String, title: String, user: app.lody.android.auth.Account, draftTab: CatalogSession? = null): app.lody.android.chat.ChatContext {
+private fun chatContext(
+    catalog: CatalogState,
+    id: String,
+    title: String,
+    user: app.lody.android.auth.Account,
+    draftTab: CatalogSession? = null,
+    members: Map<String, WorkspaceMember> = emptyMap(),
+): app.lody.android.chat.ChatContext {
     val snapshot = catalog.snapshot
     val session = snapshot?.sessions?.firstOrNull { it.id == id } ?: draftTab
     val allSessions = if (draftTab != null && snapshot?.sessions?.none { it.id == draftTab.id } == true) snapshot.sessions + draftTab else snapshot?.sessions.orEmpty()
     val project = snapshot?.projects?.firstOrNull { it.id == session?.projectId && !it.id.endsWith(":unassigned") }
     val subtitle = listOfNotNull(project?.name, session?.branchName).joinToString(" · ")
     val repository = project?.repoFullName ?: session?.projectId?.removePrefix("github:")?.takeIf { session.projectId.startsWith("github:") }
+    fun toChatBotContext(resolved: ResolvedBotSession): app.lody.android.chat.ChatBotContext {
+        val ownerName = resolved.ownerId?.let { uid ->
+            members[uid]?.name?.trim()?.substringBefore(' ')?.takeIf { it.isNotEmpty() }
+                ?: members[uid]?.name?.takeIf { it.isNotBlank() }
+        }
+        return app.lody.android.chat.ChatBotContext(
+            botId = resolved.botId,
+            name = resolved.name,
+            description = resolved.description,
+            avatarDataUrl = resolved.avatarDataUrl,
+            isPrimary = resolved.isPrimary,
+            isShared = resolved.isShared,
+            isOwner = resolved.isOwner,
+            ownerName = ownerName,
+            sessionId = resolved.sessionId,
+        )
+    }
+    val resolvedBot = HomeBotsModel.resolveBotForSession(snapshot, id, user.id)?.let(::toChatBotContext)
+    val resolvedHostBot = if (resolvedBot == null) {
+        HomeBotsModel.resolveHostBotForSession(snapshot, id, user.id)?.let(::toChatBotContext)
+    } else null
+    val hostedForBot = if (resolvedBot?.botId != null) {
+        val section = HomeBotsModel.build(snapshot, user.id)
+        val allBotRows = listOfNotNull(section.primary) + section.myBots + section.teamBots
+        allBotRows.firstOrNull { it.botId == resolvedBot.botId }?.hostedSessions.orEmpty()
+    } else emptyList()
     return app.lody.android.chat.ChatContext(
-        session?.title?.ifBlank { null } ?: title, subtitle, session, user,
+        resolvedBot?.name ?: session?.title?.ifBlank { null } ?: title, subtitle, session, user,
         relatedSessions = snapshot?.sessions.orEmpty(),
         closedTabs = session?.let { app.lody.android.chat.DirectoryTabs.closed(it, allSessions) }.orEmpty(),
         tabs = session?.let { app.lody.android.chat.DirectoryTabs.sessions(it, allSessions) }.orEmpty(),
@@ -1744,6 +1809,9 @@ private fun chatContext(catalog: CatalogState, id: String, title: String, user: 
         parents = snapshot?.statusView?.parents.orEmpty(),
         pinPlaces = ChatListModel.pinPlaces(snapshot?.statusView?.team),
         follows = ChatListModel.following(snapshot?.statusView?.team),
+        bot = resolvedBot,
+        hostBot = resolvedHostBot,
+        botHostedSessions = hostedForBot,
     )
 }
 

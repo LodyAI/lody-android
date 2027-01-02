@@ -1527,5 +1527,19 @@
       "src/runtime/project-settings.ts"
     ],
     "note": "Mirrors the renameLocalProject project settings action from LodyAI/lody-ios#542: it rewrites only the name of an existing Machine Flock localProject row through stageFlockAppend and republishes the catalog. The three source files are byte-identical to that commit; runtime-contract.json carries only this change's hunks."
+  },
+  "workspaceBotDisplay": {
+    "repository": "LodyAI/Lody",
+    "files": [
+      "src/models/catalog.ts",
+      "src/models/session.ts",
+      "src/protocol/catalog.ts",
+      "src/runtime/handlers/context.ts",
+      "src/runtime/handlers/lifecycle.ts",
+      "src/runtime/index.ts",
+      "src/runtime/project.ts",
+      "src/runtime/status-view.ts"
+    ],
+    "note": "Projects WorkspaceBot rows (`['bot', botId]` from `:wf:workspace`), lazy custom Bot avatars (`['avatar', botId]` from `:ba` when an active Bot sets `avatarRev`), `SessionMeta.bot` and `openedByBotId` onto Catalog snapshots; excludes Bot sessions from `statusView` tiers and parent trees; and projects `bot_message`, `bot_reaction`, `bot_status`, `bot_collab_request`, `bot_trigger_receipt`, and `authorKind` onto session transcript entries. Dependencies, contract, and licenses are unchanged."
   }
 }

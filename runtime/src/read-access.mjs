@@ -103,6 +103,8 @@ export function createReadAccess(fetch, emit=()=>{}, {timeUrl,NativeWebSocket,ro
   // Schedules: the Flock registry and one schedule's Loro doc are each created, read and appended.
   // Agent Roles: the workspace Flock is read, created when missing and appended by Role edits.
   if(stream===config.workspace+':wf:workspace')return read || ['PUT','POST'].includes(request.method);
+  // Bot custom avatars: lazy read-only Flock (`{workspace}:ba`).
+  if(stream===config.workspace+':ba')return read;
   // Prompt shortcuts: workspace-scoped index Flock and body docs.
   if(stream===config.workspace+':shortcut-index')return read || ['PUT','POST'].includes(request.method);
   if(new RegExp('^'+config.workspace+':shortcut:[^:/]{1,600}$').test(stream))return read || ['PUT','POST'].includes(request.method);

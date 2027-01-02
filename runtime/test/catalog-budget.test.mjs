@@ -33,7 +33,7 @@ const idlePresence=()=>({state:'unknown',onlineMachineIds:[]});
 const source=await readFile(new URL('../vendor/cloud-runtime/src/runtime/index.ts',import.meta.url),'utf8');
 // Module constants the extracted functions read: the live workspace Flock read (pin sections)
 // shares the catalog watcher under this key and never gates the catalog.
-const MODULE_CONSTANTS="var WORKSPACE_STREAM='@wf:workspace';\nvar createStreamsPayloadProtectionResolver=()=>undefined;\nvar e2eeSession={isWorkspaceEncrypted:()=>false,getStatus:()=>({state:'plaintext'})};\nvar bumpFlockGeneration=()=>{};\nvar streamsWebSocketFor=()=>({});\nvar recordMetaBundle=()=>{};\n";
+const MODULE_CONSTANTS="var WORKSPACE_STREAM='@wf:workspace';\nvar BOT_AVATARS_STREAM='@ba';\nvar workspaceBotRows=()=>[];\nvar botAvatarRows=()=>({});\nvar createStreamsPayloadProtectionResolver=()=>undefined;\nvar e2eeSession={isWorkspaceEncrypted:()=>false,getStatus:()=>({state:'plaintext'})};\nvar bumpFlockGeneration=()=>{};\nvar streamsWebSocketFor=()=>({});\nvar recordMetaBundle=()=>{};\n";
 
 // Execute the production watcher with deterministic transport windows.
 async function runWatcher({snapshot=1024, updates=0, initialReady=true, reads=[], fallback=snapshot, mode='meta', metadata, offset='1'}={}) {

@@ -145,7 +145,15 @@ data class ChatContext(
     val follows: Set<String> = emptySet(),
     /** The member cannot write the workspace (a viewer, from the live member list): no status actions. */
     val readOnly: Boolean = false,
-)
+    /** Resolved Bot identity when this conversation belongs to a Workspace Bot; null for ordinary sessions. */
+    val bot: ChatBotContext? = null,
+    /** Hosting Bot for a Bot-hosted coding session (Desktop `BotHostCrumb`); null for direct Bot chats and ordinary Chats. */
+    val hostBot: ChatBotContext? = null,
+    /** Active conversations hosted by this Bot when viewing a direct Bot chat. */
+    val botHostedSessions: List<app.lody.android.home.HomeBotHostedSession> = emptyList(),
+) {
+    val isBotConversation: Boolean get() = bot != null || session?.isBot == true
+}
 
 /** The More menu's Remote preview submenu model. */
 internal data class PreviewMenu(
@@ -258,6 +266,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     onOpenTodayTarget: ((app.lody.android.today.TodayExternalTarget) -> Unit)? = null,
     /** Routes in-app `https://lody.ai/<ws>/sessions/<id>` and `lody://session/...` links natively. */
     onOpenSessionLink: ((app.lody.android.home.SessionAppLink) -> Unit)? = null,
+    /** Navigates between a Bot conversation and its hosted coding sessions (or back to its host Bot). */
+    onOpenHostedSession: ((String) -> Unit)? = null,
     /** Leading navigation button in [ChatHeader] (Back on phones, SidebarToggle or None in split layouts). */
     leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back,
     /** Horizontal safe-drawing sides applied to the conversation surface; narrows beside split panes. */
@@ -265,6 +275,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     /** Optional initial full-text search query (iOS `SessionController(findQuery:)`). */
     initialFindQuery: String = "",
 ) {
+    val isBotConversation = context.isBotConversation
+    val latestBotContext by rememberUpdatedState(context.bot)
+    var botLiveStatus by remember(id, scope) { mutableStateOf<String?>(null) }
     var status by remember(id, scope) { mutableStateOf("syncing") }
     var syncOverflow by remember(id, scope) { mutableStateOf(false) }
     var liveStatus by remember(id, scope) { mutableStateOf<app.lody.android.runtime.LiveSessionStatus?>(null) }
@@ -380,7 +393,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val deferObserve = isDraftTab || (creation != null &&
         creation.phase in setOf("creating", "waiting", "sending", "failed"))
     val connectionClosedOrDraft = context.session?.isTabClosed == true || isDraftTab
-    LaunchedEffect(scope, id, deferObserve, connectionClosedOrDraft) {
+    LaunchedEffect(scope, id, deferObserve, connectionClosedOrDraft, isBotConversation) {
         if (deferObserve) return@LaunchedEffect
         val repair = QuickJsMarkdownRepair.fromAssets(appContext)
         val rendered = mutableMapOf<String, Triple<SessionMessage, Long?, ChatEntry>>()
@@ -418,8 +431,27 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 val (nextHasStreamingAssistant, nextRunningTurn) = assistantTurnFacts(snapshot.messages)
                 val paced = pacer.presentation()
                 val prewarmDark = isDarkTheme
+                val currentBotContext = latestBotContext
                 val nextEntries = withContext(Dispatchers.Default) {
                     val transcriptMessages = paced.filterNot { it.role == "user" && it.status == "queued" }
+                    if (isBotConversation) {
+                        val activeKeys = HashSet<String>(transcriptMessages.size)
+                        val projected = BotStreamModel.projectEntries(
+                            transcriptMessages = transcriptMessages,
+                            botContext = currentBotContext,
+                            formatTime = ::turnTime,
+                            parseMarkdown = { cacheKey, text ->
+                                activeKeys += cacheKey
+                                proseCache[cacheKey]?.takeIf { it.first == text && !it.second }?.third
+                                    ?: proseSessions.getOrPut(cacheKey) { StreamingMarkdownSession() }
+                                        .update(text, streaming = false, repair = repair, prewarmCodeDark = prewarmDark)
+                                        .also { proseCache[cacheKey] = Triple(text, false, it) }
+                            },
+                        )
+                        proseCache.keys.retainAll(activeKeys)
+                        proseSessions.keys.retainAll(activeKeys)
+                        projected
+                    } else {
                     // The transcript can retain an unfinished turn after a daemon crash.
                     // Preserve its Stop target, but only animate the live assistant.
                     val liveTurn = nextRunningTurn.takeIf { snapshot.liveStatus != null }
@@ -485,6 +517,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                     proseCache.keys.retainAll { key -> key.substringBefore(':') in activeIds }
                     proseSessions.keys.retainAll { key -> key.substringBefore(':') in activeIds }
                     next
+                    }
                 }
                 entriesState.value = nextEntries
                 val nextEntryIds = nextEntries.mapTo(HashSet(nextEntries.size)) { it.id }
@@ -528,6 +561,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 transcriptLoaded = snapMessages.isNotEmpty()
                 hasStreamingAssistant = nextHasStreamingAssistant
                 runningTurn = nextRunningTurn
+                botLiveStatus = if (isBotConversation) BotStreamModel.resolveLiveStatus(snapMessages) else null
                 latestUserTurnId = nextLatestUser
                 lastMessageStreaming = snapMessages.lastOrNull()?.streaming
                 retryFailure = ChatFailures.retryable(snapMessages)
@@ -2049,7 +2083,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     }
     val automationState by automationController.state.collectAsState()
     val canAutoDeliverFromBar = automationState.canAutoDeliverFromBar(automationSupported, context.readOnly)
-    val bar = session?.takeUnless { isDraftTab }?.let {
+    val bar = session?.takeUnless { isDraftTab || (isBotConversation && context.repository.isEmpty()) }?.let {
         mergeObserved // read so a landed merge state recomposes the bar
         SessionInfoBar.of(prUpdates.apply(it), context.repository, busy = running || !canSend, canAutoDeliver = canAutoDeliverFromBar)
     }
@@ -2728,6 +2762,13 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             )
             val closedOrDraft = context.session?.isTabClosed == true || creationUnconfirmed || isDraftTab
             val liveStatusLabel = if (closedOrDraft) null else rememberLiveStatusLabel(liveStatus)
+            val botWorkingFallback = stringResource(R.string.bot_status_working)
+            val effectiveLiveStatusLabel = when {
+                closedOrDraft -> null
+                isBotConversation -> botLiveStatus ?: liveStatusLabel ?: botWorkingFallback.takeIf { hasStreamingAssistant && liveStatus != null }
+                else -> liveStatusLabel
+            }
+            val botDesktopOnlyText = stringResource(R.string.bot_card_action_desktop_only)
             val findBarRoom = if (findController.open) with(density) { findBarHeightPx.toDp() } else LodySpacing.none
             val top = headerRoom + findBarRoom
             val tabletop = app.lody.android.home.LocalLodyWindowMetrics.current.tabletop
@@ -2753,7 +2794,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 ) { all ->
                     if (context.session?.isTabClosed == true || all.isEmpty()) {
                         Box(Modifier.fillMaxSize().dismissesKeyboardOnTap(dismissKeyboardOnTap).padding(top = top, bottom = bottomInset), contentAlignment = Alignment.Center) {
-                            Text(stringResource(if (context.session?.isTabClosed == true) R.string.chat_tabs_all_closed else if (isDraftTab || status == "live") R.string.chat_empty else if (status == "offline") R.string.chat_offline else R.string.chat_loading), style = LodyTheme.typography.body, color = colors.textSecondary)
+                            if (context.session?.isTabClosed != true && (isDraftTab || status == "live") && isBotConversation && context.bot != null) {
+                                BotEmptyConversationState(bot = context.bot)
+                            } else {
+                                val emptyText = when {
+                                    context.session?.isTabClosed == true -> stringResource(R.string.chat_tabs_all_closed)
+                                    isDraftTab || status == "live" -> stringResource(R.string.chat_empty)
+                                    status == "offline" -> stringResource(R.string.chat_offline)
+                                    else -> stringResource(R.string.chat_loading)
+                                }
+                                Text(emptyText, style = LodyTheme.typography.body, color = colors.textSecondary)
+                            }
                         }
                     } else {
                         // The transcript scrolls under the floating header and behind the translucent bottom chrome.
@@ -2919,7 +2970,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 }) else null,
                                 codexPlanDecision = codexPlanDecisionActions,
                                 shareSelection = transcriptShareSelection,
-                                liveStatusLabel = liveStatusLabel,
+                                liveStatusLabel = effectiveLiveStatusLabel,
                                 pendingReplyStartMs = pendingReplyStartMs,
                                 initialUnreadAnchor = enteredUnread && initialFindQuery.isBlank(),
                                 entriesSynchronized = status == "live",
@@ -2940,6 +2991,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 onPlainTap = dismissKeyboardOnTap,
                                 onBlankTap = dismissKeyboardOnTap,
                                 findController = findController,
+                                onBotCardPrompt = if (canSend && !context.readOnly && context.session?.isTabClosed != true && !selectingForShare) {
+                                    { promptText: String ->
+                                        val trimmed = promptText.trim()
+                                        if (trimmed.isNotEmpty()) sendText(trimmed, emptyList(), emptyList())
+                                    }
+                                } else null,
+                                onBotCardDesktopOnly = {
+                                    coroutines.launch { snackbar.showSnackbar(botDesktopOnlyText) }
+                                },
                             ) }
                     }
                 }
@@ -3097,7 +3157,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                     onRevertSwitch = if (staged == null) null else ({ composerConfig = composerConfig.onAgentSwitched() }),
                                     roleEmoji = activeRole?.role?.emoji,
                                     roleName = activeRole?.role?.name,
-                                    agentName = selectedName.takeIf { it.isNotBlank() },
+                                    agentName = context.bot?.name?.takeIf { it.isNotBlank() } ?: selectedName.takeIf { it.isNotBlank() },
                                     face = listOfNotNull(modelName, displayEffort),
                                     mode = displayModeId,
                                     modeLabel = displayModeLabel,
@@ -3319,12 +3379,16 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 onBrowseFiles = if (!isDraftTab && ProjectFiles.browsable(context.session, creationUnconfirmed)) ({ browsingFiles = true }) else null,
                 previews = previewMenu.takeIf { !isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace },
                 onAutomationSettings = if (automationSupported) ({ automationSettingsOpen = true; automationController.refreshNow(includeSettings = true) }) else null,
-                status = statusMenu.takeUnless { isDraftTab },
+                status = statusMenu.takeUnless { isDraftTab || isBotConversation || context.hostBot != null },
                 onShareImage = if (!isDraftTab && context.session?.archived != true && context.session?.isTabClosed != true && !creationUnconfirmed && isPlaintextWorkspace && !selectingForShare) startShareImage else null,
                 shareBusy = shareLoading,
                 onAddToToday = triggerAddToToday,
                 actions = moreActions,
-                leadingAction = leadingAction)
+                leadingAction = leadingAction,
+                bot = context.bot,
+                hostBot = context.hostBot,
+                botHostedSessions = context.botHostedSessions,
+                onOpenHostedSession = onOpenHostedSession)
             androidx.compose.animation.AnimatedVisibility(
                 visible = findController.open,
                 enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) +
@@ -4027,14 +4091,15 @@ private val BackButtonVisualInset = (LodySize.controlLg - LodySize.controlMd) / 
 /** How long a header menu waits for the keyboard to leave before opening despite it. */
 private const val MoreMenuKeyboardWaitMillis = 800L
 
-private enum class PendingHeaderMenu { More, Tabs }
+private enum class PendingHeaderMenu { More, Tabs, HostedSessions }
 
-/** Floating header: title over the tappable machine subtitle, with conditional Tabs and More. */
+/** Floating header: title over the tappable machine subtitle, with conditional Tabs, Bot hosted sessions, and More. */
 @Composable
-internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, cloudInfo: CloudMachineDisplayInfo? = null, cloudWakeBusy: Boolean = false, onWakeCloudMachine: (() -> Unit)? = null, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, onAutomationSettings: (() -> Unit)? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null, actions: MoreActions = MoreActions(), leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back) {
+internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, cloudInfo: CloudMachineDisplayInfo? = null, cloudWakeBusy: Boolean = false, onWakeCloudMachine: (() -> Unit)? = null, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, onAutomationSettings: (() -> Unit)? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null, actions: MoreActions = MoreActions(), leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back, bot: ChatBotContext? = null, hostBot: ChatBotContext? = null, botHostedSessions: List<app.lody.android.home.HomeBotHostedSession> = emptyList(), onOpenHostedSession: ((String) -> Unit)? = null) {
     var expanded by remember(currentId) { mutableStateOf(false) }
     var history by remember(currentId) { mutableStateOf(false) }
     var restoringId by remember(currentId) { mutableStateOf<String?>(null) }
+    var hostedMenuOpen by remember(currentId) { mutableStateOf(false) }
     var more by remember(currentId) { mutableStateOf(false) }
     var page by remember(currentId) { mutableStateOf(MorePage.Main) }
     // The last submenu kept composed while it animates out after `page` returns to Main.
@@ -4064,6 +4129,7 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
         when (target) {
             PendingHeaderMenu.More -> { page = MorePage.Main; more = true }
             PendingHeaderMenu.Tabs -> { history = false; expanded = true }
+            PendingHeaderMenu.HostedSessions -> { hostedMenuOpen = true }
         }
     }
     BoxWithConstraints(Modifier.align(Alignment.TopStart).fillMaxWidth()) {
@@ -4098,12 +4164,178 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                 animationSpec = tween(LodyMotion.menuEnterMillis),
                 label = "chat-header-title-alpha",
             )
+            if (bot != null) {
+                app.lody.android.home.BotAvatar(
+                    avatarDataUrl = bot.avatarDataUrl,
+                    size = 28.dp,
+                    active = machineOnline == true,
+                    modifier = Modifier.alpha(headerTitleAlpha),
+                )
+            }
             Column(Modifier.weight(1f).padding(end = BackButtonVisualInset).alpha(headerTitleAlpha)) {
-                key(currentId) { ConversationTitle(title) }
-                if (machine.isNotBlank()) MachineItem(machine, machineOnline, loadMachine, cloudInfo, cloudWakeBusy, onWakeCloudMachine)
+                if (bot != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+                    ) {
+                        Box(Modifier.weight(1f, fill = false)) {
+                            key(currentId) { ConversationTitle(bot.name.ifBlank { title }) }
+                        }
+                        if (!bot.isOwner && !bot.ownerName.isNullOrBlank()) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(LodyRadius.full))
+                                    .background(colors.fillSecondary)
+                                    .padding(horizontal = LodySpacing.sm, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.bot_header_owner_by, bot.ownerName),
+                                    style = LodyTheme.typography.caption,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    key(currentId) { ConversationTitle(title) }
+                }
+                if (bot == null && hostBot != null) {
+                    val backLabel = stringResource(R.string.bot_header_back_to_bot, hostBot.name)
+                    val hostTargetId = hostBot.sessionId?.takeIf { it.isNotBlank() }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(LodyRadius.full))
+                                .background(colors.fillSecondary)
+                                .then(
+                                    if (hostTargetId != null && onOpenHostedSession != null) {
+                                        Modifier
+                                            .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                                onOpenHostedSession(hostTargetId)
+                                            }
+                                            .semantics { contentDescription = backLabel }
+                                    } else Modifier,
+                                )
+                                .padding(horizontal = LodySpacing.xs + 2.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs),
+                        ) {
+                            app.lody.android.home.BotAvatar(
+                                avatarDataUrl = hostBot.avatarDataUrl,
+                                size = 14.dp,
+                                active = true,
+                            )
+                            Text(
+                                text = hostBot.name,
+                                style = LodyTheme.typography.caption,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (machine.isNotBlank()) {
+                            Box(Modifier.weight(1f, fill = false)) {
+                                MachineItem(machine, machineOnline, loadMachine, cloudInfo, cloudWakeBusy, onWakeCloudMachine)
+                            }
+                        }
+                    }
+                } else if (machine.isNotBlank()) {
+                    MachineItem(machine, machineOnline, loadMachine, cloudInfo, cloudWakeBusy, onWakeCloudMachine)
+                }
             }
             Box {
                 Row(horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs), verticalAlignment = Alignment.CenterVertically) {
+                    if (bot != null && botHostedSessions.isNotEmpty() && onOpenHostedSession != null) {
+                        Box {
+                            LodyRoundGlassButton(
+                                icon = LodyIcons.Sessions,
+                                contentDescription = stringResource(R.string.bot_header_hosted_sessions),
+                                visualSize = LodySize.controlMd,
+                                fillAlpha = LodyOpacity.glassControlFill,
+                                onClick = {
+                                    when {
+                                        hostedMenuOpen -> hostedMenuOpen = false
+                                        pendingMenu == PendingHeaderMenu.HostedSessions -> pendingMenu = null
+                                        imeInsets.getBottom(density) > 0 -> {
+                                            headerFocus.clearFocus()
+                                            keyboard?.hide()
+                                            pendingMenu = PendingHeaderMenu.HostedSessions
+                                        }
+                                        else -> hostedMenuOpen = true
+                                    }
+                                },
+                            )
+                            val urgentBucket = botHostedSessions.firstOrNull {
+                                it.bucket == app.lody.android.home.HomeBotHostedBucket.NeedsYou ||
+                                    it.bucket == app.lody.android.home.HomeBotHostedBucket.Working
+                            }?.bucket
+                            if (urgentBucket != null) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(end = LodySpacing.xs, bottom = LodySpacing.xs)
+                                        .size(LodyIconSize.xs)
+                                        .background(colors.bgOverlay, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    app.lody.android.home.BotHostedBucketDot(urgentBucket)
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = hostedMenuOpen,
+                                onDismissRequest = { hostedMenuOpen = false },
+                                modifier = Modifier.width(MenuWideWidth),
+                                topAligned = true,
+                                fillAlpha = LodyOpacity.glassMenuFill,
+                            ) {
+                                Text(
+                                    text = "${stringResource(R.string.bot_header_hosted_sessions)} (${botHostedSessions.size})",
+                                    style = LodyTheme.typography.caption,
+                                    color = colors.textTertiary,
+                                    modifier = Modifier.padding(horizontal = LodySpacing.md, vertical = LodySpacing.xs),
+                                )
+                                HorizontalDivider(color = colors.borderSubtle)
+                                botHostedSessions.forEach { hosted ->
+                                    val itemTitle = hosted.title.ifBlank { hosted.place }
+                                        .ifBlank { stringResource(R.string.home_bot_hosted_untitled) }
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    text = itemTitle,
+                                                    style = LodyTheme.typography.subhead,
+                                                    color = colors.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (hosted.place.isNotBlank() && hosted.place != itemTitle) {
+                                                    Text(
+                                                        text = hosted.place,
+                                                        style = LodyTheme.typography.caption,
+                                                        color = colors.textTertiary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            app.lody.android.home.BotHostedBucketDot(hosted.bucket)
+                                        },
+                                        onClick = {
+                                            hostedMenuOpen = false
+                                            onOpenHostedSession(hosted.id)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (tabs.any { !it.parentSessionId.isNullOrBlank() }) {
                         Box {
                             LodyRoundGlassButton(
