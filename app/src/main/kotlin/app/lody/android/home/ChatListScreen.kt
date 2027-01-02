@@ -411,9 +411,23 @@ fun ChatListScreen(
     val activeListState = if (tab == HomeTab.Bots) botsListState else chatsListState
     val barScroll = remember { HomeBarScrollState() }
     var barCollapsed by remember { mutableStateOf(false) }
+    val setTab: (HomeTab) -> Unit = { next -> compactHost?.onSelectTab?.invoke(next) }
+    val settingsPage = compactHost?.settingsPage ?: SettingsPage.Root
+    val setSettingsPage: (SettingsPage) -> Unit = { next -> compactHost?.onSettingsPageChange?.invoke(next) }
+    var hideBottomBarForToday by remember { mutableStateOf(false) }
+    var pendingTodayTarget by remember { mutableStateOf<app.lody.android.today.TodayExternalTarget?>(null) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     val threshold = with(LocalDensity.current) { LodySpacing.xxl.toPx() }
-    LaunchedEffect(activeListState, tab, threshold) {
-        if (tab != HomeTab.Chats && tab != HomeTab.Bots) return@LaunchedEffect
+    LaunchedEffect(tab) {
+        if (tab != HomeTab.Today) hideBottomBarForToday = false
+        barScroll.reset()
+        barCollapsed = false
+    }
+    LaunchedEffect(activeListState, tab, searching, threshold) {
+        barScroll.reset()
+        barCollapsed = false
+        if (searching || (tab != HomeTab.Chats && tab != HomeTab.Bots)) return@LaunchedEffect
         snapshotFlow {
             val index = activeListState.firstVisibleItemIndex
             HomeBarScrollSample(
@@ -436,18 +450,6 @@ fun ChatListScreen(
             barCollapsed = barScroll.collapsed
         }
     }
-    val setTab: (HomeTab) -> Unit = { next -> compactHost?.onSelectTab?.invoke(next) }
-    val settingsPage = compactHost?.settingsPage ?: SettingsPage.Root
-    val setSettingsPage: (SettingsPage) -> Unit = { next -> compactHost?.onSettingsPageChange?.invoke(next) }
-    var hideBottomBarForToday by remember { mutableStateOf(false) }
-    var pendingTodayTarget by remember { mutableStateOf<app.lody.android.today.TodayExternalTarget?>(null) }
-    LaunchedEffect(tab) {
-        if (tab != HomeTab.Today) hideBottomBarForToday = false
-        barScroll.expand()
-        barCollapsed = false
-    }
-    var searching by rememberSaveable { mutableStateOf(false) }
-    var query by rememberSaveable { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
     val notices = androidx.compose.runtime.rememberCoroutineScope()
     val notice = { text: String -> notices.launch { snackbar.showSnackbar(text) }; Unit }
@@ -766,7 +768,7 @@ fun ChatListScreen(
     // An empty list page has no LazyColumn to emit scroll samples, so expand the bar here.
     LaunchedEffect(tab, searching, sections.isEmpty(), allHomeBots.isEmpty) {
         if (!searching && ((tab == HomeTab.Chats && sections.isEmpty()) || (tab == HomeTab.Bots && allHomeBots.isEmpty))) {
-            barScroll.expand()
+            barScroll.reset()
             barCollapsed = false
         }
     }
@@ -2118,6 +2120,7 @@ internal fun HomeBottomBar(
                                 tint = tint,
                                 badgeCount = badge,
                                 modifier = iconAlphaMod,
+                                compact = collapsed || !settledExpanded || tabs.size > 5,
                             )
                         }
                     }
@@ -2399,8 +2402,8 @@ private fun TabIconWithBadge(
                 val minHeight = (if (compact) 13.dp else 14.5.dp).toPx()
                 val pillHeight = maxOf(minHeight, badgeLayout.size.height + 2.dp.toPx())
                 val pillWidth = maxOf(pillHeight, badgeLayout.size.width + hPad * 2f)
-                val rightEdge = size.width + (if (compact) 4.dp else 5.dp).toPx()
-                val topEdge = -(if (compact) 3.dp else 3.5.dp).toPx()
+                val rightEdge = size.width + (if (compact) 3.dp else 5.dp).toPx()
+                val topEdge = -(if (compact) 2.5.dp else 3.5.dp).toPx()
                 val left = rightEdge - pillWidth
                 drawRoundRect(
                     color = badgeBg,

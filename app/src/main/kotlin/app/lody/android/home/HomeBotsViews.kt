@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -40,6 +42,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -334,13 +337,25 @@ internal fun BotsTabList(
     val myBotsCollapsed = collapsible && HomeBotsModel.MY_BOTS_COLLAPSE_KEY in collapsedGroups
     val teamBotsCollapsed = collapsible && HomeBotsModel.TEAM_BOTS_COLLAPSE_KEY in collapsedGroups
 
-    Box(Modifier.fillMaxSize().lodyBackdropSource(backdrop)) {
+    val direction = LocalLayoutDirection.current
+    // Match HomeList's scroll geometry: top padding sits outside LazyColumn so firstVisibleItem
+    // offsets and top clipping behave identically to Chats when collapsing HomeBottomBar.
+    Box(
+        Modifier
+            .fillMaxSize()
+            .padding(top = padding.calculateTopPadding())
+            .lodyBackdropSource(backdrop),
+    ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .lodyVerticalScrollbar(listState, padding.calculateTopPadding(), padding.calculateBottomPadding()),
+                .lodyVerticalScrollbar(listState, bottomPadding = padding.calculateBottomPadding()),
             state = listState,
-            contentPadding = padding,
+            contentPadding = PaddingValues(
+                start = padding.calculateStartPadding(direction),
+                end = padding.calculateEndPadding(direction),
+                bottom = padding.calculateBottomPadding(),
+            ),
         ) {
             homeBotsItems(
                 bots = bots,

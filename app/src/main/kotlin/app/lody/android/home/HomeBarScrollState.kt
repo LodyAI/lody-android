@@ -79,6 +79,20 @@ internal class HomeBarScrollState {
         collapsed = false
     }
 
+    /**
+     * Clears both collapse state and the previous list's scroll baseline when switching between
+     * list tabs (e.g. Chats ↔ Bots) or leaving search, so the first sample from the newly active
+     * [androidx.compose.foundation.lazy.LazyListState] never compares against another list's index.
+     */
+    fun reset() {
+        travel = 0f
+        collapsed = false
+        lastIndex = -1
+        lastOffset = 0
+        lastSize = 0
+        ignoringJump = false
+    }
+
     private companion object {
         const val TOP_SLACK_PX = 1
     }
