@@ -464,6 +464,9 @@
     <string name="create_no_available_agents">No hay asistentes disponibles en este equipo. Elige otro equipo.</string>
     <string name="create_waiting_agents">Esperando a que se sincronicen los asistentes…</string>
     <string name="chat_new_tab">Nueva sesión</string>
+    <string name="chat_side_chat">Chat lateral</string>
+    <string name="chat_side_chat_opening">Abriendo el chat lateral…</string>
+    <string name="chat_side_chat_stop_failed">El chat lateral se cerró, pero es posible que su agente siga en ejecución.</string>
     <string name="chat_current_tab">Conversación actual</string>
     <string name="chat_tab_creation_failed">No se pudo crear una conversación en pestaña.</string>
     <string name="chat_tab_creation_unknown">Se desconoce el resultado de la creación. Toca de nuevo para abrir la conversación.</string>

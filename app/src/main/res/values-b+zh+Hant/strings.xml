@@ -441,6 +441,9 @@
     <string name="create_no_available_agents">這台電腦沒有可用的助理，請選擇其他電腦。</string>
     <string name="create_waiting_agents">正在等待助理同步…</string>
     <string name="chat_new_tab">新增目前目錄工作階段</string>
+    <string name="chat_side_chat">側邊對話</string>
+    <string name="chat_side_chat_opening">正在開啟側邊對話…</string>
+    <string name="chat_side_chat_stop_failed">側邊對話已關閉，但 Agent 可能仍在執行。</string>
     <string name="chat_current_tab">目前對話</string>
     <string name="chat_tab_creation_failed">無法建立分頁對話。</string>
     <string name="chat_tab_creation_unknown">建立結果尚未確認，再次點選即可開啟該對話。</string>

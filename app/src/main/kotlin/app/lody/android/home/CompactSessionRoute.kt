@@ -28,16 +28,20 @@ internal object CompactSessionRoute {
         else -> HOME
     }
 
-    /** The page a back gesture reveals: an E2EE flow goes back to the open chat (or Home), everything else to Home or the page standing in for it. */
-    fun backTarget(route: String, selectedId: String?, connecting: Boolean = false): String? {
+    /**
+     * The page a back gesture reveals: an E2EE flow goes back to the open chat (or Home), a chat opened
+     * over another to that chat ([coveredId]), everything else to Home or the page standing in for it.
+     */
+    fun backTarget(route: String, selectedId: String?, connecting: Boolean = false, coveredId: String? = null): String? {
         val root = if (connecting) CONNECT else HOME
         return when (route) {
             HOME, CONNECT -> null
             E2EE_FLOW -> selectedId ?: root
+            selectedId -> coveredId ?: root
             else -> root
         }
     }
 
     /** Leaving a page for the page under it animates as a pop. */
-    fun isPop(from: String, to: String): Boolean = to == HOME || from == E2EE_FLOW || to == CONNECT && from != HOME
+    fun isPop(from: String, to: String, returnedFrom: String? = null): Boolean = to == HOME || from == returnedFrom || from == E2EE_FLOW || to == CONNECT && from != HOME
 }

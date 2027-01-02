@@ -473,6 +473,9 @@
     <string name="create_no_available_agents">No available assistants on this computer. Choose another computer.</string>
     <string name="create_waiting_agents">Waiting for assistants to sync…</string>
     <string name="chat_new_tab">New session</string>
+    <string name="chat_side_chat">Side chat</string>
+    <string name="chat_side_chat_opening">Opening side chat…</string>
+    <string name="chat_side_chat_stop_failed">Side chat closed, but its agent may still be running.</string>
     <string name="chat_current_tab">Current conversation</string>
     <string name="chat_tab_creation_failed">Could not create a Tab conversation.</string>
     <string name="chat_tab_creation_unknown">Creation result is unknown. Tap again to open the conversation.</string>

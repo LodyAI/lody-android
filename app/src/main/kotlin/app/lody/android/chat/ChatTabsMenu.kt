@@ -54,6 +54,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -138,11 +139,13 @@ fun ChatTabsMenu(
     initialHistory: Boolean = false,
     showNew: Boolean = true,
     panelWidth: Dp = chatTabsPanelWidth(LocalConfiguration.current.screenWidthDp.dp),
+    /** Empty when the conversation has none, which leaves the panel a plain Tab list. */
+    sideChats: List<CatalogSession> = emptyList(),
 ) {
     var history by remember(initialHistory) { mutableStateOf(initialHistory) }
     var swipedTabId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(tabs, history) {
-        if (history || tabs.none { it.id == swipedTabId }) swipedTabId = null
+    LaunchedEffect(tabs, sideChats, history) {
+        if (history || (tabs + sideChats).none { it.id == swipedTabId }) swipedTabId = null
     }
     BackHandler(history) { history = false }
     val colors = LodyTheme.colors
@@ -222,7 +225,17 @@ fun ChatTabsMenu(
                     }
                 }
             } else {
-                tabs.forEach { tab ->
+                (tabs + sideChats).forEachIndexed { index, tab ->
+                    if (sideChats.isNotEmpty() && index == tabs.size) {
+                        Text(
+                            text = stringResource(R.string.chat_side_chat),
+                            modifier = Modifier
+                                .padding(start = LodySpacing.lg, end = LodySpacing.lg, top = LodySpacing.md, bottom = LodySpacing.xs)
+                                .semantics { heading() },
+                            style = LodyTheme.typography.footnote,
+                            color = colors.textSecondary,
+                        )
+                    }
                     key(tab.id) {
                         SwipeTabRow(
                             tab = tab,
@@ -243,7 +256,7 @@ fun ChatTabsMenu(
                         )
                     }
                 }
-                if (tabs.isNotEmpty()) {
+                if (tabs.isNotEmpty() || sideChats.isNotEmpty()) {
                     HorizontalDivider(
                         modifier = Modifier.padding(horizontal = LodySpacing.lg),
                         thickness = Dp.Hairline,

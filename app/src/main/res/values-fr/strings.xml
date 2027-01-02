@@ -464,6 +464,9 @@
     <string name="create_no_available_agents">Aucun assistant disponible sur cet ordinateur. Choisissez un autre ordinateur.</string>
     <string name="create_waiting_agents">En attente de synchronisation des assistants…</string>
     <string name="chat_new_tab">Nouvelle session</string>
+    <string name="chat_side_chat">Discussion latérale</string>
+    <string name="chat_side_chat_opening">Ouverture de la discussion latérale…</string>
+    <string name="chat_side_chat_stop_failed">La discussion latérale est fermée, mais son agent est peut-être encore en cours d’exécution.</string>
     <string name="chat_current_tab">Conversation actuelle</string>
     <string name="chat_tab_creation_failed">Impossible de créer un onglet de conversation.</string>
     <string name="chat_tab_creation_unknown">Résultat de la création inconnu. Appuyez de nouveau pour ouvrir la conversation.</string>

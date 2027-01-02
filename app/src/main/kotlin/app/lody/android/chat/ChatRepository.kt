@@ -144,6 +144,7 @@ class ChatRepository(
         targetSessionId: String? = null,
         destination: ForkDestination = ForkDestination.Shared,
         acknowledgeDirtySource: Boolean = false,
+        sideChat: Boolean = false,
     ): ForkSessionResult =
         owner.use(scope) {
             (it.execute(
@@ -153,6 +154,7 @@ class ChatRepository(
                     targetSessionId = targetSessionId,
                     destination = destination,
                     acknowledgeDirtySource = acknowledgeDirtySource,
+                    sideChat = sideChat,
                 )
             ) as RuntimeResult.ForkSession).value
         }
@@ -223,9 +225,9 @@ class ChatRepository(
         owner.use(scope) { it.execute(RuntimeCommand.UnlinkPullRequest(id, url)) }
     }
 
-    suspend fun setTabClosed(scope: RuntimeScope, id: String, closed: Boolean) {
-        owner.use(scope) { it.execute(RuntimeCommand.SetTabClosed(id, closed)) }
-    }
+    /** Closing a Side Chat also stops its agent; false when that could not be confirmed. */
+    suspend fun setTabClosed(scope: RuntimeScope, id: String, closed: Boolean): Boolean =
+        owner.use(scope) { (it.execute(RuntimeCommand.SetTabClosed(id, closed)) as? RuntimeResult.TabClosed)?.agentStopped != false }
 
     suspend fun setCollaborationStopped(scope: RuntimeScope, id: String, stopped: Boolean) {
         owner.use(scope) { it.execute(RuntimeCommand.SetCollaborationStopped(id, stopped)) }

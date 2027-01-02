@@ -167,6 +167,12 @@ open class LodyApplication : Application(), coil3.SingletonImageLoader.Factory {
 
     internal fun isEncryptedRuntimeAvailable(): Boolean = useRustRuntime()
 
+    /**
+     * The pinned Rust engine ignores the placement and would fork into an ordinary Tab; drop this
+     * check when the pinned build carries `targetPlacement`.
+     */
+    internal fun createsSideChats(): Boolean = !useRustRuntime()
+
     protected open fun createRuntime(scope: RuntimeScope): CloudRuntime {
         if (useRustRuntime()) {
             return createRustRuntime(scope)

@@ -324,7 +324,7 @@ internal fun Modifier.dismissesKeyboardOnTap(
  *   across paragraphs; a streaming reply keeps one row per block so only its tail re-renders.
  */
 @Composable
-fun ChatTranscript(
+internal fun ChatTranscript(
     entries: List<ChatEntry>,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
@@ -386,6 +386,8 @@ fun ChatTranscript(
     onBlankTap: (() -> Unit)? = null,
     /** Optional in-conversation full-text search controller (iOS `LodyChatView+Find`). */
     findController: ChatFindController? = null,
+    /** Where a conversation that was covered by another reopens; outranks the unread entry position. */
+    placeKeeper: TranscriptPlaceKeeper? = null,
 ) {
     val density = LocalDensity.current
     val freezeMarginPx = with(density) { TranscriptStreamDeferral.FREEZE_MARGIN_DP.dp.roundToPx() }
@@ -395,7 +397,7 @@ fun ChatTranscript(
     // ChatKitCore follow state machine: only an explicit drag, toggle, unread open, or permission jump
     // leaves follow mode; settling back at bottom (<= 1 px) or Jump-to-Latest resumes it.
     val followState = remember(state, initialUnreadAnchor) {
-        TranscriptFollowState(initialFollows = !initialUnreadAnchor)
+        TranscriptFollowState(initialFollows = !initialUnreadAnchor && placeKeeper?.pending == null)
     }
     val unreadAnchor = remember(state, initialUnreadAnchor) {
         UnreadEntryAnchorTracker(initiallyUnread = initialUnreadAnchor)
@@ -518,6 +520,7 @@ fun ChatTranscript(
         state.interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Start) {
                 unreadAnchor.cancel()
+                placeKeeper?.pending = null
                 followState.handle(TranscriptFollowState.Event.Pause)
                 following = followState.follows
             }
@@ -544,6 +547,7 @@ fun ChatTranscript(
     LaunchedEffect(state, scrollToLatest) {
         if (scrollToLatest == 0) return@LaunchedEffect
         unreadAnchor.cancel()
+        placeKeeper?.pending = null
         followState.handle(TranscriptFollowState.Event.JumpToBottom)
         following = followState.follows
         streamDeferral.clear()
@@ -675,6 +679,31 @@ fun ChatTranscript(
         }
     }
 
+    // Returning to a covered conversation: put the row back where it was, before the frame draws.
+    if (placeKeeper != null) {
+        LaunchedEffect(state, displayedEntries, entriesSynchronized) {
+            val place = placeKeeper.pending ?: return@LaunchedEffect
+            if (displayedEntries.isEmpty()) return@LaunchedEffect
+            if (keys.indexOf(place.anchor.key) < 0) withFrameNanos { }
+            if (placeKeeper.pending !== place) return@LaunchedEffect
+            if (keys.indexOf(place.anchor.key) >= 0) {
+                placeKeeper.pending = null
+                // The rows are already listed, so the restorer must not wait for another build.
+                anchorRestorer.arm(place.anchor, keys.generation - 1, expectListRebuild = true) { view.requestLayout() }
+            } else if (entriesSynchronized) {
+                // The row is gone from the conversation.
+                placeKeeper.pending = null
+                followState.handle(TranscriptFollowState.Event.JumpToBottom)
+                following = followState.follows
+            }
+        }
+        LaunchedEffect(entriesSynchronized) {
+            if (!entriesSynchronized) return@LaunchedEffect
+            repeat(2) { withFrameNanos { } }
+            placeKeeper.holdsPermissionJump = false
+        }
+    }
+
     // Bottom-anchored layout (`reverseLayout = true`) pins index 0 (`transcript-end`) to the
     // bottom content edge synchronously on the same layout pass during streaming prose growth,
     // trailing cards, and IME/composer resizes. This follower only snaps back to index 0 when
@@ -689,7 +718,15 @@ fun ChatTranscript(
     }
 
     // Disclosure state for the screen's life: worked folds and activity groups, by key.
-    val open = remember { mutableStateMapOf<String, Boolean>() }
+    val open = remember { mutableStateMapOf<String, Boolean>().apply { placeKeeper?.let { putAll(it.disclosures) } } }
+    SideEffect {
+        placeKeeper?.current = {
+            placeKeeper.disclosures = open.toMap()
+            if (following) null
+            else state.layoutInfo.visibleItemsInfo.lastOrNull { it.key != "history-earlier" }
+                ?.let { TranscriptPlace(BottomAnchoredRowAnchor(it.key, it.offset, it.size)) }
+        }
+    }
     val haptics = LocalHapticFeedback.current
     // A toggled disclosure keeps its top edge pinned on screen before the updated frame draws
     // (avoiding the 1-frame jump/snap-back in `reverseLayout = true` and keeping `ChatTranscript`
@@ -760,6 +797,7 @@ fun ChatTranscript(
         val fresh = keys.pending.firstOrNull { it !in announced } ?: return@LaunchedEffect
         announced.addAll(keys.pending)
         if (unreadAnchor.consumeInitialPermissionSuppression(hasInlinePlanApproval)) return@LaunchedEffect
+        if (placeKeeper?.holdsPermissionJump == true && !hasInlinePlanApproval) return@LaunchedEffect
         val index = keys.indexOf(fresh)
         if (index < 0) return@LaunchedEffect
         val layout = state.layoutInfo

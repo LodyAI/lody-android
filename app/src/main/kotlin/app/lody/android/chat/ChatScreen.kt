@@ -119,6 +119,9 @@ data class ChatContext(
     /** The GitHub repository (`owner/name`) the session works in; empty without one. */
     val tabs: List<CatalogSession> = emptyList(),
     val closedTabs: List<CatalogSession> = emptyList(),
+    /** Open Side Chats of the conversation, and its title when this page is one of them. */
+    val sideChats: List<CatalogSession> = emptyList(),
+    val sideChatOwner: String = "",
     val relatedSessions: List<CatalogSession> = emptyList(),
     val repository: String = "",
     /** Every GitHub repository whose PRs belong to the project (a multi-repository project's members). */
@@ -264,7 +267,15 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     horizontalInsetsSides: WindowInsetsSides = WindowInsetsSides.Horizontal,
     /** Optional initial full-text search query (iOS `SessionController(findQuery:)`). */
     initialFindQuery: String = "",
+    /** False while the page only shows under a back gesture or is leaving: the runtime watches one conversation. */
+    active: Boolean = true,
+    /** What this page held when another conversation opened over it. */
+    retained: RetainedConversation? = null,
+    onRetain: (RetainedConversation) -> Unit = {},
+    onReleaseRetained: () -> Unit = {},
 ) {
+    val restored = remember(id, scope) { retained }
+    LaunchedEffect(id, scope, active) { if (active) onReleaseRetained() }
     var status by remember(id, scope) { mutableStateOf("syncing") }
     var syncOverflow by remember(id, scope) { mutableStateOf(false) }
     var liveStatus by remember(id, scope) { mutableStateOf<app.lody.android.runtime.LiveSessionStatus?>(null) }
@@ -312,14 +323,14 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val pendingQueueRemovalQueue = remember(id, scope) { ArrayDeque<QueuedMessage>() }
     var queueRemovalJob by remember(id, scope) { mutableStateOf<Job?>(null) }
     var inspectingQueued by remember(id, scope) { mutableStateOf<QueuedMessage?>(null) }
-    var readableSnapshot by remember(id, scope) { mutableStateOf<SessionSnapshot?>(null) }
+    var readableSnapshot by remember(id, scope) { mutableStateOf(restored?.snapshot) }
     // Cohesive composer run-config state (snapshot baseline, transcript fallback, turn-fenced edits).
     val usageState = remember(id, scope) { mutableStateOf<app.lody.android.runtime.SessionUsage?>(null) }
     var composerConfig by remember(id, scope) { mutableStateOf(SessionComposerConfigState()) }
     val isQueueEditing by rememberUpdatedState(queueEdit != null)
     // The session's managed web preview candidate (runtime session `preview`).
     var browserCandidate by remember(id, scope) { mutableStateOf<BrowserPreview?>(null) }
-    val entriesState = remember(id, scope) { mutableStateOf(emptyList<ChatEntry>()) }
+    val entriesState = remember(id, scope) { mutableStateOf(restored?.entries.orEmpty()) }
     // Turns this page sent that the transcript has not shown yet (optimistic, never resent).
     var outgoing by remember(id, scope) { mutableStateOf(emptyList<Outgoing>()) }
     var forgetId by remember(id, scope) { mutableStateOf<String?>(null) }
@@ -327,7 +338,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     var forgotten by remember(id, scope) { mutableStateOf(emptySet<String>()) }
     val draftContext = LocalContext.current.applicationContext
     var scrollToLatest by remember(id, scope) { mutableIntStateOf(0) }
-    var prompt by rememberSaveable(id) { mutableStateOf(if (persistDraft) ComposerDrafts.read(draftContext, scope, ComposerDrafts.session(id)) else "") }
+    var prompt by rememberSaveable(id) { mutableStateOf(restored?.prompt ?: if (persistDraft) ComposerDrafts.read(draftContext, scope, ComposerDrafts.session(id)) else "") }
     // Kept on the device until sent, so leaving the page or the app dying keeps the typed text.
     LaunchedEffect(scope, id, prompt, queueEdit) { if (persistDraft && queueEdit == null) ComposerDrafts.write(draftContext, scope, ComposerDrafts.session(id), prompt) }
     // The field with its caret and IME composition; the @ panel reads the trigger at the caret.
@@ -377,7 +388,7 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val isDarkTheme by rememberUpdatedState(LodyTheme.colors.bgBase.luminance() < 0.5f)
     // The session may not exist until the outbox's creation write answers; once it has, the
     // record's creation is dropped (iOS `dropCreation`), so the conversation is observable.
-    val deferObserve = isDraftTab || (creation != null &&
+    val deferObserve = !active || isDraftTab || (creation != null &&
         creation.phase in setOf("creating", "waiting", "sending", "failed"))
     val connectionClosedOrDraft = context.session?.isTabClosed == true || isDraftTab
     LaunchedEffect(scope, id, deferObserve, connectionClosedOrDraft) {
@@ -850,9 +861,9 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     val mcpCatalogErrorText = stringResource(R.string.chat_error_mcp_catalog)
     val mcpConnectionErrorText = stringResource(R.string.chat_error_mcp_connection)
     // Picked attachments wait in the composer and upload when the turn is sent.
-    var attachments by remember(id) { mutableStateOf(emptyList<PendingAttachment>()) }
+    var attachments by remember(id) { mutableStateOf(restored?.attachments.orEmpty()) }
     // Quote cards wait beside them in insertion order, kept on the device with the text draft.
-    var quotes by remember(id, scope) { mutableStateOf(if (persistDraft) ComposerDrafts.readQuotes(draftContext, scope, ComposerDrafts.session(id)) else emptyList()) }
+    var quotes by remember(id, scope) { mutableStateOf(restored?.quotes ?: if (persistDraft) ComposerDrafts.readQuotes(draftContext, scope, ComposerDrafts.session(id)) else emptyList()) }
     LaunchedEffect(scope, id, quotes, queueEdit) { if (persistDraft && queueEdit == null) ComposerDrafts.writeQuotes(draftContext, scope, ComposerDrafts.session(id), quotes) }
     // The comment sheet: a new quote's snapshot, or the card being edited.
     var quoteEditor by remember(id) { mutableStateOf<QuoteEditing?>(null) }
@@ -943,9 +954,17 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
     // A new Tab starts as a local draft ("New chat") and creates its session on first send (matching Web).
     val newTabTitle = stringResource(R.string.chat_new_tab_title)
     var changingTab by remember(id, scope) { mutableStateOf<String?>(null) }
+    val confirmed = app.lody.android.rememberConfirmedActions(snackbar)
+    val sideChats = rememberSideChatActions(
+        repository, scope, id, context, timingMessages,
+        enabled = active && status == "live" && !isDraftTab && !creationUnconfirmed,
+        confirmed = confirmed, snackbar = snackbar, onOpen = onSelectTab, onLeave = onBack,
+    )
     val tabChangeFailure = stringResource(R.string.chat_tab_change_failed)
     val changeTab: (String, Boolean) -> Unit = { target, closed ->
-        if (changingTab == null) {
+        if (closed && context.relatedSessions.any { it.id == target && it.isSideChat }) {
+            sideChats.close(target)
+        } else if (changingTab == null) {
             val index = context.tabs.indexOfFirst { it.id == target }
             val next = context.tabs.getOrNull(index + 1) ?: context.tabs.getOrNull(index - 1)
             if (isDraftTab && target == id && closed) {
@@ -1056,7 +1075,6 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
             false
         }
     }
-    val confirmed = app.lody.android.rememberConfirmedActions(snackbar)
     val messageActions = rememberMessageActions(
         repository = repository,
         scope = scope,
@@ -2674,6 +2692,23 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
         }
     }
     val listState = rememberTranscriptListState()
+    val placeKeeper = remember(id, scope) { TranscriptPlaceKeeper(restored?.place, restored?.disclosures.orEmpty()) }
+    DisposableEffect(id, scope) {
+        onDispose {
+            val edit = queueEdit
+            val place = placeKeeper.read()
+            onRetain(RetainedConversation(
+                id = id,
+                prompt = edit?.stashedPrompt?.text ?: prompt,
+                quotes = edit?.stashedQuotes ?: quotes,
+                attachments = edit?.stashedAttachments ?: attachments,
+                entries = entriesState.value,
+                snapshot = readableSnapshot,
+                place = place,
+                disclosures = placeKeeper.disclosures,
+            ))
+        }
+    }
     val awayFromLatestState = remember(listState) { mutableStateOf(false) }
     val onAwayFromLatest = remember(awayFromLatestState) { { away: Boolean -> awayFromLatestState.value = away } }
     val headerHeight = LodySize.controlLg + LodySpacing.md
@@ -2921,7 +2956,8 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                                 shareSelection = transcriptShareSelection,
                                 liveStatusLabel = liveStatusLabel,
                                 pendingReplyStartMs = pendingReplyStartMs,
-                                initialUnreadAnchor = enteredUnread && initialFindQuery.isBlank(),
+                                initialUnreadAnchor = enteredUnread && initialFindQuery.isBlank() && restored == null,
+                                placeKeeper = placeKeeper,
                                 entriesSynchronized = status == "live",
                                 automationNotes = automationNotes,
                                 automationBusy = automationState.busy,
@@ -3324,7 +3360,10 @@ fun ChatScreen(repository: ChatRepository, scope: RuntimeScope, id: String, cont
                 shareBusy = shareLoading,
                 onAddToToday = triggerAddToToday,
                 actions = moreActions,
-                leadingAction = leadingAction)
+                leadingAction = leadingAction,
+                sideChats = sideChats.open,
+                sideChatOwner = context.sideChatOwner.takeIf { context.session?.isSideChat == true },
+                onStartSideChat = sideChats.start)
             androidx.compose.animation.AnimatedVisibility(
                 visible = findController.open,
                 enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) +
@@ -4031,7 +4070,7 @@ private enum class PendingHeaderMenu { More, Tabs }
 
 /** Floating header: title over the tappable machine subtitle, with conditional Tabs and More. */
 @Composable
-internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, cloudInfo: CloudMachineDisplayInfo? = null, cloudWakeBusy: Boolean = false, onWakeCloudMachine: (() -> Unit)? = null, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, onAutomationSettings: (() -> Unit)? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null, actions: MoreActions = MoreActions(), leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back) {
+internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, closedTabs: List<CatalogSession>, currentId: String, creating: Boolean, busy: String?, onBack: () -> Unit, onSelectTab: (String) -> Unit, onNewTab: () -> Unit, onChangeTab: (String, Boolean) -> Unit, machine: String = "", machineOnline: Boolean? = null, loadMachine: suspend () -> MachinePanelData = { MachinePanelData() }, cloudInfo: CloudMachineDisplayInfo? = null, cloudWakeBusy: Boolean = false, onWakeCloudMachine: (() -> Unit)? = null, onBrowseFiles: (() -> Unit)? = null, previews: PreviewMenu? = null, onAutomationSettings: (() -> Unit)? = null, status: StatusMenu? = null, onShareImage: (() -> Unit)? = null, shareBusy: Boolean = false, onAddToToday: (() -> Unit)? = null, actions: MoreActions = MoreActions(), leadingAction: app.lody.android.home.ChatLeadingAction = app.lody.android.home.ChatLeadingAction.Back, sideChats: List<CatalogSession> = emptyList(), sideChatOwner: String? = null, onStartSideChat: (() -> Unit)? = null) {
     var expanded by remember(currentId) { mutableStateOf(false) }
     var history by remember(currentId) { mutableStateOf(false) }
     var restoringId by remember(currentId) { mutableStateOf<String?>(null) }
@@ -4100,15 +4139,16 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
             )
             Column(Modifier.weight(1f).padding(end = BackButtonVisualInset).alpha(headerTitleAlpha)) {
                 key(currentId) { ConversationTitle(title) }
-                if (machine.isNotBlank()) MachineItem(machine, machineOnline, loadMachine, cloudInfo, cloudWakeBusy, onWakeCloudMachine)
+                if (sideChatOwner != null) SideChatCaption(sideChatOwner)
+                else if (machine.isNotBlank()) MachineItem(machine, machineOnline, loadMachine, cloudInfo, cloudWakeBusy, onWakeCloudMachine)
             }
             Box {
                 Row(horizontalArrangement = Arrangement.spacedBy(LodySpacing.xs), verticalAlignment = Alignment.CenterVertically) {
-                    if (tabs.any { !it.parentSessionId.isNullOrBlank() }) {
+                    if (tabs.any { !it.parentSessionId.isNullOrBlank() } || sideChats.isNotEmpty()) {
                         Box {
                             LodyRoundGlassButton(
                                 icon = LodyIcons.Sessions,
-                                contentDescription = androidx.compose.ui.res.pluralStringResource(R.plurals.chat_directory_tabs, tabs.size, tabs.size),
+                                contentDescription = androidx.compose.ui.res.pluralStringResource(R.plurals.chat_directory_tabs, tabs.size + sideChats.size, tabs.size + sideChats.size),
                                 visualSize = LodySize.controlMd,
                                 fillAlpha = LodyOpacity.glassControlFill,
                                 onClick = {
@@ -4124,7 +4164,9 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                                     }
                                 },
                             )
-                            if (DirectoryTabs.hasBackgroundUnread(tabs, currentId)) {
+                            // A Side Chat has no list row, so this button is also where its waiting request shows.
+                            if (DirectoryTabs.hasBackgroundUnread(tabs + sideChats, currentId) ||
+                                DirectoryTabs.attention(sideChats.filter { it.id != currentId }) == app.lody.android.home.ChatAttention.Waiting) {
                                 Box(Modifier.align(Alignment.BottomEnd).padding(end = LodySpacing.xs, bottom = LodySpacing.xs).size(LodyIconSize.xs + LodySpacing.xxs)
                                     .background(colors.bgOverlay, CircleShape), contentAlignment = Alignment.Center) { app.lody.android.home.AttentionGlyph(app.lody.android.home.ChatAttention.Unread) }
                             }
@@ -4204,6 +4246,11 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                         MoreMenuItem(text = { Text(stringResource(R.string.chat_new_tab)) },
                             leadingIcon = { LodyMenuIcon(LodyMenuIcons.Plus) }, onClick = { more = false; onNewTab() })
                     }
+                    if (onStartSideChat != null) MoreMenuItem(
+                        text = { Text(stringResource(R.string.chat_side_chat)) },
+                        leadingIcon = { LodyMenuIcon(LodyIcons.Sessions) },
+                        onClick = { more = false; onStartSideChat() },
+                    )
                     if (closedTabs.isNotEmpty()) MoreMenuItem(
                         text = { Text(stringResource(R.string.chat_closed_tabs)) },
                         leadingIcon = { LodyMenuIcon(LodyIcons.History) },
@@ -4445,11 +4492,24 @@ internal fun BoxScope.ChatHeader(title: String, tabs: List<CatalogSession>, clos
                     initialHistory = history,
                     showNew = false,
                     panelWidth = tabsPanelWidth,
+                    sideChats = sideChats,
                 )
             }
         }
     }
     }
+}
+
+/** The second header line of a Side Chat: what it is and the conversation it belongs to. */
+@Composable
+private fun SideChatCaption(owner: String) {
+    Text(
+        text = listOf(stringResource(R.string.chat_side_chat), owner).filter { it.isNotBlank() }.joinToString(" · "),
+        style = LodyTheme.typography.footnote,
+        color = LodyTheme.colors.textSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /** Horizontally scrollable single-line title with edge fades; full title stays in accessibility semantics. */
